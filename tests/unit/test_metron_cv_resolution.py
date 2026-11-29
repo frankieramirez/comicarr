@@ -193,3 +193,31 @@ class TestAnnualSearchRouting:
                 mb.findComic("Example Series annual", "series", issue=None, annual_check=True)
 
         mock_metron_search.assert_not_called()
+
+    def test_add_import_annual_lookup_calls_findcomic_with_supported_kwarg(self):
+        """Regression for #1585: every add/import ran comic_add.check_annuals,
+        which called findComic(..., check_annuals=True) and died with
+        ``TypeError: findComic() got an unexpected keyword argument``.
+        Drive the real helper with the real findComic and assert it routes the
+        annual lookup to ComicVine (not Metron) without raising."""
+        from comicarr.app.search import mb
+        from comicarr.app.series import comic_add
+
+        fake_engine = MagicMock()
+        fake_engine.connect.return_value.__enter__.return_value.execute.return_value = []
+        fake_config = MagicMock(USE_METRON_SEARCH=True, MANGADEX_ENABLED=False, COMICVINE_API="test-key")
+
+        with (
+            patch.object(comic_add.db, "get_engine", return_value=fake_engine),
+            patch.object(runtime.current(), "config", fake_config),
+            patch.object(runtime.current(), "metron_api", MagicMock()),
+            patch("comicarr.app.metadata.metron.search_series") as mock_metron_search,
+            patch.object(mb, "listLibrary", return_value={}),
+            patch.object(mb, "pullsearch", return_value=None) as mock_pullsearch,
+        ):
+            result = comic_add.check_annuals("The Example Series", "2020", "12345", None, None, [], "Continuing")
+
+        assert result is None
+        mock_metron_search.assert_not_called()
+        mock_pullsearch.assert_called_once()
+        assert mock_pullsearch.call_args.args[1] == ["Example", "Series", "annual"]
