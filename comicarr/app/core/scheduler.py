@@ -31,6 +31,10 @@ SCHEDULER_SETTINGS = {
     },
     "apscheduler.job_defaults.coalesce": "true",
     "apscheduler.job_defaults.max_instances": "3",
+    # APScheduler drops a run that starts more than misfire_grace_time late (default 1 s)
+    # and reports it missed. A busy process or a host clock jump easily delays the
+    # scheduler thread that long, so allow five minutes; coalesce keeps it to one run.
+    "apscheduler.job_defaults.misfire_grace_time": "300",
     "apscheduler.timezone": "UTC",
 }
 

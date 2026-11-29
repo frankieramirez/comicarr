@@ -31,3 +31,15 @@ def test_the_bootstrap_context_owns_a_real_unstarted_scheduler():
     assert isinstance(bootstrap.scheduler, BackgroundScheduler)
     assert not bootstrap.scheduler.running
     assert runtime.new_bootstrap().scheduler is not bootstrap.scheduler
+
+
+def test_jobs_still_run_when_the_scheduler_wakes_late():
+    """A run that starts up to five minutes late runs instead of being reported missed."""
+    scheduler = build_scheduler()
+    scheduler.start(paused=True)
+    try:
+        job = scheduler.add_job(lambda: None, "interval", minutes=10)
+        assert job.misfire_grace_time == 300
+        assert job.coalesce is True
+    finally:
+        scheduler.shutdown(wait=False)
