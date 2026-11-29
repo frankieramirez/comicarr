@@ -7,6 +7,7 @@
 #  the Free Software Foundation, either version 3 of the License, or
 #  (at your option) any later version.
 
+import datetime
 import queue
 import threading
 from types import SimpleNamespace
@@ -18,9 +19,10 @@ from sqlalchemy import create_engine, select
 from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController, ensure_acquisition_schema
 from comicarr.app.acquisition.runs import RunLedger
 from comicarr.app.common import dates as common_dates
+from comicarr.app.core import db as real_db
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
-from comicarr.app.core.tables import issues, metadata
+from comicarr.app.core.tables import issues, jobhistory, metadata
 from comicarr.app.series import add, add_workers, folder_rescan, watchlist_refresh
 from comicarr.app.system import service as system_service
 
@@ -356,3 +358,208 @@ def test_watchlist_updater_keeps_annual_release_lookup_id_as_text(monkeypatch):
     release_id = next(iter(annual_lookup.compile().params.values()))
     assert release_id == "456"
     assert isinstance(release_id, str)
+
+
+# --- #1592: jobhistory.last_date read/write -------------------------------------------------
+
+_REPORTED_LAST_DATE = "1791798533"  # the value SQLite returned in #1592
+_REPORTED_CUTOFF = "2026-10-12 09:48:53"
+_NOW = datetime.datetime(2026, 11, 28, 12, 0, 0, tzinfo=datetime.timezone.utc)
+
+
+def _jobhistory_row(last_date=None, prev_run_datetime=None, prev_run_timestamp=None):
+    return {
+        "prev_run_datetime": prev_run_datetime,
+        "last_run_completed": "True",
+        "last_date": last_date,
+        "prev_run_timestamp": prev_run_timestamp,
+    }
+
+
+def _capture_cv_cutoff(monkeypatch, *, totalcount=1, results=()):
+    # The checkpoints below are fixed dates and the parser rejects future
+    # ones, so pin the updater's clock instead of depending on the machine date.
+    monkeypatch.setattr(watchlist_refresh, "_utcnow", lambda: _NOW)
+    calls = []
+
+    def get_comic(**kwargs):
+        calls.append(kwargs)
+        return {"count": max(1, len(results)), "totalcount": totalcount, "results": list(results)}
+
+    monkeypatch.setattr(watchlist_refresh, "cv", SimpleNamespace(getComic=get_comic))
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (_REPORTED_LAST_DATE, _REPORTED_CUTOFF),
+        (" 1791798533 ", _REPORTED_CUTOFF),
+        ("1791798533.0", _REPORTED_CUTOFF),
+        (1791798533, _REPORTED_CUTOFF),
+        (1791798533.75, _REPORTED_CUTOFF),
+        ("2026-10-12T09:48:53+00:00", _REPORTED_CUTOFF),
+        ("2026-10-12T09:48:53Z", _REPORTED_CUTOFF),
+        ("2026-10-12T05:48:53-04:00", _REPORTED_CUTOFF),
+        ("2026-10-12 09:48:53", _REPORTED_CUTOFF),
+        ("2026-10-12 09:48:53.123456", _REPORTED_CUTOFF),
+        ("2026-10-13", "2026-10-13 00:00:00"),
+        (datetime.datetime(2026, 10, 12, 9, 48, 53), _REPORTED_CUTOFF),
+        (datetime.datetime(2026, 10, 12, 9, 48, 53, tzinfo=datetime.timezone.utc), _REPORTED_CUTOFF),
+    ],
+)
+def test_parse_utc_checkpoint_accepts_stored_forms(value, expected):
+    parsed = watchlist_refresh._parse_utc_checkpoint(value, _NOW)
+
+    assert parsed.tzinfo is not None
+    assert parsed.strftime("%Y-%m-%d %H:%M:%S") == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        "",
+        "   ",
+        "not a date",
+        "2026-13-45",
+        "nan",
+        "inf",
+        "-inf",
+        float("nan"),
+        float("inf"),
+        0,
+        "0",
+        -5,
+        1e300,
+        True,
+        "9999999999",
+        b"1791798533",
+        "9999-12-31T23:59:59-01:00",
+        "0001-01-01T00:00:00+01:00",
+    ],
+)
+def test_parse_utc_checkpoint_treats_unusable_values_as_missing(value):
+    assert watchlist_refresh._parse_utc_checkpoint(value, _NOW) is None
+
+
+def test_checkpoint_text_is_whole_epoch_seconds_or_null():
+    assert watchlist_refresh._checkpoint_text(1791798533) == "1791798533"
+    assert watchlist_refresh._checkpoint_text(1791798533.9) == "1791798533"
+    assert watchlist_refresh._checkpoint_text(None) is None
+
+
+@pytest.mark.parametrize("last_date", [_REPORTED_LAST_DATE, 1791798533, 1791798533.0, "2026-10-12 09:48:53"])
+def test_scheduled_refresh_uses_stored_update_point(monkeypatch, last_date):
+    _configure_updater(monkeypatch, annuals_on=False, rows=[], cv_results=[])
+    calls = _capture_cv_cutoff(monkeypatch)
+    # A run a minute ago must not block a job that has a stored update point.
+    recent = _NOW.timestamp() - 60
+    watchlist_refresh.db.select_one.return_value = _jobhistory_row(last_date=last_date, prev_run_timestamp=recent)
+
+    watchlist_refresh.run_scheduled_refresh()
+
+    assert [c["dateinfo"] for c in calls] == [_REPORTED_CUTOFF]
+
+
+@pytest.mark.parametrize("last_date", [None, "", "garbage", "nan", "9999999999"])
+def test_scheduled_refresh_falls_back_to_previous_run(monkeypatch, last_date):
+    _configure_updater(monkeypatch, annuals_on=False, rows=[], cv_results=[])
+    calls = _capture_cv_cutoff(monkeypatch)
+    watchlist_refresh.db.select_one.return_value = _jobhistory_row(
+        last_date=last_date,
+        prev_run_datetime="2026-10-12T09:48:53+00:00",
+        prev_run_timestamp=1791798533.0,
+    )
+
+    watchlist_refresh.run_scheduled_refresh()
+
+    assert [c["dateinfo"] for c in calls] == [_REPORTED_CUTOFF]
+
+
+def test_scheduled_refresh_falls_back_when_checkpoint_overflows_utc(monkeypatch):
+    # Parses as a datetime, but shifting -01:00 to UTC lands past year 9999.
+    _configure_updater(monkeypatch, annuals_on=False, rows=[], cv_results=[])
+    calls = _capture_cv_cutoff(monkeypatch)
+    watchlist_refresh.db.select_one.return_value = _jobhistory_row(
+        last_date="9999-12-31T23:59:59-01:00",
+        prev_run_datetime="2026-10-12T09:48:53+00:00",
+        prev_run_timestamp=1791798533.0,
+    )
+
+    watchlist_refresh.run_scheduled_refresh()
+
+    assert [c["dateinfo"] for c in calls] == [_REPORTED_CUTOFF]
+
+
+def test_scheduled_refresh_uses_previous_run_timestamp_when_datetime_is_unreadable(monkeypatch):
+    _configure_updater(monkeypatch, annuals_on=False, rows=[], cv_results=[])
+    calls = _capture_cv_cutoff(monkeypatch)
+    watchlist_refresh.db.select_one.return_value = _jobhistory_row(
+        last_date=None, prev_run_datetime="junk", prev_run_timestamp="1791798533"
+    )
+
+    watchlist_refresh.run_scheduled_refresh()
+
+    assert [c["dateinfo"] for c in calls] == [_REPORTED_CUTOFF]
+
+
+def test_scheduled_refresh_skips_when_run_recently_without_update_point(monkeypatch):
+    _configure_updater(monkeypatch, annuals_on=False, rows=[], cv_results=[])
+    calls = _capture_cv_cutoff(monkeypatch)
+    recent = _NOW.timestamp() - 60
+    watchlist_refresh.db.select_one.return_value = _jobhistory_row(
+        last_date="garbage", prev_run_timestamp=recent, prev_run_datetime="2026-10-12 09:48:53"
+    )
+
+    watchlist_refresh.run_scheduled_refresh()
+
+    assert calls == []
+    system_service.job_management.assert_not_called()
+
+
+@pytest.mark.parametrize("row", [None, _jobhistory_row(last_date="garbage")])
+def test_scheduled_refresh_uses_backfill_window_without_any_usable_run(monkeypatch, row):
+    _configure_updater(monkeypatch, annuals_on=False, rows=[], cv_results=[])
+    runtime.current().config.BACKFILL_LENGTH = 2
+    calls = _capture_cv_cutoff(monkeypatch)
+    watchlist_refresh.db.select_one.return_value = row
+
+    watchlist_refresh.run_scheduled_refresh()
+
+    expected = (_NOW - datetime.timedelta(weeks=2)).strftime("%Y-%m-%d %H:%M:%S")
+    assert [c["dateinfo"] for c in calls] == [expected]
+
+
+def test_scheduled_refresh_round_trips_text_checkpoint_through_sqlite(monkeypatch):
+    engine = create_engine("sqlite://")
+    metadata.create_all(engine)
+    with engine.begin() as conn:
+        # Store the integer the way #1592's database did; TEXT affinity turns it into '1791798533'.
+        conn.execute(jobhistory.insert(), {"JobName": "DB Updater", "last_date": 1791798533})
+        assert conn.execute(select(jobhistory.c.last_date)).scalar_one() == _REPORTED_LAST_DATE
+
+    real_select_one, real_upsert = real_db.select_one, real_db.upsert
+    _configure_updater(monkeypatch, annuals_on=False, rows=[], cv_results=[])
+    monkeypatch.setattr(watchlist_refresh.db, "get_engine", lambda: engine)
+    monkeypatch.setattr(watchlist_refresh.db, "select_one", real_select_one)
+    monkeypatch.setattr(watchlist_refresh.db, "upsert", real_upsert)
+    # 1500+ results: the updater stores the newest result as the next update point.
+    calls = _capture_cv_cutoff(
+        monkeypatch,
+        totalcount=1500,
+        results=[{"comicid": {"id": 1}, "last_updated": "2026-11-01 10:00:00"}],
+    )
+
+    watchlist_refresh.run_scheduled_refresh()
+
+    with engine.connect() as conn:
+        stored = conn.execute(select(jobhistory.c.last_date)).scalar_one()
+        stored_type = conn.exec_driver_sql("SELECT typeof(last_date) FROM jobhistory").scalar_one()
+    assert calls[0]["dateinfo"] == _REPORTED_CUTOFF
+    assert stored == "1793527200"
+    assert stored_type == "text"
+
+    watchlist_refresh.run_scheduled_refresh()
+
+    assert calls[1]["dateinfo"] == "2026-11-01 10:00:00"

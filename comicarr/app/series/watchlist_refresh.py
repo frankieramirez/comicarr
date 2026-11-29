@@ -18,6 +18,7 @@ through ``app/series/add.py``.
 
 import calendar
 import datetime
+import math
 import operator
 import queue as queue_module
 import re
@@ -773,10 +774,145 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
     logger.fdebug("Update complete")
 
 
-def run_scheduled_refresh(calledfrom=None, sched=False):
+# ComicVine's db_updater query takes a naive UTC "YYYY-MM-DD HH:MM:SS" string.
+_CV_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+# Date strings older databases (Mylar3 ``timestamp`` columns, sqlite3's default
+# datetime adapter) may hold. ISO 8601 is tried first via ``fromisoformat``.
+_LEGACY_DATE_FORMATS = (
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%d %H:%M:%S.%f",
+    "%Y-%m-%d %H:%M",
+    "%Y-%m-%d",
+)
+# A stored point further ahead than this is clock skew or garbage; trusting it
+# would make every later update ask ComicVine for changes from the future.
+_CHECKPOINT_FUTURE_TOLERANCE = datetime.timedelta(days=1)
+_DEFAULT_BACKFILL_WEEKS = 8
+_RECENT_RUN_GUARD = datetime.timedelta(seconds=900)
 
-    last_date = None
-    last_run = None
+
+def _utcnow():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _parse_utc_checkpoint(value, now=None):
+    """Return a stored jobhistory time as an aware UTC datetime, or ``None``.
+
+    ``jobhistory.last_date`` is a ``TEXT`` column, so SQLite hands back epoch
+    seconds as a string (#1592); databases imported from Mylar3 declared it
+    ``timestamp`` and return a number. ``prev_run_datetime`` holds ISO 8601 or
+    legacy date strings. Every one of those forms is accepted here. NULL,
+    blank, malformed, non-finite and out-of-range values return ``None`` so
+    the caller treats the checkpoint as missing instead of raising.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    if now is None:
+        now = _utcnow()
+
+    parsed = None
+    if isinstance(value, datetime.datetime):
+        parsed = value
+    elif isinstance(value, (int, float)):
+        parsed = _epoch_to_utc(value)
+    elif isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            number = float(text)
+        except ValueError:
+            parsed = _date_string_to_datetime(text)
+        else:
+            parsed = _epoch_to_utc(number)
+
+    if parsed is None:
+        return None
+    try:
+        # An offset can push a value at the edge of the datetime range past
+        # it, e.g. 9999-12-31T23:59:59-01:00 overflows when shifted to UTC.
+        parsed = common_dates.normalize_utc_datetime(parsed)
+        if parsed.timestamp() <= 0 or parsed > now + _CHECKPOINT_FUTURE_TOLERANCE:
+            return None
+    except (OverflowError, OSError, ValueError):
+        return None
+    return parsed
+
+
+def _epoch_to_utc(seconds):
+    try:
+        if not math.isfinite(seconds):
+            return None
+        return datetime.datetime.fromtimestamp(seconds, tz=datetime.timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _date_string_to_datetime(text):
+    iso = text[:-1] + "+00:00" if text[-1:] in ("Z", "z") else text
+    try:
+        return datetime.datetime.fromisoformat(iso)
+    except ValueError:
+        pass
+    for fmt in _LEGACY_DATE_FORMATS:
+        try:
+            return datetime.datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _checkpoint_text(epoch_seconds):
+    """Return the one stored form of ``last_date``: whole epoch seconds as text."""
+    if epoch_seconds is None:
+        return None
+    return str(int(epoch_seconds))
+
+
+def _backfill_weeks():
+    config = runtime.current().config
+    try:
+        weeks = int(getattr(config, "BACKFILL_LENGTH", _DEFAULT_BACKFILL_WEEKS))
+    except (TypeError, ValueError):
+        return _DEFAULT_BACKFILL_WEEKS
+    return weeks if weeks > 0 else _DEFAULT_BACKFILL_WEEKS
+
+
+def _resolve_update_cutoff(chk_time, now):
+    """Pick the ComicVine start time for this run.
+
+    Returns ``(cutoff, recent_run)``. ``cutoff`` is an aware UTC datetime and
+    ``recent_run`` is True when the job ran under 15 minutes ago without
+    leaving a stored update point, in which case the caller skips the run.
+    """
+    if chk_time:
+        stored = chk_time["last_date"]
+        checkpoint = _parse_utc_checkpoint(stored, now)
+        if checkpoint is not None:
+            return checkpoint, False
+        if stored is not None and str(stored).strip():
+            logger.warn(
+                "[BACKFILL-UPDATE] Ignoring unreadable stored update point %r; falling back to the previous run time."
+                % (stored,)
+            )
+
+        prev_run_at = _parse_utc_checkpoint(chk_time["prev_run_timestamp"], now)
+        if prev_run_at is not None and prev_run_at + _RECENT_RUN_GUARD > now:
+            return None, True
+        prev_run = _parse_utc_checkpoint(chk_time["prev_run_datetime"], now) or prev_run_at
+        if prev_run is not None:
+            return prev_run, False
+
+    weeks = _backfill_weeks()
+    cutoff = now - datetime.timedelta(weeks=weeks)
+    logger.info(
+        "[BACKFILL-UPDATE][%s weeks] Setting backfill date to : %s. Anything that has "
+        " been updated since this date will get refreshed. Let's GoOoo" % (weeks, cutoff.strftime(_CV_DATE_FORMAT))
+    )
+    return cutoff, False
+
+
+def run_scheduled_refresh(calledfrom=None, sched=False):
 
     chk_time = db.select_one(
         select(
@@ -787,31 +923,12 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
         ).where(jobhistory.c.JobName == "DB Updater")
     )
 
-    last_runtimestamp = None
-    if chk_time:
-        last_run = chk_time["last_date"]
-        last_date = chk_time["prev_run_datetime"]
-        last_runtimestamp = chk_time["prev_run_timestamp"]
-    elif runtime.current().db_backfill is True:
-        ld = datetime.datetime.today()
-        lastrun = ld - datetime.timedelta(weeks=runtime.current().config.BACKFILL_LENGTH)
-        last_date = datetime.datetime.strftime(lastrun, "%Y-%m-%d %H:%M:%S")
-        logger.info(
-            "[BACKFILL-UPDATE][%s weeks] Setting backfill date to : %s. Anything that has "
-            " been updated since this date will get refreshed. Let's GoOoo"
-            % (runtime.current().config.BACKFILL_LENGTH, last_date)
-        )
-
-    if last_run is not None:
-        last_dater = datetime.datetime.utcfromtimestamp(last_run)
-        last_date = datetime.datetime.strftime(last_dater, "%Y-%m-%d %H:%M:%S")
-    elif last_runtimestamp is not None:
-        rd = datetime.datetime.utcfromtimestamp(last_runtimestamp)
-        rd_mins = rd + datetime.timedelta(seconds=900)
-        rd_now = datetime.datetime.utcfromtimestamp(time.time())
-        if calendar.timegm(rd_mins.utctimetuple()) > calendar.timegm(rd_now.utctimetuple()):
-            logger.info("[BACKFILL-UPDATE] Update ran < 15 minutes ago. Not running.")
-            return
+    now = _utcnow()
+    cutoff, recent_run = _resolve_update_cutoff(chk_time, now)
+    if recent_run:
+        logger.info("[BACKFILL-UPDATE] Update ran < 15 minutes ago. Not running.")
+        return
+    last_date = cutoff.strftime(_CV_DATE_FORMAT)
 
     system_service.job_management(
         write=True, job="DB Updater", current_run=common_dates.utctimestamp(), status="Running"
@@ -1017,14 +1134,14 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
         except Exception:
             pass
 
-    db.upsert("jobhistory", {"last_date": loaddate_stamp}, {"JobName": "DB Updater"})
+    db.upsert("jobhistory", {"last_date": _checkpoint_text(loaddate_stamp)}, {"JobName": "DB Updater"})
     if loaddate_stamp is not None:
         logger.info(
             "[BACKFILL-UPDATE] [%s/%s] Setting last date update point temporarily to %s [%s]"
             % (
                 update_list["count"],
                 update_list["totalcount"],
-                datetime.datetime.strftime(datetime.datetime.utcfromtimestamp(loaddate_stamp), "%Y-%m-%d %H:%M:%S"),
+                datetime.datetime.fromtimestamp(loaddate_stamp, tz=datetime.timezone.utc).strftime(_CV_DATE_FORMAT),
                 loaddate_stamp,
             )
         )
