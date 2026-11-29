@@ -402,14 +402,7 @@ def _do_manual_metatag(issueid, comicid=None, group=False):
                 except OSError:
                     pass
 
-            if not os.listdir(cache_dir):
-                logger.fdebug("%s Tidying up. Deleting temporary cache directory: %s" % (module, cache_dir))
-                try:
-                    shutil.rmtree(cache_dir)
-                except Exception:
-                    logger.warn(module + " Unable to remove temporary directory: %s" % cache_dir)
-            else:
-                logger.fdebug("Failed to remove temporary directory: %s" % cache_dir)
+            _remove_empty_cache_dir(module, cache_dir)
 
             if filename is not None:
                 if os.path.isfile(filename) and os.path.split(filename)[1].lower() != dst_filename.lower():
@@ -453,10 +446,48 @@ def _do_manual_metatag(issueid, comicid=None, group=False):
             logger.fdebug("[ACTIVITY] tag.failed emit skipped: %s" % e)
 
 
+def _remove_empty_cache_dir(module, cache_dir):
+    """Delete the tagger's temporary directory once it is empty.
+
+    The directory may already be gone (the tagger or a concurrent cleanup removed
+    it); that is not an error and must not stop a bulk tagging run.
+    """
+    if not os.path.isdir(cache_dir):
+        logger.fdebug("%s Temporary cache directory already removed: %s" % (module, cache_dir))
+        return
+    if os.listdir(cache_dir):
+        logger.fdebug("%s Temporary cache directory not empty, leaving it: %s" % (module, cache_dir))
+        return
+    logger.fdebug("%s Tidying up. Deleting temporary cache directory: %s" % (module, cache_dir))
+    try:
+        shutil.rmtree(cache_dir)
+    except Exception as e:
+        logger.warn("%s Unable to remove temporary directory %s: %s" % (module, cache_dir, e))
+
+
+def _tag_each_issue(comicinfo, issueinfo):
+    """Tag every issue in a bulk or group run; one that fails does not stop the rest."""
+    failed = 0
+    for ginfo in issueinfo:
+        try:
+            _do_manual_metatag(ginfo["IssueID"], group=True)
+        except Exception as e:
+            failed += 1
+            logger.error(
+                "[SERIES-METATAGGER][%s (%s)] Issue %s could not be tagged, continuing with the rest: %s"
+                % (comicinfo["ComicName"], comicinfo["ComicYear"], ginfo["IssueID"], e)
+            )
+    if failed:
+        logger.warn(
+            "[SERIES-METATAGGER][%s (%s)] %s of %s issues could not be tagged."
+            % (comicinfo["ComicName"], comicinfo["ComicYear"], failed, len(issueinfo))
+        )
+    return failed
+
+
 def _thread_bulk_meta(comicinfo, issueinfo):
     """Worker thread for bulk metatag. Extracted from WebInterface.thread_that_bulk_meta."""
-    for ginfo in issueinfo:
-        _do_manual_metatag(ginfo["IssueID"], group=True)
+    _tag_each_issue(comicinfo, issueinfo)
     series_rescan.rescan_series(comicinfo["ComicID"])
     logger.info(
         "[SERIES-METATAGGER][%s (%s)] Finished (re)tagging of metadata for selected issues."
@@ -550,8 +581,7 @@ def _do_bulk_metatag(ComicID, IssueIDs, threaded=False, registry=None):
 
 def _thread_group_meta(comicinfo, issueinfo):
     """Worker thread for group metatag. Extracted from WebInterface.thread_that_meta."""
-    for ginfo in issueinfo:
-        _do_manual_metatag(ginfo["IssueID"], group=True)
+    _tag_each_issue(comicinfo, issueinfo)
     series_rescan.rescan_series(comicinfo["ComicID"])
     logger.info(
         "[SERIES-METATAGGER][%s (%s)] Finished complete series (re)tagging of metadata."

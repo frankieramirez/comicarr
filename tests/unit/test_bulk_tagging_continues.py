@@ -1,0 +1,70 @@
+#  Copyright (C) 2026 Comicarr contributors
+#
+#  This file is part of Comicarr.
+#
+#  Comicarr is free software: you can redistribute it and/or modify
+#  it under the terms of the GNU General Public License as published by
+#  the Free Software Foundation, either version 3 of the License, or
+#  (at your option) any later version.
+
+"""Bulk and group tagging keep going when one issue fails.
+
+One corrupt archive, or a temporary directory that is already gone, used to
+raise out of the loop and leave every later issue in the batch untagged.
+"""
+
+import pytest
+
+from comicarr.app.metadata import service as metadata_service
+
+COMIC = {"ComicID": "100", "ComicName": "Example", "ComicYear": "2020"}
+ISSUES = [{"IssueID": "1"}, {"IssueID": "2"}, {"IssueID": "3"}]
+
+
+@pytest.fixture
+def tagged(monkeypatch):
+    calls = {"tagged": [], "rescanned": []}
+
+    def fake_tag(issueid, comicid=None, group=False):
+        calls["tagged"].append(issueid)
+        if issueid == "2":
+            raise ValueError("corrupt archive")
+
+    monkeypatch.setattr(metadata_service, "_do_manual_metatag", fake_tag)
+    monkeypatch.setattr(metadata_service.series_rescan, "rescan_series", calls["rescanned"].append)
+    return calls
+
+
+@pytest.mark.parametrize("worker", ["_thread_bulk_meta", "_thread_group_meta"])
+def test_one_failing_issue_does_not_stop_the_batch(tagged, worker):
+    getattr(metadata_service, worker)(COMIC, ISSUES)
+
+    assert tagged["tagged"] == ["1", "2", "3"]
+    assert tagged["rescanned"] == ["100"]
+
+
+def test_failures_are_counted(tagged):
+    assert metadata_service._tag_each_issue(COMIC, ISSUES) == 1
+
+
+def test_cache_dir_already_gone_is_not_an_error(tmp_path):
+    metadata_service._remove_empty_cache_dir("[TEST]", str(tmp_path / "missing"))
+
+
+def test_empty_cache_dir_is_removed(tmp_path):
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+
+    metadata_service._remove_empty_cache_dir("[TEST]", str(cache_dir))
+
+    assert not cache_dir.exists()
+
+
+def test_cache_dir_with_files_is_kept(tmp_path):
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    (cache_dir / "page.jpg").write_bytes(b"x")
+
+    metadata_service._remove_empty_cache_dir("[TEST]", str(cache_dir))
+
+    assert (cache_dir / "page.jpg").exists()
