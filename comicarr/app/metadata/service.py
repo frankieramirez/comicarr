@@ -356,6 +356,23 @@ def _do_manual_metatag(issueid, comicid=None, group=False):
         except Exception as e:
             logger.fdebug("[ACTIVITY] tag.failed emit skipped: %s" % e)
         return
+    elif metaresponse == "corrupt":
+        logger.error(module + " This is a corrupt archive. The original file is left in place.")
+        try:
+            from comicarr.app.activity.producers import emit_tag_activity
+
+            emit_tag_activity(
+                "failed",
+                issueid=issueid,
+                comicid=comicid,
+                comicname=comicname,
+                seriesyear=seriesyear,
+                reason_code="bad_archive",
+                reason_detail="%s is a corrupt archive." % filename,
+            )
+        except Exception as e:
+            logger.fdebug("[ACTIVITY] tag.failed emit skipped: %s" % e)
+        return
     else:
         dst_filename = os.path.split(metaresponse)[1]
         dst = os.path.join(dirName, dst_filename)

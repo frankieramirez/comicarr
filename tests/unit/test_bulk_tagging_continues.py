@@ -68,3 +68,35 @@ def test_cache_dir_with_files_is_kept(tmp_path):
     metadata_service._remove_empty_cache_dir("[TEST]", str(cache_dir))
 
     assert (cache_dir / "page.jpg").exists()
+
+
+def test_corrupt_archive_keeps_the_original(tmp_path, monkeypatch):
+    """The tagger returns "corrupt" for an archive it can't read; the file must survive."""
+    from unittest.mock import MagicMock
+
+    from comicarr.app.core import runtime
+    from comicarr.app.metadata import tagging
+
+    original = tmp_path / "Example 001 (2020).cbr"
+    original.write_bytes(b"not really a rar")
+    issue = {
+        "ComicVersion": None,
+        "ComicLocation": str(tmp_path),
+        "ComicYear": "2020",
+        "AgeRating": None,
+        "ComicID": "100",
+        "ComicName": "Example",
+        "IssueID": "1",
+        "Location": original.name,
+    }
+    rescanned = []
+    monkeypatch.setattr(metadata_service.db, "raw_select_one", lambda *a, **k: issue)
+    monkeypatch.setattr(metadata_service, "cmtag_series_arguments", lambda *a, **k: {})
+    monkeypatch.setattr(tagging, "run", lambda *a, **k: "corrupt")
+    monkeypatch.setattr(metadata_service.series_rescan, "rescan_series", rescanned.append)
+    monkeypatch.setattr(runtime.current(), "config", MagicMock(MULTIPLE_DEST_DIRS=None), raising=False)
+
+    metadata_service._do_manual_metatag("1", comicid="100")
+
+    assert original.exists()
+    assert rescanned == []
