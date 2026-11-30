@@ -472,7 +472,13 @@ def _remove_empty_cache_dir(module, cache_dir):
     if not os.path.isdir(cache_dir):
         logger.fdebug("%s Temporary cache directory already removed: %s" % (module, cache_dir))
         return
-    if os.listdir(cache_dir):
+    try:
+        entries = os.listdir(cache_dir)
+    except FileNotFoundError:
+        # Removed between the isdir() check and here: already cleaned up.
+        logger.fdebug("%s Temporary cache directory already removed: %s" % (module, cache_dir))
+        return
+    if entries:
         logger.fdebug("%s Temporary cache directory not empty, leaving it: %s" % (module, cache_dir))
         return
     logger.fdebug("%s Tidying up. Deleting temporary cache directory: %s" % (module, cache_dir))
