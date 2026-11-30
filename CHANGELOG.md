@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.65.1
+
+### Patch Changes
+
+- c1fec1d: Adding or refreshing a series no longer fails and leaves it stuck at "Loading". The annual lookup that runs on every add and refresh passed the wrong option name to the ComicVine search and crashed before the series finished loading.
+- 035ae6a: Bulk and series tagging now finish the whole batch when one issue can't be tagged. A damaged archive or a leftover temporary folder used to stop the run partway, leaving the remaining issues untagged; the failed issue is now logged and the rest are tagged. Tagging also no longer deletes the original file when the tagged copy can't be placed in the library, such as when the archive can't be read or the copy fails.
+- 7e445bf: Background jobs on Activity → Health no longer show "Scheduled run was missed" when Comicarr is busy. A job that starts a little late now runs instead of being skipped.
+
 ## 0.65.0
 
 ### Minor Changes
