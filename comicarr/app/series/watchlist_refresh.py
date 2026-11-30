@@ -773,6 +773,21 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
     logger.fdebug("Update complete")
 
 
+def _stored_epoch(value):
+    """Read ``jobhistory.last_date`` as epoch seconds, or ``None`` if unreadable.
+
+    The column is ``TEXT``, so SQLite hands the stored epoch back as a string
+    (#1592). An unreadable value is treated like a missing one.
+    """
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        logger.warn("[BACKFILL-UPDATE] Ignoring unreadable stored update point: %r" % (value,))
+        return None
+
+
 def run_scheduled_refresh(calledfrom=None, sched=False):
 
     last_date = None
@@ -789,7 +804,7 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
 
     last_runtimestamp = None
     if chk_time:
-        last_run = chk_time["last_date"]
+        last_run = _stored_epoch(chk_time["last_date"])
         last_date = chk_time["prev_run_datetime"]
         last_runtimestamp = chk_time["prev_run_timestamp"]
     elif runtime.current().db_backfill is True:
