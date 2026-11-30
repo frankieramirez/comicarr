@@ -403,6 +403,9 @@ def _do_manual_metatag(issueid, comicid=None, group=False):
                         logger.info(
                             "%s Sucessfully wrote metadata to .cbz (%s) - Continuing.." % (module, dst_filename)
                         )
+                    else:
+                        logger.warn("%s [%s] Unable to complete metatagging : %s [%s]" % (module, dst, e, e.errno))
+                        fail = True
                 except Exception as e:
                     logger.warn(
                         "%s [%s] Unable to complete metatagging : %s [%s]" % (module, secondary_folder, e, e.errno)

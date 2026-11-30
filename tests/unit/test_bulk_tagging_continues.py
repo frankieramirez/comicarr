@@ -118,3 +118,41 @@ def test_corrupt_archive_keeps_the_original(tmp_path, monkeypatch):
 
     assert original.exists()
     assert rescanned == []
+
+
+@pytest.mark.parametrize("multiple_dest_dirs", [None, "None"], ids=["unset", "string-None"])
+def test_failed_copy_keeps_the_original(tmp_path, monkeypatch, multiple_dest_dirs):
+    """The tagged copy can't be placed in the library and there is no secondary folder."""
+    from unittest.mock import MagicMock
+
+    from comicarr.app.core import runtime
+    from comicarr.app.metadata import tagging
+
+    original = tmp_path / "Example 001 (2020).cbr"
+    original.write_bytes(b"rar")
+    cache_dir = tmp_path / "comicarr_cache"
+    cache_dir.mkdir()
+    tagged = cache_dir / "Example 001 (2020).cbz"  # never created: the copy fails with ENOENT
+    issue = {
+        "ComicVersion": None,
+        "ComicLocation": str(tmp_path),
+        "ComicYear": "2020",
+        "AgeRating": None,
+        "ComicID": "100",
+        "ComicName": "Example",
+        "IssueID": "1",
+        "Location": original.name,
+    }
+    rescanned = []
+    monkeypatch.setattr(metadata_service.db, "raw_select_one", lambda *a, **k: issue)
+    monkeypatch.setattr(metadata_service, "cmtag_series_arguments", lambda *a, **k: {})
+    monkeypatch.setattr(tagging, "run", lambda *a, **k: str(tagged))
+    monkeypatch.setattr(metadata_service.series_rescan, "rescan_series", rescanned.append)
+    config = MagicMock(MULTIPLE_DEST_DIRS=multiple_dest_dirs)
+    monkeypatch.setattr(runtime.current(), "config", config, raising=False)
+
+    metadata_service._do_manual_metatag("1", comicid="100")
+
+    assert original.exists()
+    assert not (tmp_path / tagged.name).exists()
+    assert rescanned == []
