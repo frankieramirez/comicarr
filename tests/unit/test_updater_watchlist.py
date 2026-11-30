@@ -20,7 +20,7 @@ from comicarr.app.acquisition.runs import RunLedger
 from comicarr.app.common import dates as common_dates
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
-from comicarr.app.core.tables import issues, metadata
+from comicarr.app.core.tables import issues, jobhistory, metadata
 from comicarr.app.series import add, add_workers, folder_rescan, watchlist_refresh
 from comicarr.app.system import service as system_service
 
@@ -356,3 +356,36 @@ def test_watchlist_updater_keeps_annual_release_lookup_id_as_text(monkeypatch):
     release_id = next(iter(annual_lookup.compile().params.values()))
     assert release_id == "456"
     assert isinstance(release_id, str)
+
+
+def _run_db_updater_with_stored(monkeypatch, last_date):
+    """Run the scheduled DB Updater against a real SQLite jobhistory row.
+
+    ComicVine is stubbed to report an outage so the run stops right after it
+    picks its start date, which is what these tests check.
+    """
+    engine = create_engine("sqlite://")
+    metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            jobhistory.insert(),
+            {"JobName": "DB Updater", "prev_run_datetime": "2026-10-01 00:00:00", "last_date": last_date},
+        )
+    monkeypatch.setattr(watchlist_refresh.db, "get_engine", lambda: engine)
+    monkeypatch.setattr(watchlist_refresh.system_service, "job_management", MagicMock())
+    get_comic = MagicMock(return_value=False)
+    monkeypatch.setattr(watchlist_refresh.cv, "getComic", get_comic)
+
+    watchlist_refresh.run_scheduled_refresh(sched=True)
+
+    get_comic.assert_called_once()
+    return get_comic.call_args.kwargs["dateinfo"]
+
+
+def test_db_updater_reads_text_last_date(monkeypatch):
+    # jobhistory.last_date is TEXT, so SQLite returns the epoch as a string (#1592).
+    assert _run_db_updater_with_stored(monkeypatch, "1791798533") == "2026-10-12 09:48:53"
+
+
+def test_db_updater_falls_back_to_previous_run_when_last_date_unreadable(monkeypatch):
+    assert _run_db_updater_with_stored(monkeypatch, "not-a-timestamp") == "2026-10-01 00:00:00"
