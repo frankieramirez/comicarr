@@ -1298,7 +1298,20 @@ def torsend2client(seriesname, issue, seriesyear, linkit, site, pubhash=None, co
                             linkit = filepath = redir_url
                             logger.fdebug("Grabbed magnet link: %s" + linkit)
                         else:
-                            r = scraper.get(redir_url, stream=True)
+                            # The link can redirect more than once before the magnet (an indexer manager
+                            # in front of an indexer proxy), so follow each hop by hand and stop at the magnet.
+                            for _hop in range(5):
+                                r = scraper.get(redir_url, stream=True, allow_redirects=False)
+                                if r.status_code not in REDIRECT_STATUS_CODES:
+                                    break
+                                redir_url = r.headers["Location"]
+                                if redir_url.startswith("magnet"):
+                                    logger.info("Got a magnet url from redirect.")
+                                    linkit = filepath = redir_url
+                                    break
+                            else:
+                                logger.warn("Too many redirects fetching the torrent from %s" % site)
+                                return "fail"
         except Exception as e:
             logger.warn("Error fetching data from %s (%s): %s" % (site, url, e))
             return "fail"
