@@ -56,6 +56,34 @@ from comicarr.app.search.provider_config import provider_enabled
 from comicarr.app.series import service as series_service
 
 REDIRECT_STATUS_CODES = (301, 302, 303, 307, 308)
+# Redirects torsend2client follows by hand after the first one before it gives up on a torrent link. It used to
+# let requests follow them, so this is requests' own limit (requests.models.DEFAULT_REDIRECT_LIMIT).
+MAX_TORRENT_REDIRECTS = 30
+
+
+def _redirect_location(response):
+    """Return a redirect response's Location, or None when it has none.
+
+    http.client decodes header bytes as latin-1, but servers send UTF-8, so re-decode it the
+    way requests' own redirect handling does (Session.get_redirect_target).
+    """
+    location = response.headers.get("Location")
+    if location:
+        try:
+            location = location.encode("latin1").decode("utf8")
+        except UnicodeError:
+            pass
+    return location
+
+
+def _is_magnet(url):
+    return bool(url) and url.lower().startswith("magnet:")
+
+
+def _lowercase_magnet_scheme(url):
+    # The download clients and the rest of torsend2client only recognise a lowercase "magnet:".
+    return "magnet:" + url[len("magnet:") :]
+
 
 cfscrape = import_cfscrape()
 
@@ -1292,24 +1320,34 @@ def torsend2client(seriesname, issue, seriesyear, linkit, site, pubhash=None, co
                         url, params=payload, verify=verify, stream=True, headers=headers, allow_redirects=False
                     )
                     if r.status_code in REDIRECT_STATUS_CODES:
-                        redir_url = r.headers["Location"]
-                        if redir_url.startswith("magnet"):
+                        redir_url = _redirect_location(r)
+                        if _is_magnet(redir_url):
                             logger.info("Got a magnet url from redirect.")
-                            linkit = filepath = redir_url
+                            linkit = filepath = _lowercase_magnet_scheme(redir_url)
                             logger.fdebug("Grabbed magnet link: %s" + linkit)
                         else:
                             # The link can redirect more than once before the magnet (an indexer manager
                             # in front of an indexer proxy), so follow each hop by hand and stop at the magnet.
-                            for _hop in range(5):
+                            # A Location can be relative, so resolve it against the URL that sent it.
+                            # One request per further redirect, plus the one that answers without redirecting.
+                            for _hop in range(MAX_TORRENT_REDIRECTS + 1):
+                                if not redir_url:
+                                    r.close()
+                                    logger.warn("Redirect without a Location fetching the torrent from %s" % site)
+                                    return "fail"
+                                redir_url = urllib.parse.urljoin(r.url, redir_url)
+                                r.close()
                                 r = scraper.get(redir_url, stream=True, allow_redirects=False)
                                 if r.status_code not in REDIRECT_STATUS_CODES:
                                     break
-                                redir_url = r.headers["Location"]
-                                if redir_url.startswith("magnet"):
+                                redir_url = _redirect_location(r)
+                                if _is_magnet(redir_url):
                                     logger.info("Got a magnet url from redirect.")
-                                    linkit = filepath = redir_url
+                                    linkit = filepath = _lowercase_magnet_scheme(redir_url)
+                                    logger.fdebug("Grabbed magnet link: %s" % linkit)
                                     break
                             else:
+                                r.close()
                                 logger.warn("Too many redirects fetching the torrent from %s" % site)
                                 return "fail"
         except Exception as e:

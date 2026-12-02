@@ -9,18 +9,19 @@
 
 """A magnet link reached through more than one redirect is handed to the client.
 
-Indexer managers answer a torrent download with a redirect to
-the indexer's own link (often an indexer proxy), which then redirects to a
-``magnet:`` URI. ``torsend2client`` only checked the first redirect for a
-magnet; it fetched the second hop with redirects on, so ``requests`` tried to
-open the magnet itself and raised ``InvalidSchema`` ("No connection adapters
-were found"). The grab was then marked Failed.
+Indexer managers answer a torrent download with a redirect to the indexer's own link
+(often an indexer proxy), which then redirects to a ``magnet:`` URI. ``torsend2client``
+only checked the first redirect for a magnet; it fetched the second hop with redirects
+on, so ``requests`` tried to open the magnet itself and raised ``InvalidSchema`` ("No
+connection adapters were found"). The grab was then marked Failed.
 """
 
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
+import responses
 
 from comicarr.app.core import runtime
 from comicarr.app.search import rss_feeds as rsscheck
@@ -45,8 +46,9 @@ def torrent_client_configured(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _response(status, location=None, body=b""):
+def _response(url, status, location=None, body=b""):
     r = MagicMock()
+    r.url = url
     r.status_code = status
     r.headers = {"Location": location} if location else {}
     r.iter_content.return_value = [body] if body else []
@@ -68,7 +70,7 @@ def _scraper(routes):
                 raise requests.exceptions.InvalidSchema("No connection adapters were found for %r" % url)
             status, location, body = routes[url]
             if not (follow and location):
-                return _response(status, location, body)
+                return _response(url, status, location, body)
             url = location
         raise requests.exceptions.TooManyRedirects()
 
@@ -123,7 +125,7 @@ def test_torrent_file_behind_two_redirects_is_saved_and_sent(torrent_client_conf
     assert result != "fail"
     sent = qc.load_torrent.call_args.args[0]
     assert sent.startswith(str(cache_dir))
-    assert open(sent, "rb").read() == b"d8:announce...e"
+    assert Path(sent).read_bytes() == b"d8:announce...e"
 
 
 def test_endless_redirects_fail_without_sending(torrent_client_configured):
@@ -134,6 +136,207 @@ def test_endless_redirects_fail_without_sending(torrent_client_configured):
     qc = _qbittorrent()
 
     result = _send(_scraper(routes), qc)
+
+    assert result == "fail"
+    qc.load_torrent.assert_not_called()
+    assert list(cache_dir.iterdir()) == []
+
+
+# The fake scraper above can't resolve relative redirects the way requests does, so these use the real
+# scraper session with `responses` standing in for the network.
+
+
+def _send_with_real_scraper(qc):
+    with patch.object(rsscheck.qbittorrent, "TorrentClient", return_value=qc):
+        return rsscheck.torsend2client("Some Series", "1", "2020", MANAGER_URL, "Example Torznab")
+
+
+@responses.activate
+def test_relative_redirect_after_the_first_is_resolved(torrent_client_configured):
+    cache_dir = torrent_client_configured
+    responses.add(responses.GET, MANAGER_URL, status=302, headers={"Location": INDEXER_URL})
+    responses.add(responses.GET, INDEXER_URL, status=302, headers={"Location": "/files/item.torrent"})
+    responses.add(responses.GET, "https://indexer.example/files/item.torrent", status=200, body=b"d8:announce...e")
+    qc = _qbittorrent()
+
+    result = _send_with_real_scraper(qc)
+
+    assert result != "fail"
+    sent = qc.load_torrent.call_args.args[0]
+    assert sent.startswith(str(cache_dir))
+    assert Path(sent).read_bytes() == b"d8:announce...e"
+
+
+@responses.activate
+def test_relative_first_redirect_is_resolved(torrent_client_configured):
+    responses.add(responses.GET, MANAGER_URL, status=302, headers={"Location": "/dl/1.torrent"})
+    responses.add(responses.GET, "https://manager.example/dl/1.torrent", status=200, body=b"d8:announce...e")
+    qc = _qbittorrent()
+
+    result = _send_with_real_scraper(qc)
+
+    assert result != "fail"
+    assert Path(qc.load_torrent.call_args.args[0]).read_bytes() == b"d8:announce...e"
+
+
+@responses.activate
+def test_magnet_behind_two_redirects_with_the_real_scraper(torrent_client_configured):
+    responses.add(responses.GET, MANAGER_URL, status=302, headers={"Location": INDEXER_URL})
+    responses.add(responses.GET, INDEXER_URL, status=302, headers={"Location": MAGNET})
+    qc = _qbittorrent()
+
+    result = _send_with_real_scraper(qc)
+
+    assert result != "fail"
+    assert qc.load_torrent.call_args.args[0] == MAGNET
+
+
+@responses.activate
+def test_non_ascii_location_is_decoded_like_requests_does(torrent_client_configured):
+    # http.client hands header bytes over as latin-1; a server's UTF-8 Location arrives garbled.
+    garbled = "/files/Caf\u00e9 001.torrent".encode("utf8").decode("latin1")
+    responses.add(responses.GET, MANAGER_URL, status=302, headers={"Location": INDEXER_URL})
+    responses.add(responses.GET, INDEXER_URL, status=302, headers={"Location": garbled})
+    responses.add(
+        responses.GET, "https://indexer.example/files/Caf%C3%A9%20001.torrent", status=200, body=b"d8:announce...e"
+    )
+    qc = _qbittorrent()
+
+    result = _send_with_real_scraper(qc)
+
+    assert result != "fail"
+    assert Path(qc.load_torrent.call_args.args[0]).read_bytes() == b"d8:announce...e"
+
+
+@responses.activate
+def test_non_ascii_first_location_is_decoded_like_requests_does(torrent_client_configured):
+    garbled = "/files/Café 001.torrent".encode("utf8").decode("latin1")
+    responses.add(responses.GET, MANAGER_URL, status=302, headers={"Location": garbled})
+    responses.add(
+        responses.GET, "https://manager.example/files/Caf%C3%A9%20001.torrent", status=200, body=b"d8:announce...e"
+    )
+    qc = _qbittorrent()
+
+    result = _send_with_real_scraper(qc)
+
+    assert result != "fail"
+    assert Path(qc.load_torrent.call_args.args[0]).read_bytes() == b"d8:announce...e"
+
+
+@responses.activate
+def test_scheme_relative_redirect_is_resolved(torrent_client_configured):
+    responses.add(responses.GET, MANAGER_URL, status=302, headers={"Location": INDEXER_URL})
+    responses.add(responses.GET, INDEXER_URL, status=302, headers={"Location": "//cdn.example/item.torrent"})
+    responses.add(responses.GET, "https://cdn.example/item.torrent", status=200, body=b"d8:announce...e")
+    qc = _qbittorrent()
+
+    result = _send_with_real_scraper(qc)
+
+    assert result != "fail"
+    assert Path(qc.load_torrent.call_args.args[0]).read_bytes() == b"d8:announce...e"
+
+
+@responses.activate
+@pytest.mark.parametrize("further, succeeds", [(30, True), (31, False)])
+def test_redirect_limit_is_the_one_requests_applied(torrent_client_configured, further, succeeds):
+    # Before the hand-followed loop, requests followed every redirect after the first, up to 30 of them.
+    for url, (status, location, body) in _chain(further, (200, None, b"d8:announce...e")).items():
+        if location:
+            responses.add(responses.GET, url, status=status, headers={"Location": location})
+        else:
+            responses.add(responses.GET, url, status=status, body=body)
+    qc = _qbittorrent()
+
+    result = _send_with_real_scraper(qc)
+
+    assert (result != "fail") is succeeds
+    assert qc.load_torrent.called is succeeds
+
+
+def _chain(further, final):
+    """Routes for MANAGER_URL's redirect, then ``further`` more redirects, then ``final``."""
+    hops = ["https://indexer.example/hop/%d" % n for n in range(further + 1)]
+    routes = {MANAGER_URL: (302, hops[0], b"")}
+    for n, hop in enumerate(hops[:-1]):
+        routes[hop] = (302, hops[n + 1], b"")
+    routes[hops[-1]] = final
+    return routes
+
+
+@pytest.mark.parametrize("extra, succeeds", [(0, True), (1, False)])
+def test_torrent_file_at_the_redirect_limit(torrent_client_configured, extra, succeeds):
+    limit = rsscheck.MAX_TORRENT_REDIRECTS
+    scraper = _scraper(_chain(limit + extra, (200, None, b"d8:announce...e")))
+    qc = _qbittorrent()
+
+    result = _send(scraper, qc)
+
+    assert (result != "fail") is succeeds
+    assert qc.load_torrent.called is succeeds
+    assert scraper.get.call_count == 2 + limit
+
+
+@pytest.mark.parametrize("extra, succeeds", [(0, True), (1, False)])
+def test_magnet_at_the_redirect_limit(torrent_client_configured, extra, succeeds):
+    limit = rsscheck.MAX_TORRENT_REDIRECTS
+    scraper = _scraper(_chain(limit + extra, (302, MAGNET, b"")))
+    qc = _qbittorrent()
+
+    result = _send(scraper, qc)
+
+    assert (result != "fail") is succeeds
+    if succeeds:
+        assert qc.load_torrent.call_args.args[0] == MAGNET
+    assert scraper.get.call_count == 2 + limit
+
+
+def test_relative_path_starting_with_magnet_is_fetched_not_sent(torrent_client_configured):
+    cache_dir = torrent_client_configured
+    resolved = "https://indexer.example/1/magnets/1.torrent"
+    scraper = _scraper(
+        {
+            MANAGER_URL: (302, INDEXER_URL, b""),
+            INDEXER_URL: (302, "magnets/1.torrent", b""),
+            resolved: (200, None, b"d8:announce...e"),
+        }
+    )
+    qc = _qbittorrent()
+
+    result = _send(scraper, qc)
+
+    assert result != "fail"
+    sent = qc.load_torrent.call_args.args[0]
+    assert sent.startswith(str(cache_dir))
+    assert Path(sent).read_bytes() == b"d8:announce...e"
+
+
+@pytest.mark.parametrize("redirects", [1, 2])
+def test_uppercase_magnet_scheme_is_sent_as_a_magnet(torrent_client_configured, tmp_path, monkeypatch, redirects):
+    cache_dir = torrent_client_configured
+    work_dir = tmp_path / "cwd"
+    work_dir.mkdir()
+    monkeypatch.chdir(work_dir)
+    upper = MAGNET.replace("magnet:", "MAGNET:", 1)
+    if redirects == 1:
+        routes = {MANAGER_URL: (302, upper, b"")}
+    else:
+        routes = {MANAGER_URL: (302, INDEXER_URL, b""), INDEXER_URL: (302, upper, b"")}
+    qc = _qbittorrent()
+
+    result = _send(_scraper(routes), qc)
+
+    assert result != "fail"
+    assert qc.load_torrent.call_args.args[0] == MAGNET
+    assert list(work_dir.iterdir()) == []
+    assert [p for p in cache_dir.iterdir() if p != work_dir] == []
+
+
+def test_redirect_without_location_fails_without_sending(torrent_client_configured):
+    cache_dir = torrent_client_configured
+    scraper = _scraper({MANAGER_URL: (302, INDEXER_URL, b""), INDEXER_URL: (302, None, b"")})
+    qc = _qbittorrent()
+
+    result = _send(scraper, qc)
 
     assert result == "fail"
     qc.load_torrent.assert_not_called()
