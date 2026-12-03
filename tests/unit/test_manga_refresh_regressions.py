@@ -473,7 +473,7 @@ class TestMangaRefreshPreservesLibraryState:
             "comicarr.app.manga.mangadex.get_all_chapters",
             lambda _id: [{"chapter": "1", "title": "Romance Dawn", "publish_at": "1997-07-22T00:00:00"}],
         )
-        monkeypatch.setattr("comicarr.app.manga.mangadex.get_total_chapter_count", lambda _id: 1)
+        monkeypatch.setattr("comicarr.app.manga.mangadex.get_highest_chapter_number", lambda _id: 1)
 
         manga_add._populate_manga_chapters(
             "mal-13",
