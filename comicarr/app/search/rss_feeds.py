@@ -1329,15 +1329,32 @@ def torsend2client(seriesname, issue, seriesyear, linkit, site, pubhash=None, co
                             # The link can redirect more than once before the magnet (an indexer manager
                             # in front of an indexer proxy), so follow each hop by hand and stop at the magnet.
                             # A Location can be relative, so resolve it against the URL that sent it.
+                            # Credentials in the link's or a hop's URL carry on to later hops on the same host,
+                            # scheme and port, and are dropped when a hop leaves them, by requests' own rule
+                            # (Session.should_strip_auth). Credentials in a hop's own URL replace carried ones.
                             # One request per further redirect, plus the one that answers without redirecting.
+                            hop_auth = requests.utils.get_auth_from_url(r.url)
+                            if not any(hop_auth):
+                                hop_auth = None
                             for _hop in range(MAX_TORRENT_REDIRECTS + 1):
                                 if not redir_url:
                                     r.close()
                                     logger.warn("Redirect without a Location fetching the torrent from %s" % site)
                                     return "fail"
                                 redir_url = urllib.parse.urljoin(r.url, redir_url)
+                                # Decide about credentials on the URL the request will really go to: urlparse and
+                                # urllib3 disagree on some malformed hosts (a backslash before "@"), and the request
+                                # follows urllib3, as browsers do.
+                                sent_url = requests.Request("GET", redir_url).prepare().url
+                                url_auth = requests.utils.get_auth_from_url(sent_url)
+                                if any(url_auth) or (
+                                    hop_auth is not None and scraper.should_strip_auth(r.url, sent_url)
+                                ):
+                                    hop_auth = None
                                 r.close()
-                                r = scraper.get(redir_url, stream=True, allow_redirects=False)
+                                r = scraper.get(redir_url, stream=True, allow_redirects=False, auth=hop_auth)
+                                if any(url_auth):
+                                    hop_auth = url_auth
                                 if r.status_code not in REDIRECT_STATUS_CODES:
                                     break
                                 redir_url = _redirect_location(r)

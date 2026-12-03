@@ -16,6 +16,9 @@ on, so ``requests`` tried to open the magnet itself and raised ``InvalidSchema``
 connection adapters were found"). The grab was then marked Failed.
 """
 
+import base64
+import re
+import urllib.parse
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -146,9 +149,9 @@ def test_endless_redirects_fail_without_sending(torrent_client_configured):
 # scraper session with `responses` standing in for the network.
 
 
-def _send_with_real_scraper(qc):
+def _send_with_real_scraper(qc, url=MANAGER_URL):
     with patch.object(rsscheck.qbittorrent, "TorrentClient", return_value=qc):
-        return rsscheck.torsend2client("Some Series", "1", "2020", MANAGER_URL, "Example Torznab")
+        return rsscheck.torsend2client("Some Series", "1", "2020", url, "Example Torznab")
 
 
 @responses.activate
@@ -251,6 +254,184 @@ def test_redirect_limit_is_the_one_requests_applied(torrent_client_configured, f
 
     assert (result != "fail") is succeeds
     assert qc.load_torrent.called is succeeds
+
+
+def _basic(user, password):
+    return "Basic " + base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
+
+
+ITEM_ROUTE = re.compile(r"https?://(user:secret@)?(indexer|cdn)\.example(:8443)?/(files/)?item\.torrent")
+
+
+def _recording(sent, status, headers=None, body=b""):
+    def callback(request):
+        sent.append(request.headers.get("Authorization"))
+        return (status, headers or {}, body)
+
+    return callback
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    "target, kept",
+    [
+        ("/files/item.torrent", True),
+        ("https://indexer.example/files/item.torrent", True),
+        ("https://cdn.example/item.torrent", False),
+        ("http://indexer.example/files/item.torrent", False),
+        ("https://indexer.example:8443/files/item.torrent", False),
+    ],
+)
+def test_credentials_in_a_redirect_follow_the_rules_requests_applied(torrent_client_configured, target, kept):
+    # Before the hand-followed loop, requests kept a redirect's credentials for later hops on the same host,
+    # scheme and port, and dropped them when a hop left them (Session.should_strip_auth).
+    sent = []
+    responses.add(
+        responses.GET, MANAGER_URL, status=302, headers={"Location": "https://user:secret@indexer.example/start"}
+    )
+    responses.add_callback(
+        responses.GET,
+        re.compile(r"https://(user:secret@)?indexer\.example/start"),
+        callback=_recording(sent, 302, {"Location": target}),
+    )
+    responses.add_callback(responses.GET, ITEM_ROUTE, callback=_recording(sent, 200, body=b"d8:announce...e"))
+    qc = _qbittorrent()
+
+    result = _send_with_real_scraper(qc)
+
+    assert result != "fail"
+    assert sent == [_basic("user", "secret"), _basic("user", "secret") if kept else None]
+
+
+@responses.activate
+def test_dropped_credentials_do_not_come_back_on_the_original_host(torrent_client_configured):
+    sent = []
+    responses.add(
+        responses.GET, MANAGER_URL, status=302, headers={"Location": "https://user:secret@indexer.example/start"}
+    )
+    responses.add_callback(
+        responses.GET,
+        re.compile(r"https://(user:secret@)?indexer\.example/start"),
+        callback=_recording(sent, 302, {"Location": "https://cdn.example/hop"}),
+    )
+    responses.add_callback(
+        responses.GET,
+        "https://cdn.example/hop",
+        callback=_recording(sent, 302, {"Location": "https://indexer.example/files/item.torrent"}),
+    )
+    responses.add_callback(responses.GET, ITEM_ROUTE, callback=_recording(sent, 200, body=b"d8:announce...e"))
+    qc = _qbittorrent()
+
+    result = _send_with_real_scraper(qc)
+
+    assert result != "fail"
+    assert sent == [_basic("user", "secret"), None, None]
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    "target, kept",
+    [("https://manager.example/files/item.torrent", True), ("https://cdn.example/item.torrent", False)],
+)
+def test_credentials_in_the_link_carry_on_to_same_host_hops(torrent_client_configured, target, kept):
+    sent = []
+    link = "https://user:secret@manager.example/dl"
+    responses.add_callback(
+        responses.GET,
+        re.compile(r"https://(user:secret@)?manager\.example/dl"),
+        callback=_recording(sent, 302, {"Location": target}),
+    )
+    responses.add_callback(
+        responses.GET,
+        re.compile(r"https://(user:secret@)?(manager|cdn)\.example/(files/)?item\.torrent"),
+        callback=_recording(sent, 200, body=b"d8:announce...e"),
+    )
+    qc = _qbittorrent()
+
+    result = _send_with_real_scraper(qc, link)
+
+    assert result != "fail"
+    assert sent == [_basic("user", "secret"), _basic("user", "secret") if kept else None]
+
+
+@responses.activate
+def test_credentials_in_a_redirect_replace_the_carried_ones(torrent_client_configured):
+    sent = []
+    responses.add_callback(
+        responses.GET,
+        re.compile(r"https://(user:secret@)?manager\.example/dl"),
+        callback=_recording(sent, 302, {"Location": "https://u2:p2@manager.example/mid"}),
+    )
+    responses.add_callback(
+        responses.GET,
+        re.compile(r"https://(u2:p2@)?manager\.example/mid"),
+        callback=_recording(sent, 302, {"Location": "/files/item.torrent"}),
+    )
+    responses.add_callback(
+        responses.GET,
+        re.compile(r"https://(u2:p2@)?manager\.example/files/item\.torrent"),
+        callback=_recording(sent, 200, body=b"d8:announce...e"),
+    )
+    qc = _qbittorrent()
+
+    result = _send_with_real_scraper(qc, "https://user:secret@manager.example/dl")
+
+    assert result != "fail"
+    assert sent == [_basic("user", "secret"), _basic("u2", "p2"), _basic("u2", "p2")]
+
+
+def _recording_hosts(sent):
+    def callback(request):
+        sent.append((urllib.parse.urlsplit(request.url).hostname, request.headers.get("Authorization")))
+        return (200, {}, b"d8:announce...e")
+
+    return callback
+
+
+@responses.activate
+@pytest.mark.parametrize("location", ["https://cdn.example\\@indexer.example/f", "//cdn.example\\@indexer.example/f"])
+def test_a_backslash_before_at_does_not_send_credentials_to_another_host(torrent_client_configured, location):
+    # urlparse reads the host after "@", urllib3 (and a browser) the one before the backslash. The request goes
+    # where urllib3 sends it, so the credentials must be dropped for it.
+    sent = []
+    responses.add(
+        responses.GET, MANAGER_URL, status=302, headers={"Location": "https://user:secret@indexer.example/start"}
+    )
+    responses.add_callback(
+        responses.GET,
+        re.compile(r"https://(user:secret@)?indexer\.example/start"),
+        callback=_recording(sent, 302, {"Location": location}),
+    )
+    responses.add_callback(
+        responses.GET, re.compile(r"https://[^/]*(indexer|cdn)\.example/.*"), callback=_recording_hosts(sent)
+    )
+    qc = _qbittorrent()
+
+    result = _send_with_real_scraper(qc)
+
+    assert result != "fail"
+    assert sent[0] == _basic("user", "secret")
+    assert sent[1:] == [("cdn.example", None)]
+
+
+@responses.activate
+def test_a_backslash_before_at_does_not_send_the_link_credentials_to_another_host(torrent_client_configured):
+    sent = []
+    responses.add_callback(
+        responses.GET,
+        re.compile(r"https://(user:secret@)?manager\.example/dl"),
+        callback=_recording(sent, 302, {"Location": "https://cdn.example\\@manager.example/f"}),
+    )
+    responses.add_callback(
+        responses.GET, re.compile(r"https://[^/]*(manager|cdn)\.example/.*"), callback=_recording_hosts(sent)
+    )
+    qc = _qbittorrent()
+
+    result = _send_with_real_scraper(qc, "https://user:secret@manager.example/dl")
+
+    assert result != "fail"
+    assert sent[0] == _basic("user", "secret")
+    assert sent[1:] == [("cdn.example", None)]
 
 
 def _chain(further, final):
