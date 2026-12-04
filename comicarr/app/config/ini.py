@@ -1499,6 +1499,7 @@ class Config(object):
                 if ",," in self.IGNORED_PUBLISHERS:
                     bp = "None"
                 else:
+                    self.IGNORED_PUBLISHERS = self.get_ignored_pubs()
                     bp = ", ".join(self.IGNORED_PUBLISHERS)
             config.set("CV", "ignored_publishers", bp)
         else:
@@ -2230,6 +2231,8 @@ class Config(object):
         return xx_newzcat, xx_torzcat
 
     def get_ignored_pubs(self):
+        if isinstance(self.IGNORED_PUBLISHERS, list):
+            return self.IGNORED_PUBLISHERS
         if all([self.IGNORED_PUBLISHERS is not None, self.IGNORED_PUBLISHERS != "", len(self.IGNORED_PUBLISHERS) != 0]):
             if ",," not in self.IGNORED_PUBLISHERS:
                 ignored_pubs = [x.strip() for x in self.IGNORED_PUBLISHERS.split(",")]
