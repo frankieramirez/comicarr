@@ -35,7 +35,7 @@ def _search_environment(monkeypatch):
             ENABLE_TORRENTS=False,
         ),
     )
-    monkeypatch.setattr(evaluation, "generate_id", lambda _provider, identity, _name: str(identity))
+    monkeypatch.setattr(evaluation, "generate_id", lambda _provider, identity, _name, **_kwargs: str(identity))
 
 
 def _info(**overrides):
