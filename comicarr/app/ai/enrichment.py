@@ -29,6 +29,7 @@ from comicarr.app.ai.sanitize import sanitize_input, spotlight_wrap
 from comicarr.app.ai.schemas import MetadataEnrichment
 from comicarr.app.ai.structured import request_structured
 from comicarr.app.core import logger
+from comicarr.app.metadata import comicinfo
 
 ENRICHABLE_FIELDS = ["Genre", "AgeRating"]
 
@@ -145,8 +146,11 @@ def enrich_metadata(cbz_path, issue_id):
 
 
 def _read_comicinfo(cbz_path):
-    """Read ComicInfo.xml from a CBZ file. Returns dict of field->value or None."""
+    """Read ComicInfo.xml from a CBZ file. Returns dict of field->value, or None (a RAR archive is not read)."""
     try:
+        if comicinfo.archive_kind(cbz_path) == "rar":
+            logger.fdebug("[AI-ENRICH] Not reading ComicInfo.xml from RAR archive %s" % cbz_path)
+            return None
         with zipfile.ZipFile(cbz_path, "r") as zf:
             if "ComicInfo.xml" not in zf.namelist():
                 return None
