@@ -1093,7 +1093,7 @@ class EvaluationSession:
                     entry["filename"] = entry["title"]
                 nzbid = entry["id"]
             else:
-                nzbid = generate_id(provider_stat, entry["link"], ComicName)
+                nzbid = generate_id(provider_stat, entry["link"], ComicName, guid=entry.get("id"))
             if all([manual is not True, alt_match is False]):
                 downloadit = True
             else:
@@ -1280,7 +1280,7 @@ class EvaluationSession:
                             if "details" in entry["id"]:
                                 nzbid = generate_id(provider_stat, entry["id"], ComicName)
                             else:
-                                nzbid = generate_id(provider_stat, entry["link"], ComicName)
+                                nzbid = generate_id(provider_stat, entry["link"], ComicName, guid=entry.get("id"))
                         except Exception:
                             nzbid = generate_id(provider_stat, entry["link"], ComicName)
                     if all([manual is not True, alt_match is False]):
