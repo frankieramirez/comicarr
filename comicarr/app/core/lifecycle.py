@@ -29,6 +29,7 @@ process state lives on ``AppContext`` (docs/architecture/runtime-context.md).
 import datetime
 import json
 import os
+import secrets
 import shutil
 import sys
 import threading
@@ -97,6 +98,29 @@ def ensure_sab_completed_reconcile():
     )
     logger.info("[SAB-RECONCILE] Checking completed SABnzbd history every %s minutes." % INTERVAL_MINUTES)
     return job
+
+
+def _ensure_api_key(config):
+    """Generate an API key when none is usable, and save it so it survives a restart."""
+    if config.API_KEY and len(config.API_KEY) == 32:
+        return
+
+    api_key = secrets.token_hex(16)
+    try:
+        saved = config.apply_transaction({"api_key": api_key, "api_enabled": True}, configure=False)
+    except Exception as e:
+        logger.error("[STARTUP] Saving the auto-generated API key failed: %s" % e)
+        saved = False
+    if saved:
+        logger.info("[STARTUP] No valid API key was set - auto-generated a new API key")
+        return
+
+    config.API_KEY = api_key
+    config.API_ENABLED = True
+    logger.warn(
+        "[STARTUP] No valid API key was set - auto-generated a new API key, but it could not be saved "
+        "to config.ini and will not survive a restart"
+    )
 
 
 def initialize(config_file):
@@ -198,17 +222,9 @@ def initialize(config_file):
                     logger.info("Synology Parsing Fix already implemented. No changes required at this time.")
 
             if runtime.current().sse_key is None:
-                import secrets
-
                 runtime.current().sse_key = secrets.token_hex(16)
 
-            if not runtime.current().config.API_KEY or len(runtime.current().config.API_KEY) != 32:
-                import secrets
-
-                runtime.current().config.API_KEY = secrets.token_hex(16)
-                runtime.current().config.API_ENABLED = True
-                runtime.current().config.WRITE_THE_CONFIG = True
-                logger.info("[STARTUP] API key was not set - auto-generated a new API key")
+            _ensure_api_key(runtime.current().config)
 
             from comicarr.app.downloads.ddl import external_server as des
 
