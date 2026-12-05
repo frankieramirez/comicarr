@@ -45,6 +45,7 @@ def _torrent_or_ddl_provider(provider):
     """Whether a stored Failed Provider names a torrent or DDL source. False when it can't be told."""
     from comicarr.app.downloads.journal import normalize_provider
     from comicarr.app.search.provider_config import providers_from_config
+    from comicarr.app.search.prowlarr import PROWLARR_NAME, PROWLARR_USENET_NAME
 
     labelled = re.sub(r"\[RSS\]", "", str(provider or ""), flags=re.IGNORECASE).strip().lower()
     if labelled.endswith(("(newznab)", "(torznab)")):
@@ -52,11 +53,14 @@ def _torrent_or_ddl_provider(provider):
     name = normalize_provider(provider)
     if name in ("32p", "wwt", "dem", "ddl") or name.startswith("ddl("):
         return True
-    # A torrent handoff failure stores the indexer's bare name.
+    # A torrent handoff failure stores the indexer's bare name: a configured Torznab name, the "Torznab N" fallback
+    # of an unnamed entry, or the built-in Prowlarr indexer, which is not in EXTRA_TORZNABS.
     config = runtime.current().config
     torznabs = {normalize_provider(p.name) for p in providers_from_config(config, "torznab")}
+    torznabs.add(normalize_provider(PROWLARR_NAME))
     newznabs = {normalize_provider(p.name) for p in providers_from_config(config, "newznab")}
-    return name in torznabs and name not in newznabs
+    newznabs.add(normalize_provider(PROWLARR_USENET_NAME))
+    return (name in torznabs or re.fullmatch(r"torznab \d+", name) is not None) and name not in newznabs
 
 
 def resolve_failed_release_key(
