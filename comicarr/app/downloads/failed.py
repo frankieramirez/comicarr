@@ -35,6 +35,30 @@ FAIL_REASON_NO_AUTO_HANDLING = "download_failed_no_auto_handling"
 STATUS_RETRIED = "retried"
 
 
+def _release_name_key(name):
+    """The letters and digits of a release name, lowercased, without a trailing .nzb, .cbr or .cbz."""
+    name = re.sub(r"\.(nzb|cbr|cbz)$", "", str(name or "").strip(), flags=re.IGNORECASE)
+    return re.sub(r"[\W_]", "", name.lower())
+
+
+def _torrent_or_ddl_provider(provider):
+    """Whether a stored Failed Provider names a torrent or DDL source. False when it can't be told."""
+    from comicarr.app.downloads.journal import normalize_provider
+    from comicarr.app.search.provider_config import providers_from_config
+
+    labelled = re.sub(r"\[RSS\]", "", str(provider or ""), flags=re.IGNORECASE).strip().lower()
+    if labelled.endswith(("(newznab)", "(torznab)")):
+        return labelled.endswith("(torznab)")
+    name = normalize_provider(provider)
+    if name in ("32p", "wwt", "dem", "ddl") or name.startswith("ddl("):
+        return True
+    # A torrent handoff failure stores the indexer's bare name.
+    config = runtime.current().config
+    torznabs = {normalize_provider(p.name) for p in providers_from_config(config, "torznab")}
+    newznabs = {normalize_provider(p.name) for p in providers_from_config(config, "newznab")}
+    return name in torznabs and name not in newznabs
+
+
 def resolve_failed_release_key(
     journal_release_key=None,
     issueid=None,
@@ -376,6 +400,21 @@ class FailedProcessor(object):
             self.valreturn.append({"self.log": self.log, "mode": "stop"})
             return self.queue.put(self.valreturn)
 
+    def _failed_under_same_name(self):
+        """The Failed row of this issue, torrent and DDL rows aside, with this release's name, or None."""
+        name_key = _release_name_key(self.nzb_name)
+        if not name_key or not self.issueid:
+            return None
+        stmt = select(failed).where(failed.c.IssueID == str(self.issueid), failed.c.Status == "Failed")
+        for row in db.select_all(stmt):
+            if _release_name_key(row["NZBName"]) == name_key and not _torrent_or_ddl_provider(row["Provider"]):
+                logger.info(
+                    "[FAILED_DOWNLOAD_CHECKER] %s already failed for this issue as %s [%s]"
+                    % (self.nzb_name, row["Provider"], row["ID"])
+                )
+                return row
+        return None
+
     def failed_check(self):
 
         module = "[FAILED_DOWNLOAD_CHECKER]"
@@ -392,6 +431,9 @@ class FailedProcessor(object):
             with db.get_engine().connect() as conn:
                 stmt = select(failed).where(failed.c.ID == self.id)
                 chk_fail = next((dict(row._mapping) for row in conn.execute(stmt)), None)
+
+        if chk_fail is None:
+            chk_fail = self._failed_under_same_name()
 
         if chk_fail is None:
             logger.info(module + " Successfully marked this download as Good for downloadable content")
