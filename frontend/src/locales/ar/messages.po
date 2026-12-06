@@ -443,6 +443,10 @@ msgstr "{count, plural, one {يبقى ملف واحد قابلًا للقراء�
 msgid "{count, plural, one {# file} other {# files}}"
 msgstr "{count, plural, one {ملف واحد} two {ملفان} few {# ملفات} many {# ملفًا} other {# ملف}}"
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "{count, plural, one {# issue: {reason}} other {# issues: {reason}}}"
+msgstr "{count, plural, one {عدد واحد: {reason}} two {عددان: {reason}} few {# أعداد: {reason}} many {# عددًا: {reason}} other {# عدد: {reason}}}"
+
 #: src/components/search/SearchResultsTable.tsx
 msgid "{count, plural, one {# issue} other {# issues}}"
 msgstr "{count, plural, one {عدد واحد} two {عددان} few {# أعداد} many {# عددًا} other {# عدد}}"
@@ -625,6 +629,10 @@ msgstr "{emptyEyebrow} · مُصفّى"
 #: src/components/series/MangaVolumes.tsx
 msgid "{estimated, plural, one {MangaDex doesn't list the chapters for # volume, so its range is estimated from the volumes around it. A volume you have covers the chapters in its range. If a range is off, set the chapter that volume ends at.} other {MangaDex doesn't list the chapters for # volumes, so their ranges are estimated from the volumes around them. A volume you have covers the chapters in its range. If a range is off, set the chapter that volume ends at.}}"
 msgstr "{estimated, plural, one {لا يذكر MangaDex فصول مجلد واحد، لذلك يُقدَّر نطاقه من المجلدات المجاورة. المجلد الذي لديك يغطي الفصول ضمن نطاقه. إذا كان النطاق غير صحيح، حدّد الفصل الذي ينتهي عنده ذلك المجلد.} two {لا يذكر MangaDex فصول # من المجلدات، لذلك تُقدَّر نطاقاتها من المجلدات المجاورة. المجلد الذي لديك يغطي الفصول ضمن نطاقه. إذا كان النطاق غير صحيح، حدّد الفصل الذي ينتهي عنده ذلك المجلد.} few {لا يذكر MangaDex فصول # من المجلدات، لذلك تُقدَّر نطاقاتها من المجلدات المجاورة. المجلد الذي لديك يغطي الفصول ضمن نطاقه. إذا كان النطاق غير صحيح، حدّد الفصل الذي ينتهي عنده ذلك المجلد.} many {لا يذكر MangaDex فصول # من المجلدات، لذلك تُقدَّر نطاقاتها من المجلدات المجاورة. المجلد الذي لديك يغطي الفصول ضمن نطاقه. إذا كان النطاق غير صحيح، حدّد الفصل الذي ينتهي عنده ذلك المجلد.} other {لا يذكر MangaDex فصول # من المجلدات، لذلك تُقدَّر نطاقاتها من المجلدات المجاورة. المجلد الذي لديك يغطي الفصول ضمن نطاقه. إذا كان النطاق غير صحيح، حدّد الفصل الذي ينتهي عنده ذلك المجلد.}}"
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "{failed, plural, one {“{verb}” did not work for # issue.} other {“{verb}” did not work for # issues.}}"
+msgstr "{failed, plural, one {لم ينجح «{verb}» مع عدد واحد.} two {لم ينجح «{verb}» مع عددين.} few {لم ينجح «{verb}» مع # أعداد.} many {لم ينجح «{verb}» مع # عددًا.} other {لم ينجح «{verb}» مع # عدد.}}"
 
 #: src/components/activity/health/HealthView.tsx
 msgid "{failing} of {length} failing"
@@ -1684,6 +1692,10 @@ msgstr "السماح بأدوات الكتابة"
 msgid "Almost done"
 msgstr "اقتربنا من الانتهاء"
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "Already handled. Refresh to update the list."
+msgstr "تمت المعالجة بالفعل. حدّث الصفحة لتحديث القائمة."
+
 #: src/components/discover/RecommendationCard.tsx
 #: src/components/search/SearchAddButton.tsx
 msgid "An error occurred while adding the series."
@@ -2663,6 +2675,10 @@ msgstr "تعذّر على Comicarr حفظ هذا التصنيف. حاول مرة
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr couldn't finish this."
 msgstr "تعذّر على Comicarr إكمال هذا."
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "Comicarr did not say why."
+msgstr "لم يذكر Comicarr السبب."
 
 #: src/components/activity/attention/ImportManuallyDialog.tsx
 msgid "Comicarr doesn't know where this download went. Enter the folder and name yourself."
@@ -5994,6 +6010,10 @@ msgstr "لا يوجد عميل تنزيل بعد. أضف واحدًا ليكون
 msgid "No download client, so nothing can be downloaded"
 msgstr "لا يوجد عميل تنزيل، لذا لا يمكن تنزيل أي شيء"
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "No download folder is recorded. Use Import manually to choose the files."
+msgstr "لا يوجد مجلد تنزيل مسجَّل. استخدم «استيراد يدوي» لاختيار الملفات."
+
 #: src/pages/ActivityPage.tsx
 msgid "No download history"
 msgstr "لا يوجد سجل تنزيلات"
@@ -8315,6 +8335,10 @@ msgstr "جارٍ البحث عن {label}"
 msgid "Searching for this issue again."
 msgstr "جارٍ البحث عن هذا العدد مجددًا."
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "Searching is blocked right now. Check Activity → Health for the cause."
+msgstr "البحث محظور حاليًا. راجع السبب في النشاط ← السلامة."
+
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Searching providers"
 msgstr "جارٍ البحث لدى المزوّدين"
@@ -9134,6 +9158,10 @@ msgstr "تعذّر الوصول إلى مجلد التنزيل"
 msgid "the download failed"
 msgstr "فشل التنزيل"
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "The download folder is gone or outside your download folders. Search again, or use Import manually to choose another folder."
+msgstr "مجلد التنزيل لم يعد موجودًا أو يقع خارج مجلدات التنزيل لديك. ابحث مجددًا أو استخدم «استيراد يدوي» لاختيار مجلد آخر."
+
 #: src/components/activity/timeline/sentences.ts
 msgid "the downloaded file failed its integrity check"
 msgstr "فشل الملف المُنزَّل في فحص السلامة"
@@ -9158,6 +9186,14 @@ msgstr "تذكر الملفات أكثر من سنة ({years})، لذا قد ل�
 msgid "The Folder Monitor checks these folders for finished downloads and imports them."
 msgstr "يفحص مراقب المجلدات هذه المجلدات بحثًا عن التنزيلات المكتملة ويستوردها."
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "The import could not be queued."
+msgstr "تعذّر إضافة الاستيراد إلى قائمة الانتظار."
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "The issue is no longer in your library."
+msgstr "هذا العدد لم يعد في مكتبتك."
+
 #: src/pages/IssueDetailPage.tsx
 msgid "The last search found nothing for this issue."
 msgstr "لم يجد البحث الأخير شيئًا لهذا العدد."
@@ -9181,6 +9217,10 @@ msgstr "قائمة المراجعة خالية. افحص صندوق الوارد
 #: src/components/activity/health/HealthView.tsx
 msgid "The scheduler isn't running, so no background jobs are scheduled."
 msgstr "المجدول لا يعمل، لذا لا توجد مهام خلفية مجدولة."
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "The search could not be started."
+msgstr "تعذّر بدء البحث."
 
 #: src/pages/SeriesDetailPage.tsx
 msgid "The search preview did not return a result."
@@ -9250,6 +9290,10 @@ msgstr "هذه الصفوف في مراحل مختلفة — لا يوجد إج�
 #: src/components/ai/ChatActionCard.tsx
 msgid "This action could not be prepared."
 msgstr "تعذّر تحضير هذا الإجراء."
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "This action does not apply to this problem."
+msgstr "هذا الإجراء لا ينطبق على هذه المشكلة."
 
 #: src/components/storyarcs/ArcMissingSeries.tsx
 msgid "This arc reads through series you don't track yet. Add them and Comicarr marks just the issues the arc needs as Wanted."

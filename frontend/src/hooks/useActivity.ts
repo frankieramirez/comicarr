@@ -4,7 +4,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
 import {
   ACTIVITY_BAND_QUERY_KEY,
   ACTIVITY_IN_FLIGHT_QUERY_KEY,
@@ -37,6 +37,8 @@ export interface BandBatchResultRow {
   ok: boolean;
   status?: string | null;
   error?: string | null;
+  /** Why this row failed, as a stable code the UI translates (#1616). */
+  problem?: string | null;
 }
 
 export interface BandBatchResult {
@@ -331,6 +333,29 @@ export function useActivityBand(scope: ActivityScope = {}) {
  * lets the caller phrase "Retried 13 of 16". Only a malformed request or a
  * wholly failed batch rejects.
  */
+/**
+ * A batch in which no row could be resolved. The server answers 409 and still
+ * sends one result per row; this carries them to the caller so it can say why
+ * each row failed instead of only that all of them did (#1616).
+ */
+export class BandBatchError extends Error {
+  result: BandBatchResult;
+
+  constructor(message: string, result: BandBatchResult) {
+    super(message);
+    this.name = "BandBatchError";
+    this.result = result;
+  }
+}
+
+/** The per-row report inside a failed resolve response, when it has one. */
+export function batchResultFromError(error: unknown): BandBatchResult | null {
+  if (!(error instanceof ApiError)) return null;
+  const body = error.body;
+  if (!body || !Array.isArray(body.results)) return null;
+  return body as unknown as BandBatchResult;
+}
+
 export function useBandBatchResolution() {
   const queryClient = useQueryClient();
   return useMutation<
@@ -339,15 +364,17 @@ export function useBandBatchResolution() {
     { releaseKeys: string[]; action: BandResolutionAction }
   >({
     mutationFn: async ({ releaseKeys, action }) => {
-      const result = await apiRequest<BandBatchResult>(
-        "POST",
-        "/api/attention/resolve",
-        { action, release_keys: releaseKeys },
-      );
-      if (!result.success) {
-        throw new Error(result.error || `Unable to ${action} these items.`);
+      try {
+        return await apiRequest<BandBatchResult>(
+          "POST",
+          "/api/attention/resolve",
+          { action, release_keys: releaseKeys },
+        );
+      } catch (error) {
+        const result = batchResultFromError(error);
+        if (result) throw new BandBatchError((error as Error).message, result);
+        throw error;
       }
-      return result;
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ACTIVITY_BAND_QUERY_KEY });

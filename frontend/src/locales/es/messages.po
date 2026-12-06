@@ -443,6 +443,10 @@ msgstr "{count, plural, one {# archivo sigue disponible donde estaba.} other {# 
 msgid "{count, plural, one {# file} other {# files}}"
 msgstr "{count, plural, one {# archivo} other {# archivos}}"
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "{count, plural, one {# issue: {reason}} other {# issues: {reason}}}"
+msgstr "{count, plural, one {# número: {reason}} other {# números: {reason}}}"
+
 #: src/components/search/SearchResultsTable.tsx
 msgid "{count, plural, one {# issue} other {# issues}}"
 msgstr "{count, plural, one {# número} other {# números}}"
@@ -625,6 +629,10 @@ msgstr "{emptyEyebrow} · FILTRADO"
 #: src/components/series/MangaVolumes.tsx
 msgid "{estimated, plural, one {MangaDex doesn't list the chapters for # volume, so its range is estimated from the volumes around it. A volume you have covers the chapters in its range. If a range is off, set the chapter that volume ends at.} other {MangaDex doesn't list the chapters for # volumes, so their ranges are estimated from the volumes around them. A volume you have covers the chapters in its range. If a range is off, set the chapter that volume ends at.}}"
 msgstr "{estimated, plural, one {MangaDex no indica los capítulos de # volumen, así que su rango se estima a partir de los volúmenes cercanos. Un volumen que tienes cubre los capítulos de su rango. Si un rango no es correcto, indica el capítulo en el que termina ese volumen.} other {MangaDex no indica los capítulos de # volúmenes, así que sus rangos se estiman a partir de los volúmenes cercanos. Un volumen que tienes cubre los capítulos de su rango. Si un rango no es correcto, indica el capítulo en el que termina ese volumen.}}"
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "{failed, plural, one {“{verb}” did not work for # issue.} other {“{verb}” did not work for # issues.}}"
+msgstr "{failed, plural, one {«{verb}» no funcionó para # número.} other {«{verb}» no funcionó para # números.}}"
 
 #: src/components/activity/health/HealthView.tsx
 msgid "{failing} of {length} failing"
@@ -1684,6 +1692,10 @@ msgstr "Permitir herramientas de escritura"
 msgid "Almost done"
 msgstr "Casi completas"
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "Already handled. Refresh to update the list."
+msgstr "Ya está resuelto. Actualiza la página para refrescar la lista."
+
 #: src/components/discover/RecommendationCard.tsx
 #: src/components/search/SearchAddButton.tsx
 msgid "An error occurred while adding the series."
@@ -2663,6 +2675,10 @@ msgstr "Comicarr no pudo guardar esta clasificación. Inténtalo de nuevo."
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr couldn't finish this."
 msgstr "Comicarr no pudo terminar esto."
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "Comicarr did not say why."
+msgstr "Comicarr no indicó el motivo."
 
 #: src/components/activity/attention/ImportManuallyDialog.tsx
 msgid "Comicarr doesn't know where this download went. Enter the folder and name yourself."
@@ -5994,6 +6010,10 @@ msgstr "Aún no hay cliente de descarga. Añade uno para que Comicarr tenga adó
 msgid "No download client, so nothing can be downloaded"
 msgstr "Sin cliente de descarga, así que no se puede descargar nada"
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "No download folder is recorded. Use Import manually to choose the files."
+msgstr "No hay ninguna carpeta de descarga registrada. Usa «Importar manualmente» para elegir los archivos."
+
 #: src/pages/ActivityPage.tsx
 msgid "No download history"
 msgstr "Sin historial de descargas"
@@ -8315,6 +8335,10 @@ msgstr "Buscando {label}"
 msgid "Searching for this issue again."
 msgstr "Buscando este número de nuevo."
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "Searching is blocked right now. Check Activity → Health for the cause."
+msgstr "La búsqueda está bloqueada en este momento. Consulta la causa en Actividad → Estado."
+
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Searching providers"
 msgstr "Buscando en proveedores"
@@ -9134,6 +9158,10 @@ msgstr "no se puede acceder al directorio de descargas"
 msgid "the download failed"
 msgstr "la descarga falló"
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "The download folder is gone or outside your download folders. Search again, or use Import manually to choose another folder."
+msgstr "La carpeta de descarga ya no existe o está fuera de tus carpetas de descarga. Busca de nuevo o usa «Importar manualmente» para elegir otra carpeta."
+
 #: src/components/activity/timeline/sentences.ts
 msgid "the downloaded file failed its integrity check"
 msgstr "el archivo descargado no superó la comprobación de integridad"
@@ -9158,6 +9186,14 @@ msgstr "Los archivos indican más de un año ({years}), así que puede que no se
 msgid "The Folder Monitor checks these folders for finished downloads and imports them."
 msgstr "El vigilante de carpetas revisa estas carpetas en busca de descargas terminadas y las importa."
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "The import could not be queued."
+msgstr "No se pudo poner la importación en cola."
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "The issue is no longer in your library."
+msgstr "El número ya no está en tu biblioteca."
+
 #: src/pages/IssueDetailPage.tsx
 msgid "The last search found nothing for this issue."
 msgstr "La última búsqueda no encontró nada para este número."
@@ -9181,6 +9217,10 @@ msgstr "La cola de revisión está vacía. Analiza la bandeja vigilada para busc
 #: src/components/activity/health/HealthView.tsx
 msgid "The scheduler isn't running, so no background jobs are scheduled."
 msgstr "El planificador no está en marcha, así que no hay tareas en segundo plano programadas."
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "The search could not be started."
+msgstr "No se pudo iniciar la búsqueda."
 
 #: src/pages/SeriesDetailPage.tsx
 msgid "The search preview did not return a result."
@@ -9250,6 +9290,10 @@ msgstr "estas filas están en etapas distintas: ninguna acción sirve para todas
 #: src/components/ai/ChatActionCard.tsx
 msgid "This action could not be prepared."
 msgstr "No se pudo preparar esta acción."
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "This action does not apply to this problem."
+msgstr "Esta acción no se aplica a este problema."
 
 #: src/components/storyarcs/ArcMissingSeries.tsx
 msgid "This arc reads through series you don't track yet. Add them and Comicarr marks just the issues the arc needs as Wanted."

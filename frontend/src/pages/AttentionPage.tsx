@@ -25,12 +25,16 @@ import RelativeTime from "@/components/ui/RelativeTime";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import {
+  BandBatchError,
   useActivityBand,
   useBandBatchResolution,
   type BandBatchResult,
 } from "@/hooks/useActivity";
 import {
+  BATCH_REASONS_TOAST_MS,
   actionLabel,
+  batchFailureLines,
+  batchFailureTitle,
   stageAccent,
   stageDescription,
   stageLabel,
@@ -193,12 +197,23 @@ export default function AttentionPage() {
     if (releaseKeys.length === 0) return;
     try {
       const result = await batch.mutateAsync({ action, releaseKeys });
+      const reasons = batchFailureLines(result.results);
       addToast({
         type: result.partial ? "info" : "success",
-        message: batchSummary(result),
+        message: [batchSummary(result), ...reasons].join("\n"),
+        duration: reasons.length > 0 ? BATCH_REASONS_TOAST_MS : undefined,
       });
       setSelected(new Set());
     } catch (err) {
+      if (err instanceof BandBatchError) {
+        addToast({
+          type: "error",
+          title: batchFailureTitle(action, err.result.failed),
+          message: batchFailureLines(err.result.results).join("\n"),
+          duration: BATCH_REASONS_TOAST_MS,
+        });
+        return;
+      }
       addToast({
         type: "error",
         message:
