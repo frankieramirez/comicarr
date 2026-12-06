@@ -3233,8 +3233,19 @@ def searcher(
         logger.info("IssueID: %s" % IssueID)
         logger.info("oneoff: %s" % oneoff)
         if all([nzbid is not None and nzbid != "", IssueID is not None, oneoff is False]):
+            # Only a usenet release is also checked by name: a torrent under another
+            # ID is another torrent, a DDL mark stores the file name, and the
+            # blackhole name is built from the series and issue, not the release.
+            checked_by_name = not any(
+                [
+                    runtime.current().use_blackhole,
+                    nzbprov in ("32P", "WWT", "DEM"),
+                    (provider_stat or {}).get("type") == "torznab",
+                    "DDL" in nzbprov,
+                ]
+            )
             call_the_fail = failed.FailedProcessor(
-                nzb_name=nzbname,
+                nzb_name=nzbname if checked_by_name else None,
                 id=nzbid,
                 issueid=IssueID,
                 comicid=ComicID,
