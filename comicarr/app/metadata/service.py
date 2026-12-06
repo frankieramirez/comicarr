@@ -431,8 +431,12 @@ def _do_manual_metatag(issueid, comicid=None, group=False):
                         os.remove(filename)
                     except OSError:
                         pass
-            if left_behind and dst != filename:
-                db.upsert(holding_table, {"Location": dst}, {"IssueID": issueid})
+            if left_behind:
+                if dst != filename:
+                    db.upsert(holding_table, {"Location": dst}, {"IssueID": issueid})
+            elif os.path.split(filename)[1].lower() != dst_filename.lower():
+                # The rescan records a file name only for files it can match to the series.
+                db.upsert(holding_table, {"Location": dst_filename}, {"IssueID": issueid})
 
     if fail is False:
         if group is False:
