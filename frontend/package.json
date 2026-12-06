@@ -1,7 +1,7 @@
 {
   "name": "comicarr",
   "private": true,
-  "version": "0.65.3",
+  "version": "0.65.4",
   "type": "module",
   "portless": {
     "name": "comicarr"
@@ -90,6 +90,6 @@
     "vitest": "^5.1.0"
   },
   "overrides": {
-    "minimatch": "^11.0.8"
+    "minimatch": "^11.0.10"
   }
 }
