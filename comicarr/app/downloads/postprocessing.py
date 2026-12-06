@@ -178,7 +178,7 @@ def _post_process(item):
 
 def _execute(item):
     """Run one request; None means nothing ran."""
-    if item.get("source") in {"compat", "monitor"}:
+    if item.get("source") == "monitor":
         if item.get("failed"):
             return None
         return _ran(_run_processor(item))
@@ -199,9 +199,7 @@ def _processed(execution, action=None):
 
 def _is_unjournaled(item):
     return (
-        isinstance(item, dict)
-        and item.get("source") in {"manual", "compat", "monitor"}
-        and not item.get("journal_release_key")
+        isinstance(item, dict) and item.get("source") in {"manual", "monitor"} and not item.get("journal_release_key")
     )
 
 

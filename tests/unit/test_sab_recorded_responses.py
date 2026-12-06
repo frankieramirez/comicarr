@@ -18,7 +18,7 @@ import pytest
 import requests
 
 from comicarr.app.core import runtime
-from comicarr.app.downloads import recovery_classify, sabnzbd
+from comicarr.app.downloads import recovery_classify, retired_scripts, sabnzbd
 from comicarr.app.system import connections
 from tests.fakes import pipeline
 from tests.fakes import sabnzbd as sab_fake
@@ -89,6 +89,72 @@ def test_completed_history_slot_gives_the_download_folder(sab, tmp_path):
     assert found["status"] is True and found["failed"] is False
     assert found["location"] == str(archive.parent)
     assert found["name"] == pipeline.FILENAME
+
+
+def test_a_completed_job_that_ran_comicrn_is_still_handled(sab, tmp_path, monkeypatch):
+    """#1615: Completed Download Handling used to step aside for ComicRN."""
+    monkeypatch.setattr(runtime.current(), "retired_scripts_seen", set(), raising=False)
+    _send(sab)
+    [nzo_id] = sab.jobs
+    archive = pipeline.write_download(tmp_path / "complete" / pipeline.RELEASE / pipeline.FILENAME)
+    sab.complete(nzo_id, str(archive), script="ComicRN.py")
+
+    found = sabnzbd.SABnzbd({}).historycheck(_monitor_item(nzo_id))
+
+    assert found["status"] is True and found["failed"] is False
+    assert found["location"] == str(archive.parent)
+    assert retired_scripts.seen() is True
+
+
+def test_a_completed_job_with_another_script_raises_no_notice(sab, tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime.current(), "retired_scripts_seen", set(), raising=False)
+    _send(sab)
+    [nzo_id] = sab.jobs
+    archive = pipeline.write_download(tmp_path / "complete" / pipeline.RELEASE / pipeline.FILENAME)
+    sab.complete(nzo_id, str(archive), script="MyOwnMover.py")
+
+    found = sabnzbd.SABnzbd({}).historycheck(_monitor_item(nzo_id))
+
+    assert found["status"] is True
+    assert retired_scripts.seen() is False
+
+
+def test_a_job_failed_only_by_comicrn_is_handled_as_a_good_download(sab, tmp_path, monkeypatch):
+    """#1615: SABnzbd can fail a job on its script's exit code alone."""
+    monkeypatch.setattr(runtime.current(), "retired_scripts_seen", set(), raising=False)
+    _send(sab)
+    [nzo_id] = sab.jobs
+    archive = pipeline.write_download(tmp_path / "complete" / pipeline.RELEASE / pipeline.FILENAME)
+    sab.fail_on_script(nzo_id, str(archive.parent), "ComicRN.py")
+
+    found = sabnzbd.SABnzbd({}).historycheck(_monitor_item(nzo_id))
+
+    assert found["status"] is True and found["failed"] is False
+    assert (found["location"], found["name"]) == (str(archive.parent), archive.name)
+    assert retired_scripts.seen() is True
+
+
+def test_a_job_failed_by_another_script_stays_failed(sab, tmp_path):
+    _send(sab)
+    [nzo_id] = sab.jobs
+    archive = pipeline.write_download(tmp_path / "complete" / pipeline.RELEASE / pipeline.FILENAME)
+    sab.fail_on_script(nzo_id, str(archive.parent), "MyOwnMover.py")
+
+    found = sabnzbd.SABnzbd({}).historycheck(_monitor_item(nzo_id))
+
+    assert found["failed"] is True
+
+
+def test_a_failed_download_that_also_ran_comicrn_stays_failed(sab, tmp_path):
+    _send(sab)
+    [nzo_id] = sab.jobs
+    folder = tmp_path / "complete" / ("_FAILED_" + pipeline.RELEASE)
+    pipeline.write_download(folder / pipeline.FILENAME)
+    sab.fail_on_script(nzo_id, str(folder), "ComicRN.py")
+
+    found = sabnzbd.SABnzbd({}).historycheck(_monitor_item(nzo_id))
+
+    assert found["failed"] is True
 
 
 def test_failed_history_slot_is_a_failed_job_to_retry(sab):
