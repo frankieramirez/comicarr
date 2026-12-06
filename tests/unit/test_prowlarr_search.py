@@ -240,6 +240,22 @@ def test_a_prowlarr_download_link_never_becomes_a_release_id_holding_the_key(kin
     assert generate_id({"type": kind}, first, "Example Series") == first_id
 
 
+@pytest.mark.parametrize("kind", ["newznab", "torznab"])
+def test_a_prowlarr_release_keeps_its_id_when_only_the_download_link_changes(kind):
+    # Prowlarr encrypts ``link`` anew for every response; the GUID stays.
+    first = "http://prowlarr.test:9696/7/download?apikey=secret&link=aHR0cHM6Ly9h&file=One"
+    again = "http://prowlarr.test:9696/7/download?apikey=secret&link=aHR0cHM6Ly9i&file=One"
+    other_indexer = "http://prowlarr.test:9696/8/download?apikey=secret&link=aHR0cHM6Ly9h&file=One"
+    guid = "https://indexer.test/release/one"
+
+    first_id = generate_id({"type": kind}, first, "Example Series", guid=guid)
+
+    assert first_id.startswith("prowlarr-")
+    assert generate_id({"type": kind}, again, "Example Series", guid=guid) == first_id
+    assert generate_id({"type": kind}, first, "Example Series", guid=guid + "-two") != first_id
+    assert generate_id({"type": kind}, other_indexer, "Example Series", guid=guid) != first_id
+
+
 def test_a_newznab_details_guid_still_gives_the_indexer_id():
     assert generate_id({"type": "newznab"}, "https://indexer.test/details/abc123", "Example Series") == "abc123"
 

@@ -24,11 +24,14 @@ from comicarr.app.core import logger
 from comicarr.app.search import prowlarr
 
 
-def generate_id(nzbprov, link, comicname):
-    """Return the provider identity used to identify a release candidate."""
+def generate_id(nzbprov, link, comicname, guid=None):
+    """Return the provider identity used to identify a release candidate.
+
+    ``guid`` is the entry's GUID when ``link`` is its download link.
+    """
 
     if prowlarr.is_download_link(link):
-        return prowlarr.release_id(link)
+        return prowlarr.release_id(link, guid)
 
     missing = object()
     nzbid = missing
