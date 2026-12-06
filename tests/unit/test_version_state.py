@@ -48,7 +48,9 @@ def test_check_github_defaults_on():
 
 @pytest.fixture
 def ctx(monkeypatch):
-    config = MagicMock(GIT_USER="wrong-user", GIT_BRANCH="main", GIT_TOKEN=None, CHECK_GITHUB=True)
+    config = MagicMock(
+        GIT_USER="wrong-user", GIT_BRANCH="main", GIT_TOKEN=None, CHECK_GITHUB=True, ANNOUNCE_RELEASES=False
+    )
     context = AppContext(
         prog_dir="/tmp/comicarr_test",
         data_dir="/tmp/comicarr_test/data",

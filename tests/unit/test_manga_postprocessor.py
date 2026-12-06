@@ -721,6 +721,7 @@ class TestProcessMangaChapterMatch:
         config = MagicMock()
         config.FILE_OPTS = "move"
         config.ENABLE_META = False
+        config.CBR2CBZ_ONLY = False
 
         with (
             patch.object(runtime.current(), "config", config),
@@ -833,6 +834,7 @@ class TestMangaTidiesTheEmptiedDownloadFolder:
             lookups = [comic_row, None, None, None]
 
         config.ENABLE_META = False
+        config.CBR2CBZ_ONLY = False
 
         with (
             patch.object(runtime.current(), "config", config),
