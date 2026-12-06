@@ -11,6 +11,7 @@
 """MCP library writes: add_series and refresh_series (#1309)."""
 
 import pytest
+import requests
 from sqlalchemy import func, select
 
 from comicarr.app.core import runtime
@@ -30,6 +31,10 @@ def _library(tmp_path, monkeypatch):
     seed_library(tmp_path, monkeypatch)
     yield
     teardown_library()
+
+
+def _no_network(*_a, **_k):
+    raise requests.exceptions.ConnectionError("no network in unit tests")
 
 
 @pytest.fixture
@@ -72,6 +77,7 @@ def providers(monkeypatch):
     monkeypatch.setattr(series_add, "refresh_series", lambda watch: refreshed.extend(w["comicid"] for w in watch))
     monkeypatch.setattr(series_location, "folder_for_new_series", lambda *_a, **_k: None)
     monkeypatch.setattr("comicarr.app.manga.duplicates.find_existing_manga_series", lambda **_k: None, raising=False)
+    monkeypatch.setattr("comicarr.app.manga.mangadex.requests.get", _no_network)
     return {"added": added, "wanted": wanted, "refreshed": refreshed}
 
 
