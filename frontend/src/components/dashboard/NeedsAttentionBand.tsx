@@ -11,7 +11,10 @@ import {
   Wrench,
 } from "lucide-react";
 import {
+  BATCH_REASONS_TOAST_MS,
   actionLabel,
+  batchFailureLines,
+  batchFailureTitle,
   stageAccent,
   type AttentionCause,
   type BandAction,
@@ -33,6 +36,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/components/ui/toast";
 import {
+  BandBatchError,
   useActivityBand,
   useBandBatchResolution,
   type BandBatchResult,
@@ -281,11 +285,22 @@ export default function NeedsAttentionBand() {
     if (releaseKeys.length === 0) return;
     try {
       const result = await batch.mutateAsync({ action, releaseKeys });
+      const reasons = batchFailureLines(result.results);
       addToast({
         type: result.partial ? "info" : "success",
-        message: batchSummary(result),
+        message: [batchSummary(result), ...reasons].join("\n"),
+        duration: reasons.length > 0 ? BATCH_REASONS_TOAST_MS : undefined,
       });
     } catch (err) {
+      if (err instanceof BandBatchError) {
+        addToast({
+          type: "error",
+          title: batchFailureTitle(action, err.result.failed),
+          message: batchFailureLines(err.result.results).join("\n"),
+          duration: BATCH_REASONS_TOAST_MS,
+        });
+        return;
+      }
       addToast({
         type: "error",
         message:

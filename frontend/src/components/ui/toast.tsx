@@ -208,7 +208,9 @@ function Toast({
       <div className="flex-1">
         {title && <div className="font-medium text-sm">{title}</div>}
         {content && (
-          <div className="text-sm text-muted-foreground mt-1">{content}</div>
+          <div className="text-sm text-muted-foreground mt-1 whitespace-pre-line">
+            {content}
+          </div>
         )}
       </div>
       <button

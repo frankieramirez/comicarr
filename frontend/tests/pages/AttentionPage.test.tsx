@@ -153,6 +153,121 @@ describe("AttentionPage", () => {
     ).toBeTruthy();
   });
 
+  it("says why each row failed when no row could be resolved", async () => {
+    server.use(
+      bandHandler([group()]),
+      http.post("/api/attention/resolve", async ({ request }) => {
+        const body = (await request.json()) as BatchRequest;
+        return HttpResponse.json(
+          {
+            success: false,
+            partial: false,
+            action: body.action,
+            requested: 2,
+            processed: 2,
+            succeeded: 0,
+            failed: 2,
+            capped: false,
+            skipped_for_cap: 0,
+            cap: 25,
+            error: "No rows could be resolved",
+            detail: "No rows could be resolved",
+            results: [
+              {
+                release_key: "rk-1",
+                ok: false,
+                status: "blocked",
+                error: "Search is blocked",
+                problem: "search_blocked",
+                status_code: 409,
+              },
+              {
+                release_key: "rk-2",
+                ok: false,
+                status: "failed",
+                error: "No matching issue, annual, or story-arc row to re-want",
+                problem: "issue_not_found",
+                status_code: 404,
+              },
+            ],
+          },
+          { status: 409 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<AttentionPage />, {
+      route: "/activity/attention",
+      useMemoryRouter: true,
+    });
+
+    await screen.findByText("Saga");
+    await user.click(screen.getByRole("button", { name: "Search again" }));
+
+    expect(
+      await screen.findByText("“Search again” did not work for 2 issues."),
+    ).toBeTruthy();
+    const toast = screen.getByTestId("toast");
+    expect(toast.textContent).toContain(
+      "1 issue: Searching is blocked right now. Check Activity → Health for the cause.",
+    );
+    expect(toast.textContent).toContain(
+      "1 issue: The issue is no longer in your library.",
+    );
+    expect(toast.textContent).not.toContain("No rows could be resolved");
+  });
+
+  it("adds the reason for the rows a partial batch left behind", async () => {
+    server.use(
+      bandHandler([group()]),
+      http.post("/api/attention/resolve", async ({ request }) => {
+        const body = (await request.json()) as BatchRequest;
+        return HttpResponse.json({
+          success: true,
+          partial: true,
+          action: body.action,
+          requested: 2,
+          processed: 2,
+          succeeded: 1,
+          failed: 1,
+          capped: false,
+          skipped_for_cap: 0,
+          cap: 25,
+          results: [
+            { release_key: "rk-1", ok: true, status: "retried", error: null },
+            {
+              release_key: "rk-2",
+              ok: false,
+              status: "failed",
+              error: "A reason this build has no words for",
+              problem: "some_future_problem",
+              status_code: 500,
+            },
+          ],
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<AttentionPage />, {
+      route: "/activity/attention",
+      useMemoryRouter: true,
+    });
+
+    await screen.findByText("Saga");
+    await user.click(screen.getByRole("button", { name: "Search again" }));
+
+    const toast = await screen.findByTestId("toast");
+    expect(toast.textContent).toContain(
+      "Search again 1 of 2 — 1 still needs attention.",
+    );
+    // An unknown code falls back to the server's own sentence.
+    expect(toast.textContent).toContain(
+      "1 issue: A reason this build has no words for",
+    );
+  });
+
   it("confirms before stop-wanting more than one issue", async () => {
     const requests: BatchRequest[] = [];
     server.use(
