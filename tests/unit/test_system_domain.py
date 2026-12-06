@@ -11,6 +11,7 @@ import os
 import re
 import stat
 import threading
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1657,6 +1658,77 @@ class TestConfigService:
         assert values["status"] == "Interrupted"
         assert values["last_failure_timestamp"] == 300.0
         assert values["last_error"] == "Previous Auto-Search run was interrupted by restart."
+
+    @pytest.mark.parametrize(
+        "job_name, job, setting, on",
+        [
+            ("RSS Feeds", "rss", "ENABLE_RSS", True),
+            ("Check Version", "version", "CHECK_GITHUB", True),
+            ("Folder Monitor", "monitor", "CHECK_FOLDER", "/downloads"),
+        ],
+    )
+    def test_startup_resumes_a_job_left_paused_from_a_start_with_its_setting_off(
+        self, monkeypatch, job_name, job, setting, on
+    ):
+        """Every start stores the paused job as Paused, so the status must not
+        outlive the setting that paused it."""
+        config = SimpleNamespace(ENABLE_RSS=False, CHECK_GITHUB=False, CHECK_FOLDER=None)
+        monkeypatch.setattr(runtime.current(), "config", config)
+        monkeypatch.setattr(runtime.current(), "%s_status" % job, "Waiting")
+        monkeypatch.setattr(runtime.current(), "sched_%s_last" % job, None)
+        monkeypatch.setattr(
+            system_service.db,
+            "select_all",
+            lambda statement: [
+                {"JobName": job_name, "status": "Paused", "prev_run_timestamp": 200.0, "last_success_timestamp": 100.0}
+            ],
+        )
+
+        assert system_service.job_management(startup=True)[job]["status"] == "Paused"
+
+        setattr(config, setting, on)
+
+        assert system_service.job_management(startup=True)[job]["status"] == "Waiting"
+
+    def test_a_blocked_start_never_reads_the_stored_job_statuses(self, monkeypatch):
+        """Acquisition blocked: start() returns before job_management(startup=True),
+        so a job enabled in the config still stays paused."""
+        from apscheduler.schedulers.background import BackgroundScheduler
+
+        from comicarr.app.core import lifecycle
+
+        current = runtime.current()
+        scheduler = BackgroundScheduler(timezone="UTC")
+        config = SimpleNamespace(
+            ENABLE_RSS=True,
+            CHECK_FOLDER="/downloads",
+            DBUPDATE_INTERVAL=1440,
+            SEARCH_INTERVAL=360,
+            RSS_CHECKINTERVAL=20,
+            CHECK_GITHUB_INTERVAL=360,
+            DOWNLOAD_SCAN_INTERVAL=5,
+            IMPORT_SCAN_INTERVAL=5,
+        )
+        monkeypatch.setattr(current, "scheduler", scheduler)
+        monkeypatch.setattr(current, "config", config)
+        monkeypatch.setattr(current, "disposed", False)
+        monkeypatch.setattr(current, "started", False)
+        monkeypatch.setattr(current, "acquisition_workers_blocked", True)
+        monkeypatch.setattr(current, "acquisition_block_reason", "maintenance_active")
+        monkeypatch.setattr(lifecycle, "_INITIALIZED", True)
+        monkeypatch.setattr(scheduler, "start", lambda: None)
+        monkeypatch.setattr(
+            "comicarr.app.acquisition.maintenance.refresh_runtime_state",
+            lambda _config: SimpleNamespace(reason="maintenance_active"),
+        )
+        monkeypatch.setattr(
+            system_service, "job_management", lambda **kwargs: pytest.fail("job statuses read while blocked")
+        )
+
+        lifecycle.start(current)
+
+        assert scheduler.get_job("rss").next_run_time is None
+        assert scheduler.get_job("monitor").next_run_time is None
 
     def test_sanitize_job_error_redacts_credentials(self):
         message = system_service.sanitize_job_error(

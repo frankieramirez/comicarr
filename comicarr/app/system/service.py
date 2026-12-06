@@ -2256,7 +2256,7 @@ def job_management(
             elif "rss" in ji["JobName"].lower():
                 if runtime.current().sched_rss_last is None:
                     runtime.current().sched_rss_last = ji["prev_run_timestamp"]
-                if jstatus is None:
+                if jstatus is None or jstatus == "Paused":
                     if runtime.current().config.ENABLE_RSS:
                         jstatus = "Waiting"
                 if any([jstatus == "Waiting", jstatus == "Running"]) and runtime.current().config.ENABLE_RSS is False:
@@ -2271,7 +2271,7 @@ def job_management(
             elif "version" in ji["JobName"].lower():
                 if runtime.current().sched_version_last is None:
                     runtime.current().sched_version_last = ji["prev_run_timestamp"]
-                if jstatus is None:
+                if jstatus is None or jstatus == "Paused":
                     if runtime.current().config.CHECK_GITHUB:
                         jstatus = "Waiting"
                 if any([jstatus == "Waiting", jstatus == "Running"]) and runtime.current().config.CHECK_GITHUB is False:
@@ -2280,7 +2280,7 @@ def job_management(
             elif "monitor" in ji["JobName"].lower():
                 if runtime.current().sched_monitor_last is None:
                     runtime.current().sched_monitor_last = ji["prev_run_timestamp"]
-                if jstatus is None:
+                if jstatus is None or jstatus == "Paused":
                     if runtime.current().config.CHECK_FOLDER:
                         jstatus = "Waiting"
                 if any([jstatus == "Waiting", jstatus == "Running"]) and runtime.current().config.CHECK_FOLDER is False:
