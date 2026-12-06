@@ -2262,6 +2262,31 @@ class TestConfigTransactions:
 
         assert fresh.API_KEY == api_key
 
+    def test_startup_api_key_does_not_replace_an_undecrypted_stored_key(self, tmp_path, monkeypatch):
+        """A stored key that is still a Fernet token stays in config.ini; this run gets its own key."""
+        from cryptography.fernet import Fernet
+
+        from comicarr.app.core import lifecycle
+
+        cfg, config_path, _config_module = _make_real_config(tmp_path, monkeypatch)
+        token = Fernet(Fernet.generate_key()).encrypt(b"0123456789abcdef0123456789abcdef").decode()
+        assert token.startswith("gAAAAA")
+        config_path.write_text("[General]\nencrypt_passwords = True\n[API]\napi_key = %s\napi_enabled = True\n" % token)
+        stored = config_path.read_bytes()
+        cfg.ENCRYPT_PASSWORDS = True
+        cfg.API_KEY = token
+        cfg.encrypt_items(mode="decrypt")
+        assert cfg.API_KEY == token
+        monkeypatch.setattr(cfg, "apply_transaction", MagicMock(wraps=cfg.apply_transaction))
+
+        lifecycle._ensure_api_key(cfg)
+
+        assert len(cfg.API_KEY) == 32
+        assert cfg.API_ENABLED is True
+        cfg.apply_transaction.assert_not_called()
+        assert config_path.read_bytes() == stored
+        assert not (tmp_path / "secure" / "master.key").exists()
+
     def test_startup_api_key_is_kept_in_memory_when_the_save_fails(self, tmp_path, monkeypatch):
         """A failed save still leaves the API usable until the next restart."""
         from comicarr.app.core import lifecycle

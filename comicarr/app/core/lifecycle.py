@@ -106,6 +106,15 @@ def _ensure_api_key(config):
         return
 
     api_key = secrets.token_hex(16)
+    if config.API_KEY and config.API_KEY.startswith("gAAAAA"):
+        config.API_KEY = api_key
+        config.API_ENABLED = True
+        logger.warn(
+            "[STARTUP] The stored API key was not decrypted and is left unchanged in config.ini - "
+            "auto-generated a new API key that was not saved"
+        )
+        return
+
     try:
         saved = config.apply_transaction({"api_key": api_key, "api_enabled": True}, configure=False)
     except Exception as e:
