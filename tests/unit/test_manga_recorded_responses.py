@@ -83,8 +83,8 @@ def test_all_chapters_come_back_once_each_in_order(apis):
     assert not any(c.get("unavailable") for c in chapters)
 
 
-def test_aggregate_counts_every_chapter(apis):
-    assert mangadex.get_total_chapter_count(fake.MANGADEX_ID) == 11
+def test_aggregate_reports_the_last_chapter(apis):
+    assert mangadex.get_highest_chapter_number(fake.MANGADEX_ID) == 11
 
 
 def test_missing_mangadex_series_is_none_not_an_exception(apis):
