@@ -1786,12 +1786,7 @@ def verification(verified_matches, is_info):
                     provider_stat=verified["provider_stat"],
                 )
 
-                if any(
-                    [
-                        searchresult == "downloadchk-fail",
-                        searchresult == "double-pp",
-                    ]
-                ):
+                if searchresult == "downloadchk-fail":
                     is_info["foundc"]["status"] = False
                     continue
                 elif any(
@@ -3781,8 +3776,6 @@ def searcher(
                     send_to_nzbget["journal_release_key"] = journal_release_key
                     send_to_nzbget["clientmode"] = "nzbget"
                     runtime.current().nzb_queue.put(send_to_nzbget)
-                elif send_to_nzbget["status"] == "double-pp":
-                    return send_to_nzbget["status"]
                 else:
                     logger.warn("Unable to send nzb file to NZBGet. There was an unknown parameter error")
                     return "nzbget-fail"
@@ -3853,8 +3846,6 @@ def searcher(
                 sendtosab["clientmode"] = "sabnzbd"
                 logger.info("SABnzbd accepted download id=%s" % sendtosab.get("nzo_id"))
                 runtime.current().nzb_queue.put(sendtosab)
-            elif sendtosab["status"] == "double-pp":
-                return sendtosab["status"]
             elif sendtosab["status"] is False:
                 return "sab-fail"
 

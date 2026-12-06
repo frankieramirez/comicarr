@@ -97,7 +97,7 @@ def _stage_of(key):
 
 def _pp_item(issueid="I1", comicid="C1", nzb_name="Saga.001.cbz", **extra):
     """A pp_queue item with NO `journal_release_key` stamped — i.e. the
-    UNJOURNALED shape (manual/API force_process:107 / ComicRN). For these the
+    UNJOURNALED shape (manual/API force_process:107). For these the
     guard derives from the guaranteed intersection {nzb_name, nzb_folder,
     failed, issueid, comicid, apicall} and the advance is insert-if-absent /
     monotonic no-op. Journaled producers instead stamp the propagated key —
@@ -382,7 +382,7 @@ def test_threaded_canonical_key_is_what_pp_markers_use():
 
 
 def test_unjournaled_pp_falls_back_to_rederivation():
-    """When no canonical key is threaded (manual/API/ComicRN PP with no
+    """When no canonical key is threaded (manual/API PP with no
     journal row), the run falls back to its U3 re-derivation — a
     safe monotonic no-op worst case, backward compatible with U3 behavior."""
     pp = folder_request.folder_run(

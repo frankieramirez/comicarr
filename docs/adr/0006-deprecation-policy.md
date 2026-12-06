@@ -53,6 +53,17 @@ existing system endpoint, `GET /api/system/deprecations`.
 story arcs as a whole are frozen: they keep working and get no new features,
 and have no removal date. Only registry entries are deprecated.
 
+## Exceptions granted
+
+- **ComicRN and nzbToMylar client scripts, removed in 0.66.0 (#1615).** The
+  scripts ran inside SABnzbd or NZBGet and asked the server to post-process
+  through a Mylar3 API command that no release since 0.9.0 has answered, so
+  they failed on every download, and Completed Download Handling stood aside
+  whenever it saw one. They were neither a dead remote site nor a legal
+  problem; the maintainer waived the pre-1.0 window because the feature had
+  not worked for any current install. The registry entry `removed-comicrn`
+  tells an install whose client still runs one.
+
 ## Consequences
 
 - An operator learns about a deprecation in the app, only if it affects them.

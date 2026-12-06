@@ -302,22 +302,3 @@ def test_cdh_monitor_owned_requeues_unhandled_status_without_sleeping(monkeypatc
     queued = requeue.get_nowait()
     assert queued is item
     assert queued["_not_before"] >= before
-
-
-def test_cdh_monitor_owned_double_pp_is_noop(monkeypatch):
-    recorded = []
-    requeue = queuelib.Queue()
-    monkeypatch.setattr(
-        "comicarr.app.downloads.service.record",
-        lambda entry, **kwargs: recorded.append(entry),
-    )
-    monkeypatch.setattr(runtime.current(), "return_nzb_queue", requeue, raising=False)
-
-    _cdh_monitor_owned(
-        queuelib.Queue(),
-        _terminal_cdh_item(),
-        {"status": "double-pp", "failed": False},
-    )
-
-    assert recorded == []
-    assert requeue.empty()

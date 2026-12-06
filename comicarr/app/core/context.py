@@ -156,6 +156,9 @@ class AppContext:
     loglist: list = field(default_factory=list)
     ddl_queued: set = field(default_factory=set)
     ddl_stuck_notified: set = field(default_factory=set)
+    # (script, client) pairs for retired client-side scripts seen on a download
+    # since start (downloads/retired_scripts.py).
+    retired_scripts_seen: set = field(default_factory=set)
     pack_issueids_dont_queue: dict = field(default_factory=dict)
     folder_cache: object = None
     check_folder_cache: object = None

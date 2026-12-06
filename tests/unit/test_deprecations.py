@@ -136,10 +136,24 @@ def test_both_story_arc_paths_are_registered_with_their_docs_anchor():
 
 def test_removed_dead_site_integrations_are_registered_with_their_docs_anchor():
     removed = {entry.id: entry for entry in deprecations.REGISTRY if entry.id.startswith("removed-")}
-    assert sorted(removed) == ["removed-32p", "removed-experimental-search", "removed-gcd"]
+    assert sorted(removed) == ["removed-32p", "removed-comicrn", "removed-experimental-search", "removed-gcd"]
     for entry_id, entry in removed.items():
         assert entry.docs_url == "https://comicarr.com/docs/deprecations#" + entry_id
-        assert entry.announced_in == entry.removable_from == deprecations.DEAD_SITE_REMOVED_IN
+        assert entry.announced_in == entry.removable_from
+    dead_sites = {entry.announced_in for entry_id, entry in removed.items() if entry_id != "removed-comicrn"}
+    assert dead_sites == {deprecations.DEAD_SITE_REMOVED_IN}
+    assert removed["removed-comicrn"].announced_in == deprecations.CLIENT_SCRIPTS_REMOVED_IN
+
+
+def test_the_retired_client_scripts_are_in_use_once_a_download_ran_one(monkeypatch):
+    from comicarr.app.downloads import retired_scripts
+
+    monkeypatch.setattr(runtime.current(), "retired_scripts_seen", set(), raising=False)
+    assert _in_use("removed-comicrn") is False
+
+    retired_scripts.note_seen("ComicRN", "SABnzbd")
+
+    assert _in_use("removed-comicrn") is True
 
 
 @pytest.mark.parametrize(
