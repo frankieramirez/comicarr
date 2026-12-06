@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.65.4
+
+### Patch Changes
+
+- c825a12: Metatagging an issue now keeps track of the file when tagging saves it under a new name, as when a `.cbr` becomes a `.cbz`. The stored file name used to be updated only if the following series rescan matched the new file to the series by name; otherwise tagging the issue again failed with "does not exist in the given location".
+- 79c9a9e: Ignored publishers survive a Mylar3 config import. The import rewrote `[CV] ignored_publishers` in config.ini as single characters, which switched the filter off.
+- 5bb7e7c: GetComics results whose title has no year are now matched on the year shown in the post. An issue of a later-volume series is no longer rejected with "Series year does not match", and a same-named series from another year is no longer grabbed.
+- f854999: RSS checks, update checks and the folder monitor now start on the next restart after you turn them on (for the folder monitor, after you set its folder and a scan interval above 0), also when the change is made in `config.ini`. Before, a job that was off at one start stayed paused at every later start, and with RSS the Wanted page kept saying "Backlog checks are off" although RSS was on.
+- 8e4f654: Post-processing started by a manual import, the API or a finished download now logs `No matches for <name> ... exiting.` when none of the files match. Before, only a folder scan said so. The reason each file was rejected is still in the Debug log.
+- 9fb6ebb: A Usenet or pack release found through Prowlarr that was marked as failed is now skipped on later searches instead of being grabbed again. Its release ID could change with every search, so failed-download handling did not recognise it.
+- ea56443: Post-processing a RAR archive (usually a `.cbr`) with metatagging on no longer logs `[AI-ENRICH] Cannot read CBZ ...` as an error. Any other file that cannot be read as a CBZ still does.
+- 49119bf: Torrent grabs no longer fail when the download link redirects more than once before reaching a magnet link (for example an indexer manager in front of an indexer proxy). The magnet link is now handed to the download client instead of the release being marked Failed. A first redirect to a relative address or to a name with accented letters, and a redirect to a magnet link written as `MAGNET:`, are handled too. With a watch folder, which only takes .torrent files, a magnet link now fails the grab cleanly instead of crashing it or stalling.
+
 ## 0.65.3
 
 ### Patch Changes
