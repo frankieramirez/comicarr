@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+import requests
 from sqlalchemy import create_engine, select
 
 import comicarr
@@ -72,7 +73,13 @@ def test_the_mass_add_queue_carries_a_chosen_folder_to_the_importer():
 def test_every_add_command_validates_the_folder_before_queueing(empty_library, add):
     chosen = str(empty_library.tmp_path / "Magazines" / "Wizard")
 
-    with patch("comicarr.app.series.add_workers.queue_series_adds") as thread:
+    with (
+        patch("comicarr.app.series.add_workers.queue_series_adds") as thread,
+        patch(
+            "comicarr.app.manga.mangadex.requests.get",
+            side_effect=requests.exceptions.ConnectionError("no network in unit tests"),
+        ),
+    ):
         accepted = add(empty_library.ctx, chosen)
         refused = add(empty_library.ctx, str(empty_library.tmp_path / "Elsewhere" / "Wizard"))
 

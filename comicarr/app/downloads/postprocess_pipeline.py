@@ -2256,6 +2256,8 @@ def process_folder_matches(run: PostProcessRun, deps: PostProcessItemDeps, match
     for pp in matches.snatched:
         logger.info("[PPINFO-POST-PROCESSING-ATTEMPT] %s" % pp)
         process_snatched_match(run, deps, tinfo=pp)
+    if run.nzb_name != "Manual Run" and not (library or arc_only or matches.snatched):
+        logger.info("%s No matches for %s ... exiting." % (run.module, run.nzb_name))
     dispatch_library_matches(run, deps, library, arc_only)
 
 

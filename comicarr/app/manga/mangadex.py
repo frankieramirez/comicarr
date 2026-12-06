@@ -673,20 +673,26 @@ def _aggregate_values(container):
     return []
 
 
-def get_total_chapter_count(manga_id):
+def get_highest_chapter_number(manga_id):
     """
-    Get the total number of chapters for a manga, regardless of language.
+    Get the highest whole chapter number a manga has reached, in any language.
 
     Calls the MangaDex aggregate endpoint WITHOUT any translatedLanguage
-    filter, so it returns chapter counts across ALL languages. This is
-    the authoritative source for "how many chapters does this manga have"
-    even when English fan translations have been DMCA'd.
+    filter, so English fan translations that were DMCA'd still count.
+
+    This is the last chapter's number, not how many chapters there are: a
+    series that splits chapters into parts ("1.1", "1.2", ...) lists far
+    more chapter numbers than its last chapter, and counting them generated
+    chapters that do not exist (#1607). Decimal parts round down, so "86.1"
+    means the series has reached chapter 86. Non-numeric chapter labels
+    (extras, oneshots) are ignored.
 
     Args:
         manga_id: MangaDex manga UUID (with or without md- prefix)
 
     Returns:
-        int: Total unique chapter count, or 0 if the API call fails
+        int: Highest whole chapter number, or 0 if the API call fails or no
+        chapter is numbered
     """
     manga_id = series_kind.strip_prefix(manga_id)
 
@@ -698,20 +704,28 @@ def get_total_chapter_count(manga_id):
         logger.error("[MANGADEX] Failed to fetch unfiltered aggregate for manga %s" % manga_id)
         return 0
 
-    chapter_numbers = set()
+    highest = 0
     for volume_data in _aggregate_values(data.get("volumes")):
         if not isinstance(volume_data, dict):
             continue
         for ch_data in _aggregate_values(volume_data.get("chapters")):
             if not isinstance(ch_data, dict):
                 continue
-            chapter_num = ch_data.get("chapter")
-            if chapter_num is not None:
-                chapter_numbers.add(str(chapter_num))
+            highest = max(highest, whole_chapter_number(ch_data.get("chapter")))
 
-    total = len(chapter_numbers)
-    logger.info("[MANGADEX] Unfiltered aggregate: %d total chapters for manga %s" % (total, manga_id))
-    return total
+    logger.info("[MANGADEX] Unfiltered aggregate: highest chapter %d for manga %s" % (highest, manga_id))
+    return highest
+
+
+def whole_chapter_number(chapter):
+    """The whole chapter a chapter label belongs to ("86.1" -> 86), or 0 when it has none."""
+    try:
+        number = float(str(chapter).strip())
+    except (TypeError, ValueError):
+        return 0
+    if number != number or number in (float("inf"), float("-inf")) or number < 0:
+        return 0
+    return int(number)
 
 
 def get_all_chapters(manga_id, languages=None, include_unavailable=True):

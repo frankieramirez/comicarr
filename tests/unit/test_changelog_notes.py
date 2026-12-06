@@ -178,7 +178,7 @@ class TestCheckGithubCachesReleaseBody:
         from comicarr.app.system import versioncheck
 
         changelog_notes.clear_cached_release_body()
-        config = MagicMock(GIT_TOKEN=None, CHECK_GITHUB=True)
+        config = MagicMock(GIT_TOKEN=None, CHECK_GITHUB=True, ANNOUNCE_RELEASES=False)
         monkeypatch.setattr(runtime.current(), "config", config, raising=False)
         monkeypatch.setattr(runtime.current(), "install_type", "git", raising=False)
         monkeypatch.setattr(runtime.current(), "current_version", "aaaaaaa", raising=False)

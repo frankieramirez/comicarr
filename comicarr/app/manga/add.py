@@ -16,7 +16,7 @@ modules add a manga through ``app/series/add.add_manga``.
 
 import os
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from comicarr.app.common import configured as configured
 from comicarr.app.common import dates as common_dates
@@ -46,11 +46,12 @@ def _refuse_duplicate_manga(attempted_id, existing):
     }
 
 
-def _upsert_placeholder_manga_chapters(mangaid, manga_name, total):
-    """Create deterministic placeholder rows for missing integer chapters."""
-    if total <= 0:
-        return 0
+def _upsert_placeholder_manga_chapters(mangaid, manga_name, last_chapter):
+    """Create placeholder rows for missing whole chapters up to ``last_chapter``.
 
+    Returns ``(created, chapter_rows)``: how many placeholders it added, and
+    how many chapter rows the series has afterwards.
+    """
     existing_chapters = set()
     rows = db.select_all(
         select(issues.c.Int_IssueNumber, issues.c.ChapterNumber, issues.c.Issue_Number).where(
@@ -67,7 +68,7 @@ def _upsert_placeholder_manga_chapters(mangaid, manga_name, total):
             existing_chapters.add(int_issue_number)
 
     created = 0
-    for chapter_number in range(1, total + 1):
+    for chapter_number in range(1, max(last_chapter, 0) + 1):
         chapter_number_str = str(chapter_number)
         if configured.issuedigits(chapter_number_str) in existing_chapters:
             continue
@@ -87,7 +88,39 @@ def _upsert_placeholder_manga_chapters(mangaid, manga_name, total):
         db.upsert("issues", placeholder_values, {"IssueID": placeholder_id})
         created += 1
 
-    return created
+    return created, len(rows or ()) + created
+
+
+def _prune_placeholders_beyond(mangaid, last_chapter, fetched_issue_ids):
+    """Delete untouched placeholder chapters numbered past the series' last chapter.
+
+    Earlier versions sized placeholders by how many chapter numbers MangaDex
+    listed instead of the highest one, so a series that splits chapters into
+    parts got placeholders for chapters that do not exist (#1607). A refresh
+    removes them. Only a whole-numbered placeholder that MangaDex did not
+    return, that has no file, and that is Skipped or Wanted goes; anything
+    snatched, downloaded or archived stays.
+    """
+    if last_chapter <= 0:
+        return 0
+    prefix = "%s-ch" % mangaid
+    rows = db.select_all(
+        select(issues.c.IssueID, issues.c.Location).where(
+            issues.c.ComicID == mangaid, issues.c.Status.in_(("Skipped", "Wanted"))
+        )
+    )
+    stale = []
+    for row in rows:
+        issue_id = row.get("IssueID") or ""
+        if issue_id in fetched_issue_ids or row.get("Location") or not issue_id.startswith(prefix):
+            continue
+        number = issue_id[len(prefix) :]
+        if number.isdigit() and int(number) > last_chapter:
+            stale.append(issue_id)
+    if stale:
+        with db.get_engine().begin() as conn:
+            conn.execute(delete(issues).where(issues.c.ComicID == mangaid, issues.c.IssueID.in_(stale)))
+    return len(stale)
 
 
 def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapters, controlValueDict):
@@ -95,9 +128,14 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
 
     Uses a multi-source approach:
     1. Language-filtered chapters from MangaDex (for detailed issue rows)
-    2. Language-unfiltered aggregate from MangaDex (for authoritative Total)
+    2. Language-unfiltered aggregate from MangaDex (for the last chapter's
+       number, which bounds the placeholder rows for missing chapters)
     3. MAL num_chapters as fallback (when MangaDex is unavailable)
     4. Explicit 0 as terminal default (never leaves Total/Have as NULL)
+
+    Total is the number of chapter rows the series ends up with: every
+    chapter MangaDex lists (part chapters such as "1.1" included) plus a
+    placeholder for each missing whole chapter up to the last one.
 
     On refresh, existing chapter rows keep their Status and DateAdded so
     Downloaded/Snatched/Wanted/etc. survive metadata updates; only new
@@ -114,6 +152,7 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
     from comicarr.app.manga import mangadex
 
     issue_count = 0
+    fetched_issue_ids = set()
     latest_chapter = None
     latest_date = None
 
@@ -163,6 +202,7 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
                     issue_values["DateAdded"] = common_dates.now()
 
                 db.upsert("issues", issue_values, {"IssueID": issue_id})
+                fetched_issue_ids.add(issue_id)
                 issue_count += 1
 
                 try:
@@ -185,29 +225,31 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
 
             logger.info("[MANGA-IMPORT] Added %d chapters for %s" % (issue_count, manga_name))
 
-        total_from_aggregate = mangadex.get_total_chapter_count(mdex_id)
-
-        if total_from_aggregate > 0:
-            total = max(total_from_aggregate, issue_count)
-
-        else:
-            total = issue_count
+        highest_from_aggregate = mangadex.get_highest_chapter_number(mdex_id)
+        last_chapter = max(highest_from_aggregate, mangadex.whole_chapter_number(latest_chapter))
+        if highest_from_aggregate > 0:
+            pruned = _prune_placeholders_beyond(mangaid, last_chapter, fetched_issue_ids)
+            if pruned:
+                logger.info(
+                    "[MANGA-IMPORT] Removed %d placeholder chapters past chapter %d for %s"
+                    % (pruned, last_chapter, manga_name)
+                )
     else:
         logger.warn("[MANGA-IMPORT] No MangaDex UUID for %s — cannot fetch chapters" % manga_name)
-        total = 0
+        last_chapter = 0
 
-    if total == 0 and mal_num_chapters is not None:
+    if last_chapter == 0 and mal_num_chapters is not None:
         try:
-            total = int(float(mal_num_chapters))
-            logger.info("[MANGA-IMPORT] Using MAL chapter count for %s: %d" % (manga_name, total))
+            last_chapter = int(float(mal_num_chapters))
+            logger.info("[MANGA-IMPORT] Using MAL chapter count for %s: %d" % (manga_name, last_chapter))
         except (ValueError, TypeError):
             logger.error("[MANGA-IMPORT] Invalid MAL chapter count for %s: %s" % (manga_name, mal_num_chapters))
 
-    placeholder_count = _upsert_placeholder_manga_chapters(mangaid, manga_name, total)
+    placeholder_count, total = _upsert_placeholder_manga_chapters(mangaid, manga_name, last_chapter)
     if placeholder_count:
         logger.info(
-            "[MANGA-IMPORT] Generated %d missing placeholder chapters for %s (total: %d, detailed: %d)"
-            % (placeholder_count, manga_name, total, issue_count)
+            "[MANGA-IMPORT] Generated %d missing placeholder chapters for %s (last chapter: %d, detailed: %d)"
+            % (placeholder_count, manga_name, last_chapter, issue_count)
         )
 
     update_values = {
