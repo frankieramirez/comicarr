@@ -126,16 +126,24 @@ def is_download_link(link) -> bool:
     return "link" in query and "apikey" in query
 
 
-def release_id(link) -> str:
-    """A stable identity for a Prowlarr download link that never holds the API key.
+def release_id(link, guid=None) -> str:
+    """A stable identity for a Prowlarr result that never holds the API key.
 
     The proxy URL starts with ``apikey=``, so the generic Newznab and Torznab
     id parsers took the key itself as the release id: every Prowlarr result
-    then shared one id, and that id was a secret. The ``link`` parameter is
-    the indexer's own download address, which is unique per release.
+    then shared one id, and that id was a secret. Prowlarr encrypts the
+    ``link`` parameter anew for every response, so the id is built from the
+    indexer's number in the URL path and the release's GUID, which stay the
+    same from one search to the next. Without a GUID the ``link`` parameter
+    is all there is.
     """
-    target = parse_qs(urlsplit(_text(link)).query).get("link", [""])[0]
-    return "prowlarr-" + hashlib.sha1(target.encode("utf-8")).hexdigest()[:20]
+    parts = urlsplit(_text(link))
+    guid = _text(guid)
+    if guid:
+        identity = parts.path.rstrip("/").split("/")[-2] + "\n" + guid
+    else:
+        identity = parse_qs(parts.query).get("link", [""])[0]
+    return "prowlarr-" + hashlib.sha1(identity.encode("utf-8")).hexdigest()[:20]
 
 
 def is_search_endpoint(host) -> bool:

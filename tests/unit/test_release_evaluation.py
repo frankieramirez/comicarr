@@ -7,6 +7,7 @@
 #  the Free Software Foundation, either version 3 of the License, or
 #  (at your option) any later version.
 
+import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -14,6 +15,8 @@ import pytest
 
 from comicarr.app.core import runtime
 from comicarr.app.search import evaluation as evaluation_module
+from comicarr.app.search import prowlarr
+from comicarr.app.search._release_identity import generate_id
 from comicarr.app.search.evaluation import EvaluationSession
 from comicarr.app.search.evaluation_handoff import handoff_matches
 
@@ -111,7 +114,7 @@ def _matched(**overrides):
 @pytest.fixture(autouse=True)
 def _matcher_environment(monkeypatch):
     monkeypatch.setattr(runtime.current(), "config", _config())
-    monkeypatch.setattr(evaluation_module, "generate_id", lambda _provider, identity, _name: str(identity))
+    monkeypatch.setattr(evaluation_module, "generate_id", lambda _provider, identity, _name, **_kwargs: str(identity))
     _install_parser(monkeypatch)
 
 
@@ -823,3 +826,52 @@ def test_prowlarr_result_size_is_checked_against_the_minimum(monkeypatch):
     evaluation = _evaluate(_prowlarr_entry(1024), _prowlarr_info())
 
     assert _reason(evaluation) == "rejected.size_below_min"
+
+
+def _prowlarr_result(protocol, link_token, title):
+    result = {
+        "protocol": protocol,
+        "title": title,
+        "downloadUrl": "http://prowlarr.test:9696/7/download?apikey=secret&link=%s&file=One" % link_token,
+        "guid": "https://indexer.test/release/one",
+        "publishDate": "2024-01-10T12:00:00Z",
+        "size": 104857600,
+    }
+    return prowlarr.entries_from_response(json.dumps([result]), protocol)[0]
+
+
+def test_a_prowlarr_release_found_again_keeps_its_release_id(monkeypatch):
+    # Prowlarr encrypts the ``link`` parameter anew for every response.
+    monkeypatch.setattr(evaluation_module, "generate_id", generate_id)
+    info = _info(nzbprov="newznab", tmpprov="Prowlarr (Usenet)", provider_stat={"type": "newznab", "id": 203})
+
+    first, again = (
+        _handoff(_evaluate(_prowlarr_result("usenet", token, "Example Series 001 (2024)"), info))["nzbid"]
+        for token in ("aHR0cHM6Ly9h", "aHR0cHM6Ly9i")
+    )
+
+    assert first.startswith("prowlarr-")
+    assert again == first
+
+
+def test_a_prowlarr_pack_found_again_keeps_its_release_id(monkeypatch):
+    monkeypatch.setattr(evaluation_module, "generate_id", generate_id)
+    monkeypatch.setattr(
+        evaluation_module._pack_membership, "issue_find_ids", lambda *_args, **_kwargs: {"valid": True, "issues": []}
+    )
+    info = _info(
+        nzbprov="torznab",
+        tmpprov="Prowlarr",
+        booktype="manga",
+        allow_packs=True,
+        provider_stat={"type": "torznab", "id": 202},
+    )
+    title = "Example Series v01-14 (2021-2025) (Digital)"
+
+    first, again = (
+        _handoff(_evaluate(_prowlarr_result("torrent", token, title), info))["nzbid"]
+        for token in ("aHR0cHM6Ly9h", "aHR0cHM6Ly9i")
+    )
+
+    assert first.startswith("prowlarr-")
+    assert again == first

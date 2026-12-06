@@ -135,7 +135,7 @@ def record_mangadex() -> None:
         _write(out, "manga_details", capture.take())
         mangadex.get_manga_chapters(MANGADEX_ID, languages=["en"])
         _write(out, "chapters_en", capture.take())
-        mangadex.get_total_chapter_count(MANGADEX_ID)
+        mangadex.get_highest_chapter_number(MANGADEX_ID)
         _write(out, "aggregate", capture.take())
         mangadex.find_by_mal_id(MAL_ID, title_hint="Shino-chan wa Jibun no Namae ga Ienai", allow_title_match=False)
         _write(out, "search_by_title", capture.take())

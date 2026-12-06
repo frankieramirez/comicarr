@@ -17,6 +17,7 @@
 #  You should have received a copy of the GNU General Public License
 #  along with Comicarr.  If not, see <http://www.gnu.org/licenses/>.
 
+import io
 import os
 import random
 import re
@@ -56,6 +57,27 @@ from comicarr.app.search.provider_config import provider_enabled
 from comicarr.app.series import service as series_service
 
 REDIRECT_STATUS_CODES = (301, 302, 303, 307, 308)
+
+
+class _MagnetLinkAdapter(requests.adapters.BaseAdapter):
+    """Answer a request for a ``magnet:`` link without any network I/O.
+
+    requests has no connection adapter for ``magnet:``, so a redirect that leads to a magnet link raises
+    ``InvalidSchema``. Mounted on a session for the ``magnet:`` prefix, this adapter ends the redirect
+    chain there instead: the response's ``url`` is the magnet link, with a lowercase scheme.
+    """
+
+    def send(self, request, **kwargs):
+        response = requests.Response()
+        response.status_code = 200
+        response.url = "magnet:" + request.url[len("magnet:") :]
+        response.request = request
+        response.raw = io.BytesIO()
+        return response
+
+    def close(self):
+        pass
+
 
 cfscrape = import_cfscrape()
 
@@ -1284,23 +1306,40 @@ def torsend2client(seriesname, issue, seriesyear, linkit, site, pubhash=None, co
                 )
             else:
                 if url.startswith("magnet"):
-                    logger.info("Magnet url do not scrape.")
+                    logger.info("[TORRENT] Magnet url do not scrape.")
                     linkit = filepath = url
-                    logger.fdebug("Grabbed magnet link: %s" + linkit)
+                    logger.fdebug("[TORRENT] Grabbed magnet link: %s" % linkit)
                 else:
                     r = scraper.get(
                         url, params=payload, verify=verify, stream=True, headers=headers, allow_redirects=False
                     )
                     if r.status_code in REDIRECT_STATUS_CODES:
-                        redir_url = r.headers["Location"]
-                        if redir_url.startswith("magnet"):
-                            logger.info("Got a magnet url from redirect.")
+                        # requests' own reading of the header: a UTF-8 Location arrives latin-1 decoded.
+                        redir_url = scraper.get_redirect_target(r)
+                        if not redir_url:
+                            r.close()
+                            logger.warn("[TORRENT] Redirect without a Location fetching the torrent from %s" % site)
+                            return "fail"
+                        if redir_url.startswith("magnet:"):
+                            logger.info("[TORRENT] Got a magnet url from redirect.")
                             linkit = filepath = redir_url
-                            logger.fdebug("Grabbed magnet link: %s" + linkit)
+                            logger.fdebug("[TORRENT] Grabbed magnet link: %s" % linkit)
                         else:
+                            # A Location with a scheme is requested as given, as before; a relative one is resolved
+                            # against the URL that sent it.
+                            if not urllib.parse.urlsplit(redir_url).scheme:
+                                redir_url = urllib.parse.urljoin(r.url, redir_url)
+                            # requests follows any further redirects. One of them can lead to a magnet link (an
+                            # indexer manager in front of an indexer proxy), which requests cannot open; the
+                            # adapter ends the chain there and hands the link back as the response's URL.
+                            scraper.mount("magnet:", _MagnetLinkAdapter())
                             r = scraper.get(redir_url, stream=True)
+                            if r.url.startswith("magnet:"):
+                                logger.info("[TORRENT] Got a magnet url from redirect.")
+                                linkit = filepath = r.url
+                                logger.fdebug("[TORRENT] Grabbed magnet link: %s" % linkit)
         except Exception as e:
-            logger.warn("Error fetching data from %s (%s): %s" % (site, url, e))
+            logger.warn("[TORRENT] Error fetching data from %s (%s): %s" % (site, url, e))
             return "fail"
 
         if not filepath.startswith("magnet:"):
@@ -1440,6 +1479,10 @@ def torsend2client(seriesname, issue, seriesyear, linkit, site, pubhash=None, co
             return "fail"
 
     elif runtime.current().use_watchdir:
+        # A watch folder takes .torrent files, so a magnet link can't be put there.
+        if filepath.startswith("magnet:"):
+            logger.warn("[TORRENT] Got a magnet link from %s, which can't be put in a watch folder." % site)
+            return "fail"
         if runtime.current().config.TORRENT_LOCAL:
             torrent_info = common_utilities.get_the_hash(filepath)
             torrent_info["clientmode"] = "watchdir"

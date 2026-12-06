@@ -9,6 +9,7 @@
 
 """Tests for comicarr.app.ai.enrichment — ComicInfo.xml metadata enrichment."""
 
+import logging
 import os
 import zipfile
 from unittest.mock import MagicMock, patch
@@ -131,6 +132,22 @@ class TestReadComicinfo:
         assert result is not None
         assert result["Genre"] == ""
         assert result["AgeRating"] == ""
+
+    def test_rar_archive_is_skipped_without_an_error(self, tmp_path, caplog):
+        cbr_path = tmp_path / "comic.cbr"
+        cbr_path.write_bytes(b"Rar!\x1a\x07\x00" + bytes(64))
+        with caplog.at_level(logging.DEBUG, logger="comicarr"):
+            assert _read_comicinfo(str(cbr_path)) is None
+        assert [record.levelname for record in caplog.records] == ["DEBUG"]
+        assert "RAR archive" in caplog.text
+
+    def test_unreadable_cbz_logs_an_error(self, tmp_path, caplog):
+        cbz_path = tmp_path / "comic.cbz"
+        cbz_path.write_bytes(b"not an archive")
+        with caplog.at_level(logging.DEBUG, logger="comicarr"):
+            assert _read_comicinfo(str(cbz_path)) is None
+        assert [record.levelname for record in caplog.records] == ["ERROR"]
+        assert "[AI-ENRICH] Cannot read CBZ %s" % cbz_path in caplog.text
 
 
 # ---------------------------------------------------------------------------
