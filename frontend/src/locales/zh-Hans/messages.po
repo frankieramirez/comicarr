@@ -443,6 +443,10 @@ msgstr "{count, plural, other {# 个文件仍可在原位置读取。}}"
 msgid "{count, plural, one {# file} other {# files}}"
 msgstr "{count, plural, other {# 个文件}}"
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "{count, plural, one {# issue: {reason}} other {# issues: {reason}}}"
+msgstr "{count, plural, other {# 期：{reason}}}"
+
 #: src/components/search/SearchResultsTable.tsx
 msgid "{count, plural, one {# issue} other {# issues}}"
 msgstr "{count, plural, other {# 期}}"
@@ -625,6 +629,10 @@ msgstr "{emptyEyebrow} · 已筛选"
 #: src/components/series/MangaVolumes.tsx
 msgid "{estimated, plural, one {MangaDex doesn't list the chapters for # volume, so its range is estimated from the volumes around it. A volume you have covers the chapters in its range. If a range is off, set the chapter that volume ends at.} other {MangaDex doesn't list the chapters for # volumes, so their ranges are estimated from the volumes around them. A volume you have covers the chapters in its range. If a range is off, set the chapter that volume ends at.}}"
 msgstr "{estimated, plural, other {MangaDex 未列出 # 卷包含的话，因此其范围是根据相邻的卷估算的。你已有的卷会覆盖其范围内的话。如果范围不对，请填写该卷结束于第几话。}}"
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "{failed, plural, one {“{verb}” did not work for # issue.} other {“{verb}” did not work for # issues.}}"
+msgstr "{failed, plural, other {“{verb}”未能处理 # 期。}}"
 
 #: src/components/activity/health/HealthView.tsx
 msgid "{failing} of {length} failing"
@@ -1684,6 +1692,10 @@ msgstr "允许写入工具"
 msgid "Almost done"
 msgstr "即将完成"
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "Already handled. Refresh to update the list."
+msgstr "已处理。请刷新页面以更新列表。"
+
 #: src/components/discover/RecommendationCard.tsx
 #: src/components/search/SearchAddButton.tsx
 msgid "An error occurred while adding the series."
@@ -2659,6 +2671,10 @@ msgstr "Comicarr 无法保存此分类。请重试。"
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr couldn't finish this."
 msgstr "Comicarr 无法完成此操作。"
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "Comicarr did not say why."
+msgstr "Comicarr 没有说明原因。"
 
 #: src/components/activity/attention/ImportManuallyDialog.tsx
 msgid "Comicarr doesn't know where this download went. Enter the folder and name yourself."
@@ -5986,6 +6002,10 @@ msgstr "还没有下载客户端。添加一个，Comicarr 才能把找到的发
 msgid "No download client, so nothing can be downloaded"
 msgstr "没有下载客户端，因此无法下载任何内容"
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "No download folder is recorded. Use Import manually to choose the files."
+msgstr "没有记录下载文件夹。请使用“手动导入”选择文件。"
+
 #: src/pages/ActivityPage.tsx
 msgid "No download history"
 msgstr "没有下载历史"
@@ -8306,6 +8326,10 @@ msgstr "正在搜索 {label}"
 msgid "Searching for this issue again."
 msgstr "正在重新搜索这一期。"
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "Searching is blocked right now. Check Activity → Health for the cause."
+msgstr "搜索目前被阻止。请在 活动 → 健康状况 中查看原因。"
+
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Searching providers"
 msgstr "正在搜索提供方"
@@ -9125,6 +9149,10 @@ msgstr "无法访问下载目录"
 msgid "the download failed"
 msgstr "下载失败"
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "The download folder is gone or outside your download folders. Search again, or use Import manually to choose another folder."
+msgstr "下载文件夹已不存在，或不在你的下载文件夹范围内。请再次搜索，或使用“手动导入”选择其他文件夹。"
+
 #: src/components/activity/timeline/sentences.ts
 msgid "the downloaded file failed its integrity check"
 msgstr "下载的文件未通过完整性检查"
@@ -9149,6 +9177,14 @@ msgstr "文件显示了不止一个年份（{years}），因此它们可能不�
 msgid "The Folder Monitor checks these folders for finished downloads and imports them."
 msgstr "文件夹监控会检查这些文件夹中已完成的下载并导入它们。"
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "The import could not be queued."
+msgstr "无法将导入加入队列。"
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "The issue is no longer in your library."
+msgstr "这一期已不在你的资料库中。"
+
 #: src/pages/IssueDetailPage.tsx
 msgid "The last search found nothing for this issue."
 msgstr "上次搜索没有找到这一期的任何内容。"
@@ -9172,6 +9208,10 @@ msgstr "审核队列已清空。扫描监控的收件箱以检查新文件。"
 #: src/components/activity/health/HealthView.tsx
 msgid "The scheduler isn't running, so no background jobs are scheduled."
 msgstr "调度器未运行，因此没有安排任何后台任务。"
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "The search could not be started."
+msgstr "无法开始搜索。"
 
 #: src/pages/SeriesDetailPage.tsx
 msgid "The search preview did not return a result."
@@ -9241,6 +9281,10 @@ msgstr "这些行处于不同阶段 — 没有适用于所有行的操作"
 #: src/components/ai/ChatActionCard.tsx
 msgid "This action could not be prepared."
 msgstr "无法准备此操作。"
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "This action does not apply to this problem."
+msgstr "此操作不适用于这个问题。"
 
 #: src/components/storyarcs/ArcMissingSeries.tsx
 msgid "This arc reads through series you don't track yet. Add them and Comicarr marks just the issues the arc needs as Wanted."

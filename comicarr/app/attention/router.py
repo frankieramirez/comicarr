@@ -46,6 +46,7 @@ def _item_wire(item):
         "ok": item.ok,
         "status": item.status,
         "error": None if item.ok else item.message,
+        "problem": None if item.ok else item.problem,
         "status_code": None if item.ok else PROBLEM_STATUS.get(item.problem, 500),
     }
 

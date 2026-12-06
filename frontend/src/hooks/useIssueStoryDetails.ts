@@ -4,6 +4,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
+import { batchResultFromError } from "@/hooks/useActivity";
 import {
   ACTIVITY_BAND_QUERY_KEY,
   ACTIVITY_STATUS_QUERY_KEY,
@@ -76,7 +77,7 @@ export function useImportSource(releaseKey: string | null) {
 interface ResolveResult {
   success: boolean;
   error?: string;
-  results?: { ok: boolean; error: string | null }[];
+  results?: { ok: boolean; error?: string | null }[];
 }
 
 /** Import one waiting download from the folder the operator names. */
@@ -84,6 +85,9 @@ export function useManualImport() {
   const queryClient = useQueryClient();
   return useMutation<ResolveResult, Error, ImportSource>({
     mutationFn: async ({ release_key, nzb_name, nzb_folder }) => {
+      // A refused import answers 409 with the row's own reason. Read it as
+      // the result so it is reported like any import that did not start,
+      // and not as the generic "No rows could be resolved" (#1616).
       const result = await apiRequest<ResolveResult>(
         "POST",
         "/api/attention/resolve",
@@ -92,7 +96,11 @@ export function useManualImport() {
           release_keys: [release_key],
           import_source: { nzb_name, nzb_folder },
         },
-      );
+      ).catch((error: unknown): ResolveResult => {
+        const refused = batchResultFromError(error);
+        if (!refused) throw error;
+        return refused;
+      });
       if (!result.success)
         throw new Error(
           result.results?.[0]?.error || result.error || "Import didn't start.",

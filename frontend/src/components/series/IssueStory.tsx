@@ -8,6 +8,7 @@ import { useToast } from "@/components/ui/toast";
 import {
   actionLabel,
   reasonDetailLine,
+  resolutionProblemText,
   sentenceFor,
   severityOf,
   type AttentionCause,
@@ -15,6 +16,7 @@ import {
   type TimelineEvent,
 } from "@/components/activity/timeline";
 import {
+  BandBatchError,
   useActivityTimeline,
   useBandBatchResolution,
 } from "@/hooks/useActivity";
@@ -136,7 +138,13 @@ export function IssueCauseActions({
                     : t`Searching for this issue again.`,
               });
             } catch (err) {
-              addToast({ type: "error", message: getErrorMessage(err) });
+              addToast({
+                type: "error",
+                message:
+                  err instanceof BandBatchError && err.result.results[0]
+                    ? resolutionProblemText(err.result.results[0])
+                    : getErrorMessage(err),
+              });
             }
           }}
         >
