@@ -89,6 +89,19 @@ def _gcd_in_use() -> bool:
 DEAD_SITE_REMOVED_IN = "0.60.0"
 
 
+# ComicRN and nzbToMylar ran inside the download client and asked the server
+# to post-process through a Mylar3 API command that no release since 0.9.0 has
+# answered (#1615), so they failed on every download. The maintainer waived
+# ADR-0006's "nothing is removed before 1.0.0" for them.
+CLIENT_SCRIPTS_REMOVED_IN = "0.66.0"
+
+
+def _retired_client_script_seen() -> bool:
+    from comicarr.app.downloads import retired_scripts
+
+    return retired_scripts.seen()
+
+
 MCP_TOOL_IN_USE_DAYS = 30
 
 
@@ -172,6 +185,15 @@ REGISTRY: list[Deprecation] = [
         replacement="Add the series again from ComicVine so it keeps updating",
         docs_url=DOCS_URL + "#removed-gcd",
         in_use=_gcd_in_use,
+    ),
+    Deprecation(
+        id="removed-comicrn",
+        name="The ComicRN and nzbToMylar scripts in your download client (removed: Comicarr does not accept their request)",
+        announced_in=CLIENT_SCRIPTS_REMOVED_IN,
+        removable_from=CLIENT_SCRIPTS_REMOVED_IN,
+        replacement="Completed Download Handling, which already processed the download. Remove the script from the category in SABnzbd or NZBGet",
+        docs_url=DOCS_URL + "#removed-comicrn",
+        in_use=_retired_client_script_seen,
     ),
 ]
 

@@ -936,7 +936,7 @@ def _sab_probe_row(issueid="SAB1"):
         ("notfound", {"status": "file not found"}, "unplaced", recovery_classify.UNKNOWN),
         ("failed", {"status": "failed_in_sab"}, "absent", recovery_classify.GONE),
         ("noauto", {"status": "failed_no_auto_handling"}, "failed_no_auto_handling", recovery_classify.GONE),
-        ("doublepp", {"status": "double-pp"}, "complete", recovery_classify.COMPLETE),
+        ("doublepp", {"status": "double-pp"}, "unreachable", recovery_classify.UNKNOWN),
         ("paused", {"status": "queue_paused"}, "still", recovery_classify.STILL),
         ("mystery", {"status": "mystery-shape"}, "unreachable", recovery_classify.UNKNOWN),
     ],

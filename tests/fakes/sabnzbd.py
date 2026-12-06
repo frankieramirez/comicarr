@@ -94,13 +94,29 @@ class FakeSabnzbd:
     def start(self, nzo_id: str) -> None:
         self.jobs[nzo_id]["state"] = "Downloading"
 
-    def complete(self, nzo_id: str, storage: str) -> None:
-        """Finish a job; ``storage`` is the path SABnzbd reports for its file."""
-        self.jobs[nzo_id].update(state="Completed", storage=storage)
+    def complete(self, nzo_id: str, storage: str, *, script: str | None = None) -> None:
+        """Finish a job; ``storage`` is the path SABnzbd reports for its file.
+
+        ``script`` names the category's post-processing script, which SABnzbd
+        reports in the slot's ``script`` field.
+        """
+        self.jobs[nzo_id].update(state="Completed", storage=storage, script=script)
 
     def fail(self, nzo_id: str) -> None:
         job = self.jobs[nzo_id]
         job.update(state="Failed", storage="%s/incomplete/%s" % (self.complete_dir.rsplit("/", 1)[0], job["name"]))
+
+    def fail_on_script(self, nzo_id: str, folder: str, script: str) -> None:
+        """Fail a finished job because its script exited non-zero.
+
+        This is SABnzbd with "post-processing script can flag job as failed"
+        on: the files are in the job's final ``folder``, and the failure
+        message is the script's last line.
+        """
+        line = "Exit(1): Unable to open URL"
+        self.jobs[nzo_id].update(
+            state="Failed", storage=folder, script=script, extra={"fail_message": line, "script_line": line}
+        )
 
     def forget(self, nzo_id: str) -> None:
         """The job leaves both the queue and the history, as if a user deleted it."""
@@ -213,6 +229,9 @@ class FakeSabnzbd:
                 storage=job["storage"],
                 path=job["storage"],
             )
+            if job.get("script"):
+                slot["script"] = job["script"]
+            slot.update(job.get("extra") or {})
             slots.append(slot)
         body["history"].update(slots=slots, noofslots=len(slots))
         return body

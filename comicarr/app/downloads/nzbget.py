@@ -26,7 +26,7 @@ import xmlrpc.client
 from base64 import standard_b64encode
 
 from comicarr.app.core import logger, runtime
-from comicarr.app.downloads import cdh_mapping
+from comicarr.app.downloads import cdh_mapping, retired_scripts
 
 
 def failure_cause(status):
@@ -37,6 +37,25 @@ def failure_cause(status):
     """
     match = re.match(r"^\s*FAILURE/([A-Za-z0-9_-]{1,32})\s*$", str(status or ""))
     return match.group(1).lower() if match else None
+
+
+def _retired_script(history_item):
+    """Return the retired client-side script this job ran, or None (#1615)."""
+    names = [x.get("Name") for x in history_item.get("ScriptStatuses") or []]
+    names += [x.get("Name") for x in history_item.get("Parameters") or [] if x.get("Value") == "yes"]
+    return retired_scripts.retired_script_in(*names)
+
+
+def _download_succeeded(status, retired):
+    """Whether NZBGet's final status means the files are there to process.
+
+    ``WARNING/SCRIPT`` is a good download whose post-processing script failed.
+    A retired script always fails now, so its failure must not hide the
+    download from Completed Download Handling.
+    """
+    if "SUCCESS" in status:
+        return True
+    return retired is not None and status == "WARNING/SCRIPT"
 
 
 class NZBGet(object):
@@ -169,8 +188,6 @@ class NZBGet(object):
                 return self.historycheck(nzbinfo)
 
             stat = False
-            double_pp = False
-            double_type = None
             while stat is False:
                 time.sleep(10)
                 queueinfo = self.server.listgroups()
@@ -179,46 +196,6 @@ class NZBGet(object):
                     logger.fdebug("Item is no longer in active queue. It should be finished by my calculations")
                     stat = True
                 else:
-                    if "comicrn" in queuedl[0]["PostInfoText"].lower():
-                        double_pp = True
-                        double_type = "ComicRN"
-                    elif "nzbtomylar" in queuedl[0]["PostInfoText"].lower():
-                        double_pp = True
-                        double_type = "nzbToMylar"
-
-                    if all([len(queuedl[0]["ScriptStatuses"]) > 0, double_pp is False]):
-                        for x in queuedl[0]["ScriptStatuses"]:
-                            if "comicrn" in x["Name"].lower():
-                                double_pp = True
-                                double_type = "ComicRN"
-                                break
-                            elif "nzbtomylar" in x["Name"].lower():
-                                double_pp = True
-                                double_type = "nzbToMylar"
-                                break
-
-                    if all([len(queuedl[0]["Parameters"]) > 0, double_pp is False]):
-                        for x in queuedl[0]["Parameters"]:
-                            if all(["comicrn" in x["Name"].lower(), x["Value"] == "yes"]):
-                                double_pp = True
-                                double_type = "ComicRN"
-                                break
-                            elif all(["nzbtomylar" in x["Name"].lower(), x["Value"] == "yes"]):
-                                double_pp = True
-                                double_type = "nzbToMylar"
-                                break
-
-                    if double_pp is True:
-                        logger.warn(
-                            "%s has been detected as being active for this category & download. Completed Download Handling will NOT be performed due to this."
-                            % double_type
-                        )
-                        logger.warn(
-                            "Either disable Completed Download Handling for NZBGet within Comicarr, or remove %s from your category script in NZBGet."
-                            % double_type
-                        )
-                        return {"status": "double-pp", "failed": False}
-
                     logger.fdebug("status: %s" % queuedl[0]["Status"])
                     logger.fdebug("name: %s" % queuedl[0]["NZBName"])
                     logger.fdebug("FileSize: %sMB" % queuedl[0]["FileSizeMB"])
@@ -242,34 +219,16 @@ class NZBGet(object):
         nzbid = nzbinfo["NZBID"]
         history = self.server.history(True)
         destdir = None
-        double_pp = False
         hq = [hs for hs in history if str(hs["NZBID"]) == str(nzbid)]
         if len(hq) > 0:
             logger.fdebug("found matching completed item in history. Job has a status of %s" % hq[0]["Status"])
-            if len(hq[0]["ScriptStatuses"]) > 0:
-                for x in hq[0]["ScriptStatuses"]:
-                    if "comicrn" in x["Name"].lower():
-                        double_pp = True
-                        break
-
-            if all([len(hq[0]["Parameters"]) > 0, double_pp is False]):
-                for x in hq[0]["Parameters"]:
-                    if all(["comicrn" in x["Name"].lower(), x["Value"] == "yes"]):
-                        double_pp = True
-                        break
-
-            if double_pp is True:
-                logger.warn(
-                    "ComicRN has been detected as being active for this category & download. Completed Download Handling will NOT be performed due to this."
-                )
-                logger.warn(
-                    "Either disable Completed Download Handling for NZBGet within Comicarr, or remove ComicRN from your category script in NZBGet."
-                )
-                return {"status": "double-pp", "failed": False}
+            retired = _retired_script(hq[0])
+            if retired is not None:
+                retired_scripts.note_seen(retired, "NZBGet")
 
             if all(
                 [
-                    "SUCCESS" in hq[0]["Status"],
+                    _download_succeeded(hq[0]["Status"], retired),
                     (hq[0]["FileSizeMB"] * 0.95) <= hq[0]["DownloadedSizeMB"] <= (hq[0]["FileSizeMB"] * 1.05),
                 ]
             ):

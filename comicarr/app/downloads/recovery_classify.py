@@ -468,15 +468,13 @@ def _nzstat_to_raw(nzstat):
     """Map a SAB/NZBGet historycheck() return shape onto the raw probe
     vocabulary. (cdh_monitor's status mapping is the model here.)
 
-    ``complete`` is reserved for an explicit success (status True or
-    double-pp). Unknown strings are unreachable, never complete.
+    ``complete`` is reserved for an explicit success (status True).
+    Unknown strings are unreachable, never complete.
     """
     if not isinstance(nzstat, dict):
         return "unreachable"
     status = nzstat.get("status")
     if status is True:
-        return "complete"
-    if status in ("double-pp",):
         return "complete"
     if status in ("queue_paused",):
         return "still"

@@ -238,27 +238,8 @@ def force_process(
     comicid=None,
     ddl=False,
     oneoff=False,
-    apc_version=None,
-    comicrn_version=None,
 ):
-    """Queue a download for post-processing.
-
-    For standard API calls, queues to pp_queue for background processing.
-    ComicRN/APC compatibility runs the post-processor directly.
-    """
-    if apc_version is not None:
-        outcome = postprocessing.run(
-            {
-                "nzb_name": nzb_name,
-                "nzb_folder": nzb_folder,
-                "failed": failed,
-                "source": "compat",
-            }
-        )
-        if outcome.status in {"busy", "failed"}:
-            return {"success": False, "error": outcome.detail, "status_code": 409 if outcome.status == "busy" else 500}
-        return {"success": True}
-
+    """Queue a download for post-processing in the background."""
     logger.info("Received API Request for PostProcessing %s [%s]. Queueing..." % (nzb_name, nzb_folder))
     runtime.current().pp_queue.put(
         {
@@ -2287,8 +2268,7 @@ def _cdh_row_already_advanced(item, nzstat):
 def _cdh_record_terminal_outcome(item, nzstat, readd=False):
     """Route non-success SAB/NZBGet statuses to attention, failure, or requeue.
 
-    ``double-pp`` is an explicit no-op (ComicRN owns post-processing). File-not-
-    found and ``nzb removed`` are ManualReview. ``failed_no_auto_handling``
+    File-not-found and ``nzb removed`` are ManualReview. ``failed_no_auto_handling``
     (PR 1047) and ``failed_in_sab`` with handling off terminalize through
     ``failed.terminalize_failed_download``. ``failed_in_sab`` with handling on
     falls through so FailedProcessor / FAILED_AUTO can retry. Unhandled
@@ -2297,9 +2277,6 @@ def _cdh_record_terminal_outcome(item, nzstat, readd=False):
     """
     status = nzstat.get("status") if isinstance(nzstat, dict) else None
     known_nzb_id = item.get("nzo_id") or item.get("NZBID")
-    if status == "double-pp":
-        logger.warn("ComicRN owns this download; skipping completed-download handling. [%s]" % known_nzb_id)
-        return True
     if status in ("file not found", "nzb removed") and _cdh_row_already_advanced(item, nzstat):
         logger.info(
             "[DOWNLOADS-CDH] %s: %s, but the journal row is already downloaded or later; "

@@ -172,7 +172,7 @@ def test_run_manual_without_key_keeps_legacy_fallback_when_journal_fails(monkeyp
     assert calls[0]["source"] == "manual"
 
 
-@pytest.mark.parametrize("source", ["manual", "compat", "monitor"])
+@pytest.mark.parametrize("source", ["manual", "monitor"])
 def test_unjournaled_compatibility_scans_are_not_suppressed_by_display_name(monkeypatch, tmp_path, source):
     calls = []
     monkeypatch.setattr(postprocessing, "validate_postprocess_item", lambda item: dict(item))
