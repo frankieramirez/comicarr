@@ -753,6 +753,10 @@ class EvaluationSession:
             else:
                 p_comic = filechecker.FileChecker(file=ComicTitle, watchcomic=match_name)
                 parsed_comic = p_comic.listFiles()
+                # A GetComics post names its year in the Year field even when the title has none.
+                post_year = str(entry.get("year") or "")
+                if parsed_comic["issue_year"] is None and re.fullmatch(r"(19|20)\d{2}", post_year):
+                    parsed_comic["issue_year"] = post_year
 
         logger.fdebug("parsed_info: %s" % parsed_comic)
         logger.fdebug(
