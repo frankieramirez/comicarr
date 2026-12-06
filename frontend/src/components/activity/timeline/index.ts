@@ -18,7 +18,11 @@ export {
   storyHeadline,
 } from "./sentences";
 export {
+  BATCH_REASONS_TOAST_MS,
   actionLabel,
+  batchFailureLines,
+  batchFailureTitle,
+  resolutionProblemText,
   stageAccent,
   stageDescription,
   stageLabel,

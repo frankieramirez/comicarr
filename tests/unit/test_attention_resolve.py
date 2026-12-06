@@ -159,6 +159,7 @@ def test_canonical_resolution_route_uses_one_report_for_one_key():
                 "ok": True,
                 "status": "ignored",
                 "error": None,
+                "problem": None,
                 "status_code": None,
             }
         ],
@@ -254,6 +255,7 @@ def test_canonical_resolution_returns_409_when_no_item_succeeds():
     assert response.json()["success"] is False
     assert response.json()["failed"] == 1
     assert response.json()["results"][0]["status_code"] == 404
+    assert response.json()["results"][0]["problem"] == "row_not_found"
 
 
 def test_canonical_resolution_returns_200_for_partial_success():
