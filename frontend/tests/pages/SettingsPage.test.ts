@@ -46,6 +46,30 @@ describe("settings configuration", () => {
     });
   });
 
+  it("turns RSS on from Search settings, where the Wanted banner links", async () => {
+    let saved: unknown = null;
+    server.use(
+      http.get("/api/config", () => HttpResponse.json({ enable_rss: false })),
+      http.put("/api/config", async ({ request }) => {
+        saved = await request.json();
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    const user = userEvent.setup();
+
+    render(createElement(SettingsPage), {
+      route: "/settings?section=search",
+      useMemoryRouter: true,
+    });
+    await user.click(
+      await screen.findByRole("checkbox", { name: /^Enable RSS\b/ }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => expect(saved).not.toBeNull());
+    expect(saved).toEqual({ enable_rss: true });
+  });
+
   it("widens the Logs panel and keeps other tabs in a readable column", () => {
     expect(settingsPanelClassName("logs")).toContain("max-w-none");
     expect(settingsPanelClassName("logs")).not.toContain("max-w-4xl");

@@ -109,7 +109,7 @@ _KEYS: tuple[ConfigKey, ...] = (
     ConfigKey("SYNO_FIX", bool, "General", False),
     ConfigKey("LAUNCH_BROWSER", bool, "General", False, readable=True, writable=True),
     ConfigKey("WANTED_TAB_OFF", bool, "General", False),
-    ConfigKey("ENABLE_RSS", bool, "General", False),
+    ConfigKey("ENABLE_RSS", bool, "General", False, readable=True, writable=True),
     ConfigKey("SEARCH_DELAY", int, "General", 60, readable=True, writable=True, minimum=5),
     ConfigKey("GRABBAG_DIR", str, "General", None),
     ConfigKey("HIGHCOUNT", int, "General", 0),
