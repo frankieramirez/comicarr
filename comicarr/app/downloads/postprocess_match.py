@@ -319,6 +319,77 @@ class _Scan:
         )
 
 
+def _usable_date(value):
+    """Return a stored issue date when it carries a real year, else None.
+
+    Issue rows keep dates as ``YYYY-MM-DD`` text. A row can also hold NULL,
+    an empty string or the ``0000-00-00`` placeholder, and none of those can
+    take part in a year check.
+    """
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value[:4].isdigit() or value[:4] == "0000":
+        return None
+    return value
+
+
+def issue_reference_date(isc):
+    """Pick the date a filename's year is verified against, or None.
+
+    With a release date: the digital date when it is the earlier of the two,
+    else the release date. Without one: the cover date, then the digital
+    date. None means the row has no usable date, and the caller skips the
+    year check instead of failing the whole folder (#1620).
+    """
+    release = _usable_date(isc["ReleaseDate"])
+    digital = _usable_date(isc["DigitalDate"])
+    if release is None:
+        return _usable_date(isc["IssueDate"]) or digital
+    if digital is not None:
+        try:
+            if int(digital.replace("-", "")) <= int(release.replace("-", "")):
+                return digital
+        except ValueError:
+            return release
+    return release
+
+
+def earliest_year_date(isc):
+    """Pick the date used for the "published before the filename's year" check."""
+    return _usable_date(isc["DigitalDate"]) or _usable_date(isc["ReleaseDate"]) or _usable_date(isc["IssueDate"])
+
+
+def _month_of(date_value):
+    month = date_value[5:7]
+    return int(month) if month.isdigit() else 0
+
+
+def _date_number(value):
+    """Return a stored date as a comparable YYYYMMDD number, or None."""
+    value = _usable_date(value)
+    if value is None:
+        return None
+    digits = re.sub(r"\D", "", value[:10])
+    return int(digits) if digits else None
+
+
+def latest_series_date(issue_date, series_date):
+    """Pick a series' latest date from its newest issue and its stored value.
+
+    The newest issue's release date wins unless the series row names a later
+    year. Either can be missing; None means neither is usable, and the caller
+    refreshes the series before giving up on it.
+    """
+    issue = _usable_date(issue_date)
+    series = _usable_date(series_date)
+    if issue is None:
+        return series
+    if series is not None and series[:4] > issue[:4]:
+        return series
+    return issue
+
+
 def _manga_series_by_rebuilt_key(loopchk):
     """Manga Series whose stored lookup key predates :func:`filechecker.dynamic_series_key`.
 
@@ -941,32 +1012,19 @@ def match_folder(
                             .order_by(annuals.c.Int_IssueNumber.desc())
                         )
                         if ld_check_ann:
-                            if all(
-                                [
-                                    ld_check_ann["ReleaseDate"] != "0000-00-00",
-                                    ld_check_ann["ReleaseDate"] is not None,
-                                ]
-                            ):
-                                if int(re.sub("-", "", ld_check_ann["ReleaseDate"]).strip()) > int(
-                                    re.sub("-", "", ld_check["ReleaseDate"]).strip()
-                                ):
-                                    logger.fdebug(
-                                        "Annual date newer than latest issue date - re-assigning latestdate as an annual"
-                                    )
-                                    ld_check = ld_check_ann
+                            annual_date = _date_number(ld_check_ann["ReleaseDate"])
+                            if annual_date is not None and annual_date > (_date_number(ld_check["ReleaseDate"]) or 0):
+                                logger.fdebug(
+                                    "Annual date newer than latest issue date - re-assigning latestdate as an annual"
+                                )
+                                ld_check = ld_check_ann
                         if highest_issue_check_ann:
                             if highest_issue_check_ann["Int_IssueNumber"] > highest_issue_check["Int_IssueNumber"]:
                                 logger.fdebug(
                                     "Largest annual issue # higher than issues - re-assigning latestissue as an annual"
                                 )
                                 highest_issue_check = highest_issue_check_ann
-                    if ld_check["ReleaseDate"][:4] != wv["LatestDate"][:4]:
-                        if ld_check["ReleaseDate"][:4] > wv["LatestDate"][:4]:
-                            latestdate = ld_check["ReleaseDate"]
-                        else:
-                            latestdate = wv["LatestDate"]
-                    else:
-                        latestdate = ld_check["ReleaseDate"]
+                    latestdate = latest_series_date(ld_check["ReleaseDate"], wv["LatestDate"])
                     tmplatestissue = highest_issue_check["Issue_Number"]
                     tmplatestissueint = highest_issue_check["Int_IssueNumber"]
                     logger.fdebug("tmplatestissue: %s" % (tmplatestissue))
@@ -998,20 +1056,7 @@ def match_folder(
                         .order_by(issues.c.ReleaseDate.desc())
                     )
                     if ld_check:
-                        try:
-                            if ld_check["ReleaseDate"][:4] != wv["LatestDate"][:4]:
-                                if ld_check["ReleaseDate"][:4] > wv["LatestDate"][:4]:
-                                    latestdate = ld_check["ReleaseDate"]
-                                else:
-                                    latestdate = wv["LatestDate"]
-                            else:
-                                latestdate = ld_check["ReleaseDate"]
-                        except Exception:
-                            logger.fdebug(
-                                "Unable to properly attain the Latest Date for series: %s. Cannot check against this series for post-processing."
-                                % wv_comicname
-                            )
-                            continue
+                        latestdate = latest_series_date(ld_check["ReleaseDate"], wv["LatestDate"])
                         tmplatestissue = ld_check["Issue_Number"]
                         tmplatestissueint = ld_check["Int_IssueNumber"]
                         logger.fdebug("tmplatestissue: %s" % (tmplatestissue))
@@ -1263,33 +1308,8 @@ def match_folder(
 
                         datematch = "True"
                         datechkit = False
-                        if isc["ReleaseDate"] is not None and isc["ReleaseDate"] != "0000-00-00":
-                            try:
-                                if isc["DigitalDate"] != "0000-00-00" and int(
-                                    re.sub("-", "", isc["DigitalDate"]).strip()
-                                ) <= int(re.sub("-", "", isc["ReleaseDate"]).strip()):
-                                    monthval = isc["DigitalDate"]
-                                    watch_issueyear = isc["DigitalDate"][:4]
-                                else:
-                                    monthval = isc["ReleaseDate"]
-                                    watch_issueyear = isc["ReleaseDate"][:4]
-                            except (ValueError, TypeError, KeyError):
-                                monthval = isc["ReleaseDate"]
-                                watch_issueyear = isc["ReleaseDate"][:4]
-
-                        else:
-                            try:
-                                if isc["DigitalDate"] != "0000-00-00" and int(
-                                    re.sub("-", "", isc["DigitalDate"]).strip()
-                                ) <= int(re.sub("-", "", isc["ReleaseDate"]).strip()):
-                                    monthval = isc["DigitalDate"]
-                                    watch_issueyear = isc["DigitalDate"][:4]
-                                else:
-                                    monthval = isc["IssueDate"]
-                                    watch_issueyear = isc["IssueDate"][:4]
-                            except (ValueError, TypeError, KeyError):
-                                monthval = isc["IssueDate"]
-                                watch_issueyear = isc["IssueDate"][:4]
+                        monthval = issue_reference_date(isc)
+                        watch_issueyear = monthval[:4] if monthval else None
 
                         if len(watchmatch) >= 1 and watchmatch["issue_year"] is not None:
                             logger.fdebug(
@@ -1298,35 +1318,24 @@ def match_folder(
                             )
                             issyr = None
 
-                            if isc["DigitalDate"] is not None and isc["DigitalDate"] != "0000-00-00":
-                                if int(isc["DigitalDate"][:4]) < int(watchmatch["issue_year"]):
-                                    logger.fdebug(
-                                        "%s[ISSUE-VERIFY] %s is before the issue year of %s that was discovered in the filename"
-                                        % (module, isc["DigitalDate"], watchmatch["issue_year"])
-                                    )
-                                    datematch = "False"
+                            earliest = earliest_year_date(isc)
+                            if earliest is not None and int(earliest[:4]) < int(watchmatch["issue_year"]):
+                                logger.fdebug(
+                                    "%s[ISSUE-VERIFY] %s is before the issue year of %s that was discovered in the filename"
+                                    % (module, earliest, watchmatch["issue_year"])
+                                )
+                                datematch = "False"
 
-                            elif isc["ReleaseDate"] is not None and isc["ReleaseDate"] != "0000-00-00":
-                                if int(isc["ReleaseDate"][:4]) < int(watchmatch["issue_year"]):
-                                    logger.fdebug(
-                                        "%s[ISSUE-VERIFY] %s is before the issue year of %s that was discovered in the filename"
-                                        % (module, isc["ReleaseDate"], watchmatch["issue_year"])
-                                    )
-                                    datematch = "False"
-                            else:
-                                if int(isc["IssueDate"][:4]) < int(watchmatch["issue_year"]):
-                                    logger.fdebug(
-                                        "%s[ISSUE-VERIFY] %s is before the issue year %s that was discovered in the filename"
-                                        % (module, isc["IssueDate"], watchmatch["issue_year"])
-                                    )
-                                    datematch = "False"
-
-                            if int(watch_issueyear) != int(watchmatch["issue_year"]):
-                                if int(monthval[5:7]) == 11 or int(monthval[5:7]) == 12:
+                            if monthval is None:
+                                logger.fdebug(
+                                    "%s[ISSUE-VERIFY] Issue has no usable date. Skipping the year check." % module
+                                )
+                            elif int(watch_issueyear) != int(watchmatch["issue_year"]):
+                                if _month_of(monthval) in (11, 12):
                                     issyr = int(monthval[:4]) + 1
                                     logger.fdebug("%s[ISSUE-VERIFY] IssueYear (issyr) is %s" % (module, issyr))
                                     datechkit = True
-                                elif int(monthval[5:7]) == 1 or int(monthval[5:7]) == 2 or int(monthval[5:7]) == 3:
+                                elif _month_of(monthval) in (1, 2, 3):
                                     issyr = int(monthval[:4]) - 1
                                     datechkit = True
 
@@ -1637,6 +1646,12 @@ def match_folder(
                                     % module
                                 )
                                 datematch = "True"
+                            elif datematch == "False" and watch_issueyear is None and lonevol is True:
+                                logger.fdebug(
+                                    "%s[LONE-VOLUME/NO DATE][MATCH] Only Volume on watchlist matches, and the issue has no date to check the filename's year against. Assuming match based on volume and title."
+                                    % module
+                                )
+                                datematch = "True"
 
                             if datematch == "False" and volume_settles_year_for_match(cs["WatchValues"], watchmatch):
                                 logger.fdebug(
@@ -1938,33 +1953,8 @@ def match_folder(
                                 for isc in issuechk:
                                     datematch = "True"
                                     datechkit = False
-                                    if isc["ReleaseDate"] is not None and isc["ReleaseDate"] != "0000-00-00":
-                                        try:
-                                            if isc["DigitalDate"] != "0000-00-00" and int(
-                                                re.sub("-", "", isc["DigitalDate"]).strip()
-                                            ) <= int(re.sub("-", "", isc["ReleaseDate"]).strip()):
-                                                monthval = isc["DigitalDate"]
-                                                arc_issueyear = isc["DigitalDate"][:4]
-                                            else:
-                                                monthval = isc["ReleaseDate"]
-                                                arc_issueyear = isc["ReleaseDate"][:4]
-                                        except (ValueError, TypeError, KeyError):
-                                            monthval = isc["ReleaseDate"]
-                                            arc_issueyear = isc["ReleaseDate"][:4]
-
-                                    else:
-                                        try:
-                                            if isc["DigitalDate"] != "0000-00-00" and int(
-                                                re.sub("-", "", isc["DigitalDate"]).strip()
-                                            ) <= int(re.sub("-", "", isc["ReleaseDate"]).strip()):
-                                                monthval = isc["DigitalDate"]
-                                                arc_issueyear = isc["DigitalDate"][:4]
-                                            else:
-                                                monthval = isc["IssueDate"]
-                                                arc_issueyear = isc["IssueDate"][:4]
-                                        except (ValueError, TypeError, KeyError):
-                                            monthval = isc["IssueDate"]
-                                            arc_issueyear = isc["IssueDate"][:4]
+                                    monthval = issue_reference_date(isc)
+                                    arc_issueyear = monthval[:4] if monthval else None
 
                                     if len(arcmatch) >= 1 and arcmatch["issue_year"] is not None:
                                         logger.fdebug(
@@ -1972,56 +1962,27 @@ def match_folder(
                                             % (module, k, v[i]["WatchValues"]["ComicID"])
                                         )
                                         issyr = None
-                                        if isc["DigitalDate"] is not None and isc["DigitalDate"] != "0000-00-00":
-                                            if int(isc["DigitalDate"][:4]) < int(arcmatch["issue_year"]):
-                                                logger.fdebug(
-                                                    "%s[ARC ISSUE-VERIFY] %s is before the issue year of %s that was discovered in the filename"
-                                                    % (module, isc["DigitalDate"], arcmatch["issue_year"])
-                                                )
-                                                datematch = "False"
+                                        earliest = earliest_year_date(isc)
+                                        if earliest is not None and int(earliest[:4]) < int(arcmatch["issue_year"]):
+                                            logger.fdebug(
+                                                "%s[ARC ISSUE-VERIFY] %s is before the issue year of %s that was discovered in the filename"
+                                                % (module, earliest, arcmatch["issue_year"])
+                                            )
+                                            datematch = "False"
 
-                                        elif all([isc["ReleaseDate"] is not None, isc["ReleaseDate"] != "0000-00-00"]):
-                                            if isc["ReleaseDate"] == "0000-00-00":
-                                                datevalue = isc["IssueDate"]
-                                            else:
-                                                datevalue = isc["ReleaseDate"]
-                                            if int(datevalue[:4]) < int(arcmatch["issue_year"]):
-                                                logger.fdebug(
-                                                    "%s[ARC ISSUE-VERIFY] %s is before the issue year %s that was discovered in the filename"
-                                                    % (module, datevalue[:4], arcmatch["issue_year"])
-                                                )
-                                                datematch = "False"
-                                        elif all([isc["IssueDate"] is not None, isc["IssueDate"] != "0000-00-00"]):
-                                            if isc["IssueDate"] == "0000-00-00":
-                                                datevalue = isc["ReleaseDate"]
-                                            else:
-                                                datevalue = isc["IssueDate"]
-                                            if int(datevalue[:4]) < int(arcmatch["issue_year"]):
-                                                logger.fdebug(
-                                                    "%s[ARC ISSUE-VERIFY] %s is before the issue year of %s that was discovered in the filename"
-                                                    % (module, datevalue[:4], arcmatch["issue_year"])
-                                                )
-                                                datematch = "False"
-                                        else:
-                                            if int(isc["IssueDate"][:4]) < int(arcmatch["issue_year"]):
-                                                logger.fdebug(
-                                                    "%s[ARC ISSUE-VERIFY] %s is before the issue year %s that was discovered in the filename"
-                                                    % (module, isc["IssueDate"], arcmatch["issue_year"])
-                                                )
-                                                datematch = "False"
-
-                                        if int(arc_issueyear) != int(arcmatch["issue_year"]):
-                                            if int(monthval[5:7]) == 11 or int(monthval[5:7]) == 12:
+                                        if monthval is None:
+                                            logger.fdebug(
+                                                "%s[ARC ISSUE-VERIFY] Issue has no usable date. Skipping the year check."
+                                                % module
+                                            )
+                                        elif int(arc_issueyear) != int(arcmatch["issue_year"]):
+                                            if _month_of(monthval) in (11, 12):
                                                 issyr = int(monthval[:4]) + 1
                                                 datechkit = True
                                                 logger.fdebug(
                                                     "%s[ARC ISSUE-VERIFY] IssueYear (issyr) is %s" % (module, issyr)
                                                 )
-                                            elif (
-                                                int(monthval[5:7]) == 1
-                                                or int(monthval[5:7]) == 2
-                                                or int(monthval[5:7]) == 3
-                                            ):
+                                            elif _month_of(monthval) in (1, 2, 3):
                                                 issyr = int(monthval[:4]) - 1
                                                 datechkit = True
 
@@ -2179,6 +2140,12 @@ def match_folder(
                                         ):
                                             logger.fdebug(
                                                 "%s[LONE-VOLUME/NO YEAR][MATCH] Only Volume on arc watchlist matches, no year present in filename. Assuming match based on volume and title."
+                                                % module
+                                            )
+                                            datematch = "True"
+                                        elif datematch == "False" and arc_issueyear is None and lonevol is True:
+                                            logger.fdebug(
+                                                "%s[ARC LONE-VOLUME/NO DATE][MATCH] Only Volume on watchlist matches, and the issue has no date to check the filename's year against. Assuming match based on volume and title."
                                                 % module
                                             )
                                             datematch = "True"

@@ -552,3 +552,125 @@ def test_a_snatched_download_that_is_placed_does_not_report_no_matches(tmp_path,
 
     assert (library / pipeline.FILENAME).exists()
     assert "No matches" not in caplog.text
+
+
+def _clear_issue_dates(**dates):
+    values = {"ReleaseDate": None, "DigitalDate": None, "IssueDate": None, **dates}
+    with db.get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == pipeline.ISSUE_ID).values(**values))
+
+
+@pytest.mark.parametrize(
+    "dates",
+    [
+        {},
+        {"ReleaseDate": "0000-00-00", "IssueDate": "0000-00-00"},
+        {"ReleaseDate": "", "DigitalDate": "", "IssueDate": ""},
+        {"DigitalDate": "2024-10-09"},
+    ],
+    ids=["all-null", "placeholders", "empty-strings", "digital-only"],
+)
+def test_a_library_issue_with_no_usable_dates_still_matches(tmp_path, library, dates):
+    """#1620: a row with NULL dates aborted the scan of the whole folder."""
+    _clear_issue_dates(**dates)
+    path = _download(tmp_path, pipeline.FILENAME)
+
+    found = _scan(path.parent)
+
+    assert found == {
+        "library": [(pipeline.COMIC_ID, pipeline.ISSUE_ID, "1", str(path))],
+        "arc_only": [],
+        "one_off": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("volume", "matched"),
+    [("v1", True), ("v2", False)],
+    ids=["only-volume", "later-volume"],
+)
+def test_an_arc_issue_with_no_dates_matches_only_as_the_lone_volume(tmp_path, library, volume, matched):
+    """With no date to check the filename's year against, only a lone volume settles it."""
+    row = _arc_row(IssueDate=None, ReleaseDate=None, DigitalDate=None, Volume=volume)
+    with db.get_engine().begin() as conn:
+        conn.execute(storyarcs.insert().values(**row))
+    path = _download(tmp_path, "Batman 024 (2013).cbz")
+
+    found = _scan(path.parent)
+
+    arc_only = [("arc-1_issue", str(path))] if matched else []
+    assert found == {"library": [], "arc_only": arc_only, "one_off": []}
+
+
+def test_a_series_with_no_latest_date_still_matches_a_dated_issue(tmp_path, library):
+    with db.get_engine().begin() as conn:
+        conn.execute(comics.update().where(comics.c.ComicID == pipeline.COMIC_ID).values(LatestDate=None))
+    path = _download(tmp_path, pipeline.FILENAME)
+
+    found = _scan(path.parent)
+
+    assert found["library"] == [(pipeline.COMIC_ID, pipeline.ISSUE_ID, "1", str(path))]
+
+
+def test_a_dated_annual_beside_an_undated_issue_does_not_stop_the_scan(tmp_path, library):
+    _clear_issue_dates()
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            annuals.insert().values(
+                IssueID="annual-1",
+                ComicID=pipeline.COMIC_ID,
+                ReleaseComicID="annual-series",
+                ReleaseComicName="Absolute Batman Annual",
+                ComicName="Absolute Batman Annual",
+                Issue_Number="1",
+                Int_IssueNumber=1000,
+                Status="Wanted",
+                ReleaseDate="2024-10-09",
+                IssueDate="2024-12-01",
+            )
+        )
+    path = _download(tmp_path, "Absolute Batman Annual 001 (2024).cbz")
+
+    found = _scan(path.parent)
+
+    assert found["library"] == [(pipeline.COMIC_ID, "annual-1", "1", str(path))]
+
+
+@pytest.mark.parametrize(
+    ("release", "digital", "cover", "expected"),
+    [
+        ("2024-10-09", None, "2024-12-01", "2024-10-09"),
+        ("2024-10-09", "2024-10-02", "2024-12-01", "2024-10-02"),
+        ("2024-10-09", "2024-11-01", "2024-12-01", "2024-10-09"),
+        ("2024-10-09", "0000-00-00", "2024-12-01", "2024-10-09"),
+        (None, None, "2024-12-01", "2024-12-01"),
+        ("0000-00-00", "2024-10-02", "2024-12-01", "2024-12-01"),
+        (None, "2024-10-02", None, "2024-10-02"),
+        (None, None, None, None),
+        ("", "", "", None),
+        ("0000-00-00", "0000-00-00", "0000-00-00", None),
+    ],
+)
+def test_the_date_a_filename_year_is_checked_against(release, digital, cover, expected):
+    from comicarr.app.downloads.postprocess_match import issue_reference_date
+
+    row = {"ReleaseDate": release, "DigitalDate": digital, "IssueDate": cover}
+
+    assert issue_reference_date(row) == expected
+
+
+@pytest.mark.parametrize(
+    ("newest_issue", "series", "expected"),
+    [
+        ("2024-10-09", "2024-12-01", "2024-10-09"),
+        ("2024-10-09", "2025-01-01", "2025-01-01"),
+        ("2024-10-09", None, "2024-10-09"),
+        (None, "2024-12-01", "2024-12-01"),
+        (None, None, None),
+        ("0000-00-00", "0000-00-00", None),
+    ],
+)
+def test_the_latest_date_of_a_series(newest_issue, series, expected):
+    from comicarr.app.downloads.postprocess_match import latest_series_date
+
+    assert latest_series_date(newest_issue, series) == expected

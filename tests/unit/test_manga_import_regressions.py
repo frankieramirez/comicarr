@@ -9,6 +9,7 @@
 
 """Regression coverage for manga import failures reported in issue #278."""
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import requests
@@ -107,6 +108,91 @@ class TestMangaDexMalMatching:
         result = mangadex.find_by_mal_id("13", title_hint="One Piece", alternate_titles=["ワンピース"])
 
         assert result == "exact-candidate"
+
+    @patch("comicarr.app.manga.mangadex._make_request")
+    def test_a_candidate_with_null_links_is_skipped(self, mock_request):
+        """#1619: MangaDex sends ``"links": null``, which the lookup read as a dict."""
+        from comicarr.app.manga import mangadex
+
+        mock_request.return_value = {
+            "result": "ok",
+            "data": [
+                {
+                    "id": "no-links",
+                    "attributes": {"title": {"en": "Berserk (Fan Colored)"}, "altTitles": [], "links": None},
+                },
+                {
+                    "id": "exact-candidate",
+                    "attributes": {"title": {"en": "Berserk"}, "altTitles": [], "links": {"mal": "2"}},
+                },
+            ],
+        }
+
+        assert mangadex.find_by_mal_id("2", title_hint="Berserk") == "exact-candidate"
+
+    @patch("comicarr.app.manga.mangadex._make_request")
+    def test_null_links_alone_do_not_verify_a_mal_id(self, mock_request):
+        from comicarr.app.manga import mangadex
+
+        mock_request.return_value = {
+            "result": "ok",
+            "data": [
+                {
+                    "id": "no-links",
+                    "attributes": {"title": {"en": "Berserk (Fan Colored)"}, "altTitles": [], "links": None},
+                }
+            ],
+        }
+
+        assert mangadex.find_by_mal_id("2", title_hint="Berserk", allow_title_match=False) is None
+
+    @patch("comicarr.app.manga.mangadex._make_request")
+    def test_details_for_a_manga_with_null_links_have_no_mal_id(self, mock_request):
+        from comicarr.app.manga import mangadex
+
+        mock_request.return_value = {
+            "result": "ok",
+            "data": {
+                "id": "d9e2f26e-0000-4000-8000-000000000000",
+                "attributes": {"title": {"en": "Berserk (Fan Colored)"}, "altTitles": [], "links": None},
+                "relationships": [],
+            },
+        }
+        mangadex._MANGA_CACHE.clear()
+
+        details = mangadex.get_manga_details("d9e2f26e-0000-4000-8000-000000000000")
+
+        assert details["mal_id"] is None
+        assert details["links"] == {}
+
+    @patch("comicarr.app.manga.mangadex.listLibrary", return_value={})
+    @patch("comicarr.app.manga.mangadex._make_request")
+    def test_search_lists_a_manga_with_null_links(self, mock_request, _mock_library, monkeypatch):
+        from comicarr.app.manga import mangadex
+
+        monkeypatch.setattr(
+            runtime.current(),
+            "config",
+            SimpleNamespace(MANGADEX_ENABLED=True, MANGADEX_CONTENT_RATING="safe", MANGADEX_LANGUAGES="en"),
+            raising=False,
+        )
+        mock_request.return_value = {
+            "result": "ok",
+            "total": 1,
+            "limit": 50,
+            "offset": 0,
+            "data": [
+                {
+                    "id": "d9e2f26e-0000-4000-8000-000000000000",
+                    "attributes": {"title": {"en": "Berserk (Fan Colored)"}, "altTitles": [], "links": None},
+                    "relationships": [],
+                }
+            ],
+        }
+
+        result = mangadex.search_manga("Berserk")
+
+        assert [row["name"] for row in result["results"]] == ["Berserk (Fan Colored)"]
 
     @patch("comicarr.app.manga.mangadex._make_request")
     def test_exact_only_lookup_skips_title_fallback(self, mock_request):

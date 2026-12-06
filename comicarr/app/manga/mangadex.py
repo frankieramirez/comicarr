@@ -198,6 +198,17 @@ def _extract_artist(manga_data):
     return "Unknown"
 
 
+def _links(attributes):
+    """Return a manga's external links as a dict.
+
+    MangaDex sends ``"links": null`` for an entry with no links, so a
+    ``.get("links", {})`` default never applies and the null reaches the
+    caller (#1619).
+    """
+    links = (attributes or {}).get("links")
+    return links if isinstance(links, dict) else {}
+
+
 def _get_localized_string(localized_dict, preferred_languages=None):
     """
     Get a string from a localized dictionary, preferring certain languages.
@@ -331,7 +342,7 @@ def search_manga(name, limit=None, offset=None, sort=None):
 
             author = _extract_author(manga)
 
-            links = attributes.get("links", {})
+            links = _links(attributes)
             mal_id = str(links.get("mal")) if links.get("mal") else None
 
             haveit = "No"
@@ -452,7 +463,7 @@ def get_manga_details(manga_id):
         if tag_name:
             tags.append(tag_name)
 
-    links = attributes.get("links", {})
+    links = _links(attributes)
 
     details = {
         "id": series_kind.add_prefix(manga_id, series_kind.SeriesProvider.MANGADEX),
@@ -548,7 +559,7 @@ def find_by_mal_id(mal_id, title_hint=None, alternate_titles=None, *, allow_titl
             continue
 
         for manga in data.get("data", []):
-            links = manga.get("attributes", {}).get("links", {})
+            links = _links(manga.get("attributes"))
             if str(links.get("mal", "")) == mal_id_str:
                 manga_uuid = manga.get("id")
                 logger.info("[MANGADEX] Found MAL %s -> MangaDex %s (via links.mal)" % (mal_id_str, manga_uuid))
