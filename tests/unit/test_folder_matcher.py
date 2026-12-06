@@ -15,6 +15,7 @@ issue or one-off each one belongs to. The expected matches were recorded from
 the pipeline, so they pin the inherited rules rather than describe new ones.
 """
 
+import logging
 import pathlib
 import time
 from types import SimpleNamespace
@@ -25,7 +26,7 @@ from sqlalchemy import select
 
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
 from comicarr.app.core import db, runtime
-from comicarr.app.core.tables import annuals, comics, issues, metadata, storyarcs
+from comicarr.app.core.tables import annuals, comics, issues, metadata, nzblog, storyarcs
 from tests.fakes import folder_request, pipeline
 
 
@@ -289,6 +290,37 @@ def test_a_manual_scan_copies_an_arc_only_file_into_its_arc_folder(tmp_path, lib
     assert "Zero Year" in str(placed.parent)
 
 
+def _direct(path, caplog):
+    """A direct run for the library issue, as the API or an import queues it."""
+    with (
+        patch("comicarr.app.downloads.snatch_record.foundsearch"),
+        patch("comicarr.app.notifications.service"),
+        caplog.at_level(logging.INFO, logger="comicarr"),
+    ):
+        return folder_request.process(
+            path.name, path.parent, pipeline.ISSUE_ID, comicid=pipeline.COMIC_ID, apicall=True
+        )
+
+
+def test_a_direct_run_that_matches_nothing_says_so(tmp_path, library, caplog):
+    path = _download(tmp_path, "Detective Comics 027 (1939).cbz")
+
+    messages = _direct(path, caplog)
+
+    assert [m["mode"] for m in messages] == ["stop"]
+    assert "[POST-PROCESSING] No matches for %s ... exiting." % path.name in caplog.messages
+    assert path.exists()
+
+
+def test_a_direct_run_that_matches_does_not_report_no_matches(tmp_path, library, caplog):
+    path = _download(tmp_path, pipeline.FILENAME)
+
+    _direct(path, caplog)
+
+    assert (library / pipeline.FILENAME).exists()
+    assert "No matches" not in caplog.text
+
+
 def test_only_the_facade_imports_the_folder_matcher_module():
     import ast
 
@@ -502,3 +534,21 @@ def test_the_old_lookup_key_fallback_only_considers_manga(tmp_path, library):
     found = _scan(path.parent)
 
     assert found["library"] == []
+
+
+def test_a_snatched_download_that_is_placed_does_not_report_no_matches(tmp_path, library, caplog):
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            nzblog.insert().values(IssueID=pipeline.ISSUE_ID, NZBName=pipeline.RELEASE, PROVIDER=pipeline.INDEXER)
+        )
+    path = _download(tmp_path, pipeline.FILENAME)
+
+    with (
+        patch("comicarr.app.downloads.snatch_record.foundsearch"),
+        patch("comicarr.app.notifications.service"),
+        caplog.at_level(logging.INFO, logger="comicarr"),
+    ):
+        folder_request.process(pipeline.RELEASE, path.parent)
+
+    assert (library / pipeline.FILENAME).exists()
+    assert "No matches" not in caplog.text
