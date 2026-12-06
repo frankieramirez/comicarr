@@ -57,10 +57,7 @@ def clear_history(
 def force_process(
     request_body: dict = None,
 ):
-    """Queue a download for post-processing.
-
-    Supports both standard API calls and ComicRN/APC compatibility.
-    """
+    """Queue a download for post-processing."""
     if request_body is None:
         request_body = {}
 
@@ -80,8 +77,6 @@ def force_process(
         comicid=request_body.get("comicid"),
         ddl=request_body.get("ddl", False),
         oneoff=request_body.get("oneoff", False),
-        apc_version=request_body.get("apc_version"),
-        comicrn_version=request_body.get("comicrn_version"),
     )
 
     if not result["success"]:

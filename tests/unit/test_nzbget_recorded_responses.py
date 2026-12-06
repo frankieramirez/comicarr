@@ -19,7 +19,7 @@ import xmlrpc.client
 import pytest
 
 from comicarr.app.core import runtime
-from comicarr.app.downloads import nzbget, recovery_classify
+from comicarr.app.downloads import nzbget, recovery_classify, retired_scripts
 from comicarr.app.system import connections
 from tests.fakes import pipeline
 from tests.fakes.nzbget import FakeNzbget
@@ -106,6 +106,42 @@ def test_history_dest_dir_is_used_as_is_when_comicarr_can_see_it(nzb, tmp_path):
 
     assert found["location"] == str(folder)
     assert found["name"] == pipeline.RELEASE
+
+
+@pytest.mark.parametrize("script", ["ComicRN.py", "nzbToMylar.py"])
+def test_a_download_whose_retired_script_failed_is_still_handled(nzb, tmp_path, monkeypatch, script):
+    """#1615: the script cannot reach Comicarr, so its failure is not the download's."""
+    monkeypatch.setattr(runtime.current(), "retired_scripts_seen", set(), raising=False)
+    shared = tmp_path / "shared"
+    nzb.main_dir = str(shared)
+    _send(nzb)
+    [nzbid] = nzb.jobs
+    nzb.complete(nzbid)
+    nzb.script_failed(nzbid, script)
+    folder = shared / "completed" / "comics" / pipeline.RELEASE
+    folder.mkdir(parents=True)
+
+    found = nzbget.NZBGet().historycheck(_monitor_item(nzbid))
+
+    assert found["status"] is True and found["failed"] is False
+    assert found["location"] == str(folder)
+    assert retired_scripts.seen() is True
+
+
+def test_another_failed_script_still_hides_the_download(nzb, tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime.current(), "retired_scripts_seen", set(), raising=False)
+    shared = tmp_path / "shared"
+    nzb.main_dir = str(shared)
+    _send(nzb)
+    [nzbid] = nzb.jobs
+    nzb.complete(nzbid)
+    nzb.script_failed(nzbid, "MyOwnMover.py")
+    (shared / "completed" / "comics" / pipeline.RELEASE).mkdir(parents=True)
+
+    found = nzbget.NZBGet().historycheck(_monitor_item(nzbid))
+
+    assert found == {"status": "file not found", "failed": False}
+    assert retired_scripts.seen() is False
 
 
 def _failed(nzb, how):

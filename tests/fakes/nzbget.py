@@ -135,6 +135,15 @@ class FakeNzbget:
         """The job leaves both the queue and the history, as if a user deleted it."""
         self.jobs.pop(nzbid, None)
 
+    def script_failed(self, nzbid: int, script: str) -> None:
+        """The job's category ran ``script`` and it failed.
+
+        Not a recording: NZBGet's API reference gives the shape. A good
+        download whose post-processing script fails ends as ``WARNING/SCRIPT``
+        with one ``ScriptStatuses`` entry per script.
+        """
+        self.jobs[nzbid]["failed_script"] = script
+
     def remote_dest(self, nzbid: int) -> str:
         """Where NZBGet itself puts a finished job: ``DestDir/<category>/<name>``."""
         job = self.jobs[nzbid]
@@ -249,6 +258,10 @@ class FakeNzbget:
                 entry["DestDir"] = "%s/intermediate/%s.#%s" % (self.main_dir, job["name"], nzbid)
             if entry.get("FinalDir"):
                 entry["FinalDir"] = self.remote_dest(nzbid)
+            if job.get("failed_script"):
+                entry["Status"] = "WARNING/SCRIPT"
+                entry["ScriptStatus"] = "FAILURE"
+                entry["ScriptStatuses"] = [{"Name": job["failed_script"], "Status": "FAILURE"}]
             entries.append(entry)
         return sorted(entries, key=lambda entry: -entry["NZBID"])
 

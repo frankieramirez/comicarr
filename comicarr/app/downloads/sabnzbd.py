@@ -28,7 +28,7 @@ from packaging.version import parse as parse_version
 
 from comicarr.app.common.redaction import redact_sensitive_text
 from comicarr.app.core import logger, runtime
-from comicarr.app.downloads import cdh_mapping
+from comicarr.app.downloads import cdh_mapping, retired_scripts
 
 
 def _stage_action_text(actions):
@@ -141,6 +141,33 @@ def _file_not_found(expected_file):
     """A completed job whose file Comicarr cannot see, with the folder it expected."""
     folder = os.path.dirname(str(expected_file)) if expected_file else None
     return {"status": "file not found", "failed": False, "expected_folder": folder or None}
+
+
+def _file_left_by_failed_script(slot):
+    """The downloaded file of a job SABnzbd failed only because its script failed.
+
+    With SABnzbd's "post-processing script can flag job as failed" switch on, a
+    script that exits non-zero fails a job whose download and unpack were
+    fine. SABnzbd then reports the script's last line as the failure message,
+    keeps the job's final folder (a failed download gets a ``_FAILED_`` folder
+    or stays in the incomplete folder beside its ``__ADMIN__`` data), and does
+    not collapse a one-file folder to the file as it does for a completed job.
+    Returns that one file, or None when the job failed for any other reason.
+    """
+    message = str(slot.get("fail_message") or "").strip()
+    if not message or message != str(slot.get("script_line") or "").strip():
+        return None
+    folder = str(slot.get("storage") or "")
+    if os.path.basename(folder.rstrip("/\\")).startswith("_FAILED_"):
+        return None
+    try:
+        entries = os.listdir(folder)
+    except OSError:
+        return None
+    if len(entries) != 1:
+        return None
+    path = os.path.join(folder, entries[0])
+    return path if os.path.isfile(path) else None
 
 
 class SABnzbd(object):
@@ -390,9 +417,14 @@ class SABnzbd(object):
             histqueue = historyresponse["history"]
             for hq in histqueue["slots"]:
                 logger.fdebug("nzo_id: %s --- %s [%s]" % (hq["nzo_id"], sendresponse, hq["status"]))
-                if hq["nzo_id"] == sendresponse and any(
-                    [hq["status"] == "Completed", hq["status"] == "Running", "comicrn" in hq["script"].lower()]
-                ):
+                retired = retired_scripts.retired_script_in(hq.get("script"))
+                if hq["nzo_id"] == sendresponse and hq["status"] == "Failed" and retired is not None:
+                    # A retired script always fails now (#1615); its failure
+                    # must not turn a good download into a failed one.
+                    rescued = _file_left_by_failed_script(hq)
+                    if rescued is not None:
+                        hq = dict(hq, status="Completed", storage=rescued)
+                if hq["nzo_id"] == sendresponse and any([hq["status"] == "Completed", hq["status"] == "Running"]):
                     if hq["storage"] == "" and not roundtwo:
                         logger.fdebug(
                             f"[{hq['status']}] Storage entry was empty for Completed job.  Sleeping for {runtime.current().config.SAB_MOVING_DELAY}s to allow the process to fully finish before trying again."
@@ -404,15 +436,8 @@ class SABnzbd(object):
 
                     nzo_exists = True
                     logger.info("found matching completed item in history. Job has a status of %s" % hq["status"])
-                    if "comicrn" in hq["script"].lower():
-                        logger.warn(
-                            "ComicRN has been detected as being active for this category & download. Completed Download Handling will NOT be performed due to this."
-                        )
-                        logger.warn(
-                            "Either disable Completed Download Handling for SABnzbd within Comicarr, or remove ComicRN from your category script in SABnzbd."
-                        )
-                        self._consume_history(hq, keep_history)
-                        return {"status": "double-pp", "failed": False}
+                    if retired is not None:
+                        retired_scripts.note_seen(retired, "SABnzbd")
 
                     if os.path.isfile(hq["storage"]):
                         logger.fdebug("location found @ %s" % hq["storage"])

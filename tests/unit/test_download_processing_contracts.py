@@ -112,17 +112,13 @@ def test_process_issue_maps_busy_to_retryable_response(monkeypatch):
     assert result == {"success": False, "error": "retry later", "status_code": 409}
 
 
-@pytest.mark.parametrize("compat", [False, True])
-def test_direct_processing_returns_http_conflict_while_owned(tmp_path, monkeypatch, compat):
+def test_direct_processing_returns_http_conflict_while_owned(tmp_path, monkeypatch):
     lock = threading.Lock()
     lock.acquire()
     monkeypatch.setattr(runtime.current(), "api_lock", lock)
     monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(MANUAL_PP_FOLDER=str(tmp_path)))
 
-    if compat:
-        response = router.force_process({"nzb_name": "Saga.cbz", "nzb_folder": str(tmp_path), "apc_version": "1"})
-    else:
-        response = router.process_issue({"comicid": "comic-1", "folder": str(tmp_path)})
+    response = router.process_issue({"comicid": "comic-1", "folder": str(tmp_path)})
 
     assert response.status_code == 409
     assert "retry later" in json.loads(response.body)["detail"]
