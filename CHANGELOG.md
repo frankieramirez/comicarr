@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.66.0
+
+### Minor Changes
+
+- fb168ef: The ComicRN and nzbToMylar scripts for SABnzbd and NZBGet are removed, and downloads from a client that still runs one are now imported. The scripts asked Comicarr to import through a request it has not answered since 0.9.0, so they failed on every download, and Completed Download Handling skipped any download it saw one on, which left the files in the client's folder. Completed Download Handling now imports those downloads itself, including a download the client marked as failed only because the script failed. Activity, Health shows a notice once Comicarr sees a download that ran one of the scripts: remove the script from the category in SABnzbd or NZBGet. The files `autoProcessComics.py` and `ComicRN.py` are gone from the `post-processing` folder; the torrent auto-snatch scripts there are unchanged.
+
+### Patch Changes
+
+- a1210be: The Folder Monitor and manual post-processing no longer stop partway through a folder when an issue or chapter has no dates. One issue with an empty release, digital and cover date used to end the whole scan with an error, so nothing else in the folder was imported. Such an issue is now matched without the year check when its series is the only volume of that name in your library. With more than one volume, the file is left for you to import by hand, because there is no date to tell the volumes apart.
+- a1210be: Adding or importing a manga from MyAnimeList no longer fails with "The request was invalid" when one of the MangaDex search results has no external links. Berserk was one example. Opening such a manga from MangaDex search also works now.
+- 4c6a842: Activity → Needs you now says why an action failed. When Retry, Search again, Import or Stop wanting could not be applied, the message lists each reason with the number of issues it covers, in place of "No rows could be resolved". A batch that worked for only some issues adds the reasons for the rest. The same reasons show on the dashboard's Needs you list, on an issue's page, and in the Import manually dialog.
+- fc86796: Settings → Indexers and search now has the Enable RSS switch that the Wanted page's "Backlog checks are off" banner tells you to turn on. Turning it on runs the RSS check right away, unless background acquisition is blocked, and turning it off pauses it. Neither needs a restart.
+
 ## 0.65.5
 
 ### Patch Changes
