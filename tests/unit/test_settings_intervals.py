@@ -367,6 +367,89 @@ class TestReconfigureSchedulers:
         assert system_service._reconfigure_schedulers(_ctx(scheduler)) == ()
 
 
+class _SwitchConfig(SimpleNamespace):
+    """A config whose apply_transaction sets the values, as the real one does."""
+
+    def apply_transaction(self, values):
+        self.__dict__.update(values)
+        return True
+
+
+class TestRssSwitch:
+    """ENABLE_RSS is read at startup; a save has to move the running job itself."""
+
+    @pytest.fixture(autouse=True)
+    def _isolated_runtime_config(self, monkeypatch):
+        monkeypatch.setattr(runtime.current(), "config", None, raising=False)
+
+    def _ctx(self, scheduler, enabled, blocked=False):
+        return SimpleNamespace(
+            scheduler=scheduler,
+            config=_SwitchConfig(ENABLE_RSS=enabled),
+            acquisition_workers_blocked=blocked,
+        )
+
+    def test_the_switch_is_on_the_settings_surface(self):
+        assert "ENABLE_RSS" in system_service.WRITABLE_CONFIG_KEYS
+        assert "ENABLE_RSS" in _readable_config_keys()
+
+    def test_turning_rss_on_starts_the_paused_job(self):
+        scheduler = _scheduler_with_jobs()
+
+        result = system_service.update_config(self._ctx(scheduler, False), {"enable_rss": True})
+
+        assert result == {"success": True}
+        assert scheduler.get_job("rss").next_run_time <= _now()
+
+    def test_turning_rss_off_pauses_the_job(self):
+        scheduler = _scheduler_with_jobs(rss=_now() + datetime.timedelta(minutes=20))
+
+        result = system_service.update_config(self._ctx(scheduler, True), {"enable_rss": False})
+
+        assert result == {"success": True}
+        assert scheduler.get_job("rss").next_run_time is None
+
+    def test_saving_the_same_value_leaves_the_job_alone(self):
+        scheduler = _scheduler_with_jobs()
+
+        system_service.update_config(self._ctx(scheduler, True), {"enable_rss": True})
+
+        assert scheduler.get_job("rss").next_run_time is None
+
+    def test_a_blocked_acquisition_gate_keeps_the_job_paused(self):
+        scheduler = _scheduler_with_jobs()
+
+        system_service.update_config(self._ctx(scheduler, False, blocked=True), {"enable_rss": True})
+
+        assert scheduler.get_job("rss").next_run_time is None
+
+    def test_a_scheduler_failure_never_raises_into_the_request(self):
+        scheduler = MagicMock()
+        scheduler.get_job.side_effect = RuntimeError("scheduler is shutting down")
+
+        result = system_service.update_config(self._ctx(scheduler, False), {"enable_rss": True})
+
+        assert result == {"success": True}
+
+    def test_a_job_paused_during_its_run_stays_paused_when_the_run_ends(self, monkeypatch):
+        scheduler = BackgroundScheduler(timezone="UTC")
+        scheduler.add_job(
+            lambda: None, id="rss", name="RSS Feeds", trigger=IntervalTrigger(minutes=20), next_run_time=None
+        )
+        current = runtime.current()
+        monkeypatch.setattr(current, "scheduler", scheduler, raising=False)
+        monkeypatch.setattr(current, "config", SimpleNamespace(ENABLE_RSS=False, RSS_CHECKINTERVAL=20))
+        monkeypatch.setattr(current, "rss_status", "Running", raising=False)
+        monkeypatch.setattr(current, "sched_rss_last", None, raising=False)
+        monkeypatch.setattr(system_service.db, "upsert", lambda *args, **kwargs: None)
+
+        system_service.job_management(
+            write=True, job="RSS Feeds", last_run_completed=_now().timestamp(), status="Waiting"
+        )
+
+        assert scheduler.get_job("rss").next_run_time is None
+
+
 class TestUpdateConfigTriggersReconfiguration:
     @pytest.mark.parametrize(
         "config_key",

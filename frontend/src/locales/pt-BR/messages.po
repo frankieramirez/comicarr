@@ -2416,6 +2416,10 @@ msgstr "verificando…"
 msgid "Checking…"
 msgstr "Verificando…"
 
+#: src/components/settings/SearchTab.tsx
+msgid "Checks the Wanted backlog against your indexers’ new-release feeds, a batch at a time."
+msgstr "Compara as pendências de edições Procuradas com os feeds de novos lançamentos dos seus indexadores, um lote por vez."
+
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "choose"
 msgstr "escolher"
@@ -3675,6 +3679,10 @@ msgstr "Ativar Pushbullet"
 #: src/components/settings/NotificationsTab.tsx
 msgid "Enable Pushover"
 msgstr "Ativar Pushover"
+
+#: src/components/settings/SearchTab.tsx
+msgid "Enable RSS"
+msgstr "Ativar RSS"
 
 #: src/components/settings/NotificationsTab.tsx
 msgid "Enable Slack"
@@ -7712,6 +7720,7 @@ msgstr "Prontidão das rotas"
 msgid "RPM Limit"
 msgstr "Limite de RPM"
 
+#: src/components/settings/SearchTab.tsx
 #: src/lib/healthRows.ts
 msgid "RSS check"
 msgstr "Verificação de RSS"

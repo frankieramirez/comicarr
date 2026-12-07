@@ -58,13 +58,6 @@ updates:
       semver-major-days: 30
     open-pull-requests-limit: 4
     versioning-strategy: "increase-if-necessary"
-    ignore:
-      # typescript-eslint 8.74+ only accepts TypeScript 7.1 (beta or nightly)
-      # as @typescript/native, and npm pulls a nightly build into the lockfile
-      # (#1588). Remove this once TypeScript 7.1 is stable, and bump
-      # @typescript/native, the parser and the plugin together.
-      - dependency-name: "@typescript-eslint/*"
-        versions: [">=8.74.0"]
     groups:
       frontend-production-minor-and-patch:
         dependency-type: "production"

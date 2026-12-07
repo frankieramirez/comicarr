@@ -172,6 +172,16 @@ export function SearchTab({
         />
       </SettingGroup>
 
+      <SettingGroup title={t`RSS check`}>
+        <SettingField
+          label={t`Enable RSS`}
+          type="checkbox"
+          checked={formData.enable_rss}
+          onChange={(checked) => onChange("enable_rss", checked as boolean)}
+          helpText={t`Checks the Wanted backlog against your indexers’ new-release feeds, a batch at a time.`}
+        />
+      </SettingGroup>
+
       <SettingGroup
         title={t`Quality Settings`}
         description={t`Configure preferred quality for downloads`}
