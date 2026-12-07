@@ -356,3 +356,62 @@ def test_provider_search_collects_real_evaluations_without_handoff(monkeypatch):
     assert result["status"] is False
     assert len(evaluator.evaluations) == 1
     assert evaluator.evaluations[0].verdict["accepted"] is True
+
+
+def _scarlet_witch(title, **overrides):
+    values = {
+        "ComicName": "Scarlet Witch",
+        "ComicVersion": "v4",
+        "UseFuzzy": None,
+        "IssueNumber": "2",
+        "findcomiciss": "2",
+        "intIss": 2000,
+        "IssueID": "i2",
+        "manual": False,
+    }
+    values.update(overrides)
+    return EvaluationSession().evaluate([entry(title=title, filename=title)], info(**values)).evaluations[0].verdict
+
+
+@pytest.mark.parametrize(
+    "title,expected",
+    [
+        # #1643: scene names for modern runs carry no vN. The parser's default
+        # v1 used to fail "Versions wrong" against the v4 series.
+        ("Scarlet Witch 002 (2024) (Digital) (Shan-Empire)", "accepted.issue"),
+        ("Scarlet Witch v4 002 (2024) (Digital)", "accepted.issue"),
+        # Without a volume the year tells the runs apart.
+        ("Scarlet Witch 002 (2016) (Digital)", "rejected.year_mismatch"),
+        # A volume the name really states is still checked.
+        ("Scarlet Witch v1 002 (2024) (Digital)", "rejected.volume_mismatch"),
+        # No volume and no year: nothing ties it to the v4 run.
+        ("Scarlet Witch 002 (Digital)", "rejected.volume_mismatch"),
+    ],
+)
+def test_release_without_a_volume_matches_a_later_run_by_year(title, expected):
+    verdict = _scarlet_witch(title)
+    assert verdict["reasons"][0]["code"] == expected, verdict
+
+
+@pytest.mark.parametrize(
+    "title,accepted",
+    [
+        ("Scarlet Witch 002 (2024) (Digital)", True),
+        ("Scarlet Witch 002 (Digital)", True),
+        ("Scarlet Witch v4 002 (2024) (Digital)", False),
+    ],
+)
+def test_first_run_series_keeps_the_default_volume(title, accepted):
+    verdict = _scarlet_witch(title, ComicVersion=None)
+    assert verdict["accepted"] is accepted, verdict
+
+
+def test_parser_marks_a_default_volume_as_implied():
+    from comicarr.app.library import filechecker
+
+    implied = filechecker.FileChecker(file="Scarlet Witch 002 (2024) (Digital)", watchcomic="Scarlet Witch").listFiles()
+    stated = filechecker.FileChecker(
+        file="Scarlet Witch v1 002 (2024) (Digital)", watchcomic="Scarlet Witch"
+    ).listFiles()
+    assert (implied["series_volume"], implied["series_volume_implied"]) == ("v1", True)
+    assert (stated["series_volume"], stated["series_volume_implied"]) == ("v1", False)

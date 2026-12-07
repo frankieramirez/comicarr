@@ -167,6 +167,7 @@ class FileChecker(object):
                 "issueid": runresults["issueid"],
                 "dynamic_name": runresults["dynamic_name"],
                 "series_volume": runresults["series_volume"],
+                "series_volume_implied": runresults.get("series_volume_implied", False),
                 "alt_series": runresults["alt_series"],
                 "alt_issue": runresults["alt_issue"],
                 "issue_year": runresults["issue_year"],
@@ -1253,6 +1254,9 @@ class FileChecker(object):
         else:
             logger.fdebug("issue verified as : %s" % issue_number)
         issue_volume = None
+        # True when the name carries no volume and "v1" below is only a default.
+        # Search evaluation must not read that default as the release saying v1.
+        volume_implied = False
         if len(volume_found) > 0:
             issue_volume = "v" + str(volume_found["volume"])
             if all(
@@ -1283,6 +1287,7 @@ class FileChecker(object):
         ):
             if "2000ad" not in "".join(split_file).lower():
                 issue_volume = "v1"
+                volume_implied = True
 
         if issue_number_position != len(split_file) and issue_number_position > highest_series_pos:
             if not volume_found:
@@ -1563,6 +1568,7 @@ class FileChecker(object):
                         "issue_number": issue_number,
                         "justthedigits": issue_number,
                         "series_volume": issue_volume,
+                        "series_volume_implied": volume_implied,
                         "issue_year": issue_year,
                         "annual_comicid": None,
                         "scangroup": scangroup,
@@ -1588,6 +1594,7 @@ class FileChecker(object):
                 "alt_issue": alt_issue,
                 "dynamic_name": self.dynamic_replace(series_name)["mod_seriesname"],
                 "series_volume": issue_volume if manga_volume is None else "v%s" % manga_volume,
+                "series_volume_implied": volume_implied and manga_volume is None,
                 "issue_year": issue_year,
                 "issue_number": final_issue_number,
                 "scangroup": scangroup,
@@ -1613,6 +1620,7 @@ class FileChecker(object):
             "alt_series": alt_series,
             "alt_issue": alt_issue,
             "series_volume": issue_volume if manga_volume is None else "v%s" % manga_volume,
+            "series_volume_implied": volume_implied and manga_volume is None,
             "issue_year": issue_year,
             "issue_number": final_issue_number,
             "scangroup": scangroup,

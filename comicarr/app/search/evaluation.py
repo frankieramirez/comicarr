@@ -827,6 +827,26 @@ class EvaluationSession:
 
         fndcomicversion = None
 
+        # FileChecker fills in "v1" for a name with no volume at all, and the
+        # arms below cannot tell that default from a real v1. Scene releases
+        # of modern runs rarely carry a vN, so every one of them failed
+        # "Versions wrong" against a v2+ series (Scarlet Witch 002 (2024)
+        # against the v4 run, #1643). When the volume is only the default and
+        # the series is v2 or later, drop it: the year check decides instead,
+        # which keeps other runs of the same name out. A v1 series keeps the
+        # default, so its matching is unchanged. Without a year there is
+        # nothing to tell the runs apart, so that release still fails.
+        if (
+            parsed_comic.get("series_volume_implied")
+            and ComVersChk != 0
+            and parsed_comic["issue_year"] is not None
+            and manga_volume_pass is False
+        ):
+            logger.fdebug(
+                "No volume in the release name; matching %s by year instead of the default v1." % ComicVersion
+            )
+            parsed_comic = dict(parsed_comic, series_volume=None)
+
         if parsed_comic["series_volume"] is not None:
             versionfound = "yes"
             if len(parsed_comic["series_volume"][1:]) == 4 and (parsed_comic["series_volume"][1:].isdigit()):
