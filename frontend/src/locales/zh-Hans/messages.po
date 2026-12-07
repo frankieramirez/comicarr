@@ -2416,6 +2416,10 @@ msgstr "检查中…"
 msgid "Checking…"
 msgstr "检查中…"
 
+#: src/components/settings/SearchTab.tsx
+msgid "Checks the Wanted backlog against your indexers’ new-release feeds, a batch at a time."
+msgstr "分批对照你的索引器的新发布订阅源，检查待获取的积压期刊。"
+
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "choose"
 msgstr "选择"
@@ -3675,6 +3679,10 @@ msgstr "启用 Pushbullet"
 #: src/components/settings/NotificationsTab.tsx
 msgid "Enable Pushover"
 msgstr "启用 Pushover"
+
+#: src/components/settings/SearchTab.tsx
+msgid "Enable RSS"
+msgstr "启用 RSS"
 
 #: src/components/settings/NotificationsTab.tsx
 msgid "Enable Slack"
@@ -7712,6 +7720,7 @@ msgstr "路由就绪状态"
 msgid "RPM Limit"
 msgstr "RPM 上限"
 
+#: src/components/settings/SearchTab.tsx
 #: src/lib/healthRows.ts
 msgid "RSS check"
 msgstr "RSS 检查"

@@ -7,6 +7,7 @@ export interface ReadableConfig {
   cache_dir?: string;
   annuals_on?: boolean;
   launch_browser?: boolean;
+  enable_rss?: boolean;
   search_delay?: number;
   destination_dir?: string;
   multiple_dest_dirs?: string;
@@ -177,6 +178,7 @@ export interface ReadableConfig {
 export interface WritableConfig {
   annuals_on?: boolean;
   launch_browser?: boolean;
+  enable_rss?: boolean;
   search_delay?: number;
   destination_dir?: string;
   multiple_dest_dirs?: string;

@@ -716,6 +716,7 @@ def update_config(ctx, key_values):
     )
 
     with config_transaction_lock():
+        rss_was_on = bool(getattr(ctx.config, "ENABLE_RSS", False))
         try:
             persisted = ctx.config.apply_transaction(filtered)
         except Exception as e:
@@ -726,12 +727,16 @@ def update_config(ctx, key_values):
             return {"success": False, "error": CONFIG_PERSISTENCE_ERROR}
 
         runtime.current().config = ctx.config
+        rss_switched = bool(getattr(ctx.config, "ENABLE_RSS", False)) != rss_was_on
 
         if "LOG_LEVEL" in filtered:
             _apply_log_level_now(filtered["LOG_LEVEL"])
 
     if interval_changed:
         _reconfigure_schedulers(ctx)
+
+    if rss_switched:
+        _apply_rss_switch(ctx)
 
     if any(k.startswith(_CONNECTION_KEY_PREFIXES) for k in filtered):
         recheck_connections(ctx)
@@ -1008,6 +1013,27 @@ def _job_may_run(ctx, job_id):
         return False
 
     return True
+
+
+def _apply_rss_switch(ctx):
+    """Start or pause the RSS job after a save changed ENABLE_RSS.
+
+    Never raises, for the same reason as _reconfigure_schedulers.
+    """
+    scheduler = getattr(ctx, "scheduler", None)
+    if scheduler is None:
+        return
+
+    try:
+        job = scheduler.get_job("rss")
+        if job is None:
+            return
+        if not ctx.config.ENABLE_RSS:
+            scheduler.pause_job("rss")
+        elif _job_may_run(ctx, "rss"):
+            job.modify(next_run_time=datetime.datetime.now(datetime.timezone.utc))
+    except Exception as e:
+        logger.error("[SYSTEM] Could not switch the RSS job: %s" % e)
 
 
 def _reconfigure_schedulers(ctx):
