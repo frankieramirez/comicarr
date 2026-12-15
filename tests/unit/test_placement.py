@@ -385,7 +385,8 @@ class TestUnguarded:
 
         assert open(destination, "rb").read() == b"stale"
 
-    def test_never_reports_already_placed(self, paths):
+    def test_reports_already_placed_only_when_the_destination_is_the_source(self, paths):
+        """Changed for #1647: a hardlink back to the source used to be placed again, and hardlink mode aborted."""
         source, destination = paths
         os.link(source, destination)
 
@@ -393,7 +394,7 @@ class TestUnguarded:
             source, destination, Purpose.SERIES, on_existing=OnExisting.UNGUARDED, config=FakeConfig(file_opts="move")
         )
 
-        assert result.outcome is Outcome.PLACED
+        assert result.outcome is Outcome.ALREADY_PLACED
 
 
 class TestSkip:
@@ -713,3 +714,73 @@ class TestOnExistingIsRequired:
 
         with pytest.raises(TypeError):
             place(source, destination, Purpose.SERIES, config=FakeConfig())
+
+
+# ---------------------------------------------------------------------------
+# A destination that is already the source (#1647)
+# ---------------------------------------------------------------------------
+
+
+class TestDestinationIsAlreadyTheSource:
+    """Folder Monitor re-seeing a seeding download it already hardlinked must not abort."""
+
+    def test_an_existing_hardlink_to_the_source_is_already_placed(self, paths):
+        source, destination = paths
+        os.link(source, destination)
+
+        result = place(
+            source,
+            destination,
+            Purpose.SERIES,
+            on_existing=OnExisting.UNGUARDED,
+            config=FakeConfig(file_opts="hardlink"),
+        )
+
+        assert result.outcome is Outcome.ALREADY_PLACED
+        assert result.source_survived is True
+        assert os.path.samefile(source, destination)
+
+    def test_an_existing_symlink_to_the_source_is_already_placed(self, paths):
+        source, destination = paths
+        os.symlink(source, destination)
+
+        result = place(
+            source,
+            destination,
+            Purpose.SERIES,
+            on_existing=OnExisting.UNGUARDED,
+            config=FakeConfig(file_opts="softlink"),
+        )
+
+        assert result.outcome is Outcome.ALREADY_PLACED
+        assert os.path.islink(destination)
+        assert os.path.isfile(source) and not os.path.islink(source)
+
+    @pytest.mark.parametrize("mode", ("copy", "move"))
+    def test_other_modes_leave_both_names_in_place(self, paths, mode):
+        source, destination = paths
+        os.link(source, destination)
+
+        result = place(
+            source, destination, Purpose.SERIES, on_existing=OnExisting.UNGUARDED, config=FakeConfig(file_opts=mode)
+        )
+
+        assert result.outcome is Outcome.ALREADY_PLACED
+        assert os.path.exists(source) and os.path.exists(destination)
+
+    def test_a_different_file_at_the_destination_still_fails_a_hardlink(self, paths):
+        source, destination = paths
+        with open(destination, "wb") as handle:
+            handle.write(b"someone else's file")
+
+        with pytest.raises(PlacementError):
+            place(
+                source,
+                destination,
+                Purpose.SERIES,
+                on_existing=OnExisting.UNGUARDED,
+                config=FakeConfig(file_opts="hardlink"),
+            )
+
+        with open(destination, "rb") as handle:
+            assert handle.read() == b"someone else's file"

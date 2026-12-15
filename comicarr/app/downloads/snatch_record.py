@@ -168,7 +168,6 @@ def foundsearch(
                     modcomicname = True
             else:
                 issue = db.select_one(select(issues).where(issues.c.IssueID == IssueID))
-            issue["IssueDate"][:4]
             IssueNum = issue["Issue_Number"]
 
         else:

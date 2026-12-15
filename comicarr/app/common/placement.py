@@ -119,6 +119,10 @@ def place(source, destination, purpose, *, on_existing, multiple=False, config=N
         if os.path.isfile(destination):
             return _already_placed(destination, purpose, on_existing, mode)
 
+    elif on_existing is OnExisting.UNGUARDED:
+        if _is_same_file(source, destination):
+            return _already_placed(destination, purpose, on_existing, mode)
+
     elif on_existing is OnExisting.DISPLACE:
         return _place_displacing(
             source, destination, purpose, on_existing, mode=mode, arc=arc, softlink_type=softlink_type
@@ -139,6 +143,20 @@ def place(source, destination, purpose, *, on_existing, multiple=False, config=N
         source_survived=survived,
         source_is_symlink=is_symlink,
     )
+
+
+def _is_same_file(source, destination):
+    """True when `destination` already names `source`'s file: a hardlink to it or a link back to it.
+
+    A seeding download that Folder Monitor sees again is already in the library
+    under a hardlink (#1647). Placing it a second time fails with EEXIST, so the
+    caller must learn it is done instead. A different file at the destination
+    is not the same file, and keeps failing as before.
+    """
+    try:
+        return os.path.samefile(source, destination)
+    except OSError:
+        return False
 
 
 def _already_placed(destination, purpose, on_existing, mode) -> PlacementResult:
