@@ -2229,6 +2229,89 @@ class TestConfigTransactions:
         cfg.provider_sequence.assert_not_called()
         cfg.configure.assert_not_called()
 
+    def test_startup_api_key_is_saved_and_survives_restart(self, tmp_path, monkeypatch):
+        """A key generated at startup is in config.ini, encrypted, and the next start reads it back."""
+        from comicarr.app.core import encrypted as encrypted_module
+        from comicarr.app.core import lifecycle
+
+        cfg, config_path, config_module = _make_real_config(tmp_path, monkeypatch)
+        assert cfg.API_KEY is None
+        assert cfg.writeconfig(startup=True) is True
+        monkeypatch.setattr(cfg, "configure", MagicMock())
+
+        lifecycle._ensure_api_key(cfg)
+
+        cfg.configure.assert_not_called()
+        api_key = cfg.API_KEY
+        assert len(api_key) == 32
+        assert cfg.API_ENABLED is True
+        persisted = configparser.ConfigParser()
+        persisted.read(config_path)
+        assert persisted.get("API", "api_key").startswith("gAAAAA")
+        assert persisted.getboolean("API", "api_enabled") is True
+        assert api_key not in config_path.read_text()
+
+        monkeypatch.setattr(config_module, "config", configparser.ConfigParser())
+        monkeypatch.setattr(encrypted_module, "_fernet_instance", None)
+        fresh = config_module.Config(str(config_path))
+        fresh.config_vals()
+        fresh.encrypt_items(mode="decrypt")
+        assert fresh.API_KEY == api_key
+
+        lifecycle._ensure_api_key(fresh)
+
+        assert fresh.API_KEY == api_key
+
+    def test_startup_api_key_does_not_replace_an_undecrypted_stored_key(self, tmp_path, monkeypatch):
+        """A stored key that is still a Fernet token stays in config.ini; this run gets its own key."""
+        from cryptography.fernet import Fernet
+
+        from comicarr.app.core import lifecycle
+
+        cfg, config_path, _config_module = _make_real_config(tmp_path, monkeypatch)
+        token = Fernet(Fernet.generate_key()).encrypt(b"0123456789abcdef0123456789abcdef").decode()
+        assert token.startswith("gAAAAA")
+        config_path.write_text("[General]\nencrypt_passwords = True\n[API]\napi_key = %s\napi_enabled = True\n" % token)
+        stored = config_path.read_bytes()
+        cfg.ENCRYPT_PASSWORDS = True
+        cfg.API_KEY = token
+        cfg.encrypt_items(mode="decrypt")
+        assert cfg.API_KEY == token
+        monkeypatch.setattr(cfg, "apply_transaction", MagicMock(wraps=cfg.apply_transaction))
+
+        lifecycle._ensure_api_key(cfg)
+
+        assert len(cfg.API_KEY) == 32
+        assert cfg.API_ENABLED is True
+        cfg.apply_transaction.assert_not_called()
+        assert config_path.read_bytes() == stored
+        assert not (tmp_path / "secure" / "master.key").exists()
+
+    def test_startup_api_key_is_kept_in_memory_when_the_save_fails(self, tmp_path, monkeypatch):
+        """A failed save still leaves the API usable until the next restart."""
+        from comicarr.app.core import lifecycle
+
+        cfg, config_path, _config_module = _make_real_config(tmp_path, monkeypatch)
+        monkeypatch.setattr(cfg, "_atomic_replace_file", MagicMock(side_effect=OSError("read-only")))
+
+        lifecycle._ensure_api_key(cfg)
+
+        assert len(cfg.API_KEY) == 32
+        assert cfg.API_ENABLED is True
+        assert config_path.read_text() == ""
+
+    def test_startup_api_key_is_kept_in_memory_when_the_save_raises(self, tmp_path, monkeypatch):
+        """An error while saving does not stop startup; the key stays in memory."""
+        from comicarr.app.core import lifecycle
+
+        cfg, _config_path, _config_module = _make_real_config(tmp_path, monkeypatch)
+        monkeypatch.setattr(cfg, "apply_transaction", MagicMock(side_effect=OSError("unreadable")))
+
+        lifecycle._ensure_api_key(cfg)
+
+        assert len(cfg.API_KEY) == 32
+        assert cfg.API_ENABLED is True
+
     def test_legacy_six_field_plaintext_provider_migrates_once(self, tmp_path, monkeypatch):
         cfg, config_path, config_module = _make_real_config(tmp_path, monkeypatch)
         cfg.CONFIG_VERSION = 10
