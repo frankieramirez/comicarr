@@ -80,7 +80,7 @@
     "globals": "^17.14.0",
     "happy-dom": "^21.0.4",
     "msw": "^2.15.0",
-    "portless": "^0.15.7",
+    "portless": "^0.19.0",
     "postcss": "^8.5.34",
     "prettier": "^3.9.6",
     "tailwindcss": "^4.1.18",
