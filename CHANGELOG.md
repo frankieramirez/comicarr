@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.66.2
+
+### Patch Changes
+
+- 55f7b20: Folder Monitor no longer stops post-processing on a download it has already hardlinked into the library. Seeding downloads stay in the completed folder, so the next scan saw them again, tried to link the same file a second time and aborted with "File exists". When the library file is already the same file as the download, Comicarr now treats it as placed and carries on. A different file with the same name still stops the run, as before, so nothing in the library is overwritten.
+- 55f7b20: Post-processing no longer crashes on an issue with no cover date, which is common for manga volumes. The file is named with the issue's release or digital date instead, or the series year when the issue has no date at all. 0.66.0 fixed the same crash in the folder matcher; this fixes the step after it.
+- 7645bec: The API key that Comicarr generates at startup when none is set (or the stored one is not 32 characters) now stays the same after a restart. It was not written to `config.ini` when it was generated, so a restart could replace it with a different key and break scripts and apps set up with the first one. A stored key that is still encrypted when Comicarr starts is no longer replaced at startup; the key generated for that run is not saved.
+
 ## 0.66.1
 
 ### Patch Changes
