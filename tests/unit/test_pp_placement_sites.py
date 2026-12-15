@@ -570,3 +570,44 @@ class TestOneOffStoryArcPlacementCallShape:
             for handler in one_off_handlers
             for n in ast.walk(handler)
         ), "the one-off failure path must post no message"
+
+
+def _set_issue_dates(**dates):
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == "I1").values(**dates))
+
+
+class TestMissingIssueDates:
+    """#1647: a NULL IssueDate aborted the whole run at the issue-year lookup."""
+
+    @pytest.mark.parametrize("blank", (None, "", "0000-00-00"))
+    def test_an_issue_with_no_usable_date_is_still_placed(self, library, monkeypatch, blank):
+        _set_issue_dates(IssueDate=blank, ReleaseDate=blank, DigitalDate=blank)
+
+        pp, calls, result = _drive_process_next(library, monkeypatch)
+
+        assert len(calls) == 1
+        assert (library["series_folder"] / "Saga 001.cbz").exists()
+        assert result.outcome == postprocess_pipeline.COMPLETED
+
+    def test_a_null_cover_date_names_the_file_with_the_release_year(self, library, monkeypatch):
+        _set_issue_dates(IssueDate=None, ReleaseDate="2013-06-05")
+        config = Config(RENAME_FILES=True, FILE_FORMAT="$Series $Issue ($Year)")
+
+        _drive_process_next(library, monkeypatch, config=config)
+
+        assert (library["series_folder"] / "Saga 1 (2013).cbz").exists()
+
+
+class TestIssueNamingDate:
+    def test_prefers_the_cover_date(self):
+        row = {"IssueDate": "2012-03-00", "ReleaseDate": "2012-02-14", "DigitalDate": None}
+        assert postprocess_pipeline._issue_naming_date(row) == "2012-03-00"
+
+    @pytest.mark.parametrize("blank", (None, "", "0000-00-00", "  "))
+    def test_falls_back_past_a_blank_cover_date(self, blank):
+        row = {"IssueDate": blank, "ReleaseDate": None, "DigitalDate": "2020-01-08"}
+        assert postprocess_pipeline._issue_naming_date(row) == "2020-01-08"
+
+    def test_no_usable_date_is_none(self):
+        assert postprocess_pipeline._issue_naming_date({"IssueDate": None}) is None

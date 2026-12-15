@@ -868,6 +868,21 @@ _ISSUE_SUFFIXES = (
 )
 
 
+def _issue_naming_date(row):
+    """The date that names an issue's file: cover date, then release, then digital, or None.
+
+    Issue rows can hold NULL, an empty string or ``0000-00-00`` in any date
+    column, and slicing a NULL aborted the whole Folder Monitor run (#1647).
+    """
+    for column in ("IssueDate", "ReleaseDate", "DigitalDate"):
+        value = row.get(column)
+        if isinstance(value, str):
+            value = value.strip()
+            if value[:4].isdigit() and value[:4] != "0000":
+                return value
+    return None
+
+
 def _split_issue_suffix(issuenum):
     """Strip a known issue-number suffix: ``"5AU"`` -> ``("5", " AU")``."""
 
@@ -1252,11 +1267,17 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     if annchk == "yes":
         run.narrate("Annual detected.")
     logger.fdebug("%s Pretty Comic Issue is : %s" % (module, prettycomiss))
-    issueyear = issuenzb["IssueDate"][:4]
+    naming_date = _issue_naming_date(issuenzb)
+    if naming_date is None:
+        issueyear = str(comicnzb["ComicYear"] or "")
+        month = ""
+        run.narrate("Issue has no usable date - using the series year: %s" % issueyear)
+    else:
+        issueyear = naming_date[:4]
+        month = naming_date[5:7].replace("-", "").strip()
     run.narrate("Issue Year: %s" % issueyear)
     logger.fdebug("%s Issue Year : %s" % (module, issueyear))
-    month = issuenzb["IssueDate"][5:7].replace("-", "").strip()
-    month_name = common_dates.fullmonth(month)
+    month_name = common_dates.fullmonth(month) if month.isdigit() else None
     if month_name is None:
         month_name = "None"
     publisher = comicnzb["ComicPublisher"]
