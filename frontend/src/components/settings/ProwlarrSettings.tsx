@@ -100,7 +100,9 @@ export function ProwlarrSettings({
         label={t`Enable torrent search`}
         type="checkbox"
         checked={searchTorrents}
-        onChange={(value) => onChange("enable_torrent_search", value as boolean)}
+        onChange={(value) =>
+          onChange("enable_torrent_search", value as boolean)
+        }
         helpText={t`Send selected torrent releases to the configured download client.`}
       />
       {enabled && (
