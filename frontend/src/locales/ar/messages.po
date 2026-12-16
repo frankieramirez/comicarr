@@ -3718,6 +3718,10 @@ msgstr "تفعيل Slack"
 msgid "Enable Telegram"
 msgstr "تفعيل Telegram"
 
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Enable torrent search"
+msgstr ""
+
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Enable Torznab indexer {index}"
 msgstr "تفعيل مفهرس Torznab {index}"
@@ -8546,6 +8550,10 @@ msgstr "إرسال الإشعارات إلى Mattermost عبر webhook"
 msgid "Send notifications via email"
 msgstr "إرسال الإشعارات عبر البريد الإلكتروني"
 
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Send selected torrent releases to the configured download client."
+msgstr ""
+
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "Send torrent releases to {client}"
 msgstr "إرسال إصدارات التورنت إلى {client}"
@@ -9559,10 +9567,6 @@ msgstr "مفهرسات التورنت"
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Torrent results come from a provider named Prowlarr. You can remove the separate Torznab indexers you copied from it."
 msgstr "تأتي نتائج التورنت من مزوّد باسم Prowlarr. يمكنك إزالة مفهرسات Torznab المنفصلة التي نسختها منه."
-
-#: src/components/settings/ProwlarrSettings.tsx
-msgid "Torrent search is off and Usenet indexers are not included, so Prowlarr won't be searched. Turn on Include Usenet indexers, or set enable_torrent_search under [Torrents] in the config file shown in the Settings header."
-msgstr "بحث التورنت معطّل ومفهرسات Usenet غير مضمّنة، لذا لن يُبحث في Prowlarr. فعّل «تضمين مفهرسات Usenet»، أو اضبط enable_torrent_search تحت [Torrents] في ملف الإعدادات الظاهر في رأس صفحة الإعدادات."
 
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Torznab category IDs, comma-separated. Use the IDs your indexer documents for comics."

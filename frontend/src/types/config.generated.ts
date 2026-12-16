@@ -315,6 +315,7 @@ export interface WritableConfig {
   storyarc_location?: string;
   enable_meta?: boolean;
   enable_torrents?: boolean;
+  enable_torrent_search?: boolean;
   enable_ddl?: boolean;
   ddl_priority_order?: string;
   local_watchdir?: string;
