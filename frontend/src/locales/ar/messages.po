@@ -9983,6 +9983,22 @@ msgstr "مفهرسات Usenet مُعدة لكنها معطّلة. فعّل وا�
 msgid "Usenet results come from a provider named Prowlarr (Usenet) and go to your Usenet download client. Turn this on only if you remove the same indexers from Usenet indexers below, or each search hits them twice."
 msgstr "تأتي نتائج Usenet من مزوّد باسم Prowlarr (Usenet) وتذهب إلى عميل تنزيل Usenet. فعّل هذا فقط إذا أزلت المفهرسات نفسها من «مفهرسات Usenet» أدناه، وإلا فسيستعلم كل بحث عنها مرتين."
 
+#: src/components/settings/SearchTab.tsx
+msgid "Usenet results posted longer ago than this are skipped. Set it to your Usenet provider’s retention. Default 3500."
+msgstr "يتم تخطي نتائج Usenet المنشورة قبل هذه المدة. اضبطها على مدة الاحتفاظ لدى مزوّد Usenet الخاص بك. الافتراضي 3500."
+
+#: src/components/settings/SearchTab.tsx
+msgid "Usenet retention"
+msgstr "مدة الاحتفاظ في Usenet"
+
+#: src/components/settings/SearchTab.tsx
+msgid "Usenet retention (days)"
+msgstr "مدة الاحتفاظ في Usenet (بالأيام)"
+
+#: src/lib/settingValues.ts
+msgid "Usenet retention must be {minimum} day or more."
+msgstr "يجب أن تكون مدة الاحتفاظ في Usenet {minimum} يوم أو أكثر."
+
 #: src/components/settings/NotificationsTab.tsx
 msgid "User Key"
 msgstr "مفتاح المستخدم"

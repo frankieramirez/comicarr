@@ -75,6 +75,35 @@ describe("settings configuration", () => {
     expect(saved).toEqual({ enable_rss: true });
   });
 
+  it("shows and saves Usenet retention from Search settings", async () => {
+    let saved: unknown = null;
+    server.use(
+      http.get("/api/config", () =>
+        HttpResponse.json({ usenet_retention: 1500 }),
+      ),
+      http.put("/api/config", async ({ request }) => {
+        saved = await request.json();
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    const user = userEvent.setup();
+
+    render(createElement(SettingsPage), {
+      route: "/settings?section=search",
+      useMemoryRouter: true,
+    });
+    const field = await screen.findByRole("spinbutton", {
+      name: /^Usenet retention \(days\)/,
+    });
+    expect((field as HTMLInputElement).value).toBe("1500");
+    await user.clear(field);
+    await user.type(field, "5500");
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => expect(saved).not.toBeNull());
+    expect(saved).toEqual({ usenet_retention: 5500 });
+  });
+
   it("widens the Logs panel and keeps other tabs in a readable column", () => {
     expect(settingsPanelClassName("logs")).toContain("max-w-none");
     expect(settingsPanelClassName("logs")).not.toContain("max-w-4xl");

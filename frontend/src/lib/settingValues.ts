@@ -33,6 +33,8 @@ function belowMinimum(field: MinimumField, minimum: number): string {
       return t`Database update interval must be ${ph({ minimum })} minutes or more.`;
     case "ai_rpm_limit":
       return t`Requests per minute must be ${ph({ minimum })} or more.`;
+    case "usenet_retention":
+      return t`Usenet retention must be ${ph({ minimum })} day or more.`;
   }
 }
 

@@ -9983,6 +9983,22 @@ msgstr "已配置 Usenet 索引器但均已禁用。请在搜索设置中启用�
 msgid "Usenet results come from a provider named Prowlarr (Usenet) and go to your Usenet download client. Turn this on only if you remove the same indexers from Usenet indexers below, or each search hits them twice."
 msgstr "Usenet 结果来自名为 Prowlarr（Usenet）的提供方，并发送到你的 Usenet 下载客户端。只有在你从下方的 Usenet 索引器中移除了相同的索引器时才开启此项，否则每次搜索都会查询它们两次。"
 
+#: src/components/settings/SearchTab.tsx
+msgid "Usenet results posted longer ago than this are skipped. Set it to your Usenet provider’s retention. Default 3500."
+msgstr "发布时间早于此天数的 Usenet 结果将被跳过。请设为你的 Usenet 服务商的保留期。默认 3500。"
+
+#: src/components/settings/SearchTab.tsx
+msgid "Usenet retention"
+msgstr "Usenet 保留期"
+
+#: src/components/settings/SearchTab.tsx
+msgid "Usenet retention (days)"
+msgstr "Usenet 保留期（天）"
+
+#: src/lib/settingValues.ts
+msgid "Usenet retention must be {minimum} day or more."
+msgstr "Usenet 保留期必须至少为 {minimum} 天。"
+
 #: src/components/settings/NotificationsTab.tsx
 msgid "User Key"
 msgstr "用户密钥"
