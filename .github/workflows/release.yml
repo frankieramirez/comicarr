@@ -35,7 +35,7 @@ jobs:
 
       - name: Create or update version PR
         id: changesets
-        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v1
+        uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v1
         with:
           version-script: npm run version-packages
           pr-title: Version Packages
