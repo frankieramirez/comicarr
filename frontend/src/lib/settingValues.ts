@@ -104,6 +104,7 @@ function splitList(value: unknown): string[] {
 export function settingValueErrors(
   data: SettingsFormData,
   discordWebhookStored: boolean,
+  stored?: Partial<Record<MinimumField, unknown>> | null,
 ): Record<string, string> {
   const errors: Record<string, string> = {};
   const add = (refusal: SettingRefusal) => {
@@ -119,7 +120,10 @@ export function settingValueErrors(
 
   for (const [field, minimum] of Object.entries(CONFIG_MINIMUMS)) {
     const value = data[field as MinimumField];
-    if (value === undefined) continue;
+    // An unchanged value isn't sent, so a legacy value below the minimum
+    // must not block saving other settings.
+    if (value === undefined || value === stored?.[field as MinimumField])
+      continue;
     if (!Number.isInteger(value)) {
       add({ code: "setting_not_whole_number", field });
     } else if (value < minimum) {

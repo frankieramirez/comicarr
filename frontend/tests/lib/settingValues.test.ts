@@ -22,6 +22,21 @@ describe("settingValueErrors", () => {
     );
   });
 
+  it("skips a minimum the user didn't change, but not one they did", () => {
+    expect(
+      settingValueErrors({ usenet_retention: 0 }, false, {
+        usenet_retention: 0,
+      }),
+    ).toEqual({});
+    expect(
+      Object.keys(
+        settingValueErrors({ usenet_retention: 0 }, false, {
+          usenet_retention: 3500,
+        }),
+      ),
+    ).toEqual(["usenet_retention"]);
+  });
+
   it("refuses an empty number instead of inventing a default", () => {
     expect(typedInteger("")).toBeNaN();
     expect(typedInteger("12")).toBe(12);

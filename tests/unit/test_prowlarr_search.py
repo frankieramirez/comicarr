@@ -546,6 +546,13 @@ def test_usenet_results_older_than_retention_are_dropped():
     assert prowlarr.within_retention(entries, 0, now=now) == entries
 
 
+def test_a_huge_retention_keeps_results_instead_of_overflowing():
+    now = datetime(2024, 3, 1, tzinfo=timezone.utc)
+    entries = [{"title": "old", "pubdate": "Mon, 10 Jan 2022 12:00:00 +0000"}]
+
+    assert prowlarr.within_retention(entries, 10**12, now=now) == entries
+
+
 def test_an_old_usenet_result_never_reaches_evaluation(prowlarr_env):
     runtime.current().config.USENET_RETENTION = 30
     prowlarr_env.responses["body"] = json.dumps(USENET_RESULTS).encode()

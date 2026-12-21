@@ -230,6 +230,8 @@ def within_retention(entries, retention_days, now=None) -> list:
         return list(entries)
     if days <= 0:
         return list(entries)
+    # timedelta can't hold more days than this; larger values just keep everything dated.
+    days = min(days, timedelta.max.days)
     now = now or datetime.now(timezone.utc)
     kept = []
     for entry in entries:
