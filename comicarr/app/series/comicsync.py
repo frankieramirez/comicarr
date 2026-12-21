@@ -122,7 +122,8 @@ def comicScan(scan_dir=None):
 
         existing_series = _load_existing_series()
 
-        for series_name, files in series_map.items():
+        for series_key, files in series_map.items():
+            series_name = os.path.basename(series_key)
             COMIC_SCAN_PROGRESS["current_series"] = series_name
 
             try:
@@ -170,13 +171,31 @@ def comicScan(scan_dir=None):
     return results
 
 
+def _series_folder_depth():
+    """Return the folder level under the library root that names a series.
+
+    The default Folder Format "$Series ($Year)" puts series folders at the
+    root (level 0). "$Publisher/$Series ($Year)" puts them one level down.
+    """
+    folder_format = getattr(runtime.current().config, "FOLDER_FORMAT", None) or ""
+    parts = [part for part in re.split(r"[\\/]", folder_format) if part.strip()]
+    for index, part in enumerate(parts):
+        if "$series" in part.lower():
+            return index
+    return 0
+
+
 def _collect_series_files(comic_dir):
     """Walk comic_dir and group files by series directory.
 
-    Expects structure: comic_dir/Series Name/files.cbz
-    Returns dict: {series_name: [filepath, ...]}
+    The series directory sits at the level the Folder Format puts $Series:
+    comic_dir/Series Name/files.cbz by default, or
+    comic_dir/Publisher/Series Name/files.cbz for "$Publisher/$Series".
+    A shallower path uses its deepest folder, so a flat library still scans.
+    Returns dict: {series directory relative to comic_dir: [filepath, ...]}
     """
     series_map = {}
+    depth = _series_folder_depth()
 
     for root, _dirs, files in os.walk(comic_dir):
         for filename in files:
@@ -187,19 +206,20 @@ def _collect_series_files(comic_dir):
 
             rel_path = os.path.relpath(root, comic_dir)
             if rel_path == ".":
-                series_name = _guess_series_from_filename(filename)
+                series_key = _guess_series_from_filename(filename)
             else:
-                series_name = rel_path.split(os.sep)[0]
+                components = rel_path.split(os.sep)
+                series_key = os.path.join(*components[: min(depth, len(components) - 1) + 1])
 
-            if not series_name:
+            if not series_key:
                 logger.fdebug("[COMIC-SCAN] Could not determine series for: %s" % filepath)
                 continue
 
             COMIC_SCAN_PROGRESS["total_files"] += 1
 
-            if series_name not in series_map:
-                series_map[series_name] = []
-            series_map[series_name].append(filepath)
+            if series_key not in series_map:
+                series_map[series_key] = []
+            series_map[series_key].append(filepath)
 
     return series_map
 
@@ -313,10 +333,13 @@ def _match_series(series_name, files, existing_series):
         logger.info("[COMIC-SCAN] Reconciled existing series '%s'" % series_name)
         return result
 
-    logger.info("[COMIC-SCAN] Searching ComicVine for: %s" % series_name)
+    # A "Series (2016)" folder searches ComicVine for "Series"; the year
+    # then picks between volumes that share the title.
+    search_title, folder_year = _split_trailing_year(series_name)
+    logger.info("[COMIC-SCAN] Searching ComicVine for: %s" % search_title)
     try:
         search_results = mb.findComic(
-            series_name,
+            search_title,
             "series",
             issue=None,
             limit=5,
@@ -342,7 +365,10 @@ def _match_series(series_name, files, existing_series):
         logger.info("[COMIC-SCAN] No match found for: %s" % series_name)
         return result
 
-    best_match, best_score = find_best_match(series_name, comic_list)
+    if folder_year:
+        comic_list = sorted(comic_list, key=lambda candidate: str(candidate.get("comicyear") or "") != folder_year)
+
+    best_match, best_score = find_best_match(search_title, comic_list)
 
     if not best_match or best_score < 0.5:
         logger.info("[COMIC-SCAN] No confident match for '%s' (best score: %.1f%%)" % (series_name, best_score * 100))
