@@ -387,7 +387,9 @@ class FileChecker(object):
         manga_chapter = None
         manga_volume = None
 
-        manga_chapter_match = re.search(r"(?:ch(?:apter)?\.?\s*|c)(\d+(?:\.\d+)?)", modfilename, re.IGNORECASE)
+        manga_chapter_match = re.search(
+            r"(?<![a-z])(?:ch(?:apter)?\.?\s*|c)(\d+(?:\.\d+)?)", modfilename, re.IGNORECASE
+        )
         if manga_chapter_match:
             manga_chapter = manga_chapter_match.group(1)
             logger.fdebug("[MANGA] Chapter detected: %s" % manga_chapter)
@@ -395,7 +397,9 @@ class FileChecker(object):
         # Captures the fraction like the chapter pattern above: a "v01.5" file
         # that reports its volume as "01" is compared against the ledger's 1.5
         # and rejected, so the half volume never imports.
-        manga_volume_match = re.search(r"(?:v(?:ol(?:ume)?)?\.?\s*)(\d+(?:\.\d+)?)", modfilename, re.IGNORECASE)
+        manga_volume_match = re.search(
+            r"(?<![a-z])(?:v(?:ol(?:ume)?)?\.?\s*)(\d+(?:\.\d+)?)", modfilename, re.IGNORECASE
+        )
         if manga_volume_match:
             manga_volume = manga_volume_match.group(1)
             logger.fdebug("[MANGA] Volume detected: %s" % manga_volume)

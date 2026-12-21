@@ -19,6 +19,7 @@ def _mock_globals():
     mock_config = MagicMock()
     mock_config.COMIC_DIR = "/comics"
     mock_config.COMICVINE_API = "test-api-key"
+    mock_config.FOLDER_FORMAT = "$Series ($Year)"
 
     with (
         patch.object(runtime.current(), "config", mock_config),
@@ -107,6 +108,98 @@ class TestCollectSeriesFiles:
             result = comicsync._collect_series_files("/comics")
 
         assert result == {}
+
+
+class TestPublisherFolderFormat:
+    """#1657: a "$Publisher/$Series ($Year)" library groups by the series folder."""
+
+    WALK = [
+        ("/comics/DC Comics/Batman (2016)", [], ["Batman (2016) #001.cbz", "Batman (2016) #002.cbz"]),
+        ("/comics/DC Comics/Bat-Mite (2015)", [], ["Bat-Mite (2015) #005.cbz"]),
+        ("/comics/Marvel/Example Series (2024)", [], ["Example Series (2024) #001.cbz"]),
+    ]
+
+    def test_publisher_level_is_not_a_series(self, comicsync, _mock_globals):
+        _mock_globals["config"].FOLDER_FORMAT = "$Publisher/$Series ($Year)"
+        with patch("os.walk", return_value=self.WALK):
+            result = comicsync._collect_series_files("/comics")
+
+        assert sorted(result) == [
+            "DC Comics/Bat-Mite (2015)",
+            "DC Comics/Batman (2016)",
+            "Marvel/Example Series (2024)",
+        ]
+        assert len(result["DC Comics/Batman (2016)"]) == 2
+
+    def test_same_series_name_under_two_publishers_stays_apart(self, comicsync, _mock_globals):
+        _mock_globals["config"].FOLDER_FORMAT = "$Publisher/$Series"
+        walk = [
+            ("/comics/Dark Horse/Hellboy", [], ["Hellboy 001.cbz"]),
+            ("/comics/IDW/Hellboy", [], ["Hellboy 001.cbz"]),
+        ]
+        with patch("os.walk", return_value=walk):
+            result = comicsync._collect_series_files("/comics")
+
+        assert sorted(result) == ["Dark Horse/Hellboy", "IDW/Hellboy"]
+
+    def test_default_format_keeps_grouping_by_top_folder(self, comicsync):
+        walk = [("/comics/Batman (2016)/Annuals", [], ["Batman Annual 001.cbz"])]
+        with patch("os.walk", return_value=walk):
+            result = comicsync._collect_series_files("/comics")
+
+        assert list(result) == ["Batman (2016)"]
+
+    def test_flat_library_still_scans_under_a_publisher_format(self, comicsync, _mock_globals):
+        _mock_globals["config"].FOLDER_FORMAT = "$Publisher/$Series ($Year)"
+        walk = [("/comics/Batman (2016)", [], ["Batman (2016) #001.cbz"])]
+        with patch("os.walk", return_value=walk):
+            result = comicsync._collect_series_files("/comics")
+
+        assert list(result) == ["Batman (2016)"]
+
+    def test_scan_searches_with_the_series_folder_name(self, comicsync, _mock_globals):
+        _mock_globals["config"].FOLDER_FORMAT = "$Publisher/$Series ($Year)"
+        with (
+            patch("os.path.isdir", return_value=True),
+            patch("os.walk", return_value=self.WALK),
+            patch.object(comicsync, "_load_existing_series", return_value={}),
+            patch("comicarr.app.search.mb.findComic", return_value={"results": []}) as find_comic,
+        ):
+            result = comicsync.comicScan("/comics")
+
+        searched = sorted(call.args[0] for call in find_comic.call_args_list)
+        assert searched == ["Bat-Mite", "Batman", "Example Series"]
+        assert sorted(r["series_name"] for r in result["scan_results"]) == [
+            "Bat-Mite (2015)",
+            "Batman (2016)",
+            "Example Series (2024)",
+        ]
+
+
+class TestFolderYearSearch:
+    """#1655: the folder's trailing year is not part of the ComicVine query."""
+
+    def test_year_is_stripped_and_picks_the_matching_volume(self, comicsync):
+        cv_results = {
+            "results": [
+                {"name": "Scott Pilgrim", "comicid": "1", "comicyear": "2012"},
+                {"name": "Scott Pilgrim", "comicid": "2", "comicyear": "2004"},
+            ]
+        }
+        with patch("comicarr.app.search.mb.findComic", return_value=cv_results) as find_comic:
+            result = comicsync._match_series(
+                "Scott Pilgrim (2004)", ["/comics/Scott Pilgrim (2004)/Scott Pilgrim 001.cbz"], {}
+            )
+
+        assert find_comic.call_args.args[0] == "Scott Pilgrim"
+        assert result["matched"] is True
+        assert result["match"]["comicid"] == "2"
+
+    def test_folder_without_year_searches_its_name(self, comicsync):
+        with patch("comicarr.app.search.mb.findComic", return_value={"results": []}) as find_comic:
+            comicsync._match_series("Saga", ["/comics/Saga/Saga 001.cbz"], {})
+
+        assert find_comic.call_args.args[0] == "Saga"
 
 
 class TestGuessSeriesFromFilename:

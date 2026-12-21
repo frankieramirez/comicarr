@@ -384,8 +384,10 @@ def _scarlet_witch(title, **overrides):
         ("Scarlet Witch 002 (2016) (Digital)", "rejected.year_mismatch"),
         # A volume the name really states is still checked.
         ("Scarlet Witch v1 002 (2024) (Digital)", "rejected.volume_mismatch"),
-        # No volume and no year: nothing ties it to the v4 run.
-        ("Scarlet Witch 002 (Digital)", "rejected.volume_mismatch"),
+        # No volume and no year: nothing ties it to the v4 run. (The "ch" in
+        # "Witch 002" once read as a manga chapter, which reported a volume
+        # mismatch; #1655 stopped that, and the missing year now decides.)
+        ("Scarlet Witch 002 (Digital)", "rejected.year_mismatch"),
     ],
 )
 def test_release_without_a_volume_matches_a_later_run_by_year(title, expected):
@@ -409,9 +411,16 @@ def test_first_run_series_keeps_the_default_volume(title, accepted):
 def test_parser_marks_a_default_volume_as_implied():
     from comicarr.app.library import filechecker
 
-    implied = filechecker.FileChecker(file="Scarlet Witch 002 (2024) (Digital)", watchcomic="Scarlet Witch").listFiles()
+    # The parser fills in v1 only for a non-issue book such as a manga
+    # chapter. A plain issue name states no volume at all: "Witch 002" once
+    # read as chapter 002 and got the filled-in v1 (#1643, #1655).
+    implied = filechecker.FileChecker(
+        file="Scarlet Witch ch 002 (2024) (Digital)", watchcomic="Scarlet Witch"
+    ).listFiles()
     stated = filechecker.FileChecker(
         file="Scarlet Witch v1 002 (2024) (Digital)", watchcomic="Scarlet Witch"
     ).listFiles()
+    plain = filechecker.FileChecker(file="Scarlet Witch 002 (2024) (Digital)", watchcomic="Scarlet Witch").listFiles()
     assert (implied["series_volume"], implied["series_volume_implied"]) == ("v1", True)
     assert (stated["series_volume"], stated["series_volume_implied"]) == ("v1", False)
+    assert (plain["series_volume"], plain["series_volume_implied"], plain["booktype"]) == (None, False, "issue")
