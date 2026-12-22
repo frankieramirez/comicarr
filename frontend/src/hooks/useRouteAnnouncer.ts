@@ -11,8 +11,9 @@ const APP_NAME = "Comicarr";
  * The document title follows the page's `h1`, and after a navigation focus
  * moves to that `h1` so a screen reader reads it. The page loads lazily and
  * may rename its `h1` once its data arrives, so this watches `<main>` rather
- * than reading it once, and moves focus only once `RouteLoading` is gone. Focus stays put when the page has already taken it,
- * for example with an autofocused field.
+ * than reading it once, and moves focus only once `RouteLoading` is gone. Focus
+ * stays put when the page has already taken it, for example with an autofocused
+ * field.
  */
 export function useRouteAnnouncer() {
   const { pathname } = useLocation();

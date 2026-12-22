@@ -1205,14 +1205,13 @@ def run_scheduled_search() -> None:
     from comicarr.app.common import dates as common_dates
 
     logger.info("[SEARCH] Running Search for Wanted.")
-    job_history.job_management(write=True, job="Auto-Search", current_run=common_dates.utctimestamp(), status="Running")
+    job_history.job_management(job="Auto-Search", current_run=common_dates.utctimestamp(), status="Running")
     runtime.current().search_status = "Running"
     try:
         comicarr.app.search.engine.searchforissue()
     except Exception as e:
         runtime.current().search_status = "Error"
         job_history.job_management(
-            write=True,
             job="Auto-Search",
             last_run_completed=common_dates.utctimestamp(),
             status="Error",
@@ -1220,7 +1219,5 @@ def run_scheduled_search() -> None:
             failure_message=e,
         )
         raise
-    job_history.job_management(
-        write=True, job="Auto-Search", last_run_completed=common_dates.utctimestamp(), status="Waiting"
-    )
+    job_history.job_management(job="Auto-Search", last_run_completed=common_dates.utctimestamp(), status="Waiting")
     runtime.current().search_status = "Waiting"

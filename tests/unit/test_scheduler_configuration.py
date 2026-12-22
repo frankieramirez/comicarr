@@ -171,7 +171,6 @@ def test_scheduled_search_failure_is_supervised_and_propagated(monkeypatch):
 
     assert runtime.current().search_status == "Error"
     assert job_management.call_args_list[-1].kwargs == {
-        "write": True,
         "job": "Auto-Search",
         "last_run_completed": 123.0,
         "status": "Error",
@@ -191,17 +190,25 @@ def test_a_finished_search_reschedules_the_search_not_the_retention_sweep(monkey
     # Jobs of a stopped scheduler are listed as added, so the sweep comes first here too.
     monkeypatch.setattr(runtime.current(), "scheduler", scheduler)
     monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(SEARCH_INTERVAL=1440))
-    monkeypatch.setattr(runtime.current(), "force_status", {})
     monkeypatch.setattr(runtime.current(), "search_status", "Waiting")
     monkeypatch.setattr(job_history.db, "upsert", MagicMock())
 
     finished = common_dates.utctimestamp()
-    job_history.job_management(
-        write=True, job="Auto-Search", last_run_completed=finished, status="Waiting", failure=True
-    )
+    job_history.job_management(job="Auto-Search", last_run_completed=finished, status="Waiting", failure=True)
 
     assert scheduler.get_job("interactive_search_retention").next_run_time == soon
     assert scheduler.get_job("search").next_run_time.timestamp() == pytest.approx(finished + 600, abs=5)
+
+
+def test_a_status_change_alone_writes_only_the_status(monkeypatch):
+    """The folder monitor does this when post-processing is busy."""
+    monkeypatch.setattr(runtime.current(), "scheduler", BackgroundScheduler(timezone="UTC"))
+    upsert = MagicMock()
+    monkeypatch.setattr(job_history.db, "upsert", upsert)
+
+    job_history.job_management(job="Folder Monitor", status="Waiting")
+
+    upsert.assert_called_once_with("jobhistory", {"status": "Waiting"}, {"JobName": "Folder Monitor"})
 
 
 @pytest.mark.parametrize(

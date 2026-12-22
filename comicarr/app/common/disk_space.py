@@ -9,27 +9,19 @@
 
 """The free-space check that runs before a file is copied into the library."""
 
-import ctypes
-import os
-import platform
+import shutil
 
 from comicarr.app.common.numbers import sizeof_fmt
 from comicarr.app.core import logger
 
+MINIMUM_FREE_BYTES = 100_000_000
+
 
 def get_free_space(folder):
     """Whether the disk holding *folder* has at least 100 MB free."""
-    min_threshold = 100000000
-    if platform.system() == "Windows":
-        free_bytes = ctypes.c_ulonglong(0)
-        ctypes.windll.kernel32.GetDiskFreeSpaceExW(ctypes.c_wchar_p(folder), None, None, ctypes.pointer(free_bytes))
-        dst_freesize = free_bytes.value
-    else:
-        st = os.statvfs(folder)
-        dst_freesize = st.f_bavail * st.f_frsize
-    logger.fdebug("[FREESPACE-CHECK] %s has %s free" % (folder, sizeof_fmt(dst_freesize)))
-    if min_threshold > dst_freesize:
-        logger.warn("[FREESPACE-CHECK] There is only %s space left on %s" % (dst_freesize, folder))
+    free = shutil.disk_usage(folder).free
+    logger.fdebug("[FREESPACE-CHECK] %s has %s free" % (folder, sizeof_fmt(free)))
+    if free < MINIMUM_FREE_BYTES:
+        logger.warn("[FREESPACE-CHECK] There is only %s space left on %s" % (free, folder))
         return False
-    else:
-        return True
+    return True

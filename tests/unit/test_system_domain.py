@@ -1409,14 +1409,6 @@ class TestConfigService:
         assert len(result["jobs"]) == 1
         assert result["jobs"][0]["id"] == "search_job"
 
-    def test_job_management_returns_empty_list_without_scheduler_jobs(self, monkeypatch):
-        """A display-only scheduler read has a stable empty-list contract."""
-        scheduler = MagicMock()
-        scheduler.get_jobs.return_value = []
-        monkeypatch.setattr(runtime.current(), "scheduler", scheduler)
-
-        assert job_history.job_management(write=False) == []
-
     def test_operational_poll_can_skip_duplicate_acquisition_health(self):
         ctx = _make_test_ctx()
         ctx.scheduler.get_jobs.return_value = []
@@ -1521,23 +1513,19 @@ class TestConfigService:
             def __init__(self):
                 self.modify_calls = 0
 
-            def __str__(self):
-                return "Weekly Pullist (trigger: interval], next run at: 2026-07-10 16:00:00 UTC)"
-
             def modify(self, **_kwargs):
                 self.modify_calls += 1
 
         job = WeeklyJob()
         scheduler = MagicMock()
         scheduler.get_jobs.return_value = [job]
+        scheduler.get_job.return_value = job
         monkeypatch.setattr(runtime.current(), "scheduler", scheduler)
         monkeypatch.setattr(runtime.current(), "weekly_status", "Waiting")
         monkeypatch.setattr(runtime.current(), "sched_weekly_last", None)
-        monkeypatch.setattr(runtime.current(), "force_status", {})
 
         with patch.object(system_service.db, "upsert") as upsert:
             job_history.job_management(
-                write=True,
                 job="Weekly Pullist",
                 last_run_completed=1_783_692_000.0,
                 status="Waiting",
@@ -1555,13 +1543,12 @@ class TestConfigService:
         job.id = "weekly"
         job.name = "Weekly Pullist"
         job.next_run_time = next_run
-        job.__str__.return_value = "Weekly Pullist (trigger: interval], next run at: 2026-07-10 16:00:00 UTC)"
         scheduler = MagicMock()
         scheduler.get_jobs.return_value = [job]
+        scheduler.get_job.return_value = job
         monkeypatch.setattr(runtime.current(), "scheduler", scheduler)
         monkeypatch.setattr(runtime.current(), "weekly_status", "Waiting")
         monkeypatch.setattr(runtime.current(), "sched_weekly_last", None)
-        monkeypatch.setattr(runtime.current(), "force_status", {})
         monkeypatch.setattr(
             common_dates,
             "utc_date_to_local",
@@ -1570,7 +1557,6 @@ class TestConfigService:
 
         with patch.object(system_service.db, "upsert") as upsert, pytest.raises(RuntimeError, match="presentation"):
             job_history.job_management(
-                write=True,
                 job="Weekly Pullist",
                 last_run_completed=1_783_692_000.0,
                 status="Error",
@@ -1601,15 +1587,15 @@ class TestConfigService:
         )
 
         with patch.object(system_service.db, "upsert") as upsert:
-            result = job_history.job_management(startup=True)
+            job_history.restore_at_startup()
 
-        assert result["weekly"] == {"last": 100.0, "status": "Waiting"}
+        assert (runtime.current().sched_weekly_last, runtime.current().weekly_status) == (100.0, "Waiting")
         upsert.assert_called_once_with(
             "jobhistory",
             {
                 "status": "Interrupted",
                 "last_failure_timestamp": 200.0,
-                "last_error": "Previous weekly refresh was interrupted by restart.",
+                "last_error": "Previous Weekly Pullist run was interrupted by restart.",
             },
             {"JobName": "Weekly Pullist"},
         )
@@ -1632,9 +1618,9 @@ class TestConfigService:
         )
 
         with patch.object(system_service.db, "upsert") as upsert:
-            result = job_history.job_management(startup=True)
+            job_history.restore_at_startup()
 
-        assert result["weekly"] == {"last": 100.0, "status": "Waiting"}
+        assert (runtime.current().sched_weekly_last, runtime.current().weekly_status) == (100.0, "Waiting")
         upsert.assert_called_once_with("jobhistory", {"status": "Waiting"}, {"JobName": "Weekly Pullist"})
 
     def test_startup_marks_every_running_acquisition_job_interrupted(self, monkeypatch):
@@ -1654,9 +1640,9 @@ class TestConfigService:
         )
 
         with patch.object(system_service.db, "upsert") as upsert:
-            result = job_history.job_management(startup=True)
+            job_history.restore_at_startup()
 
-        assert result["search"] == {"last": 300.0, "status": "Waiting"}
+        assert (runtime.current().sched_search_last, runtime.current().search_status) == (300.0, "Waiting")
         values = upsert.call_args.args[1]
         assert values["status"] == "Interrupted"
         assert values["last_failure_timestamp"] == 300.0
@@ -1687,14 +1673,16 @@ class TestConfigService:
             ],
         )
 
-        assert job_history.job_management(startup=True)[job]["status"] == "Paused"
+        job_history.restore_at_startup()
+        assert getattr(runtime.current(), "%s_status" % job) == "Paused"
 
         setattr(config, setting, on)
 
-        assert job_history.job_management(startup=True)[job]["status"] == "Waiting"
+        job_history.restore_at_startup()
+        assert getattr(runtime.current(), "%s_status" % job) == "Waiting"
 
     def test_a_blocked_start_never_reads_the_stored_job_statuses(self, monkeypatch):
-        """Acquisition blocked: start() returns before job_management(startup=True),
+        """Acquisition blocked: start() returns before restore_at_startup(),
         so a job enabled in the config still stays paused."""
         from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -1724,9 +1712,7 @@ class TestConfigService:
             "comicarr.app.acquisition.maintenance.refresh_runtime_state",
             lambda _config: SimpleNamespace(reason="maintenance_active"),
         )
-        monkeypatch.setattr(
-            job_history, "job_management", lambda **kwargs: pytest.fail("job statuses read while blocked")
-        )
+        monkeypatch.setattr(job_history, "restore_at_startup", lambda: pytest.fail("job statuses read while blocked"))
 
         lifecycle.start(current)
 

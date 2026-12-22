@@ -29,13 +29,11 @@ class CheckVersion:
 
     def run(self, scheduled_job=True):
         logger.info("[VersionCheck] Checking for new release on Github.")
-        job_history.job_management(
-            write=True, job="Check Version", current_run=common_dates.utctimestamp(), status="Running"
-        )
+        job_history.job_management(job="Check Version", current_run=common_dates.utctimestamp(), status="Running")
         runtime.current().version_status = "Running"
         cc = versioncheck.checkGithub()
         job_history.job_management(
-            write=True, job="Check Version", last_run_completed=common_dates.utctimestamp(), status="Waiting"
+            job="Check Version", last_run_completed=common_dates.utctimestamp(), status="Waiting"
         )
         if not scheduled_job:
             return cc

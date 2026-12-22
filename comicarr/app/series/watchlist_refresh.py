@@ -845,7 +845,7 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
             logger.info("[BACKFILL-UPDATE] Update ran < 15 minutes ago. Not running.")
             return
 
-    job_history.job_management(write=True, job="DB Updater", current_run=common_dates.utctimestamp(), status="Running")
+    job_history.job_management(job="DB Updater", current_run=common_dates.utctimestamp(), status="Running")
     runtime.current().updater_status = "Running"
 
     logger.info("[BACKFILL-UPDATE] last date set to : %s" % last_date)
@@ -859,7 +859,7 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
             )
             runtime.current().db_backfill = False
             job_history.job_management(
-                write=True, job="DB Updater", last_run_completed=common_dates.utctimestamp(), status="Waiting"
+                job="DB Updater", last_run_completed=common_dates.utctimestamp(), status="Waiting"
             )
             runtime.current().updater_status = "Waiting"
             return
@@ -869,17 +869,13 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
             " job until next db update scheduled run time."
         )
         runtime.current().db_backfill = False
-        job_history.job_management(
-            write=True, job="DB Updater", last_run_completed=common_dates.utctimestamp(), status="Waiting"
-        )
+        job_history.job_management(job="DB Updater", last_run_completed=common_dates.utctimestamp(), status="Waiting")
         runtime.current().updater_status = "Waiting"
         return
 
     if update_list["count"] == 0:
         logger.info("[BACKFILL-UPDATE] Nothing new has been posted to any series in your watchlist")
-        job_history.job_management(
-            write=True, job="DB Updater", current_run=common_dates.utctimestamp(), status="Waiting"
-        )
+        job_history.job_management(job="DB Updater", current_run=common_dates.utctimestamp(), status="Waiting")
         runtime.current().updater_status = "Waiting"
         return
 
@@ -1059,9 +1055,7 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
             )
         )
 
-    job_history.job_management(
-        write=True, job="DB Updater", last_run_completed=common_dates.utctimestamp(), status="Waiting"
-    )
+    job_history.job_management(job="DB Updater", last_run_completed=common_dates.utctimestamp(), status="Waiting")
     runtime.current().updater_status = "Waiting"
 
     if runtime.current().db_backfill is True and loaddate_stamp is None:

@@ -28,7 +28,6 @@ def test_weekly_run_records_success_and_returns_to_waiting(monkeypatch):
 
     assert runtime.current().weekly_status == "Waiting"
     assert job_management.call_args_list[-1].kwargs == {
-        "write": True,
         "job": "Weekly Pullist",
         "last_run_completed": 123.0,
         "status": "Waiting",
@@ -132,7 +131,6 @@ def test_weekly_run_records_failure_and_recovers_status(monkeypatch):
 
     assert runtime.current().weekly_status == "Error"
     failure_call = job_management.call_args_list[-1].kwargs
-    assert failure_call["write"] is True
     assert failure_call["job"] == "Weekly Pullist"
     assert failure_call["last_run_completed"] == 456.0
     assert failure_call["status"] == "Error"

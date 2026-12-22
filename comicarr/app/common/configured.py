@@ -15,6 +15,7 @@ shim (#1474); the globals they read move to ``AppContext`` in #1478.
 """
 
 import os
+from collections import deque
 
 from comicarr.app.common.dates import now
 from comicarr.app.common.dates import weekly_info as _weekly_info_impl
@@ -50,29 +51,10 @@ def crc(filename):
     return _crc_impl(filename, sys_encoding=runtime.current().sys_encoding)
 
 
-def _tail_that_log():
-    """Tail a file and get X lines from the end"""
-    lines_found = []
-
-    f = open(os.path.join(runtime.current().config.LOG_DIR, "comicarr.log"), "r")
-    lines = 100
-    buffer = 4098
-
-    block_counter = -1
-
-    while len(lines_found) <= lines:
-        try:
-            f.seek(block_counter * buffer, os.SEEK_END)
-        except IOError:
-            f.seek(0)
-            lines_found = f.readlines()
-            break
-
-        lines_found = f.readlines()
-
-        block_counter -= 1
-
-    return lines_found[-lines:]
+def _log_tail():
+    """The last 100 lines of the log, to file beside an exception."""
+    with open(os.path.join(runtime.current().config.LOG_DIR, "comicarr.log")) as log:
+        return list(deque(log, maxlen=100))
 
 
 def log_that_exception(except_info):
@@ -81,5 +63,5 @@ def log_that_exception(except_info):
         db=db,
         now_func=now,
         log_dir=runtime.current().config.LOG_DIR,
-        tail_func=_tail_that_log,
+        tail_func=_log_tail,
     )

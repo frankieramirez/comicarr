@@ -54,9 +54,7 @@ class tehMain:
                 )
                 return
 
-            job_history.job_management(
-                write=True, job="RSS Feeds", current_run=common_dates.utctimestamp(), status="Running"
-            )
+            job_history.job_management(job="RSS Feeds", current_run=common_dates.utctimestamp(), status="Running")
             runtime.current().rss_status = "Running"
 
             logger.info("[RSS-FEEDS] Initiating RSS Feed Check for NZB Providers.")
@@ -76,7 +74,7 @@ class tehMain:
             if forcerss:
                 logger.info("[RSS-FEEDS] Successfully ran a forced RSS Check.")
             job_history.job_management(
-                write=True, job="RSS Feeds", last_run_completed=common_dates.utctimestamp(), status="Waiting"
+                job="RSS Feeds", last_run_completed=common_dates.utctimestamp(), status="Waiting"
             )
             runtime.current().rss_status = "Waiting"
             return True

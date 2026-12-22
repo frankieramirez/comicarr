@@ -768,15 +768,13 @@ def start(ctx):
                 set_runtime_field(ctx, "started", True)
                 return
 
-            monitors = job_history.job_management(startup=True)
+            job_history.restore_at_startup()
 
-            sched_weekly_last = monitors["weekly"]["last"]
-            sched_search_last = monitors["search"]["last"]
-            sched_updater_last = monitors["updater"]["last"]
-            monitors["monitor"]["last"]
-            monitors["version"]["last"]
-            sched_rss_last = monitors["rss"]["last"]
-            sched_manga_sync_last = monitors.get("manga_sync", {}).get("last")
+            sched_weekly_last = ctx.sched_weekly_last
+            sched_search_last = ctx.sched_search_last
+            sched_updater_last = ctx.sched_dbupdate_last
+            sched_rss_last = ctx.sched_rss_last
+            sched_manga_sync_last = ctx.sched_manga_sync_last
 
             if ctx.updater_status != "Paused":
                 if sched_updater_last is not None:
@@ -901,12 +899,6 @@ def start(ctx):
             logger.info("[WEEKLY] Checking for existance of Weekly Comic listing...")
 
             weekly_interval = weektimer * 60 * 60
-            try:
-                if sched_weekly_last:
-                    pass
-            except Exception:
-                sched_weekly_last = None
-
             weektimestamp = common_dates.utctimestamp()
             if sched_weekly_last is not None:
                 weekly_timestamp = float(sched_weekly_last)
@@ -1005,7 +997,7 @@ def start(ctx):
             try:
                 runtime.current().scheduler.start()
                 logger.info("Background Schedulers successfully started...")
-                job_history.job_management(write=True)
+                job_history.refresh_statuses()
             except Exception as e:
                 logger.info(e)
                 runtime.current().scheduler.print_jobs()

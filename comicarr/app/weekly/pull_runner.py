@@ -147,9 +147,7 @@ class Weekly:
     def run(self):
         with job_history.weekly_refresh_lock():
             logger.info("[WEEKLY] Checking Weekly Pull-list for new releases/updates")
-            job_history.job_management(
-                write=True, job="Weekly Pullist", current_run=common_dates.utctimestamp(), status="Running"
-            )
+            job_history.job_management(job="Weekly Pullist", current_run=common_dates.utctimestamp(), status="Running")
             runtime.current().weekly_status = "Running"
             retry_hint = None
             pull_result = None
@@ -166,7 +164,6 @@ class Weekly:
                 if _should_honor_origin_retry(pull_result):
                     _honor_upstream_retry(retry_hint)
                 job_history.job_management(
-                    write=True,
                     job="Weekly Pullist",
                     last_run_completed=common_dates.utctimestamp(),
                     status="Error",
@@ -180,7 +177,7 @@ class Weekly:
             if _should_honor_origin_retry(pull_result):
                 _honor_upstream_retry(retry_hint)
             job_history.job_management(
-                write=True, job="Weekly Pullist", last_run_completed=common_dates.utctimestamp(), status="Waiting"
+                job="Weekly Pullist", last_run_completed=common_dates.utctimestamp(), status="Waiting"
             )
             runtime.current().weekly_status = "Waiting"
 

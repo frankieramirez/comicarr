@@ -455,7 +455,7 @@ class TestRssSwitch:
         monkeypatch.setattr(current, "sched_rss_last", None, raising=False)
         monkeypatch.setattr(system_service.db, "upsert", lambda *args, **kwargs: None)
 
-        job_history.job_management(write=True, job="RSS Feeds", last_run_completed=_now().timestamp(), status="Waiting")
+        job_history.job_management(job="RSS Feeds", last_run_completed=_now().timestamp(), status="Waiting")
 
         assert scheduler.get_job("rss").next_run_time is None
 
