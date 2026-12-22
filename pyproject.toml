@@ -52,6 +52,9 @@ dev = [
     "pre-commit>=4.0.0",
     "pyyaml>=6.0",
     "ruff>=0.15.7",
+    # Not used by Comicarr now. The upgrade matrix starts old releases, which import them.
+    "pycryptodome>=3.19.0",
+    "tenacity>=8.2.3",
 ]
 
 [build-system]
