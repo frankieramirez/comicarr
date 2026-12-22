@@ -1,7 +1,7 @@
 {
   "name": "comicarr",
   "private": true,
-  "version": "0.66.3",
+  "version": "0.66.4",
   "type": "module",
   "portless": {
     "name": "comicarr"
