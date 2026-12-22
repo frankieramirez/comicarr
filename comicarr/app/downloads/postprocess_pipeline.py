@@ -24,6 +24,7 @@ from typing import Any
 
 from sqlalchemy import and_, or_, select, update
 
+from comicarr.app.ai import metatag as ai_metatag
 from comicarr.app.common import configured as configured
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common import disk_space, series_kind
@@ -1398,16 +1399,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
         pcheck = "pass"
         vol_label = seriesyear if config.CMTAG_START_YEAR_AS_VOLUME else comversion
 
-        pre_cmtag_info = None
-        try:
-            from comicarr.app.ai.enrichment import _read_comicinfo
-
-            if ml is None:
-                pre_cmtag_info = _read_comicinfo(os.path.join(odir, ofilename))
-            else:
-                pre_cmtag_info = _read_comicinfo(ml["ComicLocation"])
-        except Exception as e:
-            logger.fdebug("[POST-PROCESS] Could not read pre-cmtag ComicInfo.xml: %s" % e)
+        pre_cmtag_info = ai_metatag.before_tagging(os.path.join(odir, ofilename) if ml is None else ml["ComicLocation"])
 
         try:
             order_the_read = db.select_all(
@@ -1497,7 +1489,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
             ext = os.path.splitext(ofilename)[1]
             run.narrate("Sucessfully wrote metadata to .cbz - Continuing..")
             logger.info("%s Sucessfully wrote metadata to .cbz (%s) - Continuing.." % (module, ofilename))
-            _enrich(pcheck, issueid, pre_cmtag_info)
+            ai_metatag.after_tagging(pcheck, issueid, pre_cmtag_info)
 
     file_values = {
         "$Series": seriesfilename,
@@ -1716,33 +1708,6 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
 
     run.finish("stop", COMPLETED, issueid=issueid, comicid=comicid)
     return PostProcessItemResult(COMPLETED, True, issue_id=issueid, placed_path=dst)
-
-
-def _enrich(pcheck, issueid, pre_cmtag_info):
-    try:
-        from comicarr.app.ai.enrichment import enrich_metadata
-
-        enriched_count = enrich_metadata(cbz_path=pcheck, issue_id=issueid)
-        if enriched_count > 0:
-            logger.fdebug("[POST-PROCESS] AI enriched %d metadata fields" % enriched_count)
-    except Exception as e:
-        logger.error("[POST-PROCESS] AI enrichment error: %s" % e)
-
-    try:
-        from comicarr.app.ai.enrichment import _read_comicinfo
-        from comicarr.app.ai.reconciliation import reconcile_metadata
-
-        post_cmtag_info = _read_comicinfo(pcheck)
-        reconciled_count = reconcile_metadata(
-            cbz_path=pcheck,
-            issue_id=issueid,
-            pre_cmtag_info=pre_cmtag_info,
-            post_cmtag_info=post_cmtag_info,
-        )
-        if reconciled_count > 0:
-            logger.fdebug("[POST-PROCESS] AI reconciled %d metadata fields" % reconciled_count)
-    except Exception as e:
-        logger.error("[POST-PROCESS] AI reconciliation error: %s" % e)
 
 
 def _strip_forced_issueid(nfilename):
@@ -2430,13 +2395,7 @@ def place_arc_only_matches(run: PostProcessRun, deps: PostProcessItemDeps, manua
                     if any([runtime.current().config.ENABLE_META, runtime.current().config.CBR2CBZ_ONLY]):
                         logger.info("[STORY-ARC POST-PROCESSING] Metatagging enabled - proceeding...")
 
-                        pre_cmtag_info = None
-                        try:
-                            from comicarr.app.ai.enrichment import _read_comicinfo
-
-                            pre_cmtag_info = _read_comicinfo(ofilename)
-                        except Exception as e:
-                            logger.fdebug("[POST-PROCESS] Could not read pre-cmtag ComicInfo.xml: %s" % e)
+                        pre_cmtag_info = ai_metatag.before_tagging(ofilename)
 
                         try:
                             metaresponse = deps.tag_file(
@@ -2481,32 +2440,7 @@ def place_arc_only_matches(run: PostProcessRun, deps: PostProcessItemDeps, manua
                             )
                             run.narrate("Sucessfully wrote metadata to .cbz (%s) - proceeding..." % ofilename)
 
-                            try:
-                                from comicarr.app.ai.enrichment import enrich_metadata
-
-                                enriched_count = enrich_metadata(
-                                    cbz_path=metaresponse,
-                                    issue_id=issueid,
-                                )
-                                if enriched_count > 0:
-                                    logger.fdebug("[POST-PROCESS] AI enriched %d metadata fields" % enriched_count)
-                            except Exception as e:
-                                logger.error("[POST-PROCESS] AI enrichment error: %s" % e)
-
-                            try:
-                                from comicarr.app.ai.reconciliation import reconcile_metadata
-
-                                post_cmtag_info = _read_comicinfo(metaresponse)
-                                reconciled_count = reconcile_metadata(
-                                    cbz_path=metaresponse,
-                                    issue_id=issueid,
-                                    pre_cmtag_info=pre_cmtag_info,
-                                    post_cmtag_info=post_cmtag_info,
-                                )
-                                if reconciled_count > 0:
-                                    logger.fdebug("[POST-PROCESS] AI reconciled %d metadata fields" % reconciled_count)
-                            except Exception as e:
-                                logger.error("[POST-PROCESS] AI reconciliation error: %s" % e)
+                            ai_metatag.after_tagging(metaresponse, issueid, pre_cmtag_info)
 
                         # An untagged file keeps its own name, not its path.
                         dfilename = ofilename if tagged else ml["Filename"]
@@ -3023,16 +2957,9 @@ def process_snatched_match(run: PostProcessRun, deps: PostProcessItemDeps, tinfo
                 ):
                     run.narrate("Metatagging enabled - proceeding...")
 
-                    pre_cmtag_info = None
-                    try:
-                        from comicarr.app.ai.enrichment import _read_comicinfo
-
-                        if os.path.isfile(odir):
-                            pre_cmtag_info = _read_comicinfo(odir)
-                        else:
-                            pre_cmtag_info = _read_comicinfo(os.path.join(odir, ofilename))
-                    except Exception as e:
-                        logger.fdebug("[POST-PROCESS] Could not read pre-cmtag ComicInfo.xml: %s" % e)
+                    pre_cmtag_info = ai_metatag.before_tagging(
+                        odir if os.path.isfile(odir) else os.path.join(odir, ofilename)
+                    )
 
                     try:
                         if os.path.isfile(odir):
@@ -3078,32 +3005,7 @@ def process_snatched_match(run: PostProcessRun, deps: PostProcessItemDeps, tinfo
                         logger.info("%s Sucessfully wrote metadata to .cbz (%s) - Continuing.." % (module, ofilename))
                         run.narrate("Sucessfully wrote metadata to .cbz (%s) - proceeding..." % ofilename)
 
-                        try:
-                            from comicarr.app.ai.enrichment import enrich_metadata
-
-                            enriched_count = enrich_metadata(
-                                cbz_path=metaresponse,
-                                issue_id=issueid,
-                            )
-                            if enriched_count > 0:
-                                logger.fdebug("[POST-PROCESS] AI enriched %d metadata fields" % enriched_count)
-                        except Exception as e:
-                            logger.error("[POST-PROCESS] AI enrichment error: %s" % e)
-
-                        try:
-                            from comicarr.app.ai.reconciliation import reconcile_metadata
-
-                            post_cmtag_info = _read_comicinfo(metaresponse)
-                            reconciled_count = reconcile_metadata(
-                                cbz_path=metaresponse,
-                                issue_id=issueid,
-                                pre_cmtag_info=pre_cmtag_info,
-                                post_cmtag_info=post_cmtag_info,
-                            )
-                            if reconciled_count > 0:
-                                logger.fdebug("[POST-PROCESS] AI reconciled %d metadata fields" % reconciled_count)
-                        except Exception as e:
-                            logger.error("[POST-PROCESS] AI reconciliation error: %s" % e)
+                        ai_metatag.after_tagging(metaresponse, issueid, pre_cmtag_info)
 
                 dfilename = ofilename
                 if metaresponse:
