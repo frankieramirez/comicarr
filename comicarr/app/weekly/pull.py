@@ -7,58 +7,15 @@
 #  the Free Software Foundation, either version 3 of the License, or
 #  (at your option) any later version.
 
-"""Seam for the legacy weekly pull list (ADR-0005, #1203).
+"""Match a newly added series against the weekly pull list.
 
-``comicarr/app/`` reaches ``pull_list`` only through
-these functions. Each one delegates to the legacy body unchanged; the bodies
-move behind this module later, one stage at a time.
+The scheduled pull itself is ``pull_runner.Weekly().run()``; fetching and
+matching live in ``pull_list``.
 """
 
 from __future__ import annotations
 
-from typing import Any
-
 from comicarr.app.core import runtime
-
-
-def run_weekly_refresh() -> None:
-    """Run the scheduled Weekly Pullist job once: fetch, match, future check.
-
-    Records job status as the scheduler job does and re-raises a failed pull.
-    """
-    from comicarr.app.weekly import pull_runner
-
-    pull_runner.Weekly().run()
-
-
-def fetch_pull_list(
-    forcecheck: str | None = None,
-    weeknumber: int | str | None = None,
-    year: int | str | None = None,
-) -> dict[str, Any] | None:
-    """Load the pull list from its configured source and match it to the library.
-
-    With the default source the result is ``{"status": ...}`` plus optional
-    ``retry_after``, ``origin_error``, ``cause`` and ``source``; other sources
-    return ``None``.
-    """
-    from comicarr.app.weekly import pull_list
-
-    return pull_list.pullit(forcecheck=forcecheck, weeknumber=weeknumber, year=year)
-
-
-def match_pull_list(weeknumber: int | str, year: int | str) -> None:
-    """Match one stored pull-list week against the library, marking issues Wanted."""
-    from comicarr.app.weekly import pull_list
-
-    pull_list.new_pullcheck(weeknumber, year)
-
-
-def check_future_releases() -> None:
-    """Look up new series on the future pull list and add the auto-watched ones."""
-    from comicarr.app.weekly import pull_list
-
-    pull_list.future_check()
 
 
 def match_new_series(comic_name: str, comic_id: str, issue: str | None = None) -> None:

@@ -75,6 +75,9 @@ class carePackage(object):
         base = set(config_module.ENCRYPTED_CONFIG_ITEMS.values())
         extras = {
             ("Interface", "http_password"),
+            # Mylar3 tablet sync: nothing reads it, but old files still hold it.
+            ("Tablet", "tab_pass"),
+            ("Tablet", "tab_user"),
             ("SABnzbd", "sab_username"),
             ("NZBGet", "nzbget_username"),
             ("NZBsu", "nzbsu_apikey"),

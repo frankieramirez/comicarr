@@ -115,7 +115,6 @@ ENCRYPTED_CONFIG_ITEMS = OrderedDict(
         "PASSKEY_32P": ("32P", "passkey_32p"),
         "USERNAME_32P": ("32P", "username_32p"),
         "SEEDBOX_PASS": ("Seedbox", "seedbox_pass"),
-        "TAB_PASS": ("Tablet", "tab_pass"),
         "API_KEY": ("API", "api_key"),
         "OPDS_PASSWORD": ("OPDS", "opds_password"),
         "PP_SSHPASSWD": ("AutoSnatch", "pp_sshpasswd"),
@@ -1528,7 +1527,6 @@ class Config(object):
             config.set("CV", "ignored_publishers", bp)
         else:
             config.set("CV", "ignored_publishers", ", ".join(self.IGNORED_PUBLISHERS))
-        config.set("General", "dynamic_update", str(self.DYNAMIC_UPDATE))
 
         target_mode = 0o600
         try:

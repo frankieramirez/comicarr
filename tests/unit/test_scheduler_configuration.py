@@ -151,14 +151,6 @@ def test_scheduler_events_persist_distinct_terminal_dispatch_states(monkeypatch)
     assert "secret" not in str(upsert.call_args_list)
 
 
-def test_register_scheduler_listener_is_idempotent():
-    scheduler = MagicMock()
-
-    assert system_service.register_scheduler_health_listener(scheduler) is True
-    assert system_service.register_scheduler_health_listener(scheduler) is False
-    scheduler.add_listener.assert_called_once()
-
-
 def test_scheduled_search_failure_is_supervised_and_propagated(monkeypatch):
     job_management = MagicMock()
     monkeypatch.setattr(system_service, "job_management", job_management)

@@ -30,7 +30,6 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from email.utils import parsedate_to_datetime
 from operator import itemgetter
@@ -63,7 +62,6 @@ from comicarr.app.core.tables import (
     storyarcs,
     weekly,
 )
-from comicarr.app.core.workers import submit_background_future
 from comicarr.app.downloads import failed, getcomics, handoff, nzbget, sabnzbd, snatch_record
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.ddl import external_server as exs
@@ -89,7 +87,6 @@ from comicarr.app.search.provider_config import provider_enabled, split_newznab_
 from comicarr.app.series import service as series_service
 from comicarr.app.system import service as system_service
 
-_search_executor = None
 _indexer_cooldowns = {}
 _indexer_cooldown_lock = Lock()
 
@@ -130,17 +127,6 @@ def _cool_down_indexer(key, provider, retry_after):
     )
 
 
-def get_search_executor():
-    """
-    Get the module-level ThreadPoolExecutor for parallel searches.
-    Creates the executor lazily on first use.
-    """
-    global _search_executor
-    if _search_executor is None:
-        _search_executor = ThreadPoolExecutor(max_workers=5, thread_name_prefix="search_worker")
-    return _search_executor
-
-
 def _wanted_candidate_rows(table, statuses, *extra_conditions):
     """Load candidate and series state together for bulk eligibility checks."""
     stmt = (
@@ -153,62 +139,6 @@ def _wanted_candidate_rows(table, statuses, *extra_conditions):
         .where(table.c.Status.in_(statuses), *extra_conditions)
     )
     return db.select_all(stmt)
-
-
-def parallel_search_providers(scarios_list, timeout=120):
-    """
-    Search multiple providers in parallel and return the first successful result.
-
-    Args:
-        scarios_list: List of scarios dicts, each containing parameters for one provider
-        timeout: Maximum time to wait for all searches (seconds)
-
-    Returns:
-        The first successful findit result, or {'status': False} if none succeed
-    """
-    if not scarios_list:
-        return {"status": False}
-
-    if len(scarios_list) == 1:
-        try:
-            return search_the_matrix(scarios_list[0])
-        except Exception as e:
-            logger.warn("Search error: %s" % redact_sensitive_text(e))
-            return {"status": False}
-
-    executor = get_search_executor()
-    futures = {}
-
-    for scarios in scarios_list:
-        provider_name = list(scarios.get("current_prov", {}).keys())[0] if scarios.get("current_prov") else "unknown"
-        future = submit_background_future(
-            executor,
-            search_the_matrix,
-            args=(scarios,),
-            name="provider-search:%s" % provider_name,
-        )
-        futures[future] = provider_name
-
-    logger.fdebug(f"[PARALLEL-SEARCH] Submitted {len(futures)} provider searches in parallel")
-
-    try:
-        for future in as_completed(futures, timeout=timeout):
-            provider_name = futures[future]
-            try:
-                result = future.result()
-                if result.get("status") is True:
-                    logger.info(f"[PARALLEL-SEARCH] Found result from {provider_name}")
-                    for f in futures:
-                        if f != future and not f.done():
-                            f.cancel()
-                    return result
-            except Exception as e:
-                logger.warn("[PARALLEL-SEARCH] Error from %s: %s" % (provider_name, redact_sensitive_text(e)))
-                continue
-    except TimeoutError:
-        logger.warn("[PARALLEL-SEARCH] Search timeout exceeded")
-
-    return {"status": False}
 
 
 _http_session = None
@@ -4387,31 +4317,6 @@ def manga_volume_altnames(altnames, volume_num):
         return list(altnames or ()), {}
     logger.fdebug("[SEARCH-MANGA] Volume queries: %s" % ([e["ComicName"] for e in entries],))
     return entries, terms
-
-
-def manga_volume_search_terms(series_name, chapter_num, volume_num):
-    """Map each generated VOLUME search term to the real series name.
-
-    Volume terms are injected into AlternateSearch so gen_altnames() hands them
-    to NZB_SEARCH as a ComicName, and that creates two problems this mapping
-    solves at once:
-
-      * The term already carries its number ("<series> v01") and volume
-        releases are published without an issue number -- "One-Punch Man v01
-        (2014) (Digital)" -- so NZB_SEARCH must not append one. Membership
-        answers "is this pass a volume search?".
-      * AlternateSearch means "another NAME for this series", but a volume term
-        is a query, not a name. The release still parses as the plain series
-        name, so the matcher must compare against the value here rather than
-        the volume-suffixed term, or every result is a series mismatch.
-
-    Chapter terms are excluded: they keep the normal issue-number handling.
-    """
-    from comicarr.app.manga.ledger import is_volume_target
-
-    if not is_volume_target(chapter_num, volume_num):
-        return {}
-    return dict.fromkeys(_build_manga_search_terms(series_name, chapter_num, volume_num), series_name)
 
 
 def get_findcomiciss(IssueNumber):

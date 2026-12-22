@@ -7,10 +7,9 @@
 #  the Free Software Foundation, either version 3 of the License, or
 #  (at your option) any later version.
 
-"""Characterization tests for the weekly pull seam, ``comicarr.app.weekly.pull`` (#1203).
+"""Characterization tests for the weekly pull (#1203).
 
-They pin what the legacy ``weeklypull`` / ``weeklypullit`` bodies do today when
-called through the seam: the scheduled job, fetching the pull list, matching a
+They pin what ``pull_runner`` and ``pull_list`` do: the scheduled job, fetching the pull list, matching a
 stored week against the library (one row that marks an issue Wanted, one that
 matches nothing), and the future-release check. Providers are faked.
 """
@@ -28,7 +27,6 @@ from comicarr.app.core.tables import comics, issues, metadata, weekly
 from comicarr.app.search import service as search_service
 from comicarr.app.series import service as series_service
 from comicarr.app.system import service as system_service
-from comicarr.app.weekly import pull
 from comicarr.app.weekly import pull_list as weeklypull
 from comicarr.app.weekly import pull_runner as weeklypullit
 
@@ -131,7 +129,7 @@ def test_a_pull_row_for_a_followed_series_marks_its_issue_wanted(pull_db, monkey
     )
     upcoming_update, refresh_thread, swallowed = _patch_match(monkeypatch, autowant=True, listed=["160294"])
 
-    assert pull.match_pull_list(38, "2026") is None
+    assert weeklypull.new_pullcheck(38, "2026") is None
 
     assert not swallowed.called, swallowed.call_args
     upcoming_update.assert_called_once()
@@ -158,7 +156,7 @@ def test_a_followed_series_without_autowant_is_left_skipped(pull_db, monkeypatch
     )
     _, _, swallowed = _patch_match(monkeypatch, autowant=False, listed=["160294"])
 
-    pull.match_pull_list(38, "2026")
+    weeklypull.new_pullcheck(38, "2026")
 
     assert not swallowed.called, swallowed.call_args
     assert _pull_row("Absolute Batman")["STATUS"] == "Skipped"
@@ -177,7 +175,7 @@ def test_a_pull_row_that_matches_nothing_in_the_library_changes_nothing(pull_db,
     )
     upcoming_update, refresh_thread, swallowed = _patch_match(monkeypatch, autowant=True, listed=[])
 
-    pull.match_pull_list(38, "2026")
+    weeklypull.new_pullcheck(38, "2026")
 
     assert not swallowed.called, swallowed.call_args
     upcoming_update.assert_not_called()
@@ -209,7 +207,7 @@ def test_fetch_pull_list_loads_both_weeks_from_walksoftly_and_matches_each(monke
     new_pullcheck = MagicMock()
     monkeypatch.setattr(weeklypull, "new_pullcheck", new_pullcheck)
 
-    result = pull.fetch_pull_list()
+    result = weeklypull.pullit()
 
     assert result == {"status": "success"}
     assert locg_calls == [{"weeknumber": 32, "year": 2026}, {"weeknumber": 33, "year": 2026}]
@@ -231,7 +229,7 @@ def test_fetch_pull_list_reports_an_out_of_date_client_as_failure(monkeypatch):
     new_pullcheck = MagicMock()
     monkeypatch.setattr(weeklypull, "new_pullcheck", new_pullcheck)
 
-    assert pull.fetch_pull_list() == {"status": "failure"}
+    assert weeklypull.pullit() == {"status": "failure"}
     new_pullcheck.assert_not_called()
 
 
@@ -239,11 +237,11 @@ def test_check_future_releases_with_no_new_series_searches_nothing(pull_db, monk
     find_comic = MagicMock()
     monkeypatch.setattr(weeklypull.mb, "findComic", find_comic)
 
-    assert pull.check_future_releases() is None
+    assert weeklypull.future_check() is None
     find_comic.assert_not_called()
 
 
-def test_run_weekly_refresh_fetches_then_checks_future_releases(monkeypatch):
+def test_weekly_job_fetches_then_checks_future_releases(monkeypatch):
     order = []
     monkeypatch.setattr(system_service, "job_management", MagicMock())
     monkeypatch.setattr(common_dates, "utctimestamp", lambda: 123.0)
@@ -252,13 +250,13 @@ def test_run_weekly_refresh_fetches_then_checks_future_releases(monkeypatch):
     monkeypatch.setattr(runtime.current(), "weekly_status", "Queued")
     monkeypatch.setattr(runtime.current(), "ai_client", None, raising=False)
 
-    assert pull.run_weekly_refresh() is None
+    assert weeklypullit.Weekly().run() is None
 
     assert order == ["pullit", "future_check"]
     assert runtime.current().weekly_status == "Waiting"
 
 
-def test_run_weekly_refresh_reraises_a_reported_pull_failure(monkeypatch):
+def test_weekly_job_reraises_a_reported_pull_failure(monkeypatch):
     future_check = MagicMock()
     monkeypatch.setattr(system_service, "job_management", MagicMock())
     monkeypatch.setattr(common_dates, "utctimestamp", lambda: 123.0)
@@ -267,7 +265,7 @@ def test_run_weekly_refresh_reraises_a_reported_pull_failure(monkeypatch):
     monkeypatch.setattr(runtime.current(), "weekly_status", "Queued")
 
     with pytest.raises(RuntimeError, match="down"):
-        pull.run_weekly_refresh()
+        weeklypullit.Weekly().run()
 
     future_check.assert_not_called()
     assert runtime.current().weekly_status == "Error"

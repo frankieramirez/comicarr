@@ -112,7 +112,7 @@ npm run test:run
 - **Always catch specific exceptions** — use `except Exception as e`, never bare `except:`
 - **Logging pattern**: `logger.fdebug('[MODULE-CONTEXT] message')` or `logger.error('[CONTEXT] Error: %s' % e)`
 - **Config access**: `runtime.current().config.option_name` (`from comicarr.app.core import runtime`)
-- **Database**: SQLAlchemy Core expressions through the `db` helpers — `db.select_one(stmt)`, `db.select_all(stmt)`, `db.upsert(table, values, keys)`. When raw SQL is genuinely needed, `db.raw_select_one` / `db.raw_select_all` / `db.raw_execute` take `?` placeholders and parameterize them. Never interpolate values into SQL. `db.DBConnection()` is a deprecated shim awaiting removal — do not use it in new code
+- **Database**: SQLAlchemy Core expressions through the `db` helpers — `db.select_one(stmt)`, `db.select_all(stmt)`, `db.upsert(table, values, keys)`. When raw SQL is genuinely needed, `db.raw_select_one` / `db.raw_select_all` / `db.raw_execute` take `?` placeholders and parameterize them. Never interpolate values into SQL.
 
 ### Frontend (React/TypeScript)
 
@@ -128,7 +128,7 @@ npm run test:run
 
 1. Standard library imports
 2. Third-party imports
-3. Local imports: `from comicarr import logger, helpers`
+3. Local imports: `from comicarr.app.core import logger, runtime`
 
 ### GPL License Header
 

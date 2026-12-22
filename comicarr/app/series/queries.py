@@ -465,11 +465,6 @@ def unqueue_issue(issue_id, audit_identity, *, conn=None):
     return update_obligation_intent(issue_id, audit_identity, intent="skipped", conn=conn).get("ok")
 
 
-def ignore_issue(issue_id, audit_identity, *, conn=None):
-    """Mark an existing issue as Ignored (operator permanent decline; not Skipped)."""
-    return update_obligation_intent(issue_id, audit_identity, intent="ignored", conn=conn).get("ok")
-
-
 _OBLIGATION_ENTITY_TYPES = {
     "issue": "issue",
     "want": "issue",

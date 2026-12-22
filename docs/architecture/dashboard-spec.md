@@ -154,8 +154,7 @@ as one.
 
 ### 3.7 Queue — *removed as a panel; folded into §3.3*
 
-The current "Queue" stat tile counts **active DDL items only**
-(`count_active_ddl_items`). Labelled "Queue" on a dashboard, that is a false
+The current "Queue" stat tile counts **active DDL items only**. Labelled "Queue" on a dashboard, that is a false
 claim: an operator running SABnzbd sees "0 queued" while SAB is downloading.
 Either it becomes route-complete or it goes. It goes — `in_flight` (§3.3)
 already answers "how much work is moving" across every route, and the DDL

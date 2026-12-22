@@ -95,12 +95,6 @@ def active_ddl_condition():
     )
 
 
-def count_active_ddl_items():
-    stmt = select(func.count().label("queue_count")).select_from(t_ddl_info).where(active_ddl_condition())
-    row = db.select_one(stmt)
-    return (row or {}).get("queue_count", 0) or 0
-
-
 def get_active_ddl_preview(limit=5):
     """Return the newest active queue rows for compact operational summaries."""
     stmt = (

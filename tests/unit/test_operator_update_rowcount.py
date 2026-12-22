@@ -61,11 +61,10 @@ def test_pause_existing_series(monkeypatch):
     assert _count(engine, comics) == 1
 
 
-def test_queue_unqueue_ignore_missing_id_do_not_insert(monkeypatch):
+def test_queue_unqueue_missing_id_do_not_insert(monkeypatch):
     engine = _engine(monkeypatch, issues, annuals, storyarcs)
     assert series_queries.queue_issue("missing", "frankie") is False
     assert series_queries.unqueue_issue("missing", "frankie") is False
-    assert series_queries.ignore_issue("missing", "frankie") is False
     assert _count(engine, issues) == 0
     assert _count(engine, annuals) == 0
     assert _count(engine, storyarcs) == 0

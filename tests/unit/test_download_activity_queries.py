@@ -88,7 +88,6 @@ def test_queue_excludes_completed_rows_and_supports_search_sort_pagination(activ
     assert result["total"] == 3
     assert result["has_more"] is True
     assert [row["ID"] for row in result["results"]] == ["queued-new"]
-    assert queries.count_active_ddl_items() == 4
     assert "ddl_info_status_updated" in {index["name"] for index in sa_inspect(activity_db).get_indexes("ddl_info")}
 
     queued_only = queries.get_ddl_queue(limit=10, offset=0, status="queued")

@@ -9,15 +9,11 @@
 
 """The config key registry: one entry type, one definition per key.
 
-Today `comicarr/app/config/ini.py` holds `_CONFIG_DEFINITIONS`, and four more places
-repeat slices of the same knowledge: `get_safe_config`'s `safe_keys` list and
-`WRITABLE_CONFIG_KEYS` in `comicarr/app/system/service.py`, plus that module's
-`SCHEDULER_JOB_INTERVALS` and `SCHEDULER_JOB_REQUIRED_CONFIG`. A key added in
-one and forgotten in another is the failure mode. `ConfigKey` puts all of it on
-one entry so the other four derive.
-
-This module currently holds a deliberately awkward *sample* of the 411 keys --
-the ones that would break a naive entry type. The bulk migration is separate.
+Everything that used to repeat a slice of this knowledge derives from `REGISTRY`:
+the INI definitions (`as_legacy_definitions`), the keys the settings API reads
+and writes, the scheduler's interval and gate keys, and the generated
+`frontend/src/types/config.generated.ts`. Add or change a key here and nowhere
+else, then run `npm run lint:fix:generated`.
 """
 
 from __future__ import annotations
@@ -103,17 +99,14 @@ _KEYS: tuple[ConfigKey, ...] = (
     ConfigKey("CONFIG_VERSION", int, "General", 19),
     ConfigKey("MINIMAL_INI", bool, "General", False),
     ConfigKey("CACHE_DIR", str, "General", None, readable=True),
-    ConfigKey("DYNAMIC_UPDATE", int, "General", 0),
     ConfigKey("REFRESH_CACHE", int, "General", 7),
     ConfigKey("ANNUALS_ON", bool, "General", False, readable=True, writable=True),
     ConfigKey("SYNO_FIX", bool, "General", False),
     ConfigKey("LAUNCH_BROWSER", bool, "General", False, readable=True, writable=True),
-    ConfigKey("WANTED_TAB_OFF", bool, "General", False),
     ConfigKey("ENABLE_RSS", bool, "General", False, readable=True, writable=True),
     ConfigKey("SEARCH_DELAY", int, "General", 60, readable=True, writable=True, minimum=5),
     ConfigKey("GRABBAG_DIR", str, "General", None),
     ConfigKey("HIGHCOUNT", int, "General", 0),
-    ConfigKey("MAINTAINSERIESFOLDER", bool, "General", False),
     ConfigKey("DESTINATION_DIR", str, "General", None, readable=True, writable=True),
     ConfigKey("MULTIPLE_DEST_DIRS", str, "General", None, readable=True, writable=True),
     ConfigKey(
@@ -430,10 +423,6 @@ _KEYS: tuple[ConfigKey, ...] = (
     ConfigKey("PROWLARR_VERIFY", bool, "Prowlarr", True, readable=True, writable=True),
     ConfigKey("PROWLARR_USENET", bool, "Prowlarr", False, readable=True, writable=True),
     ConfigKey("EXPERIMENTAL", bool, "Experimental", False),
-    ConfigKey("TAB_HOST", str, "Tablet", None),
-    ConfigKey("TAB_USER", str, "Tablet", None),
-    ConfigKey("TAB_PASS", str, "Tablet", None),
-    ConfigKey("TAB_DIRECTORY", str, "Tablet", None),
     ConfigKey("STORYARCDIR", bool, "StoryArc", False),
     ConfigKey("STORYARC_LOCATION", str, "StoryArc", None, readable=True, writable=True),
     ConfigKey("COPY2ARCDIR", bool, "StoryArc", False),
@@ -444,7 +433,6 @@ _KEYS: tuple[ConfigKey, ...] = (
     ConfigKey("SEARCH_STORYARCS", bool, "StoryArc", False),
     ConfigKey("LOCMOVE", bool, "Update", False),
     ConfigKey("ENABLE_META", bool, "Metatagging", False, readable=True, writable=True),
-    ConfigKey("CMTAGGER_PATH", str, "Metatagging", None),
     ConfigKey("CBR2CBZ_ONLY", bool, "Metatagging", False),
     ConfigKey("CT_TAG_CR", bool, "Metatagging", True),
     ConfigKey("CT_TAG_CBL", bool, "Metatagging", False),
@@ -498,8 +486,6 @@ _KEYS: tuple[ConfigKey, ...] = (
     ConfigKey("SEEDBOX_PASS", str, "Seedbox", None),
     ConfigKey("SEEDBOX_WATCHDIR", str, "Seedbox", None),
     ConfigKey("ENABLE_32P", bool, "32P", False),
-    ConfigKey("SEARCH_32P", bool, "32P", False),
-    ConfigKey("DEEP_SEARCH_32P", bool, "32P", False),
     ConfigKey("MODE_32P", bool, "32P", False),
     ConfigKey("RSSFEED_32P", str, "32P", None),
     ConfigKey("PASSKEY_32P", str, "32P", None),

@@ -20,13 +20,13 @@ A monitored comic or manga title and its library directory, issues or chapters, 
 
 An operator-controlled classification of a Series as `comic` or `manga`, independent of its Series provider and publication format. An operator-marked kind is authoritative; the ComicID prefix remains the fallback for unmarked rows, including legacy `md-`/`mal-` series that alembic 0002 restamped `comic`.
 
-#686 declined a one-time ContentType restamp after auditing one library. #976 keeps that prefix fallback unless `ContentKindSetBy=operator` (the content-kind editor from #639). That partly reverses #686's "stored kind always wins" reading: unmarked prefixed rows stay in manga sync, RSS, dashboard stats, library scan, and post-processing. `comicarr.series_kind.manga_sql_clause` is the one SQL form of that rule.
+#686 declined a one-time ContentType restamp after auditing one library. #976 keeps that prefix fallback unless `ContentKindSetBy=operator` (the content-kind editor from #639). That partly reverses #686's "stored kind always wins" reading: unmarked prefixed rows stay in manga sync, RSS, dashboard stats, library scan, and post-processing. `comicarr.app.common.series_kind.manga_sql_clause` is the one SQL form of that rule.
 
 _Avoid_: Content type, comic type, provider type
 
 ## Series provider
 
-Who issued a Series' identifier: ComicVine, MangaDex (`md-` prefix), or MyAnimeList (`mal-` prefix). Distinct from whether the Series is manga — legacy manga rows predate the prefixes and are ComicVine-issued, so the provider answers routing questions while `ContentType` answers content questions. `comicarr/series_kind.py` reconciles the two.
+Who issued a Series' identifier: ComicVine, MangaDex (`md-` prefix), or MyAnimeList (`mal-` prefix). Distinct from whether the Series is manga — legacy manga rows predate the prefixes and are ComicVine-issued, so the provider answers routing questions while `ContentType` answers content questions. `comicarr/app/common/series_kind.py` reconciles the two.
 
 ## Chapter source
 
@@ -114,7 +114,7 @@ _Avoid_: Facade (reserved for the retired legacy `PostProcessor` class), wrapper
 
 ## Series add
 
-Creating a Series in the library from a metadata provider, and refreshing it later. This is what `app/series/comic_add.py` and `app/manga/add.py` do (the legacy `importer.py` before #1464). It is unrelated to the Import Inbox and Manual import finalization, which deal with files.
+Creating a Series in the library from a metadata provider, and refreshing it later. This is what `app/series/comic_add.py` and `app/manga/add.py` do. It is unrelated to the Import Inbox and Manual import finalization, which deal with files.
 
 _Avoid_: Import (for adding a Series)
 

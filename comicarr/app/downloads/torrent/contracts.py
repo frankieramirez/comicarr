@@ -20,13 +20,6 @@ class ConnectionFailure(TypedDict):
     error: str
 
 
-class MonitorError(TypedDict):
-    """Stable status shape consumed by recovery and monitor workers."""
-
-    snatch_status: str
-    error: str
-
-
 def connection_failure(error: object) -> ConnectionFailure:
     """Build the adapter-level connection failure shape."""
 
@@ -41,9 +34,3 @@ def normalize_connection_result(result: Any, *, error: object = "client did not 
     if isinstance(result, Mapping) and result.get("status") is False:
         return connection_failure(result.get("error", error))
     return result
-
-
-def monitor_error(error: object) -> MonitorError:
-    """Build the monitor error shape used by ``torrentinfo`` callers."""
-
-    return {"snatch_status": "MONITOR ERROR", "error": str(error)}

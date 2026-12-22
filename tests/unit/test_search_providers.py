@@ -1,4 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -101,37 +100,6 @@ def test_encrypted_provider_key_is_plaintext_only_in_runtime_plan(tmp_path, monk
     assert candidate.entry[3] == secret
     assert token not in repr(candidate)
     assert secret not in repr(candidate)
-
-
-@pytest.mark.parametrize("provider_count", (1, 2))
-def test_provider_search_exception_logs_redact_credentials(provider_count, monkeypatch):
-    secret = "provider-exception-secret"
-    messages = []
-    executor = ThreadPoolExecutor(max_workers=2)
-
-    def fail_search(_scenario):
-        raise RuntimeError(f"request failed https://indexer.test/api?apikey={secret}")
-
-    monkeypatch.setattr(search, "search_the_matrix", fail_search)
-    monkeypatch.setattr(search, "get_search_executor", lambda: executor)
-
-    def submit_background_future(executor, target, *, args=(), kwargs=None, name=None):
-        return executor.submit(target, *args, **(kwargs or {}))
-
-    # Main now routes provider work through the shutdown-owned registry. Keep
-    # this unit test focused on redaction by injecting its local executor.
-    monkeypatch.setattr(search, "submit_background_future", submit_background_future, raising=False)
-    monkeypatch.setattr(
-        search.logger, "warn", lambda message, *args: messages.append(message % args if args else message)
-    )
-    try:
-        assert search.parallel_search_providers([{} for _ in range(provider_count)]) == {"status": False}
-    finally:
-        executor.shutdown(wait=True)
-
-    rendered = "\n".join(messages)
-    assert secret not in rendered
-    assert "[redacted]" in rendered.lower()
 
 
 def test_newznab_r_query_secret_is_redacted():

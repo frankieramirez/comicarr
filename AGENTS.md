@@ -6,7 +6,7 @@ Agent-oriented project guide for Comicarr. Prefer retrieval-led reasoning: consu
 
 - **Python 3.11+** (`requires-python = ">=3.11"`)
 - **FastAPI + uvicorn** — `Comicarr.py` runs `uvicorn.run("comicarr.app.main:app", ...)`
-- **SQLAlchemy Core** (not ORM), INI config via `comicarr.config.Config`
+- **SQLAlchemy Core** (not ORM), INI config via `comicarr.app.config.ini.Config`
 - **urllib3>=2.7.0**
 - **React 19 + Vite + Base UI** frontend; production assets served from `frontend/dist`
 - Default HTTP port: **8090**
@@ -48,7 +48,7 @@ When using Vite with a separate backend process, the proxy targets `http://local
 
 [Comicarr Code Index]|root: ./comicarr
 |Web Layer:{app/main.py:FastAPI app+lifespan,app/<domain>/router.py:HTTP routes,app/core/security.py:JWT+API key+OPDS auth,app/core/middleware.py:CSRF+headers+setup gate,app/mcp/:MCP server at /mcp (docs/architecture/mcp-server.md)}
-|Business Logic:{app/search/engine.py:provider search,app/search/evaluation.py:release-candidate evaluation,app/downloads/postprocess_match.py:post-processing,app/metadata/cv.py:ComicVine,app/metadata/metron.py:Metron,app/manga/mangadex.py:MangaDex,app/manga/myanimelist.py:MyAnimeList,app/manga/mangasync.py:manga library scan,app/manga/manga_parser.py:manga filenames,app/common/series_kind.py:comic-vs-manga,app/manga/:ledger+sync+bare-numbers+rescan,importer.py:library scanning,app/search/rss_feeds.py:RSS,app/weekly/pull_list.py:pull list,app/attention/:needs-attention policy+resolution,app/downloads/:journal+recovery}
+|Business Logic:{app/search/engine.py:provider search,app/search/evaluation.py:release-candidate evaluation,app/downloads/postprocess_match.py:post-processing,app/metadata/cv.py:ComicVine,app/metadata/metron.py:Metron,app/manga/mangadex.py:MangaDex,app/manga/myanimelist.py:MyAnimeList,app/manga/mangasync.py:manga library scan,app/manga/manga_parser.py:manga filenames,app/common/series_kind.py:comic-vs-manga,app/manga/:ledger+sync+bare-numbers+rescan,app/series/comic_add.py:series add,app/series/comicsync.py:comic library scan,app/imports/importinbox.py:import inbox,app/search/rss_feeds.py:RSS,app/weekly/pull_list.py:pull list,app/attention/:needs-attention policy+resolution,app/downloads/:journal+recovery}
 |Config/Data:{app/config/ini.py:INI config,app/core/encrypted.py:Fernet,app/core/db.py:SQLAlchemy Core,app/core/lifecycle.py:startup+scheduler+shutdown,app/core/runtime.py:AppContext process state,app/system/migration.py:Mylar3 migration}
 |Downloaders:{app/downloads/ddl/:Mega/MediaFire/Pixeldrain,app/downloads/torrent/clients/:qBittorrent/Deluge/Transmission/rTorrent/uTorrent,app/downloads/nzbget.py,app/downloads/sabnzbd.py}
 |Frontend:{frontend/src/pages,components,hooks,lib,contexts,types}
@@ -56,7 +56,7 @@ When using Vite with a separate backend process, the proxy targets `http://local
 
 Domain packages under `comicarr/app/`: `series`, `search`, `attention`, `downloads`, `system`, `dashboard`, `metadata`, `storyarcs`, `weekly`, `opds`, `ai`, plus `core` and `common`.
 
-Post-processing callers use `app/downloads/postprocessing.py`: `run(request)` for new work and `recover(release_key)` for restart continuation. The module owns the processing lock, maintenance lease, journal claim, and atomic completion. Busy direct requests return HTTP 409; the queue retries and the folder monitor defers. Legacy processors remain behind this interface.
+Post-processing callers use `app/downloads/postprocessing.py`: `run(request)` for new work and `recover(release_key)` for restart continuation. The module owns the processing lock, maintenance lease, journal claim, and atomic completion. Busy direct requests return HTTP 409; the queue retries and the folder monitor defers. Behind it, `postprocess_pipeline.py` does the side effects and `postprocess_match.py:match_folder` holds the matching rules; there is no legacy processor.
 
 ## Tests
 
@@ -69,7 +69,7 @@ Post-processing callers use `app/downloads/postprocessing.py`: `run(request)` fo
 - **Formatting**: `ruff format` enforced in CI and pre-commit; do not use Black
 - **Lint**: `ruff check comicarr/`; modern FastAPI-layer code (`comicarr/app/**` and `Comicarr.py`) must also pass `npm run lint:modern`, which ratchets `E722`, `F821`, `F823`, and `B904`. Frontend ESLint + Prettier are enforced in CI and pre-commit.
 - **Legacy boundary**: global Ruff waivers remain for inherited modules; do not add new waivers in modern code or expand legacy scope without a focused cleanup plan.
-- **Type hints**: do not mass-add to large legacy modules (`search.py`, `postprocessor.py`); new `comicarr/app/**` code may use annotations like neighboring files
+- **Type hints**: do not mass-add to large inherited modules (`app/search/engine.py`, `app/downloads/postprocess_pipeline.py`); new `comicarr/app/**` code may use annotations like neighboring files
 - Always `except Exception as e` — never bare `except:`
 - GPL license header on new Python files
 - Frontend: `npm` only (not bun)
@@ -98,22 +98,18 @@ db.upsert("issues", {"Status": "Downloaded"}, {"IssueID": issueid})
 db.raw_select_one("SELECT * FROM issues WHERE IssueID=?", [issueid])
 ```
 
-`db.DBConnection()` is a deprecated compatibility shim for legacy raw-SQL
-callers and will be removed once the query migration finishes. Do not use it in
-new code.
-
-Import order: stdlib → third-party → local (`from comicarr import ...`).
+Import order: stdlib → third-party → local (`from comicarr.app.core import logger, runtime`).
 
 ## Adding new features
 
 1. Prefer FastAPI domain code: `comicarr/app/<domain>/router.py` + `service.py` (+ `queries.py`)
 2. Wire the router in `comicarr/app/main.py`
-3. Reuse existing business modules (`search.py`, `postprocessor.py`, providers) for heavy logic
+3. Reuse existing business modules (`app/search/engine.py`, `app/downloads/postprocessing.py`, providers) for heavy logic
 4. Frontend: pages/components under `frontend/src/`, API client in `frontend/src/lib/`
 
 ## Gotchas
 
-- `SECURE_DIR` must be initialized before `encrypt_items()` / bcrypt migration in `config.py`
+- `SECURE_DIR` must be initialized before `encrypt_items()` / bcrypt migration in `app/config/ini.py`
 - Fernet-encrypted config values start with `gAAAAA`
 - Auth: JWT session cookie `comicarr_session`; changing auth secrets invalidates sessions
 - Vite proxy default is 8090 to match `HTTP_PORT`
