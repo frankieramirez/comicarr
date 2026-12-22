@@ -37,7 +37,8 @@ from comicarr.app.config.ini import (
     clamp_scheduler_intervals,
 )
 from comicarr.app.config.registry import REGISTRY
-from comicarr.app.core import lifecycle, runtime
+from comicarr.app.core import job_history, lifecycle, runtime
+from comicarr.app.core.jobs import JOBS
 from comicarr.app.system import service as system_service
 
 
@@ -58,6 +59,10 @@ def _readable_config_keys():
     # and every assertion built on it would pass vacuously.
     assert len(keys) > 50, "get_safe_config key extraction found almost nothing: %s" % sorted(keys)
     return keys
+
+
+_JOB_INTERVALS = {spec.id: spec.interval_key for spec in JOBS.values() if spec.interval_key}
+_JOB_GATES = {spec.id: spec.gate_key for spec in JOBS.values() if spec.gate_key}
 
 
 def _registered_job_ids():
@@ -89,22 +94,20 @@ class TestEveryAdvertisedKeyIsReal:
         assert undefined == [], "get_safe_config reads keys config cannot define: %s" % undefined
 
     def test_every_scheduled_interval_is_a_real_config_key(self):
-        for job_id, config_key in system_service.SCHEDULER_JOB_INTERVALS.items():
+        for job_id, config_key in _JOB_INTERVALS.items():
             assert config_key in _CONFIG_DEFINITIONS, "%s drives job %s but is not defined" % (config_key, job_id)
 
-    def test_every_mapped_job_id_is_actually_registered(self):
-        """The other half of the mapping. SCHEDULER_JOB_INTERVALS duplicates the
-        job ids lifecycle.start() registers, and _reconfigure_schedulers skips an
-        unknown id in silence -- so a rename there would quietly stop interval
-        changes from reaching the scheduler, the exact bug this module exists for."""
-        registered = _registered_job_ids()
-        unregistered = sorted(set(system_service.SCHEDULER_JOB_INTERVALS) - registered)
+    def test_every_declared_job_with_an_interval_is_registered(self):
+        """_reconfigure_schedulers skips an unknown id in silence, so a job in the
+        table that lifecycle.start() never adds would hide a renamed one."""
+        assert sorted(set(_JOB_INTERVALS) - _registered_job_ids()) == []
 
-        assert unregistered == [], "SCHEDULER_JOB_INTERVALS maps job ids nothing registers: %s" % unregistered
+    def test_every_registered_job_is_declared(self):
+        assert sorted(_registered_job_ids() - set(JOBS)) == []
 
     def test_the_job_tables_cover_the_same_jobs(self):
-        assert set(system_service.SCHEDULER_JOB_REQUIRED_CONFIG) <= set(system_service.SCHEDULER_JOB_INTERVALS)
-        for job_id, config_key in system_service.SCHEDULER_JOB_REQUIRED_CONFIG.items():
+        assert set(_JOB_GATES) <= set(_JOB_INTERVALS)
+        for job_id, config_key in _JOB_GATES.items():
             assert config_key in _CONFIG_DEFINITIONS, "%s gates job %s but is not defined" % (config_key, job_id)
 
     def test_every_writable_key_survives_config_definition_lookup(self):
@@ -124,9 +127,7 @@ class TestEveryAdvertisedKeyIsReal:
         exposed by get_safe_config and has no settings field. Reconfiguration still
         reads it, so a change made another way is picked up."""
         writable = {
-            config_key
-            for config_key in system_service.SCHEDULER_JOB_INTERVALS.values()
-            if config_key in system_service.WRITABLE_CONFIG_KEYS
+            config_key for config_key in _JOB_INTERVALS.values() if config_key in system_service.WRITABLE_CONFIG_KEYS
         }
 
         assert writable == {
@@ -188,7 +189,7 @@ class TestSchedulerIntervalClamps:
 
 def _scheduler_with_jobs(**next_run_times):
     scheduler = BackgroundScheduler(timezone="UTC")
-    for job_id in system_service.SCHEDULER_JOB_INTERVALS:
+    for job_id in _JOB_INTERVALS:
         scheduler.add_job(
             lambda: None,
             id=job_id,
@@ -199,10 +200,10 @@ def _scheduler_with_jobs(**next_run_times):
 
 
 def _ctx(scheduler, **intervals):
-    defaults = {config_key: 1440 for config_key in system_service.SCHEDULER_JOB_INTERVALS.values()}
+    defaults = {config_key: 1440 for config_key in _JOB_INTERVALS.values()}
     # The jobs that carry a "is this even configured" guard are configured by
     # default here, so a test that cares about that guard has to clear it.
-    defaults.update({config_key: "/tmp" for config_key in system_service.SCHEDULER_JOB_REQUIRED_CONFIG.values()})
+    defaults.update({config_key: "/tmp" for config_key in _JOB_GATES.values()})
     defaults.update(intervals)
     return SimpleNamespace(
         scheduler=scheduler,
@@ -232,6 +233,17 @@ class TestReconfigureSchedulers:
 
         assert "search" in rescheduled
         assert scheduler.get_job("search").trigger.interval == datetime.timedelta(minutes=720)
+
+    def test_the_library_refresh_interval_reaches_the_manga_sync_too(self):
+        scheduler = _scheduler_with_jobs(
+            dbupdater=_now() + datetime.timedelta(minutes=1440), manga_sync=_now() + datetime.timedelta(minutes=1440)
+        )
+
+        rescheduled = system_service._reconfigure_schedulers(_ctx(scheduler, DBUPDATE_INTERVAL=2880))
+
+        assert {"dbupdater", "manga_sync"} <= set(rescheduled)
+        for job_id in ("dbupdater", "manga_sync"):
+            assert scheduler.get_job(job_id).trigger.interval == datetime.timedelta(minutes=2880)
 
     def test_a_job_paused_by_someone_else_stays_paused(self):
         """A job paused from the jobs UI, or by turning ENABLE_RSS off, keeps its
@@ -443,9 +455,7 @@ class TestRssSwitch:
         monkeypatch.setattr(current, "sched_rss_last", None, raising=False)
         monkeypatch.setattr(system_service.db, "upsert", lambda *args, **kwargs: None)
 
-        system_service.job_management(
-            write=True, job="RSS Feeds", last_run_completed=_now().timestamp(), status="Waiting"
-        )
+        job_history.job_management(write=True, job="RSS Feeds", last_run_completed=_now().timestamp(), status="Waiting")
 
         assert scheduler.get_job("rss").next_run_time is None
 
@@ -453,7 +463,7 @@ class TestRssSwitch:
 class TestUpdateConfigTriggersReconfiguration:
     @pytest.mark.parametrize(
         "config_key",
-        sorted(set(system_service.SCHEDULER_JOB_INTERVALS.values()) & system_service.WRITABLE_CONFIG_KEYS),
+        sorted(set(_JOB_INTERVALS.values()) & system_service.WRITABLE_CONFIG_KEYS),
     )
     def test_changing_any_interval_reconfigures(self, config_key, monkeypatch):
 

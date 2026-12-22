@@ -39,8 +39,14 @@ import re
 import threading
 from urllib.parse import urlsplit
 
+from comicarr.app.common import app_version
 from comicarr.app.core import logger
-from comicarr.app.search.provider_config import SearchProvider, normalize_category_list, providers_from_config
+from comicarr.app.search.provider_config import (
+    SearchProvider,
+    normalize_category_list,
+    providers_from_config,
+    safe_provider_host,
+)
 from comicarr.app.system import service as system_service
 
 ERROR_CODE = 1
@@ -103,7 +109,7 @@ def handle(ctx, params) -> dict:
 
 
 def _get_version(_ctx, _params) -> dict:
-    version = system_service.get_release_version()
+    version = app_version.get_release_version()
     return success(
         {
             "current_version": version,
@@ -134,7 +140,7 @@ def _listed(provider: SearchProvider) -> dict:
     managed = is_prowlarr_managed(provider)
     row = {
         "name": provider.name,
-        "host": provider.host if managed else system_service._safe_provider_host(provider.host),
+        "host": provider.host if managed else safe_provider_host(provider.host),
         "apikey": provider.api_key if managed else "",
         "categories": ",".join(provider.categories),
         "enabled": provider.enabled,

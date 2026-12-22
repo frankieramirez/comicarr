@@ -35,7 +35,6 @@ from comicarr.app.common.user_agent import app_user_agent
 from comicarr.app.core import logger, runtime
 
 JOB_ID = "connection_check"
-JOB_NAME = "Connection Check"
 CHECK_INTERVAL_MINUTES = 60
 _TIMEOUT = 10
 

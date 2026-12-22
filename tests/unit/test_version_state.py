@@ -18,6 +18,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from comicarr.app.common import app_version
 from comicarr.app.config.registry import REGISTRY
 from comicarr.app.core import runtime
 from comicarr.app.core.context import AppContext
@@ -67,7 +68,7 @@ def ctx(monkeypatch):
     monkeypatch.setattr(runtime, "_runtime", context)
     with (
         patch("comicarr.app.core.runtime.get_runtime_if_initialized", return_value=context),
-        patch.object(system_service, "get_release_version", return_value="0.20.0"),
+        patch.object(app_version, "get_release_version", return_value="0.20.0"),
     ):
         yield context
 
@@ -115,7 +116,7 @@ class TestSemverReleaseCheck:
 
     def test_ahead_collapses_to_current(self, ctx):
         with (
-            patch.object(system_service, "get_release_version", return_value="0.22.0"),
+            patch.object(app_version, "get_release_version", return_value="0.22.0"),
             patch.object(
                 versioncheck.requests,
                 "get",
@@ -184,7 +185,7 @@ class TestUnknownReasons:
 
     def test_unparseable_local_is_unknown(self, ctx):
         with (
-            patch.object(system_service, "get_release_version", return_value="not-a-version"),
+            patch.object(app_version, "get_release_version", return_value="not-a-version"),
             patch.object(
                 versioncheck.requests,
                 "get",

@@ -33,6 +33,7 @@ import requests
 from sqlalchemy import select
 
 import comicarr
+from comicarr.app.common import app_version
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import jobhistory
 
@@ -568,9 +569,7 @@ def _apply_update_state(update_state, update_reason=None, latest_version=None, m
     if latest_version is not None:
         fields["latest_version"] = latest_version
     _set_version_state(**fields)
-    from comicarr.app.system.service import get_release_version
-
-    release_version = get_release_version()
+    release_version = app_version.get_release_version()
     return {
         "status": "success" if update_state != UPDATE_STATE_UNKNOWN else "failure",
         "update_state": update_state,
@@ -591,9 +590,7 @@ def checkGithub(current_version=None):
     """
     del current_version
 
-    from comicarr.app.system.service import get_release_version
-
-    release_version = get_release_version()
+    release_version = app_version.get_release_version()
     auth = getattr(runtime.current().config, "GIT_TOKEN", None)
 
     try:

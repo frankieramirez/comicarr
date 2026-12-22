@@ -16,13 +16,13 @@ manga sources identify as Comicarr instead: ``Comicarr/<version>``.
 
 import functools
 
+from comicarr.app.common import app_version
+
 
 @functools.lru_cache(maxsize=1)
 def app_user_agent() -> str:
     try:
-        from comicarr.app.system.service import get_release_version
-
-        version = get_release_version()
+        version = app_version.get_release_version()
     except Exception:
         version = None
     return "Comicarr/%s" % (version or "unknown")

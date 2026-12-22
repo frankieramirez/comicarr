@@ -11,7 +11,7 @@
 
 Everything that used to repeat a slice of this knowledge derives from `REGISTRY`:
 the INI definitions (`as_legacy_definitions`), the keys the settings API reads
-and writes, the scheduler's interval and gate keys, and the generated
+and writes, and the generated
 `frontend/src/types/config.generated.ts`. Add or change a key here and nowhere
 else, then run `npm run lint:fix:generated`.
 """
@@ -47,9 +47,6 @@ class ConfigKey:
 
     readable: bool = False
     writable: bool = False
-
-    interval_for: str | None = None
-    gates: str | None = None
 
     provider_extra: bool = False
 
@@ -187,17 +184,13 @@ _KEYS: tuple[ConfigKey, ...] = (
         120,
         note="Wall-clock budget in seconds for a scheduled RSS watchlist pass. 0 disables the time cap.",
     ),
-    ConfigKey("RSS_CHECKINTERVAL", int, "Scheduler", 20, readable=True, writable=True, interval_for="rss", minimum=20),
-    ConfigKey(
-        "SEARCH_INTERVAL", int, "Scheduler", 1440, readable=True, writable=True, interval_for="search", minimum=360
-    ),
-    ConfigKey("DOWNLOAD_SCAN_INTERVAL", int, "Scheduler", 5, readable=True, writable=True, interval_for="monitor"),
-    ConfigKey(
-        "DBUPDATE_INTERVAL", int, "Scheduler", 1440, readable=True, writable=True, interval_for="dbupdater", minimum=60
-    ),
+    ConfigKey("RSS_CHECKINTERVAL", int, "Scheduler", 20, readable=True, writable=True, minimum=20),
+    ConfigKey("SEARCH_INTERVAL", int, "Scheduler", 1440, readable=True, writable=True, minimum=360),
+    ConfigKey("DOWNLOAD_SCAN_INTERVAL", int, "Scheduler", 5, readable=True, writable=True),
+    ConfigKey("DBUPDATE_INTERVAL", int, "Scheduler", 1440, readable=True, writable=True, minimum=60),
     ConfigKey("CHECK_GITHUB_INTERVAL", int, "Scheduler", 360),
     ConfigKey("BLOCKLIST_TIMER", int, "Scheduler", 3600),
-    ConfigKey("IMPORT_SCAN_INTERVAL", int, "Scheduler", 30, readable=True, interval_for="importinbox"),
+    ConfigKey("IMPORT_SCAN_INTERVAL", int, "Scheduler", 30, readable=True),
     ConfigKey("ALT_PULL", int, "Weekly", 2),
     ConfigKey("PULL_REFRESH", str, "Weekly", None),
     ConfigKey("WEEKFOLDER", bool, "Weekly", False, readable=True, writable=True),
@@ -296,7 +289,7 @@ _KEYS: tuple[ConfigKey, ...] = (
     ConfigKey("IMP_RENAME", bool, "Import", False, readable=True, writable=True),
     ConfigKey("IMP_METADATA", bool, "Import", False, readable=True, writable=True),
     ConfigKey("IMP_SERIESFOLDERS", bool, "Import", True, readable=True, writable=True),
-    ConfigKey("IMPORT_DIR", str, "Import", None, readable=True, writable=True, gates="importinbox"),
+    ConfigKey("IMPORT_DIR", str, "Import", None, readable=True, writable=True),
     ConfigKey("AUTO_IMPORT_ENABLED", bool, "Import", True, readable=True, writable=True),
     ConfigKey("AUTO_IMPORT_CONFIDENCE", int, "Import", 80, readable=True, writable=True),
     ConfigKey("DUPECONSTRAINT", str, "Duplicates", None),
@@ -368,7 +361,7 @@ _KEYS: tuple[ConfigKey, ...] = (
     ConfigKey("ENABLE_PRE_SCRIPTS", bool, "PostProcess", False),
     ConfigKey("PRE_SHELL_LOCATION", str, "PostProcess", None),
     ConfigKey("PRE_SCRIPTS", str, "PostProcess", None),
-    ConfigKey("CHECK_FOLDER", str, "PostProcess", None, readable=True, writable=True, gates="monitor"),
+    ConfigKey("CHECK_FOLDER", str, "PostProcess", None, readable=True, writable=True),
     ConfigKey(
         "ADDITIONAL_CHECK_FOLDERS",
         str,
@@ -450,7 +443,7 @@ _KEYS: tuple[ConfigKey, ...] = (
     ConfigKey("MINSEEDS", int, "Torrents", 0),
     ConfigKey("ENABLE_PUBLIC", bool, "Torrents", False),
     ConfigKey("PUBLIC_VERIFY", bool, "Torrents", True),
-    ConfigKey("ENABLE_DDL", bool, "DDL", False, readable=True, writable=True, gates="ddl_health"),
+    ConfigKey("ENABLE_DDL", bool, "DDL", False, readable=True, writable=True),
     ConfigKey("ENABLE_GETCOMICS", bool, "DDL", False),
     ConfigKey("ENABLE_EXTERNAL_SERVER", bool, "DDL", False),
     ConfigKey("EXTERNAL_SERVER", str, "DDL", None),
@@ -463,7 +456,7 @@ _KEYS: tuple[ConfigKey, ...] = (
     ConfigKey("DDL_PRIORITY_ORDER", str, "DDL", []),
     ConfigKey("DDL_STUCK_NOTIFY", bool, "DDL", True),
     ConfigKey("DDL_STUCK_THRESHOLD", int, "DDL", 30),
-    ConfigKey("DDL_STUCK_CHECK_INTERVAL", int, "DDL", 10, interval_for="ddl_health"),
+    ConfigKey("DDL_STUCK_CHECK_INTERVAL", int, "DDL", 10),
     ConfigKey("ENABLE_FLARESOLVERR", bool, "DDL", False),
     ConfigKey("FLARESOLVERR_URL", str, "DDL", None),
     ConfigKey("ENABLE_PROXY", bool, "DDL", False),
@@ -561,29 +554,16 @@ _KEYS: tuple[ConfigKey, ...] = (
 
 
 def _build(keys: tuple[ConfigKey, ...]) -> OrderedDict[str, ConfigKey]:
-    """Index the keys, refusing any collision.
+    """Index the keys, refusing a duplicate name.
 
-    Building the dict straight from a comprehension would let a duplicate name
-    silently drop a definition, and a duplicate `interval_for` / `gates` would
-    silently rebind a scheduler job to whichever entry happened to come last.
-    The bulk migration emits these 411 entries from a script, so a typo there
-    has to fail at import rather than quietly lose a key.
+    A dict comprehension would let the second definition silently win.
     """
     registry: OrderedDict[str, ConfigKey] = OrderedDict()
-    bindings: dict[str, dict[str, str]] = {"interval_for": {}, "gates": {}}
 
     for key in keys:
         if key.name in registry:
             raise ValueError("duplicate config key: %s" % key.name)
         registry[key.name] = key
-
-        for attr, claimed in bindings.items():
-            job = getattr(key, attr)
-            if job is None:
-                continue
-            if job in claimed:
-                raise ValueError("%s job %r claimed by both %s and %s" % (attr, job, claimed[job], key.name))
-            claimed[job] = key.name
 
     return registry
 
@@ -608,13 +588,3 @@ def readable_keys() -> set[str]:
 def writable_keys() -> set[str]:
     """Replaces the `WRITABLE_CONFIG_KEYS` literal."""
     return {k.name for k in REGISTRY.values() if k.writable}
-
-
-def scheduler_job_intervals() -> dict[str, str]:
-    """Replaces `SCHEDULER_JOB_INTERVALS` — job id to the key driving its cadence."""
-    return {k.interval_for: k.name for k in REGISTRY.values() if k.interval_for}
-
-
-def scheduler_job_required_config() -> dict[str, str]:
-    """Replaces `SCHEDULER_JOB_REQUIRED_CONFIG` — job id to the key gating it."""
-    return {k.gates: k.name for k in REGISTRY.values() if k.gates}

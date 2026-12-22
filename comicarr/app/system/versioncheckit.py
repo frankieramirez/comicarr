@@ -19,8 +19,7 @@
 
 
 from comicarr.app.common import dates as common_dates
-from comicarr.app.core import logger, runtime
-from comicarr.app.system import service as system_service
+from comicarr.app.core import job_history, logger, runtime
 from comicarr.app.system import versioncheck
 
 
@@ -30,12 +29,12 @@ class CheckVersion:
 
     def run(self, scheduled_job=True):
         logger.info("[VersionCheck] Checking for new release on Github.")
-        system_service.job_management(
+        job_history.job_management(
             write=True, job="Check Version", current_run=common_dates.utctimestamp(), status="Running"
         )
         runtime.current().version_status = "Running"
         cc = versioncheck.checkGithub()
-        system_service.job_management(
+        job_history.job_management(
             write=True, job="Check Version", last_run_completed=common_dates.utctimestamp(), status="Waiting"
         )
         if not scheduled_job:

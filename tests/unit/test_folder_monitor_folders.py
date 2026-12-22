@@ -57,7 +57,7 @@ def monitor(monkeypatch):
     monkeypatch.setattr(runtime.current(), "import_lock", False)
     monkeypatch.setattr(runtime.current(), "monitor_status", "Waiting")
     updates = []
-    monkeypatch.setattr("comicarr.app.system.service.job_management", lambda **kw: updates.append(kw))
+    monkeypatch.setattr("comicarr.app.core.job_history.job_management", lambda **kw: updates.append(kw))
     calls = []
     outcomes = {}
 

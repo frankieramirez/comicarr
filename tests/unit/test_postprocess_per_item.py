@@ -22,6 +22,7 @@ import pytest
 from sqlalchemy import insert, select
 
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
+from comicarr.app.common import disk_space
 from comicarr.app.common.placement import PlacementError, Purpose, place
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
@@ -39,7 +40,6 @@ from comicarr.app.downloads.postprocess_pipeline import (
     process_comic_issue,
     process_manga_download,
 )
-from comicarr.app.system import service as system_service
 
 
 class Config:
@@ -540,7 +540,7 @@ def test_an_arc_only_claim_without_the_placed_file_is_re_driven(library, arc, mo
     run = _run(library.download, issue_id=None)
     with (
         patch.object(runtime.current(), "config", _arc_config(arc, ARC_FILEOPS="move")),
-        patch.object(system_service, "get_free_space", return_value=False),
+        patch.object(disk_space, "get_free_space", return_value=False),
     ):
         place_arc_only_matches(run, Fakes().deps(), [ml])
 

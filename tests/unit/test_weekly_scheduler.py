@@ -9,7 +9,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 
 from comicarr.app.common import dates as common_dates
-from comicarr.app.core import runtime
+from comicarr.app.core import job_history, runtime
 from comicarr.app.core.context import AppContext
 from comicarr.app.core.workers import BackgroundWorkerRegistry, start_background_thread
 from comicarr.app.system import service as system_service
@@ -18,7 +18,7 @@ from comicarr.app.weekly import pull_runner as weeklypullit
 
 def test_weekly_run_records_success_and_returns_to_waiting(monkeypatch):
     job_management = MagicMock()
-    monkeypatch.setattr(system_service, "job_management", job_management)
+    monkeypatch.setattr(job_history, "job_management", job_management)
     monkeypatch.setattr(common_dates, "utctimestamp", lambda: 123.0)
     monkeypatch.setattr(weeklypullit.pull_list, "pullit", MagicMock())
     monkeypatch.setattr(weeklypullit.pull_list, "future_check", MagicMock())
@@ -44,8 +44,8 @@ def test_recommendations_run_after_weekly_lock_and_status_are_released(monkeypat
     release_generation = threading.Event()
     observations = []
 
-    monkeypatch.setattr(system_service, "get_weekly_refresh_lock", lambda: refresh_lock)
-    monkeypatch.setattr(system_service, "job_management", MagicMock())
+    monkeypatch.setattr(job_history, "weekly_refresh_lock", lambda: refresh_lock)
+    monkeypatch.setattr(job_history, "job_management", MagicMock())
     monkeypatch.setattr(common_dates, "utctimestamp", lambda: 123.0)
     monkeypatch.setattr(weeklypullit.pull_list, "pullit", MagicMock(return_value={"status": "success"}))
     monkeypatch.setattr(weeklypullit.pull_list, "future_check", MagicMock())
@@ -121,7 +121,7 @@ def test_recommendation_refreshes_coalesce_while_worker_is_busy(monkeypatch):
 
 def test_weekly_run_records_failure_and_recovers_status(monkeypatch):
     job_management = MagicMock()
-    monkeypatch.setattr(system_service, "job_management", job_management)
+    monkeypatch.setattr(job_history, "job_management", job_management)
     monkeypatch.setattr(common_dates, "utctimestamp", lambda: 456.0)
     monkeypatch.setattr(weeklypullit.pull_list, "pullit", MagicMock(side_effect=RuntimeError("upstream down")))
     monkeypatch.setattr(weeklypullit.pull_list, "future_check", MagicMock())
@@ -142,7 +142,7 @@ def test_weekly_run_records_failure_and_recovers_status(monkeypatch):
 
 def test_weekly_run_records_origin_outage_cause(monkeypatch):
     job_management = MagicMock()
-    monkeypatch.setattr(system_service, "job_management", job_management)
+    monkeypatch.setattr(job_history, "job_management", job_management)
     monkeypatch.setattr(common_dates, "utctimestamp", lambda: 456.0)
     monkeypatch.setattr(
         weeklypullit.pull_list,
@@ -171,7 +171,7 @@ def test_weekly_run_records_origin_outage_cause(monkeypatch):
 
 def test_weekly_run_records_returned_pull_failure(monkeypatch):
     job_management = MagicMock()
-    monkeypatch.setattr(system_service, "job_management", job_management)
+    monkeypatch.setattr(job_history, "job_management", job_management)
     monkeypatch.setattr(common_dates, "utctimestamp", lambda: 456.0)
     monkeypatch.setattr(weeklypullit.pull_list, "pullit", MagicMock(return_value={"status": "failure"}))
     future_check = MagicMock()
@@ -203,7 +203,7 @@ def _scheduler_job(monkeypatch, hours_ahead=4):
 
     monkeypatch.setattr(runtime.current(), "scheduler", scheduler)
     monkeypatch.setattr(runtime.current(), "ai_client", None)
-    monkeypatch.setattr(system_service, "job_management", MagicMock())
+    monkeypatch.setattr(job_history, "job_management", MagicMock())
     monkeypatch.setattr(common_dates, "utctimestamp", lambda: 456.0)
     monkeypatch.setattr(weeklypullit.pull_list, "future_check", MagicMock())
     return job
@@ -299,8 +299,8 @@ def test_weekly_run_projects_running_state_before_refresh_cannot_enqueue_again(m
     scheduler.get_job.return_value = MagicMock(next_run_time=datetime.datetime.utcnow())
     ctx = AppContext(scheduler=scheduler, weekly_status="Queued")
     monkeypatch.setattr(runtime, "_runtime", ctx)
-    monkeypatch.setattr(system_service, "_fallback_weekly_refresh_lock", threading.RLock())
-    monkeypatch.setattr(system_service, "job_management", MagicMock())
+    monkeypatch.setattr(job_history, "_weekly_refresh_lock", threading.RLock())
+    monkeypatch.setattr(job_history, "job_management", MagicMock())
     monkeypatch.setattr(common_dates, "utctimestamp", lambda: 123.0)
     monkeypatch.setattr(weeklypullit.pull_list, "future_check", MagicMock())
 

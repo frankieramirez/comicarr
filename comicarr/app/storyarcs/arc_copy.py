@@ -17,7 +17,7 @@ records ``moved`` once the copy returns.
 import os
 from dataclasses import dataclass
 
-from comicarr.app.common import placement
+from comicarr.app.common import disk_space, placement
 from comicarr.app.core import runtime
 
 
@@ -90,12 +90,11 @@ def copy_issue_to_arc(
     placement fails.
     """
     from comicarr.app.storyarcs import service
-    from comicarr.app.system import service as system_service
 
     if config is None:
         config = runtime.current().config
     if free_space is None:
-        free_space = system_service.get_free_space
+        free_space = disk_space.get_free_space
     if create_directory is None:
         create_directory = service.ensure_arc_directory
     if place is None:

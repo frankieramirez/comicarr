@@ -23,6 +23,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from comicarr.app.common import app_version
 from comicarr.app.core.context import AppContext
 from comicarr.app.system import service as system_service
 
@@ -79,7 +80,7 @@ class TestReleaseVersionContract:
 
     def test_get_release_version_matches_manifests(self, release_version):
         """Backend display/API version must resolve to the same release SSOT."""
-        assert system_service.get_release_version() == release_version
+        assert app_version.get_release_version() == release_version
 
     def test_get_safe_config_version_matches_manifests_not_git_sha(self, release_version):
         """config.version must not surface install/git identity."""
@@ -117,7 +118,7 @@ class TestReleaseVersionContract:
     def test_get_release_version_ignores_stale_importlib_when_pyproject_present(self, release_version):
         """pyproject wins so a stale egg-info cannot reintroduce the mismatch."""
         with patch("importlib.metadata.version", return_value="0.19.13") as mock_meta:
-            assert system_service.get_release_version() == release_version
+            assert app_version.get_release_version() == release_version
             mock_meta.assert_not_called()
 
 

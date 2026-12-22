@@ -62,7 +62,7 @@ from comicarr.app.core.tables import (
     storyarcs,
     weekly,
 )
-from comicarr.app.downloads import failed, getcomics, handoff, nzbget, sabnzbd, snatch_record
+from comicarr.app.downloads import failed, getcomics, handoff, nzbget, sabnzbd, snatch_record, snatch_script
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.ddl import external_server as exs
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
@@ -85,7 +85,6 @@ from comicarr.app.search.evaluation_handoff import handoff_matches
 from comicarr.app.search.health import search_providers_available
 from comicarr.app.search.provider_config import provider_enabled, split_newznab_category_field
 from comicarr.app.series import service as series_service
-from comicarr.app.system import service as system_service
 
 _indexer_cooldowns = {}
 _indexer_cooldown_lock = Lock()
@@ -3471,7 +3470,7 @@ def searcher(
                     "clientmode": "blackhole",
                 }
 
-                snatchitup = system_service.script_env("on-snatch", snatch_vars)
+                snatchitup = snatch_script.run_snatch_script(snatch_vars)
                 if snatchitup is True:
                     logger.info("Successfully submitted on-grab script as requested.")
                 else:
@@ -3611,7 +3610,7 @@ def searcher(
                             "torrentinfo": rcheck,
                         }
 
-                        snatchitup = system_service.script_env("on-snatch", snatch_vars)
+                        snatchitup = snatch_script.run_snatch_script(snatch_vars)
                         if snatchitup is True:
                             logger.info("Successfully submitted on-grab script as requested.")
                         else:
@@ -3782,7 +3781,7 @@ def searcher(
                 "clientmode": clientmode,
             }
 
-            snatchitup = system_service.script_env("on-snatch", snatch_vars)
+            snatchitup = snatch_script.run_snatch_script(snatch_vars)
             if snatchitup is True:
                 logger.info("Successfully submitted on-grab script as requested.")
             else:

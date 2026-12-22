@@ -29,7 +29,7 @@ from sqlalchemy import select
 
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common import series_kind
-from comicarr.app.core import db, logger, runtime
+from comicarr.app.core import db, job_history, logger, runtime
 from comicarr.app.core.tables import (
     annuals,
     comics,
@@ -39,7 +39,6 @@ from comicarr.app.core.tables import (
 from comicarr.app.metadata import cv, series_metadata
 from comicarr.app.series import add, rescan
 from comicarr.app.series import service as series_service
-from comicarr.app.system import service as system_service
 
 
 def _explicit_intent(row):
@@ -846,9 +845,7 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
             logger.info("[BACKFILL-UPDATE] Update ran < 15 minutes ago. Not running.")
             return
 
-    system_service.job_management(
-        write=True, job="DB Updater", current_run=common_dates.utctimestamp(), status="Running"
-    )
+    job_history.job_management(write=True, job="DB Updater", current_run=common_dates.utctimestamp(), status="Running")
     runtime.current().updater_status = "Running"
 
     logger.info("[BACKFILL-UPDATE] last date set to : %s" % last_date)
@@ -861,7 +858,7 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
                 " job until next db update scheduled run time."
             )
             runtime.current().db_backfill = False
-            system_service.job_management(
+            job_history.job_management(
                 write=True, job="DB Updater", last_run_completed=common_dates.utctimestamp(), status="Waiting"
             )
             runtime.current().updater_status = "Waiting"
@@ -872,7 +869,7 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
             " job until next db update scheduled run time."
         )
         runtime.current().db_backfill = False
-        system_service.job_management(
+        job_history.job_management(
             write=True, job="DB Updater", last_run_completed=common_dates.utctimestamp(), status="Waiting"
         )
         runtime.current().updater_status = "Waiting"
@@ -880,7 +877,7 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
 
     if update_list["count"] == 0:
         logger.info("[BACKFILL-UPDATE] Nothing new has been posted to any series in your watchlist")
-        system_service.job_management(
+        job_history.job_management(
             write=True, job="DB Updater", current_run=common_dates.utctimestamp(), status="Waiting"
         )
         runtime.current().updater_status = "Waiting"
@@ -1062,7 +1059,7 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
             )
         )
 
-    system_service.job_management(
+    job_history.job_management(
         write=True, job="DB Updater", last_run_completed=common_dates.utctimestamp(), status="Waiting"
     )
     runtime.current().updater_status = "Waiting"

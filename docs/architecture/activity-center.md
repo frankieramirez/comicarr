@@ -562,7 +562,7 @@ Decision: [Prototype the global one-line status indicator](https://github.com/fr
 | Predicate | Age only: `DELETE WHERE created_at < now - 90 days` |
 | Count ceiling | No |
 | Severity tier | No |
-| Job | Own daily `_add_recurring_job` + `SCHEDULER_JOB_NAMES` entry |
+| Job | Own daily `_add_recurring_job` + `core/jobs.py` entry |
 | Config key | No (constant; promote later if needed) |
 | Manual purge | No |
 | Index | Required on `created_at` |

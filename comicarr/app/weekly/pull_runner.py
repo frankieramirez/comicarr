@@ -22,9 +22,8 @@ import datetime
 import threading
 
 from comicarr.app.common import dates as common_dates
-from comicarr.app.core import logger, runtime
+from comicarr.app.core import job_history, logger, runtime
 from comicarr.app.core.workers import start_background_thread
-from comicarr.app.system import service as system_service
 from comicarr.app.weekly import pull_list
 
 
@@ -146,11 +145,9 @@ class Weekly:
         pass
 
     def run(self):
-        from comicarr.app.system.service import get_weekly_refresh_lock
-
-        with get_weekly_refresh_lock():
+        with job_history.weekly_refresh_lock():
             logger.info("[WEEKLY] Checking Weekly Pull-list for new releases/updates")
-            system_service.job_management(
+            job_history.job_management(
                 write=True, job="Weekly Pullist", current_run=common_dates.utctimestamp(), status="Running"
             )
             runtime.current().weekly_status = "Running"
@@ -168,7 +165,7 @@ class Weekly:
                 _restore_manual_next_run()
                 if _should_honor_origin_retry(pull_result):
                     _honor_upstream_retry(retry_hint)
-                system_service.job_management(
+                job_history.job_management(
                     write=True,
                     job="Weekly Pullist",
                     last_run_completed=common_dates.utctimestamp(),
@@ -182,7 +179,7 @@ class Weekly:
             _restore_manual_next_run()
             if _should_honor_origin_retry(pull_result):
                 _honor_upstream_retry(retry_hint)
-            system_service.job_management(
+            job_history.job_management(
                 write=True, job="Weekly Pullist", last_run_completed=common_dates.utctimestamp(), status="Waiting"
             )
             runtime.current().weekly_status = "Waiting"

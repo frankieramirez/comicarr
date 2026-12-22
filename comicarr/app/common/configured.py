@@ -14,6 +14,8 @@ globals they need. They moved here from the ``comicarr/helpers.py`` re-export
 shim (#1474); the globals they read move to ``AppContext`` in #1478.
 """
 
+import os
+
 from comicarr.app.common.dates import now
 from comicarr.app.common.dates import weekly_info as _weekly_info_impl
 from comicarr.app.common.filesystem import checkFolder as _checkFolder_impl
@@ -48,13 +50,36 @@ def crc(filename):
     return _crc_impl(filename, sys_encoding=runtime.current().sys_encoding)
 
 
-def log_that_exception(except_info):
-    from comicarr.app.system.service import tail_that_log
+def _tail_that_log():
+    """Tail a file and get X lines from the end"""
+    lines_found = []
 
+    f = open(os.path.join(runtime.current().config.LOG_DIR, "comicarr.log"), "r")
+    lines = 100
+    buffer = 4098
+
+    block_counter = -1
+
+    while len(lines_found) <= lines:
+        try:
+            f.seek(block_counter * buffer, os.SEEK_END)
+        except IOError:
+            f.seek(0)
+            lines_found = f.readlines()
+            break
+
+        lines_found = f.readlines()
+
+        block_counter -= 1
+
+    return lines_found[-lines:]
+
+
+def log_that_exception(except_info):
     return _log_that_exception_impl(
         except_info,
         db=db,
         now_func=now,
         log_dir=runtime.current().config.LOG_DIR,
-        tail_func=tail_that_log,
+        tail_func=_tail_that_log,
     )

@@ -20,10 +20,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from comicarr.app.common import app_version
 from comicarr.app.config.registry import REGISTRY
 from comicarr.app.core import runtime
 from comicarr.app.core.context import AppContext
-from comicarr.app.system import service as system_service
 from comicarr.app.system import versioncheck
 
 
@@ -169,7 +169,7 @@ def announce_ctx(monkeypatch):
     monkeypatch.setattr(runtime.current(), "current_version", "aaaaaaa", raising=False)
     with (
         patch("comicarr.app.core.runtime.get_runtime_if_initialized", return_value=context),
-        patch.object(system_service, "get_release_version", return_value="0.20.0"),
+        patch.object(app_version, "get_release_version", return_value="0.20.0"),
     ):
         yield context, config
 

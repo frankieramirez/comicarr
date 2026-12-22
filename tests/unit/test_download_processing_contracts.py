@@ -136,7 +136,7 @@ def test_folder_monitor_defers_when_processing_is_busy(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(CHECK_FOLDER=str(tmp_path)))
     monkeypatch.setattr(runtime.current(), "monitor_status", "Waiting")
     updates = []
-    monkeypatch.setattr("comicarr.app.system.service.job_management", lambda **kw: updates.append(kw))
+    monkeypatch.setattr("comicarr.app.core.job_history.job_management", lambda **kw: updates.append(kw))
 
     result = FolderCheck().run()
 

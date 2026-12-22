@@ -24,13 +24,12 @@ from sqlalchemy import select
 import comicarr
 import comicarr.app.search.engine
 from comicarr.app.common import dates as common_dates
-from comicarr.app.core import runtime
+from comicarr.app.core import job_history, runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import comics, issues, metadata, rssdb
 from comicarr.app.manga import mangadex
 from comicarr.app.search import rss
 from comicarr.app.search import rss_feeds as rsscheck
-from comicarr.app.system import service as system_service
 
 # A newznab /rss response as an indexer returns it (trimmed to two items).
 NEWZNAB_RSS_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
@@ -114,7 +113,7 @@ class TestRunFeedCheck:
 
         monkeypatch.setattr(rsscheck, "requests", SimpleNamespace(get=fake_get, exceptions=requests.exceptions))
         monkeypatch.setattr(comicarr.app.search.engine, "searchforissue", lambda **kw: env.searches.append(kw))
-        monkeypatch.setattr(system_service, "job_management", lambda **kw: env.jobs.append(kw))
+        monkeypatch.setattr(job_history, "job_management", lambda **kw: env.jobs.append(kw))
         return env
 
     def test_a_forced_pass_indexes_the_feed_and_searches_the_watchlist(self, feed_env, rss_db):

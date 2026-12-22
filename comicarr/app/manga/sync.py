@@ -22,7 +22,6 @@ from comicarr.app.core.tables import comics as t_comics
 from comicarr.app.core.tables import issues as t_issues
 
 JOB_ID = "manga_sync"
-JOB_NAME = "Manga ledger sync"
 
 
 def next_interval_run(last_timestamp, interval_minutes, now_ts=None):

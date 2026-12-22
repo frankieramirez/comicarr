@@ -25,7 +25,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import comicarr
-from comicarr.app.core import lifecycle, runtime
+from comicarr.app.core import job_history, lifecycle, runtime
 from comicarr.app.core.context import AppContext, get_context
 from comicarr.app.core.runtime import (
     RuntimeNotInitializedError,
@@ -447,7 +447,7 @@ def test_job_management_paused_weekly_updates_context_and_alias(_legacy_runtime_
     monkeypatch.setattr(runtime.current(), "sched_weekly_last", None, raising=False)
     monkeypatch.setattr(runtime.current(), "force_status", {})
 
-    system_service.job_management(write=False)
+    job_history.job_management(write=False)
 
     assert ctx.weekly_status == "Paused"
     assert runtime.current().weekly_status == "Paused"

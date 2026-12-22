@@ -22,11 +22,10 @@ from sqlalchemy import insert, select
 
 from comicarr.app.common import configured as configured
 from comicarr.app.common import dates as common_dates
-from comicarr.app.core import db, runtime
+from comicarr.app.core import db, job_history, runtime
 from comicarr.app.core.tables import comics, issues, metadata, weekly
 from comicarr.app.search import service as search_service
 from comicarr.app.series import service as series_service
-from comicarr.app.system import service as system_service
 from comicarr.app.weekly import pull_list as weeklypull
 from comicarr.app.weekly import pull_runner as weeklypullit
 
@@ -243,7 +242,7 @@ def test_check_future_releases_with_no_new_series_searches_nothing(pull_db, monk
 
 def test_weekly_job_fetches_then_checks_future_releases(monkeypatch):
     order = []
-    monkeypatch.setattr(system_service, "job_management", MagicMock())
+    monkeypatch.setattr(job_history, "job_management", MagicMock())
     monkeypatch.setattr(common_dates, "utctimestamp", lambda: 123.0)
     monkeypatch.setattr(weeklypullit.pull_list, "pullit", lambda: order.append("pullit") or {"status": "success"})
     monkeypatch.setattr(weeklypullit.pull_list, "future_check", lambda: order.append("future_check"))
@@ -258,7 +257,7 @@ def test_weekly_job_fetches_then_checks_future_releases(monkeypatch):
 
 def test_weekly_job_reraises_a_reported_pull_failure(monkeypatch):
     future_check = MagicMock()
-    monkeypatch.setattr(system_service, "job_management", MagicMock())
+    monkeypatch.setattr(job_history, "job_management", MagicMock())
     monkeypatch.setattr(common_dates, "utctimestamp", lambda: 123.0)
     monkeypatch.setattr(weeklypullit.pull_list, "pullit", lambda: {"status": "failure", "cause": "down"})
     monkeypatch.setattr(weeklypullit.pull_list, "future_check", future_check)

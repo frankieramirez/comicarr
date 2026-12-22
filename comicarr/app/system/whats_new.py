@@ -22,6 +22,7 @@ from typing import Any
 
 from packaging.version import InvalidVersion, Version
 
+from comicarr.app.common import app_version
 from comicarr.app.core import logger, runtime
 
 ARCHIVE_FLOOR = 10
@@ -109,9 +110,7 @@ def resolve_pending_whats_new(ctx) -> dict[str, str] | None:
     Seed failures are logged and treated as quiet so ``/api/system/version``
     still returns update state (same resilience idea as announce dedup).
     """
-    from comicarr.app.system.service import get_release_version
-
-    current = get_release_version()
+    current = app_version.get_release_version()
     last_seen = getattr(runtime.current().config, "LAST_SEEN_VERSION", None)
     result = detect_pending(current=current, last_seen=last_seen)
 
@@ -129,9 +128,7 @@ def resolve_pending_whats_new(ctx) -> dict[str, str] | None:
 
 def dismiss_whats_new(ctx) -> dict[str, Any]:
     """Operator acknowledgement — set LAST_SEEN_VERSION = current."""
-    from comicarr.app.system.service import get_release_version
-
-    current = _strip_v(get_release_version())
+    current = _strip_v(app_version.get_release_version())
     if not current or _parse(current) is None:
         return {"success": False, "error": "current release version unavailable"}
 
@@ -183,9 +180,8 @@ def get_archive_notes(ctx) -> dict[str, Any]:
         parse_release_body,
         read_local_changelog,
     )
-    from comicarr.app.system.service import get_release_version
 
-    current = _strip_v(get_release_version())
+    current = _strip_v(app_version.get_release_version())
     last_seen = _strip_v(getattr(runtime.current().config, "LAST_SEEN_VERSION", None))
 
     pending = resolve_pending_whats_new(ctx)

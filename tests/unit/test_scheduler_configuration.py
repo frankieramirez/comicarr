@@ -9,6 +9,8 @@
 
 import ast
 import datetime
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -20,11 +22,14 @@ from apscheduler.events import (
     EVENT_JOB_MAX_INSTANCES,
     EVENT_JOB_MISSED,
 )
+from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.interval import IntervalTrigger
 
 import comicarr
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common.dates import normalize_utc_datetime, utc_date_to_local
-from comicarr.app.core import lifecycle, runtime
+from comicarr.app.core import job_history, lifecycle, runtime
+from comicarr.app.core.jobs import JOBS
 from comicarr.app.search import service as search_service
 from comicarr.app.system import service as system_service
 
@@ -57,13 +62,16 @@ class _FakeScheduler:
 def test_add_recurring_job_sets_single_instance_options(monkeypatch):
     scheduler = _FakeScheduler()
     job_func = object()
+    trigger = object()
     monkeypatch.setattr(runtime.current(), "scheduler", scheduler)
 
-    result = lifecycle._add_recurring_job(func=job_func, id="example")
+    result = lifecycle._add_recurring_job(func=job_func, id="weekly", trigger=trigger)
 
     assert result is scheduler.calls[0]
     assert scheduler.calls[0]["func"] is job_func
-    assert scheduler.calls[0]["id"] == "example"
+    assert scheduler.calls[0]["id"] == "weekly"
+    assert scheduler.calls[0]["name"] == "Weekly Pullist"
+    assert scheduler.calls[0]["trigger"] is trigger
     assert scheduler.calls[0]["max_instances"] == 1
     assert scheduler.calls[0]["coalesce"] is True
 
@@ -141,7 +149,7 @@ def test_scheduler_events_persist_distinct_terminal_dispatch_states(monkeypatch)
     ]
     for code, extra, expected in cases:
         event = SimpleNamespace(code=code, job_id="search", scheduled_run_time=scheduled, **extra)
-        system_service.persist_scheduler_event(event)
+        job_history.persist_scheduler_event(event)
         assert upsert.call_args.args[0] == "jobhistory"
         assert upsert.call_args.args[2] == {"JobName": "Auto-Search"}
         assert upsert.call_args.args[1]["status"] == expected
@@ -153,7 +161,7 @@ def test_scheduler_events_persist_distinct_terminal_dispatch_states(monkeypatch)
 
 def test_scheduled_search_failure_is_supervised_and_propagated(monkeypatch):
     job_management = MagicMock()
-    monkeypatch.setattr(system_service, "job_management", job_management)
+    monkeypatch.setattr(job_history, "job_management", job_management)
     monkeypatch.setattr(common_dates, "utctimestamp", lambda: 123.0)
     failure = RuntimeError("provider down")
     monkeypatch.setattr(comicarr.app.search.engine, "searchforissue", MagicMock(side_effect=failure))
@@ -170,3 +178,37 @@ def test_scheduled_search_failure_is_supervised_and_propagated(monkeypatch):
         "failure": True,
         "failure_message": failure,
     }
+
+
+def test_a_finished_search_reschedules_the_search_not_the_retention_sweep(monkeypatch):
+    """ "Interactive Search Retention" also contains "search", and used to be picked when it was due first."""
+    scheduler = BackgroundScheduler(timezone="UTC")
+    soon = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=1)
+    for job_id, due in (("interactive_search_retention", soon), ("search", soon + datetime.timedelta(days=1))):
+        scheduler.add_job(
+            lambda: None, id=job_id, name=JOBS[job_id].name, trigger=IntervalTrigger(days=1), next_run_time=due
+        )
+    # Jobs of a stopped scheduler are listed as added, so the sweep comes first here too.
+    monkeypatch.setattr(runtime.current(), "scheduler", scheduler)
+    monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(SEARCH_INTERVAL=1440))
+    monkeypatch.setattr(runtime.current(), "force_status", {})
+    monkeypatch.setattr(runtime.current(), "search_status", "Waiting")
+    monkeypatch.setattr(job_history.db, "upsert", MagicMock())
+
+    finished = common_dates.utctimestamp()
+    job_history.job_management(
+        write=True, job="Auto-Search", last_run_completed=finished, status="Waiting", failure=True
+    )
+
+    assert scheduler.get_job("interactive_search_retention").next_run_time == soon
+    assert scheduler.get_job("search").next_run_time.timestamp() == pytest.approx(finished + 600, abs=5)
+
+
+@pytest.mark.parametrize(
+    "module",
+    ["core.scheduler", "core.job_history", "core.lifecycle", "common.configured", "common.user_agent"],
+)
+def test_shared_code_does_not_load_the_system_service(module):
+    """Core and common sit below the domains; importing the service from them is how the old import cycle began."""
+    code = "import sys, comicarr.app.%s; sys.exit('comicarr.app.system.service' in sys.modules)" % module
+    assert subprocess.run([sys.executable, "-c", code], cwd=_LIFECYCLE_PATH.parents[3]).returncode == 0

@@ -26,8 +26,8 @@ from sqlalchemy import and_, or_, select, update
 
 from comicarr.app.common import configured as configured
 from comicarr.app.common import dates as common_dates
+from comicarr.app.common import disk_space, series_kind
 from comicarr.app.common import numbers as common_numbers
-from comicarr.app.common import series_kind
 from comicarr.app.common import strings as common_strings
 from comicarr.app.common.numbers import zero_suppression_prefix
 from comicarr.app.common.placement import OnExisting, Outcome, Purpose
@@ -39,7 +39,6 @@ from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.pp_commands import safe_walk
 from comicarr.app.manga.ledger import is_volume_target, normalize_volume_number
 from comicarr.app.storyarcs import service as storyarcs_service
-from comicarr.app.system import service as system_service
 
 
 @dataclass(frozen=True)
@@ -1596,7 +1595,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
         _log_rename(module, config, odir, ofilename, nfilename + ext, os.path.join(odir, nfilename + ext))
         try:
             run.narrate("[%s] %s - to - %s" % (config.FILE_OPTS, src, dst))
-            if system_service.get_free_space(comlocation) is False:
+            if disk_space.get_free_space(comlocation) is False:
                 if all([pcheck is not None, pcheck != "fail"]):
                     run.tidy(odir, True, cacheonly=True)
                 raise OSError
@@ -1625,7 +1624,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
         logger.fdebug("%s odir src : %s" % (module, src))
         logger.fdebug("%s[%s] %s ... to ... %s" % (module, config.FILE_OPTS, src, dst))
         try:
-            if system_service.get_free_space(comlocation) is False:
+            if disk_space.get_free_space(comlocation) is False:
                 if all([pcheck != "fail", pcheck is not None]):
                     run.tidy(odir, True, cacheonly=True)
                 raise OSError
@@ -2577,7 +2576,7 @@ def place_arc_only_matches(run: PostProcessRun, deps: PostProcessItemDeps, manua
                 )
 
                 try:
-                    checkspace = system_service.get_free_space(grdst)
+                    checkspace = disk_space.get_free_space(grdst)
                     if checkspace is False:
                         if all([metaresponse is not None, metaresponse != "fail"]):
                             run.tidy(src_location, True, cacheonly=True)
@@ -3160,7 +3159,7 @@ def process_snatched_match(run: PostProcessRun, deps: PostProcessItemDeps, tinfo
                 run.journal("post_processing", issue_id=issueid, issue_arc_id=issuearcid)
 
                 try:
-                    checkspace = system_service.get_free_space(grdst)
+                    checkspace = disk_space.get_free_space(grdst)
                     if checkspace is False:
                         if all([metaresponse != "fail", metaresponse is not None]):
                             run.tidy(src_location, True, cacheonly=True)
