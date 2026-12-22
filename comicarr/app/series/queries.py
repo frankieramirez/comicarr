@@ -647,6 +647,20 @@ def set_issue_status(issue_id, status, audit_identity, *, table, conn=None):
     return _update_one(stmt.values(**values), conn=conn)
 
 
+def mark_issue_failed(issue_id):
+    """Mark an issue or annual Failed without ever inserting a row.
+
+    The failed-download handler names an issue by id only. An upsert into
+    ``issues`` inserted a phantom row with no series when the id belonged to
+    an annual, and left the annual itself at Snatched (#969).
+    """
+    table = find_issue_status_target(issue_id)
+    if table is None:
+        return False
+    target = {"issues": t_issues, "annuals": t_annuals}[table]
+    return _update_one(update(target).where(target.c.IssueID == str(issue_id)).values(Status="Failed"))
+
+
 def get_issue_file_state(issue_id, *, annual=False):
     """Status, Location and ComicSize of an issue, annual or manga chapter row."""
     table = t_annuals if annual else t_issues

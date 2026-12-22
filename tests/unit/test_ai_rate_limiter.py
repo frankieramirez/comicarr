@@ -33,6 +33,7 @@ class TestRPMLimit:
         rl = AIRateLimiter(rpm_limit=2, daily_token_limit=100000)
         # Inject old timestamps that fall outside the 60s window
         import time
+
         with rl._lock:
             rl._request_timestamps = [time.time() - 120, time.time() - 90]
             rl._today_requests = 2

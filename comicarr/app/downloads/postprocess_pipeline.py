@@ -1653,8 +1653,9 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
 
     from comicarr.app.downloads._postprocess_completion import complete
 
-    completion = complete(run.context, issue_id=issueid, anchor_ids=(issueid,), database=db)
-
+    # Mark the issue Downloaded before closing the journal row. Closed first,
+    # a failed reconcile left the issue Snatched behind a terminal row that
+    # Manual Review cannot reopen, so nothing showed it.
     PostProcessReconcileStage(totals=deps.totals, foundsearch=deps.foundsearch).reconcile(
         PostProcessPlacedItem(
             comic_id=comicid,
@@ -1666,6 +1667,8 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
             log_module=module,
         )
     )
+
+    completion = complete(run.context, issue_id=issueid, anchor_ids=(issueid,), database=db)
 
     dispiss = "#%s" % issuenumOG
     if annchk != "no" and any(word in issuenzb["ReleaseComicName"].lower() for word in ("annual", "special")):

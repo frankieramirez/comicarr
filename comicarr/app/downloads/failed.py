@@ -28,6 +28,7 @@ from comicarr.app.common import dates as common_dates
 from comicarr.app.common import numbers as common_numbers
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, failed, issues, nzblog
+from comicarr.app.series import queries as series_queries
 
 FAIL_REASON_RESEARCHING = "download_failed_researching"
 FAIL_REASON_NO_AUTO_HANDLING = "download_failed_no_auto_handling"
@@ -349,9 +350,7 @@ class FailedProcessor(object):
         logger.info(module + " Marking as a Failed Download.")
         self._log("Marking as a Failed Download.")
 
-        ctrlVal = {"IssueID": issueid}
-        Vals = {"Status": "Failed"}
-        db.upsert("issues", Vals, ctrlVal)
+        series_queries.mark_issue_failed(issueid)
 
         ctrlVal = {"ID": self.id, "Provider": self.prov, "NZBName": nzbname}
         Vals = {
@@ -538,9 +537,7 @@ class FailedProcessor(object):
                     )
                     issuenzb = next((dict(row._mapping) for row in conn.execute(stmt)), None)
 
-            ctrlVal = {"IssueID": self.issueid}
-            Vals = {"Status": "Failed"}
-            db.upsert("issues", Vals, ctrlVal)
+            series_queries.mark_issue_failed(self.issueid)
             ComicName = issuenzb["ComicName"]
             IssueNumber = issuenzb["Issue_Number"]
 

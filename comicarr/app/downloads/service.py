@@ -2328,6 +2328,10 @@ def _cdh_monitor_owned(queue, item, nzstat, readd=False):
     if nzstat["status"] == "queue_paused":
         if runtime.current().use_sabnzbd is True:
             runtime.current().return_nzb_queue.put(item)
+    elif nzstat["status"] == nzbget.STILL_DOWNLOADING:
+        # Back of the line: the monitor checks the other jobs, then this one again.
+        time.sleep(10)
+        runtime.current().nzb_queue.put(item)
     elif nzstat["status"] is False:
         logger.info("Download %s failed. Requeue NZB to check later..." % known_nzb_id)
         time.sleep(5)

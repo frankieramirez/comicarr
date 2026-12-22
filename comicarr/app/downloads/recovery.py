@@ -649,6 +649,45 @@ def close_fulfilled_band_row(row, payload=None):
         return True
 
 
+RECHECK_FLAG = "recovery_recheck"
+
+
+def mark_recheck(release_key, stage, payload):
+    """Flag a row whose downloader could not be reached, so the sweep probes it again.
+
+    The live torrent and NZB monitors only learn about a download from the
+    snatch path or from this replay. A row left UNKNOWN here is in neither
+    queue, so without the flag nothing looks at it until the next restart.
+    """
+    if not release_key or not stage:
+        return
+    flagged = dict(payload or {})
+    if flagged.get(RECHECK_FLAG):
+        return
+    flagged[RECHECK_FLAG] = True
+    try:
+        journal.record_transition(release_key, stage, payload=flagged)
+    except Exception as e:
+        logger.warn("[RECOVERY] could not flag %s for a later re-check: %s" % (release_key, type(e).__name__))
+
+
+def clear_recheck(release_key, stage, payload):
+    """Drop the re-check flag before probing again; an UNKNOWN verdict sets it anew."""
+    if not (payload or {}).get(RECHECK_FLAG):
+        return payload
+    cleared = dict(payload)
+    # The journal merges payloads key by key and never drops one, so the
+    # flag is cleared by value.
+    cleared[RECHECK_FLAG] = False
+    journal.record_transition(release_key, stage, payload=cleared)
+    return cleared
+
+
+def resolve_flagged_row(row):
+    """Probe one flagged row again. Same rules as the startup replay."""
+    return _resolve_row(row)
+
+
 def _resolve_row(snapshot_row, probes=None):
     """Resolve ONE open obligation. RECHECKS the row's current stage with a
     cheap point lookup before acting (workers are live; skip if it advanced
@@ -782,9 +821,10 @@ def _resolve_row(snapshot_row, probes=None):
                 "stage left UNCHANGED, reclassified next start." % rkey
             )
         else:
+            mark_recheck(rkey, row.get("stage"), payload)
             logger.warn(
                 "[RECOVERY] %s -> UNKNOWN (transient downloader outage) — stage "
-                "left UNCHANGED, reclassified next start." % rkey
+                "left UNCHANGED; the in-flight sweep checks it again." % rkey
             )
         return "unknown-unchanged"
 
