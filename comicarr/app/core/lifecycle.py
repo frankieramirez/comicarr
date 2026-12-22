@@ -57,6 +57,9 @@ from comicarr.app.weekly import pull_runner
 
 _INITIALIZED = False
 
+# Each copy is a full database, so keep only enough to go back two upgrades.
+UPGRADE_BACKUPS_KEPT = 2
+
 
 def _add_recurring_job(**kwargs):
     return runtime.current().scheduler.add_job(max_instances=1, coalesce=True, **kwargs)
@@ -149,6 +152,27 @@ def _ensure_api_key(config):
     )
 
 
+def _backup_before_upgrade():
+    """Copy the SQLite database aside when this version is about to migrate it.
+
+    An older version refuses a database that a newer one has migrated, so this
+    copy is the only way back. It has its own folder, so the copies made by
+    BACKUP_ON_START never push it out. A failed copy is logged and the upgrade
+    goes on: a server without room for a backup must still start.
+    """
+    from comicarr.app.core.schema import upgrade_pending
+
+    if db.get_dialect() != "sqlite" or not upgrade_pending():
+        return
+    backup_dir = os.path.join(runtime.current().data_dir, "backups", "upgrades")
+    logger.info("[SCHEMA-MIGRATION] Backing up the database to %s before upgrading it" % backup_dir)
+    if not maintenance.auto_backup_db(db.get_engine().url.database, backup_dir, UPGRADE_BACKUPS_KEPT):
+        logger.error(
+            "[SCHEMA-MIGRATION] The database could not be backed up before the upgrade. "
+            "Going back to the previous version will need a backup of your own."
+        )
+
+
 def initialize(config_file):
     with runtime.current().init_lock:
         global _INITIALIZED
@@ -165,6 +189,7 @@ def initialize(config_file):
         try:
             from comicarr.app.core.schema import upgrade_database
 
+            _backup_before_upgrade()
             upgrade_database()
         except Exception as e:
             diagnostic_error = redact_diagnostic_error(e)

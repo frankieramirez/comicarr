@@ -4,8 +4,8 @@ name: Docker first-run smoke
 # README tells operators to: empty /config volume, PUID/PGID, port 8090. Then
 # scripts/docker_first_run_smoke.py completes first-run setup over the HTTP
 # API, signs in, checks /config ownership, and stops and starts the container
-# on the same volume (#1352). The release workflow's build is separate and
-# unchanged.
+# on the same volume (#1352). The release workflow runs the same script on the
+# image it is about to publish, on amd64 and arm64.
 
 on:
   pull_request:

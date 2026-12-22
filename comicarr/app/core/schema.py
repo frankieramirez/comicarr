@@ -495,6 +495,23 @@ def _seed_acquisition_schema_ledger(connection: Connection) -> None:
         )
 
 
+def upgrade_pending(engine: Engine | None = None) -> bool:
+    """Whether ``upgrade_database`` would change an existing database.
+
+    False for an empty database, which has nothing to lose. Raises
+    ``MigrationStateError`` for a database Comicarr refuses to touch.
+    """
+
+    engine = engine or get_engine()
+    state = classify_database(engine)
+    if state is DatabaseState.FRESH:
+        return False
+    if state is DatabaseState.LEGACY:
+        return True
+    head = ScriptDirectory.from_config(alembic_config(engine)).get_current_head()
+    return current_revision(engine) != head
+
+
 def upgrade_database(engine: Engine | None = None) -> str | None:
     """Adopt a recognized database and upgrade it to the reviewed Alembic head."""
 
