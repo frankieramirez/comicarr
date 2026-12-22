@@ -1891,7 +1891,10 @@ def searchforissue(
     a single operation without changing the per-issue worker contract.
     """
     evaluator = evaluator or EvaluationSession()
-    if rsschecker != "yes" and runtime.current().search_lock.locked():
+    # An Interactive Search (review) pass does not use the search lock, so it
+    # runs beside a background search.
+    exclusive = not evaluator.review
+    if rsschecker != "yes" and exclusive and runtime.current().search_lock.locked():
         logger.info("A search is currently in progress....queueing this up again to try in a bit.")
         return {"status": "IN PROGRESS"}
 
@@ -2649,11 +2652,11 @@ def searchforissue(
                     release_pass()
         else:
             try:
-                runtime.current().search_lock.acquire()
+                if exclusive:
+                    runtime.current().search_lock.acquire()
                 result, smode, oneoff = _search_source_for_issue(issueid, entity_type=entity_type)
                 if result is None:
                     logger.fdebug("Unable to locate IssueID - you probably should delete/refresh the series.")
-                    runtime.current().search_lock.release()
                     return
 
                 if not manual:
@@ -2806,10 +2809,8 @@ def searchforissue(
                     evaluator=evaluator,
                 )
                 if manual is True:
-                    runtime.current().search_lock.release()
                     return foundNZB
                 if foundNZB["status"] is True:
-                    runtime.current().search_lock.release()
                     logger.fdebug("I found %s #%s" % (ComicName, IssueNumber))
                 return foundNZB
 
@@ -2841,7 +2842,8 @@ def searchforissue(
                 logger.exception(tracebackline)
 
             finally:
-                runtime.current().search_lock.release()
+                if exclusive:
+                    runtime.current().search_lock.release()
     else:
         if rsschecker:
             logger.warn("There are no search providers enabled atm - not performing an RSS check for obvious reasons")
