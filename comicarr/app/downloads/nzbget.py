@@ -58,6 +58,15 @@ def _download_succeeded(status, retired):
     return retired is not None and status == "WARNING/SCRIPT"
 
 
+MONITOR_SLICE_SECONDS = 600
+STILL_DOWNLOADING = "still_downloading"
+
+
+def _paused(group):
+    """True when NZBGet reports this queued job as paused (PAUSED, or a paused post-process)."""
+    return "PAUSED" in str((group or {}).get("Status") or "").upper()
+
+
 class NZBGet(object):
     def __init__(self):
 
@@ -187,8 +196,18 @@ class NZBGet(object):
                 logger.warn("Unable to locate NZBID %s in active queue. Could it be finished already ?" % nzbid)
                 return self.historycheck(nzbinfo)
 
+            # The NZB monitor is one thread for every NZBGet job. Watch this job
+            # for one slice only, then hand it back, so a paused or stalled job
+            # cannot hold every other completion behind it.
+            deadline = time.monotonic() + MONITOR_SLICE_SECONDS
             stat = False
             while stat is False:
+                if _paused(queuedl[0]):
+                    logger.fdebug("NZBID %s is paused in NZBGet; checking it again later." % nzbid)
+                    return {"status": STILL_DOWNLOADING, "failed": False}
+                if time.monotonic() >= deadline:
+                    logger.fdebug("NZBID %s is still downloading; checking the other jobs first." % nzbid)
+                    return {"status": STILL_DOWNLOADING, "failed": False}
                 time.sleep(10)
                 queueinfo = self.server.listgroups()
                 queuedl = [qu for qu in queueinfo if str(qu["NZBID"]) == str(nzbid)]

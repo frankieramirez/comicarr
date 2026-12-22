@@ -240,3 +240,64 @@ def test_right_password_probe_reports_the_version(nzb):
 
     assert probe.ok is True
     assert probe.version == "26.3"
+
+
+class _QueueOnly:
+    """An NZBGet whose queue keeps one job forever (paused or crawling)."""
+
+    def __init__(self, status):
+        self.status = status
+        self.polls = 0
+
+    def listgroups(self):
+        self.polls += 1
+        return [
+            {
+                "NZBID": 7,
+                "Status": self.status,
+                "NZBName": "job",
+                "FileSizeMB": 10,
+                "RemainingSizeMB": 5,
+                "Health": 1000,
+                "DestDir": "/tmp/job",
+            }
+        ]
+
+
+def _stuck_processor(status):
+    client = nzbget.NZBGet.__new__(nzbget.NZBGet)
+    client.server = _QueueOnly(status)
+    return client
+
+
+def test_a_paused_job_is_handed_back_instead_of_blocking_the_monitor(monkeypatch):
+    monkeypatch.setattr("comicarr.app.downloads.nzbget.time.sleep", lambda _seconds: None)
+    client = _stuck_processor("PAUSED")
+
+    assert client.processor(_monitor_item(7)) == {"status": nzbget.STILL_DOWNLOADING, "failed": False}
+    assert client.server.polls == 1
+
+
+def test_a_slow_job_gets_one_slice_then_goes_to_the_back_of_the_line(monkeypatch):
+    clock = iter(range(0, 10_000, 100))
+    monkeypatch.setattr("comicarr.app.downloads.nzbget.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("comicarr.app.downloads.nzbget.time.monotonic", lambda: next(clock))
+    client = _stuck_processor("DOWNLOADING")
+
+    assert client.processor(_monitor_item(7))["status"] == nzbget.STILL_DOWNLOADING
+    assert 1 < client.server.polls <= nzbget.MONITOR_SLICE_SECONDS // 100 + 2
+
+
+def test_monitor_requeues_a_still_downloading_job_at_the_back(monkeypatch):
+    import queue as queue_module
+
+    from comicarr.app.downloads import service as downloads_service
+
+    nzb_queue = queue_module.Queue()
+    monkeypatch.setattr(runtime.current(), "nzb_queue", nzb_queue, raising=False)
+    monkeypatch.setattr("comicarr.app.downloads.service.time.sleep", lambda _seconds: None)
+    item = _monitor_item(7)
+
+    downloads_service._cdh_monitor_owned(nzb_queue, item, {"status": nzbget.STILL_DOWNLOADING, "failed": False})
+
+    assert nzb_queue.get_nowait() is item
