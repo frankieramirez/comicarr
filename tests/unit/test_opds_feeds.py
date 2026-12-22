@@ -124,8 +124,12 @@ def opds(monkeypatch, tmp_path):
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_context] = lambda: AppContext(config=config)
+    from comicarr.app.core.security import login_rate_limiter
+
+    login_rate_limiter().record_success("testclient")
     with TestClient(app) as client:
         yield client
+    login_rate_limiter().record_success("testclient")
 
 
 def _feed(client, href):
@@ -150,6 +154,22 @@ def test_unauthenticated_request_gets_basic_challenge(opds):
         response = opds.get("/opds/", auth=auth)
         assert response.status_code == 401
         assert response.headers["WWW-Authenticate"].startswith("Basic ")
+
+
+def test_wrong_passwords_lock_the_client_out_like_the_login_page(opds):
+    from comicarr.app.core.security import login_rate_limiter
+
+    for _ in range(login_rate_limiter().max_attempts):
+        assert opds.get("/opds/", auth=("reader", "wrong")).status_code == 401
+
+    assert opds.get("/opds/", auth=AUTH).status_code == 429
+
+
+def test_a_disabled_feed_does_not_check_credentials(opds):
+    runtime.current().config.OPDS_ENABLE = False
+
+    assert opds.get("/opds/", auth=("reader", "wrong")).status_code == 404
+    assert opds.get("/opds/", auth=AUTH).status_code == 404
 
 
 def test_reader_walks_root_to_issue_file_through_registered_routes(opds):

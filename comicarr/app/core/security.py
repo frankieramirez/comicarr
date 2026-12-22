@@ -75,6 +75,14 @@ class LoginRateLimiter(object):
             self._attempts.pop(ip, None)
 
 
+_LOGIN_LIMITER = LoginRateLimiter()
+
+
+def login_rate_limiter():
+    """The per-IP limiter shared by the login page, MCP API keys and OPDS Basic auth."""
+    return _LOGIN_LIMITER
+
+
 JWT_KEY_BYTES = 32
 JWT_KEY_FILENAME = "jwt.key"
 
@@ -218,6 +226,7 @@ def _opds_challenge(detail):
 
 
 def require_opds_auth(
+    request: Request,
     credentials: HTTPBasicCredentials = Depends(http_basic),
     ctx: AppContext = Depends(get_context),
 ):
@@ -225,9 +234,27 @@ def require_opds_auth(
 
     Supports bcrypt hashes, legacy base64, and plaintext (with auto-upgrade).
     """
+    if not (ctx.config and getattr(ctx.config, "OPDS_ENABLE", False)):
+        # Answer before checking credentials, so a disabled feed cannot be
+        # used to test the web UI password.
+        raise HTTPException(status_code=404, detail="OPDS not enabled")
     if credentials is None:
         raise _opds_challenge("OPDS authentication required")
 
+    ip = request.client.host if request.client else "unknown"
+    limiter = login_rate_limiter()
+    if limiter.is_locked_out(ip):
+        raise HTTPException(status_code=429, detail="Too many failed sign-in attempts")
+    try:
+        username = _check_opds_credentials(credentials, ctx)
+    except HTTPException:
+        limiter.record_failure(ip)
+        raise
+    limiter.record_success(ip)
+    return username
+
+
+def _check_opds_credentials(credentials, ctx):
     from comicarr.app.core import encrypted
 
     username = credentials.username

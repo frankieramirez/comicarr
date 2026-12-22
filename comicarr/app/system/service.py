@@ -57,8 +57,7 @@ from comicarr.app.config.registry import (
     writable_keys,
 )
 from comicarr.app.config.setting_values import check_setting_values
-from comicarr.app.core import db, lifecycle, logger, runtime
-from comicarr.app.core.security import LoginRateLimiter
+from comicarr.app.core import db, lifecycle, logger, runtime, security
 from comicarr.app.core.tables import comics, jobhistory
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.search import prowlarr
@@ -70,11 +69,12 @@ from comicarr.app.search.provider_config import (
 from comicarr.app.search.providers import effective_provider_plan
 from comicarr.app.system import job_results, log_files
 
-_rate_limiter = LoginRateLimiter()
+# One limiter for every password and key check (login, MCP, OPDS); core owns it.
+_rate_limiter = security.login_rate_limiter()
 
 
 def login_rate_limiter():
-    """The login page's per-IP limiter. Failed MCP API keys count against it too."""
+    """The login page's per-IP limiter. Failed MCP API keys and OPDS logins count against it too."""
     return _rate_limiter
 
 
