@@ -181,6 +181,7 @@ const routes = [
   { path: "/wanted", title: "Wanted" },
   { path: "/discover", title: "Discover" },
   { path: "/activity/attention", title: "Activity" },
+  { path: "/shelf", title: "Library" },
 ];
 
 for (const viewport of [

@@ -2565,11 +2565,9 @@ msgstr "closed"
 msgid "Collapse {client}"
 msgstr "Collapse {client}"
 
-#: src/components/queue/upcomingColumns.tsx
-#: src/components/queue/WantedBySeries.tsx
 #: src/components/series/SeriesContentKind.tsx
 #: src/components/series/SeriesTable.tsx
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/ui/KindBadge.tsx
 msgid "Comic"
 msgstr "Comic"
 
@@ -3099,6 +3097,10 @@ msgstr "Couldn't add {label}"
 msgid "Couldn't connect"
 msgstr "Couldn't connect"
 
+#: src/hooks/use-copy-to-clipboard.ts
+msgid "Couldn't copy. Select the text and copy it yourself."
+msgstr "Couldn't copy. Select the text and copy it yourself."
+
 #: src/components/activity/timeline/sentences.ts
 msgid "Couldn't download {label}"
 msgstr "Couldn't download {label}"
@@ -3142,6 +3144,10 @@ msgstr "Couldn't tag {label}"
 #: src/components/series/MangaVolumes.tsx
 msgid "Couldn't update volume {number}"
 msgstr "Couldn't update volume {number}"
+
+#: src/components/series/SeriesTable.tsx
+msgid "Cover"
+msgstr "Cover"
 
 #: src/components/shelf/ShelfSheet.tsx
 msgid "Cover B, 2nd printing…"
@@ -5104,6 +5110,7 @@ msgstr "Level"
 #: src/components/layout/AppSidebar.tsx
 #: src/components/layout/CommandPalette.tsx
 #: src/components/layout/MobileTabBar.tsx
+#: src/components/series/SeriesTable.tsx
 #: src/pages/IssueDetailPage.tsx
 #: src/pages/SearchPage.tsx
 #: src/pages/SeriesDetailPage.tsx
@@ -5360,15 +5367,14 @@ msgid "MAL Client ID"
 msgstr "MAL Client ID"
 
 #: src/components/data-table/cells/CoverCell.tsx
-#: src/components/queue/upcomingColumns.tsx
 #: src/components/queue/WantedBySeries.tsx
 #: src/components/releases/IndustryReleasesView.tsx
 #: src/components/releases/releaseFormat.ts
 #: src/components/series/SeriesContentKind.tsx
 #: src/components/series/SeriesFilters.tsx
 #: src/components/series/SeriesTable.tsx
+#: src/components/ui/KindBadge.tsx
 #: src/pages/SearchPage.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Manga"
 msgstr "Manga"
 
@@ -6743,6 +6749,10 @@ msgstr "pack"
 msgid "page {page} of {pageCount}"
 msgstr "page {page} of {pageCount}"
 
+#: src/pages/NotFoundPage.tsx
+msgid "Page not found"
+msgstr "Page not found"
+
 #: src/pages/SettingsPage.tsx
 msgid "Page settings discarded; unsaved indexer edits remain"
 msgstr "Page settings discarded; unsaved indexer edits remain"
@@ -7329,6 +7339,7 @@ msgstr "Released"
 
 #: src/components/layout/AppSidebar.tsx
 #: src/components/layout/CommandPalette.tsx
+#: src/components/releases/IndustryReleasesView.tsx
 #: src/pages/DashboardPage.tsx
 #: src/pages/ReleasesPage.tsx
 msgid "Releases"
@@ -8745,6 +8756,10 @@ msgstr "Skip"
 msgid "Skip for now"
 msgstr "Skip for now"
 
+#: src/components/layout/SkipLink.tsx
+msgid "Skip to content"
+msgstr "Skip to content"
+
 #: src/components/series/IssueStatusMenu.tsx
 #: src/lib/statusTone.ts
 msgid "Skipped"
@@ -8815,14 +8830,6 @@ msgstr "Sort results"
 #: src/components/series/SeriesFilters.tsx
 msgid "sort: <0>{sortLabel}</0>"
 msgstr "sort: <0>{sortLabel}</0>"
-
-#: src/components/series/SeriesTable.tsx
-msgid "sorted ascending"
-msgstr "sorted ascending"
-
-#: src/components/series/SeriesTable.tsx
-msgid "sorted descending"
-msgstr "sorted descending"
 
 #: src/components/ai-elements/attachments.tsx
 msgid "Source"
@@ -10042,6 +10049,7 @@ msgstr "Volume"
 msgid "volumes"
 msgstr "volumes"
 
+#: src/components/series/MangaVolumes.tsx
 #: src/components/series/SeriesRowPopovers.tsx
 #: src/pages/SeriesDetailPage.tsx
 msgid "Volumes"

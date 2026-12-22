@@ -124,14 +124,9 @@ function OverrideCallout({ level }: { level: LogLevelContext }) {
   const restart = level.restart_level;
   const restartName = level.restart_name;
   return (
-    <div
-      className="rounded-control border px-3 py-2.5 text-[12.5px] leading-relaxed"
-      style={{
-        borderColor:
-          "color-mix(in oklab, var(--status-paused) 40%, transparent)",
-        background: "var(--status-paused-bg)",
-        color: "var(--status-paused)",
-      }}
+    <Callout
+      tone="warning"
+      className="rounded-control px-3 py-2.5 text-[13px] leading-relaxed"
     >
       <div className="font-medium">
         <Trans>{source} sets the log level, not this page.</Trans>
@@ -169,7 +164,7 @@ function OverrideCallout({ level }: { level: LogLevelContext }) {
           </Trans>
         )}
       </p>
-    </div>
+    </Callout>
   );
 }
 
@@ -281,7 +276,7 @@ export function LogsTab({ config, formData, onChange }: LogsTabProps) {
               onValueChange={(next) => onChange("log_level", Number(next))}
             >
               <SelectTrigger
-                className="h-8 w-[13rem] text-[12.5px]"
+                className="h-8 w-[13rem] text-[13px]"
                 aria-label={t`Log level`}
               >
                 <SelectValue>
@@ -507,7 +502,7 @@ export function LogsTab({ config, formData, onChange }: LogsTabProps) {
       {isLoading ? (
         <Skeleton className="h-[min(62vh,640px)] w-full" />
       ) : hasError ? (
-        <Callout tone="error" className="px-3 py-2.5 text-[12.5px]">
+        <Callout tone="error" className="px-3 py-2.5 text-[13px]">
           {t`Could not read ${selectedName}: ${readErrorText}`}
           <Button
             type="button"
@@ -522,7 +517,7 @@ export function LogsTab({ config, formData, onChange }: LogsTabProps) {
         </Callout>
       ) : (
         <pre
-          className="max-h-[min(62vh,640px)] overflow-auto rounded-lg border p-3 font-mono text-[11.5px] leading-[1.45] whitespace-pre-wrap break-words"
+          className="max-h-[min(62vh,640px)] overflow-auto rounded-lg border p-3 font-mono text-xs leading-[1.45] whitespace-pre-wrap break-words"
           style={{
             borderColor: "var(--border)",
             background: "color-mix(in oklab, var(--card) 70%, black)",

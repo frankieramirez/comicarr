@@ -137,11 +137,7 @@ export default function EmptyState({
           background: "var(--secondary)",
         }}
       >
-        <Icon
-          className="w-4 h-4"
-          style={{ color: "var(--muted-foreground)" }}
-          strokeWidth={1.5}
-        />
+        <Icon className="w-4 h-4 text-muted-foreground" strokeWidth={1.5} />
       </div>
       <div className="font-mono text-[10px] tracking-[0.12em] text-muted-foreground mb-2">
         {eyebrow}

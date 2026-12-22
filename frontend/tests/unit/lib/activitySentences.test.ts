@@ -7,7 +7,10 @@ import {
   sentenceFor,
   storyHeadline,
 } from "@/components/activity/timeline/sentences";
-import type { Story, TimelineEvent } from "@/components/activity/timeline/types";
+import type {
+  Story,
+  TimelineEvent,
+} from "@/components/activity/timeline/types";
 
 function event(partial: Partial<TimelineEvent> = {}): TimelineEvent {
   return {
@@ -24,9 +27,9 @@ function event(partial: Partial<TimelineEvent> = {}): TimelineEvent {
 
 describe("sentenceFor", () => {
   it("uses couldn't-voice for failures", () => {
-    expect(
-      sentenceFor(event({ activity: "download", status: "failed" })),
-    ).toBe("Couldn't download Saga #1");
+    expect(sentenceFor(event({ activity: "download", status: "failed" }))).toBe(
+      "Couldn't download Saga #1",
+    );
   });
 
   it("includes provider on grab.succeeded", () => {

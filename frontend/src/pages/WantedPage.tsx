@@ -19,6 +19,7 @@ import { useWantedColumns } from "@/components/queue/wantedColumns";
 import BulkActionBar from "@/components/queue/BulkActionBar";
 import ErrorDisplay from "@/components/ui/ErrorDisplay";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 import FilterField from "@/components/ui/FilterField";
 import { useServerPage } from "@/components/data-table/useServerPage";
 import { useTableState } from "@/components/data-table/useTableState";
@@ -193,7 +194,7 @@ export default function WantedPage() {
   const matchCount = isFiltering ? total : null;
 
   return (
-    <div className="page-transition flex h-full min-h-0 flex-col">
+    <PageShell scroll="own">
       <PageHeader
         title={t`Wanted`}
         meta={
@@ -318,6 +319,7 @@ export default function WantedPage() {
                 error={error}
                 title={t`Unable to load wanted issues`}
                 onRetry={() => refetch()}
+                isRetrying={isFetching}
               />
             </div>
           )}
@@ -346,6 +348,6 @@ export default function WantedPage() {
         onSearch={() => void handleSearchSelected()}
         isLoading={bulkUnqueue.isPending || searchWantedIssue.isPending}
       />
-    </div>
+    </PageShell>
   );
 }

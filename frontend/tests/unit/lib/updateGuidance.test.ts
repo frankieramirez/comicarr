@@ -16,7 +16,9 @@ describe("updateGuidance", () => {
   });
 
   it("pins docker image to notified release not :latest", () => {
-    expect(pinImageTag("0.21.0")).toBe("ghcr.io/frankieramirez/comicarr:0.21.0");
+    expect(pinImageTag("0.21.0")).toBe(
+      "ghcr.io/frankieramirez/comicarr:0.21.0",
+    );
     const g = getUpdateGuidance("docker", "0.21.0");
     expect(g.commands.some((c) => c.includes(":0.21.0"))).toBe(true);
     expect(g.commands.some((c) => c.includes(":latest"))).toBe(false);
@@ -51,7 +53,9 @@ describe("updateGuidance", () => {
     const g = getUpdateGuidance("docker", "0.21.0");
     const standalone = g.commands.find((c) => !c.includes("docker compose"));
     expect(standalone).toBeDefined();
-    expect(standalone).toContain("docker pull ghcr.io/frankieramirez/comicarr:0.21.0");
+    expect(standalone).toContain(
+      "docker pull ghcr.io/frankieramirez/comicarr:0.21.0",
+    );
     expect(standalone).toContain("docker stop");
     expect(standalone).toContain("docker rm");
     // Original run flags (volumes, ports) are unknowable here, so the note

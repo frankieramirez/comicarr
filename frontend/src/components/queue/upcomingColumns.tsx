@@ -10,6 +10,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import KindBadge from "@/components/ui/KindBadge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -106,9 +107,10 @@ export function useUpcomingColumns(
               {row.original.ComicName}
             </Link>
             {row.original.ContentType && (
-              <span className="shrink-0 rounded-md border border-border-strong px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em] text-muted-foreground max-md:hidden">
-                {row.original.ContentType === "manga" ? t`Manga` : t`Comic`}
-              </span>
+              <KindBadge
+                kind={row.original.ContentType}
+                className="shrink-0 max-md:hidden"
+              />
             )}
           </div>
         ),

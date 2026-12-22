@@ -67,9 +67,10 @@ the track and `SEGMENTED_ITEM` on each button, from `lib/segmented.ts`. Each
 button sets `aria-pressed`, and the pressed look keys off that attribute, so
 callers never choose classes by state. Use it for two to five mutually
 exclusive options; use `TabRow` for page-level views.
-`components/ui/toggle-chip.tsx` (`ToggleChip`) is the older mono chip and now
-survives in Settings' mobile section row and the Releases mode bar and industry
-view; do not add new uses. Status banners are `components/ui/callout.tsx`
+A free-standing filter, such
+as a scrolling row of filters with counts or one on/off filter, is
+`FILTER_CHIP` from the same file, also on a `<button aria-pressed>`.
+Status banners are `components/ui/callout.tsx`
 (`Callout`) with `tone` `error` | `warning` | `success` | `info` — `--status-*`
 fill, a 30% `color-mix` border, and a tone-coloured icon. Body copy stays
 `text-foreground`. Error and warning use `role="alert"`.
@@ -118,12 +119,18 @@ Each is defined in `:root` and `.dark` and registered as `--color-*`, so
 
 ### v2 layout
 
+- **Page root.** Every routed page renders `components/layout/PageShell`.
+  Layout only gives it a bounded slot, so the page picks its width (`variant`)
+  and who scrolls (`scroll`). The page's `h1` also becomes the document title
+  and takes focus after a navigation (`hooks/useRouteAnnouncer.ts`).
 - **Gutter.** Page content sits on a 32px gutter (`px-8`). `PageHeader` is
   `px-8 pt-6 pb-4`; `TabRow` is `mx-8`.
 - **Tables.** `DataTable` wraps itself in `px-8`, with cells `px-3 py-1.5
   first:pl-2 last:pr-2` and `group/row` on each row. Hand-built grid rows use
   `mx-8 px-2` so their text lines up with a DataTable on the same page.
-  Headers are 11px uppercase sans, `tracking-[0.04em]`, muted.
+  Headers are 11px uppercase sans, `tracking-[0.04em]`, muted: `GRID_LIST_HEADER`
+  from `components/data-table/gridColumns.ts`. A grid list carries `role="table"`,
+  `row`, `columnheader` and `cell`, because its divs say nothing on their own.
 - **Section headers.** `SectionHeader` from `components/dashboard/DashboardPanel`
   (`variant="main"` 15px semibold, `variant="rail"` 11px uppercase) with an
   optional mono meta and a `label ›` link.
@@ -131,12 +138,11 @@ Each is defined in `:root` and `.dark` and registered as `--color-*`, so
   glowing pill, in dense rows.
 - **Row actions.** `ghost` `compact` buttons at reduced opacity that brighten on
   `group-hover/row` and on focus. One `default` button per screen at most.
-- **Kind badges.** `rounded-md border border-border-strong px-1.5 py-0.5
-  text-[10px] font-semibold uppercase tracking-[0.04em] text-muted-foreground`.
-  Neutral; never colored by kind.
-- **Command palette.** ⌘K opens `components/layout/CommandPalette`
-  (`openCommandPalette()` from `lib/commandPalette`). New global actions belong
-  there, not in a new header button.
+- **Kind badges.** `<KindBadge kind>` from `components/ui/KindBadge.tsx`, or the
+  default `<Badge>` for any other label.
+- **Status words.** A `--status-*` colour goes on the dot, icon, border or fill.
+  The words stay in `text-foreground` or `text-foreground-2`: the light-theme
+  status colours are 3.1 to 3.6:1 on their surfaces, below the 4.5:1 minimum.
 
 The Pen mockups for every screen live in the project's `ux-redesign/` export
 folders; a screen change is checked side by side against the newest round
@@ -196,8 +202,9 @@ rejects on-scale `2/4/6/10/14px` literals and leftover `rounded-[5px]`.
 ### Effects
 
 `.gradient-brand`, `.page-transition`, `.scroll-fade-b` and `.shimmer` are the
-sanctioned effect utilities, all defined in `frontend/src/index.css`. `.shimmer` already honours `prefers-reduced-motion` — any new motion
-utility must do the same.
+sanctioned effect utilities, all defined in `frontend/src/index.css`. The
+`prefers-reduced-motion` block there stops `.shimmer`, `.page-transition`,
+`animate-spin` and `animate-pulse`; add any new motion utility to it.
 
 ## Anti-Patterns / What NOT to Do
 
@@ -241,9 +248,9 @@ utility must do the same.
 
 - **Do NOT add arbitrary font sizes outside the v2 steps.** v2 text is 11px
   (labels, metadata), 13px (rows, controls), 15px (section titles) and the
-  Tailwind `text-sm`/`text-xs` steps. `text-[10px]` is for kind badges only. Half-pixel
-  sizes (`text-[12.5px]`, `text-[11.5px]`, `text-[10.5px]`, 30 usages) are
-  rounding noise, not design. Use the Tailwind scale or `.mono-label` / `.mono-meta`.
+  Tailwind `text-sm`/`text-xs` steps. `text-[10px]` is for kind badges only.
+  `scripts/check_font_sizes.py` rejects fractional sizes and holds the rest to a
+  per-file baseline that only shrinks.
 
 - **Do NOT define a utility around an undefined variable.** `.card-shadow` applied
   `box-shadow: var(--card-shadow)` with `--card-shadow` defined nowhere — a no-op
@@ -268,7 +275,7 @@ target state — the rules above are the target state.
 
 | Drift | Extent | Impact |
 |-------|--------|--------|
-| Arbitrary `text-[Npx]` | 474 usages, 98 files (2026-12-22) | No typographic scale; v2 settled on 11/13/15px |
+| `text-[Npx]` off the 11/13/15px steps | 171 usages, 46 files (2026-12-22) | Gated, shrink-only: `scripts/check_font_sizes.py` |
 | Inline `style={{ }}` | 198 attributes, 60 files (2026-12-22) | Tokens bypass the class layer |
 | Radix holdouts | `avatar.tsx`, `bubble.tsx`, `marker.tsx` + 2 deps | Two primitive libraries in one app |
 | `--text-muted` contrast | 2.95:1 both themes | Decorative only; see below |
@@ -304,16 +311,15 @@ python3 scripts/check_design_tokens.py    # no var() resolves to nothing; --stat
 python3 scripts/check_palette_classes.py  # no new palette literals
 python3 scripts/check_radius_literals.py  # no on-scale rounded-[2|4|5|6|10|14px]
 python3 scripts/check_mono_utilities.py   # no exact .mono-label / .mono-meta duplicates
+python3 scripts/check_font_sizes.py       # no fractional sizes; off-step sizes only shrink
 ```
 
-The remaining rows have no gate. Arbitrary font sizes are the obvious next
-candidate now that v2 has named its steps (11/13/15px); the baseline is 367
-across 75 files.
+The remaining rows have no gate.
 
 ```bash
 cd frontend
 
-# arbitrary font sizes, by value
+# font sizes, by value
 grep -rhoE 'text-\[[0-9.]+px\]' --include='*.tsx' src | sort | uniq -c | sort -rn
 
 # Radix holdouts

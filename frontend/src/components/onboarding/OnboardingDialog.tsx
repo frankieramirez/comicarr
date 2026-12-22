@@ -66,7 +66,7 @@ function PrimaryButton({
     >
       {children}
       {endKbd && (
-        <Kbd className="bg-black/10! border-black/20! text-black/70!">
+        <Kbd className="border-act-foreground/25 bg-act-foreground/15 text-act-foreground">
           {endKbd}
         </Kbd>
       )}
@@ -147,10 +147,7 @@ export default function OnboardingDialog({
     <DialogPrimitive.Root open={open} modal disablePointerDismissal>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm data-[state=open]:animate-in data-[state=open]:fade-in-0" />
-        <DialogPrimitive.Popup
-          className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[min(560px,calc(100vw-32px))] max-h-[min(640px,calc(100vh-32px))] overflow-hidden rounded-xl border bg-card shadow-[0_30px_80px_rgba(0,0,0,0.5)] transition-[opacity,transform] data-starting-style:opacity-0 data-starting-style:scale-95"
-          style={{ borderColor: "var(--border)" }}
-        >
+        <DialogPrimitive.Popup className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[min(560px,calc(100vw-32px))] max-h-[min(640px,calc(100vh-32px))] overflow-hidden rounded-xl border bg-card shadow-[0_30px_80px_rgba(0,0,0,0.5)] transition-[opacity,transform] data-starting-style:opacity-0 data-starting-style:scale-95">
           <DialogPrimitive.Title className="sr-only">
             <Trans>Comicarr onboarding</Trans>
           </DialogPrimitive.Title>
@@ -160,10 +157,7 @@ export default function OnboardingDialog({
             </Trans>
           </DialogPrimitive.Description>
           {/* Header */}
-          <div
-            className="flex items-center gap-2 px-5 py-3 border-b"
-            style={{ borderColor: "var(--border)" }}
-          >
+          <div className="flex items-center gap-2 px-5 py-3 border-b">
             <Logo className="h-3.5 w-auto text-foreground" />
             <span className="font-mono text-[10px] text-muted-foreground px-1.5 py-0.5 border border-border rounded-sm">
               <Trans>onboarding</Trans>
@@ -291,23 +285,18 @@ function ChoiceCard({
       type="button"
       onClick={onClick}
       className="group text-start p-3.5 rounded-lg border bg-background hover:border-[var(--primary)] transition-colors"
-      style={{ borderColor: "var(--border)" }}
     >
       <div className="flex items-center gap-2 mb-2">
-        <Icon
-          className="w-3.5 h-3.5"
-          style={{ color: "var(--primary)" }}
-          strokeWidth={1.75}
-        />
+        <Icon className="w-3.5 h-3.5 text-primary" strokeWidth={1.75} />
         <MonoLabel>{eyebrow}</MonoLabel>
       </div>
       <div className="text-[13px] font-semibold tracking-tight mb-0.5">
         {title}
       </div>
-      <div className="text-[11.5px] text-muted-foreground leading-snug">
+      <div className="text-xs text-muted-foreground leading-snug">
         {description}
       </div>
-      <div className="mt-3 inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground group-hover:text-[var(--primary)]">
+      <div className="mt-3 inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground group-hover:text-foreground">
         <Trans>choose</Trans> <ArrowRight className="w-3 h-3" />
       </div>
     </button>
@@ -359,14 +348,8 @@ function MigrateStep({
         <MonoLabel>
           <Trans>Mylar3 path</Trans>
         </MonoLabel>
-        <div
-          className="flex items-center gap-2 px-3 py-2 rounded-control border bg-background mt-1.5"
-          style={{ borderColor: "var(--border)" }}
-        >
-          <FolderOpen
-            className="w-3.5 h-3.5"
-            style={{ color: "var(--muted-foreground)" }}
-          />
+        <div className="flex items-center gap-2 px-3 py-2 rounded-control border bg-background mt-1.5">
+          <FolderOpen className="w-3.5 h-3.5 text-muted-foreground" />
           <input
             type="text"
             aria-label={t`Mylar3 data directory path`}
@@ -428,12 +411,9 @@ function MigrateStep({
             <Stat label={t`tables`} value={preview.data.tables.length} />
           </div>
           {preview.data.path_warnings.length > 0 && (
-            <div
-              className="flex items-start gap-2 p-2.5 rounded-md text-[11.5px]"
-              style={{
-                color: "var(--status-paused)",
-                background: "var(--status-paused-bg)",
-              }}
+            <Callout
+              tone="warning"
+              className="flex items-start gap-2 rounded-md p-2.5 text-xs"
             >
               <TriangleAlert className="w-3.5 h-3.5 mt-0.5 shrink-0" />
               <span>
@@ -443,15 +423,12 @@ function MigrateStep({
                     "# path settings may need updating for Docker. Review them after migration.",
                 })}
               </span>
-            </div>
+            </Callout>
           )}
         </div>
       )}
 
-      <div
-        className="flex items-center justify-between pt-3 mt-1 border-t"
-        style={{ borderColor: "var(--border)" }}
-      >
+      <div className="flex items-center justify-between pt-3 mt-1 border-t">
         <GhostButton onClick={onBack}>
           <Trans>Cancel</Trans>
         </GhostButton>
@@ -494,10 +471,7 @@ function FreshStep({ onFinish }: { onFinish: () => void }) {
         </Trans>
       </div>
 
-      <div
-        className="rounded-lg border divide-y"
-        style={{ borderColor: "var(--border)" }}
-      >
+      <div className="rounded-lg border divide-y">
         {[
           {
             label: t`Choose a library folder`,
@@ -522,24 +496,18 @@ function FreshStep({ onFinish }: { onFinish: () => void }) {
         ].map(({ label, hint, icon: Icon }) => (
           <div key={label} className="flex items-start gap-3 px-3.5 py-3">
             <Icon
-              className="w-3.5 h-3.5 mt-0.5 shrink-0"
-              style={{ color: "var(--primary)" }}
+              className="w-3.5 h-3.5 mt-0.5 shrink-0 text-primary"
               strokeWidth={1.75}
             />
             <div className="flex-1 min-w-0">
               <div className="text-[13px] font-medium">{label}</div>
-              <div className="font-mono text-[10.5px] text-muted-foreground mt-0.5">
-                {hint}
-              </div>
+              <div className="mt-0.5 mono-meta">{hint}</div>
             </div>
           </div>
         ))}
       </div>
 
-      <div
-        className="flex justify-end pt-3 border-t"
-        style={{ borderColor: "var(--border)" }}
-      >
+      <div className="flex justify-end pt-3 border-t">
         <PrimaryButton onClick={onFinish} endKbd="↵">
           <Trans>Take me to the dashboard</Trans>
         </PrimaryButton>
@@ -570,10 +538,7 @@ function RunningStep({
       </div>
 
       <div className="flex items-center gap-3">
-        <Loader2
-          className="w-4 h-4 animate-spin"
-          style={{ color: "var(--primary)" }}
-        />
+        <Loader2 className="w-4 h-4 animate-spin text-primary" />
         <div className="flex-1 min-w-0">
           <div className="mono-meta truncate">
             <Trans>
@@ -589,10 +554,7 @@ function RunningStep({
         </div>
       </div>
 
-      <div
-        className="h-[3px] rounded-full overflow-hidden"
-        style={{ background: "var(--secondary)" }}
-      >
+      <div className="h-[3px] rounded-full overflow-hidden bg-secondary">
         <div
           className="h-full transition-all duration-500"
           style={{ width: `${pct}%`, background: "var(--primary)" }}
@@ -626,16 +588,10 @@ function DoneStep({
         <div className="text-[18px] font-semibold tracking-tight">
           <Trans>Something went wrong.</Trans>
         </div>
-        <Callout
-          tone="error"
-          className="rounded-md p-3 font-mono text-[11.5px]"
-        >
+        <Callout tone="error" className="rounded-md p-3 font-mono text-xs">
           {progress?.error || t`Unknown error`}
         </Callout>
-        <div
-          className="flex justify-between pt-3 border-t"
-          style={{ borderColor: "var(--border)" }}
-        >
+        <div className="flex justify-between pt-3 border-t">
           <GhostButton onClick={onFinish}>
             <Trans>Skip for now</Trans>
           </GhostButton>
@@ -666,10 +622,7 @@ function DoneStep({
           metadata on a few series.
         </Trans>
       </div>
-      <div
-        className="flex justify-end pt-3 border-t"
-        style={{ borderColor: "var(--border)" }}
-      >
+      <div className="flex justify-end pt-3 border-t">
         <PrimaryButton onClick={onFinish} endKbd="↵">
           <Trans>Go to dashboard</Trans>
         </PrimaryButton>

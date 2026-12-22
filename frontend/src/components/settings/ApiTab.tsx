@@ -5,6 +5,7 @@ import { SettingField } from "./SettingField";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { Copy, RefreshCw } from "lucide-react";
+import { copyText } from "@/lib/copyText";
 import { useGenerateApiKey } from "@/hooks/useConfig";
 
 import type {
@@ -55,13 +56,12 @@ export function ApiTab({
       return;
     }
 
-    try {
-      await navigator.clipboard.writeText(displayedApiKey);
+    if (await copyText(displayedApiKey)) {
       addToast({
         type: "success",
         message: t`API key copied to clipboard`,
       });
-    } catch {
+    } else {
       addToast({
         type: "error",
         message: t`Failed to copy API key`,

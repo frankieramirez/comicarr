@@ -20,7 +20,8 @@ import { AboutTab } from "@/components/settings/AboutTab";
 import { LogsTab } from "@/components/settings/LogsTab";
 import { SaveButton } from "@/components/settings/SaveButton";
 import PageHeader from "@/components/layout/PageHeader";
-import { ToggleChip } from "@/components/ui/toggle-chip";
+import PageShell from "@/components/layout/PageShell";
+import { FILTER_CHIP } from "@/lib/segmented";
 import { prepareConfigSaveData } from "@/lib/configSave";
 import {
   refusalFromBody,
@@ -376,7 +377,7 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="h-full flex flex-col page-transition">
+    <PageShell scroll="own">
       <PageHeader
         title={t`Settings`}
         meta={
@@ -394,14 +395,15 @@ export default function SettingsPage() {
           className="flex items-center gap-1.5 px-4 pb-2 whitespace-nowrap"
         >
           {SECTIONS().map((s) => (
-            <ToggleChip
+            <button
               key={s.id}
-              pressed={section === s.id}
-              onPressedChange={() => setSection(s.id)}
-              size="md"
+              type="button"
+              aria-pressed={section === s.id}
+              onClick={() => setSection(s.id)}
+              className={FILTER_CHIP}
             >
               {s.label}
-            </ToggleChip>
+            </button>
           ))}
         </div>
       </div>
@@ -469,6 +471,6 @@ export default function SettingsPage() {
         onCancel={handleCancel}
         isSaving={updateConfigMutation.isPending}
       />
-    </div>
+    </PageShell>
   );
 }

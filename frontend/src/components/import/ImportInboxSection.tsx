@@ -48,7 +48,7 @@ export default function ImportInboxSection() {
             <Trans>Import directory</Trans>
           </div>
           {configured ? (
-            <div className="flex items-center gap-1.5 mt-0.5 font-mono text-[10.5px] text-muted-foreground truncate">
+            <div className="flex items-center gap-1.5 mt-0.5 truncate mono-meta">
               <FolderOpen className="w-3 h-3 shrink-0" strokeWidth={1.75} />
               <span className="truncate">{importDir}</span>
             </div>

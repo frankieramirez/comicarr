@@ -1,9 +1,11 @@
 import { ph, plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
+import { isSearchableStatus, isWantableStatus } from "@/lib/issueStatus";
 import { formatBytes, formatNumber } from "@/lib/intl";
 import type { ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Activity, LibraryBig, Search, Star } from "lucide-react";
+import PageShell from "@/components/layout/PageShell";
 import IssueStatusMenu from "@/components/series/IssueStatusMenu";
 import { SectionHeader } from "@/components/dashboard/DashboardPanel";
 import { ShelfSheet } from "@/components/shelf/ShelfSheet";
@@ -169,15 +171,6 @@ function sizeLabel(value: string | number | null | undefined): string | null {
     : String(value);
 }
 
-/** Issue states with nothing on disk that a search can still fix. */
-function searchable(status: string): boolean {
-  return status === "Wanted" || status === "Failed";
-}
-/** Issue states a user usually means to want when they open the page. */
-function wantable(status: string): boolean {
-  return status === "Skipped" || status === "Ignored";
-}
-
 function field(value: string | number | null | undefined): string {
   if (value === null || value === undefined || value === "") return "—";
   return String(value);
@@ -314,7 +307,7 @@ export default function IssueDetailPage() {
   ];
 
   return (
-    <div className="flex h-full min-h-0 flex-col page-transition">
+    <PageShell scroll="own">
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
         <div className="px-4 pt-5 pb-5 md:px-8">
           <nav
@@ -402,7 +395,7 @@ export default function IssueDetailPage() {
             {issueId ? (
               <div className="flex shrink-0 flex-wrap items-center gap-2">
                 {cause && <IssueCauseActions cause={cause} label={title} />}
-                {!cause && searchable(rawStatus) ? (
+                {!cause && isSearchableStatus(rawStatus) ? (
                   <Button
                     type="button"
                     size="toolbar"
@@ -431,7 +424,7 @@ export default function IssueDetailPage() {
                     <Trans>Search now</Trans>
                   </Button>
                 ) : null}
-                {!cause && wantable(rawStatus) ? (
+                {!cause && isWantableStatus(rawStatus) ? (
                   <Button
                     type="button"
                     size="toolbar"
@@ -578,6 +571,6 @@ export default function IssueDetailPage() {
         }
         onClose={() => setShelfOpen(false)}
       />
-    </div>
+    </PageShell>
   );
 }

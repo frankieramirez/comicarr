@@ -45,10 +45,7 @@ function FieldShell({
           : undefined,
       }}
     >
-      <Icon
-        className="w-[13px] h-[13px] shrink-0"
-        style={{ color: "var(--muted-foreground)" }}
-      />
+      <Icon className="w-[13px] h-[13px] shrink-0 text-muted-foreground" />
       {children}
     </div>
   );
@@ -130,10 +127,7 @@ function SetupForm() {
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       <div className="flex items-center gap-2 -mt-2 mb-2 mono-meta">
-        <ShieldCheck
-          className="w-3.5 h-3.5"
-          style={{ color: "var(--primary)" }}
-        />
+        <ShieldCheck className="w-3.5 h-3.5 text-primary" />
         <span>
           <Trans>first-run · create admin</Trans>
         </span>
@@ -255,10 +249,7 @@ function SetupForm() {
             <span>
               <Trans>Create account</Trans>
             </span>
-            <Kbd
-              className="bg-black/10! border-black/20! text-black/70!"
-              style={{ color: "rgba(0,0,0,0.7)" }}
-            >
+            <Kbd className="border-act-foreground/25 bg-act-foreground/15 text-act-foreground">
               ↵
             </Kbd>
           </>

@@ -1,6 +1,7 @@
 import { t } from "@lingui/core/macro";
 import { useLocation } from "react-router-dom";
 import { Compass } from "lucide-react";
+import PageShell from "@/components/layout/PageShell";
 import EmptyState from "@/components/ui/EmptyState";
 
 /**
@@ -12,12 +13,15 @@ export default function NotFoundPage() {
   const location = useLocation();
   const path = `${location.pathname}${location.search}`;
   return (
-    <EmptyState
-      icon={Compass}
-      eyebrow={t`NOT FOUND`}
-      title={t`This page doesn't exist`}
-      description={t`Nothing in Comicarr lives at ${path}. The link may be old or mistyped.`}
-      action={{ label: t`Go to the dashboard`, to: "/" }}
-    />
+    <PageShell variant="centred">
+      <h1 className="sr-only">{t`Page not found`}</h1>
+      <EmptyState
+        icon={Compass}
+        eyebrow={t`NOT FOUND`}
+        title={t`This page doesn't exist`}
+        description={t`Nothing in Comicarr lives at ${path}. The link may be old or mistyped.`}
+        action={{ label: t`Go to the dashboard`, to: "/" }}
+      />
+    </PageShell>
   );
 }

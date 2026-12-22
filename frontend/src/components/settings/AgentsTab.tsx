@@ -5,6 +5,7 @@ import { SettingGroup } from "./SettingGroup";
 import { SettingField } from "./SettingField";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
+import { copyText } from "@/lib/copyText";
 import { MCP_DOCS_URL, mcpEndpointUrl } from "@/lib/mcp";
 
 import type {
@@ -36,10 +37,9 @@ export function AgentsTab({ config, formData, onChange }: AgentsTabProps) {
   );
 
   const handleCopyEndpoint = async () => {
-    try {
-      await navigator.clipboard.writeText(endpoint);
+    if (await copyText(endpoint)) {
       addToast({ type: "success", message: t`MCP endpoint copied` });
-    } catch {
+    } else {
       addToast({ type: "error", message: t`Failed to copy the MCP endpoint` });
     }
   };

@@ -122,9 +122,7 @@ export function VersionSection({
         <ul
           className={cn(
             "mt-1.5 space-y-1.5 text-muted-foreground",
-            compact
-              ? "text-[11.5px] leading-snug"
-              : "text-[12.5px] leading-relaxed",
+            compact ? "text-xs leading-snug" : "text-[13px] leading-relaxed",
           )}
         >
           {section.bullets.map((b, i) => (

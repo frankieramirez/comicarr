@@ -44,7 +44,7 @@ export function DataTableFooter({
 }: DataTableFooterProps) {
   return (
     <div className="shrink-0 flex items-center gap-2 border-t border-border-subtle bg-background px-8 py-1.5 mono-meta">
-      <span className="tabular-nums">
+      <span className="tabular-nums" role="status">
         {total === 0 ? t`no rows` : t`${start}–${end} of ${total}`}
       </span>
       {notes != null && (

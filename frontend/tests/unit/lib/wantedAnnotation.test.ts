@@ -1,16 +1,10 @@
 import { describe, expect, it } from "vitest";
-import {
-  formatWantedAcquisitionAnnotation,
-} from "@/lib/wantedAnnotation";
+import { formatWantedAcquisitionAnnotation } from "@/lib/wantedAnnotation";
 
 describe("formatWantedAcquisitionAnnotation", () => {
   it("labels missing annotations as never searched", () => {
-    expect(formatWantedAcquisitionAnnotation(null)).toBe(
-      "never searched",
-    );
-    expect(formatWantedAcquisitionAnnotation(undefined)).toBe(
-      "never searched",
-    );
+    expect(formatWantedAcquisitionAnnotation(null)).toBe("never searched");
+    expect(formatWantedAcquisitionAnnotation(undefined)).toBe("never searched");
     expect(
       formatWantedAcquisitionAnnotation({ state: null, attempt_count: 0 }),
     ).toBe("never searched");

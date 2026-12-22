@@ -55,6 +55,22 @@ export const FULFILLMENT_STATE_VALUES = [
 ] as const;
 export type FulfillmentState = (typeof FULFILLMENT_STATE_VALUES)[number];
 
+/** A file is in the library. */
+export const OWNED_FULFILLMENT_STATE_VALUES = [
+  "downloaded",
+  "archived",
+] as const;
+export type OwnedFulfillmentState =
+  (typeof OWNED_FULFILLMENT_STATE_VALUES)[number];
+
+/** A grab is under way. */
+export const IN_FLIGHT_FULFILLMENT_STATE_VALUES = [
+  "reserved",
+  "snatched",
+] as const;
+export type InFlightFulfillmentState =
+  (typeof IN_FLIGHT_FULFILLMENT_STATE_VALUES)[number];
+
 /** Compact issue state shown in issue tables and filters, and returned by MCP. */
 export const ISSUE_DISPLAY_STATE_VALUES = [
   "Wanted",
@@ -70,6 +86,15 @@ export const ISSUE_DISPLAY_STATE_VALUES = [
   "Unknown",
 ] as const;
 export type IssueDisplayState = (typeof ISSUE_DISPLAY_STATE_VALUES)[number];
+
+/** Nothing is on disk, and a search can still fix that. */
+export const SEARCHABLE_ISSUE_STATE_VALUES = ["Wanted", "Failed"] as const;
+export type SearchableIssueState =
+  (typeof SEARCHABLE_ISSUE_STATE_VALUES)[number];
+
+/** Not asked for; the issue page offers Want first. */
+export const WANTABLE_ISSUE_STATE_VALUES = ["Skipped", "Ignored"] as const;
+export type WantableIssueState = (typeof WANTABLE_ISSUE_STATE_VALUES)[number];
 
 /** Scheduler acceptance state of a durable search run; never implies the work finished. */
 export const SEARCH_RUN_DISPATCH_STATE_VALUES = [

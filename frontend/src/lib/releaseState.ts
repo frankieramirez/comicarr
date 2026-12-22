@@ -1,5 +1,6 @@
 import { ph, t } from "@lingui/core/macro";
 import type { UpcomingIssue } from "@/types";
+import { isOwnedStatus } from "@/lib/issueStatus";
 import { parseDay } from "@/lib/releaseWeek";
 import { formatDate, formatNumber } from "@/lib/intl";
 
@@ -79,7 +80,7 @@ export function releaseState(
       tone: "var(--status-error)",
     };
   }
-  if (status === "downloaded" || status === "archived") {
+  if (isOwnedStatus(status)) {
     return {
       bucket: "downloaded",
       label: t`Downloaded`,

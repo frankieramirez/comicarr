@@ -3,6 +3,7 @@ import { Trans } from "@lingui/react/macro";
 import { useParams, Link } from "react-router-dom";
 import { BookMarked } from "lucide-react";
 import { useStoryArcDetail } from "@/hooks/useStoryArcs";
+import PageShell from "@/components/layout/PageShell";
 import ArcHeader from "@/components/storyarcs/ArcHeader";
 import ArcIssueTable from "@/components/storyarcs/ArcIssueTable";
 import ArcMissingSeries from "@/components/storyarcs/ArcMissingSeries";
@@ -78,41 +79,43 @@ export default function StoryArcDetailPage() {
   }
 
   return (
-    <div className="h-full min-h-0 overflow-y-auto overflow-x-hidden pb-8 page-transition">
-      <ArcHeader arc={data.arc} />
+    <PageShell>
+      <div className="overflow-x-hidden pb-8">
+        <ArcHeader arc={data.arc} />
 
-      {data.missing.length > 0 && (
-        <ArcMissingSeries
-          storyArcId={data.arc.StoryArcID}
-          missing={data.missing}
-        />
-      )}
-
-      <section aria-label={t`Reading order`} className="mt-6">
-        <div className="px-8">
-          <SectionHeader
-            title={t`Reading order`}
-            meta={plural(data.issues.length, {
-              one: "# issue",
-              other: "# issues",
-            })}
-          />
-        </div>
-        {data.issues.length > 0 ? (
-          <ArcIssueTable
-            issues={data.issues}
+        {data.missing.length > 0 && (
+          <ArcMissingSeries
             storyArcId={data.arc.StoryArcID}
-          />
-        ) : (
-          <EmptyState
-            variant="custom"
-            icon={BookMarked}
-            eyebrow={t`ARC · EMPTY`}
-            title={t`No issues in this arc yet`}
-            description={t`Refresh the arc to pull its reading order from ComicVine.`}
+            missing={data.missing}
           />
         )}
-      </section>
-    </div>
+
+        <section aria-label={t`Reading order`} className="mt-6">
+          <div className="px-8">
+            <SectionHeader
+              title={t`Reading order`}
+              meta={plural(data.issues.length, {
+                one: "# issue",
+                other: "# issues",
+              })}
+            />
+          </div>
+          {data.issues.length > 0 ? (
+            <ArcIssueTable
+              issues={data.issues}
+              storyArcId={data.arc.StoryArcID}
+            />
+          ) : (
+            <EmptyState
+              variant="custom"
+              icon={BookMarked}
+              eyebrow={t`ARC · EMPTY`}
+              title={t`No issues in this arc yet`}
+              description={t`Refresh the arc to pull its reading order from ComicVine.`}
+            />
+          )}
+        </section>
+      </div>
+    </PageShell>
   );
 }

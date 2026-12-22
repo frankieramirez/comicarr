@@ -104,7 +104,10 @@ function Headline({ story }: { story: Story }) {
     return (
       <span>
         {text}{" "}
-        <Link to={href} className="font-medium hover:text-[var(--primary)]">
+        <Link
+          to={href}
+          className="font-medium underline-offset-2 hover:underline"
+        >
           {label}
         </Link>
       </span>
@@ -114,7 +117,10 @@ function Headline({ story }: { story: Story }) {
   return (
     <span>
       {text.slice(0, idx)}
-      <Link to={href} className="font-medium hover:text-[var(--primary)]">
+      <Link
+        to={href}
+        className="font-medium underline-offset-2 hover:underline"
+      >
         {label}
       </Link>
       {text.slice(idx + label.length)}
@@ -249,6 +255,7 @@ export function TimelineView({
             void timeline.refetch();
             void band.refetch();
           }}
+          isRetrying={timeline.isFetching || band.isFetching}
         />
       </div>
     );

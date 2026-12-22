@@ -283,7 +283,7 @@ function ScanTile({
         <div className="flex-1 min-w-0">
           <div className="text-[13px] font-medium leading-tight">{label}</div>
           {configured ? (
-            <div className="flex items-center gap-1.5 mt-0.5 font-mono text-[10.5px] text-muted-foreground truncate">
+            <div className="flex items-center gap-1.5 mt-0.5 truncate mono-meta">
               <FolderOpen className="w-3 h-3 shrink-0" strokeWidth={1.75} />
               <span className="truncate">{path}</span>
             </div>
@@ -301,14 +301,8 @@ function ScanTile({
       </div>
 
       {progress && (
-        <div
-          className="mt-3 pt-2.5 border-t mono-meta flex items-center gap-3"
-          style={{ borderColor: "var(--border)" }}
-        >
-          <Loader2
-            className="w-3 h-3 animate-spin shrink-0"
-            style={{ color: "var(--primary)" }}
-          />
+        <div className="mt-3 pt-2.5 border-t mono-meta flex items-center gap-3">
+          <Loader2 className="w-3 h-3 animate-spin shrink-0 text-primary" />
           <span>
             <ScanCounts
               found={progress.found ?? 0}
@@ -316,10 +310,7 @@ function ScanTile({
             />
           </span>
           {progress.current && (
-            <span
-              className="truncate ms-auto"
-              style={{ color: "var(--muted-foreground)" }}
-            >
+            <span className="truncate ms-auto text-muted-foreground">
               {progress.current}
             </span>
           )}

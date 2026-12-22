@@ -285,6 +285,7 @@ export default function HealthView() {
             error={jobs.error}
             title={t`Unable to load background jobs`}
             onRetry={() => void jobs.refetch()}
+            isRetrying={jobs.isFetching}
           />
         ) : rows.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">
@@ -332,6 +333,7 @@ export default function HealthView() {
             error={health.error}
             title={t`Unable to load connections`}
             onRetry={() => void health.refetch()}
+            isRetrying={health.isFetching}
           />
         ) : connections.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">

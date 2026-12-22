@@ -3,9 +3,9 @@ import { panelState } from "@/lib/panelState";
 
 describe("panelState", () => {
   it("reports a failed source as unavailable, never as empty", () => {
-    expect(
-      panelState({ isPending: false, isError: true }, true),
-    ).toBe("unavailable");
+    expect(panelState({ isPending: false, isError: true }, true)).toBe(
+      "unavailable",
+    );
   });
 
   it("prefers unavailable over loading while a failed query refetches", () => {
@@ -21,7 +21,9 @@ describe("panelState", () => {
   });
 
   it("is empty only once an answer says so", () => {
-    expect(panelState({ isPending: false, isError: false }, true)).toBe("empty");
+    expect(panelState({ isPending: false, isError: false }, true)).toBe(
+      "empty",
+    );
   });
 
   it("has content when the answer is non-empty", () => {

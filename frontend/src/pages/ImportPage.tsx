@@ -32,6 +32,7 @@ import ErrorDisplay from "@/components/ui/ErrorDisplay";
 import LibraryScanSection from "@/components/import/LibraryScanSection";
 import ImportInboxSection from "@/components/import/ImportInboxSection";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 import { SectionHeader } from "@/components/dashboard/DashboardPanel";
 import { candidateTitle } from "@/lib/importPick";
 import ImportSourcesStrip from "@/components/import/ImportSourcesStrip";
@@ -131,7 +132,7 @@ export default function ImportPage() {
   const [matchTrigger, setMatchTrigger] = useState<HTMLElement | null>(null);
   const [matchTriggerId, setMatchTriggerId] = useState<string | null>(null);
 
-  const { data, isLoading, error, refetch } = useImportPending(
+  const { data, isLoading, isFetching, error, refetch } = useImportPending(
     limit,
     offset,
     bucket,
@@ -410,7 +411,7 @@ export default function ImportPage() {
   const importDirectoryConfigured = Boolean(appConfig?.import_dir);
 
   return (
-    <div className="page-transition flex h-full min-h-0 flex-col">
+    <PageShell scroll="own">
       <PageHeader
         title={t`Import`}
         meta={
@@ -532,6 +533,7 @@ export default function ImportPage() {
               error={error}
               title={t`Unable to load pending imports`}
               onRetry={() => refetch()}
+              isRetrying={isFetching}
             />
           )}
 
@@ -705,6 +707,6 @@ export default function ImportPage() {
         triggerRowId={matchTriggerId}
         triggerElement={matchTrigger}
       />
-    </div>
+    </PageShell>
   );
 }

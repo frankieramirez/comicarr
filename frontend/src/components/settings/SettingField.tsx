@@ -105,9 +105,8 @@ export function SettingField({
         >
           {checked && (
             <Check
-              className="w-3 h-3"
+              className="w-3 h-3 text-primary-foreground"
               strokeWidth={3}
-              style={{ color: "var(--primary-foreground)" }}
             />
           )}
         </span>
@@ -116,7 +115,7 @@ export function SettingField({
           {helpText && (
             <span
               id={helpId}
-              className="block text-[11.5px] text-muted-foreground mt-0.5"
+              className="block text-xs text-muted-foreground mt-0.5"
             >
               {helpText}
             </span>
@@ -124,7 +123,7 @@ export function SettingField({
           {error && (
             <span
               id={errorId}
-              className="block text-[11.5px] mt-0.5"
+              className="block text-xs mt-0.5"
               style={{ color: "var(--status-error)" }}
             >
               {error}
@@ -147,10 +146,7 @@ export function SettingField({
           )}
         </div>
         <div className="flex items-center gap-2 min-w-0">
-          <div
-            className="flex-1 min-w-0 font-mono text-[12px] px-3 py-1.5 rounded-control border bg-card break-all"
-            style={{ borderColor: "var(--border)" }}
-          >
+          <div className="flex-1 min-w-0 font-mono text-[12px] px-3 py-1.5 rounded-control border bg-card break-all">
             {value ?? "—"}
           </div>
           <span className="font-mono text-[10px] text-muted-foreground shrink-0">
@@ -165,7 +161,7 @@ export function SettingField({
     const selectedLabel = labelForSelectValue(options, value);
     return (
       <div className="py-2.5">
-        <Label htmlFor={fieldId} className="text-[12.5px] font-medium">
+        <Label htmlFor={fieldId} className="text-[13px] font-medium">
           {label}
         </Label>
         <div className="mt-1.5">
@@ -212,7 +208,7 @@ export function SettingField({
 
   return (
     <div className="py-2.5">
-      <Label htmlFor={fieldId} className="text-[12.5px] font-medium">
+      <Label htmlFor={fieldId} className="text-[13px] font-medium">
         {label}
       </Label>
       {type === "textarea" ? (

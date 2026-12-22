@@ -315,13 +315,6 @@ body {
     animation: chat-shimmer 1.5s linear infinite;
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .shimmer {
-      animation: none;
-      color: inherit;
-    }
-  }
-
   @keyframes chat-shimmer {
     to {
       background-position: -200% 0;
@@ -343,6 +336,25 @@ body {
   .page-transition {
     animation: fadeIn 0.2s ease-in-out;
   }
+}
+
+/* Unlayered, so it wins over Tailwind's animate-* utilities and callers do not
+   have to remember a guard. */
+@media (prefers-reduced-motion: reduce) {
+  .shimmer,
+  .page-transition,
+  .animate-spin,
+  .animate-pulse {
+    animation: none;
+  }
+  .shimmer {
+    color: inherit;
+  }
+}
+
+/* A heading focused by a route change is announced, not operated. */
+h1[tabindex="-1"]:focus {
+  outline: none;
 }
 
 @keyframes fadeIn {

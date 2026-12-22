@@ -9,6 +9,7 @@ import StoryArcEmptyState from "@/components/storyarcs/StoryArcEmptyState";
 import ErrorDisplay from "@/components/ui/ErrorDisplay";
 import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 import LibraryTabs from "@/components/series/LibraryTabs";
 import { useLibrarySummary } from "@/hooks/useLibrarySummary";
 import { Info } from "lucide-react";
@@ -28,7 +29,7 @@ export default function StoryArcsPage() {
   const summary = useLibrarySummary();
 
   return (
-    <div className="page-transition flex h-full min-h-0 flex-col">
+    <PageShell scroll="own">
       <PageHeader title={t`Library`} meta={summary} />
       <LibraryTabs />
 
@@ -80,6 +81,6 @@ export default function StoryArcsPage() {
           <StoryArcEmptyState onSearchFocus={handleSearchAction} />
         )}
       </div>
-    </div>
+    </PageShell>
   );
 }

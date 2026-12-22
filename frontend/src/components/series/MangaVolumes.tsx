@@ -1,6 +1,7 @@
 import { plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { useState, type FormEvent, type ReactNode } from "react";
+import { GRID_LIST_HEADER } from "@/components/data-table/gridColumns";
 import StatusBadge from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
@@ -250,29 +251,36 @@ export function MangaVolumeList({
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto pb-6">
+      <div
+        role="table"
+        aria-label={t`Volumes`}
+        className="min-h-0 flex-1 overflow-y-auto pb-6"
+      >
         <div
-          className={`sticky top-0 z-10 grid ${VOLUME_GRID_COLS} h-8 items-center gap-3 border-b border-border-subtle bg-background mx-8 px-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground`}
+          role="row"
+          className={`${GRID_LIST_HEADER} ${VOLUME_GRID_COLS} mx-8 gap-3`}
         >
-          <div>
+          <div role="columnheader">
             <Trans>vol</Trans>
           </div>
-          <div>
+          <div role="columnheader">
             <Trans>chapters</Trans>
           </div>
-          <div className="max-md:hidden">
+          <div role="columnheader" className="max-md:hidden">
             <Trans>file</Trans>
           </div>
-          <div className="max-md:hidden">
+          <div role="columnheader" className="max-md:hidden">
             <Trans>state</Trans>
           </div>
-          <div className="sr-only">
+          <div role="columnheader" className="sr-only">
             <Trans>actions</Trans>
           </div>
         </div>
         {shown.length === 0 ? (
-          <div className="px-5 py-8 text-center mono-meta">
-            <Trans>no volumes to display</Trans>
+          <div role="row">
+            <div role="cell" className="px-5 py-8 text-center mono-meta">
+              <Trans>no volumes to display</Trans>
+            </div>
           </div>
         ) : (
           shown.map((volume) => (
@@ -308,11 +316,7 @@ function RangeText({ volume }: { volume: MangaVolume }) {
       <span className="font-mono">{range}</span>
       {volume.rangeSource === "estimated" && (
         <span
-          className="rounded-sm border border-dashed px-1 text-[10px]"
-          style={{
-            borderColor: "var(--status-paused)",
-            color: "var(--status-paused)",
-          }}
+          className="rounded-sm border border-dashed border-[var(--status-paused)] px-1 text-[10px] text-foreground-2"
           title={t`MangaDex doesn't list this volume's chapters`}
         >
           <Trans>estimated</Trans>
@@ -363,15 +367,20 @@ function VolumeRow({
       className="group/row mx-8 border-b border-border-subtle px-2 py-1 text-[13px] hover:bg-surface-1"
       data-testid={`manga-volume-${number}`}
     >
-      <div className={`grid ${VOLUME_GRID_COLS} min-h-9 items-center gap-3`}>
-        <div className="font-mono">{number}</div>
-        <div className="min-w-0">
+      <div
+        role="row"
+        className={`grid ${VOLUME_GRID_COLS} min-h-9 items-center gap-3`}
+      >
+        <div role="cell" className="font-mono">
+          {number}
+        </div>
+        <div role="cell" className="min-w-0">
           <RangeText volume={volume} />
         </div>
-        <div className="min-w-0 truncate mono-meta max-md:hidden">
+        <div role="cell" className="min-w-0 truncate mono-meta max-md:hidden">
           {volume.location ?? "—"}
         </div>
-        <div className="max-md:hidden">
+        <div role="cell" className="max-md:hidden">
           {volume.owned ? (
             <StatusBadge status="downloaded" label={t`Have`} variant="dot" />
           ) : volume.inFlight ? (
@@ -380,7 +389,7 @@ function VolumeRow({
             <span className="text-muted-foreground">—</span>
           )}
         </div>
-        <div className="flex items-center justify-end gap-2">
+        <div role="cell" className="flex items-center justify-end gap-2">
           {shelf}
           <Button
             type="button"
@@ -395,41 +404,45 @@ function VolumeRow({
         </div>
       </div>
       {editing && (
-        <form
-          onSubmit={(event: FormEvent) => {
-            event.preventDefault();
-            void save(last);
-          }}
-          className="flex flex-wrap items-center gap-2 pb-2 ps-[68px]"
-        >
-          <label className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
-            <Trans>Ends at chapter</Trans>
-            <Input
-              inputMode="decimal"
-              className="h-7 w-20"
-              value={last}
-              onChange={(event) => setLast(event.target.value)}
-            />
-          </label>
-          <Button
-            type="submit"
-            size="toolbar"
-            disabled={setEnd.isPending || !last}
-          >
-            <Trans>Save</Trans>
-          </Button>
-          {volume.rangeSource === "user" && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="toolbar"
-              disabled={setEnd.isPending}
-              onClick={() => void save(null)}
+        <div role="row">
+          <div role="cell">
+            <form
+              onSubmit={(event: FormEvent) => {
+                event.preventDefault();
+                void save(last);
+              }}
+              className="flex flex-wrap items-center gap-2 pb-2 ps-[68px]"
             >
-              <Trans>Use MangaDex or estimate</Trans>
-            </Button>
-          )}
-        </form>
+              <label className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+                <Trans>Ends at chapter</Trans>
+                <Input
+                  inputMode="decimal"
+                  className="h-7 w-20"
+                  value={last}
+                  onChange={(event) => setLast(event.target.value)}
+                />
+              </label>
+              <Button
+                type="submit"
+                size="toolbar"
+                disabled={setEnd.isPending || !last}
+              >
+                <Trans>Save</Trans>
+              </Button>
+              {volume.rangeSource === "user" && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="toolbar"
+                  disabled={setEnd.isPending}
+                  onClick={() => void save(null)}
+                >
+                  <Trans>Use MangaDex or estimate</Trans>
+                </Button>
+              )}
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

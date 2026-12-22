@@ -2566,11 +2566,9 @@ msgstr "已关闭"
 msgid "Collapse {client}"
 msgstr "折叠 {client}"
 
-#: src/components/queue/upcomingColumns.tsx
-#: src/components/queue/WantedBySeries.tsx
 #: src/components/series/SeriesContentKind.tsx
 #: src/components/series/SeriesTable.tsx
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/ui/KindBadge.tsx
 msgid "Comic"
 msgstr "漫画"
 
@@ -3100,6 +3098,10 @@ msgstr "无法添加 {label}"
 msgid "Couldn't connect"
 msgstr "无法连接"
 
+#: src/hooks/use-copy-to-clipboard.ts
+msgid "Couldn't copy. Select the text and copy it yourself."
+msgstr "无法复制。请选中文本后手动复制。"
+
 #: src/components/activity/timeline/sentences.ts
 msgid "Couldn't download {label}"
 msgstr "无法下载 {label}"
@@ -3143,6 +3145,10 @@ msgstr "无法标记 {label}"
 #: src/components/series/MangaVolumes.tsx
 msgid "Couldn't update volume {number}"
 msgstr "无法更新第 {number} 卷"
+
+#: src/components/series/SeriesTable.tsx
+msgid "Cover"
+msgstr "封面"
 
 #: src/components/shelf/ShelfSheet.tsx
 msgid "Cover B, 2nd printing…"
@@ -5105,6 +5111,7 @@ msgstr "级别"
 #: src/components/layout/AppSidebar.tsx
 #: src/components/layout/CommandPalette.tsx
 #: src/components/layout/MobileTabBar.tsx
+#: src/components/series/SeriesTable.tsx
 #: src/pages/IssueDetailPage.tsx
 #: src/pages/SearchPage.tsx
 #: src/pages/SeriesDetailPage.tsx
@@ -5361,15 +5368,14 @@ msgid "MAL Client ID"
 msgstr "MAL 客户端 ID"
 
 #: src/components/data-table/cells/CoverCell.tsx
-#: src/components/queue/upcomingColumns.tsx
 #: src/components/queue/WantedBySeries.tsx
 #: src/components/releases/IndustryReleasesView.tsx
 #: src/components/releases/releaseFormat.ts
 #: src/components/series/SeriesContentKind.tsx
 #: src/components/series/SeriesFilters.tsx
 #: src/components/series/SeriesTable.tsx
+#: src/components/ui/KindBadge.tsx
 #: src/pages/SearchPage.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Manga"
 msgstr "日漫"
 
@@ -6744,6 +6750,10 @@ msgstr "合集"
 msgid "page {page} of {pageCount}"
 msgstr "第 {page} 页，共 {pageCount} 页"
 
+#: src/pages/NotFoundPage.tsx
+msgid "Page not found"
+msgstr "找不到页面"
+
 #: src/pages/SettingsPage.tsx
 msgid "Page settings discarded; unsaved indexer edits remain"
 msgstr "页面设置已放弃；未保存的索引器修改仍然保留"
@@ -7330,6 +7340,7 @@ msgstr "已发布"
 
 #: src/components/layout/AppSidebar.tsx
 #: src/components/layout/CommandPalette.tsx
+#: src/components/releases/IndustryReleasesView.tsx
 #: src/pages/DashboardPage.tsx
 #: src/pages/ReleasesPage.tsx
 msgid "Releases"
@@ -8746,6 +8757,10 @@ msgstr "跳过"
 msgid "Skip for now"
 msgstr "暂时跳过"
 
+#: src/components/layout/SkipLink.tsx
+msgid "Skip to content"
+msgstr "跳到内容"
+
 #: src/components/series/IssueStatusMenu.tsx
 #: src/lib/statusTone.ts
 msgid "Skipped"
@@ -8816,14 +8831,6 @@ msgstr "排序结果"
 #: src/components/series/SeriesFilters.tsx
 msgid "sort: <0>{sortLabel}</0>"
 msgstr "排序：<0>{sortLabel}</0>"
-
-#: src/components/series/SeriesTable.tsx
-msgid "sorted ascending"
-msgstr "升序"
-
-#: src/components/series/SeriesTable.tsx
-msgid "sorted descending"
-msgstr "降序"
 
 #: src/components/ai-elements/attachments.tsx
 msgid "Source"
@@ -10043,6 +10050,7 @@ msgstr "卷"
 msgid "volumes"
 msgstr "卷"
 
+#: src/components/series/MangaVolumes.tsx
 #: src/components/series/SeriesRowPopovers.tsx
 #: src/pages/SeriesDetailPage.tsx
 msgid "Volumes"

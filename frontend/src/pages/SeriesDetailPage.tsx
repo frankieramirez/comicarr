@@ -1,5 +1,6 @@
 import { ph, plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
+import { isInFlightStatus, isOwnedStatus } from "@/lib/issueStatus";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
 import { useCallback, useRef, useState, type UIEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -17,6 +18,9 @@ import {
   Trash2,
   ChevronLeft,
 } from "lucide-react";
+import KindBadge from "@/components/ui/KindBadge";
+import { Badge } from "@/components/ui/badge";
+import PageShell from "@/components/layout/PageShell";
 import IssueStatusMenu from "@/components/series/IssueStatusMenu";
 import {
   MangaCoverageBar,
@@ -90,7 +94,10 @@ import type {
 import { isNotFoundError } from "@/lib/api";
 import { displayComicDate, pickComicDate } from "@/lib/format";
 import { seriesCoverSrc, seriesSyncLabel } from "@/lib/series-utils";
-import { DESKTOP_COL } from "@/components/data-table/gridColumns";
+import {
+  DESKTOP_COL,
+  GRID_LIST_HEADER,
+} from "@/components/data-table/gridColumns";
 
 type IssueFilter =
   "all" | "have" | "in_volume" | "wanted" | "not_wanted" | "not_on_shelf";
@@ -101,14 +108,12 @@ function getIssueStatus(issue: Issue): string {
 
 function isIssueOwned(issue: Issue): boolean {
   if (typeof issue.owned === "boolean") return issue.owned;
-  const status = getIssueStatus(issue).toLowerCase();
-  return status === "downloaded" || status === "archived";
+  return isOwnedStatus(getIssueStatus(issue));
 }
 
 function isIssueInFlight(issue: Issue): boolean {
   if (typeof issue.inFlight === "boolean") return issue.inFlight;
-  const status = getIssueStatus(issue).toLowerCase();
-  return status === "reserved" || status === "snatched";
+  return isInFlightStatus(getIssueStatus(issue));
 }
 
 function isIssueMissing(issue: Issue): boolean {
@@ -913,7 +918,7 @@ export default function SeriesDetailPage() {
     !comicId || reviewableMissing === 0 || reviewSheetProps.startPending;
 
   return (
-    <div className="relative flex h-full min-h-0 min-w-0 flex-col page-transition">
+    <PageShell scroll="own" className="relative">
       {compact && (
         <div
           data-testid="series-compact-bar"
@@ -934,9 +939,7 @@ export default function SeriesDetailPage() {
           <span className="truncate text-[15px] font-semibold">
             {comic.ComicName}
           </span>
-          <span className="hidden shrink-0 rounded-md border border-border-strong px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em] text-muted-foreground sm:inline">
-            {isManga ? t`Manga` : t`Comic`}
-          </span>
+          <KindBadge kind={contentKind} className="shrink-0 max-sm:hidden" />
           <div
             aria-hidden="true"
             className="ms-3 hidden h-1 w-[120px] shrink-0 gap-0.5 overflow-hidden rounded-full md:flex"
@@ -1057,9 +1060,7 @@ export default function SeriesDetailPage() {
                   <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.02em] md:text-[28px]">
                     {comic.ComicName}
                   </h1>
-                  <span className="rounded-md border border-border-strong px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em] text-muted-foreground">
-                    {isManga ? t`Manga` : t`Comic`}
-                  </span>
+                  <KindBadge kind={contentKind} />
                 </div>
 
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-foreground-2">
@@ -1422,11 +1423,19 @@ export default function SeriesDetailPage() {
               className={`min-w-0 md:overflow-x-auto ${headerFits ? "split:min-h-0 split:flex-1 split:overflow-auto" : ""}`}
               data-testid="series-issue-list"
             >
-              <div className="md:min-w-[920px]">
+              <div
+                role="table"
+                aria-label={mangaView ? t`Chapters` : t`Issues`}
+                className="md:min-w-[920px]"
+              >
                 <div
-                  className={`sticky top-0 z-10 grid ${ISSUE_GRID_COLS} h-8 items-center gap-3 border-b border-border-subtle bg-background mx-8 px-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground`}
+                  role="row"
+                  className={`${GRID_LIST_HEADER} ${ISSUE_GRID_COLS} mx-8 gap-3`}
                 >
-                  <div className={`${DESKTOP_COL} flex items-center`}>
+                  <div
+                    role="columnheader"
+                    className={`${DESKTOP_COL} flex items-center`}
+                  >
                     <Checkbox
                       checked={
                         allFilteredSelected
@@ -1440,33 +1449,35 @@ export default function SeriesDetailPage() {
                       disabled={bulkSetIssueStatus.isPending}
                     />
                   </div>
-                  <div className={DESKTOP_COL}>
+                  <div role="columnheader" className={DESKTOP_COL}>
                     <Trans>type</Trans>
                   </div>
-                  <div>#</div>
-                  <div>
+                  <div role="columnheader">#</div>
+                  <div role="columnheader">
                     <Trans>title</Trans>
                   </div>
-                  <div className={DESKTOP_COL}>
+                  <div role="columnheader" className={DESKTOP_COL}>
                     {mangaView ? <Trans>vol</Trans> : <Trans>arc</Trans>}
                   </div>
-                  <div className={DESKTOP_COL}>
+                  <div role="columnheader" className={DESKTOP_COL}>
                     <Trans>date</Trans>
                   </div>
-                  <div>
+                  <div role="columnheader">
                     <Trans>state</Trans>
                   </div>
-                  <div className="sr-only">
+                  <div role="columnheader" className="sr-only">
                     <Trans>search</Trans>
                   </div>
                 </div>
 
                 {filteredIssues.length === 0 ? (
-                  <div
-                    className="px-5 py-8 text-center font-mono text-[11px]"
-                    style={{ color: "var(--muted-foreground)" }}
-                  >
-                    <Trans>no issues to display</Trans>
+                  <div role="row">
+                    <div
+                      role="cell"
+                      className="px-5 py-8 text-center mono-meta"
+                    >
+                      <Trans>no issues to display</Trans>
+                    </div>
                   </div>
                 ) : (
                   filteredIssues.map((issue) => {
@@ -1489,9 +1500,13 @@ export default function SeriesDetailPage() {
                     return (
                       <div
                         key={`${issue.annual ? "annual" : "issue"}-${issueId}`}
+                        role="row"
                         className={`group/row grid ${ISSUE_GRID_COLS} min-h-9 items-center gap-3 border-b border-border-subtle mx-8 px-2 py-1 text-[13px] transition-colors hover:bg-surface-1`}
                       >
-                        <div className={`${DESKTOP_COL} flex items-center`}>
+                        <div
+                          role="cell"
+                          className={`${DESKTOP_COL} flex items-center`}
+                        >
                           <Checkbox
                             checked={selectedRows.has(rowKey)}
                             onCheckedChange={() => toggleRowSelected(rowKey)}
@@ -1499,27 +1514,29 @@ export default function SeriesDetailPage() {
                             disabled={!issueId || bulkSetIssueStatus.isPending}
                           />
                         </div>
-                        <div className={DESKTOP_COL}>
+                        <div role="cell" className={DESKTOP_COL}>
                           {ledgerKind && (
-                            <span className="rounded-md border border-border-strong px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em] text-muted-foreground">
-                              {LEDGER_KIND_LABEL()[ledgerKind]}
-                            </span>
+                            <Badge>{LEDGER_KIND_LABEL()[ledgerKind]}</Badge>
                           )}
                         </div>
                         <div
-                          className="font-mono"
-                          style={{ color: "var(--muted-foreground)" }}
+                          role="cell"
+                          className="font-mono text-muted-foreground"
                         >
                           #{String(issueNumber ?? "").padStart(2, "0")}
                         </div>
-                        <div className="min-w-0 truncate" data-grid-title="">
+                        <div
+                          role="cell"
+                          className="min-w-0 truncate"
+                          data-grid-title=""
+                        >
                           {ledgerKind ? (
-                            <span
+                            <Badge
                               data-testid="phone-row-id"
-                              className="me-1.5 hidden max-md:inline rounded-md border border-border-strong px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em] text-muted-foreground"
+                              className="me-1.5 md:hidden"
                             >
                               {LEDGER_KIND_LABEL()[ledgerKind]}
-                            </span>
+                            </Badge>
                           ) : null}
                           <Link
                             to={`/library/${comicId}/issue/${issueId}`}
@@ -1530,8 +1547,8 @@ export default function SeriesDetailPage() {
                           </Link>
                         </div>
                         <div
-                          className={`${DESKTOP_COL} truncate text-[11px]`}
-                          style={{ color: "var(--muted-foreground)" }}
+                          role="cell"
+                          className={`text-muted-foreground ${DESKTOP_COL} truncate text-[11px]`}
                         >
                           {mangaView ? (
                             <MangaHoldingVolume issue={issue} />
@@ -1540,12 +1557,13 @@ export default function SeriesDetailPage() {
                           )}
                         </div>
                         <div
-                          className={`${DESKTOP_COL} font-mono text-[10px]`}
-                          style={{ color: "var(--muted-foreground)" }}
+                          role="cell"
+                          className={`text-muted-foreground ${DESKTOP_COL} font-mono text-[10px]`}
                         >
                           {displayComicDate(issueDate)}
                         </div>
                         <div
+                          role="cell"
                           className="flex min-w-0 flex-wrap items-center gap-1.5"
                           data-grid-status=""
                         >
@@ -1594,28 +1612,23 @@ export default function SeriesDetailPage() {
                           )}
                           {issue.covered && holdingVolume && (
                             <span
-                              className="text-[11px]"
-                              style={{ color: "var(--status-downloaded)" }}
+                              className="text-[11px] text-foreground-2"
                               data-testid="covered-by-volume"
                             >
                               <Trans>in vol {holdingVolume}</Trans>
                             </span>
                           )}
                           {separateIntent && (
-                            <span
-                              className="font-mono text-[9px] lowercase"
-                              style={{ color: "var(--muted-foreground)" }}
-                            >
+                            <span className="font-mono text-[9px] lowercase text-muted-foreground">
                               <Trans>intent: {separateIntent}</Trans>
                             </span>
                           )}
                         </div>
-                        <div className="flex justify-end">
+                        <div role="cell" className="flex justify-end">
                           {!searchBlocker && (
                             <button
                               type="button"
-                              className="inline-flex size-7 items-center justify-center rounded-control transition-colors hover:bg-secondary/50"
-                              style={{ color: "var(--muted-foreground)" }}
+                              className="inline-flex size-7 items-center justify-center rounded-control transition-colors hover:bg-secondary/50 text-muted-foreground"
                               aria-label={interactiveSearchLabel(issue)}
                               title={t`Interactive Search`}
                               disabled={!issueId}
@@ -1714,7 +1727,7 @@ export default function SeriesDetailPage() {
               {isManga ? (
                 <div className="mt-2 grid gap-2">
                   <label className="grid gap-1 text-sm">
-                    <span style={{ color: "var(--muted-foreground)" }}>
+                    <span className="text-muted-foreground">
                       <Trans>Bare numbers</Trans>
                     </span>
                     <select
@@ -1741,7 +1754,7 @@ export default function SeriesDetailPage() {
                     </select>
                   </label>
                   <label className="grid gap-1 text-sm">
-                    <span style={{ color: "var(--muted-foreground)" }}>
+                    <span className="text-muted-foreground">
                       <Trans>Monitor</Trans>
                     </span>
                     <select
@@ -1820,10 +1833,7 @@ export default function SeriesDetailPage() {
                       other: "# eligible issues will be searched.",
                     })}
                   </div>
-                  <div
-                    className="mt-1"
-                    style={{ color: "var(--muted-foreground)" }}
-                  >
+                  <div className="mt-1 text-muted-foreground">
                     {plural(preview.excludedCount, {
                       one: "# issue is excluded from this run.",
                       other: "# issues are excluded from this run.",
@@ -1832,10 +1842,7 @@ export default function SeriesDetailPage() {
                   {preview.eligible?.some(
                     (item) => item.entityType === "annual",
                   ) && (
-                    <div
-                      className="mt-2 font-mono text-[10px]"
-                      style={{ color: "var(--primary)" }}
-                    >
+                    <div className="mt-2 font-mono text-[10px] text-primary">
                       <Trans>Includes annuals when they are eligible.</Trans>
                     </div>
                   )}
@@ -1846,17 +1853,11 @@ export default function SeriesDetailPage() {
                     <div className="font-semibold">
                       <Trans>Search configuration needs attention</Trans>
                     </div>
-                    <div
-                      className="mt-1"
-                      style={{ color: "var(--muted-foreground)" }}
-                    >
+                    <div className="mt-1 text-muted-foreground">
                       {formatRouteReason(preview.route?.reason)}
                     </div>
                     {preview.route?.reason && (
-                      <div
-                        className="mt-2 font-mono text-[10px]"
-                        style={{ color: "var(--muted-foreground)" }}
-                      >
+                      <div className="mt-2 font-mono text-[10px] text-muted-foreground">
                         {preview.route.reason}
                       </div>
                     )}
@@ -1887,10 +1888,7 @@ export default function SeriesDetailPage() {
                     <Trans>No eligible missing issues remain to search.</Trans>
                   </div>
                 ) : (
-                  <p
-                    className="text-[12px]"
-                    style={{ color: "var(--muted-foreground)" }}
-                  >
+                  <p className="text-[12px] text-muted-foreground">
                     <Trans>
                       Confirmation queues this exact preview once. The run owns
                       retries and outcome tracking.
@@ -1913,39 +1911,27 @@ export default function SeriesDetailPage() {
                     ? t`Search run accepted`
                     : t`Search result`}
                 </div>
-                <div
-                  className="mt-1"
-                  style={{ color: "var(--muted-foreground)" }}
-                >
+                <div className="mt-1 text-muted-foreground">
                   {searchOutcome.message ||
                     (searchOutcome.status === "noop"
                       ? t`No eligible missing issues remain to search.`
                       : t`The search request was recorded.`)}
                 </div>
                 {run && (
-                  <div
-                    className="mt-3 rounded-md border px-2.5 py-2 font-mono text-[10px]"
-                    style={{ borderColor: "var(--border)" }}
-                  >
+                  <div className="mt-3 rounded-md border px-2.5 py-2 font-mono text-[10px]">
                     <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: "var(--muted-foreground)" }}>
+                      <span className="text-muted-foreground">
                         <Trans>run state</Trans>
                       </span>
                       <span>{run.completion_state}</span>
                     </div>
-                    <div
-                      className="mt-1"
-                      style={{ color: "var(--muted-foreground)" }}
-                    >
+                    <div className="mt-1 text-muted-foreground">
                       {runCountsLine(run)}
                     </div>
                   </div>
                 )}
                 {searchRun.isLoading && (
-                  <div
-                    className="mt-3 font-mono text-[10px]"
-                    style={{ color: "var(--muted-foreground)" }}
-                  >
+                  <div className="mt-3 font-mono text-[10px] text-muted-foreground">
                     <Trans>Checking run outcome…</Trans>
                   </div>
                 )}
@@ -2010,6 +1996,6 @@ export default function SeriesDetailPage() {
       </Dialog>
       <ReleaseReviewSheet {...reviewSheetProps} />
       <ShelfSheet target={shelfTarget} onClose={() => setShelfTarget(null)} />
-    </div>
+    </PageShell>
   );
 }

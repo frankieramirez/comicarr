@@ -78,9 +78,7 @@ describe("ActivityPage", () => {
     expect(
       screen.getByRole("button", { name: "Direct downloads" }),
     ).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "History" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "History" })).toBeTruthy();
     // Queue-specific chrome must not be the default landing surface.
     expect(
       screen.queryByRole("textbox", { name: "Filter queue activity" }),

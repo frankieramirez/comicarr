@@ -295,7 +295,6 @@ export function SearchProviderEditor({
               <article
                 key={provider.id ?? `new-${index}`}
                 className="rounded-lg border p-4"
-                style={{ borderColor: "var(--border)" }}
               >
                 <div className="mb-3 flex items-center justify-between gap-3">
                   <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.06em]">

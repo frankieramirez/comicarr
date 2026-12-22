@@ -22,6 +22,7 @@ import {
   ChevronsUpDown,
   ImageOff,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import StatusBadge from "@/components/StatusBadge";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -43,7 +44,10 @@ import {
   type ComicarrTableFeatures,
   type TableStore,
 } from "@/components/data-table/useTableState";
-import { DESKTOP_COL } from "@/components/data-table/gridColumns";
+import {
+  DESKTOP_COL,
+  GRID_LIST_HEADER,
+} from "@/components/data-table/gridColumns";
 import { DataTableFooter } from "@/components/data-table/DataTableFooter";
 import { useTableUrlStore } from "@/components/data-table/tableUrlStore";
 import {
@@ -293,6 +297,11 @@ export default function SeriesTable({
     }
     table.setSorting(next);
   };
+  const ariaSort = (columnId: string) => {
+    const current = sorting[0];
+    if (current?.id !== columnId) return "none";
+    return current.desc ? "descending" : "ascending";
+  };
 
   if (isLoading) {
     return (
@@ -462,23 +471,40 @@ export default function SeriesTable({
         <div className="flex-1 min-h-0 overflow-auto">
           {/* min-width only on md+: phone list is a 3-col adaptive row, not a
               squeezed desktop table that collapses the title track (#414). */}
-          <div className="flex flex-col min-h-full md:min-w-[820px]">
+          <div
+            role="table"
+            aria-label={t`Library`}
+            className="flex flex-col min-h-full md:min-w-[820px]"
+          >
             <div
-              className={`sticky top-0 z-10 mx-8 px-2 h-8 grid items-center gap-3 border-b border-border-subtle bg-background text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground ${LIST_ROW_COLS}`}
+              role="row"
+              className={`${GRID_LIST_HEADER} mx-8 gap-3 ${LIST_ROW_COLS}`}
             >
-              <Checkbox
-                aria-label={t`Select all series on page`}
-                checked={getIsAllSelected(table)}
-                onCheckedChange={(value) => toggleAllSelected(table, !!value)}
-              />
-              <span />
-              <SortHeader
-                label={t`title`}
-                active={sorting[0]?.id === "ComicName"}
-                desc={sorting[0]?.id === "ComicName" && sorting[0].desc}
-                onClick={() => toggleSort("ComicName")}
-              />
-              <div className={DESKTOP_COL}>
+              <div role="columnheader">
+                <Checkbox
+                  aria-label={t`Select all series on page`}
+                  checked={getIsAllSelected(table)}
+                  onCheckedChange={(value) => toggleAllSelected(table, !!value)}
+                />
+              </div>
+              <div role="columnheader">
+                <span className="sr-only">
+                  <Trans>Cover</Trans>
+                </span>
+              </div>
+              <div role="columnheader" aria-sort={ariaSort("ComicName")}>
+                <SortHeader
+                  label={t`title`}
+                  active={sorting[0]?.id === "ComicName"}
+                  desc={sorting[0]?.id === "ComicName" && sorting[0].desc}
+                  onClick={() => toggleSort("ComicName")}
+                />
+              </div>
+              <div
+                role="columnheader"
+                aria-sort={ariaSort("ComicPublisher")}
+                className={DESKTOP_COL}
+              >
                 <SortHeader
                   label={t`publisher`}
                   active={sorting[0]?.id === "ComicPublisher"}
@@ -486,7 +512,11 @@ export default function SeriesTable({
                   onClick={() => toggleSort("ComicPublisher")}
                 />
               </div>
-              <div className={DESKTOP_COL}>
+              <div
+                role="columnheader"
+                aria-sort={ariaSort(STATUS_COLUMN)}
+                className={DESKTOP_COL}
+              >
                 <SortHeader
                   label={t`status`}
                   active={sorting[0]?.id === STATUS_COLUMN}
@@ -494,13 +524,17 @@ export default function SeriesTable({
                   onClick={() => toggleSort(STATUS_COLUMN)}
                 />
               </div>
-              <span className={DESKTOP_COL}>
+              <span role="columnheader" className={DESKTOP_COL}>
                 <Trans>Have</Trans>
               </span>
-              <span className={DESKTOP_COL}>
+              <span role="columnheader" className={DESKTOP_COL}>
                 <Trans>progress</Trans>
               </span>
-              <span className={`${DESKTOP_COL} text-end`}>
+              <span
+                role="columnheader"
+                aria-sort={ariaSort("ComicYear")}
+                className={`${DESKTOP_COL} text-end`}
+              >
                 <SortHeader
                   label={t`year`}
                   active={sorting[0]?.id === "ComicYear"}
@@ -513,8 +547,13 @@ export default function SeriesTable({
 
             <div className="flex-1">
               {pageRows.length === 0 ? (
-                <div className="px-8 py-10 text-center text-sm text-muted-foreground">
-                  <Trans>No results.</Trans>
+                <div role="row">
+                  <div
+                    role="cell"
+                    className="px-8 py-10 text-center text-sm text-muted-foreground"
+                  >
+                    <Trans>No results.</Trans>
+                  </div>
                 </div>
               ) : (
                 pageRows.map((row) => (
@@ -584,11 +623,6 @@ function SortHeader({
   onClick,
   align = "left",
 }: SortHeaderProps) {
-  const sortAnnouncement = active
-    ? desc
-      ? t`sorted descending`
-      : t`sorted ascending`
-    : null;
   return (
     <button
       type="button"
@@ -610,9 +644,6 @@ function SortHeader({
           aria-hidden
         />
       )}
-      {sortAnnouncement ? (
-        <span className="sr-only">{sortAnnouncement}</span>
-      ) : null}
     </button>
   );
 }
@@ -627,7 +658,6 @@ function SeriesRow({ row, onClick }: SeriesRowProps) {
   const kind = seriesKindOf(comic);
   const kindText =
     kind === "manga" ? t`Manga` : kind === "magazine" ? t`Magazine` : t`Comic`;
-  const kindLabel = kindText.toUpperCase();
   const have = parseInt(String(comic.Have)) || 0;
   const total = parseInt(String(comic.Total)) || 0;
   const progress = getProgressPercentage(comic);
@@ -651,13 +681,14 @@ function SeriesRow({ row, onClick }: SeriesRowProps) {
 
   return (
     <div
+      role="row"
       onClick={onClick}
       data-series-row
       className={`mx-8 px-2 py-1.5 grid items-center gap-3 border-b border-border-subtle text-[13px] cursor-pointer transition-colors ${LIST_ROW_COLS} ${
         isSelected ? "bg-selection" : "hover:bg-surface-1"
       }`}
     >
-      <div onClick={(e) => e.stopPropagation()}>
+      <div role="cell" onClick={(e) => e.stopPropagation()}>
         <Checkbox
           aria-label={t`Select ${ph({ ComicName: comic.ComicName })}`}
           checked={isSelected}
@@ -665,9 +696,11 @@ function SeriesRow({ row, onClick }: SeriesRowProps) {
         />
       </div>
 
-      <CoverThumb comicId={comic.ComicID} alt={comic.ComicName} />
+      <div role="cell">
+        <CoverThumb comicId={comic.ComicID} alt={comic.ComicName} />
+      </div>
 
-      <div className="min-w-0" data-series-title-slot>
+      <div role="cell" className="min-w-0" data-series-title-slot>
         <div className="flex min-w-0 items-center gap-2">
           {/* flex-1 + min-w-0 keeps the title the flexible primary and stops
               the kind badge from starving truncate to 0px width (#414). */}
@@ -681,9 +714,7 @@ function SeriesRow({ row, onClick }: SeriesRowProps) {
               {comic.ComicName}
             </Link>
           </SeriesTitlePreview>
-          <span className="shrink-0 rounded-md border border-border-strong px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em] text-muted-foreground">
-            {kindLabel}
-          </span>
+          <Badge className="shrink-0">{kindText}</Badge>
         </div>
         {mobileMeta ? (
           <div className="mt-0.5 truncate text-[11px] text-muted-foreground md:hidden">
@@ -692,15 +723,18 @@ function SeriesRow({ row, onClick }: SeriesRowProps) {
         ) : null}
       </div>
 
-      <div className={`${DESKTOP_COL} text-foreground-2 truncate`}>
+      <div role="cell" className={`${DESKTOP_COL} text-foreground-2 truncate`}>
         {comic.ComicPublisher || "—"}
       </div>
 
-      <div className={DESKTOP_COL}>
+      <div role="cell" className={DESKTOP_COL}>
         <StatusBadge variant="dot" status={status || "unknown"} />
       </div>
 
-      <div className={`${DESKTOP_COL} font-mono text-xs tabular-nums`}>
+      <div
+        role="cell"
+        className={`${DESKTOP_COL} font-mono text-xs tabular-nums`}
+      >
         {kind === "manga" ? (
           <HaveBreakdown comic={comic}>{haveCount}</HaveBreakdown>
         ) : (
@@ -708,7 +742,7 @@ function SeriesRow({ row, onClick }: SeriesRowProps) {
         )}
       </div>
 
-      <div className={`${DESKTOP_COL} flex items-center gap-2`}>
+      <div role="cell" className={`${DESKTOP_COL} flex items-center gap-2`}>
         <div className="flex-1 h-1 bg-surface-3 rounded-full overflow-hidden">
           <div
             className="h-full rounded-full transition-all"
@@ -723,7 +757,7 @@ function SeriesRow({ row, onClick }: SeriesRowProps) {
         </span>
       </div>
 
-      <div className={`mono-meta ${DESKTOP_COL} text-end`}>
+      <div role="cell" className={`mono-meta ${DESKTOP_COL} text-end`}>
         {comic.ComicYear || "—"}
       </div>
     </div>

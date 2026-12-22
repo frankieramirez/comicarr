@@ -594,7 +594,7 @@ describe("SeriesTable", () => {
     expect(screen.getByRole("link", { name: /Series 21/ })).toBeTruthy();
   });
 
-  it("announces list sort direction on the sort button", async () => {
+  it("exposes the list as a table and announces its sort direction", async () => {
     const user = userEvent.setup();
     window.history.pushState({}, "", "/library");
 
@@ -604,21 +604,17 @@ describe("SeriesTable", () => {
       </NuqsAdapter>,
     );
 
-    expect(screen.queryByRole("columnheader")).toBeNull();
+    expect(screen.getByRole("table", { name: "Library" })).toBeTruthy();
+    // The header row and three series.
+    expect(screen.getAllByRole("row")).toHaveLength(4);
+    const title = () => screen.getByRole("columnheader", { name: "title" });
+    expect(title().getAttribute("aria-sort")).toBe("none");
 
-    await user.click(screen.getByRole("button", { name: /^title$/i }));
+    await user.click(screen.getByRole("button", { name: "title" }));
+    expect(title().getAttribute("aria-sort")).toBe("ascending");
 
-    expect(
-      screen.getByRole("button", { name: /title.*sorted ascending/i }),
-    ).toBeTruthy();
-
-    await user.click(
-      screen.getByRole("button", { name: /title.*sorted ascending/i }),
-    );
-
-    expect(
-      screen.getByRole("button", { name: /title.*sorted descending/i }),
-    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "title" }));
+    expect(title().getAttribute("aria-sort")).toBe("descending");
   });
 
   it("exposes list view as pressed by default", () => {
@@ -683,7 +679,7 @@ describe("SeriesTable", () => {
       </NuqsAdapter>,
     );
     expect(screen.getByText("Nintendo Power")).toBeTruthy();
-    expect(screen.getByText("MAGAZINE")).toBeTruthy();
+    expect(screen.getByText("Magazine")).toBeTruthy();
     expect(screen.queryByText("Batman")).toBeNull();
   });
 });

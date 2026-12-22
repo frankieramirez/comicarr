@@ -272,6 +272,7 @@ export default function AttentionPage() {
             error={band.error}
             title={t`Unable to load needs attention`}
             onRetry={() => void band.refetch()}
+            isRetrying={band.isFetching}
           />
         </div>
       </PageShell>
@@ -351,7 +352,6 @@ export default function AttentionPage() {
               value={age}
               onChange={(e) => setAge(e.target.value as AgeFilter)}
               className="rounded-control border bg-transparent px-2 py-1.5 mono-meta"
-              style={{ borderColor: "var(--border)" }}
             >
               <option value="all">
                 <Trans>any age</Trans>
@@ -401,10 +401,7 @@ export default function AttentionPage() {
                 {problemsSummary(selectedGroupCount, selectedIssues)}
               </span>
               {selectedIssues > 25 && (
-                <span
-                  className="font-mono text-[10px]"
-                  style={{ color: "var(--status-paused)" }}
-                >
+                <span className="font-mono text-[10px] text-foreground-2">
                   <Trans>25 at a time — the rest stay here</Trans>
                 </span>
               )}
@@ -437,7 +434,6 @@ export default function AttentionPage() {
                       }
                     }}
                     className="rounded-md border px-2 py-1 font-mono text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-60"
-                    style={{ borderColor: "var(--border)" }}
                   >
                     {actionLabel(action)}
                     {action === "stop_wanting" ? "…" : ""}
@@ -616,7 +612,7 @@ function GroupPanel({
             {group.comicid ? (
               <Link
                 to={`/library/${group.comicid}`}
-                className="hover:text-[var(--primary)]"
+                className="underline-offset-2 hover:underline"
               >
                 {group.series_label}
               </Link>
@@ -645,7 +641,6 @@ function GroupPanel({
                   disabled={busy}
                   onClick={() => onAction(action, memberKeys)}
                   className="rounded-md border px-2 py-1 font-mono text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-60"
-                  style={{ borderColor: "var(--border)" }}
                 >
                   {actionLabel(action)}
                   {action === "stop_wanting" && group.member_count > 1
@@ -675,10 +670,7 @@ function GroupPanel({
           </div>
 
           {expanded && (
-            <ul
-              className="mt-2 space-y-1 border-t pt-2"
-              style={{ borderColor: "var(--border)" }}
-            >
+            <ul className="mt-2 space-y-1 border-t pt-2">
               {group.members.map((member) => (
                 <li
                   key={member.release_key}

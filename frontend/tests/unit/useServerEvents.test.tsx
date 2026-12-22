@@ -12,11 +12,8 @@ vi.mock("@/components/ui/toast", () => ({
   useToast: () => ({ addToast }),
 }));
 
-const {
-  MAX_RECONNECT_DELAY_MS,
-  PROLONGED_LOSS_MS,
-  useServerEvents,
-} = await import("@/hooks/useServerEvents");
+const { MAX_RECONNECT_DELAY_MS, PROLONGED_LOSS_MS, useServerEvents } =
+  await import("@/hooks/useServerEvents");
 
 function narrative(partial: Partial<TimelineEvent> = {}): TimelineEvent {
   return {
@@ -157,7 +154,11 @@ describe("coalesced invalidation", () => {
     act(() => {
       MockEventSource.latest.emit(
         "activity",
-        narrative({ activity: "add", subject_type: "series", subject_id: "42" }),
+        narrative({
+          activity: "add",
+          subject_type: "series",
+          subject_id: "42",
+        }),
       );
       MockEventSource.latest.emit(
         "activity",

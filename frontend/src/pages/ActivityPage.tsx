@@ -39,6 +39,7 @@ import EmptyState from "@/components/ui/EmptyState";
 import FilterField from "@/components/ui/FilterField";
 import RelativeTime from "@/components/ui/RelativeTime";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 import {
   ActivityTabs,
   type ActivityTab,
@@ -140,7 +141,7 @@ export default function ActivityPage() {
             : t`Every download, newest first`;
 
   return (
-    <div className="page-transition flex h-full min-h-0 flex-col">
+    <PageShell scroll="own">
       <PageHeader title={t`Activity`} meta={meta} />
 
       <ActivityTabs active={currentView} onSelect={setView} />
@@ -154,7 +155,7 @@ export default function ActivityPage() {
         {currentView === "queue" && <QueueView />}
         {currentView === "history" && <HistoryView />}
       </div>
-    </div>
+    </PageShell>
   );
 }
 
@@ -260,6 +261,7 @@ function InFlightView() {
           error={hardError}
           title={t`Unable to load in-flight work`}
           onRetry={() => void inflight.refetch()}
+          isRetrying={inflight.isFetching}
         />
       </div>
     );
@@ -305,7 +307,7 @@ function InFlightView() {
                 {href ? (
                   <Link
                     to={href}
-                    className="font-medium hover:text-[var(--primary)]"
+                    className="font-medium underline-offset-2 hover:underline"
                   >
                     {item.label}
                   </Link>
@@ -522,7 +524,12 @@ function ActivityTableView<TData extends RowData>({
       {isLoading && <LoadingRows />}
       {error && (
         <div className="px-8 py-4">
-          <ErrorDisplay error={error} title={errorTitle} onRetry={onRefresh} />
+          <ErrorDisplay
+            error={error}
+            title={errorTitle}
+            onRetry={onRefresh}
+            isRetrying={isFetching}
+          />
         </div>
       )}
       {!isLoading && !error && rows.length === 0 && (
@@ -647,7 +654,7 @@ function QueueView() {
             return row.original.comicid ? (
               <Link
                 to={`/library/${row.original.comicid}`}
-                className="font-medium hover:text-[var(--primary)]"
+                className="font-medium underline-offset-2 hover:underline"
               >
                 {content}
               </Link>
@@ -701,7 +708,6 @@ function QueueView() {
                 onClick={() => void handleRequeue(item)}
                 disabled={isRequeueing}
                 className="rounded-md border px-2 py-1 font-mono text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-60"
-                style={{ borderColor: "var(--border)" }}
                 aria-label={
                   item.series || item.filename
                     ? t`Requeue ${ph({ name: item.series || item.filename })}`
@@ -789,7 +795,7 @@ function HistoryView() {
             row.original.ComicID ? (
               <Link
                 to={`/library/${row.original.ComicID}`}
-                className="font-medium hover:text-[var(--primary)]"
+                className="font-medium underline-offset-2 hover:underline"
               >
                 {row.original.ComicName || "—"}
               </Link>

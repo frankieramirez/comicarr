@@ -11,3 +11,10 @@
  */
 
 export const DESKTOP_COL = "max-md:hidden";
+
+/**
+ * The sticky header row of those lists. The caller adds its column template,
+ * gap and gutter, which its body rows share.
+ */
+export const GRID_LIST_HEADER =
+  "sticky top-0 z-10 grid h-8 items-center border-b border-border-subtle bg-background px-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground";

@@ -8,10 +8,17 @@ import { useLibrarySummary } from "@/hooks/useLibrarySummary";
 import { useSeries } from "@/hooks/useSeries";
 import SeriesTable from "@/components/series/SeriesTable";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 import ErrorDisplay from "@/components/ui/ErrorDisplay";
 
 export default function SeriesListPage() {
-  const { data: series = [], isLoading, error } = useSeries();
+  const {
+    data: series = [],
+    isLoading,
+    isFetching,
+    error,
+    refetch,
+  } = useSeries();
   const summary = useLibrarySummary();
   const navigate = useNavigate();
 
@@ -24,14 +31,15 @@ export default function SeriesListPage() {
         <ErrorDisplay
           error={error}
           title={t`Unable to load your library`}
-          onRetry={() => window.location.reload()}
+          onRetry={() => void refetch()}
+          isRetrying={isFetching}
         />
       </div>
     );
   }
 
   return (
-    <div className="h-full flex flex-col page-transition">
+    <PageShell scroll="own">
       <PageHeader
         title={t`Library`}
         meta={summary}
@@ -62,6 +70,6 @@ export default function SeriesListPage() {
       <div className="flex-1 min-h-0 flex flex-col pt-4">
         <SeriesTable data={series} isLoading={isLoading} />
       </div>
-    </div>
+    </PageShell>
   );
 }

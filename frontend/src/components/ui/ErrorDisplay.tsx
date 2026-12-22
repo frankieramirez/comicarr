@@ -3,12 +3,15 @@ import { AlertCircle, RefreshCw, WifiOff, ServerOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getErrorMessage, isRetryableError } from "@/lib/api";
 
-interface ErrorDisplayProps {
+type ErrorDisplayProps = {
   error: Error | unknown;
   title?: string;
-  onRetry?: () => void;
-  isRetrying?: boolean;
-}
+} & (
+  | { onRetry?: undefined; isRetrying?: undefined }
+  // A query keeps its error while it refetches, so without `isRetrying` the
+  // button looks dead until the request settles.
+  | { onRetry: () => void; isRetrying: boolean }
+);
 
 /**
  * User-friendly error display component with retry functionality

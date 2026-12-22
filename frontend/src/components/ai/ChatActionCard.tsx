@@ -251,7 +251,7 @@ export function ChatActionCard({
       )}
 
       {action.status === "partial" && (
-        <p className="mt-2 text-sm text-[var(--status-paused)]" role="alert">
+        <p className="mt-2 text-sm text-foreground" role="alert">
           {action.result?.message ||
             action.error ||
             action.result?.error ||

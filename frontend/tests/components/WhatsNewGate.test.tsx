@@ -4,13 +4,13 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { WhatsNewGate } from "@/components/layout/Layout";
 
-type ModalModule = typeof import("@/components/whats-new/WhatsNewModal").default;
+type ModalModule =
+  typeof import("@/components/whats-new/WhatsNewModal").default;
 
 const version = vi.hoisted(() => ({
   status: "success" as "pending" | "error" | "success",
   data: undefined as
-    | { pending_whats_new: { from: string; to: string } | null }
-    | undefined,
+    { pending_whats_new: { from: string; to: string } | null } | undefined,
 }));
 
 vi.mock("@/hooks/useVersion", () => ({

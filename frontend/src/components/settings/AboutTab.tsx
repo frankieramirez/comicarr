@@ -123,14 +123,11 @@ export function AboutTab({ config, formData, onChange }: AboutTabProps) {
         title={t`Build / environment`}
         description={t`Install identity and paths for this instance.`}
       >
-        <div
-          className="rounded-lg border divide-y"
-          style={{ borderColor: "var(--border)" }}
-        >
+        <div className="rounded-lg border divide-y">
           {buildRows.map(([k, v]) => (
             <div
               key={k}
-              className="grid gap-1 sm:gap-0 sm:items-center px-3.5 py-2.5 font-mono text-[11.5px] grid-cols-1 sm:[grid-template-columns:160px_1fr]"
+              className="grid gap-1 sm:gap-0 sm:items-center px-3.5 py-2.5 font-mono text-xs grid-cols-1 sm:[grid-template-columns:160px_1fr]"
             >
               <div className="text-muted-foreground tracking-[0.05em] uppercase text-[10px]">
                 {k}

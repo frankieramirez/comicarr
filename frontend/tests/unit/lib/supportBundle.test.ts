@@ -56,14 +56,12 @@ describe("downloadSupportBundle", () => {
   });
 
   it("posts with CSRF header and no body, then downloads fixed filename", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(FIXED_ZIP, {
-          status: 200,
-          headers: okHeaders("complete"),
-        }),
-      );
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(FIXED_ZIP, {
+        status: 200,
+        headers: okHeaders("complete"),
+      }),
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     const result = await downloadSupportBundle();
@@ -88,14 +86,12 @@ describe("downloadSupportBundle", () => {
   it("accepts partial status", async () => {
     vi.stubGlobal(
       "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(
-          new Response(FIXED_ZIP, {
-            status: 200,
-            headers: okHeaders("partial"),
-          }),
-        ),
+      vi.fn().mockResolvedValue(
+        new Response(FIXED_ZIP, {
+          status: 200,
+          headers: okHeaders("partial"),
+        }),
+      ),
     );
     const result = await downloadSupportBundle();
     expect(result).toEqual({ ok: true, status: "partial" });

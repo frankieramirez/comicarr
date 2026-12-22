@@ -145,8 +145,12 @@ _MACHINES = (
         enforced_by="projection, recomputed on every read",
         ts_type="FulfillmentState",
         subsets=(
-            StateSubset("owned", ("downloaded", "archived"), "A file is in the library."),
-            StateSubset("in_flight", ("reserved", "snatched"), "A grab is under way."),
+            StateSubset(
+                "owned", ("downloaded", "archived"), "A file is in the library.", ts_type="OwnedFulfillmentState"
+            ),
+            StateSubset(
+                "in_flight", ("reserved", "snatched"), "A grab is under way.", ts_type="InFlightFulfillmentState"
+            ),
         ),
         notes="covered is added by comicarr/app/manga/ledger.py when an owned volume lists the chapter.",
     ),
@@ -170,6 +174,20 @@ _MACHINES = (
         owner="comicarr/app/series/service.py (project_issue_state)",
         enforced_by="projection, recomputed on every read",
         ts_type="IssueDisplayState",
+        subsets=(
+            StateSubset(
+                "searchable",
+                ("Wanted", "Failed"),
+                "Nothing is on disk, and a search can still fix that.",
+                ts_type="SearchableIssueState",
+            ),
+            StateSubset(
+                "wantable",
+                ("Skipped", "Ignored"),
+                "Not asked for; the issue page offers Want first.",
+                ts_type="WantableIssueState",
+            ),
+        ),
     ),
     StateMachine(
         name="search_run_dispatch_state",

@@ -3,6 +3,7 @@ import { Trans } from "@lingui/react/macro";
 import { Download } from "lucide-react";
 import { useState } from "react";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 import LibraryTabs from "@/components/series/LibraryTabs";
 import {
   ShelfSheet,
@@ -48,7 +49,7 @@ export default function ShelfPage() {
   const paid = formatCents(page?.paid_cents ?? 0);
 
   return (
-    <div className="page-transition flex h-full min-h-0 flex-col">
+    <PageShell scroll="own">
       <PageHeader
         title={t`Library`}
         meta={summary}
@@ -163,6 +164,6 @@ export default function ShelfPage() {
       </div>
 
       <ShelfSheet target={target} onClose={() => setTarget(null)} />
-    </div>
+    </PageShell>
   );
 }

@@ -20,6 +20,7 @@ import RecentActivity from "@/components/dashboard/RecentActivity";
 import { panelState, type PanelState } from "@/lib/panelState";
 import { useSearchBlockers } from "@/hooks/useAcquisitionHealth";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { useToast } from "@/components/ui/toast";
@@ -138,7 +139,7 @@ export default function DashboardPage() {
   };
 
   return (
-    <div className="h-full flex flex-col page-transition">
+    <PageShell scroll="own">
       <PageHeader
         title={t`Dashboard`}
         meta={summary}
@@ -258,6 +259,6 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
-    </div>
+    </PageShell>
   );
 }

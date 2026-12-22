@@ -96,9 +96,7 @@ describe("useTableState", () => {
       rerender({ data: rows("a", "c"), scope: "filtered" });
 
       expect(result.current.selectedIds).toEqual([]);
-      expect(Object.keys(result.current.table.state.rowSelection)).toEqual(
-        [],
-      );
+      expect(Object.keys(result.current.table.state.rowSelection)).toEqual([]);
     });
 
     it("prunes raw state, not just the derived output, so the header checkbox agrees (#307)", () => {
@@ -118,9 +116,9 @@ describe("useTableState", () => {
       // this true-but-stale, because the header counts raw state (#359).
       expect(result.current.selectedIds).toEqual(["a"]);
       expect(getIsAllSelected(result.current.table)).toBe(true);
-      expect(Object.keys(result.current.table.state.rowSelection)).toEqual(
-        ["a"],
-      );
+      expect(Object.keys(result.current.table.state.rowSelection)).toEqual([
+        "a",
+      ]);
     });
 
     it("keeps a selection whose rows are merely on another page (#307)", () => {
@@ -188,9 +186,7 @@ describe("useTableState", () => {
       });
 
       expect(result.current.selectedIds).toEqual([]);
-      expect(Object.keys(result.current.table.state.rowSelection)).toEqual(
-        [],
-      );
+      expect(Object.keys(result.current.table.state.rowSelection)).toEqual([]);
 
       // Resurrection was a bug of the *next* selection change: before the page
       // owned selection, the table kept its own copy and the next toggle

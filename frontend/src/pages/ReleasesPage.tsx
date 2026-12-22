@@ -6,6 +6,7 @@ import { RefreshCw } from "lucide-react";
 import { useUpcoming } from "@/hooks/useQueue";
 import { useQueryClient } from "@tanstack/react-query";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import {
@@ -164,7 +165,7 @@ export default function ReleasesPage() {
   };
 
   return (
-    <div className="page-transition flex h-full min-h-0 flex-col">
+    <PageShell scroll="own">
       <PageHeader
         title={t`Releases`}
         meta={
@@ -254,6 +255,6 @@ export default function ReleasesPage() {
           />
         )}
       </div>
-    </div>
+    </PageShell>
   );
 }

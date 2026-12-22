@@ -7,19 +7,25 @@ interface PageShellProps {
   header?: ReactNode;
   children: ReactNode;
   variant?: PageShellVariant;
+  /**
+   * Who scrolls. `body` wraps the children in one scroller under the header.
+   * `own` places them straight in the flex column, for a page whose table or
+   * panes scroll inside themselves.
+   */
+  scroll?: "body" | "own";
   className?: string;
 }
 
 /**
- * Page-owned scroll shell. Full-bleed is the default: a pinned header slot
- * and an inner scroller. Pages that want Layout's old padded column opt into
- * `variant="centred"`. Layout still decides overflow from FULL_BLEED_* until
- * every route renders a PageShell.
+ * The root of every routed page. Layout only gives a page a bounded slot, so
+ * the page picks its own width and scrolling here. Full-bleed is the default;
+ * `variant="centred"` insets the content in a padded column.
  */
 export default function PageShell({
   header,
   children,
   variant = "full-bleed",
+  scroll = "body",
   className,
 }: PageShellProps) {
   return (
@@ -38,12 +44,16 @@ export default function PageShell({
           {header}
         </div>
       ) : null}
-      <div
-        data-testid="page-shell-body"
-        className="min-h-0 min-w-0 flex-1 overflow-auto"
-      >
-        {children}
-      </div>
+      {scroll === "own" ? (
+        children
+      ) : (
+        <div
+          data-testid="page-shell-body"
+          className="min-h-0 min-w-0 flex-1 overflow-auto"
+        >
+          {children}
+        </div>
+      )}
     </div>
   );
 }

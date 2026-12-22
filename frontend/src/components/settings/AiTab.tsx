@@ -149,7 +149,7 @@ export function AiTab({
                 <XCircle className="h-4 w-4 text-destructive" />
               )}
               <span
-                className={`text-sm ${testResult.success ? "text-[var(--status-active)]" : "text-destructive"}`}
+                className={`text-sm ${testResult.success ? "text-foreground" : "text-destructive"}`}
               >
                 {testResult.message}
               </span>
