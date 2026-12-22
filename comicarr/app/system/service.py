@@ -279,6 +279,10 @@ def get_safe_config(ctx):
     for host_key in ("SAB_HOST", "PROWLARR_HOST", *_CLIENT_SECRET_FOR_HOST):
         if host_key in result:
             result[host_key] = safe_provider_host(result[host_key])
+    # The mirror order is a list at runtime and comma-separated text on the wire.
+    order = result.pop("DDL_PRIORITY_ORDER", None)
+    if isinstance(order, list) and all(isinstance(mirror, str) for mirror in order):
+        result["DDL_PRIORITY_ORDER"] = ", ".join(order)
 
     secret_indicators = {
         "api_key_set": "API_KEY",

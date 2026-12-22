@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { settingValueErrors, typedInteger } from "@/lib/settingValues";
+import {
+  settingValueErrors,
+  typedInteger,
+  settingRefusalMessage,
+} from "@/lib/settingValues";
 import { CONFIG_MINIMUMS } from "@/types/config.generated";
 
 describe("settingValueErrors", () => {
@@ -64,5 +68,19 @@ describe("settingValueErrors", () => {
         false,
       ),
     ).toEqual({});
+  });
+});
+
+describe("settingRefusalMessage", () => {
+  it("names the mirrors when an order is refused", () => {
+    expect(
+      settingRefusalMessage({
+        code: "ddl_priority_order_invalid",
+        field: "ddl_priority_order",
+        params: { mirrors: "mega, mediafire, pixeldrain, main" },
+      }),
+    ).toBe(
+      "List each GetComics mirror once: mega, mediafire, pixeldrain, main.",
+    );
   });
 });

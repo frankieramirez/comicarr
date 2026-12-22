@@ -130,6 +130,7 @@ export interface ReadableConfig {
   enable_torrents?: boolean;
   enable_torrent_search?: boolean;
   enable_ddl?: boolean;
+  ddl_priority_order?: string;
   local_watchdir?: string;
   transmission_host?: string;
   transmission_username?: string;
@@ -313,6 +314,7 @@ export interface WritableConfig {
   enable_meta?: boolean;
   enable_torrents?: boolean;
   enable_ddl?: boolean;
+  ddl_priority_order?: string;
   local_watchdir?: string;
   transmission_host?: string;
   transmission_username?: string;

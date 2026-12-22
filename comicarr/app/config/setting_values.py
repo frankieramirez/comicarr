@@ -23,6 +23,7 @@ nobody is there to read an error.
 
 from __future__ import annotations
 
+import json
 import re
 
 from comicarr.app.config.registry import REGISTRY
@@ -32,6 +33,7 @@ from comicarr.app.config.registry import REGISTRY
 _LANGUAGE_CODE = re.compile(r"^[a-z]{2}(-[a-z]{2})?$")
 
 MANGADEX_CONTENT_RATINGS = ("safe", "suggestive", "erotica", "pornographic")
+DDL_MIRRORS = ("mega", "mediafire", "pixeldrain", "main")
 
 
 def _refusal(code, key, error, **params):
@@ -58,7 +60,8 @@ def check_setting_values(config, filtered):
     `filtered` holds uppercase keys already limited to writable ones. It is
     normalised in place where the stored form differs only in spacing, case or
     repeats (MangaDex lists), which changes no meaning. An empty MangaDex list
-    stays empty: MangaDex then uses its defaults, as before.
+    stays empty: MangaDex then uses its defaults, as before. The GetComics
+    mirror order is stored as the JSON list that config loading reads.
     """
     for name, value in filtered.items():
         key = REGISTRY.get(name)
@@ -105,6 +108,18 @@ def check_setting_values(config, filtered):
                 ratings=", ".join(unknown),
             )
         filtered["MANGADEX_CONTENT_RATING"] = ",".join(dict.fromkeys(ratings))
+
+    if "DDL_PRIORITY_ORDER" in filtered:
+        value = filtered["DDL_PRIORITY_ORDER"]
+        mirrors = _split_list(value) if isinstance(value, str) else []
+        if sorted(mirrors) != sorted(DDL_MIRRORS):
+            return _refusal(
+                "ddl_priority_order_invalid",
+                "DDL_PRIORITY_ORDER",
+                "List each GetComics mirror once: %s" % ", ".join(DDL_MIRRORS),
+                mirrors=", ".join(DDL_MIRRORS),
+            )
+        filtered["DDL_PRIORITY_ORDER"] = json.dumps(mirrors)
 
     if "DISCORD_ENABLED" in filtered or "DISCORD_WEBHOOK_URL" in filtered:
         enabled = filtered.get("DISCORD_ENABLED", getattr(config, "DISCORD_ENABLED", False))
