@@ -75,12 +75,9 @@ class LoginRateLimiter(object):
             self._attempts.pop(ip, None)
 
 
-_LOGIN_LIMITER = LoginRateLimiter()
-
-
-def login_rate_limiter():
-    """The per-IP limiter shared by the login page, MCP API keys and OPDS Basic auth."""
-    return _LOGIN_LIMITER
+# Apart from the login page's limiter: behind a reverse proxy every client has
+# one address, so a reading app with an old password would lock the web login.
+_OPDS_LIMITER = LoginRateLimiter()
 
 
 JWT_KEY_BYTES = 32
@@ -242,15 +239,14 @@ def require_opds_auth(
         raise _opds_challenge("OPDS authentication required")
 
     ip = request.client.host if request.client else "unknown"
-    limiter = login_rate_limiter()
-    if limiter.is_locked_out(ip):
+    if _OPDS_LIMITER.is_locked_out(ip):
         raise HTTPException(status_code=429, detail="Too many failed sign-in attempts")
     try:
         username = _check_opds_credentials(credentials, ctx)
     except HTTPException:
-        limiter.record_failure(ip)
+        _OPDS_LIMITER.record_failure(ip)
         raise
-    limiter.record_success(ip)
+    _OPDS_LIMITER.record_success(ip)
     return username
 
 

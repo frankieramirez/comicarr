@@ -58,7 +58,8 @@ from comicarr.app.config.registry import (
     writable_keys,
 )
 from comicarr.app.config.setting_values import check_setting_values
-from comicarr.app.core import db, lifecycle, logger, runtime, security
+from comicarr.app.core import db, lifecycle, logger, runtime
+from comicarr.app.core.security import LoginRateLimiter
 from comicarr.app.core.tables import comics, jobhistory
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.search import prowlarr
@@ -70,12 +71,11 @@ from comicarr.app.search.provider_config import (
 from comicarr.app.search.providers import effective_provider_plan
 from comicarr.app.system import job_results, log_files
 
-# One limiter for every password and key check (login, MCP, OPDS); core owns it.
-_rate_limiter = security.login_rate_limiter()
+_rate_limiter = LoginRateLimiter()
 
 
 def login_rate_limiter():
-    """The login page's per-IP limiter. Failed MCP API keys and OPDS logins count against it too."""
+    """The login page's per-IP limiter. Failed MCP API keys count against it too."""
     return _rate_limiter
 
 
@@ -1223,24 +1223,21 @@ def _log_dir(ctx):
     )
 
 
-def _log_provider_secrets(ctx):
-    """Every configured secret, so the log viewer and download never show one."""
-    return config_ini.configured_secrets(ctx.config)
-
-
 def list_log_files(ctx):
     return log_files.list_files(_log_dir(ctx))
 
 
 def search_logs(ctx, selector="current", query="", component="", severity=None, limit=DEFAULT_LOG_LINES):
     return {
-        **log_files.search_file(_log_dir(ctx), selector, query, component, severity, limit, _log_provider_secrets(ctx)),
+        **log_files.search_file(
+            _log_dir(ctx), selector, query, component, severity, limit, config_ini.configured_secrets(ctx.config)
+        ),
         "level": _log_level_context(ctx),
     }
 
 
 def download_log(ctx, selector):
-    return log_files.download_file(_log_dir(ctx), selector, _log_provider_secrets(ctx))
+    return log_files.download_file(_log_dir(ctx), selector, config_ini.configured_secrets(ctx.config))
 
 
 def get_recent_logs(ctx, lines=DEFAULT_LOG_LINES):
@@ -1260,9 +1257,9 @@ def get_recent_logs(ctx, lines=DEFAULT_LOG_LINES):
     try:
         with open(log_file, "r") as f:
             tail = deque(f, maxlen=requested)
-        provider_secrets = _log_provider_secrets(ctx)
+        secrets = config_ini.configured_secrets(ctx.config)
         return {
-            "logs": [redact_sensitive_text(line, provider_secrets) for line in tail],
+            "logs": [redact_sensitive_text(line, secrets) for line in tail],
             "level": level,
             "requested": requested,
             "path": log_file,

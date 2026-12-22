@@ -211,7 +211,7 @@ class TestSync:
         del moved["prov_apikey"]
 
         assert call(client, "changeProvider", **moved)["error"]["message"] == (
-            "A new API key is required when changing a provider origin"
+            "An API key is required when changing the host"
         )
         assert call(client, "changeProvider", **prowlarr_indexer(host="http://other:9696/3/api"))["success"] is True
 

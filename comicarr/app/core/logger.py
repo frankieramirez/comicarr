@@ -23,7 +23,6 @@ import os
 import platform
 import sys
 import threading
-import time
 import traceback
 from logging import Formatter
 
@@ -59,25 +58,14 @@ def threshold_for_level(loglevel):
 logger = logging.getLogger("comicarr")
 
 
-_SECRETS_TTL_SECONDS = 5.0
-_secrets_cache = {"config": None, "at": 0.0, "values": ()}
-
-
 def _current_secrets():
-    """Configured secret values, re-read at most every few seconds."""
     config = runtime.current().config
-    now = time.monotonic()
-    cached = _secrets_cache
-    if cached["config"] is config and now - cached["at"] < _SECRETS_TTL_SECONDS:
-        return cached["values"]
-    values = ()
-    if config is not None:
-        # Imported here: the config module logs through this one.
-        from comicarr.app.config.ini import configured_secrets
+    if config is None:
+        return []
+    # Imported here: the config module logs through this one.
+    from comicarr.app.config.ini import configured_secrets
 
-        values = tuple(configured_secrets(config))
-    _secrets_cache.update(config=config, at=now, values=values)
-    return values
+    return configured_secrets(config)
 
 
 # Only for a value the operator has to copy out of the log.
@@ -100,11 +88,8 @@ class RedactingFilter(logging.Filter):
             return True
         try:
             secrets = _current_secrets()
-            message = record.getMessage()
-            redacted = redact_sensitive_text(message, secrets)
-            if redacted != message or record.args:
-                record.msg = redacted
-                record.args = None
+            record.msg = redact_sensitive_text(record.getMessage(), secrets)
+            record.args = None
             if record.exc_info and not record.exc_text:
                 record.exc_text = "".join(traceback.format_exception(*record.exc_info)).rstrip()
             if record.exc_text:
