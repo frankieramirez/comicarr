@@ -491,7 +491,7 @@ export default function SeriesTable({
                   label={t`status`}
                   active={sorting[0]?.id === "Status"}
                   desc={sorting[0]?.id === "Status" && sorting[0].desc}
-                  onClick={() => toggleSort(t`Status`)}
+                  onClick={() => toggleSort("Status")}
                 />
               </div>
               <span className={DESKTOP_COL}>
