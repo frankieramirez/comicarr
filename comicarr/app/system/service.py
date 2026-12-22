@@ -252,7 +252,7 @@ def announce_setup_token(setup_token):
     ]
 
     for message in messages:
-        logger.info(message)
+        logger.info(message, extra=logger.SHOW_SECRET)
 
     if logger.current_log_level() == 0:
         for message in messages:

@@ -116,3 +116,13 @@ def test_configured_secrets_covers_every_encrypted_item():
     assert {"nzbkey", "torkey"} <= set(secrets)
     assert "gAAAAAstill-encrypted" not in secrets
     assert "" not in secrets
+
+
+def test_first_run_setup_token_stays_readable(configured):
+    """Nobody can finish setup without it, and it is only shown in the log."""
+    from comicarr.app.system import service
+
+    service.announce_setup_token("setup-token-abc123")
+
+    for written in (configured.log.read_text(), configured.console.getvalue()):
+        assert "[SETUP] Setup token: setup-token-abc123" in written

@@ -80,15 +80,24 @@ def _current_secrets():
     return values
 
 
+# Only for a value the operator has to copy out of the log.
+SHOW_SECRET = {"show_secret": True}
+
+
 class RedactingFilter(logging.Filter):
     """Remove secrets from every record before any sink writes it.
 
     Covers the file, the console (Docker logs) and the Web UI list. Known
     secret values come from the running config; credential-shaped text
     (``apikey=...``, URL userinfo, Authorization headers) is caught by pattern.
+
+    One line must keep its secret: the first-run setup token exists to be read
+    from the log. Its caller passes ``extra=SHOW_SECRET``.
     """
 
     def filter(self, record):
+        if getattr(record, "show_secret", False):
+            return True
         try:
             secrets = _current_secrets()
             message = record.getMessage()
