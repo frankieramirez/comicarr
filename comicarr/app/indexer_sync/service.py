@@ -124,6 +124,20 @@ def is_prowlarr_managed(provider: SearchProvider) -> bool:
     return provider.name.strip().casefold().endswith(_PROWLARR_NAME_SUFFIX) and bool(_PROWLARR_HOST_PATH.search(path))
 
 
+def _require_managed(record: SearchProvider) -> None:
+    """Prowlarr may change or remove only the indexers it wrote, as it may only add those."""
+    if not is_prowlarr_managed(record):
+        raise MylarApiError("%s is not managed by Prowlarr" % record.name)
+
+
+def _origin(host) -> tuple:
+    try:
+        parts = urlsplit(str(host or ""))
+    except ValueError:
+        return ("", "")
+    return (parts.scheme.lower(), parts.netloc.lower())
+
+
 def _listed(provider: SearchProvider) -> dict:
     managed = is_prowlarr_managed(provider)
     row = {
@@ -284,7 +298,13 @@ def _change_provider(ctx, params) -> dict:
         records = providers_from_config(ctx.config, kind)
         index = _find(records, kind, params)
         before = records[index]
-        records[index] = _record_from({**params, "name": params.get("name") or before.name}, kind, base=before)
+        _require_managed(before)
+        after = _record_from({**params, "name": params.get("name") or before.name}, kind, base=before)
+        if _origin(after.host) != _origin(before.host) and "prov_apikey" not in params:
+            # The stored key was vetted for the old server only; Settings
+            # refuses the same move without the key (update_providers).
+            raise MylarApiError("A new API key is required when changing a provider origin")
+        records[index] = after
         _save(ctx, kind, records)
     logger.info("[INDEXER-SYNC] Changed %s provider %s" % (kind, records[index].name))
     return success("Successfully changed %s provider %s" % (kind, records[index].name))
@@ -294,7 +314,9 @@ def _del_provider(ctx, params) -> dict:
     kind = _provider_type(params)
     with _write_lock:
         records = providers_from_config(ctx.config, kind)
-        removed = records.pop(_find(records, kind, params))
+        index = _find(records, kind, params)
+        _require_managed(records[index])
+        removed = records.pop(index)
         _save(ctx, kind, records)
     logger.info("[INDEXER-SYNC] Removed %s provider %s" % (kind, removed.name))
     return success("Successfully removed %s provider %s" % (kind, removed.name))

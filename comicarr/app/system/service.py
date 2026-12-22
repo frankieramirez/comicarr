@@ -43,6 +43,7 @@ from comicarr.app.acquisition.models import DispatchState
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common.dates import normalize_utc_datetime
 from comicarr.app.common.redaction import redact_sensitive_text
+from comicarr.app.config import ini as config_ini
 from comicarr.app.config.log_level import (
     ACCEPTED_FORMS,
     NAME_FOR_LEVEL,
@@ -57,8 +58,7 @@ from comicarr.app.config.registry import (
     writable_keys,
 )
 from comicarr.app.config.setting_values import check_setting_values
-from comicarr.app.core import db, lifecycle, logger, runtime
-from comicarr.app.core.security import LoginRateLimiter
+from comicarr.app.core import db, lifecycle, logger, runtime, security
 from comicarr.app.core.tables import comics, jobhistory
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.search import prowlarr
@@ -70,11 +70,12 @@ from comicarr.app.search.provider_config import (
 from comicarr.app.search.providers import effective_provider_plan
 from comicarr.app.system import job_results, log_files
 
-_rate_limiter = LoginRateLimiter()
+# One limiter for every password and key check (login, MCP, OPDS); core owns it.
+_rate_limiter = security.login_rate_limiter()
 
 
 def login_rate_limiter():
-    """The login page's per-IP limiter. Failed MCP API keys count against it too."""
+    """The login page's per-IP limiter. Failed MCP API keys and OPDS logins count against it too."""
     return _rate_limiter
 
 
@@ -251,7 +252,7 @@ def announce_setup_token(setup_token):
     ]
 
     for message in messages:
-        logger.info(message)
+        logger.info(message, extra=logger.SHOW_SECRET)
 
     if logger.current_log_level() == 0:
         for message in messages:
@@ -1223,13 +1224,8 @@ def _log_dir(ctx):
 
 
 def _log_provider_secrets(ctx):
-    provider_secrets = []
-    if ctx.config:
-        for attr_name in ("EXTRA_NEWZNABS", "EXTRA_TORZNABS"):
-            for entry in getattr(ctx.config, attr_name, []) or []:
-                if isinstance(entry, (list, tuple)) and len(entry) > 3:
-                    provider_secrets.append(entry[3])
-    return provider_secrets
+    """Every configured secret, so the log viewer and download never show one."""
+    return config_ini.configured_secrets(ctx.config)
 
 
 def list_log_files(ctx):

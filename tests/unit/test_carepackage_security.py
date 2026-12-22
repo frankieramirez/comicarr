@@ -12,9 +12,12 @@
 import configparser
 import zipfile
 
+import pytest
+
 from comicarr.app.config import ini as config_module
 from comicarr.app.core import encrypted as encrypted_module
 from comicarr.app.core import runtime
+from comicarr.app.system import carepackage
 from comicarr.app.system.carepackage import carePackage
 
 
@@ -264,3 +267,16 @@ def test_encrypt_items_handles_git_token_auth_tuple(tmp_path, monkeypatch):
     assert "ghp_test_token_value" not in encrypted_token
     # Runtime auth tuple shape is unchanged (encrypt writes the parser only).
     assert cfg.GIT_TOKEN == ("ghp_test_token_value", "x-oauth-basic")
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["COMICARR_DATABASE_URL", "DATABASE_URL", "PG_DSN", "DISCORD_WEBHOOK", "PROXY_URL", "BASIC_AUTH", "SSH_AUTH_SOCK"],
+)
+def test_environment_section_skips_secret_names(name):
+    assert carepackage._is_secret_env_name(name)
+
+
+@pytest.mark.parametrize("name", ["PATH", "HOME", "TZ", "PUID", "LANG"])
+def test_environment_section_keeps_ordinary_names(name):
+    assert not carepackage._is_secret_env_name(name)

@@ -40,6 +40,30 @@ _LEGACY_32P_CREDENTIAL_LINE_PATTERN = re.compile(
 _RUNTIME_32P_CREDENTIAL_FIELDS = ("auth", "authkey", "passkey")
 
 
+_SECRET_ENV_PATTERNS = (
+    "KEY",
+    "SECRET",
+    "PASSWORD",
+    "PASSWD",
+    "TOKEN",
+    "API",
+    "CREDENTIAL",
+    "SSH",
+    "AUTH",
+    "DATABASE",
+    "DSN",
+    "_URL",
+    "WEBHOOK",
+    "LS_COLORS",
+)
+
+
+def _is_secret_env_name(name):
+    """Environment names a support bundle never prints, such as COMICARR_DATABASE_URL."""
+    upper = name.upper()
+    return any(pattern in upper for pattern in _SECRET_ENV_PATTERNS)
+
+
 class carePackage(object):
     def __init__(self, maintenance=False):
         self.maintenance = maintenance
@@ -182,10 +206,9 @@ class carePackage(object):
             )
 
         f.write("\n\nComicarr running environment:\n")
-        SECRET_PATTERNS = ["KEY", "SECRET", "PASSWORD", "TOKEN", "API", "CREDENTIAL", "SSH", "LS_COLORS"]
         for param in list(os.environ.keys()):
-            if not any(pat in param.upper() for pat in SECRET_PATTERNS):
-                f.write("%20s = %s\n" % (param, os.environ[param]))
+            if not _is_secret_env_name(param):
+                f.write("%20s = %s\n" % (param, redact_sensitive_text(os.environ[param], self.keylist)))
 
         f.write("\n\nComicarr git status:\n")
         try:

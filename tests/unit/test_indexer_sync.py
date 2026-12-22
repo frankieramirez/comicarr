@@ -194,6 +194,35 @@ class TestSync:
         [kept] = providers_from_config(config, "newznab")
         assert (kept.name, kept.api_key) == ("My indexer", "private-key")
 
+    def test_change_cannot_move_a_stored_key_to_another_server(self, client, config):
+        config.EXTRA_NEWZNABS = [("My indexer", "https://indexer.test/api", "1", "private-key", "1#7030", "1", 50)]
+
+        body = call(
+            client, "changeProvider", providertype="newznab", name="My indexer", host="https://elsewhere.test/api"
+        )
+
+        assert body["success"] is False
+        [kept] = providers_from_config(config, "newznab")
+        assert (kept.host, kept.api_key) == ("https://indexer.test/api", "private-key")
+
+    def test_change_of_a_prowlarr_indexer_to_a_new_host_needs_its_key(self, client, config):
+        call(client, "addProvider", **prowlarr_indexer())
+        moved = prowlarr_indexer(host="http://other:9696/3/api")
+        del moved["prov_apikey"]
+
+        assert call(client, "changeProvider", **moved)["error"]["message"] == (
+            "A new API key is required when changing a provider origin"
+        )
+        assert call(client, "changeProvider", **prowlarr_indexer(host="http://other:9696/3/api"))["success"] is True
+
+    def test_delete_leaves_an_indexer_prowlarr_did_not_write(self, client, config):
+        config.EXTRA_NEWZNABS = [("My indexer", "https://indexer.test/api", "1", "private-key", "1#7030", "1", 50)]
+
+        body = call(client, "delProvider", name="My indexer", providertype="newznab")
+
+        assert body["success"] is False
+        assert len(providers_from_config(config, "newznab")) == 1
+
     def test_the_last_indexer_can_be_deleted(self, client, config):
         call(client, "addProvider", **prowlarr_indexer(kind="torznab"))
 
