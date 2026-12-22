@@ -18,11 +18,9 @@ Provides:
   - get_dialect()     — returns "sqlite" | "postgresql" | "mysql"
   - upsert()          — dialect-aware atomic upsert
   - ci_compare()      — dialect-aware case-insensitive comparison
-  - DBConnection      — deprecated compatibility shim for legacy raw-SQL callers
 
-The compatibility shim (DBConnection) translates raw SQL with ? placeholders
-to SQLAlchemy text() queries with :param_N named parameters. It will be
-removed once all callers are migrated to SQLAlchemy Core expressions.
+The raw_* helpers translate raw SQL with ? placeholders to SQLAlchemy text()
+queries with :param_N named parameters.
 """
 
 from __future__ import annotations
@@ -33,7 +31,6 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any
 
-import sqlalchemy
 from sqlalchemy import and_, create_engine, event, func, literal_column, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
@@ -338,101 +335,3 @@ def _convert_positional_to_named(query, args=None):
         return converted, {f"param_{i}": v for i, v in enumerate(args)}
 
     return converted, args
-
-
-class DBConnection:
-    """Deprecated compatibility shim wrapping SQLAlchemy for legacy raw-SQL callers.
-
-    Translates ? placeholders to named params, executes via text(),
-    returns results as lists of dicts (preserving row["ColumnName"] access).
-
-    .. deprecated::
-        Will be removed after Phase 2 query migration is complete.
-        Use SQLAlchemy Core expressions or the public helpers instead.
-    """
-
-    def __init__(self, filename="comicarr.db"):
-        self.filename = filename
-
-    def fetch(self, query, args=None):
-        if query is None:
-            return None
-
-        converted, params = _convert_positional_to_named(query, args)
-        attempt = 0
-
-        while attempt < 5:
-            try:
-                with get_engine().connect() as conn:
-                    result = conn.execute(text(converted), params)
-                    rows = [dict(row._mapping) for row in result]
-                    return rows
-            except OperationalError as e:
-                err_msg = str(e)
-                if "unable to open" in err_msg or "locked" in err_msg:
-                    logger.warn("Database Error: %s", e)
-                    attempt += 1
-                    time.sleep(1)
-                else:
-                    logger.warn("DB error: %s", e)
-                    raise
-            except sqlalchemy.exc.DatabaseError as e:
-                logger.error("Fatal error executing query: %s", e)
-                raise
-        return None
-
-    def action(self, query, args=None, executemany=False):
-        with _db_lock:
-            if query is None:
-                return
-
-            converted, _ = _convert_positional_to_named(query)
-            attempt = 0
-
-            while attempt < 5:
-                try:
-                    with get_engine().begin() as conn:
-                        if executemany and args is not None:
-                            param_names = [f"param_{i}" for i in range(converted.count(":param_"))]
-                            if not param_names:
-                                import re as _re
-
-                                param_names = [m.group(0).lstrip(":") for m in _re.finditer(r":param_\d+", converted)]
-                            if isinstance(args, list) and args and isinstance(args[0], (list, tuple)):
-                                params_list = [{f"param_{i}": v for i, v in enumerate(row)} for row in args]
-                            else:
-                                params_list = args
-                            conn.execute(text(converted), params_list)
-                        elif args is not None:
-                            _, params = _convert_positional_to_named(query, args)
-                            conn.execute(text(converted), params)
-                        else:
-                            conn.execute(text(converted))
-                    return
-                except OperationalError as e:
-                    err_msg = str(e)
-                    if "unable to open" in err_msg or "locked" in err_msg:
-                        logger.warn("Database Error: %s", e)
-                        logger.warn("sqlresult: %s", query)
-                        attempt += 1
-                        time.sleep(1)
-                    else:
-                        logger.error("Database error executing %s :: %s", query, e)
-                        raise
-
-    def select(self, query, args=None):
-        rows = self.fetch(query, args)
-        if rows is None:
-            return []
-        return rows
-
-    def selectone(self, query, args=None):
-        rows = self.fetch(query, args)
-        if rows is None:
-            return []
-        if not rows:
-            return []
-        return rows[0]
-
-    def upsert(self, tableName, valueDict, keyDict):
-        upsert(tableName, valueDict, keyDict)

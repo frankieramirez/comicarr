@@ -44,16 +44,6 @@ def generate_id(nzbprov, link, comicname, guid=None):
         nzbtempid = path_parts[0].rpartition("/")
         nzblen = len(nzbtempid)
         nzbid = nzbtempid[nzblen - 1]
-    elif nzbprov == "32P":
-        nzbid = link
-    elif any([nzbprov == "WWT", nzbprov == "DEM"]):
-        if "http" not in link and any([nzbprov == "WWT", nzbprov == "DEM"]):
-            nzbid = link
-        else:
-            url_parts = urlparse(link)
-            path_parts = url_parts[2].rpartition("/")
-            nzbtempid = path_parts[2]
-            nzbid = re.sub(".torrent", "", nzbtempid).rstrip()
     elif "newznab" in nzbprov:
         tmpid = urlparse(link)[4]
         if "searchresultid" in tmpid:

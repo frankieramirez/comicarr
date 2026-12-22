@@ -60,12 +60,6 @@ class tehMain:
             )
             runtime.current().rss_status = "Running"
 
-            if runtime.current().config.ENABLE_TORRENT_SEARCH:
-                logger.info("[RSS-FEEDS] Initiating Torrent RSS Check.")
-                if runtime.current().config.ENABLE_PUBLIC:
-                    logger.info("[RSS-FEEDS] Initiating Torrent RSS Feed Check on Demonoid / WorldWideTorrents.")
-                    rss_feeds.torrents(pickfeed="Public")
-
             logger.info("[RSS-FEEDS] Initiating RSS Feed Check for NZB Providers.")
             rss_feeds.nzbs(forcerss=forcerss)
             if runtime.current().config.ENABLE_DDL is True:

@@ -17,7 +17,7 @@ import "./index.css";
 import { I18nProvider } from "@lingui/react";
 import LocaleRoot from "@/components/LocaleRoot";
 import { i18n, initI18n } from "@/lib/i18n";
-import { isMockEnabled } from "@/lib/mockData";
+import { isMockEnabled } from "@/lib/mockMode";
 
 if (typeof window !== "undefined" && "serviceWorker" in navigator) {
   if (isMockEnabled()) {

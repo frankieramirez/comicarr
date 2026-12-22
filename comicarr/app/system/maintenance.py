@@ -105,6 +105,14 @@ def auto_backup_db(source_path, dest_dir, retention=4):
     return True
 
 
+def collapse_separators(path, sep=os.sep):
+    """Replace each run of ``sep`` with one, keeping the pair that starts a Windows share path."""
+    collapsed = re.sub(re.escape(sep) + "{2,}", lambda _match: sep, path)
+    if sep == "\\" and path.startswith(sep * 2):
+        return sep + collapsed
+    return collapsed
+
+
 class Maintenance(object):
     def __init__(self, mode, file=None, output=None):
         self.mode = mode
@@ -254,9 +262,8 @@ class Maintenance(object):
     def database_import(self):
         self.sql_attach_db()
 
-        comicidlist = self.db_cursor.execute("SELECT * FROM comics")
-        for i in comicidlist:
-            self.comiclist.append(i["ComicID"])
+        for i in self.db_cursor.execute("SELECT ComicID FROM comics"):
+            self.comiclist.append({"ComicID": i[0]})
 
         self.sql_close_db()
 
@@ -289,19 +296,14 @@ class Maintenance(object):
     def fix_slashes(self):
         self.sql_attach_db()
 
-        for ct in self.db_cursor.execute(
-            "SELECT ComicID, ComicLocation FROM comics WHERE ComicLocation like ?",
-            ["%" + os.sep.encode("unicode-escape") + os.sep.encode("unicode-escape") + "%"],
+        for comicid, location in self.db_cursor.execute(
+            "SELECT ComicID, ComicLocation FROM comics WHERE ComicLocation LIKE ?", ("%" + os.sep * 2 + "%",)
         ):
-            st = ct[1].find(os.sep.encode("unicode-escape") + os.sep.encode("unicode-escape"))
-            if st != -1:
-                rootloc = ct[1][:st]
-                clocation = ct[1][st + 2 :]
-                if clocation[0] != os.sep.encode("unicode-escape"):
-                    new_path = os.path.join(rootloc, clocation)
-                    logger.info("[Incorrect slashes in path detected for OS] %s" % os.path.join(rootloc, ct[1]))
-                    logger.info("[PATH CORRECTION] %s" % new_path)
-                    self.comiclist.append({"ComicLocation": new_path, "ComicID": ct[0]})
+            new_path = collapse_separators(location)
+            if new_path != location:
+                logger.info("[Incorrect slashes in path detected for OS] %s" % location)
+                logger.info("[PATH CORRECTION] %s" % new_path)
+                self.comiclist.append({"ComicLocation": new_path, "ComicID": comicid})
 
         for cm in self.comiclist:
             try:
@@ -309,7 +311,7 @@ class Maintenance(object):
                     "UPDATE comics SET ComicLocation=? WHERE ComicID=?", (cm["ComicLocation"], cm["ComicID"])
                 )
             except Exception as e:
-                logger.warn("Unable to correct entry: [ComicID:%s] %s [%e]" % (cm["ComicLocation"], cm["ComicID"], e))
+                logger.warn("Unable to correct entry: [ComicID:%s] %s [%s]" % (cm["ComicID"], cm["ComicLocation"], e))
 
         self.sql_close_db()
 

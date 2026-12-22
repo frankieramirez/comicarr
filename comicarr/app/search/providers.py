@@ -158,10 +158,6 @@ def effective_provider_plan(
         name = prowlarr.PROWLARR_USENET_NAME
         add(name, "newznab", "newznab: %s" % name, prowlarr.usenet_provider_entry(config))
     if getattr(config, "ENABLE_TORRENT_SEARCH", False):
-        if getattr(config, "ENABLE_32P", False):
-            add("32p", "torrent")
-        if getattr(config, "ENABLE_PUBLIC", False):
-            add("public torrents", "torrent")
         if getattr(config, "ENABLE_TORZNAB", False):
             for index, entry in enumerate(enabled_provider_entries(getattr(config, "EXTRA_TORZNABS", None)), start=1):
                 name = str(entry[0]).strip() or "Torznab %s" % index

@@ -94,11 +94,7 @@ def _route_provider_names(config, provider_stats):
             for entry in (getattr(config, "EXTRA_TORZNABS", None) or [])
             if len(entry) > 1
         }
-        names["torrent"] = [
-            name
-            for name in ordered
-            if name.lower() in torznab_names or name.lower() in {"32p", "public torrents", "torrent"}
-        ]
+        names["torrent"] = [name for name in ordered if name.lower() in torznab_names or name.lower() == "torrent"]
     if not names["nzb"]:
         used = set(names["ddl"] + names["torrent"])
         names["nzb"] = [name for name in ordered if name not in used]
@@ -195,9 +191,7 @@ def _route_enabled(config, route):
         )
         return providers and int(getattr(config, "NZB_DOWNLOADER", 3) or 0) != 3
     providers = bool(
-        getattr(config, "ENABLE_PUBLIC", False)
-        or getattr(config, "ENABLE_32P", False)
-        or (getattr(config, "ENABLE_TORZNAB", False) and _enabled_extra(getattr(config, "EXTRA_TORZNABS", None)))
+        (getattr(config, "ENABLE_TORZNAB", False) and _enabled_extra(getattr(config, "EXTRA_TORZNABS", None)))
         or prowlarr.configured(config)
     )
     return bool(

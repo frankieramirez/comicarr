@@ -21,7 +21,7 @@ from comicarr.app.manga.ledger import volume_numbers_match
 from comicarr.app.manga.parse import parse_in_series_context, parse_kwargs_for_series
 from comicarr.app.manga.sync import arm_manga_sync_job, next_interval_run
 from comicarr.app.search import engine as search
-from comicarr.app.search.engine import _build_manga_search_terms, manga_volume_search_terms
+from comicarr.app.search.engine import _build_manga_search_terms
 from comicarr.app.search.evaluation import manga_volume_satisfies
 from comicarr.app.search.rss_feeds import mangaCheck
 
@@ -220,22 +220,6 @@ def test_searchforissue_passes_manga_numbers_to_search_init():
         assert "content_type" in keywords
         assert "chapter_number" in keywords
         assert "volume_number" in keywords
-
-
-def test_manga_volume_search_terms_maps_volume_targets_to_the_real_name():
-    """Volume terms search bare AND match against the unsuffixed series name."""
-    volume = manga_volume_search_terms("One-Punch Man", None, "1")
-    assert volume == {"One-Punch Man v01": "One-Punch Man"}
-    # The mapped value is what the matcher compares against: the release
-    # "One-Punch Man v01 (2014) (Digital)" parses as "One-Punch Man", so
-    # comparing against the query term would fail every result.
-    assert volume["One-Punch Man v01"] == "One-Punch Man"
-
-    # A chapter target must NOT be marked -- "<series> c001" is a real search
-    # whose issue-number handling is unchanged.
-    assert manga_volume_search_terms("One Piece", "1161", None) == {}
-    # Neither number available: nothing to search bare.
-    assert manga_volume_search_terms("One Piece", None, None) == {}
 
 
 def test_manga_volume_satisfies_defers_to_the_ledger_comparison():

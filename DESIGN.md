@@ -68,7 +68,8 @@ button sets `aria-pressed`, and the pressed look keys off that attribute, so
 callers never choose classes by state. Use it for two to five mutually
 exclusive options; use `TabRow` for page-level views.
 `components/ui/toggle-chip.tsx` (`ToggleChip`) is the older mono chip and now
-survives only in Settings' mobile section row; do not add new uses. Status banners are `components/ui/callout.tsx`
+survives in Settings' mobile section row and the Releases mode bar and industry
+view; do not add new uses. Status banners are `components/ui/callout.tsx`
 (`Callout`) with `tone` `error` | `warning` | `success` | `info` — `--status-*`
 fill, a 30% `color-mix` border, and a tone-coloured icon. Body copy stays
 `text-foreground`. Error and warning use `role="alert"`.
@@ -194,9 +195,8 @@ rejects on-scale `2/4/6/10/14px` literals and leftover `rounded-[5px]`.
 
 ### Effects
 
-`.glass-nav`, `.gradient-brand`, `.page-transition`, `.scroll-fade-b`,
-`.shimmer`, `.custom-scrollbar`, `.scrollbar-hide` are the sanctioned effect
-utilities. `.shimmer` already honours `prefers-reduced-motion` — any new motion
+`.gradient-brand`, `.page-transition`, `.scroll-fade-b` and `.shimmer` are the
+sanctioned effect utilities, all defined in `frontend/src/index.css`. `.shimmer` already honours `prefers-reduced-motion` — any new motion
 utility must do the same.
 
 ## Anti-Patterns / What NOT to Do
@@ -268,11 +268,9 @@ target state — the rules above are the target state.
 
 | Drift | Extent | Impact |
 |-------|--------|--------|
-| Arbitrary `text-[Npx]` | 367 usages, 75 files | No typographic scale; v2 settled on 11/13/15px |
-| Inline `style={{ }}` | 190 attributes, 49 files | Tokens bypass the class layer |
-| Radix holdouts | `avatar.tsx`, `bubble.tsx`, `marker.tsx` + 3 deps | Two primitive libraries in one app |
-| Dead `components/custom/` | 6 files, 0 importers | Unlinted, unreachable code |
-| Dead `frontend/src/App.css` | 42 lines, imported nowhere | Vite scaffold leftover |
+| Arbitrary `text-[Npx]` | 474 usages, 98 files (2026-12-22) | No typographic scale; v2 settled on 11/13/15px |
+| Inline `style={{ }}` | 198 attributes, 60 files (2026-12-22) | Tokens bypass the class layer |
+| Radix holdouts | `avatar.tsx`, `bubble.tsx`, `marker.tsx` + 2 deps | Two primitive libraries in one app |
 | `--text-muted` contrast | 2.95:1 both themes | Decorative only; see below |
 
 `--text-muted` is for decorative separators (`/`, `·`) and 10px uppercase
@@ -296,9 +294,6 @@ design decision, not a bug fix.
 | Undefined `--card-shadow` | 1 utility, 2 components | Utility and usages deleted |
 | Radix-era accordion keyframes | 2 keyframes, 2 registrations | Deleted; Base UI animates via `transition-[height]` |
 | Dead `border-card-border` / unregistered `text-destructive-foreground` | 12 leftover `border-card-border` classes; destructive buttons had no foreground rule | Repointed to `border-border`; `--destructive-foreground` registered in both themes. Color utilities whose stem is not a `--color-*` key now fail `check_design_tokens.py`. |
-
-`--border-soft` is deliberately undefined. Its three call sites all write
-`var(--border-soft, var(--border))`, which stays valid without it.
 
 ### Verifying
 

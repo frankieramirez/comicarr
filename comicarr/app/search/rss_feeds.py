@@ -19,10 +19,8 @@
 
 import io
 import os
-import random
 import re
 import sys
-import time
 import urllib.parse
 from datetime import datetime
 
@@ -101,316 +99,6 @@ if parse_version(feedparser.__version__) < parse_version("6.0.0"):
     feedparser._FeedParserMixin._start_newznab_attr = _start_newznab_attr
 else:
     feedparser.mixin._FeedParserMixin._start_newznab_attr = _start_newznab_attr
-
-
-def torrents(pickfeed=None, seriesname=None, issue=None, feedinfo=None):
-    if pickfeed is None:
-        return
-
-    srchterm = None
-
-    if seriesname:
-        srchterm = re.sub(" ", "%20", seriesname)
-    if issue:
-        srchterm += "%20" + str(issue)
-
-    loopit = 1
-
-    if pickfeed == "Public":
-        pickfeed = "999"
-
-    lp = 0
-    totalcount = 0
-
-    link = []
-
-    feeddata = []
-    torthetpse = []
-    torthe32p = []
-    torinfo = {}
-
-    while lp < loopit:
-        if lp == 0 and loopit == 2:
-            pickfeed = "6"
-        elif lp == 1 and loopit == 2:
-            pickfeed = "999"
-
-        feedtype = None
-
-        if pickfeed == "1" and runtime.current().config.ENABLE_32P is True:
-            feed = (
-                "https://32pag.es/feeds.php?feed=torrents_all&user="
-                + feedinfo["user"]
-                + "&auth="
-                + feedinfo["auth"]
-                + "&passkey="
-                + feedinfo["passkey"]
-                + "&authkey="
-                + feedinfo["authkey"]
-            )
-            feedtype = " from the New Releases RSS Feed for comics"
-            verify = bool(runtime.current().config.VERIFY_32P)
-        elif pickfeed == "2" and srchterm is not None:
-            lp += 1
-            continue
-        elif pickfeed == "3":
-            lp += 1
-            continue
-        elif pickfeed == "4":
-            if any(
-                [
-                    runtime.current().config.USERNAME_32P is None,
-                    runtime.current().config.USERNAME_32P == "",
-                    runtime.current().config.PASSWORD_32P is None,
-                    runtime.current().config.PASSWORD_32P == "",
-                ]
-            ):
-                logger.error("[RSS] Warning - you NEED to enter in your 32P Username and Password to use this option.")
-                lp = +1
-                continue
-            if runtime.current().config.MODE_32P is False:
-                logger.warn(
-                    "[32P] Searching is not available in 32p Legacy mode. Switch to Auth mode to use the search functionality."
-                )
-                lp = +1
-                continue
-            return
-        elif pickfeed == "5" and srchterm is not None:
-            feed = (
-                search_service.DEMURL
-                + "files/?category=10&subcategory=All&language=0&seeded=2&external=2&query="
-                + str(srchterm)
-                + "&uid=0&out=rss"
-            )
-            verify = bool(runtime.current().config.PUBLIC_VERIFY)
-        elif pickfeed == "6":
-            feed = search_service.DEMURL + "rss/10.xml"
-            feedtype = " from the New Releases RSS Feed from Demonoid"
-            verify = bool(runtime.current().config.PUBLIC_VERIFY)
-        elif pickfeed == "999":
-            feed = search_service.WWTURL + "rss.php?cat=132,50"
-            feedtype = " from the New Releases RSS Feed from WorldWideTorrents"
-            verify = bool(runtime.current().config.PUBLIC_VERIFY)
-        elif int(pickfeed) >= 7 and feedinfo is not None and runtime.current().config.ENABLE_32P is True:
-            feed = (
-                "https://32pag.es/feeds.php?feed="
-                + feedinfo["feed"]
-                + "&user="
-                + feedinfo["user"]
-                + "&auth="
-                + feedinfo["auth"]
-                + "&passkey="
-                + feedinfo["passkey"]
-                + "&authkey="
-                + feedinfo["authkey"]
-                + "&name="
-                + feedinfo["feedname"]
-            )
-            feedtype = " from your Personal Notification Feed : " + feedinfo["feedname"]
-            verify = bool(runtime.current().config.VERIFY_32P)
-        else:
-            logger.error("invalid pickfeed denoted...")
-            return
-
-        if pickfeed == "5" or pickfeed == "6":
-            picksite = "DEM"
-        elif pickfeed == "999":
-            picksite = "WWT"
-        elif pickfeed == "1" or pickfeed == "4" or int(pickfeed) > 7:
-            picksite = "32P"
-
-        if all([pickfeed != "4", pickfeed != "3", pickfeed != "5"]):
-            ddos_protection = round(random.uniform(0, 15), 2)
-            time.sleep(ddos_protection)
-
-            logger.info("Now retrieving feed from %s" % picksite)
-            try:
-                headers = {"Accept-encoding": "gzip", "User-Agent": runtime.current().cv_headers["User-Agent"]}
-                cf_cookievalue = None
-                scraper = cfscrape.create_scraper()
-                if pickfeed == "999":
-                    if all([pickfeed == "999", runtime.current().wwt_cf_cookievalue is None]):
-                        try:
-                            cf_cookievalue, cf_user_agent = scraper.get_tokens(
-                                feed, user_agent=runtime.current().cv_headers["User-Agent"]
-                            )
-                        except Exception as e:
-                            logger.warn("[WWT-RSSFEED] Unable to retrieve RSS properly: %s" % e)
-                            lp += 1
-                            continue
-                        else:
-                            runtime.current().wwt_cf_cookievalue = cf_cookievalue
-                            cookievalue = cf_cookievalue
-                    elif pickfeed == "999":
-                        cookievalue = runtime.current().wwt_cf_cookievalue
-
-                    r = scraper.get(feed, verify=verify, cookies=cookievalue, headers=headers)
-                else:
-                    r = scraper.get(feed, verify=verify, headers=headers)
-            except Exception as e:
-                logger.warn("Error fetching RSS Feed Data from %s: %s" % (picksite, e))
-                lp += 1
-                continue
-
-            feedme = feedparser.parse(r.content)
-
-        i = 0
-
-        # pickfeed "4" (32P search) returns before the feed loop, so it never reaches here.
-        if pickfeed == "3":
-            pass
-        elif pickfeed == "5":
-            pass
-        elif pickfeed == "999":
-            for entry in feedme.entries:
-                tmpsz = entry.description
-                tmpsz_st = tmpsz.find("Size:") + 6
-                if "GB" in tmpsz[tmpsz_st:]:
-                    szform = "GB"
-                    sz = "G"
-                elif "MB" in tmpsz[tmpsz_st:]:
-                    szform = "MB"
-                    sz = "M"
-                linkwwt = urllib.parse.parse_qs(urllib.parse.urlparse(entry.link).query)["id"]
-                feeddata.append(
-                    {
-                        "site": picksite,
-                        "title": entry.title,
-                        "link": "".join(linkwwt),
-                        "pubdate": entry.updated,
-                        "size": common_numbers.human2bytes(
-                            str(tmpsz[tmpsz_st : tmpsz.find(szform, tmpsz_st) - 1]) + str(sz)
-                        ),
-                    }
-                )
-                i += 1
-        else:
-            for entry in feedme["entries"]:
-                if pickfeed == "6":
-                    tmpsz = feedme.entries[i].description
-                    tmpsz_st = tmpsz.find("Size")
-                    if tmpsz_st != -1:
-                        tmpsize = tmpsz[tmpsz_st : tmpsz_st + 14]
-                        if any(["GB" in tmpsize, "MB" in tmpsize, "KB" in tmpsize, "TB" in tmpsize]):
-                            tmp1 = tmpsz.find("MB", tmpsz_st)
-                            if tmp1 == -1:
-                                tmp1 = tmpsz.find("GB", tmpsz_st)
-                                if tmp1 == -1:
-                                    tmp1 = tmpsz.find("TB", tmpsz_st)
-                                    if tmp1 == -1:
-                                        tmp1 = tmpsz.find("KB", tmpsz_st)
-                            tmpsz_end = tmp1 + 2
-                            tmpsz_st += 7
-                    else:
-                        tmpsz = tmpsz[:80]
-                        tmpsz_st = tmpsz.rfind("|")
-                        if tmpsz_st != -1:
-                            tmpsz_end = tmpsz.find("<br />", tmpsz_st)
-                            tmpsize = tmpsz[tmpsz_st:tmpsz_end]
-                            if any(["GB" in tmpsize, "MB" in tmpsize, "KB" in tmpsize, "TB" in tmpsize]):
-                                tmp1 = tmpsz.find("MB", tmpsz_st)
-                                if tmp1 == -1:
-                                    tmp1 = tmpsz.find("GB", tmpsz_st)
-                                    if tmp1 == -1:
-                                        tmp1 = tmpsz.find("TB", tmpsz_st)
-                                        if tmp1 == -1:
-                                            tmp1 = tmpsz.find("KB", tmpsz_st)
-
-                            tmpsz_end = tmp1 + 2
-                            tmpsz_st += 2
-
-                    if "KB" in tmpsz[tmpsz_st:tmpsz_end]:
-                        szform = "KB"
-                        sz = "K"
-                    elif "GB" in tmpsz[tmpsz_st:tmpsz_end]:
-                        szform = "GB"
-                        sz = "G"
-                    elif "MB" in tmpsz[tmpsz_st:tmpsz_end]:
-                        szform = "MB"
-                        sz = "M"
-                    elif "TB" in tmpsz[tmpsz_st:tmpsz_end]:
-                        szform = "TB"
-                        sz = "T"
-                    tsize = common_numbers.human2bytes(
-                        str(tmpsz[tmpsz_st : tmpsz.find(szform, tmpsz_st) - 1]) + str(sz)
-                    )
-
-                    dt = feedme.entries[i].updated
-                    try:
-                        pd = datetime.strptime(dt[0:19], "%Y-%m-%dT%H:%M:%S")
-                        pdate = pd.strftime("%a, %d %b %Y %H:%M:%S") + " " + re.sub(":", "", dt[19:]).strip()
-                    except Exception:
-                        pdate = feedme.entries[i].updated
-
-                    feeddata.append(
-                        {
-                            "site": picksite,
-                            "title": feedme.entries[i].title,
-                            "link": str(re.sub("genid=", "", urllib.parse.urlparse(feedme.entries[i].link)[4]).strip()),
-                            "pubdate": pdate,
-                            "size": tsize,
-                        }
-                    )
-
-                elif pickfeed == "1" or int(pickfeed) > 7:
-                    feedme.entries[i].description
-                    st_pub = feedme.entries[i].title.find("(")
-                    st_end = feedme.entries[i].title.find(")")
-                    feedme.entries[i].title[st_pub + 1 : st_end]
-                    vol_find = feedme.entries[i].title.find("vol.")
-                    series = feedme.entries[i].title[st_end + 1 : vol_find].strip()
-                    series = re.sub("&amp;", "&", series).strip()
-                    iss_st = feedme.entries[i].title.find(" - ", vol_find)
-                    vol = re.sub(r"\.", "", feedme.entries[i].title[vol_find:iss_st]).strip()
-                    issue = feedme.entries[i].title[iss_st + 3 :].strip()
-
-                    try:
-                        justdigits = feedme.entries[i].torrent_contentlength
-                    except Exception:
-                        justdigits = "0"
-
-                    seeddigits = 0
-
-                    if int(runtime.current().config.MINSEEDS) >= int(seeddigits):
-                        link = feedme.entries[i].link
-                        link = re.sub("&amp", "&", link)
-                        link = re.sub("&amp;", "&", link)
-                        linkst = link.find("&id")
-                        linken = link.find("&", linkst + 1)
-                        if linken == -1:
-                            linken = len(link)
-                        newlink = re.sub("&id=", "", link[linkst:linken]).strip()
-                        feeddata.append(
-                            {
-                                "site": picksite,
-                                "title": series.lstrip() + " " + vol + " #" + issue,
-                                "volume": vol,
-                                "issue": issue,
-                                "link": newlink,
-                                "pubdate": feedme.entries[i].updated,
-                                "size": justdigits,
-                            }
-                        )
-
-                i += 1
-
-        if feedtype is None:
-            logger.info("[" + picksite + "] there were " + str(i) + " results..")
-        else:
-            logger.info("[" + picksite + "] there were " + str(i) + " results" + feedtype)
-
-        totalcount += i
-        lp += 1
-
-    if not seriesname:
-        rssdbupdate(feeddata, totalcount, "torrent")
-    else:
-        if pickfeed == "4":
-            torinfo["entries"] = torthe32p
-        else:
-            torinfo["entries"] = torthetpse
-        return torinfo
-    return
 
 
 def ddl(forcerss=False):
@@ -884,7 +572,6 @@ def nzbdbsearch(
             Column("ComicName_Filesafe", Text),
             Column("AllowPacks", Text),
             Column("OneOff", Integer),
-            Column("TorrentID_32P", Text),
             Column("DigitalDate", Text),
             Column("BookType", Text),
             Column("Ignore_Booktype", Text),
@@ -929,10 +616,9 @@ def nzbdbsearch(
                         "ComicName_Filesafe": row_tuple[17],
                         "AllowPacks": row_tuple[18],
                         "OneOff": row_tuple[19],
-                        "TorrentID_32P": row_tuple[20],
-                        "DigitalDate": row_tuple[21],
-                        "BookType": row_tuple[22],
-                        "Ignore_Booktype": row_tuple[23],
+                        "DigitalDate": row_tuple[20],
+                        "BookType": row_tuple[21],
+                        "Ignore_Booktype": row_tuple[22],
                     }
                     if dialect_insert is not None:
                         ins = dialect_insert(variable_table).values(**row_dict)
@@ -1050,7 +736,6 @@ def nzbdbsearch(
                                 "ComicName_Filesafe": nzb["ComicName_Filesafe"],
                                 "AllowPacks": nzb["AllowPacks"] in (1, "1"),
                                 "OneOff": bool(nzb["OneOff"]),
-                                "TorrentID_32P": nzb["TorrentID_32P"],
                                 "DigitalDate": nzb["DigitalDate"],
                                 "booktype": nzb["BookType"],
                                 "ignore_booktype": nzb["Ignore_Booktype"] in (1, "1", True),
@@ -1224,158 +909,68 @@ def torsend2client(seriesname, issue, seriesyear, linkit, site, pubhash=None, co
             logger.error("No Local Watch Directory or Seedbox Watch Directory specified. Set it and try again.")
             return "fail"
 
-    cf_cookievalue = None
-    if site == "32P":
-        # 32P shut down; the integration was removed (ADR-0007, #1404).
-        logger.warn("[32P] 32P is no longer available, so this torrent cannot be downloaded.")
-        return "fail"
+    headers = {"Accept-encoding": "gzip", "User-Agent": str(runtime.current().user_agent)}
+    url = linkit
 
-    if site == "DEM":
-        url = search_service.torrent_create("DEM", linkit)
+    try:
+        from requests.packages.urllib3 import disable_warnings
 
-        if url.startswith("https"):
-            dem_referrer = search_service.DEMURL + "files/download/"
-        else:
-            dem_referrer = "http" + search_service.DEMURL[5:] + "files/download/"
-
-        headers = {"Accept-encoding": "gzip", "User-Agent": str(runtime.current().user_agent), "Referer": dem_referrer}
-
-        logger.fdebug("Grabbing torrent from url:" + str(url))
-
-        payload = None
-        verify = False
-
-    elif site == "WWT":
-        url = search_service.torrent_create("WWT", linkit)
-
-        if url.startswith("https"):
-            wwt_referrer = search_service.WWTURL
-        else:
-            wwt_referrer = "http" + search_service.WWTURL[5:]
-
-        headers = {
-            "Accept-encoding": "gzip",
-            "User-Agent": runtime.current().cv_headers["User-Agent"],
-            "Referer": wwt_referrer,
-        }
-
-        logger.fdebug("Grabbing torrent [id:" + str(linkit) + "] from url:" + str(url))
-
-        payload = {"id": linkit}
-        verify = False
-
-    else:
-        headers = {"Accept-encoding": "gzip", "User-Agent": str(runtime.current().user_agent)}
-
-        url = linkit
-
-        payload = None
-        verify = False
-
-    if site != "Public Torrents" and site != "32P":
-        if not verify:
-            try:
-                from requests.packages.urllib3 import disable_warnings
-
-                disable_warnings()
-            except ImportError:
-                requests.packages.urllib3.disable_warnings()
-                try:
-                    import urllib3
-
-                    urllib3.disable_warnings()
-                except ImportError:
-                    logger.warn("[EPIC FAILURE] Cannot load the requests module")
-                    return "fail"
-
+        disable_warnings()
+    except ImportError:
+        requests.packages.urllib3.disable_warnings()
         try:
-            scraper = cfscrape.create_scraper()
-            if site == "WWT":
-                if runtime.current().wwt_cf_cookievalue is None:
-                    cf_cookievalue, cf_user_agent = scraper.get_tokens(
-                        url, user_agent=runtime.current().cv_headers["User-Agent"]
-                    )
-                    runtime.current().wwt_cf_cookievalue = cf_cookievalue
-                r = scraper.get(
-                    url,
-                    params=payload,
-                    cookies=runtime.current().wwt_cf_cookievalue,
-                    verify=verify,
-                    stream=True,
-                    headers=headers,
-                )
-            else:
-                if url.startswith("magnet"):
-                    logger.info("[TORRENT] Magnet url do not scrape.")
-                    linkit = filepath = url
-                    logger.fdebug("[TORRENT] Grabbed magnet link: %s" % linkit)
-                else:
-                    r = scraper.get(
-                        url, params=payload, verify=verify, stream=True, headers=headers, allow_redirects=False
-                    )
-                    if r.status_code in REDIRECT_STATUS_CODES:
-                        # requests' own reading of the header: a UTF-8 Location arrives latin-1 decoded.
-                        redir_url = scraper.get_redirect_target(r)
-                        if not redir_url:
-                            r.close()
-                            logger.warn("[TORRENT] Redirect without a Location fetching the torrent from %s" % site)
-                            return "fail"
-                        if redir_url.startswith("magnet:"):
-                            logger.info("[TORRENT] Got a magnet url from redirect.")
-                            linkit = filepath = redir_url
-                            logger.fdebug("[TORRENT] Grabbed magnet link: %s" % linkit)
-                        else:
-                            # A Location with a scheme is requested as given, as before; a relative one is resolved
-                            # against the URL that sent it.
-                            if not urllib.parse.urlsplit(redir_url).scheme:
-                                redir_url = urllib.parse.urljoin(r.url, redir_url)
-                            # requests follows any further redirects. One of them can lead to a magnet link (an
-                            # indexer manager in front of an indexer proxy), which requests cannot open; the
-                            # adapter ends the chain there and hands the link back as the response's URL.
-                            scraper.mount("magnet:", _MagnetLinkAdapter())
-                            r = scraper.get(redir_url, stream=True)
-                            if r.url.startswith("magnet:"):
-                                logger.info("[TORRENT] Got a magnet url from redirect.")
-                                linkit = filepath = r.url
-                                logger.fdebug("[TORRENT] Grabbed magnet link: %s" % linkit)
-        except Exception as e:
-            logger.warn("[TORRENT] Error fetching data from %s (%s): %s" % (site, url, e))
+            import urllib3
+
+            urllib3.disable_warnings()
+        except ImportError:
+            logger.warn("[EPIC FAILURE] Cannot load the requests module")
             return "fail"
 
-        if not filepath.startswith("magnet:"):
-            if any([site == "DEM", site == "WWT"]) and any(
-                [str(r.status_code) == "403", str(r.status_code) == "404", str(r.status_code) == "503"]
-            ):
-                if str(r.status_code) != "503":
-                    logger.warn("Unable to download from " + site + " [" + str(r.status_code) + "]")
-                    url = search_service.torrent_create(site, linkit, True)
-                    logger.fdebug("Trying alternate url: " + str(url))
-                    try:
-                        r = requests.get(url, params=payload, verify=verify, stream=True, headers=headers, timeout=30)
-
-                    except Exception:
-                        return "fail"
+    try:
+        scraper = cfscrape.create_scraper()
+        if url.startswith("magnet"):
+            logger.info("[TORRENT] Magnet url do not scrape.")
+            linkit = filepath = url
+            logger.fdebug("[TORRENT] Grabbed magnet link: %s" % linkit)
+        else:
+            r = scraper.get(url, verify=False, stream=True, headers=headers, allow_redirects=False)
+            if r.status_code in REDIRECT_STATUS_CODES:
+                # requests' own reading of the header: a UTF-8 Location arrives latin-1 decoded.
+                redir_url = scraper.get_redirect_target(r)
+                if not redir_url:
+                    r.close()
+                    logger.warn("[TORRENT] Redirect without a Location fetching the torrent from %s" % site)
+                    return "fail"
+                if redir_url.startswith("magnet:"):
+                    logger.info("[TORRENT] Got a magnet url from redirect.")
+                    linkit = filepath = redir_url
+                    logger.fdebug("[TORRENT] Grabbed magnet link: %s" % linkit)
                 else:
-                    logger.warn("Cloudflare protection online for " + site + ". Attempting to bypass...")
-                    try:
-                        scraper = cfscrape.create_scraper()
-                        cf_cookievalue, cf_user_agent = cfscrape.get_cookie_string(url)
-                        headers = {"Accept-encoding": "gzip", "User-Agent": cf_user_agent}
+                    # A Location with a scheme is requested as given, as before; a relative one is resolved
+                    # against the URL that sent it.
+                    if not urllib.parse.urlsplit(redir_url).scheme:
+                        redir_url = urllib.parse.urljoin(r.url, redir_url)
+                    # requests follows any further redirects. One of them can lead to a magnet link (an
+                    # indexer manager in front of an indexer proxy), which requests cannot open; the
+                    # adapter ends the chain there and hands the link back as the response's URL.
+                    scraper.mount("magnet:", _MagnetLinkAdapter())
+                    r = scraper.get(redir_url, stream=True)
+                    if r.url.startswith("magnet:"):
+                        logger.info("[TORRENT] Got a magnet url from redirect.")
+                        linkit = filepath = r.url
+                        logger.fdebug("[TORRENT] Grabbed magnet link: %s" % linkit)
+    except Exception as e:
+        logger.warn("[TORRENT] Error fetching data from %s (%s): %s" % (site, url, e))
+        return "fail"
 
-                        r = scraper.get(url, verify=verify, cookies=cf_cookievalue, stream=True, headers=headers)
-                    except Exception:
-                        return "fail"
+    if not filepath.startswith("magnet:"):
+        with open(filepath, "wb") as f:
+            for chunk in r.iter_content(chunk_size=1024):
+                if chunk:
+                    f.write(chunk)
+                    f.flush()
 
-            with open(filepath, "wb") as f:
-                for chunk in r.iter_content(chunk_size=1024):
-                    if chunk:
-                        f.write(chunk)
-                        f.flush()
-
-            logger.fdebug("[" + site + "] Saved torrent file to : " + filepath)
-    else:
-        if site != "32P":
-            filepath = linkit
+        logger.fdebug("[" + site + "] Saved torrent file to : " + filepath)
 
     if runtime.current().use_utorrent:
         uTC = utorrent.utorrentclient()
@@ -1493,15 +1088,6 @@ def torsend2client(seriesname, issue, seriesyear, linkit, site, pubhash=None, co
             from comicarr.app.downloads import seedbox
 
             return seedbox.put_torrent(filepath, filename)
-
-
-def delete_cache_entry(id):
-    with db.get_engine().begin() as conn:
-        stmt = rssdb.delete().where(
-            rssdb.c.Link == id,
-            rssdb.c.Site == "32P",
-        )
-        conn.execute(stmt)
 
 
 if __name__ == "__main__":

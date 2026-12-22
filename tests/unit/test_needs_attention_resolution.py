@@ -11,7 +11,6 @@
 
 Seams under test (agreed):
   1. attention.read / journal.stamp_resolution
-  2. ignore_issue intent helper
   3. search_issue scoped entry
   4. attention.resolve actions: retry / search-again / stop-wanting / import
   5. acquisition_repair evidence skips resolved statuses
@@ -42,7 +41,6 @@ from comicarr.app.core.tables import annuals, comics, failed, issues, metadata, 
 from comicarr.app.downloads import journal, postprocessing
 from comicarr.app.downloads import service as dl_service
 from comicarr.app.search import service as search_service
-from comicarr.app.series import queries as series_queries
 from comicarr.app.system.acquisition_repair import RepairService
 
 
@@ -280,25 +278,6 @@ def test_snatched_against_failed_resets_and_wins():
     assert row["stage"] == journal.SNATCHED
     assert row["fail_reason"] is None
     assert row.get("status") is None  # reset clears resolution stamp for new attempt
-
-
-# ---------------------------------------------------------------------------
-# 2. ignore_issue
-# ---------------------------------------------------------------------------
-
-
-def test_ignore_issue_sets_ignored_intent_and_status():
-    _seed_issue(status="Failed")
-    series_queries.ignore_issue("1001", "operator")
-    row = _issue_row()
-    assert row["AcquisitionIntent"] == "ignored"
-    assert row["Status"] == "Ignored"
-
-
-def test_ignore_issue_requires_audit_identity():
-    _seed_issue()
-    with pytest.raises(ValueError, match="audit identity"):
-        series_queries.ignore_issue("1001", "")
 
 
 # ---------------------------------------------------------------------------

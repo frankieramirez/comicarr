@@ -238,7 +238,6 @@ def test_usenet_candidate_is_checked_by_name(monkeypatch, provider_stat):
     "nzbprov, provider_type, use_blackhole",
     [
         ("torznab", "torznab", False),
-        ("32P", "torrent", False),
         ("DDL(GetComics)", "DDL", False),
         ("newznab", "newznab", True),
     ],

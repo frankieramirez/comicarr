@@ -1543,16 +1543,6 @@ def persist_scheduler_event(event):
     return True
 
 
-def register_scheduler_health_listener(scheduler):
-    """Register the durable listener once per scheduler instance."""
-    if scheduler.__dict__.get("_comicarr_health_listener", False):
-        return False
-    mask = EVENT_JOB_EXECUTED | EVENT_JOB_ERROR | EVENT_JOB_MISSED | EVENT_JOB_MAX_INSTANCES
-    scheduler.add_listener(persist_scheduler_event, mask)
-    scheduler._comicarr_health_listener = True
-    return True
-
-
 def get_startup_diagnostics(ctx, include_acquisition=True):
     """Return startup diagnostics (db empty, migration dismissed).
 

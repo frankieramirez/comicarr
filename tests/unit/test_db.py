@@ -9,13 +9,13 @@ from sqlalchemy.exc import OperationalError
 
 from comicarr.app.core import runtime
 from comicarr.app.core.db import (
-    DBConnection,
     _convert_positional_to_named,
     _get_database_url,
     _mask_password,
     ci_compare,
     get_dialect,
     get_engine,
+    raw_select_all,
     shutdown_engine,
     upsert,
 )
@@ -141,94 +141,6 @@ class TestParamConversion:
 
 
 # ---------------------------------------------------------------------------
-# DBConnection shim
-# ---------------------------------------------------------------------------
-
-
-class TestDBConnectionShim:
-    @pytest.fixture(autouse=True)
-    def _setup_tables(self):
-        engine = get_engine()
-        metadata.create_all(engine)
-
-    def test_action_insert(self):
-        db = DBConnection()
-        db.action(
-            "INSERT INTO comics (ComicID, ComicName) VALUES (?, ?)",
-            ["test1", "Test Comic"],
-        )
-        rows = db.select("SELECT ComicID, ComicName FROM comics WHERE ComicID = ?", ["test1"])
-        assert len(rows) == 1
-        assert rows[0]["ComicID"] == "test1"
-        assert rows[0]["ComicName"] == "Test Comic"
-
-    def test_select_returns_list_of_dicts(self):
-        db = DBConnection()
-        db.action("INSERT INTO comics (ComicID, ComicName) VALUES (?, ?)", ["d1", "Dict Test"])
-        rows = db.select("SELECT * FROM comics WHERE ComicID = ?", ["d1"])
-        assert isinstance(rows, list)
-        assert isinstance(rows[0], dict)
-        assert rows[0]["ComicID"] == "d1"
-
-    def test_selectone_returns_dict(self):
-        db = DBConnection()
-        db.action("INSERT INTO comics (ComicID, ComicName) VALUES (?, ?)", ["s1", "Single"])
-        row = db.selectone("SELECT * FROM comics WHERE ComicID = ?", ["s1"])
-        assert isinstance(row, dict)
-        assert row["ComicName"] == "Single"
-
-    def test_selectone_empty_returns_list(self):
-        db = DBConnection()
-        row = db.selectone("SELECT * FROM comics WHERE ComicID = ?", ["nonexistent"])
-        assert row == []
-
-    def test_select_empty_returns_empty_list(self):
-        db = DBConnection()
-        rows = db.select("SELECT * FROM comics WHERE ComicID = ?", ["nonexistent"])
-        assert rows == []
-
-    def test_action_update(self):
-        db = DBConnection()
-        db.action("INSERT INTO comics (ComicID, ComicName) VALUES (?, ?)", ["u1", "Before"])
-        db.action("UPDATE comics SET ComicName = ? WHERE ComicID = ?", ["After", "u1"])
-        rows = db.select("SELECT ComicName FROM comics WHERE ComicID = ?", ["u1"])
-        assert rows[0]["ComicName"] == "After"
-
-    def test_action_delete(self):
-        db = DBConnection()
-        db.action("INSERT INTO comics (ComicID, ComicName) VALUES (?, ?)", ["del1", "Delete Me"])
-        db.action("DELETE FROM comics WHERE ComicID = ?", ["del1"])
-        rows = db.select("SELECT * FROM comics WHERE ComicID = ?", ["del1"])
-        assert rows == []
-
-    def test_action_no_args(self):
-        db = DBConnection()
-        db.action("INSERT INTO comics (ComicID, ComicName) VALUES ('na1', 'No Args')")
-        rows = db.select("SELECT * FROM comics WHERE ComicID = 'na1'")
-        assert len(rows) == 1
-
-    def test_action_none_query_is_noop(self):
-        db = DBConnection()
-        db.action(None)  # Should not raise
-
-    def test_fetch_none_query_returns_none(self):
-        db = DBConnection()
-        result = db.fetch(None)
-        assert result is None
-
-    def test_executemany(self):
-        db = DBConnection()
-        db.action(
-            "INSERT INTO comics (ComicID, ComicName) VALUES (?, ?)",
-            [("em1", "Batch 1"), ("em2", "Batch 2"), ("em3", "Batch 3")],
-            executemany=True,
-        )
-        rows = db.select("SELECT ComicID FROM comics ORDER BY ComicID")
-        assert len(rows) == 3
-        assert rows[0]["ComicID"] == "em1"
-
-
-# ---------------------------------------------------------------------------
 # Upsert
 # ---------------------------------------------------------------------------
 
@@ -241,16 +153,14 @@ class TestUpsert:
 
     def test_upsert_insert(self):
         upsert("comics", {"ComicName": "New Comic"}, {"ComicID": "up1"})
-        db = DBConnection()
-        rows = db.select("SELECT * FROM comics WHERE ComicID = ?", ["up1"])
+        rows = raw_select_all("SELECT * FROM comics WHERE ComicID = ?", ["up1"])
         assert len(rows) == 1
         assert rows[0]["ComicName"] == "New Comic"
 
     def test_upsert_update(self):
         upsert("comics", {"ComicName": "Original"}, {"ComicID": "up2"})
         upsert("comics", {"ComicName": "Updated"}, {"ComicID": "up2"})
-        db = DBConnection()
-        rows = db.select("SELECT * FROM comics WHERE ComicID = ?", ["up2"])
+        rows = raw_select_all("SELECT * FROM comics WHERE ComicID = ?", ["up2"])
         assert len(rows) == 1
         assert rows[0]["ComicName"] == "Updated"
 
@@ -265,16 +175,14 @@ class TestUpsert:
             {"COMIC": "Batman", "STATUS": "Downloaded"},
             {"ComicID": "c1", "IssueID": "i1"},
         )
-        db = DBConnection()
-        rows = db.select("SELECT STATUS FROM weekly WHERE ComicID = ? AND IssueID = ?", ["c1", "i1"])
+        rows = raw_select_all("SELECT STATUS FROM weekly WHERE ComicID = ? AND IssueID = ?", ["c1", "i1"])
         assert len(rows) == 1
         assert rows[0]["STATUS"] == "Downloaded"
 
     def test_upsert_issues(self):
         upsert("issues", {"ComicName": "Test", "Status": "Wanted"}, {"IssueID": "iss1"})
         upsert("issues", {"ComicName": "Test", "Status": "Downloaded"}, {"IssueID": "iss1"})
-        db = DBConnection()
-        rows = db.select("SELECT Status FROM issues WHERE IssueID = ?", ["iss1"])
+        rows = raw_select_all("SELECT Status FROM issues WHERE IssueID = ?", ["iss1"])
         assert len(rows) == 1
         assert rows[0]["Status"] == "Downloaded"
 
@@ -313,8 +221,7 @@ class TestThreadSafety:
 
         def reader():
             try:
-                db = DBConnection()
-                db.select("SELECT * FROM comics")
+                raw_select_all("SELECT * FROM comics")
             except Exception as e:
                 errors.append(e)
 

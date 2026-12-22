@@ -6,7 +6,7 @@ import sqlite3
 import sys
 import tempfile
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -258,56 +258,6 @@ def temp_db(tmp_path) -> str:
     conn.close()
 
     yield str(db_path)
-
-
-@pytest.fixture
-def mock_db_connection(temp_db):
-    """
-    Create a mock database connection using the temp database.
-
-    This patches comicarr.app.core.db.DBConnection to use the temp database.
-    """
-    with patch("comicarr.app.core.db.DBConnection") as mock_class:
-        # Create a real connection to the temp db
-        conn = sqlite3.connect(temp_db)
-        conn.row_factory = sqlite3.Row
-
-        mock_instance = MagicMock()
-
-        def mock_select(query, args=None):
-            cursor = conn.cursor()
-            if args:
-                cursor.execute(query, args)
-            else:
-                cursor.execute(query)
-            rows = cursor.fetchall()
-            return [dict(row) for row in rows]
-
-        def mock_selectone(query, args=None):
-            result = mock_select(query, args)
-            return result[0] if result else None
-
-        def mock_action(query, args=None):
-            cursor = conn.cursor()
-            if args:
-                cursor.execute(query, args)
-            else:
-                cursor.execute(query)
-            conn.commit()
-            return cursor.lastrowid
-
-        mock_instance.select = mock_select
-        mock_instance.selectone = mock_selectone
-        mock_instance.action = mock_action
-        mock_instance.connection = conn
-
-        mock_class.return_value = mock_instance
-        mock_class.return_value.__enter__ = MagicMock(return_value=mock_instance)
-        mock_class.return_value.__exit__ = MagicMock(return_value=False)
-
-        yield mock_instance
-
-        conn.close()
 
 
 # =============================================================================

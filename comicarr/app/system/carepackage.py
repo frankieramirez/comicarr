@@ -37,7 +37,6 @@ _LEGACY_32P_CREDENTIAL_LINE_PATTERN = re.compile(
     r"\buid\s*:\s*[^/\r\n]+\s*/\s*authkey\s*:\s*[^/\r\n]+\s*/\s*passkey\s*:\s*\S+",
     re.IGNORECASE,
 )
-_RUNTIME_32P_CREDENTIAL_FIELDS = ("auth", "authkey", "passkey")
 
 
 _SECRET_ENV_PATTERNS = (
@@ -75,6 +74,9 @@ class carePackage(object):
         base = set(config_module.ENCRYPTED_CONFIG_ITEMS.values())
         extras = {
             ("Interface", "http_password"),
+            # Mylar3 tablet sync: nothing reads it, but old files still hold it.
+            ("Tablet", "tab_pass"),
+            ("Tablet", "tab_user"),
             ("SABnzbd", "sab_username"),
             ("NZBGet", "nzbget_username"),
             ("NZBsu", "nzbsu_apikey"),
@@ -112,20 +114,6 @@ class carePackage(object):
             ("DDL", "http_proxy"),
             ("DDL", "https_proxy"),
         }
-
-    def _collect_runtime_secrets(self):
-        """Add derived 32P tokens that are not persisted in config.ini."""
-        runtime_32p_keys = runtime.current().keys_32p
-        if not isinstance(runtime_32p_keys, dict):
-            return
-
-        for key in _RUNTIME_32P_CREDENTIAL_FIELDS:
-            value = runtime_32p_keys.get(key)
-            if value is None:
-                continue
-            secret = str(value)
-            if secret and secret != "None" and secret not in self.keylist:
-                self.keylist.append(secret)
 
     def loaders(self):
         self.cleaned_config()
@@ -342,7 +330,6 @@ class carePackage(object):
             logger.warn("Error writing configuration file: %s" % e)
 
     def panicbutton(self):
-        self._collect_runtime_secrets()
         redaction_keys = sorted(
             (key for key in self.keylist if len(key) > 4 and not key.isdigit()),
             key=len,

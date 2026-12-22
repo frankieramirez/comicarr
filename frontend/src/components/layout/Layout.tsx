@@ -11,7 +11,7 @@ import { useAiStatus } from "@/hooks/useAiStatus";
 import { useLazyModule } from "@/hooks/useLazyModule";
 import { useVersionInfo } from "@/hooks/useVersion";
 import { Bell } from "lucide-react";
-import { isMockEnabled } from "@/lib/mockData";
+import { isMockEnabled } from "@/lib/mockMode";
 
 const FULL_BLEED_ROUTES = [
   "/",

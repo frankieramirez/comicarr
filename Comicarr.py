@@ -203,7 +203,6 @@ def main():
     parser_maintenance.add_argument(
         "-care", "--carepackage", default=False, action="store_true", help="generate a carepackage"
     )  # , default=argparse.SUPPRESS)
-    # parser_maintenance.add_argument('-it', '--importtext', action='store', help='Import a specified text file into current db')
 
     args = vars(parser.parse_args())
 
@@ -442,6 +441,7 @@ def main():
         or any(
             [
                 args_exportjson,
+                args_importdatabase,
                 args_importjson,
                 args_update is True,
                 args_importstatus is True,
@@ -490,12 +490,6 @@ def main():
                 )
                 ij = maintenance.Maintenance("json-import", file=maintenance_path)
                 ij.json_import()
-            # elif args_importtext:
-            #    #for attempted file re-import (list format)
-            #    maintenance_path = args_importtext
-            #    logger.info('%s file indicated as being in list format - path accepted as %s' % (loggermode, maintenance_path))
-            #    it = maintenance.Maintenance('list-import', file=maintenance_path)
-            #    t = it.list_import()
             elif args_exportjson:
                 # for export of db comicid's in json format
                 maintenance_path = args_exportjson

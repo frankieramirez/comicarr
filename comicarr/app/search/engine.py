@@ -30,7 +30,6 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from email.utils import parsedate_to_datetime
 from operator import itemgetter
@@ -63,7 +62,6 @@ from comicarr.app.core.tables import (
     storyarcs,
     weekly,
 )
-from comicarr.app.core.workers import submit_background_future
 from comicarr.app.downloads import failed, getcomics, handoff, nzbget, sabnzbd, snatch_record
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.ddl import external_server as exs
@@ -89,7 +87,6 @@ from comicarr.app.search.provider_config import provider_enabled, split_newznab_
 from comicarr.app.series import service as series_service
 from comicarr.app.system import service as system_service
 
-_search_executor = None
 _indexer_cooldowns = {}
 _indexer_cooldown_lock = Lock()
 
@@ -130,17 +127,6 @@ def _cool_down_indexer(key, provider, retry_after):
     )
 
 
-def get_search_executor():
-    """
-    Get the module-level ThreadPoolExecutor for parallel searches.
-    Creates the executor lazily on first use.
-    """
-    global _search_executor
-    if _search_executor is None:
-        _search_executor = ThreadPoolExecutor(max_workers=5, thread_name_prefix="search_worker")
-    return _search_executor
-
-
 def _wanted_candidate_rows(table, statuses, *extra_conditions):
     """Load candidate and series state together for bulk eligibility checks."""
     stmt = (
@@ -153,62 +139,6 @@ def _wanted_candidate_rows(table, statuses, *extra_conditions):
         .where(table.c.Status.in_(statuses), *extra_conditions)
     )
     return db.select_all(stmt)
-
-
-def parallel_search_providers(scarios_list, timeout=120):
-    """
-    Search multiple providers in parallel and return the first successful result.
-
-    Args:
-        scarios_list: List of scarios dicts, each containing parameters for one provider
-        timeout: Maximum time to wait for all searches (seconds)
-
-    Returns:
-        The first successful findit result, or {'status': False} if none succeed
-    """
-    if not scarios_list:
-        return {"status": False}
-
-    if len(scarios_list) == 1:
-        try:
-            return search_the_matrix(scarios_list[0])
-        except Exception as e:
-            logger.warn("Search error: %s" % redact_sensitive_text(e))
-            return {"status": False}
-
-    executor = get_search_executor()
-    futures = {}
-
-    for scarios in scarios_list:
-        provider_name = list(scarios.get("current_prov", {}).keys())[0] if scarios.get("current_prov") else "unknown"
-        future = submit_background_future(
-            executor,
-            search_the_matrix,
-            args=(scarios,),
-            name="provider-search:%s" % provider_name,
-        )
-        futures[future] = provider_name
-
-    logger.fdebug(f"[PARALLEL-SEARCH] Submitted {len(futures)} provider searches in parallel")
-
-    try:
-        for future in as_completed(futures, timeout=timeout):
-            provider_name = futures[future]
-            try:
-                result = future.result()
-                if result.get("status") is True:
-                    logger.info(f"[PARALLEL-SEARCH] Found result from {provider_name}")
-                    for f in futures:
-                        if f != future and not f.done():
-                            f.cancel()
-                    return result
-            except Exception as e:
-                logger.warn("[PARALLEL-SEARCH] Error from %s: %s" % (provider_name, redact_sensitive_text(e)))
-                continue
-    except TimeoutError:
-        logger.warn("[PARALLEL-SEARCH] Search timeout exceeded")
-
-    return {"status": False}
 
 
 _http_session = None
@@ -388,7 +318,6 @@ def _search_init(
     allow_packs=None,
     oneoff=False,
     manual=False,
-    torrentid_32p=None,
     digitaldate=None,
     booktype=None,
     ignore_booktype=False,
@@ -673,17 +602,6 @@ def _search_init(
                         }
                     else:
                         searchprov["DDL(External)"]["active"] = True
-                elif prov_order[prov_count] == "public torrents" and not provider_blocked:
-                    if "Public Torrents" not in searchprov.keys():
-                        searchprov["Public Torrents"] = {
-                            "id": runtime.current().provider_start_id + 1,
-                            "type": "torrent",
-                            "lastrun": 0,
-                            "active": True,
-                            "hits": 0,
-                        }
-                    else:
-                        searchprov["Public Torrents"]["active"] = True
                 elif "torznab" in prov_order[prov_count]:
                     fnd = False
                     for nninfo in provider_list["torznab_info"]:
@@ -856,10 +774,8 @@ def _search_init(
                         "".join(current_prov.keys()) not in checked_once,
                     ]
                 ) and "".join(current_prov.keys()) in (
-                    "32P",
                     "DDL(GetComics)",
                     "DDL(External)",
-                    "Public Torrents",
                     "experimental",
                 ):
                     logger.fdebug("check_once check.")
@@ -965,12 +881,6 @@ def _search_init(
             )
         else:
             logger.fdebug("Could not find issue doing a manual search via : %s" % searchmode)
-        if current_prov.get("32P"):
-            if runtime.current().config.MODE_32P == 0:
-                return findit, "None"
-            elif runtime.current().config.MODE_32P == 1 and searchmode == "api":
-                return findit, "None"
-
         if not _ai_expanded and ComicID is not None:
             try:
                 from comicarr.app.ai.search_expansion import (
@@ -1017,7 +927,6 @@ def _search_init(
                         allow_packs=allow_packs,
                         oneoff=oneoff,
                         manual=manual,
-                        torrentid_32p=torrentid_32p,
                         digitaldate=digitaldate,
                         booktype=booktype,
                         ignore_booktype=ignore_booktype,
@@ -1128,7 +1037,6 @@ def NZB_SEARCH(
     cmloopit=None,
     manual=False,
     torznab_host=None,
-    torrentid_32p=None,
     digitaldate=None,
     booktype=None,
     chktpb=0,
@@ -1325,7 +1233,7 @@ def NZB_SEARCH(
         # (the retired "experimental" one did) must end as "no results"
         # instead of raising UnboundLocalError and aborting the issue search.
         verified_matches = "no results"
-        if any([nzbprov == "Public Torrents", "DDL" in nzbprov, nzbprov == "experimental"]):
+        if "DDL" in nzbprov or nzbprov == "experimental":
             findloop = 99
 
         if done is True:
@@ -1746,11 +1654,6 @@ def verification(verified_matches, is_info):
         # them was logged under an earlier entry's nzbid.
         for verified_index, verified in enumerate(verified_matches):
             if verified["downloadit"]:
-                try:
-                    if verified["chkit"]:
-                        search_service.checkthe_id(is_info["ComicID"], verified["chkit"])
-                except Exception:
-                    pass
                 # nzbname_create() reads ComicName, IssueNumber and comyear off
                 # info[0] for the blackhole name, so it needs the candidate being
                 # tried for the same reason searcher() below does.
@@ -2318,7 +2221,6 @@ def searchforissue(
                             AlternateSearch = None
                             UseFuzzy = None
                             ComicVersion = comic["Volume"]
-                            TorrentID_32p = None
                             booktype = comic["Type"]
                             ignore_booktype = False
                         else:
@@ -2328,7 +2230,6 @@ def searchforissue(
                             AlternateSearch = comic["AlternateSearch"]
                             UseFuzzy = comic["UseFuzzy"]
                             ComicVersion = comic["ComicVersion"]
-                            TorrentID_32p = comic["TorrentID_32P"]
                             booktype = comic["Type"]
                             if comic["Corrected_Type"] is not None and comic["Type"] != comic["Corrected_Type"]:
                                 booktype = comic["Corrected_Type"]
@@ -2449,7 +2350,6 @@ def searchforissue(
                                         Comicname_filesafe,
                                         AllowPacks,
                                         OneOff,
-                                        TorrentID_32p,
                                         DigitalDate,
                                         booktype,
                                         ignore_booktype,
@@ -2802,7 +2702,6 @@ def searchforissue(
                     IssueDate = result["IssueDate"]
                     StoreDate = result["ReleaseDate"]
                     DigitalDate = result["DigitalDate"]
-                    TorrentID_32p = None
                     booktype = result["Type"]
                     ignore_booktype = False
                 elif smode == "pullwant":
@@ -2817,7 +2716,6 @@ def searchforissue(
                     SARC = None
                     IssueArcID = None
                     actissueid = issueid
-                    TorrentID_32p = None
                     IssueDate = result["SHIPDATE"]
                     StoreDate = IssueDate
                     DigitalDate = "0000-00-00"
@@ -2857,7 +2755,6 @@ def searchforissue(
                     SARC = None
                     IssueArcID = None
                     actissueid = issueid
-                    TorrentID_32p = comic["TorrentID_32P"]
                     booktype = comic["Type"]
                     if comic["Corrected_Type"] is not None and comic["Type"] != comic["Corrected_Type"]:
                         booktype = comic["Corrected_Type"]
@@ -2901,7 +2798,6 @@ def searchforissue(
                     allow_packs=allow_packs,
                     oneoff=oneoff,
                     manual=manual,
-                    torrentid_32p=TorrentID_32p,
                     digitaldate=DigitalDate,
                     booktype=booktype,
                     ignore_booktype=ignore_booktype,
@@ -3031,7 +2927,7 @@ def nzbname_create(provider, title=None, info=None):
     """
     nzbname = None
 
-    if runtime.current().use_blackhole and all([provider != "32P", provider != "WWT", provider != "DEM"]):
+    if runtime.current().use_blackhole:
         if os.path.exists(runtime.current().config.BLACKHOLE_DIR):
             ComicName = info[0]["ComicName"]
             IssueNumber = info[0]["IssueNumber"]
@@ -3061,7 +2957,7 @@ def nzbname_create(provider, title=None, info=None):
 
             logger.fdebug("nzb name to be used for post-processing is : %s" % nzbname)
 
-    elif any([provider == "32P", provider == "WWT", provider == "DEM", "DDL" in provider]):
+    elif "DDL" in provider:
         nzbname = re.sub(r"\s{2,}", " ", safe_remote_filename(title)).strip()
         nzbname = re.sub(" ", ".", nzbname)
         nzbname = re.sub(r"\&amp;|(amp;)|amp;|\&", "and", nzbname)
@@ -3193,9 +3089,6 @@ def searcher(
     )
 
     logger.fdebug("issues match!")
-    if "Public Torrents" in tmpprov and any([nzbprov == "WWT", nzbprov == "DEM"]):
-        tmpprov = re.sub("Public Torrents", nzbprov, tmpprov)
-
     if comicinfo[0]["pack"] is True:
         if "0-Day Comics Pack" not in comicinfo[0]["ComicName"]:
             logger.info(
@@ -3234,7 +3127,6 @@ def searcher(
             checked_by_name = not any(
                 [
                     runtime.current().use_blackhole,
-                    nzbprov in ("32P", "WWT", "DEM"),
                     (provider_stat or {}).get("type") == "torznab",
                     "DDL" in nzbprov,
                 ]
@@ -3515,9 +3407,7 @@ def searcher(
 
         sent_to = "is downloading it directly via %s" % tnzbprov
 
-    elif runtime.current().use_blackhole and all(
-        [nzbprov != "32P", nzbprov != "WWT", nzbprov != "DEM", provider_stat["type"] != "torznab"]
-    ):
+    elif runtime.current().use_blackhole and provider_stat["type"] != "torznab":
         logger.fdebug("Using blackhole directory at : %s" % runtime.current().config.BLACKHOLE_DIR)
         if os.path.exists(runtime.current().config.BLACKHOLE_DIR):
             try:
@@ -3587,7 +3477,7 @@ def searcher(
                 else:
                     logger.info("Could not Successfully submit on-grab script as requested. Please check logs...")
 
-    elif any([nzbprov == "32P", nzbprov == "WWT", nzbprov == "DEM", provider_stat["type"] == "torznab"]):
+    elif provider_stat["type"] == "torznab":
         logger.fdebug("ComicName: %s" % ComicName)
         logger.fdebug("link: %s" % link)
         logger.fdebug("Torrent Provider: %s" % nzbprov)
@@ -3915,8 +3805,6 @@ def searcher(
     if directsend is None:
         return return_val
     else:
-        if "Public Torrents" in tmpprov and any([nzbprov == "WWT", nzbprov == "DEM"]):
-            tmpprov = re.sub("Public Torrents", nzbprov, tmpprov)
         if alt_nzbname is None or alt_nzbname == "":
             logger.fdebug(
                 "Found matching comic...preparing to send to Updater with IssueID %s"
@@ -4064,10 +3952,7 @@ def FailedMark(IssueID, ComicID, id, nzbname, prov, oneoffinfo=None, journal_rel
     )
     FailProcess.markFailed()
 
-    if prov == "32P" or prov == "Public Torrents":
-        return "torrent-fail"
-    else:
-        return "downloadchk-fail"
+    return "downloadchk-fail"
 
 
 def check_time(last_run):
@@ -4387,31 +4272,6 @@ def manga_volume_altnames(altnames, volume_num):
         return list(altnames or ()), {}
     logger.fdebug("[SEARCH-MANGA] Volume queries: %s" % ([e["ComicName"] for e in entries],))
     return entries, terms
-
-
-def manga_volume_search_terms(series_name, chapter_num, volume_num):
-    """Map each generated VOLUME search term to the real series name.
-
-    Volume terms are injected into AlternateSearch so gen_altnames() hands them
-    to NZB_SEARCH as a ComicName, and that creates two problems this mapping
-    solves at once:
-
-      * The term already carries its number ("<series> v01") and volume
-        releases are published without an issue number -- "One-Punch Man v01
-        (2014) (Digital)" -- so NZB_SEARCH must not append one. Membership
-        answers "is this pass a volume search?".
-      * AlternateSearch means "another NAME for this series", but a volume term
-        is a query, not a name. The release still parses as the plain series
-        name, so the matcher must compare against the value here rather than
-        the volume-suffixed term, or every result is a series mismatch.
-
-    Chapter terms are excluded: they keep the normal issue-number handling.
-    """
-    from comicarr.app.manga.ledger import is_volume_target
-
-    if not is_volume_target(chapter_num, volume_num):
-        return {}
-    return dict.fromkeys(_build_manga_search_terms(series_name, chapter_num, volume_num), series_name)
 
 
 def get_findcomiciss(IssueNumber):

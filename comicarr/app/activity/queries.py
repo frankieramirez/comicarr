@@ -285,10 +285,6 @@ def is_stuck(item, *, now=None):
     return current - updated > STUCK_AFTER
 
 
-def count_stuck(items, *, now=None):
-    return sum(1 for item in items if is_stuck(item, now=now))
-
-
 def list_in_flight_items():
     """Return the same rows ``get_open_work_counts()['in_flight']`` counts.
 

@@ -16,7 +16,6 @@
 - Write: `db.upsert(table_name, value_dict, key_dict)` — dialect-aware and atomic
 - Raw SQL, only where a Core expression will not do: `db.raw_select_one` / `db.raw_select_all` / `db.raw_execute`, which take `?` placeholders
 - Always use parameterized queries; never interpolate values into SQL
-- `db.DBConnection()` is a deprecated shim for legacy raw-SQL callers, slated for removal — do not use it in new code
 
 ### Adding New Features
 - Prefer `comicarr/app/<domain>/router.py` + `service.py` (+ `queries.py` when needed)
