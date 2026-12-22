@@ -5,6 +5,7 @@ import { SettingGroup } from "./SettingGroup";
 import { SettingField } from "./SettingField";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
+import { copyText } from "@/lib/copyText";
 import { MCP_DOCS_URL, mcpEndpointUrl } from "@/lib/mcp";
 
 import type {
@@ -36,10 +37,9 @@ export function AgentsTab({ config, formData, onChange }: AgentsTabProps) {
   );
 
   const handleCopyEndpoint = async () => {
-    try {
-      await navigator.clipboard.writeText(endpoint);
+    if (await copyText(endpoint)) {
       addToast({ type: "success", message: t`MCP endpoint copied` });
-    } catch {
+    } else {
       addToast({ type: "error", message: t`Failed to copy the MCP endpoint` });
     }
   };
@@ -54,7 +54,7 @@ export function AgentsTab({ config, formData, onChange }: AgentsTabProps) {
           label={t`Enable MCP server`}
           type="checkbox"
           checked={mcpEnabled}
-          onChange={(checked) => onChange("mcp_enabled", checked as boolean)}
+          onChange={(checked) => onChange("mcp_enabled", checked)}
           helpText={t`Serve the MCP endpoint below. While this is off, the endpoint does not exist.`}
         />
         <SettingField
@@ -62,9 +62,7 @@ export function AgentsTab({ config, formData, onChange }: AgentsTabProps) {
           type="checkbox"
           checked={formData.mcp_write_enabled ?? false}
           disabled={!mcpEnabled}
-          onChange={(checked) =>
-            onChange("mcp_write_enabled", checked as boolean)
-          }
+          onChange={(checked) => onChange("mcp_write_enabled", checked)}
           helpText={
             mcpEnabled
               ? t`Let agents change things, such as marking issues Wanted, starting searches and adding series. Each write goes through your agent's own approval prompt.`

@@ -1,6 +1,8 @@
 import { ph, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { useId, useState } from "react";
+import { StatusDot } from "@/components/ui/status-dot";
+import { Button } from "@/components/ui/button";
 import { useNavigate } from "react-router-dom";
 import { Loader2, AlertCircle, User, Lock, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
@@ -45,10 +47,7 @@ function FieldShell({
           : undefined,
       }}
     >
-      <Icon
-        className="w-[13px] h-[13px] shrink-0"
-        style={{ color: "var(--muted-foreground)" }}
-      />
+      <Icon className="w-[13px] h-[13px] shrink-0 text-muted-foreground" />
       {children}
     </div>
   );
@@ -130,10 +129,7 @@ function SetupForm() {
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       <div className="flex items-center gap-2 -mt-2 mb-2 mono-meta">
-        <ShieldCheck
-          className="w-3.5 h-3.5"
-          style={{ color: "var(--primary)" }}
-        />
+        <ShieldCheck className="w-3.5 h-3.5 text-primary" />
         <span>
           <Trans>first-run · create admin</Trans>
         </span>
@@ -236,15 +232,7 @@ function SetupForm() {
         </Callout>
       )}
 
-      <button
-        type="submit"
-        disabled={isSubmitting}
-        className="w-full flex items-center justify-center gap-2 py-2.5 rounded-md text-[13px] font-semibold disabled:opacity-60"
-        style={{
-          background: "var(--act)",
-          color: "var(--act-foreground)",
-        }}
-      >
+      <Button type="submit" disabled={isSubmitting} className="w-full">
         {isSubmitting ? (
           <>
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -255,15 +243,12 @@ function SetupForm() {
             <span>
               <Trans>Create account</Trans>
             </span>
-            <Kbd
-              className="bg-black/10! border-black/20! text-black/70!"
-              style={{ color: "rgba(0,0,0,0.7)" }}
-            >
+            <Kbd className="border-act-foreground/25 bg-act-foreground/15 text-act-foreground">
               ↵
             </Kbd>
           </>
         )}
-      </button>
+      </Button>
     </form>
   );
 }
@@ -395,15 +380,7 @@ function LoginForm() {
         </Callout>
       )}
 
-      <button
-        type="submit"
-        disabled={isVerifying}
-        className="flex h-9 w-full items-center justify-center gap-2 rounded-md text-[13px] font-semibold disabled:opacity-60"
-        style={{
-          background: "var(--act)",
-          color: "var(--act-foreground)",
-        }}
-      >
+      <Button type="submit" disabled={isVerifying} className="w-full">
         {isVerifying ? (
           <>
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -412,7 +389,7 @@ function LoginForm() {
         ) : (
           t`Sign in`
         )}
-      </button>
+      </Button>
     </form>
   );
 }
@@ -467,10 +444,7 @@ export default function LoginPage() {
         /* Bottom status strip */
         <div className="absolute start-5 end-5 bottom-5 flex justify-between font-mono text-[10px] text-muted-foreground z-10 pointer-events-none">
           <span className="flex items-center gap-1.5">
-            <span
-              className="w-1.5 h-1.5 rounded-full"
-              style={{ background: "var(--status-active)" }}
-            />
+            <StatusDot tone="active" />
             {window.location.hostname}
           </span>
           <span>

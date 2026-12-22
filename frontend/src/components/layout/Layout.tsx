@@ -1,32 +1,18 @@
 import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { useState } from "react";
-import { useLocation } from "react-router-dom";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import CommandPalette from "@/components/layout/CommandPalette";
 import AppSidebar from "@/components/layout/AppSidebar";
 import AppStatusBar from "@/components/layout/AppStatusBar";
+import SkipLink from "@/components/layout/SkipLink";
 import MobileTabBar from "@/components/layout/MobileTabBar";
 import { useAiStatus } from "@/hooks/useAiStatus";
 import { useLazyModule } from "@/hooks/useLazyModule";
+import { MAIN_ID, useRouteAnnouncer } from "@/hooks/useRouteAnnouncer";
 import { useVersionInfo } from "@/hooks/useVersion";
 import { Bell } from "lucide-react";
 import { isMockEnabled } from "@/lib/mockMode";
-
-const FULL_BLEED_ROUTES = [
-  "/",
-  "/library",
-  "/settings",
-  "/search",
-  "/releases",
-  "/wanted",
-  "/story-arcs",
-  "/activity",
-  "/activity/attention",
-  "/discover",
-  "/import",
-];
-const FULL_BLEED_PREFIXES = ["/library/", "/series/", "/story-arcs/"];
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -126,21 +112,19 @@ export function WhatsNewGate({ load = loadWhatsNewModal }: WhatsNewGateProps) {
 export default function Layout({ children }: LayoutProps) {
   const { data: aiStatus } = useAiStatus();
   const [activityOpen, setActivityOpen] = useState(false);
-  const { pathname } = useLocation();
+  useRouteAnnouncer();
 
   const showAiBell = aiStatus?.configured === true;
-  const fullBleed =
-    FULL_BLEED_ROUTES.includes(pathname) ||
-    FULL_BLEED_PREFIXES.some((p) => pathname.startsWith(p));
   const mock = isMockEnabled();
 
   return (
     <SidebarProvider className="h-svh overflow-hidden">
+      <SkipLink />
       <AppSidebar />
       <CommandPalette />
       {/* No height of its own: as a flex item it stretches to the shell's
           height, so the column below is bounded by the viewport. */}
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* Desktop omni status bar */}
         <div className="hidden md:flex h-10 shrink-0 items-center gap-3 border-b border-border-subtle bg-background px-4 mono-meta">
           <SidebarTrigger />
@@ -172,21 +156,16 @@ export default function Layout({ children }: LayoutProps) {
           </div>
         </div>
 
-        {/* Main content area. Full-bleed pages scroll internally so their
-            footers can stay on the viewport edge; centred pages scroll here. */}
-        <div
-          className={`flex-1 min-h-0 min-w-0 ${fullBleed ? "overflow-hidden" : "overflow-auto"}`}
+        {/* A bounded slot. Each page scrolls itself: see PageShell. */}
+        <main
+          id={MAIN_ID}
+          tabIndex={-1}
+          className="min-h-0 min-w-0 flex-1 overflow-hidden outline-none"
         >
-          {fullBleed ? (
-            children
-          ) : (
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-              {children}
-            </div>
-          )}
-        </div>
+          {children}
+        </main>
         <MobileTabBar />
-      </main>
+      </div>
 
       <ActivityFeedDrawerSlot
         open={activityOpen}

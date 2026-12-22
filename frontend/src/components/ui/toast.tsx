@@ -149,27 +149,15 @@ function Toast({
   }, [startTimer, clearTimer]);
 
   const icons: Record<ToastType, React.ReactNode> = {
-    success: (
-      <CheckCircle
-        className="w-5 h-5"
-        style={{ color: "var(--status-active)" }}
-      />
-    ),
-    error: (
-      <AlertCircle
-        className="w-5 h-5"
-        style={{ color: "var(--status-error)" }}
-      />
-    ),
-    info: (
-      <Info className="w-5 h-5" style={{ color: "var(--status-wanted)" }} />
-    ),
+    success: <CheckCircle className="w-5 h-5 text-status-active" />,
+    error: <AlertCircle className="w-5 h-5 text-status-error" />,
+    info: <Info className="w-5 h-5 text-status-wanted" />,
   };
 
   const styles: Record<ToastType, string> = {
-    success: "bg-[var(--status-active-bg)] border-[var(--status-active)]",
-    error: "bg-[var(--status-error-bg)] border-[var(--status-error)]",
-    info: "bg-[var(--status-wanted-bg)] border-[var(--status-wanted)]",
+    success: "bg-status-active-bg border-status-active",
+    error: "bg-status-error-bg border-status-error",
+    info: "bg-status-wanted-bg border-status-wanted",
   };
 
   const content = message || description;

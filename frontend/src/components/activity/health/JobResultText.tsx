@@ -20,14 +20,11 @@ export function JobResultText({
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const style = failing ? { color: "var(--status-error)" } : undefined;
-  const tone = failing ? "font-mono text-xs" : "text-foreground-2";
+  const tone = failing
+    ? "font-mono text-xs text-foreground"
+    : "text-foreground-2";
   if (text.length <= SHORT) {
-    return (
-      <span className={cn("truncate", tone, className)} style={style}>
-        {text}
-      </span>
-    );
+    return <span className={cn("truncate", tone, className)}>{text}</span>;
   }
   return (
     <button
@@ -41,7 +38,6 @@ export function JobResultText({
         tone,
         className,
       )}
-      style={style}
     >
       {text}
     </button>

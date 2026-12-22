@@ -55,6 +55,22 @@ export const FULFILLMENT_STATE_VALUES = [
 ] as const;
 export type FulfillmentState = (typeof FULFILLMENT_STATE_VALUES)[number];
 
+/** A file is in the library. */
+export const OWNED_FULFILLMENT_STATE_VALUES = [
+  "downloaded",
+  "archived",
+] as const;
+export type OwnedFulfillmentState =
+  (typeof OWNED_FULFILLMENT_STATE_VALUES)[number];
+
+/** A grab is under way. */
+export const IN_FLIGHT_FULFILLMENT_STATE_VALUES = [
+  "reserved",
+  "snatched",
+] as const;
+export type InFlightFulfillmentState =
+  (typeof IN_FLIGHT_FULFILLMENT_STATE_VALUES)[number];
+
 /** Compact issue state shown in issue tables and filters, and returned by MCP. */
 export const ISSUE_DISPLAY_STATE_VALUES = [
   "Wanted",

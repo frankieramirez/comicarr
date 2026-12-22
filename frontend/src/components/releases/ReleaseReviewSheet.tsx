@@ -13,6 +13,8 @@ import {
   TriangleAlert,
   XCircle,
 } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { TONE_FILL, TONE_TEXT, type Tone } from "@/lib/tone";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -110,11 +112,11 @@ function verdictLabel(candidate: InteractiveReleaseCandidate) {
   return t`Not a match`;
 }
 
-function verdictColor(candidate: InteractiveReleaseCandidate) {
-  if (candidate.verdict.accepted) return "var(--status-active)";
-  if (candidate.verdict.overrideable) return "var(--status-paused)";
-  if (candidate.verdict.status === "blocked") return "var(--status-error)";
-  return "var(--muted-foreground)";
+function verdictTone(candidate: InteractiveReleaseCandidate): Tone {
+  if (candidate.verdict.accepted) return "active";
+  if (candidate.verdict.overrideable) return "paused";
+  if (candidate.verdict.status === "blocked") return "error";
+  return "muted";
 }
 
 function VerdictIcon({
@@ -136,17 +138,11 @@ function VerdictPill({
 }: {
   candidate: InteractiveReleaseCandidate;
 }) {
-  const color = verdictColor(candidate);
   return (
-    <span
-      className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.06em]"
-      style={{
-        borderColor: `color-mix(in oklab, ${color} 45%, var(--border))`,
-        color,
-        background: `color-mix(in oklab, ${color} 9%, transparent)`,
-      }}
-    >
-      <VerdictIcon candidate={candidate} />
+    <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-1 text-[11px] font-medium text-foreground-2">
+      <span className={TONE_TEXT[verdictTone(candidate)]}>
+        <VerdictIcon candidate={candidate} />
+      </span>
       {verdictLabel(candidate)}
     </span>
   );
@@ -350,7 +346,7 @@ function ConfirmationDialog({
           <CandidateReason candidate={candidate} />
         </div>
         {needsOverride ? (
-          <label className="flex cursor-pointer items-start gap-3 rounded-md border border-[color-mix(in_oklab,var(--status-paused)_45%,var(--border))] p-3 text-sm">
+          <label className="flex cursor-pointer items-start gap-3 rounded-md border border-status-paused/45 p-3 text-sm">
             <input
               type="checkbox"
               checked={acknowledged}
@@ -371,7 +367,7 @@ function ConfirmationDialog({
           </label>
         ) : null}
         {grab.error ? (
-          <div role="alert" className="text-sm text-[var(--status-error)]">
+          <div role="alert" className="text-sm text-status-error">
             {isInteractiveSessionExpired(grab.error)
               ? t`This search session has expired, so its results can no longer be grabbed. Close this dialog and start a new search.`
               : getErrorMessage(grab.error)}
@@ -467,12 +463,12 @@ export function ReleaseReviewSheet({
               />
             ) : data?.state === "failed" || displayError ? (
               <TriangleAlert
-                className="size-3 text-[var(--status-error)]"
+                className="size-3 text-status-error"
                 aria-hidden="true"
               />
             ) : (
               <CheckCircle2
-                className="size-3 text-[var(--status-active)]"
+                className="size-3 text-status-active"
                 aria-hidden="true"
               />
             )}
@@ -521,7 +517,7 @@ export function ReleaseReviewSheet({
               <div className="grid min-h-52 place-items-center text-center">
                 <div className="max-w-sm">
                   <TriangleAlert
-                    className="mx-auto size-6 text-[var(--status-error)]"
+                    className="mx-auto size-6 text-status-error"
                     aria-hidden="true"
                   />
                   <h3 className="mt-3 text-sm font-semibold">
@@ -586,8 +582,10 @@ export function ReleaseReviewSheet({
                       aria-pressed={isSelected}
                     >
                       <span
-                        className="absolute inset-y-0 start-0 w-1"
-                        style={{ background: verdictColor(candidate) }}
+                        className={cn(
+                          "absolute inset-y-0 start-0 w-1",
+                          TONE_FILL[verdictTone(candidate)],
+                        )}
                       />
                       <span className="flex items-start gap-3">
                         <span className="min-w-0 flex-1">
@@ -626,7 +624,7 @@ export function ReleaseReviewSheet({
                       >
                         <div className="flex items-center gap-2 font-medium">
                           <XCircle
-                            className="size-3 shrink-0 text-[var(--status-error)]"
+                            className="size-3 shrink-0 text-status-error"
                             aria-hidden="true"
                           />
                           <span title={group.providers.join(", ")}>

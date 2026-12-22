@@ -10,8 +10,6 @@ import {
   Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { useToast } from "@/components/ui/toast";
 import { useUpdateSearchProviders } from "@/hooks/useConfig";
 import { apiRequest } from "@/lib/api";
@@ -65,7 +63,6 @@ type EditorCopy = {
   enableRow: (index: number) => string;
   test: (index: number) => string;
   verifyRow: (index: number) => string;
-  idPrefix: string;
   showRssUid: boolean;
 };
 
@@ -89,7 +86,6 @@ const COPY = (): Record<SearchProviderKind, EditorCopy> => ({
     enableRow: (index) => t`Enable indexer ${index}`,
     test: (index) => t`Test indexer ${index}`,
     verifyRow: (index) => t`Verify TLS for indexer ${index}`,
-    idPrefix: "indexer",
     showRssUid: true,
   },
   torznab: {
@@ -111,7 +107,6 @@ const COPY = (): Record<SearchProviderKind, EditorCopy> => ({
     enableRow: (index) => t`Enable Torznab indexer ${index}`,
     test: (index) => t`Test Torznab indexer ${index}`,
     verifyRow: (index) => t`Verify TLS for Torznab indexer ${index}`,
-    idPrefix: "torznab-indexer",
     showRssUid: false,
   },
 });
@@ -271,7 +266,7 @@ export function SearchProviderEditor({
         label={copy.enableLabel}
         type="checkbox"
         checked={enabled}
-        onChange={(value) => setEnabled(value as boolean)}
+        onChange={(value) => setEnabled(value)}
         helpText={copy.enableHelp}
       />
 
@@ -289,13 +284,10 @@ export function SearchProviderEditor({
       ) : (
         <div className="space-y-3">
           {providers.map((provider, index) => {
-            const suffix =
-              provider.id != null ? `saved-${provider.id}` : `new-${index}`;
             return (
               <article
                 key={provider.id ?? `new-${index}`}
                 className="rounded-lg border p-4"
-                style={{ borderColor: "var(--border)" }}
               >
                 <div className="mb-3 flex items-center justify-between gap-3">
                   <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.06em]">
@@ -319,95 +311,60 @@ export function SearchProviderEditor({
                   </Button>
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <Label htmlFor={`${copy.idPrefix}-name-${suffix}`}>
-                      {copy.name}
-                    </Label>
-                    <Input
-                      id={`${copy.idPrefix}-name-${suffix}`}
-                      className="mt-1.5"
-                      value={provider.name}
-                      onChange={(event) =>
-                        updateProvider(index, { name: event.target.value })
-                      }
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor={`${copy.idPrefix}-host-${suffix}`}>
-                      {copy.host}
-                    </Label>
-                    <Input
-                      id={`${copy.idPrefix}-host-${suffix}`}
-                      className="mt-1.5"
-                      value={provider.host}
-                      placeholder={copy.hostPlaceholder}
-                      onChange={(event) =>
-                        updateProvider(index, { host: event.target.value })
-                      }
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor={`${copy.idPrefix}-key-${suffix}`}>
-                      {copy.key}
-                    </Label>
-                    <Input
-                      id={`${copy.idPrefix}-key-${suffix}`}
-                      className="mt-1.5"
-                      type="password"
-                      value={provider.api_key}
-                      placeholder={
-                        provider.api_key_set
-                          ? t`API key saved (enter a new value to change)`
-                          : t`Enter the indexer API key`
-                      }
-                      onChange={(event) =>
-                        updateProvider(index, { api_key: event.target.value })
-                      }
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor={`${copy.idPrefix}-categories-${suffix}`}>
-                      <Trans>Categories</Trans>
-                    </Label>
-                    <Input
-                      id={`${copy.idPrefix}-categories-${suffix}`}
-                      className="mt-1.5"
-                      value={provider.categories}
-                      placeholder="7030"
-                      onChange={(event) =>
-                        updateProvider(index, {
-                          categories: event.target.value,
-                        })
-                      }
-                    />
-                    <p className="mt-1 text-[11px] text-muted-foreground">
-                      {copy.categoriesHelp}
-                    </p>
-                  </div>
+                  <SettingField
+                    dense
+                    label={copy.name}
+                    value={provider.name}
+                    onChange={(name) => updateProvider(index, { name })}
+                  />
+                  <SettingField
+                    dense
+                    mono
+                    label={copy.host}
+                    value={provider.host}
+                    placeholder={copy.hostPlaceholder}
+                    onChange={(host) => updateProvider(index, { host })}
+                  />
+                  <SettingField
+                    dense
+                    mono
+                    label={copy.key}
+                    type="password"
+                    value={provider.api_key}
+                    placeholder={
+                      provider.api_key_set
+                        ? t`API key saved (enter a new value to change)`
+                        : t`Enter the indexer API key`
+                    }
+                    onChange={(api_key) => updateProvider(index, { api_key })}
+                  />
+                  <SettingField
+                    dense
+                    mono
+                    label={t`Categories`}
+                    value={provider.categories}
+                    placeholder="7030"
+                    onChange={(categories) =>
+                      updateProvider(index, { categories })
+                    }
+                    helpText={copy.categoriesHelp}
+                  />
                   {copy.showRssUid ? (
-                    <div>
-                      <Label htmlFor={`${copy.idPrefix}-rss-uid-${suffix}`}>
-                        <Trans>RSS user ID</Trans>
-                      </Label>
-                      <Input
-                        id={`${copy.idPrefix}-rss-uid-${suffix}`}
-                        className="mt-1.5"
-                        value={provider.rss_uid ?? ""}
-                        placeholder="1"
-                        onChange={(event) =>
-                          updateProvider(index, {
-                            rss_uid: event.target.value,
-                          })
-                        }
-                      />
-                      <p className="mt-1 text-[11px] text-muted-foreground">
+                    <SettingField
+                      dense
+                      mono
+                      label={t`RSS user ID`}
+                      value={provider.rss_uid ?? ""}
+                      placeholder="1"
+                      onChange={(rss_uid) => updateProvider(index, { rss_uid })}
+                      helpText={
                         <Trans>
                           The <code>i=</code> parameter of this indexer&rsquo;s
                           RSS URL. Leave as 1 unless your indexer says
                           otherwise.
                         </Trans>
-                      </p>
-                    </div>
+                      }
+                    />
                   ) : null}
                 </div>
                 <div className="mt-3 grid gap-2 sm:grid-cols-2">
@@ -416,7 +373,7 @@ export function SearchProviderEditor({
                     type="checkbox"
                     checked={provider.enabled}
                     onChange={(value) =>
-                      updateProvider(index, { enabled: value as boolean })
+                      updateProvider(index, { enabled: value })
                     }
                   />
                   <SettingField
@@ -424,7 +381,7 @@ export function SearchProviderEditor({
                     type="checkbox"
                     checked={provider.verify}
                     onChange={(value) =>
-                      updateProvider(index, { verify: value as boolean })
+                      updateProvider(index, { verify: value })
                     }
                   />
                 </div>
@@ -453,9 +410,9 @@ export function SearchProviderEditor({
                       className="flex items-center gap-2 text-[12px]"
                     >
                       {testResults[index].success ? (
-                        <CheckCircle2 className="h-4 w-4 text-[var(--status-active)]" />
+                        <CheckCircle2 className="h-4 w-4 text-status-active" />
                       ) : (
-                        <XCircle className="h-4 w-4 text-[var(--status-error)]" />
+                        <XCircle className="h-4 w-4 text-status-error" />
                       )}
                       {testResults[index].success
                         ? t`Indexer answered`

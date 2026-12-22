@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { createColumnHelper } from "@tanstack/react-table";
 import { X } from "lucide-react";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DataTableSortHeader } from "@/components/data-table/DataTableSortHeader";
@@ -166,16 +167,8 @@ export function useWantedColumns() {
                 className="inline-flex items-center gap-1.5 text-[13px]"
                 data-acquisition-state={state ?? "never"}
               >
-                <span
-                  aria-hidden="true"
-                  className="size-1.5 shrink-0 rounded-full"
-                  style={{
-                    background: isLive
-                      ? "var(--in-flight)"
-                      : isTrouble
-                        ? "var(--status-paused)"
-                        : "var(--text-muted)",
-                  }}
+                <StatusDot
+                  tone={isLive ? "in-flight" : isTrouble ? "paused" : "muted"}
                 />
                 <span
                   className={

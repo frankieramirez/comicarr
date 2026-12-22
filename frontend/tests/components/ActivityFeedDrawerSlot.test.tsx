@@ -4,7 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { ActivityFeedDrawerSlot } from "@/components/layout/Layout";
 
 type DrawerProps = { open: boolean; onOpenChange: (open: boolean) => void };
-type DrawerModule = typeof import("@/components/ai/ActivityFeedDrawer").ActivityFeedDrawer;
+type DrawerModule =
+  typeof import("@/components/ai/ActivityFeedDrawer").ActivityFeedDrawer;
 
 function makeStubDrawer(seenOpen: boolean[]): DrawerModule {
   return function StubDrawer({ open, onOpenChange }: DrawerProps) {

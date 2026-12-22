@@ -1,4 +1,5 @@
 import { t } from "@lingui/core/macro";
+import { cn } from "@/lib/utils";
 interface ConfidenceBadgeProps {
   confidence: number | null;
   showLabel?: boolean;
@@ -17,12 +18,12 @@ export default function ConfidenceBadge({
   }
 
   const pct = Math.max(0, Math.min(100, confidence));
-  const tone =
+  const fill =
     pct >= 80
-      ? "var(--status-active)"
+      ? "bg-status-active"
       : pct >= 50
-        ? "var(--foreground-2)"
-        : "var(--status-paused)";
+        ? "bg-foreground-2"
+        : "bg-status-paused";
 
   return (
     <span
@@ -34,8 +35,8 @@ export default function ConfidenceBadge({
         className="relative h-1 w-10 overflow-hidden rounded-full bg-surface-3"
       >
         <span
-          className="absolute inset-y-0 start-0 rounded-full"
-          style={{ width: `${pct}%`, background: tone }}
+          className={cn("absolute inset-y-0 start-0 rounded-full", fill)}
+          style={{ width: `${pct}%` }}
         />
       </span>
       <span className="font-mono text-[11px] tabular-nums text-foreground-2">

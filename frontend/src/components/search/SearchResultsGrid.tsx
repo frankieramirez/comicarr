@@ -117,13 +117,13 @@ function SearchResultCard({
           </h3>
           {meta && <p className="mono-meta mt-1">{meta}</p>}
           {publisher && (
-            <p className="text-[11.5px] text-muted-foreground mt-0.5 truncate">
+            <p className="text-xs text-muted-foreground mt-0.5 truncate">
               {publisher}
             </p>
           )}
           {description && (
             <p
-              className="text-[11.5px] text-muted-foreground mt-1.5 line-clamp-2"
+              className="text-xs text-muted-foreground mt-1.5 line-clamp-2"
               title={truncate(description, 400)}
             >
               {description}

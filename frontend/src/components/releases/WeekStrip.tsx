@@ -1,5 +1,7 @@
 import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
+import { cn } from "@/lib/utils";
+import { TONE_FILL } from "@/lib/tone";
 import type { UpcomingIssue } from "@/types";
 import { releaseDay, releaseState } from "@/lib/releaseState";
 import { isoDay, parseDay, weekDays } from "@/lib/releaseWeek";
@@ -68,15 +70,12 @@ export default function WeekStrip({
               {landing.slice(0, MAX_DASHES).map((issue) => (
                 <span
                   key={issue.IssueID}
-                  className="h-1 w-3 rounded-full"
-                  style={{
-                    background: releaseState(
-                      issue,
-                      todayKey,
-                      today,
-                      searchPaused,
-                    ).tone,
-                  }}
+                  className={cn(
+                    "h-1 w-3 rounded-full",
+                    TONE_FILL[
+                      releaseState(issue, todayKey, today, searchPaused).tone
+                    ],
+                  )}
                 />
               ))}
             </div>

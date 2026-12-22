@@ -110,10 +110,9 @@ export default function WantedPacingBanner({
             className="mt-1.5 h-1 overflow-hidden rounded-full bg-surface-3"
           >
             <div
-              className="h-full rounded-full"
+              className="h-full rounded-full bg-in-flight"
               style={{
                 width: `${Math.max(2, Math.round(share * 100))}%`,
-                background: "var(--in-flight)",
               }}
             />
           </div>

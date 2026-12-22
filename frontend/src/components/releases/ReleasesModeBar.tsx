@@ -1,8 +1,7 @@
 import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { Check } from "lucide-react";
-import { ToggleChip } from "@/components/ui/toggle-chip";
-import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
+import { FILTER_CHIP, SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
 import {
   FORMAT_LABEL,
   type ReleaseFormat,
@@ -50,16 +49,16 @@ export default function ReleasesModeBar({
           </button>
         ))}
       </div>
-      <ToggleChip
-        size="md"
-        className="h-8"
-        pressed={libraryOnly}
-        onPressedChange={onLibraryOnlyChange}
+      <button
+        type="button"
+        className={FILTER_CHIP}
+        aria-pressed={libraryOnly}
+        onClick={() => onLibraryOnlyChange(!libraryOnly)}
         data-testid="library-only-toggle"
       >
         {libraryOnly && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
         <Trans>Only my library</Trans>
-      </ToggleChip>
+      </button>
     </>
   );
 }

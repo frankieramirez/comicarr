@@ -184,7 +184,11 @@ describe("enter-trouble latch", () => {
   });
 
   it("re-arms only once the visible attention count reaches zero", () => {
-    const troubled = latchOnEvent(NO_TROUBLE, event({ status: "blocked" }), 100);
+    const troubled = latchOnEvent(
+      NO_TROUBLE,
+      event({ status: "blocked" }),
+      100,
+    );
     expect(latchOnAttention(troubled.latch, 3, 200).latched).toBe(true);
 
     const cleared = latchOnAttention(troubled.latch, 0, 200);

@@ -1,6 +1,8 @@
 import { ph, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { Link } from "react-router-dom";
+import { StatusDot } from "@/components/ui/status-dot";
+import { SectionHeader } from "@/components/ui/section-header";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import ErrorDisplay from "@/components/ui/ErrorDisplay";
@@ -15,7 +17,7 @@ import {
 import type { DeprecationInUse } from "@/hooks/useAcquisitionHealth";
 import { getErrorMessage } from "@/lib/api";
 import {
-  TONE_COLOR,
+  DOT_TONE,
   ago,
   connectionRows,
   jobRows,
@@ -36,25 +38,7 @@ const CONNECTION_COLS =
   "grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(160px,1.2fr)_110px_110px_minmax(0,2fr)_96px]";
 
 function Dot({ tone }: { tone: HealthTone }) {
-  return (
-    <span
-      aria-hidden="true"
-      data-testid="health-dot"
-      className="size-1.5 shrink-0 rounded-full"
-      style={{ background: TONE_COLOR[tone] }}
-    />
-  );
-}
-
-function SectionHeading({ title, meta }: { title: string; meta: string }) {
-  return (
-    <h2 className="flex items-baseline gap-2 pb-3 text-[15px] font-semibold text-foreground">
-      {title}
-      <span className="font-mono text-xs font-normal text-muted-foreground">
-        {meta}
-      </span>
-    </h2>
-  );
+  return <StatusDot tone={DOT_TONE[tone]} />;
 }
 
 function ColumnHeads({ cols, heads }: { cols: string; heads: string[] }) {
@@ -81,11 +65,8 @@ function JobLine({ job }: { job: JobRow }) {
       data-testid="health-job"
       className={cn(
         `grid ${JOB_COLS} min-h-10 items-center gap-x-3 border-b border-border-subtle px-4 py-1.5 text-[13px]`,
-        job.failing && "border-s-2 bg-surface-1",
+        job.failing && "border-s-2 border-s-status-error bg-surface-1",
       )}
-      style={
-        job.failing ? { borderLeftColor: "var(--status-error)" } : undefined
-      }
     >
       <span className="flex min-w-0 items-center gap-2">
         <Dot tone={job.tone} />
@@ -226,7 +207,8 @@ function DeprecationsSection() {
   return (
     <section aria-labelledby="health-deprecations" className="mb-8">
       <div id="health-deprecations">
-        <SectionHeading
+        <SectionHeader
+          className="mb-3"
           title={t`Deprecated features in use`}
           meta={t`${ph({ length: entries.length })} still working`}
         />
@@ -263,7 +245,8 @@ export default function HealthView() {
       <DeprecationsSection />
       <section aria-labelledby="health-jobs">
         <div id="health-jobs">
-          <SectionHeading
+          <SectionHeader
+            className="mb-3"
             title={t`Background jobs`}
             meta={
               jobs.data
@@ -285,6 +268,7 @@ export default function HealthView() {
             error={jobs.error}
             title={t`Unable to load background jobs`}
             onRetry={() => void jobs.refetch()}
+            isRetrying={jobs.isFetching}
           />
         ) : rows.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">
@@ -313,7 +297,8 @@ export default function HealthView() {
 
       <section aria-labelledby="health-connections" className="mt-8">
         <div id="health-connections">
-          <SectionHeading
+          <SectionHeader
+            className="mb-3"
             title={t`Connections`}
             meta={
               health.data
@@ -332,6 +317,7 @@ export default function HealthView() {
             error={health.error}
             title={t`Unable to load connections`}
             onRetry={() => void health.refetch()}
+            isRetrying={health.isFetching}
           />
         ) : connections.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">

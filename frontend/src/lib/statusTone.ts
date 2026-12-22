@@ -1,5 +1,6 @@
 import { t } from "@lingui/core/macro";
 import type { IssueDisplayState, SeriesStatus } from "@/types/states.generated";
+import type { Tone } from "@/lib/tone";
 
 /**
  * Every issue and series state the backend registry declares
@@ -9,28 +10,10 @@ import type { IssueDisplayState, SeriesStatus } from "@/types/states.generated";
  */
 type RegisteredStatusKey = Lowercase<IssueDisplayState | SeriesStatus>;
 
-export type StatusBadgeVariant =
-  | "default"
-  | "active"
-  | "paused"
-  | "ended"
-  | "error"
-  | "wanted"
-  | "downloaded"
-  | "skipped";
-
 export type StatusTone = {
   key: string;
-  token: string;
+  dot: Tone;
   label: string;
-  badgeVariant: StatusBadgeVariant;
-  glowColor: string;
-};
-
-const MUTED: Omit<StatusTone, "key" | "label"> = {
-  token: "var(--muted-foreground)",
-  badgeVariant: "default",
-  glowColor: "var(--muted-foreground)",
 };
 
 const TONES = {
@@ -39,95 +22,77 @@ const TONES = {
     get label() {
       return t`Active`;
     },
-    token: "var(--status-active)",
-    badgeVariant: "active",
-    glowColor: "var(--status-active)",
+    dot: "active",
   },
   paused: {
     key: "paused",
     get label() {
       return t`Paused`;
     },
-    token: "var(--status-paused)",
-    badgeVariant: "paused",
-    glowColor: "var(--status-paused)",
+    dot: "paused",
   },
   ended: {
     key: "ended",
     get label() {
       return t`Ended`;
     },
-    token: "var(--status-ended)",
-    badgeVariant: "ended",
-    glowColor: "var(--status-ended)",
+    dot: "ended",
   },
   loading: {
     key: "loading",
     get label() {
       return t`Loading`;
     },
-    ...MUTED,
+    dot: "muted",
   },
   downloaded: {
     key: "downloaded",
     get label() {
       return t`Downloaded`;
     },
-    token: "var(--status-downloaded)",
-    badgeVariant: "downloaded",
-    glowColor: "var(--status-downloaded)",
+    dot: "downloaded",
   },
   wanted: {
     key: "wanted",
     get label() {
       return t`Wanted`;
     },
-    token: "var(--status-wanted)",
-    badgeVariant: "wanted",
-    glowColor: "var(--status-wanted)",
+    dot: "wanted",
   },
   skipped: {
     key: "skipped",
     get label() {
       return t`Skipped`;
     },
-    token: "var(--status-skipped)",
-    badgeVariant: "skipped",
-    glowColor: "var(--status-skipped)",
+    dot: "skipped",
   },
   ignored: {
     key: "ignored",
     get label() {
       return t`Ignored`;
     },
-    token: "var(--status-skipped)",
-    badgeVariant: "skipped",
-    glowColor: "var(--status-skipped)",
+    dot: "skipped",
   },
   reserved: {
     key: "reserved",
     get label() {
       return t`Reserved`;
     },
-    token: "var(--status-paused)",
-    badgeVariant: "paused",
-    glowColor: "var(--status-paused)",
+    dot: "paused",
   },
   snatched: {
     key: "snatched",
     get label() {
       return t`Snatched`;
     },
-    token: "var(--status-active)",
-    badgeVariant: "active",
-    glowColor: "var(--status-active)",
+    dot: "active",
   },
   archived: {
     key: "archived",
     get label() {
       return t`Archived`;
     },
-    ...MUTED,
+    dot: "muted",
   },
   // A manga chapter inside an owned volume: not a file of its own, so it
   // stays as quiet as Archived.
@@ -136,16 +101,14 @@ const TONES = {
     get label() {
       return t`Covered`;
     },
-    ...MUTED,
+    dot: "muted",
   },
   failed: {
     key: "failed",
     get label() {
       return t`Failed`;
     },
-    token: "var(--status-error)",
-    badgeVariant: "error",
-    glowColor: "var(--status-error)",
+    dot: "error",
   },
   // A series its metadata provider returned nothing for.
   error: {
@@ -153,18 +116,14 @@ const TONES = {
     get label() {
       return t`Error`;
     },
-    token: "var(--status-error)",
-    badgeVariant: "error",
-    glowColor: "var(--status-error)",
+    dot: "error",
   },
   unknown: {
     key: "unknown",
     get label() {
       return t`Unknown`;
     },
-    token: "var(--status-paused)",
-    badgeVariant: "paused",
-    glowColor: "var(--status-paused)",
+    dot: "paused",
   },
   // The projection says "Missing" for a wanted issue with no explicit
   // intent; on screen it is Wanted, the word every count uses.
@@ -173,54 +132,42 @@ const TONES = {
     get label() {
       return t`Wanted`;
     },
-    token: "var(--status-wanted)",
-    badgeVariant: "wanted",
-    glowColor: "var(--status-wanted)",
+    dot: "wanted",
   },
   queued: {
     key: "queued",
     get label() {
       return t`Queued`;
     },
-    token: "var(--status-paused)",
-    badgeVariant: "paused",
-    glowColor: "var(--status-paused)",
+    dot: "paused",
   },
   pending: {
     key: "pending",
     get label() {
       return t`Pending`;
     },
-    token: "var(--status-paused)",
-    badgeVariant: "paused",
-    glowColor: "var(--status-paused)",
+    dot: "paused",
   },
   completed: {
     key: "completed",
     get label() {
       return t`Completed`;
     },
-    token: "var(--status-active)",
-    badgeVariant: "active",
-    glowColor: "var(--status-active)",
+    dot: "active",
   },
   done: {
     key: "done",
     get label() {
       return t`Done`;
     },
-    token: "var(--status-active)",
-    badgeVariant: "active",
-    glowColor: "var(--status-active)",
+    dot: "active",
   },
   "manual review": {
     key: "manual review",
     get label() {
       return t`Manual review`;
     },
-    token: "var(--status-paused)",
-    badgeVariant: "paused",
-    glowColor: "var(--status-paused)",
+    dot: "paused",
   },
 } satisfies Record<RegisteredStatusKey, StatusTone> &
   Record<string, StatusTone>;
@@ -248,7 +195,7 @@ function resolveKey(raw: string): string {
   return "";
 }
 
-/** Shared status → `--status-*` token, label, and Badge variant. */
+/** The dot colour and translated label for a status word. */
 export function statusTone(status?: string | null): StatusTone | null {
   if (!status) return null;
   const key = resolveKey(status);
@@ -260,7 +207,7 @@ export function statusTone(status?: string | null): StatusTone | null {
   return {
     key: "custom",
     label: status,
-    ...MUTED,
+    dot: "muted",
   };
 }
 

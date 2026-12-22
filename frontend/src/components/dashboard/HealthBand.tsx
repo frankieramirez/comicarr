@@ -1,12 +1,14 @@
 import { t } from "@lingui/core/macro";
-import { Trans } from "@lingui/react/macro";
 import { useSyncExternalStore } from "react";
-import { ChevronRight, RefreshCw } from "lucide-react";
+import type { Tone } from "@/lib/tone";
+import { StatusDot } from "@/components/ui/status-dot";
+import { SectionHeader } from "@/components/ui/section-header";
+import { Button } from "@/components/ui/button";
+import { RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useConnections, useSearchHealth } from "@/hooks/useAcquisitionHealth";
 import { useConfig } from "@/hooks/useConfig";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SectionHeader } from "@/components/dashboard/DashboardPanel";
 import {
   DEFAULT_SEARCH_INTERVAL_MINUTES,
   healthBandView,
@@ -47,21 +49,17 @@ function useNow(): number {
   return useSyncExternalStore(subscribeToClock, readClock, readClock);
 }
 
-const TONE_COLOR: Record<HealthTone, string> = {
-  healthy: "var(--status-active)",
-  degraded: "var(--status-paused)",
-  blocked: "var(--status-error)",
+const DOT_TONE: Record<HealthTone, Tone> = {
+  healthy: "active",
+  degraded: "paused",
+  blocked: "error",
 };
 
 /** One signal: a status dot, the plain sentence, and its fix link if any. */
 function SignalRow({ signal }: { signal: HealthBandView["signals"][number] }) {
   return (
     <li className="flex items-start gap-2 py-1 text-[13px]">
-      <span
-        className="mt-[7px] size-1.5 shrink-0 rounded-full"
-        style={{ background: TONE_COLOR[signal.tone] }}
-        aria-hidden="true"
-      />
+      <StatusDot tone={DOT_TONE[signal.tone]} className="mt-[7px]" />
       <span className="min-w-0 flex-1">
         <span
           className={
@@ -122,46 +120,36 @@ export default function HealthBand() {
 
   return (
     <section aria-label={t`Acquisition health`} data-tone={view.tone}>
-      <div className="mb-2 flex items-center justify-between gap-3">
-        <h2 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
-          <Trans>System health</Trans>
-        </h2>
-        <div className="flex items-center gap-1">
-          <button
+      <SectionHeader
+        variant="rail"
+        title={t`System health`}
+        action={{ label: t`Details`, to: "/settings?section=acquisition" }}
+        actions={
+          <Button
+            variant="ghost"
+            size="icon-sm"
             type="button"
             onClick={() => void health.refetch()}
             disabled={health.isFetching}
             aria-label={t`Recheck acquisition health`}
             title={health.isFetching ? t`checking…` : t`recheck`}
-            className="inline-flex size-6 items-center justify-center rounded-control text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-50"
+            className="size-6 text-muted-foreground"
           >
             <RefreshCw
               className={`size-3 ${health.isFetching ? "animate-spin" : ""}`}
             />
-          </button>
-          <Link
-            to="/settings?section=acquisition"
-            className="inline-flex items-center gap-0.5 text-[13px] text-foreground-2 hover:text-foreground"
-          >
-            <Trans>Details</Trans>
-            <ChevronRight className="size-3.5 text-muted-foreground" />
-          </Link>
-        </div>
-      </div>
+          </Button>
+        }
+      />
       <ul>
         {[...loud, ...quiet].map((signal) => (
           <SignalRow key={signal.key} signal={signal} />
         ))}
         {/* Never hidden, in any state, at any age. */}
         <li className="flex items-start gap-2 py-1 text-[13px]">
-          <span
-            className="mt-[7px] size-1.5 shrink-0 rounded-full"
-            style={{
-              background: view.lastSearch.stale
-                ? TONE_COLOR.degraded
-                : TONE_COLOR.healthy,
-            }}
-            aria-hidden="true"
+          <StatusDot
+            tone={view.lastSearch.stale ? DOT_TONE.degraded : DOT_TONE.healthy}
+            className="mt-[7px]"
           />
           <span
             className={

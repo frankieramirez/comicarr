@@ -198,8 +198,10 @@ describe("IssueDetailPage", () => {
 
     expect(await screen.findByText("Issue not found")).toBeTruthy();
     expect(
-      await screen.findByText("Issue not found for this series"),
-    ).toBeTruthy();
+      screen
+        .getByRole("link", { name: "Back to series" })
+        .getAttribute("href"),
+    ).toBe("/library/series-9");
   });
 
   it("sets the issue status from the badge menu", async () => {

@@ -10,6 +10,8 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { StatusDot } from "@/components/ui/status-dot";
+import KindBadge from "@/components/ui/KindBadge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -106,9 +108,10 @@ export function useUpcomingColumns(
               {row.original.ComicName}
             </Link>
             {row.original.ContentType && (
-              <span className="shrink-0 rounded-md border border-border-strong px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em] text-muted-foreground max-md:hidden">
-                {row.original.ContentType === "manga" ? t`Manga` : t`Comic`}
-              </span>
+              <KindBadge
+                kind={row.original.ContentType}
+                className="shrink-0 max-md:hidden"
+              />
             )}
           </div>
         ),
@@ -153,12 +156,7 @@ export function useUpcomingColumns(
           );
           return (
             <span className="inline-flex min-w-0 items-center gap-2 whitespace-nowrap text-[13px]">
-              <span
-                data-testid="status-dot"
-                aria-hidden="true"
-                className="size-1.5 shrink-0 rounded-full"
-                style={{ background: state.tone }}
-              />
+              <StatusDot tone={state.tone} />
               {/* Phones keep only the dot; the label stays for screen readers. */}
               <span className="text-foreground max-md:sr-only">
                 {state.label}
@@ -174,10 +172,9 @@ export function useUpcomingColumns(
                 >
                   <span className="h-1 w-14 overflow-hidden rounded-full bg-surface-3">
                     <span
-                      className="block h-full rounded-full"
+                      className="block h-full rounded-full bg-in-flight"
                       style={{
                         width: `${Math.max(2, state.progress)}%`,
-                        background: "var(--in-flight)",
                       }}
                     />
                   </span>

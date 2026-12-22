@@ -1,11 +1,12 @@
 import { ph, plural, t } from "@lingui/core/macro";
 import { Link } from "react-router-dom";
+import { cn } from "@/lib/utils";
+import { TONE_FILL, type Tone } from "@/lib/tone";
+import { StatusDot } from "@/components/ui/status-dot";
+import { SectionHeader } from "@/components/ui/section-header";
 import { useActivityStatus } from "@/hooks/useActivityStatus";
 import { inFlightView } from "@/lib/inFlight";
-import {
-  PanelUnavailable,
-  SectionHeader,
-} from "@/components/dashboard/DashboardPanel";
+import { PanelUnavailable } from "@/components/dashboard/DashboardPanel";
 import { Skeleton } from "@/components/ui/skeleton";
 
 /**
@@ -67,11 +68,7 @@ export default function InFlightLine() {
           to="/activity"
           className="flex items-center gap-2 py-1 text-[13px] text-foreground-2 hover:text-foreground"
         >
-          <span
-            className="size-1.5 shrink-0 rounded-full"
-            style={{ background: "var(--text-muted)" }}
-            aria-hidden="true"
-          />
+          <StatusDot tone="muted" />
           {view.text}
         </Link>
       </section>
@@ -79,12 +76,12 @@ export default function InFlightLine() {
   }
 
   const total = view.moving + view.stuck;
-  const rows = [
-    { label: t`Moving now`, count: view.moving, color: "var(--status-active)" },
+  const rows: { label: string; count: number; tone: Tone }[] = [
+    { label: t`Moving now`, count: view.moving, tone: "active" },
     {
       label: t`Stuck over 7 days`,
       count: view.stuck,
-      color: "var(--status-paused)",
+      tone: "paused",
     },
   ];
 
@@ -102,11 +99,10 @@ export default function InFlightLine() {
             row.count > 0 && (
               <span
                 key={row.label}
-                className="h-full"
+                className={cn("h-full", TONE_FILL[row.tone])}
                 style={{
                   width: `${(row.count / total) * 100}%`,
                   minWidth: 3,
-                  background: row.color,
                 }}
               />
             ),
@@ -119,11 +115,7 @@ export default function InFlightLine() {
               to="/activity"
               className="flex items-center gap-2 py-1 text-[13px] text-foreground-2 hover:text-foreground"
             >
-              <span
-                className="size-1.5 shrink-0 rounded-full"
-                style={{ background: row.color }}
-                aria-hidden="true"
-              />
+              <StatusDot tone={row.tone} />
               <span className="flex-1">{row.label}</span>
               <span className="font-mono text-xs text-foreground">
                 {row.count}

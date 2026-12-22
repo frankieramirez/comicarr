@@ -88,9 +88,7 @@ describe("VersionChip", () => {
     );
     render(createElement(VersionChip));
     await screen.findByLabelText(`Version ${formatAppVersion(false)}`);
-    expect(
-      screen.queryByLabelText(/update available/i),
-    ).toBeNull();
+    expect(screen.queryByLabelText(/update available/i)).toBeNull();
   });
 
   it("transport failure shows no cue", async () => {

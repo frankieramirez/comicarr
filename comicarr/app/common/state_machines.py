@@ -145,8 +145,12 @@ _MACHINES = (
         enforced_by="projection, recomputed on every read",
         ts_type="FulfillmentState",
         subsets=(
-            StateSubset("owned", ("downloaded", "archived"), "A file is in the library."),
-            StateSubset("in_flight", ("reserved", "snatched"), "A grab is under way."),
+            StateSubset(
+                "owned", ("downloaded", "archived"), "A file is in the library.", ts_type="OwnedFulfillmentState"
+            ),
+            StateSubset(
+                "in_flight", ("reserved", "snatched"), "A grab is under way.", ts_type="InFlightFulfillmentState"
+            ),
         ),
         notes="covered is added by comicarr/app/manga/ledger.py when an owned volume lists the chapter.",
     ),

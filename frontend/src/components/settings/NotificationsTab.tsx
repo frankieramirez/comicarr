@@ -40,7 +40,7 @@ export function NotificationsTab({
           label={t`Enable Telegram`}
           type="checkbox"
           checked={formData.telegram_enabled ?? false}
-          onChange={(v) => onChange("telegram_enabled", v as boolean)}
+          onChange={(v) => onChange("telegram_enabled", v)}
         />
         {formData.telegram_enabled && (
           <>
@@ -48,14 +48,14 @@ export function NotificationsTab({
               label={t`Bot Token`}
               type="password"
               value={formData.telegram_token || ""}
-              onChange={(v) => onChange("telegram_token", v as string)}
+              onChange={(v) => onChange("telegram_token", v)}
               helpText={t`Token from BotFather`}
               placeholder="123456:ABC-DEF..."
             />
             <SettingField
               label={t`User/Chat ID`}
               value={formData.telegram_userid || ""}
-              onChange={(v) => onChange("telegram_userid", v as string)}
+              onChange={(v) => onChange("telegram_userid", v)}
               helpText={t`Your Telegram user or chat ID. To post into a forum topic, append the topic ID.`}
               placeholder={t`-1007356238347 or -1007356238347:15`}
             />
@@ -63,13 +63,13 @@ export function NotificationsTab({
               label={t`Notify on snatch`}
               type="checkbox"
               checked={formData.telegram_onsnatch ?? false}
-              onChange={(v) => onChange("telegram_onsnatch", v as boolean)}
+              onChange={(v) => onChange("telegram_onsnatch", v)}
             />
             <SettingField
               label={t`Include cover image`}
               type="checkbox"
               checked={formData.telegram_image ?? false}
-              onChange={(v) => onChange("telegram_image", v as boolean)}
+              onChange={(v) => onChange("telegram_image", v)}
             />
           </>
         )}
@@ -84,14 +84,14 @@ export function NotificationsTab({
           label={t`Enable Discord`}
           type="checkbox"
           checked={formData.discord_enabled ?? false}
-          onChange={(v) => onChange("discord_enabled", v as boolean)}
+          onChange={(v) => onChange("discord_enabled", v)}
         />
         {formData.discord_enabled && (
           <>
             <SettingField
               label={t`Webhook URL`}
               value={formData.discord_webhook_url || ""}
-              onChange={(v) => onChange("discord_webhook_url", v as string)}
+              onChange={(v) => onChange("discord_webhook_url", v)}
               helpText={
                 config.discord_webhook_url_set && !formData.discord_webhook_url
                   ? t`Discord webhook is configured. Enter a new URL to change it.`
@@ -107,7 +107,7 @@ export function NotificationsTab({
               label={t`Notify on snatch`}
               type="checkbox"
               checked={formData.discord_onsnatch ?? false}
-              onChange={(v) => onChange("discord_onsnatch", v as boolean)}
+              onChange={(v) => onChange("discord_onsnatch", v)}
             />
           </>
         )}
@@ -122,14 +122,14 @@ export function NotificationsTab({
           label={t`Enable Slack`}
           type="checkbox"
           checked={formData.slack_enabled ?? false}
-          onChange={(v) => onChange("slack_enabled", v as boolean)}
+          onChange={(v) => onChange("slack_enabled", v)}
         />
         {formData.slack_enabled && (
           <>
             <SettingField
               label={t`Webhook URL`}
               value={formData.slack_webhook_url || ""}
-              onChange={(v) => onChange("slack_webhook_url", v as string)}
+              onChange={(v) => onChange("slack_webhook_url", v)}
               helpText={
                 config.slack_webhook_url_set && !formData.slack_webhook_url
                   ? t`Slack webhook is configured. Enter a new URL to change it.`
@@ -144,7 +144,7 @@ export function NotificationsTab({
               label={t`Notify on snatch`}
               type="checkbox"
               checked={formData.slack_onsnatch ?? false}
-              onChange={(v) => onChange("slack_onsnatch", v as boolean)}
+              onChange={(v) => onChange("slack_onsnatch", v)}
             />
           </>
         )}
@@ -159,14 +159,14 @@ export function NotificationsTab({
           label={t`Enable Mattermost`}
           type="checkbox"
           checked={formData.mattermost_enabled ?? false}
-          onChange={(v) => onChange("mattermost_enabled", v as boolean)}
+          onChange={(v) => onChange("mattermost_enabled", v)}
         />
         {formData.mattermost_enabled && (
           <>
             <SettingField
               label={t`Webhook URL`}
               value={formData.mattermost_webhook_url || ""}
-              onChange={(v) => onChange("mattermost_webhook_url", v as string)}
+              onChange={(v) => onChange("mattermost_webhook_url", v)}
               helpText={
                 config.mattermost_webhook_url_set &&
                 !formData.mattermost_webhook_url
@@ -182,7 +182,7 @@ export function NotificationsTab({
               label={t`Notify on snatch`}
               type="checkbox"
               checked={formData.mattermost_onsnatch ?? false}
-              onChange={(v) => onChange("mattermost_onsnatch", v as boolean)}
+              onChange={(v) => onChange("mattermost_onsnatch", v)}
             />
           </>
         )}
@@ -197,14 +197,14 @@ export function NotificationsTab({
           label={t`Enable Gotify`}
           type="checkbox"
           checked={formData.gotify_enabled ?? false}
-          onChange={(v) => onChange("gotify_enabled", v as boolean)}
+          onChange={(v) => onChange("gotify_enabled", v)}
         />
         {formData.gotify_enabled && (
           <>
             <SettingField
               label={t`Server URL`}
               value={formData.gotify_server_url || ""}
-              onChange={(v) => onChange("gotify_server_url", v as string)}
+              onChange={(v) => onChange("gotify_server_url", v)}
               helpText={t`URL of your Gotify server`}
               placeholder="https://gotify.example.com"
             />
@@ -212,14 +212,14 @@ export function NotificationsTab({
               label={t`Application Token`}
               type="password"
               value={formData.gotify_token || ""}
-              onChange={(v) => onChange("gotify_token", v as string)}
+              onChange={(v) => onChange("gotify_token", v)}
               helpText={t`Gotify application token`}
             />
             <SettingField
               label={t`Notify on snatch`}
               type="checkbox"
               checked={formData.gotify_onsnatch ?? false}
-              onChange={(v) => onChange("gotify_onsnatch", v as boolean)}
+              onChange={(v) => onChange("gotify_onsnatch", v)}
             />
           </>
         )}
@@ -234,33 +234,33 @@ export function NotificationsTab({
           label={t`Enable Matrix`}
           type="checkbox"
           checked={formData.matrix_enabled ?? false}
-          onChange={(v) => onChange("matrix_enabled", v as boolean)}
+          onChange={(v) => onChange("matrix_enabled", v)}
         />
         {formData.matrix_enabled && (
           <>
             <SettingField
               label={t`Homeserver URL`}
               value={formData.matrix_homeserver || ""}
-              onChange={(v) => onChange("matrix_homeserver", v as string)}
+              onChange={(v) => onChange("matrix_homeserver", v)}
               placeholder="https://matrix.org"
             />
             <SettingField
               label={t`Access Token`}
               type="password"
               value={formData.matrix_access_token || ""}
-              onChange={(v) => onChange("matrix_access_token", v as string)}
+              onChange={(v) => onChange("matrix_access_token", v)}
             />
             <SettingField
               label={t`Room ID`}
               value={formData.matrix_room_id || ""}
-              onChange={(v) => onChange("matrix_room_id", v as string)}
+              onChange={(v) => onChange("matrix_room_id", v)}
               placeholder="!roomid:matrix.org"
             />
             <SettingField
               label={t`Notify on snatch`}
               type="checkbox"
               checked={formData.matrix_onsnatch ?? false}
-              onChange={(v) => onChange("matrix_onsnatch", v as boolean)}
+              onChange={(v) => onChange("matrix_onsnatch", v)}
             />
           </>
         )}
@@ -275,7 +275,7 @@ export function NotificationsTab({
           label={t`Enable Pushover`}
           type="checkbox"
           checked={formData.pushover_enabled ?? false}
-          onChange={(v) => onChange("pushover_enabled", v as boolean)}
+          onChange={(v) => onChange("pushover_enabled", v)}
         />
         {formData.pushover_enabled && (
           <>
@@ -283,33 +283,33 @@ export function NotificationsTab({
               label={t`API Key`}
               type="password"
               value={formData.pushover_apikey || ""}
-              onChange={(v) => onChange("pushover_apikey", v as string)}
+              onChange={(v) => onChange("pushover_apikey", v)}
               helpText={t`Your Pushover application API key`}
             />
             <SettingField
               label={t`User Key`}
               type="password"
               value={formData.pushover_userkey || ""}
-              onChange={(v) => onChange("pushover_userkey", v as string)}
+              onChange={(v) => onChange("pushover_userkey", v)}
               helpText={t`Your Pushover user key`}
             />
             <SettingField
               label={t`Device`}
               value={formData.pushover_device || ""}
-              onChange={(v) => onChange("pushover_device", v as string)}
+              onChange={(v) => onChange("pushover_device", v)}
               helpText={t`Optional: target specific device`}
             />
             <SettingField
               label={t`Notify on snatch`}
               type="checkbox"
               checked={formData.pushover_onsnatch ?? false}
-              onChange={(v) => onChange("pushover_onsnatch", v as boolean)}
+              onChange={(v) => onChange("pushover_onsnatch", v)}
             />
             <SettingField
               label={t`Include cover image`}
               type="checkbox"
               checked={formData.pushover_image ?? false}
-              onChange={(v) => onChange("pushover_image", v as boolean)}
+              onChange={(v) => onChange("pushover_image", v)}
             />
           </>
         )}
@@ -324,7 +324,7 @@ export function NotificationsTab({
           label={t`Enable Prowl`}
           type="checkbox"
           checked={formData.prowl_enabled ?? false}
-          onChange={(v) => onChange("prowl_enabled", v as boolean)}
+          onChange={(v) => onChange("prowl_enabled", v)}
         />
         {formData.prowl_enabled && (
           <>
@@ -332,7 +332,7 @@ export function NotificationsTab({
               label={t`API Keys`}
               type="password"
               value={formData.prowl_keys || ""}
-              onChange={(v) => onChange("prowl_keys", v as string)}
+              onChange={(v) => onChange("prowl_keys", v)}
               helpText={
                 config.prowl_keys_set && !formData.prowl_keys
                   ? t`Prowl API keys are configured. Enter new keys to change them.`
@@ -347,7 +347,7 @@ export function NotificationsTab({
               label={t`Notify on snatch`}
               type="checkbox"
               checked={formData.prowl_onsnatch ?? false}
-              onChange={(v) => onChange("prowl_onsnatch", v as boolean)}
+              onChange={(v) => onChange("prowl_onsnatch", v)}
             />
           </>
         )}
@@ -362,7 +362,7 @@ export function NotificationsTab({
           label={t`Enable Pushbullet`}
           type="checkbox"
           checked={formData.pushbullet_enabled ?? false}
-          onChange={(v) => onChange("pushbullet_enabled", v as boolean)}
+          onChange={(v) => onChange("pushbullet_enabled", v)}
         />
         {formData.pushbullet_enabled && (
           <>
@@ -370,25 +370,25 @@ export function NotificationsTab({
               label={t`API Key`}
               type="password"
               value={formData.pushbullet_apikey || ""}
-              onChange={(v) => onChange("pushbullet_apikey", v as string)}
+              onChange={(v) => onChange("pushbullet_apikey", v)}
             />
             <SettingField
               label={t`Device ID`}
               value={formData.pushbullet_deviceid || ""}
-              onChange={(v) => onChange("pushbullet_deviceid", v as string)}
+              onChange={(v) => onChange("pushbullet_deviceid", v)}
               helpText={t`Optional: target specific device`}
             />
             <SettingField
               label={t`Channel Tag`}
               value={formData.pushbullet_channel_tag || ""}
-              onChange={(v) => onChange("pushbullet_channel_tag", v as string)}
+              onChange={(v) => onChange("pushbullet_channel_tag", v)}
               helpText={t`Optional: publish to a channel`}
             />
             <SettingField
               label={t`Notify on snatch`}
               type="checkbox"
               checked={formData.pushbullet_onsnatch ?? false}
-              onChange={(v) => onChange("pushbullet_onsnatch", v as boolean)}
+              onChange={(v) => onChange("pushbullet_onsnatch", v)}
             />
           </>
         )}
@@ -403,7 +403,7 @@ export function NotificationsTab({
           label={t`Enable Boxcar`}
           type="checkbox"
           checked={formData.boxcar_enabled ?? false}
-          onChange={(v) => onChange("boxcar_enabled", v as boolean)}
+          onChange={(v) => onChange("boxcar_enabled", v)}
         />
         {formData.boxcar_enabled && (
           <>
@@ -411,13 +411,13 @@ export function NotificationsTab({
               label={t`Access Token`}
               type="password"
               value={formData.boxcar_token || ""}
-              onChange={(v) => onChange("boxcar_token", v as string)}
+              onChange={(v) => onChange("boxcar_token", v)}
             />
             <SettingField
               label={t`Notify on snatch`}
               type="checkbox"
               checked={formData.boxcar_onsnatch ?? false}
-              onChange={(v) => onChange("boxcar_onsnatch", v as boolean)}
+              onChange={(v) => onChange("boxcar_onsnatch", v)}
             />
           </>
         )}
@@ -432,55 +432,52 @@ export function NotificationsTab({
           label={t`Enable Email`}
           type="checkbox"
           checked={formData.email_enabled ?? false}
-          onChange={(v) => onChange("email_enabled", v as boolean)}
+          onChange={(v) => onChange("email_enabled", v)}
         />
         {formData.email_enabled && (
           <>
             <SettingField
               label={t`From Address`}
               value={formData.email_from || ""}
-              onChange={(v) => onChange("email_from", v as string)}
+              onChange={(v) => onChange("email_from", v)}
               placeholder="comicarr@example.com"
             />
             <SettingField
               label={t`To Address`}
               value={formData.email_to || ""}
-              onChange={(v) => onChange("email_to", v as string)}
+              onChange={(v) => onChange("email_to", v)}
               placeholder="you@example.com"
             />
             <SettingField
               label={t`SMTP Server`}
               value={formData.email_server || ""}
-              onChange={(v) => onChange("email_server", v as string)}
+              onChange={(v) => onChange("email_server", v)}
               placeholder="smtp.example.com"
             />
             <SettingField
               label={t`SMTP Port`}
               type="number"
               value={formData.email_port}
-              onChange={(v) =>
-                onChange("email_port", parseInt(v as string) || 25)
-              }
+              onChange={(v) => onChange("email_port", v)}
+              error={errors?.email_port}
               placeholder="25"
             />
             <SettingField
               label={t`Username`}
               value={formData.email_user || ""}
-              onChange={(v) => onChange("email_user", v as string)}
+              onChange={(v) => onChange("email_user", v)}
             />
             <SettingField
               label={t`Password`}
               type="password"
               value={formData.email_password || ""}
-              onChange={(v) => onChange("email_password", v as string)}
+              onChange={(v) => onChange("email_password", v)}
             />
             <SettingField
               label={t`Encryption`}
               type="select"
               value={formData.email_enc}
-              onChange={(v) =>
-                onChange("email_enc", parseInt(v as string) || 0)
-              }
+              onChange={(v) => onChange("email_enc", Number(v))}
               options={[
                 { value: 0, label: t`None` },
                 { value: 1, label: "TLS/SSL" },
@@ -491,13 +488,13 @@ export function NotificationsTab({
               label={t`Notify on grab`}
               type="checkbox"
               checked={formData.email_ongrab ?? false}
-              onChange={(v) => onChange("email_ongrab", v as boolean)}
+              onChange={(v) => onChange("email_ongrab", v)}
             />
             <SettingField
               label={t`Notify on post-processing`}
               type="checkbox"
               checked={formData.email_onpost ?? false}
-              onChange={(v) => onChange("email_onpost", v as boolean)}
+              onChange={(v) => onChange("email_onpost", v)}
             />
           </>
         )}

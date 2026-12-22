@@ -15,8 +15,9 @@ import { Trans } from "@lingui/react/macro";
 
 import { Link } from "react-router-dom";
 import { AlertTriangle } from "lucide-react";
+import { StatusDot } from "@/components/ui/status-dot";
 import RelativeTime from "@/components/ui/RelativeTime";
-import { stageAccent, stageLabel } from "./attentionStage";
+import { stageLabel, stageTone } from "./attentionStage";
 import type { AttentionGroup } from "./types";
 
 /** One card row, so the feed below never moves further than this. */
@@ -33,8 +34,6 @@ function attentionHref(scope_type?: string | null, scope_id?: string | null) {
 }
 
 function GroupCard({ group, href }: { group: AttentionGroup; href: string }) {
-  const accent = stageAccent(group.stage);
-
   return (
     <Link
       to={`${href}${href.includes("?") ? "&" : "?"}group=${encodeURIComponent(group.group_key)}`}
@@ -42,14 +41,8 @@ function GroupCard({ group, href }: { group: AttentionGroup; href: string }) {
       style={{ height: CARD_HEIGHT }}
     >
       <div className="flex items-center gap-1.5">
-        <span
-          className="h-1.5 w-1.5 shrink-0 rounded-full"
-          style={{ background: accent }}
-        />
-        <span
-          className="text-[11px] font-semibold uppercase tracking-[0.04em]"
-          style={{ color: accent }}
-        >
+        <StatusDot tone={stageTone(group.stage)} />
+        <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-foreground-2">
           {stageLabel(group.stage)}
         </span>
         <span className="mono-meta ms-auto tabular-nums">
@@ -96,10 +89,7 @@ export function AttentionBand({
       className="shrink-0 px-8 pt-4 pb-4"
     >
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 pb-2">
-        <AlertTriangle
-          className="h-3.5 w-3.5 self-center"
-          style={{ color: "var(--status-error)" }}
-        />
+        <AlertTriangle className="h-3.5 w-3.5 self-center text-status-error" />
         <span className="text-[13px] font-semibold text-foreground">
           {plural(total, {
             one: "# needs attention",

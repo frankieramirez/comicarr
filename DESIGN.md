@@ -67,9 +67,10 @@ the track and `SEGMENTED_ITEM` on each button, from `lib/segmented.ts`. Each
 button sets `aria-pressed`, and the pressed look keys off that attribute, so
 callers never choose classes by state. Use it for two to five mutually
 exclusive options; use `TabRow` for page-level views.
-`components/ui/toggle-chip.tsx` (`ToggleChip`) is the older mono chip and now
-survives in Settings' mobile section row and the Releases mode bar and industry
-view; do not add new uses. Status banners are `components/ui/callout.tsx`
+A free-standing filter, such
+as a scrolling row of filters with counts or one on/off filter, is
+`FILTER_CHIP` from the same file, also on a `<button aria-pressed>`.
+Status banners are `components/ui/callout.tsx`
 (`Callout`) with `tone` `error` | `warning` | `success` | `info` — `--status-*`
 fill, a 30% `color-mix` border, and a tone-coloured icon. Body copy stays
 `text-foreground`. Error and warning use `role="alert"`.
@@ -118,25 +119,45 @@ Each is defined in `:root` and `.dark` and registered as `--color-*`, so
 
 ### v2 layout
 
+- **Page root.** Every routed page renders `components/layout/PageShell`.
+  Layout only gives it a bounded slot, so the page picks who
+  scrolls (`scroll`). The page's `h1` also becomes the document title
+  and takes focus after a navigation (`hooks/useRouteAnnouncer.ts`).
 - **Gutter.** Page content sits on a 32px gutter (`px-8`). `PageHeader` is
   `px-8 pt-6 pb-4`; `TabRow` is `mx-8`.
 - **Tables.** `DataTable` wraps itself in `px-8`, with cells `px-3 py-1.5
   first:pl-2 last:pr-2` and `group/row` on each row. Hand-built grid rows use
   `mx-8 px-2` so their text lines up with a DataTable on the same page.
-  Headers are 11px uppercase sans, `tracking-[0.04em]`, muted.
-- **Section headers.** `SectionHeader` from `components/dashboard/DashboardPanel`
+  Headers are 11px uppercase sans, `tracking-[0.04em]`, muted: `GRID_LIST_HEADER`
+  from `components/data-table/gridColumns.ts`. A grid list carries `role="table"`,
+  `row`, `columnheader` and `cell`, because its divs say nothing on their own.
+- **Page states.** `RouteLoading`, `RouteError` and `RouteNotFound` from
+  `components/layout/RouteState.tsx`. They keep the `px-8` gutter and the one
+  `h1`, so the page does not jump when its data arrives.
+- **Section headers.** `SectionHeader` from `components/ui/section-header.tsx`
   (`variant="main"` 15px semibold, `variant="rail"` 11px uppercase) with an
-  optional mono meta and a `label ›` link.
-- **Status.** A 6px dot plus plain text (`StatusBadge variant="dot"`), not a
+  optional mono `meta`, a `description`, `actions` and a `label ›` link. A bare
+  `<h2>` is already 15px semibold and a bare `<h3>` 13px, so do not size them.
+- **Buttons.** `Button` for every action, `size="compact"` in dense rows and
+  `size="toolbar"` in headers. A raw `<button>` is only for a control that is not
+  a button to look at, such as a selectable card, a table row or a segment.
+- **Status.** A 6px dot plus plain text (`StatusBadge variant="dot"`, or
+  `StatusDot` from `components/ui/status-dot.tsx` beside your own words), not a
   glowing pill, in dense rows.
 - **Row actions.** `ghost` `compact` buttons at reduced opacity that brighten on
   `group-hover/row` and on focus. One `default` button per screen at most.
-- **Kind badges.** `rounded-md border border-border-strong px-1.5 py-0.5
-  text-[10px] font-semibold uppercase tracking-[0.04em] text-muted-foreground`.
-  Neutral; never colored by kind.
-- **Command palette.** ⌘K opens `components/layout/CommandPalette`
-  (`openCommandPalette()` from `lib/commandPalette`). New global actions belong
-  there, not in a new header button.
+- **Confirmations.** `useConfirm` from `components/ui/confirm-dialog.tsx`: the
+  question as the title, the consequence as the description, the verb on the
+  button, and `tone: "destructive"` when it cannot be undone. ESLint rejects
+  `window.confirm`.
+- **Settings fields.** `SettingField` from `components/settings/SettingField.tsx`.
+  `type` decides what `onChange` gets, so no caller casts or parses. A cleared
+  number is `NaN`, which saving refuses; never replace it with a default.
+- **Kind badges.** `<KindBadge kind>` from `components/ui/KindBadge.tsx`, or the
+  default `<Badge>` for any other label.
+- **Status words.** A `--status-*` colour goes on the dot, icon, border or fill.
+  The words stay in `text-foreground` or `text-foreground-2`: the light-theme
+  status colours are 3.1 to 3.6:1 on their surfaces, below the 4.5:1 minimum.
 
 The Pen mockups for every screen live in the project's `ux-redesign/` export
 folders; a screen change is checked side by side against the newest round
@@ -145,10 +166,12 @@ before it merges.
 ### Status
 
 `--status-{active,wanted,downloaded,paused,ended,error,skipped}` and their
-`-bg` pairs are **the** semantic color set — ~163 usages across the app, and the
-only vocabulary `StatusBadge` understands. Reach for these whenever the meaning
-is "this item is in state X". `lib/statusTone.ts` is the lookup; `StatusBadge`
-offers `variant="pill"` (glowing) and `variant="dot"` (dense rows). Do not
+`-bg` pairs are **the** semantic color set, and the only vocabulary `StatusBadge`
+understands. Reach for these whenever the meaning is "this item is in state X".
+They are registered, so write `bg-status-error`, `text-status-paused` or
+`border-status-active/30`, not `var(--status-*)`. Data
+that maps a state to a colour stores a `Tone` from `lib/tone.ts`, which also holds
+the class for each use. `lib/statusTone.ts` is the lookup from a status word. Do not
 re-map Wanted to `--primary` or Downloaded to `--status-active` at a call site.
 
 That list is exhaustive. There is no `--status-success` and no
@@ -196,8 +219,9 @@ rejects on-scale `2/4/6/10/14px` literals and leftover `rounded-[5px]`.
 ### Effects
 
 `.gradient-brand`, `.page-transition`, `.scroll-fade-b` and `.shimmer` are the
-sanctioned effect utilities, all defined in `frontend/src/index.css`. `.shimmer` already honours `prefers-reduced-motion` — any new motion
-utility must do the same.
+sanctioned effect utilities, all defined in `frontend/src/index.css`. The
+`prefers-reduced-motion` block there stops `.shimmer`, `.page-transition`,
+`animate-spin` and `animate-pulse`; add any new motion utility to it.
 
 ## Anti-Patterns / What NOT to Do
 
@@ -236,14 +260,14 @@ utility must do the same.
   dark-only-token bug got in and stayed in: they bypass Tailwind, so nothing at
   build time can tell you the property doesn't resolve. Prefer a utility class;
   where a token isn't yet Tailwind-registered, `text-[var(--token)]` at least keeps
-  the value in the class layer. 190 inline `style={{` attributes across the
+  the value in the class layer. 53 lines with an inline `style={{` across the
   frontend (down from 251 after the v2 facelift).
 
 - **Do NOT add arbitrary font sizes outside the v2 steps.** v2 text is 11px
   (labels, metadata), 13px (rows, controls), 15px (section titles) and the
-  Tailwind `text-sm`/`text-xs` steps. `text-[10px]` is for kind badges only. Half-pixel
-  sizes (`text-[12.5px]`, `text-[11.5px]`, `text-[10.5px]`, 30 usages) are
-  rounding noise, not design. Use the Tailwind scale or `.mono-label` / `.mono-meta`.
+  Tailwind `text-sm`/`text-xs` steps. `text-[10px]` is for kind badges only.
+  `scripts/check_font_sizes.py` rejects fractional sizes and holds the rest to a
+  per-file baseline that only shrinks.
 
 - **Do NOT define a utility around an undefined variable.** `.card-shadow` applied
   `box-shadow: var(--card-shadow)` with `--card-shadow` defined nowhere — a no-op
@@ -268,7 +292,7 @@ target state — the rules above are the target state.
 
 | Drift | Extent | Impact |
 |-------|--------|--------|
-| Arbitrary `text-[Npx]` | 474 usages, 98 files (2026-12-22) | No typographic scale; v2 settled on 11/13/15px |
+| `text-[Npx]` off the 11/13/15px steps | 164 usages, 45 files (2026-12-22) | Gated, shrink-only: `scripts/check_font_sizes.py` |
 | Inline `style={{ }}` | 198 attributes, 60 files (2026-12-22) | Tokens bypass the class layer |
 | Radix holdouts | `avatar.tsx`, `bubble.tsx`, `marker.tsx` + 2 deps | Two primitive libraries in one app |
 | `--text-muted` contrast | 2.95:1 both themes | Decorative only; see below |
@@ -304,16 +328,15 @@ python3 scripts/check_design_tokens.py    # no var() resolves to nothing; --stat
 python3 scripts/check_palette_classes.py  # no new palette literals
 python3 scripts/check_radius_literals.py  # no on-scale rounded-[2|4|5|6|10|14px]
 python3 scripts/check_mono_utilities.py   # no exact .mono-label / .mono-meta duplicates
+python3 scripts/check_font_sizes.py       # no fractional sizes; off-step sizes only shrink
 ```
 
-The remaining rows have no gate. Arbitrary font sizes are the obvious next
-candidate now that v2 has named its steps (11/13/15px); the baseline is 367
-across 75 files.
+The remaining rows have no gate.
 
 ```bash
 cd frontend
 
-# arbitrary font sizes, by value
+# font sizes, by value
 grep -rhoE 'text-\[[0-9.]+px\]' --include='*.tsx' src | sort | uniq -c | sort -rn
 
 # Radix holdouts
@@ -324,9 +347,7 @@ grep -rln '@radix-ui' --include='*.tsx' src
 
 1. **Token first.** Add or change the value in `:root` **and** `.dark`.
 2. **Register it** in `@theme inline` as `--color-*` if components should reach it
-   by class name rather than `var()`. The `--status-*` family is currently
-   unregistered, which is why every consumer writes
-   `bg-[var(--status-active-bg)]` instead of `bg-status-active`.
+   by class name rather than `var()`.
 3. **Check both themes.** Toggle light/dark before opening the PR. Most bugs in
    *Known drift* are things that look right in exactly one theme.
 4. **Changeset?** Apply the `CLAUDE.md` test: a visible change an *operator* could

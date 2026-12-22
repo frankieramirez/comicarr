@@ -9,6 +9,7 @@ import {
   Search as SearchIcon,
   Settings,
 } from "lucide-react";
+import PageShell from "@/components/layout/PageShell";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import {
@@ -212,7 +213,7 @@ export default function SearchPage() {
       : t`Searched ComicVine and Metron`;
 
   return (
-    <div className="page-transition flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+    <PageShell scroll="own" className="overflow-hidden">
       <div data-testid="page-header" className="shrink-0 px-8 pt-5">
         <nav
           aria-label={t`Breadcrumb`}
@@ -229,7 +230,7 @@ export default function SearchPage() {
         <h1 className="text-2xl font-semibold leading-tight tracking-tight">
           <Trans>Add a series</Trans>
         </h1>
-        <p data-testid="page-header-meta" className="sr-only">
+        <p data-testid="page-header-meta" role="status" className="sr-only">
           {urlQuery
             ? isLoading
               ? t`searching "${urlQuery}"…`
@@ -489,6 +490,6 @@ export default function SearchPage() {
           onNextPage={() => handlePageChange(urlPage + 1)}
         />
       )}
-    </div>
+    </PageShell>
   );
 }

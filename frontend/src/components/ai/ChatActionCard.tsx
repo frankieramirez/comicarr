@@ -251,7 +251,7 @@ export function ChatActionCard({
       )}
 
       {action.status === "partial" && (
-        <p className="mt-2 text-sm text-[var(--status-paused)]" role="alert">
+        <p className="mt-2 text-sm text-foreground" role="alert">
           {action.result?.message ||
             action.error ||
             action.result?.error ||
@@ -267,10 +267,7 @@ export function ChatActionCard({
 
       {action.status === "confirmed" && (
         <div className="mt-2 flex items-center gap-2 text-sm">
-          <CheckCircle2
-            className="size-4 shrink-0"
-            style={{ color: "var(--status-active)" }}
-          />
+          <CheckCircle2 className="size-4 shrink-0 text-status-active" />
           <span>{action.result?.message || t`Done.`}</span>
         </div>
       )}
@@ -289,8 +286,7 @@ export function ChatActionCard({
           (action.error || action.result?.error))) && (
         <div
           role="alert"
-          className="mt-2 flex items-center gap-2 text-sm"
-          style={{ color: "var(--status-error)" }}
+          className="mt-2 flex items-center gap-2 text-sm text-status-error"
         >
           <XCircle className="size-4 shrink-0" />
           <span>{localError || action.error || action.result?.error}</span>

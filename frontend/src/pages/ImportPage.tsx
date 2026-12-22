@@ -1,4 +1,5 @@
 import { ph, plural, t } from "@lingui/core/macro";
+import { SectionHeader } from "@/components/ui/section-header";
 import { errorText } from "@/lib/api";
 import { Trans } from "@lingui/react/macro";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
@@ -15,6 +16,10 @@ import {
 } from "@/hooks/useImport";
 import { useConfig } from "@/hooks/useConfig";
 import { useIsMobile } from "@/hooks/use-mobile";
+import {
+  useConfirm,
+  type ConfirmOptions,
+} from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,7 +37,7 @@ import ErrorDisplay from "@/components/ui/ErrorDisplay";
 import LibraryScanSection from "@/components/import/LibraryScanSection";
 import ImportInboxSection from "@/components/import/ImportInboxSection";
 import PageHeader from "@/components/layout/PageHeader";
-import { SectionHeader } from "@/components/dashboard/DashboardPanel";
+import PageShell from "@/components/layout/PageShell";
 import { candidateTitle } from "@/lib/importPick";
 import ImportSourcesStrip from "@/components/import/ImportSourcesStrip";
 import { useServerPage } from "@/components/data-table/useServerPage";
@@ -81,11 +86,16 @@ function recordsDeleted(records: number): string {
   });
 }
 
-function deleteRecordsPrompt(records: number): string {
-  return plural(records, {
-    one: "Delete # import record? (Files on disk are untouched.)",
-    other: "Delete # import records? (Files on disk are untouched.)",
-  });
+function deleteRecordsPrompt(records: number): ConfirmOptions {
+  return {
+    title: plural(records, {
+      one: "Delete # import record?",
+      other: "Delete # import records?",
+    }),
+    description: t`Files on disk are untouched.`,
+    confirmLabel: t`Delete`,
+    tone: "destructive",
+  };
 }
 
 function confidentSummary(result: {
@@ -131,7 +141,7 @@ export default function ImportPage() {
   const [matchTrigger, setMatchTrigger] = useState<HTMLElement | null>(null);
   const [matchTriggerId, setMatchTriggerId] = useState<string | null>(null);
 
-  const { data, isLoading, error, refetch } = useImportPending(
+  const { data, isLoading, isFetching, error, refetch } = useImportPending(
     limit,
     offset,
     bucket,
@@ -165,6 +175,7 @@ export default function ImportPage() {
   const importConfidentMutation = useImportConfident();
   const { data: appConfig } = useConfig();
   const { addToast } = useToast();
+  const confirm = useConfirm();
 
   const columns = useImportColumns();
   const isActionLoading =
@@ -317,7 +328,7 @@ export default function ImportPage() {
 
   async function handleGroupDelete(group: ImportGroup) {
     const impIds = group.files.map((f) => f.impID);
-    if (!window.confirm(deleteRecordsPrompt(impIds.length))) {
+    if (!(await confirm(deleteRecordsPrompt(impIds.length)))) {
       return;
     }
     try {
@@ -374,7 +385,7 @@ export default function ImportPage() {
   };
 
   const handleBulkDelete = async () => {
-    if (!window.confirm(deleteRecordsPrompt(selectedFileIds.length))) {
+    if (!(await confirm(deleteRecordsPrompt(selectedFileIds.length)))) {
       return;
     }
     try {
@@ -410,7 +421,7 @@ export default function ImportPage() {
   const importDirectoryConfigured = Boolean(appConfig?.import_dir);
 
   return (
-    <div className="page-transition flex h-full min-h-0 flex-col">
+    <PageShell scroll="own">
       <PageHeader
         title={t`Import`}
         meta={
@@ -532,6 +543,7 @@ export default function ImportPage() {
               error={error}
               title={t`Unable to load pending imports`}
               onRetry={() => refetch()}
+              isRetrying={isFetching}
             />
           )}
 
@@ -677,13 +689,13 @@ export default function ImportPage() {
           </p>
           <div className="grid gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(20rem,0.65fr)]">
             <div>
-              <h3 className="mb-2 text-[13px] font-semibold text-foreground">
+              <h3 className="mb-2">
                 <Trans>Scan existing directories</Trans>
               </h3>
               <LibraryScanSection />
             </div>
             <div>
-              <h3 className="mb-2 text-[13px] font-semibold text-foreground">
+              <h3 className="mb-2">
                 <Trans>Watched inbox</Trans>
               </h3>
               <ImportInboxSection />
@@ -705,6 +717,6 @@ export default function ImportPage() {
         triggerRowId={matchTriggerId}
         triggerElement={matchTrigger}
       />
-    </div>
+    </PageShell>
   );
 }

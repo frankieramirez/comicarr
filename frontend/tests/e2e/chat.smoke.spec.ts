@@ -133,9 +133,12 @@ test("creates, reopens, and deletes an image-aware saved chat", async ({
     .click();
   await expect(page.getByText(messages[1].content)).toBeVisible();
 
-  page.once("dialog", (dialog) => dialog.accept());
   await page.getByLabel(`Actions for ${thread.title}`).click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
+  await page
+    .getByRole("alertdialog", { name: `Delete “${thread.title}”?` })
+    .getByRole("button", { name: "Delete" })
+    .click();
   await expect(page).toHaveURL(/\/chat$/);
   await expect(
     page.getByText("Saved conversations appear here."),

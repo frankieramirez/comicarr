@@ -47,12 +47,8 @@ const FilterField = forwardRef<HTMLInputElement, FilterFieldProps>(
     return (
       <div
         className={`flex items-center gap-2 flex-1 ${CAP_CLASS[widthCap]} h-8 px-2.5 rounded-control border bg-card focus-within:border-[var(--ring)] focus-within:ring-2 focus-within:ring-ring/40 transition-[box-shadow,border-color] ${className}`}
-        style={{ borderColor: "var(--border)" }}
       >
-        <Search
-          className="w-3.5 h-3.5 shrink-0"
-          style={{ color: "var(--muted-foreground)" }}
-        />
+        <Search className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
         <input
           ref={ref}
           type="text"
@@ -61,10 +57,7 @@ const FilterField = forwardRef<HTMLInputElement, FilterFieldProps>(
         />
         {trailing}
         {loading ? (
-          <Loader2
-            className="w-3.5 h-3.5 shrink-0 animate-spin"
-            style={{ color: "var(--muted-foreground)" }}
-          />
+          <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin text-muted-foreground" />
         ) : shortcut ? (
           <Kbd>{shortcut}</Kbd>
         ) : null}

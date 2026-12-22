@@ -1,10 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, renderHook } from "../test-utils";
+import {
+  act,
+  cleanup,
+  createAllProviders,
+  renderHook,
+  screen,
+} from "../test-utils";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
+
+const render = () =>
+  renderHook(() => useCopyToClipboard(), { wrapper: createAllProviders() });
 
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -15,7 +23,8 @@ afterEach(() => {
 
 describe("useCopyToClipboard", () => {
   it("gives a second copy its full three seconds", async () => {
-    const { result } = renderHook(() => useCopyToClipboard());
+    vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    const { result } = render();
 
     await act(() => result.current.copy("first"));
     act(() => vi.advanceTimersByTime(2000));
@@ -30,5 +39,17 @@ describe("useCopyToClipboard", () => {
 
     act(() => vi.advanceTimersByTime(1));
     expect(result.current.isCopied).toBe(false);
+  });
+
+  it("says so when nothing could be copied", async () => {
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(
+      new Error("denied"),
+    );
+    const { result } = render();
+
+    await act(() => result.current.copy("text"));
+
+    expect(result.current.isCopied).toBe(false);
+    expect(screen.getByText(/Couldn't copy/)).toBeTruthy();
   });
 });

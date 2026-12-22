@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { render } from "../test-utils";
 import StatusBadge from "@/components/StatusBadge";
 import { STATUS_TONE_KEYS, statusTone } from "@/lib/statusTone";
+import { TONE_FILL } from "@/lib/tone";
 import {
   ISSUE_DISPLAY_STATE_VALUES,
   SERIES_STATUS_VALUES,
@@ -10,34 +11,31 @@ import {
 describe("StatusBadge statusTone", () => {
   it("uses the same dot token for pill and dot variants", () => {
     for (const status of STATUS_TONE_KEYS) {
-      const token = statusTone(status)?.token;
-      expect(token).toBeTruthy();
+      const fill = TONE_FILL[statusTone(status)!.dot];
 
       const pill = render(<StatusBadge status={status} />);
       const pillDot = pill.container.querySelector(
         '[data-testid="status-dot"]',
       );
-      expect(pillDot?.getAttribute("style") ?? "").toContain(token!);
+      expect(pillDot?.className).toContain(fill);
       pill.unmount();
 
       const dot = render(<StatusBadge status={status} variant="dot" />);
       const rowDot = dot.container.querySelector('[data-testid="status-dot"]');
-      expect(rowDot?.getAttribute("style") ?? "").toContain(token!);
+      expect(rowDot?.className).toContain(fill);
       dot.unmount();
     }
   });
 
   it("paints Wanted with --status-wanted on the dense variant", () => {
     const { container } = render(<StatusBadge status="Wanted" variant="dot" />);
-    const style = container
-      .querySelector('[data-testid="status-dot"]')
-      ?.getAttribute("style");
-    expect(style).toContain("var(--status-wanted)");
+    const dot = container.querySelector('[data-testid="status-dot"]');
+    expect(dot?.className).toContain("bg-status-wanted");
   });
 
   it("keeps the raw provider label when mapping Downloading onto active", () => {
     const tone = statusTone("Downloading");
-    expect(tone?.token).toBe("var(--status-active)");
+    expect(tone?.dot).toBe("active");
     expect(tone?.label).toBe("Downloading");
     const { container } = render(
       <StatusBadge status="Downloading" variant="dot" />,
@@ -47,7 +45,7 @@ describe("StatusBadge statusTone", () => {
   });
 
   it("keeps Unknown on the paused token", () => {
-    expect(statusTone("Unknown")?.token).toBe("var(--status-paused)");
+    expect(statusTone("Unknown")?.dot).toBe("paused");
   });
 
   it("gives every registered issue and series state its own tone", () => {
@@ -67,13 +65,13 @@ describe("StatusBadge statusTone", () => {
     const tone = statusTone("Covered");
     expect(tone?.key).toBe("covered");
     expect(tone?.label).toBe("Covered");
-    expect(tone?.token).toBe("var(--muted-foreground)");
+    expect(tone?.dot).toBe("muted");
   });
 
   it("capitalizes a series in Error as the series table sends it", () => {
     const { container } = render(<StatusBadge variant="dot" status="error" />);
     expect(container.textContent).toBe("Error");
-    expect(statusTone("error")?.token).toBe("var(--status-error)");
+    expect(statusTone("error")?.dot).toBe("error");
   });
 
   it("does not invent a description tooltip", () => {

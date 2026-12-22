@@ -15,7 +15,7 @@ import type {
   WritableConfig,
 } from "../../types/config.generated";
 import { CONFIG_MINIMUMS } from "../../types/config.generated";
-import { minimumHint, typedInteger } from "@/lib/settingValues";
+import { minimumHint } from "@/lib/settingValues";
 
 interface SearchTabProps {
   config: ReadableConfig;
@@ -132,6 +132,11 @@ function SearchProviderSettings({
   );
 }
 
+/** Size limits are stored as text; an empty field stays empty. */
+function sizeText(value: number): string {
+  return Number.isNaN(value) ? "" : String(value);
+}
+
 export function SearchTab({
   config,
   formData,
@@ -166,7 +171,7 @@ export function SearchTab({
           type="number"
           min={CONFIG_MINIMUMS.search_delay}
           value={formData.search_delay}
-          onChange={(value) => onChange("search_delay", typedInteger(value))}
+          onChange={(value) => onChange("search_delay", value)}
           helpText={`${t`Pause between provider searches during a backlog run. Default 60.`} ${minimumHint("search_delay")}`}
           error={errors?.search_delay}
         />
@@ -177,7 +182,7 @@ export function SearchTab({
           label={t`Enable RSS`}
           type="checkbox"
           checked={formData.enable_rss}
-          onChange={(checked) => onChange("enable_rss", checked as boolean)}
+          onChange={(checked) => onChange("enable_rss", checked)}
           helpText={t`Checks the Wanted backlog against your indexers’ new-release feeds, a batch at a time.`}
         />
       </SettingGroup>
@@ -191,9 +196,7 @@ export function SearchTab({
           value={String(formData.preferred_quality ?? "")}
           type="select"
           options={qualityOptions}
-          onChange={(value) =>
-            onChange("preferred_quality", parseInt(value as string) || 0)
-          }
+          onChange={(value) => onChange("preferred_quality", Number(value))}
           helpText={t`Filter search results by quality preference`}
         />
       </SettingGroup>
@@ -206,7 +209,7 @@ export function SearchTab({
           label={t`Enable Minimum Size`}
           type="checkbox"
           checked={formData.use_minsize}
-          onChange={(checked) => onChange("use_minsize", checked as boolean)}
+          onChange={(checked) => onChange("use_minsize", checked)}
           helpText={t`Reject downloads smaller than the minimum size`}
         />
         {Boolean(formData.use_minsize) && (
@@ -214,7 +217,8 @@ export function SearchTab({
             label={t`Minimum Size (MB)`}
             value={formData.minsize}
             type="number"
-            onChange={(value) => onChange("minsize", value as string)}
+            onChange={(value) => onChange("minsize", sizeText(value))}
+            error={errors?.minsize}
             placeholder={t`e.g., 10`}
             helpText={t`Minimum file size in megabytes`}
           />
@@ -223,7 +227,7 @@ export function SearchTab({
           label={t`Enable Maximum Size`}
           type="checkbox"
           checked={formData.use_maxsize}
-          onChange={(checked) => onChange("use_maxsize", checked as boolean)}
+          onChange={(checked) => onChange("use_maxsize", checked)}
           helpText={t`Reject downloads larger than the maximum size`}
         />
         {Boolean(formData.use_maxsize) && (
@@ -231,7 +235,8 @@ export function SearchTab({
             label={t`Maximum Size (MB)`}
             value={formData.maxsize}
             type="number"
-            onChange={(value) => onChange("maxsize", value as string)}
+            onChange={(value) => onChange("maxsize", sizeText(value))}
+            error={errors?.maxsize}
             placeholder={t`e.g., 500`}
             helpText={t`Maximum file size in megabytes`}
           />

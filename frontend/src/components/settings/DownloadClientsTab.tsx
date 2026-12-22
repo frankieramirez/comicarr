@@ -2,6 +2,8 @@ import { ph, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { useId, useState } from "react";
 import { ArrowRight, ChevronDown, Loader2, Plug, Plus, X } from "lucide-react";
+import type { Tone } from "@/lib/tone";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -13,6 +15,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { SectionHeader } from "@/components/ui/section-header";
 import { SettingGroup } from "./SettingGroup";
 import { SettingField } from "./SettingField";
 import {
@@ -49,6 +52,7 @@ interface DownloadClientsTabProps {
   config: ReadableConfig;
   formData: SettingsFormData;
   onChange: OnChange;
+  errors?: Record<string, string>;
 }
 
 /** The settings each client's card edits; a change to any marks the card unsaved. */
@@ -124,70 +128,30 @@ function Switch({
   );
 }
 
-function Field({
-  label,
-  value,
-  onChange,
-  type = "text",
-  placeholder,
-  error,
-  mono = true,
-  className,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  type?: "text" | "password";
-  placeholder?: string;
-  error?: string;
-  mono?: boolean;
-  className?: string;
-}) {
-  const id = useId();
-  return (
-    <div className={cn("min-w-0", className)}>
-      <label htmlFor={id} className="mb-1.5 block text-xs text-foreground-2">
-        {label}
-      </label>
-      <Input
-        id={id}
-        type={type}
-        value={value}
-        placeholder={placeholder}
-        onChange={(event) => onChange(event.target.value)}
-        autoComplete={type === "password" ? "new-password" : "off"}
-        aria-invalid={error ? true : undefined}
-        className={cn("h-8 text-sm", mono && "font-mono text-[13px]")}
-      />
-      {error && <p className="mt-1 text-xs text-destructive">{error}</p>}
-    </div>
-  );
-}
-
 function statusOf(
   card: ClientCard,
   check: ConnectionCheck | undefined,
-): { tone: string; label: string; detail: string | null } {
+): { tone: Tone; label: string; detail: string | null } {
   if (!card.enabled) {
-    return { tone: "var(--muted-foreground)", label: t`Off`, detail: null };
+    return { tone: "muted", label: t`Off`, detail: null };
   }
   if (!check || check.ok === null) {
     return {
-      tone: "var(--muted-foreground)",
+      tone: "muted",
       label: check?.result || t`Not checked yet`,
       detail: null,
     };
   }
   if (!check.ok) {
     return {
-      tone: "var(--status-error)",
+      tone: "error",
       label: t`Unreachable`,
       detail: check.result,
     };
   }
   if (card.client.id === "ddl") {
     return {
-      tone: "var(--status-active)",
+      tone: "active",
       label: t`Ready`,
       detail: t`built in`,
     };
@@ -200,7 +164,7 @@ function statusOf(
       : check.latency_label === "local"
         ? t`local folder`
         : null;
-  return { tone: "var(--status-active)", label: t`Connected`, detail };
+  return { tone: "active", label: t`Connected`, detail };
 }
 
 function sendReleasesLabel(kind: ClientKind, client: string): string {
@@ -337,11 +301,13 @@ function ClientFields({
   config,
   formData,
   onChange,
+  errors,
 }: {
   client: ClientInfo;
   config: ReadableConfig;
   formData: SettingsFormData;
   onChange: OnChange;
+  errors?: Record<string, string>;
 }) {
   const str = (key: keyof SettingsFormData) => {
     const value = formData[key];
@@ -354,27 +320,37 @@ function ClientFields({
     case "sabnzbd":
       return (
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field
+          <SettingField
+            dense
+            mono
             className="sm:col-span-2"
             label={t`URL`}
             value={str("sab_host")}
             placeholder="http://sabnzbd:8080"
             onChange={(v) => onChange("sab_host", v)}
+            error={errors?.sab_host}
           />
-          <Field
+          <SettingField
+            dense
+            mono
             label={t`API key`}
             type="password"
             value={str("sab_apikey")}
             placeholder={saved(config.sab_apikey_set) ?? t`SABnzbd API key`}
             onChange={(v) => onChange("sab_apikey", v)}
+            error={errors?.sab_apikey}
           />
-          <Field
+          <SettingField
+            dense
+            mono
             label={t`Category`}
             value={str("sab_category")}
             placeholder={t`comics`}
             onChange={(v) => onChange("sab_category", v)}
           />
-          <Field
+          <SettingField
+            dense
+            mono
             className="sm:col-span-2"
             label={t`Download directory`}
             value={str("sab_directory")}
@@ -386,7 +362,7 @@ function ClientFields({
               label={t`Verify the TLS certificate`}
               type="checkbox"
               checked={Boolean(formData.sab_verify)}
-              onChange={(value) => onChange("sab_verify", value as boolean)}
+              onChange={(value) => onChange("sab_verify", value)}
             />
           </div>
         </div>
@@ -394,37 +370,50 @@ function ClientFields({
     case "nzbget":
       return (
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
-          <Field
+          <SettingField
+            dense
+            mono
             label={t`Host`}
             value={str("nzbget_host")}
             placeholder="http://nzbget"
             onChange={(v) => onChange("nzbget_host", v)}
           />
-          <Field
+          <SettingField
+            dense
+            mono
             label={t`Port`}
             value={str("nzbget_port")}
             placeholder="6789"
             onChange={(v) => onChange("nzbget_port", v)}
           />
-          <Field
+          <SettingField
+            dense
+            mono
             label={t`Username`}
             value={str("nzbget_username")}
             onChange={(v) => onChange("nzbget_username", v)}
           />
-          <Field
+          <SettingField
+            dense
+            mono
             label={t`Password`}
             type="password"
             value={str("nzbget_password")}
             placeholder={saved(config.nzbget_password_set)}
             onChange={(v) => onChange("nzbget_password", v)}
+            error={errors?.nzbget_password}
           />
-          <Field
+          <SettingField
+            dense
+            mono
             label={t`Category`}
             value={str("nzbget_category")}
             placeholder={t`comics`}
             onChange={(v) => onChange("nzbget_category", v)}
           />
-          <Field
+          <SettingField
+            dense
+            mono
             label={t`Path`}
             value={str("nzbget_sub")}
             placeholder={t`optional`}
@@ -435,32 +424,43 @@ function ClientFields({
     case "qbittorrent":
       return (
         <div className="space-y-3">
-          <Field
+          <SettingField
+            dense
+            mono
             label={t`URL`}
             value={str("qbittorrent_host")}
             placeholder="http://qbittorrent:8080"
             onChange={(v) => onChange("qbittorrent_host", v)}
           />
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field
+            <SettingField
+              dense
+              mono
               label={t`Username`}
               value={str("qbittorrent_username")}
               onChange={(v) => onChange("qbittorrent_username", v)}
             />
-            <Field
+            <SettingField
+              dense
+              mono
               label={t`Password`}
               type="password"
               value={str("qbittorrent_password")}
               placeholder={saved(config.qbittorrent_password_set)}
               onChange={(v) => onChange("qbittorrent_password", v)}
+              error={errors?.qbittorrent_password}
             />
-            <Field
+            <SettingField
+              dense
+              mono
               label={t`Category`}
               value={str("qbittorrent_label")}
               placeholder={t`comics`}
               onChange={(v) => onChange("qbittorrent_label", v)}
             />
-            <Field
+            <SettingField
+              dense
+              mono
               label={t`Save path`}
               value={str("qbittorrent_folder")}
               placeholder={t`qBittorrent's default`}
@@ -476,26 +476,35 @@ function ClientFields({
     case "deluge":
       return (
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field
+          <SettingField
+            dense
+            mono
             className="sm:col-span-2"
             label={t`Host`}
             value={str("deluge_host")}
             placeholder="deluge:58846"
             onChange={(v) => onChange("deluge_host", v)}
           />
-          <Field
+          <SettingField
+            dense
+            mono
             label={t`Username`}
             value={str("deluge_username")}
             onChange={(v) => onChange("deluge_username", v)}
           />
-          <Field
+          <SettingField
+            dense
+            mono
             label={t`Password`}
             type="password"
             value={str("deluge_password")}
             placeholder={saved(config.deluge_password_set)}
             onChange={(v) => onChange("deluge_password", v)}
+            error={errors?.deluge_password}
           />
-          <Field
+          <SettingField
+            dense
+            mono
             label={t`Label`}
             value={str("deluge_label")}
             placeholder={t`comics`}
@@ -506,26 +515,35 @@ function ClientFields({
     case "transmission":
       return (
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field
+          <SettingField
+            dense
+            mono
             className="sm:col-span-2"
             label={t`URL`}
             value={str("transmission_host")}
             placeholder="http://transmission:9091"
             onChange={(v) => onChange("transmission_host", v)}
           />
-          <Field
+          <SettingField
+            dense
+            mono
             label={t`Username`}
             value={str("transmission_username")}
             onChange={(v) => onChange("transmission_username", v)}
           />
-          <Field
+          <SettingField
+            dense
+            mono
             label={t`Password`}
             type="password"
             value={str("transmission_password")}
             placeholder={saved(config.transmission_password_set)}
             onChange={(v) => onChange("transmission_password", v)}
+            error={errors?.transmission_password}
           />
-          <Field
+          <SettingField
+            dense
+            mono
             className="sm:col-span-2"
             label={t`Download directory`}
             value={str("transmission_directory")}
@@ -546,7 +564,9 @@ function ClientFields({
     case "blackhole":
       return (
         <div className="grid gap-3">
-          <Field
+          <SettingField
+            dense
+            mono
             label={t`Folder`}
             value={str("blackhole_dir")}
             placeholder="/downloads/blackhole"
@@ -563,7 +583,9 @@ function ClientFields({
     case "watchdir":
       return (
         <div className="grid gap-3">
-          <Field
+          <SettingField
+            dense
+            mono
             label={t`Folder`}
             value={str("local_watchdir")}
             placeholder="/downloads/watch"
@@ -591,6 +613,7 @@ function ClientRow({
   config,
   formData,
   onChange,
+  errors,
   check,
   open,
   onToggleOpen,
@@ -601,6 +624,7 @@ function ClientRow({
   config: ReadableConfig;
   formData: SettingsFormData;
   onChange: OnChange;
+  errors?: Record<string, string>;
   check: ConnectionCheck | undefined;
   open: boolean;
   onToggleOpen: () => void;
@@ -648,11 +672,7 @@ function ClientRow({
             status.detail ? `${status.label} · ${status.detail}` : status.label
           }
         >
-          <span
-            aria-hidden="true"
-            className="size-1.5 rounded-full"
-            style={{ background: status.tone }}
-          />
+          <StatusDot tone={status.tone} />
           <span className="text-foreground-2 max-sm:sr-only">
             {status.label}
           </span>
@@ -705,6 +725,7 @@ function ClientRow({
             config={config}
             formData={formData}
             onChange={onChange}
+            errors={errors}
           />
           {client.id !== "ddl" && (
             <div className="flex flex-wrap items-center gap-3">
@@ -727,15 +748,7 @@ function ClientRow({
                   t`Save to test these settings.`
                 ) : tested ? (
                   <>
-                    <span
-                      aria-hidden="true"
-                      className="size-1.5 rounded-full"
-                      style={{
-                        background: check.ok
-                          ? "var(--status-active)"
-                          : "var(--status-error)",
-                      }}
-                    />
+                    <StatusDot tone={check.ok ? "active" : "error"} />
                     <span className="font-mono">{tested}</span>
                   </>
                 ) : (
@@ -754,6 +767,7 @@ export function DownloadClientsTab({
   config,
   formData,
   onChange,
+  errors,
 }: DownloadClientsTabProps) {
   const [added, setAdded] = useState<Set<ClientKind>>(new Set());
   const [openId, setOpenId] = useState<string | null>(null);
@@ -797,53 +811,47 @@ export function DownloadClientsTab({
   return (
     <div className="space-y-6">
       <section>
-        <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-[15px] font-semibold text-foreground">
-              <Trans>Download clients</Trans>
-            </h2>
-            <p className="mt-0.5 text-[13px] text-foreground-2">
-              <Trans>
-                Where Comicarr sends the releases it picks: one client for each
-                kind of release.
-              </Trans>
-            </p>
-          </div>
-          {addable.length > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button type="button" variant="outline" size="toolbar" />
-                }
-              >
-                <Plus />
-                <Trans>Add client</Trans>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                {groups.map(([kind, label], index) => {
-                  const options = addable.filter((c) => c.kind === kind);
-                  if (!options.length) return null;
-                  return (
-                    <DropdownMenuGroup key={kind}>
-                      {index > 0 && <DropdownMenuSeparator />}
-                      <DropdownMenuLabel className="mono-label">
-                        {label}
-                      </DropdownMenuLabel>
-                      {options.map((client) => (
-                        <DropdownMenuItem
-                          key={client.id}
-                          onClick={() => choose(client)}
-                        >
-                          {client.label}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuGroup>
-                  );
-                })}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </div>
+        <SectionHeader
+          className="mb-3"
+          title={t`Download clients`}
+          description={t`Where Comicarr sends the releases it picks: one client for each kind of release.`}
+          actions={
+            addable.length > 0 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button type="button" variant="outline" size="toolbar" />
+                  }
+                >
+                  <Plus />
+                  <Trans>Add client</Trans>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                  {groups.map(([kind, label], index) => {
+                    const options = addable.filter((c) => c.kind === kind);
+                    if (!options.length) return null;
+                    return (
+                      <DropdownMenuGroup key={kind}>
+                        {index > 0 && <DropdownMenuSeparator />}
+                        <DropdownMenuLabel className="mono-label">
+                          {label}
+                        </DropdownMenuLabel>
+                        {options.map((client) => (
+                          <DropdownMenuItem
+                            key={client.id}
+                            onClick={() => choose(client)}
+                          >
+                            {client.label}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuGroup>
+                    );
+                  })}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )
+          }
+        />
         {cards.length > 0 ? (
           <div
             data-testid="download-client-cards"
@@ -856,6 +864,7 @@ export function DownloadClientsTab({
                 config={config}
                 formData={formData}
                 onChange={onChange}
+                errors={errors}
                 check={checks.find((c) => c.key === card.client.id)}
                 open={openId === card.client.id}
                 onToggleOpen={() =>
@@ -886,7 +895,7 @@ export function DownloadClientsTab({
           label={t`Completed downloads folder`}
           type="text"
           value={formData.check_folder ?? ""}
-          onChange={(v) => onChange("check_folder", v as string)}
+          onChange={(v) => onChange("check_folder", v)}
           helpText={t`Where your download client puts finished comics, as Comicarr sees it. In Docker, use the path inside the container. Leave empty to turn the Folder Monitor off.`}
           placeholder="/downloads/complete"
         />
@@ -894,7 +903,7 @@ export function DownloadClientsTab({
           label={t`Additional monitored folders`}
           type="textarea"
           value={formData.additional_check_folders || ""}
-          onChange={(v) => onChange("additional_check_folders", v as string)}
+          onChange={(v) => onChange("additional_check_folders", v)}
           helpText={
             config.check_folder
               ? t`Scanned after the main monitored folder, ${ph({ folder: config.check_folder })}. One server path per line. In Docker, use the path inside the container.`

@@ -8,13 +8,14 @@ import { plural, t } from "@lingui/core/macro";
  * a second one (#526).
  */
 
+import type { Tone } from "@/lib/tone";
 import type { BandBatchResultRow } from "@/hooks/useActivity";
 import type { BandAction } from "./types";
 
-export function stageAccent(stage: string): string {
-  if (stage === "failed") return "var(--status-error)";
-  if (stage === "manual_review") return "var(--status-paused)";
-  return "var(--muted-foreground)";
+export function stageTone(stage: string): Tone {
+  if (stage === "failed") return "error";
+  if (stage === "manual_review") return "paused";
+  return "muted";
 }
 
 export function stageLabel(stage: string): string {

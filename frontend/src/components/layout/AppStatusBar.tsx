@@ -3,6 +3,8 @@ import { Trans } from "@lingui/react/macro";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import type { Tone } from "@/lib/tone";
+import { StatusDot } from "@/components/ui/status-dot";
 import { useDashboardLibrary } from "@/hooks/useDashboard";
 import { useActivityStatus } from "@/hooks/useActivityStatus";
 import { useServerEventsHealth } from "@/contexts/ServerEventsContext";
@@ -21,10 +23,10 @@ interface HealthResponse {
   status: string;
 }
 
-function apiColor(api: ActivityApiState): string | undefined {
-  if (api === "online") return "var(--status-active)";
-  if (api === "offline") return "var(--status-error)";
-  return undefined;
+function apiTone(api: ActivityApiState): Tone {
+  if (api === "online") return "active";
+  if (api === "offline") return "error";
+  return "muted";
 }
 
 /**
@@ -194,11 +196,7 @@ function ApiSegment({ api }: { api: ActivityApiState }) {
       title={t`Connection to the Comicarr API`}
       className="inline-flex items-center gap-1.5"
     >
-      <span
-        aria-hidden="true"
-        className="size-1.5 rounded-full"
-        style={{ backgroundColor: apiColor(api) ?? "var(--text-muted)" }}
-      />
+      <StatusDot tone={apiTone(api)} />
       <span className={api === "offline" ? "text-foreground" : undefined}>
         {display}
       </span>
@@ -236,11 +234,7 @@ function SegmentView({
         title={t`Connection to the Comicarr API`}
         className="inline-flex items-center gap-1.5"
       >
-        <span
-          aria-hidden="true"
-          className="size-1.5 rounded-full"
-          style={{ backgroundColor: apiColor(api) ?? "var(--text-muted)" }}
-        />
+        <StatusDot tone={apiTone(api)} />
         <span className={api === "offline" ? "text-foreground" : undefined}>
           {value}
         </span>
@@ -252,7 +246,7 @@ function SegmentView({
     return (
       <Link
         to={segment.href ?? "/activity/attention"}
-        className="text-[var(--status-error)] hover:underline"
+        className="text-status-error hover:underline"
         title={t`Needs you: open the list`}
       >
         {segment.display ?? segment.text}

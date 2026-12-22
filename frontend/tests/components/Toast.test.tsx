@@ -106,7 +106,9 @@ describe("Toast accessibility", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Show success" }));
     const toast = screen.getByTestId("toast");
-    const dismiss = screen.getByRole("button", { name: "Dismiss notification" });
+    const dismiss = screen.getByRole("button", {
+      name: "Dismiss notification",
+    });
 
     fireEvent.focus(dismiss);
     fireEvent.mouseEnter(toast);

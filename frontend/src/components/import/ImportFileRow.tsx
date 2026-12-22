@@ -1,7 +1,7 @@
 import { ph, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { useRef, useState } from "react";
-import { FileText } from "lucide-react";
+import { Check, FileText } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import ConfidenceBadge from "./ConfidenceBadge";
 import { cn } from "@/lib/utils";
@@ -19,7 +19,8 @@ function FileSaveState({ state }: { state: SaveState }) {
   }
   if (state === "saved") {
     return (
-      <span className="text-[var(--status-active)]">
+      <span className="inline-flex items-center gap-1 text-foreground-2">
+        <Check aria-hidden="true" className="size-3 text-status-active" />
         <Trans>Saved</Trans>
       </span>
     );

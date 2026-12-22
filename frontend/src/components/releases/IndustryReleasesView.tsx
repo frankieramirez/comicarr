@@ -4,6 +4,7 @@ import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, ExternalLink, ImageOff, Plus, X } from "lucide-react";
+import { StatusDot } from "@/components/ui/status-dot";
 import { AiSuggestions } from "@/components/weekly/AiSuggestions";
 import { Button } from "@/components/ui/button";
 import FilterField from "@/components/ui/FilterField";
@@ -12,7 +13,6 @@ import StatusBadge from "@/components/StatusBadge";
 import { Skeleton } from "@/components/ui/skeleton";
 import ErrorDisplay from "@/components/ui/ErrorDisplay";
 import EmptyState from "@/components/ui/EmptyState";
-import { ToggleChip } from "@/components/ui/toggle-chip";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20,7 +20,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/components/ui/toast";
-import { DESKTOP_COL } from "@/components/data-table/gridColumns";
+import {
+  DESKTOP_COL,
+  GRID_LIST_HEADER,
+} from "@/components/data-table/gridColumns";
 import MangaAddDialog from "@/components/releases/MangaAddDialog";
 import { describePullAttempts } from "@/components/releases/pullAttempts";
 import {
@@ -39,6 +42,7 @@ import {
 import { useAiStatus } from "@/hooks/useAiStatus";
 import { useQueueIssue } from "@/hooks/useSeries";
 import { useAddFromWeek, useWeeklyPullList } from "@/hooks/useWeekly";
+import { FILTER_CHIP } from "@/lib/segmented";
 import { getErrorMessage } from "@/lib/api";
 import { dayHeading, isoDay, parseDay, weekDays } from "@/lib/releaseWeek";
 import { seriesCoverSrc } from "@/lib/series-utils";
@@ -144,7 +148,8 @@ export default function IndustryReleasesView({
   /** The library's own releases this week, from Releases' library view. */
   libraryIssues: UpcomingIssue[];
 }) {
-  const { data, isLoading, error, refetch } = useWeeklyPullList(selectedWeek);
+  const { data, isLoading, isFetching, error, refetch } =
+    useWeeklyPullList(selectedWeek);
   const { data: aiStatus } = useAiStatus();
   const [filter, setFilter] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("group");
@@ -225,6 +230,7 @@ export default function IndustryReleasesView({
         error={error}
         title={t`Unable to load releases`}
         onRetry={() => refetch()}
+        isRetrying={isFetching}
       />
     );
   }
@@ -236,17 +242,17 @@ export default function IndustryReleasesView({
     <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 px-4 pt-4 pb-3 md:px-8 flex items-center gap-2 flex-wrap">
         {modeBar(formatCounts)}
-        <ToggleChip
-          size="md"
-          className="h-8"
-          pressed={popularOnly}
-          onPressedChange={setPopularOnly}
+        <button
+          type="button"
+          className={FILTER_CHIP}
+          aria-pressed={popularOnly}
+          onClick={() => setPopularOnly(!popularOnly)}
           title={t`Show only manga in MangaUpdates' weekly top 500, plus your own series`}
           data-testid="popular-only-toggle"
         >
           {popularOnly && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
           <Trans>Popular only</Trans>
-        </ToggleChip>
+        </button>
         <FilterField
           aria-label={t`Filter releases`}
           placeholder={t`Filter by title or publisher`}
@@ -280,12 +286,7 @@ export default function IndustryReleasesView({
       {showsManga && (refreshing || manga?.error) && (
         <div
           role="status"
-          className="shrink-0 px-4 pb-2 text-[13px] md:px-8"
-          style={{
-            color: refreshing
-              ? "var(--status-active)"
-              : "var(--muted-foreground)",
-          }}
+          className="shrink-0 px-4 pb-2 text-[13px] text-foreground-2 md:px-8"
         >
           {refreshing
             ? t`Loading this week's manga, manhwa and manhua from MangaUpdates…`
@@ -512,10 +513,7 @@ function DayStrip({
                   {date.getDate()}
                 </span>
                 {isToday && (
-                  <span
-                    className="ms-1.5 text-[11px] font-medium max-md:hidden"
-                    style={{ color: "var(--primary)" }}
-                  >
+                  <span className="ms-1.5 text-[11px] font-medium max-md:hidden text-primary">
                     <Trans>Today</Trans>
                   </span>
                 )}
@@ -629,20 +627,25 @@ function WeeklyTable({
   };
 
   return (
-    <div data-testid="weekly-releases-table">
+    <div
+      role="table"
+      aria-label={t`Releases`}
+      data-testid="weekly-releases-table"
+    >
       <div
-        className={`sticky top-0 z-10 grid ${WEEKLY_ROW_COLS} gap-x-2 md:gap-x-3 mx-4 md:mx-8 px-2 h-8 items-center border-b border-border-subtle bg-background text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground`}
+        role="row"
+        className={`${GRID_LIST_HEADER} ${WEEKLY_ROW_COLS} mx-4 gap-x-2 md:mx-8 md:gap-x-3`}
       >
-        <div className="md:ps-10">
+        <div role="columnheader" className="md:ps-10">
           <Trans>title</Trans>
         </div>
-        <div className={DESKTOP_COL}>
+        <div role="columnheader" className={DESKTOP_COL}>
           <Trans>release</Trans>
         </div>
-        <div className={DESKTOP_COL}>
+        <div role="columnheader" className={DESKTOP_COL}>
           <Trans>publisher / type</Trans>
         </div>
-        <div>
+        <div role="columnheader">
           <span className="max-md:hidden">
             <Trans>in your library</Trans>
           </span>
@@ -650,7 +653,7 @@ function WeeklyTable({
             <Trans>status</Trans>
           </span>
         </div>
-        <div className="text-end">
+        <div role="columnheader" className="text-end">
           <span className="sr-only">
             <Trans>actions</Trans>
           </span>
@@ -668,22 +671,27 @@ function WeeklyTable({
         return (
           <Fragment key={key}>
             {startsGroup && (
-              <div
-                className="mx-4 md:mx-8 flex h-9 items-center gap-2 border-b border-border-subtle px-2 pt-2 text-[13px] font-semibold"
-                data-testid="weekly-publisher-group"
-              >
-                {group}
-                <span className="mono-meta font-normal">
-                  {groupCounts.get(group)}
-                </span>
+              <div role="row">
+                <div
+                  role="cell"
+                  className="mx-4 md:mx-8 flex h-9 items-center gap-2 border-b border-border-subtle px-2 pt-2 text-[13px] font-semibold"
+                  data-testid="weekly-publisher-group"
+                >
+                  {group}
+                  <span className="mono-meta font-normal">
+                    {groupCounts.get(group)}
+                  </span>
+                </div>
               </div>
             )}
             <div
+              role="row"
               data-testid="weekly-release-row"
               data-kind={issue.kind ?? "comic"}
               className={`group/row grid ${WEEKLY_ROW_COLS} gap-x-2 md:gap-x-3 items-center mx-4 md:mx-8 px-2 py-1.5 min-h-9 text-[13px] border-b border-border-subtle hover:bg-surface-1`}
             >
               <div
+                role="cell"
                 className="flex min-w-0 items-center gap-3 font-medium"
                 data-grid-title=""
               >
@@ -693,8 +701,7 @@ function WeeklyTable({
                   {label ? (
                     <span
                       data-testid="phone-row-id"
-                      className="hidden max-md:inline font-mono text-[11px]"
-                      style={{ color: "var(--muted-foreground)" }}
+                      className="hidden max-md:inline mono-meta"
                     >
                       {" "}
                       {label}
@@ -703,23 +710,25 @@ function WeeklyTable({
                 </span>
               </div>
               <div
+                role="cell"
                 className={`${DESKTOP_COL} font-mono text-[13px] text-foreground-2 truncate`}
               >
                 {label}
               </div>
-              <div className={`${DESKTOP_COL} text-foreground-2 truncate`}>
+              <div
+                role="cell"
+                className={`${DESKTOP_COL} text-foreground-2 truncate`}
+              >
                 {issue.kind === "manga"
                   ? issue.mangaType || t`Manga`
                   : issue.PUBLISHER}
               </div>
-              <div>
+              <div role="cell">
                 {/* Phones keep only the dot so the title holds half the row. */}
-                <span
-                  role="img"
-                  aria-label={badge.label}
-                  title={badge.label}
-                  className="md:hidden inline-block h-2 w-2 rounded-full"
-                  style={{ backgroundColor: statusTone(badge.status)?.token }}
+                <StatusDot
+                  tone={statusTone(badge.status)?.dot ?? "muted"}
+                  label={badge.label}
+                  className="md:hidden"
                 />
                 <span className={DESKTOP_COL}>
                   {state === "not_in_library" ? (
@@ -739,7 +748,7 @@ function WeeklyTable({
                   )}
                 </span>
               </div>
-              <div className="flex justify-end">
+              <div role="cell" className="flex justify-end">
                 {isAdding ? (
                   <span className="mono-meta">
                     <Trans>adding…</Trans>
@@ -836,8 +845,7 @@ function ReleaseTitle({ issue }: { issue: WeeklyIssue }) {
       >
         {issue.COMIC}
         <ExternalLink
-          className="h-3 w-3 shrink-0"
-          style={{ color: "var(--muted-foreground)" }}
+          className="h-3 w-3 shrink-0 text-muted-foreground"
           aria-hidden="true"
         />
       </a>

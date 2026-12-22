@@ -38,3 +38,28 @@ test("SPA fallback serves authenticated deep links", async ({ page }) => {
   await page.reload();
   await expect(page.getByText("Wanted").first()).toBeVisible();
 });
+
+test("a navigation names the page and moves focus to its heading", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page).toHaveTitle("Dashboard · Comicarr");
+
+  await page.getByRole("link", { name: "Settings" }).first().click();
+
+  await expect(page).toHaveTitle("Settings · Comicarr");
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+});
+
+test("the skip link jumps past the sidebar", async ({ page }) => {
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("link", { name: "Skip to content" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+
+  await expect(page.locator("main")).toBeFocused();
+});

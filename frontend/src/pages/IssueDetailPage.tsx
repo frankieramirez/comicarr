@@ -1,14 +1,20 @@
 import { ph, plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
+import { StatusDot } from "@/components/ui/status-dot";
+import { SectionHeader } from "@/components/ui/section-header";
 import { formatBytes, formatNumber } from "@/lib/intl";
 import type { ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Activity, LibraryBig, Search, Star } from "lucide-react";
+import {
+  RouteError,
+  RouteLoading,
+  RouteNotFound,
+} from "@/components/layout/RouteState";
+import PageShell from "@/components/layout/PageShell";
 import IssueStatusMenu from "@/components/series/IssueStatusMenu";
-import { SectionHeader } from "@/components/dashboard/DashboardPanel";
 import { ShelfSheet } from "@/components/shelf/ShelfSheet";
 import { Button, buttonVariants } from "@/components/ui/button";
-import ErrorDisplay from "@/components/ui/ErrorDisplay";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { useIssueDetail } from "@/hooks/useIssueDetail";
@@ -26,6 +32,7 @@ import { getErrorMessage } from "@/lib/api";
 import { useSeriesShelf, useShelfEnabled } from "@/hooks/useShelf";
 import type { IssueMetadata } from "@/hooks/useIssueDetail";
 import { isNotFoundError } from "@/lib/api";
+import type { IssueDisplayState } from "@/types/states.generated";
 
 function issueNumber(issue: IssueMetadata): string {
   return String(issue.Issue_Number ?? issue.number ?? "").trim();
@@ -95,16 +102,8 @@ function CandidateRow({ row }: { row: SearchCandidate }) {
         {megabytes(row.size_bytes)}
       </span>
       <span className="flex items-center gap-1.5 whitespace-nowrap text-foreground-2">
-        <span
-          aria-hidden="true"
-          className="size-1.5 rounded-full"
-          style={{
-            background: row.chosen
-              ? "var(--status-downloaded)"
-              : accepted
-                ? "var(--text-muted)"
-                : "var(--status-error)",
-          }}
+        <StatusDot
+          tone={row.chosen ? "downloaded" : accepted ? "muted" : "error"}
         />
         {row.chosen
           ? t`Chosen`
@@ -169,15 +168,6 @@ function sizeLabel(value: string | number | null | undefined): string | null {
     : String(value);
 }
 
-/** Issue states with nothing on disk that a search can still fix. */
-function searchable(status: string): boolean {
-  return status === "Wanted" || status === "Failed";
-}
-/** Issue states a user usually means to want when they open the page. */
-function wantable(status: string): boolean {
-  return status === "Skipped" || status === "Ignored";
-}
-
 function field(value: string | number | null | undefined): string {
   if (value === null || value === undefined || value === "") return "—";
   return String(value);
@@ -209,10 +199,7 @@ export default function IssueDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="space-y-5 px-8 pt-5 page-transition">
-        <h1 className="sr-only">
-          <Trans>Issue</Trans>
-        </h1>
+      <RouteLoading title={t`Issue`}>
         <Skeleton className="h-4 w-64" />
         <div className="flex gap-5">
           <Skeleton className="aspect-[2/3] w-24 rounded-md" />
@@ -221,55 +208,34 @@ export default function IssueDetailPage() {
             <Skeleton className="h-4 w-1/3" />
           </div>
         </div>
-      </div>
+      </RouteLoading>
     );
   }
 
   if (isError && !missingIssue) {
     return (
-      <div className="px-8 pt-5 page-transition">
-        <ErrorDisplay
-          error={error}
-          title={t`Unable to load issue`}
-          onRetry={() => {
-            void refetch();
-          }}
-          isRetrying={isFetching}
-        />
-      </div>
+      <RouteError
+        title={t`Issue`}
+        message={t`Unable to load issue`}
+        error={error}
+        onRetry={() => void refetch()}
+        isRetrying={isFetching}
+      />
     );
   }
 
   if (isError || !data) {
-    const message = error instanceof Error ? error.message : t`Issue not found`;
     return (
-      <div className="px-8 page-transition">
-        <div className="mx-auto max-w-lg py-16 text-center">
-          <h1 className="text-lg font-semibold">
-            <Trans>Issue not found</Trans>
-          </h1>
-          <p className="mt-2 text-sm text-foreground-2">{message}</p>
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
-            {comicId ? (
-              <Link
-                to={`/library/${comicId}`}
-                className={buttonVariants({ size: "toolbar" })}
-              >
-                <Trans>Back to series</Trans>
-              </Link>
-            ) : null}
-            <Link
-              to="/library"
-              className={buttonVariants({
-                variant: "outline",
-                size: "toolbar",
-              })}
-            >
-              <Trans>Back to library</Trans>
-            </Link>
-          </div>
-        </div>
-      </div>
+      <RouteNotFound
+        title={t`Issue not found`}
+        description={t`It may have been removed, or the link points to an issue this library never had.`}
+        links={[
+          ...(comicId
+            ? [{ label: t`Back to series`, to: `/library/${comicId}` }]
+            : []),
+          { label: t`Back to library`, to: "/library" },
+        ]}
+      />
     );
   }
 
@@ -289,7 +255,14 @@ export default function IssueDetailPage() {
     .filter(Boolean)
     .join(" · ");
 
-  const rawStatus = String(issue.Status ?? issue.status ?? "");
+  // The type makes the compiler reject a state the registry does not have.
+  const rawStatus = String(
+    issue.Status ?? issue.status ?? "",
+  ) as IssueDisplayState;
+  /** Nothing is on disk, and a search can still fix that. */
+  const searchable = rawStatus === "Wanted" || rawStatus === "Failed";
+  /** Not asked for, so the page offers Want first. */
+  const wantable = rawStatus === "Skipped" || rawStatus === "Ignored";
   const size = sizeLabel(issue.ComicSize);
   // Rows with nothing to say are left out, so the column never reads as a
   // list of dashes (#1507).
@@ -314,7 +287,7 @@ export default function IssueDetailPage() {
   ];
 
   return (
-    <div className="flex h-full min-h-0 flex-col page-transition">
+    <PageShell scroll="own">
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
         <div className="px-4 pt-5 pb-5 md:px-8">
           <nav
@@ -361,11 +334,7 @@ export default function IssueDetailPage() {
                   className="mt-1.5 flex items-center gap-2 text-[13px] text-foreground"
                   data-testid="issue-cause-line"
                 >
-                  <span
-                    aria-hidden="true"
-                    className="size-1.5 shrink-0 rounded-full"
-                    style={{ background: "var(--status-paused)" }}
-                  />
+                  <StatusDot tone="paused" />
                   {cause.headline}.
                 </p>
               ) : null}
@@ -402,7 +371,7 @@ export default function IssueDetailPage() {
             {issueId ? (
               <div className="flex shrink-0 flex-wrap items-center gap-2">
                 {cause && <IssueCauseActions cause={cause} label={title} />}
-                {!cause && searchable(rawStatus) ? (
+                {!cause && searchable ? (
                   <Button
                     type="button"
                     size="toolbar"
@@ -431,7 +400,7 @@ export default function IssueDetailPage() {
                     <Trans>Search now</Trans>
                   </Button>
                 ) : null}
-                {!cause && wantable(rawStatus) ? (
+                {!cause && wantable ? (
                   <Button
                     type="button"
                     size="toolbar"
@@ -578,6 +547,6 @@ export default function IssueDetailPage() {
         }
         onClose={() => setShelfOpen(false)}
       />
-    </div>
+    </PageShell>
   );
 }

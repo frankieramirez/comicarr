@@ -3,6 +3,10 @@ import { Trans } from "@lingui/react/macro";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronRight, Search } from "lucide-react";
+import type { Tone } from "@/lib/tone";
+import { StatusDot } from "@/components/ui/status-dot";
+import { FILTER_CHIP } from "@/lib/segmented";
+import KindBadge from "@/components/ui/KindBadge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import ErrorDisplay from "@/components/ui/ErrorDisplay";
@@ -51,10 +55,10 @@ const SORTS = (): { value: WantedSeriesParams["sort"]; label: string }[] => [
   { value: "name", label: t`Name` },
 ];
 
-const BUCKET_COLOR: Record<WantedBucket, string> = {
-  not_found: "var(--status-paused)",
-  searching: "var(--in-flight)",
-  queued: "var(--text-muted)",
+const BUCKET_TONE: Record<WantedBucket, Tone> = {
+  not_found: "paused",
+  searching: "in-flight",
+  queued: "muted",
 };
 
 function WhyCell({
@@ -68,11 +72,7 @@ function WhyCell({
   if (searchPaused && series.why !== "not_found") {
     return (
       <span className="inline-flex items-center gap-1.5 text-[13px]">
-        <span
-          aria-hidden="true"
-          className="size-1.5 shrink-0 rounded-full"
-          style={{ background: "var(--status-paused)" }}
-        />
+        <StatusDot tone="paused" />
         <span
           className="text-foreground"
           title={t`Search paused: ${searchPaused}`}
@@ -84,11 +84,7 @@ function WhyCell({
   }
   return (
     <span className="inline-flex items-center gap-1.5 text-[13px]">
-      <span
-        aria-hidden="true"
-        className="size-1.5 shrink-0 rounded-full"
-        style={{ background: BUCKET_COLOR[series.why] }}
-      />
+      <StatusDot tone={BUCKET_TONE[series.why]} />
       <span
         className={
           series.why === "queued" ? "text-foreground-2" : "text-foreground"
@@ -238,9 +234,7 @@ function SeriesRow({
           >
             {series.comic_name}
           </Link>
-          <span className="shrink-0 rounded-md border border-border-strong px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em] text-muted-foreground max-md:hidden">
-            {series.kind === "manga" ? t`Manga` : t`Comic`}
-          </span>
+          <KindBadge kind={series.kind} className="shrink-0 max-md:hidden" />
         </div>
         <span className="text-end font-mono text-sm text-foreground">
           {formatNumber(series.missing)}
@@ -339,7 +333,7 @@ export default function WantedBySeries({
               type="button"
               aria-pressed={state === tab.value}
               onClick={() => choose(setState)(tab.value)}
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control border border-border-subtle px-3 text-[13px] text-foreground-2 hover:text-foreground aria-pressed:border-border-strong aria-pressed:bg-surface-2 aria-pressed:font-medium aria-pressed:text-foreground"
+              className={FILTER_CHIP}
             >
               {tab.label}
               <span className="font-mono text-xs text-muted-foreground">
@@ -396,6 +390,7 @@ export default function WantedBySeries({
               error={query.error}
               title={t`Unable to load wanted series`}
               onRetry={() => void query.refetch()}
+              isRetrying={query.isFetching}
             />
           </div>
         )}

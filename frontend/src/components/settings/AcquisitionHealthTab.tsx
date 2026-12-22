@@ -13,6 +13,7 @@ import {
   RefreshCw,
   ShieldCheck,
 } from "lucide-react";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Button } from "@/components/ui/button";
 import StatusBadge from "@/components/StatusBadge";
 import { Callout } from "@/components/ui/callout";
@@ -149,6 +150,12 @@ function HealthStatus({
   );
 }
 
+const METRIC_DOT = {
+  ready: "active",
+  warning: "paused",
+  danger: "error",
+} as const;
+
 function Metric({
   label,
   value,
@@ -158,27 +165,14 @@ function Metric({
   value: string | number;
   tone?: Tone;
 }) {
-  const color =
-    tone === "ready"
-      ? "var(--status-active)"
-      : tone === "warning"
-        ? "var(--status-paused)"
-        : tone === "danger"
-          ? "var(--status-error)"
-          : "var(--foreground)";
   return (
-    <div
-      className="min-w-0 rounded-lg border px-3 py-2.5"
-      style={{ borderColor: "var(--border)" }}
-    >
+    <div className="min-w-0 rounded-lg border px-3 py-2.5">
       <div className="text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
         {label}
       </div>
-      <div
-        className="mt-1 truncate font-mono text-[12px] font-semibold"
-        style={{ color }}
-      >
-        {value}
+      <div className="mt-1 flex items-center gap-1.5 font-mono text-[12px] font-semibold">
+        {tone !== "neutral" && <StatusDot tone={METRIC_DOT[tone]} />}
+        <span className="truncate">{value}</span>
       </div>
     </div>
   );
@@ -217,10 +211,7 @@ function RouteCard({
   const ready = Boolean(health.ready);
   const routeTone = ready ? "ready" : health.blocked ? "danger" : "warning";
   return (
-    <article
-      className="rounded-lg border p-3"
-      style={{ borderColor: "var(--border)" }}
-    >
+    <article className="rounded-lg border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="font-mono text-[12px] font-semibold uppercase tracking-[0.06em]">
           {route}
@@ -279,10 +270,7 @@ function RouteCard({
           </dd>
         </div>
       </dl>
-      <div
-        className="mt-3 flex flex-wrap gap-x-3 gap-y-1 border-t pt-2 font-mono text-[10px] text-muted-foreground"
-        style={{ borderColor: "var(--border)" }}
-      >
+      <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 border-t pt-2 font-mono text-[10px] text-muted-foreground">
         <span>
           {t`${ph({ count: asCount(health.configured_provider_count) })} configured`}
         </span>
@@ -294,10 +282,7 @@ function RouteCard({
         </span>
       </div>
       {health.last_error && (
-        <p
-          className="mt-3 break-words border-t pt-2 font-mono text-[10px] text-muted-foreground"
-          style={{ borderColor: "var(--border)" }}
-        >
+        <p className="mt-3 break-words border-t pt-2 font-mono text-[10px] text-muted-foreground">
           {sanitizeAcquisitionMessage(health.last_error)}
         </p>
       )}
@@ -314,10 +299,7 @@ function WorkerCard({
 }) {
   const state = health.state || (health.alive ? "live" : "unavailable");
   return (
-    <article
-      className="rounded-lg border p-3"
-      style={{ borderColor: "var(--border)" }}
-    >
+    <article className="rounded-lg border p-3">
       <div className="flex items-center justify-between gap-2">
         <div className="truncate font-mono text-[11px] uppercase tracking-[0.06em]">
           {worker}
@@ -347,7 +329,7 @@ function JobRow({ job }: { job: ScheduledJobHealth }) {
   const status = job.state || job.status || job.dispatch?.state || "waiting";
   const error = job.dispatch?.last_error || job.last_error;
   return (
-    <tr className="border-t" style={{ borderColor: "var(--border)" }}>
+    <tr className="border-t">
       <td className="py-2 pe-3 text-[12px] font-medium">{job.name}</td>
       <td className="py-2 pe-3">
         <HealthStatus label={humanize(status)} tone={toneForState(status)} />
@@ -367,10 +349,7 @@ function JobRow({ job }: { job: ScheduledJobHealth }) {
 function RunCard({ kind, run }: { kind: string; run: AcquisitionRunHealth }) {
   const completion = run.completion?.state || "unknown";
   return (
-    <article
-      className="rounded-lg border p-3"
-      style={{ borderColor: "var(--border)" }}
-    >
+    <article className="rounded-lg border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="font-mono text-[11px] uppercase tracking-[0.06em]">
           {kind}
@@ -708,12 +687,12 @@ export function AcquisitionHealthTab() {
         <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
           {operations.diagnostics.data?.build?.verified ? (
             <span className="inline-flex items-center gap-1">
-              <ShieldCheck className="h-3.5 w-3.5 text-[var(--status-active)]" />
+              <ShieldCheck className="h-3.5 w-3.5 text-status-active" />
               <Trans>Verified build</Trans>
             </span>
           ) : (
             <span className="inline-flex items-center gap-1">
-              <CircleAlert className="h-3.5 w-3.5 text-[var(--status-paused)]" />
+              <CircleAlert className="h-3.5 w-3.5 text-status-paused" />
               <Trans>Build commit is not verified</Trans>
             </span>
           )}
@@ -826,10 +805,7 @@ export function AcquisitionHealthTab() {
               <Trans>Scheduled jobs</Trans>
             </div>
             {operations.jobs.data?.jobs?.length ? (
-              <div
-                className="overflow-x-auto rounded-lg border"
-                style={{ borderColor: "var(--border)" }}
-              >
+              <div className="overflow-x-auto rounded-lg border">
                 <table className="w-full min-w-[520px] text-start">
                   <thead className="text-[10px] uppercase tracking-[0.07em] text-muted-foreground">
                     <tr>
@@ -904,7 +880,6 @@ export function AcquisitionHealthTab() {
                 inputMode="numeric"
                 placeholder={t`e.g. 160294`}
                 className="h-9 w-full rounded-md border bg-background px-3 font-mono text-sm"
-                style={{ borderColor: "var(--border)" }}
               />
             </div>
             <Button
@@ -936,7 +911,7 @@ export function AcquisitionHealthTab() {
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-[13px] font-semibold">
+                  <h3>
                     <Trans>Repair preview</Trans>
                   </h3>
                   <p className="mt-0.5 text-[11px] text-muted-foreground">
@@ -960,10 +935,7 @@ export function AcquisitionHealthTab() {
                 ))}
               </div>
               {optionalItems.length > 0 && (
-                <fieldset
-                  className="space-y-2 border-t pt-3"
-                  style={{ borderColor: "var(--border)" }}
-                >
+                <fieldset className="space-y-2 border-t pt-3">
                   <legend className="px-0 text-[12px] font-medium">
                     <Trans>Optional Wanted candidates</Trans>
                   </legend>
@@ -1056,15 +1028,10 @@ export function AcquisitionHealthTab() {
           )}
 
           {visibleRun && (
-            <article
-              className="space-y-3 rounded-lg border p-3.5"
-              style={{ borderColor: "var(--border)" }}
-            >
+            <article className="space-y-3 rounded-lg border p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-[13px] font-semibold">
-                    {repairHeading(repairState)}
-                  </h3>
+                  <h3>{repairHeading(repairState)}</h3>
                   <p className="mt-0.5 mono-meta">{visibleRun.run_id}</p>
                 </div>
                 <HealthStatus
@@ -1120,10 +1087,7 @@ export function AcquisitionHealthTab() {
                 </div>
               )}
               {ROLLBACKABLE_REPAIR_STATES.has(repairState || "") && (
-                <div
-                  className="flex flex-col gap-2 border-t pt-3 sm:flex-row sm:items-end"
-                  style={{ borderColor: "var(--border)" }}
-                >
+                <div className="flex flex-col gap-2 border-t pt-3 sm:flex-row sm:items-end">
                   <div className="min-w-0 flex-1">
                     <label
                       htmlFor="repair-rollback-reason"
@@ -1139,7 +1103,6 @@ export function AcquisitionHealthTab() {
                       }
                       placeholder={t`Why this conditional rollback is needed`}
                       className="h-9 w-full rounded-md border bg-background px-3 text-sm"
-                      style={{ borderColor: "var(--border)" }}
                     />
                   </div>
                   <Button
@@ -1192,7 +1155,6 @@ export function AcquisitionHealthTab() {
               onChange={(event) => setResumeReason(event.target.value)}
               placeholder={t`e.g. repair run reviewed and one supported route is ready`}
               className="h-9 min-w-0 flex-1 rounded-md border bg-background px-3 text-sm"
-              style={{ borderColor: "var(--border)" }}
             />
             <Button
               type="button"
@@ -1231,20 +1193,13 @@ export function AcquisitionHealthTab() {
       </SettingGroup>
 
       {operatorMessage && (
-        <div
-          className="flex items-start gap-2 rounded-lg border px-3 py-2 text-[12px]"
-          style={{
-            borderColor:
-              "color-mix(in oklab, var(--status-active) 35%, transparent)",
-            background:
-              "color-mix(in oklab, var(--status-active) 10%, transparent)",
-            color: "var(--status-active)",
-          }}
-          aria-live="polite"
+        <Callout
+          tone="success"
+          className="flex items-start gap-2 px-3 py-2 text-[12px]"
         >
           <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           {sanitizeAcquisitionMessage(operatorMessage)}
-        </div>
+        </Callout>
       )}
       {!isLoading && !health && (
         <div className="flex items-center gap-2 text-[12px] text-muted-foreground">

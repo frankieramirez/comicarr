@@ -70,16 +70,14 @@ export function AboutTab({ config, formData, onChange }: AboutTabProps) {
           label={t`Check for updates`}
           type="checkbox"
           checked={checkForUpdates}
-          onChange={(checked) => onChange("check_github", checked as boolean)}
+          onChange={(checked) => onChange("check_github", checked)}
           helpText={t`When enabled, Comicarr checks for new releases automatically on a schedule. Turn off to stop automatic checks; you can still use Check now.`}
         />
         <SettingField
           label={t`Announce releases to notifiers`}
           type="checkbox"
           checked={announceReleases}
-          onChange={(checked) =>
-            onChange("announce_releases", checked as boolean)
-          }
+          onChange={(checked) => onChange("announce_releases", checked)}
           helpText={t`When enabled, send a message through enabled notifiers when a new release is available. Uses enabled notifiers only; does not reuse snatch or grab flags.`}
         />
 
@@ -123,14 +121,11 @@ export function AboutTab({ config, formData, onChange }: AboutTabProps) {
         title={t`Build / environment`}
         description={t`Install identity and paths for this instance.`}
       >
-        <div
-          className="rounded-lg border divide-y"
-          style={{ borderColor: "var(--border)" }}
-        >
+        <div className="rounded-lg border divide-y">
           {buildRows.map(([k, v]) => (
             <div
               key={k}
-              className="grid gap-1 sm:gap-0 sm:items-center px-3.5 py-2.5 font-mono text-[11.5px] grid-cols-1 sm:[grid-template-columns:160px_1fr]"
+              className="grid gap-1 sm:gap-0 sm:items-center px-3.5 py-2.5 font-mono text-xs grid-cols-1 sm:[grid-template-columns:160px_1fr]"
             >
               <div className="text-muted-foreground tracking-[0.05em] uppercase text-[10px]">
                 {k}

@@ -3,6 +3,7 @@ import { Trans } from "@lingui/react/macro";
 import { Fragment, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronRight, ExternalLink, ImageOff } from "lucide-react";
+import { StatusDot } from "@/components/ui/status-dot";
 import SearchAddButton from "./SearchAddButton";
 import {
   SOURCE_LABELS,
@@ -138,10 +139,7 @@ export default function SearchResultsTable({
                 <>
                   <span className="hidden items-center gap-1.5 text-[13px] text-foreground sm:inline-flex">
                     <Trans>
-                      <span
-                        aria-hidden
-                        className="size-1.5 rounded-full bg-[var(--status-active)]"
-                      />
+                      <StatusDot tone="active" />
                       In library
                     </Trans>
                   </span>

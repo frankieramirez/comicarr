@@ -109,6 +109,12 @@ export function settingValueErrors(
     if (message && !(refusal.field in errors)) errors[refusal.field] = message;
   };
 
+  for (const [field, value] of Object.entries(data)) {
+    if (typeof value === "number" && Number.isNaN(value)) {
+      add({ code: "setting_not_whole_number", field });
+    }
+  }
+
   for (const [field, minimum] of Object.entries(CONFIG_MINIMUMS)) {
     const value = data[field as MinimumField];
     if (value === undefined) continue;

@@ -1,6 +1,7 @@
 import { plural, t } from "@lingui/core/macro";
 import { Link } from "react-router-dom";
 import { Image as ImageIcon } from "lucide-react";
+import { StatusDot } from "@/components/ui/status-dot";
 import type { StoryArc } from "@/types";
 
 interface StoryArcCardProps {
@@ -45,11 +46,8 @@ export default function StoryArcCard({ arc }: StoryArcCardProps) {
       <div className="hidden items-center gap-3 md:flex">
         <div className="h-1 flex-1 overflow-hidden rounded-full bg-surface-3">
           <div
-            className="h-full rounded-full"
-            style={{
-              width: `${Math.min(arc.percent, 100)}%`,
-              background: "var(--status-downloaded)",
-            }}
+            className="h-full rounded-full bg-status-downloaded"
+            style={{ width: `${Math.min(arc.percent, 100)}%` }}
           />
         </div>
         <span className="shrink-0 font-mono text-xs text-foreground-2">
@@ -58,13 +56,7 @@ export default function StoryArcCard({ arc }: StoryArcCardProps) {
       </div>
 
       <div className="hidden items-center gap-1.5 text-[13px] md:flex">
-        <span
-          className="size-1.5 rounded-full"
-          style={{
-            background: complete ? "var(--status-active)" : "var(--text-muted)",
-          }}
-          aria-hidden="true"
-        />
+        <StatusDot tone={complete ? "active" : "muted"} />
         <span className={complete ? "text-foreground" : "text-foreground-2"}>
           {complete
             ? t`Complete`

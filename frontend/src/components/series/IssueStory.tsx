@@ -2,6 +2,7 @@ import { ph, plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { Link } from "react-router-dom";
 import { CheckCircle2, Circle, XCircle } from "lucide-react";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
@@ -62,16 +63,14 @@ function StepIcon({ event }: { event: TimelineEvent }) {
     return (
       <XCircle
         aria-label={t`Failed`}
-        className="size-4 shrink-0"
-        style={{ color: "var(--status-error)" }}
+        className="size-4 shrink-0 text-status-error"
       />
     );
   if (event.status === "succeeded")
     return (
       <CheckCircle2
         aria-label={t`Done`}
-        className="size-4 shrink-0"
-        style={{ color: "var(--status-downloaded)" }}
+        className="size-4 shrink-0 text-status-downloaded"
       />
     );
   return (
@@ -185,10 +184,7 @@ export default function IssueStory({
 
   return (
     <section aria-labelledby="issue-story" className="min-w-0">
-      <h2
-        id="issue-story"
-        className="pb-4 text-[15px] font-semibold text-foreground"
-      >
+      <h2 id="issue-story" className="pb-4">
         <Trans>What happened</Trans>
       </h2>
       {timeline.isPending ? (
@@ -278,11 +274,7 @@ export default function IssueStory({
           className="mt-5 rounded-lg border border-border-strong bg-surface-1 p-4 sm:ms-7"
         >
           <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-            <span
-              aria-hidden="true"
-              className="size-1.5 rounded-full"
-              style={{ background: "var(--status-error)" }}
-            />
+            <StatusDot tone="error" />
             {t`Likely cause: ${ph({ cause: cause.headline })}`}
           </div>
           {cause.hint && (

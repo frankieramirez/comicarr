@@ -94,7 +94,7 @@ export default function MangaAddDialog({
               <Skeleton key={index} className="h-16 w-full" />
             ))
           ) : search.error ? (
-            <p className="text-[13px]" style={{ color: "var(--status-error)" }}>
+            <p className="text-[13px] text-status-error">
               {getErrorMessage(search.error)}
             </p>
           ) : matches.length === 0 ? (

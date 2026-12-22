@@ -221,7 +221,7 @@ export function SupportBundleSection() {
           ))}
         </ol>
 
-        <p className="text-[12.5px] text-muted-foreground leading-relaxed">
+        <p className="text-[13px] text-muted-foreground leading-relaxed">
           <Trans>
             It does not include your database, settings values, raw log lines,
             library names, paths, chat content, or other free text.
@@ -246,7 +246,7 @@ export function SupportBundleSection() {
           role="status"
           aria-live="polite"
           aria-atomic="true"
-          className="min-h-[1.25rem] text-[12.5px] text-muted-foreground"
+          className="min-h-[1.25rem] text-[13px] text-muted-foreground"
           data-testid="support-bundle-status"
         >
           {statusMessage}
@@ -277,10 +277,7 @@ export function SupportBundleSection() {
           </DialogHeader>
 
           {phase !== "error" && (
-            <div
-              className="rounded-md border px-3 py-2 text-[13px] leading-snug"
-              style={{ borderColor: "var(--border)" }}
-            >
+            <div className="rounded-md border px-3 py-2 text-[13px] leading-snug">
               <Trans>
                 Review the files before attaching the bundle to a public issue.
                 If anything looks sensitive, share it privately with a

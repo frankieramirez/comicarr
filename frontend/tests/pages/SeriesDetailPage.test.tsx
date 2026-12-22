@@ -747,8 +747,7 @@ describe("SeriesDetailPage", () => {
     expect(screen.getAllByText("Annual").length).toBeGreaterThan(0);
     const phoneAnnual = screen.getByTestId("phone-row-id");
     expect(phoneAnnual.textContent).toContain("Annual");
-    expect(phoneAnnual.className).toMatch(/hidden/);
-    expect(phoneAnnual.className).toMatch(/max-md:inline/);
+    expect(phoneAnnual.className).toMatch(/md:hidden/);
 
     for (const state of [
       "Unknown",

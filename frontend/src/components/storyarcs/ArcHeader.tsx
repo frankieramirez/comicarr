@@ -3,6 +3,7 @@ import { Trans } from "@lingui/react/macro";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { BookMarked, RefreshCw, Trash2, Search } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import {
@@ -158,9 +159,9 @@ export default function ArcHeader({ arc }: ArcHeaderProps) {
               <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.02em]">
                 {arc.StoryArc}
               </h1>
-              <span className="rounded-md border border-border-strong px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em] text-muted-foreground">
+              <Badge>
                 <Trans>Arc</Trans>
-              </span>
+              </Badge>
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-foreground-2">
               {sub && <span>{sub}</span>}
@@ -249,11 +250,8 @@ export default function ArcHeader({ arc }: ArcHeaderProps) {
           aria-label={t`${ph({ percent: Math.round(heldPct) })}% held: ${ph({ Have: arc.Have })} of ${ph({ Total: arc.Total })}`}
         >
           <div
-            className="rounded-full"
-            style={{
-              width: `${heldPct}%`,
-              background: "var(--status-downloaded)",
-            }}
+            className="rounded-full bg-status-downloaded"
+            style={{ width: `${heldPct}%` }}
           />
         </div>
       </div>

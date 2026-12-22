@@ -9,8 +9,10 @@ import { Trans } from "@lingui/react/macro";
  * segmented kind filter (band owns needs-attention).
  */
 
+import { StatusDot } from "@/components/ui/status-dot";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
 import { Fragment, useMemo, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { Link } from "react-router-dom";
 import EmptyState from "@/components/ui/EmptyState";
 import ErrorDisplay from "@/components/ui/ErrorDisplay";
@@ -63,21 +65,15 @@ const ROW_COLS =
 function SeverityDot({ open, trouble }: { open: boolean; trouble: boolean }) {
   if (open) {
     return (
-      <span
-        role="img"
-        aria-label={t`In progress`}
-        className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full"
-        style={{ background: "var(--status-active)" }}
-      />
+      <StatusDot tone="active" label={t`In progress`} className="mt-[7px]" />
     );
   }
   if (trouble) {
     return (
-      <span
-        role="img"
-        aria-label={t`Needs attention (history)`}
-        className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full"
-        style={{ background: "var(--status-error)" }}
+      <StatusDot
+        tone="error"
+        label={t`Needs attention (history)`}
+        className="mt-[7px]"
       />
     );
   }
@@ -104,7 +100,10 @@ function Headline({ story }: { story: Story }) {
     return (
       <span>
         {text}{" "}
-        <Link to={href} className="font-medium hover:text-[var(--primary)]">
+        <Link
+          to={href}
+          className="font-medium underline-offset-2 hover:underline"
+        >
           {label}
         </Link>
       </span>
@@ -114,7 +113,10 @@ function Headline({ story }: { story: Story }) {
   return (
     <span>
       {text.slice(0, idx)}
-      <Link to={href} className="font-medium hover:text-[var(--primary)]">
+      <Link
+        to={href}
+        className="font-medium underline-offset-2 hover:underline"
+      >
         {label}
       </Link>
       {text.slice(idx + label.length)}
@@ -249,6 +251,7 @@ export function TimelineView({
             void timeline.refetch();
             void band.refetch();
           }}
+          isRetrying={timeline.isFetching || band.isFetching}
         />
       </div>
     );
@@ -445,15 +448,18 @@ export function TimelineView({
                 : t`${ph({ first: start + 1 })}–${ph({ last: Math.min(start + STORY_PAGE_SIZE, filtered.length) })} of ${ph({ total: filtered.length })} stories`}
           </span>
           <div className="ms-auto flex gap-1.5">
-            <button
+            <Button
+              variant="outline"
+              size="compact"
               type="button"
               disabled={page === 0}
               onClick={() => setPage((p) => p - 1)}
-              className="h-7 rounded-md border border-border-strong px-2.5 text-[13px] text-foreground-2 hover:bg-surface-2 disabled:opacity-40"
             >
               <Trans>Previous</Trans>
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="outline"
+              size="compact"
               type="button"
               disabled={
                 (!hasMoreStories && !hasMoreEvents) ||
@@ -468,14 +474,13 @@ export function TimelineView({
                   void timeline.fetchNextPage();
                 }
               }}
-              className="h-7 rounded-md border border-border-strong px-2.5 text-[13px] text-foreground-2 hover:bg-surface-2 disabled:opacity-40"
             >
               {timeline.isFetchingNextPage
                 ? t`Loading…`
                 : hasMoreStories
                   ? t`Next`
                   : t`Older`}
-            </button>
+            </Button>
           </div>
         </div>
       )}

@@ -2,7 +2,7 @@ import { ph, plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { useState } from "react";
 import { BookPlus, Loader2 } from "lucide-react";
-import { SectionHeader } from "@/components/dashboard/DashboardPanel";
+import { SectionHeader } from "@/components/ui/section-header";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

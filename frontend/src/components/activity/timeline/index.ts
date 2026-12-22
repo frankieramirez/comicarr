@@ -23,7 +23,7 @@ export {
   batchFailureLines,
   batchFailureTitle,
   resolutionProblemText,
-  stageAccent,
+  stageTone,
   stageDescription,
   stageLabel,
   stopWantingConsequence,

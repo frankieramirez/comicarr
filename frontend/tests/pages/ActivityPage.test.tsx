@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
@@ -78,9 +78,7 @@ describe("ActivityPage", () => {
     expect(
       screen.getByRole("button", { name: "Direct downloads" }),
     ).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "History" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "History" })).toBeTruthy();
     // Queue-specific chrome must not be the default landing surface.
     expect(
       screen.queryByRole("textbox", { name: "Filter queue activity" }),
@@ -225,9 +223,7 @@ describe("ActivityPage", () => {
         status: "Downloading",
       },
     ];
-    const confirm = vi.fn(() => true);
     let requeueCalls = 0;
-    vi.stubGlobal("confirm", confirm);
     server.use(
       http.get("/api/downloads/queue", () =>
         HttpResponse.json({
@@ -267,7 +263,8 @@ describe("ActivityPage", () => {
       screen.getByRole("button", { name: /requeue failed series/i }),
     );
 
-    expect(confirm).toHaveBeenCalledOnce();
+    expect(requeueCalls).toBe(0);
+    await user.click(await screen.findByRole("button", { name: "Requeue" }));
     await waitFor(() => {
       expect(requeueCalls).toBe(1);
     });
@@ -295,10 +292,8 @@ describe("ActivityPage", () => {
       useMemoryRouter: true,
     });
     await screen.findByText("Wanted Series");
-    const style = container
-      .querySelector('[data-testid="status-dot"]')
-      ?.getAttribute("style");
-    expect(style).toContain("var(--status-wanted)");
+    const dot = container.querySelector('[data-testid="status-dot"]');
+    expect(dot?.className).toContain("bg-status-wanted");
   });
 
   /**

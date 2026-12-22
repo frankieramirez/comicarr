@@ -272,6 +272,16 @@ msgstr "{0, plural, other {添加 # 个系列并将各期标记为待获取}}"
 msgid "{0, plural, one {Adding # series. The arc's issues will be marked Wanted as they import.} other {Adding # series. The arc's issues will be marked Wanted as they import.}}"
 msgstr "{0, plural, other {正在添加 # 个系列。故事线中的各期会在导入时标记为待获取。}}"
 
+#. placeholder {0}: selectedSeriesIds.length
+#: src/components/series/SeriesTable.tsx
+msgid "{0, plural, one {Comicarr stops tracking it. Files on disk are untouched.} other {Comicarr stops tracking them. Files on disk are untouched.}}"
+msgstr "{0, plural, other {Comicarr 将不再跟踪它们。磁盘上的文件不受影响。}}"
+
+#. placeholder {0}: selectedSeriesIds.length
+#: src/components/series/SeriesTable.tsx
+msgid "{0, plural, one {Delete # series?} other {Delete # series?}}"
+msgstr "{0, plural, other {删除 # 个系列？}}"
+
 #. placeholder {0}: tries(attempts)
 #: src/lib/wantedAnnotation.ts
 msgid "{0, plural, one {failed · # try} other {failed · # tries}}"
@@ -990,8 +1000,8 @@ msgid "{records, plural, one {# import record deleted} other {# import records d
 msgstr "{records, plural, other {已删除 # 条导入记录}}"
 
 #: src/pages/ImportPage.tsx
-msgid "{records, plural, one {Delete # import record? (Files on disk are untouched.)} other {Delete # import records? (Files on disk are untouched.)}}"
-msgstr "{records, plural, other {删除 # 条导入记录？（磁盘上的文件不受影响。）}}"
+msgid "{records, plural, one {Delete # import record?} other {Delete # import records?}}"
+msgstr "{records, plural, other {删除 # 条导入记录？}}"
 
 #: src/components/whats-new/WhatsNewArchive.tsx
 msgid "{releases, plural, one {# release} other {# releases}}"
@@ -1862,6 +1872,14 @@ msgstr "应用此更改？"
 msgid "Apply uses the confirmed manifest only and fences new acquisition work first."
 msgstr "“应用”只使用已确认的清单，并先阻止新的获取工作。"
 
+#: src/components/settings/ApiTab.tsx
+msgid "Apps and scripts that use the current key stop working, and every MCP agent is disconnected."
+msgstr "使用当前密钥的应用和脚本将停止工作，所有 MCP 代理都会断开连接。"
+
+#: src/components/settings/ApiTab.tsx
+msgid "Apps and scripts that use the current key stop working."
+msgstr "使用当前密钥的应用和脚本将停止工作。"
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "arc"
 msgstr "故事线"
@@ -1894,14 +1912,6 @@ msgstr "已归档"
 #: src/components/ui/EmptyState.tsx
 msgid "ARCS · EMPTY"
 msgstr "故事线 · 空"
-
-#: src/components/settings/ApiTab.tsx
-msgid "Are you sure you want to regenerate the API key? This will invalidate any existing API integrations and disconnect every MCP agent."
-msgstr "确定要重新生成 API 密钥吗？这会使现有的所有 API 集成失效，并断开所有 MCP 代理。"
-
-#: src/components/settings/ApiTab.tsx
-msgid "Are you sure you want to regenerate the API key? This will invalidate any existing API integrations."
-msgstr "确定要重新生成 API 密钥吗？这会使现有的所有 API 集成失效。"
 
 #: src/components/ai/ChatExamplePrompts.tsx
 msgid "Ask about anything in your collection — gaps, publishers, duplicates — or drop a cover and I’ll tell you what it is."
@@ -2207,6 +2217,7 @@ msgstr "无法搜索"
 #: src/components/storyarcs/ArcHeader.tsx
 #: src/components/storyarcs/ArcIssueTable.tsx
 #: src/components/storyarcs/ArcMissingSeries.tsx
+#: src/components/ui/confirm-dialog.tsx
 #: src/pages/SeriesDetailPage.tsx
 msgid "Cancel"
 msgstr "取消"
@@ -2566,11 +2577,9 @@ msgstr "已关闭"
 msgid "Collapse {client}"
 msgstr "折叠 {client}"
 
-#: src/components/queue/upcomingColumns.tsx
-#: src/components/queue/WantedBySeries.tsx
 #: src/components/series/SeriesContentKind.tsx
 #: src/components/series/SeriesTable.tsx
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/ui/KindBadge.tsx
 msgid "Comic"
 msgstr "漫画"
 
@@ -2723,6 +2732,14 @@ msgstr "Comicarr 在渲染此页面时遇到问题。重新加载即可重新开
 #: src/hooks/useInteractiveSearch.ts
 msgid "Comicarr returned the existing handoff outcome."
 msgstr "Comicarr 返回了现有的交接结果。"
+
+#: src/pages/SeriesDetailPage.tsx
+msgid "Comicarr stops tracking it. Files on disk are untouched."
+msgstr "Comicarr 将不再跟踪它。磁盘上的文件不受影响。"
+
+#: src/pages/ActivityPage.tsx
+msgid "Comicarr tries the download again."
+msgstr "Comicarr 会重试此下载。"
 
 #: src/components/whats-new/WhatsNewModal.tsx
 msgid "Comicarr updated"
@@ -2891,12 +2908,7 @@ msgid "Confirm"
 msgstr "确认"
 
 #: src/components/storyarcs/ArcHeader.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Confirm delete"
-msgstr "确认删除"
-
-#: src/components/series/SeriesTable.tsx
-msgid "Confirm Delete"
 msgstr "确认删除"
 
 #: src/components/releases/ReleaseReviewSheet.tsx
@@ -3100,6 +3112,10 @@ msgstr "无法添加 {label}"
 msgid "Couldn't connect"
 msgstr "无法连接"
 
+#: src/hooks/use-copy-to-clipboard.ts
+msgid "Couldn't copy. Select the text and copy it yourself."
+msgstr "无法复制。请选中文本后手动复制。"
+
 #: src/components/activity/timeline/sentences.ts
 msgid "Couldn't download {label}"
 msgstr "无法下载 {label}"
@@ -3143,6 +3159,10 @@ msgstr "无法标记 {label}"
 #: src/components/series/MangaVolumes.tsx
 msgid "Couldn't update volume {number}"
 msgstr "无法更新第 {number} 卷"
+
+#: src/components/series/SeriesTable.tsx
+msgid "Cover"
+msgstr "封面"
 
 #: src/components/shelf/ShelfSheet.tsx
 msgid "Cover B, 2nd printing…"
@@ -3278,13 +3298,15 @@ msgstr "调试及以上"
 #: src/components/ai/ChatThreadList.tsx
 #: src/components/import/ImportBulkActions.tsx
 #: src/components/series/SeriesTable.tsx
+#: src/lib/chatDialogs.ts
+#: src/pages/ImportPage.tsx
 #: src/pages/SeriesDetailPage.tsx
 msgid "Delete"
 msgstr "删除"
 
 #: src/lib/chatDialogs.ts
-msgid "Delete “{title}”? This also removes its images."
-msgstr "删除“{title}”？这也会移除其中的图片。"
+msgid "Delete “{title}”?"
+msgstr "删除“{title}”？"
 
 #: src/pages/ChatPage.tsx
 msgid "Delete chat"
@@ -3378,6 +3400,10 @@ msgstr "直接下载"
 #: src/pages/ActivityPage.tsx
 msgid "Direct downloads, live"
 msgstr "直接下载，实时"
+
+#: src/pages/SettingsPage.tsx
+msgid "Discard"
+msgstr "放弃"
 
 #: src/pages/SettingsPage.tsx
 msgid "Discard unsaved indexer changes?"
@@ -4127,6 +4153,10 @@ msgstr "等待审核的文件"
 #: src/pages/ImportPage.tsx
 msgid "Files Comicarr found but couldn't place on its own. Confirm a series and they move into your library."
 msgstr "Comicarr 找到但无法自行归位的文件。确认一个系列后，它们就会移入你的书库。"
+
+#: src/pages/ImportPage.tsx
+msgid "Files on disk are untouched."
+msgstr "磁盘上的文件不受影响。"
 
 #: src/pages/ImportPage.tsx
 msgid "Files you ignore wait here until you bring them back."
@@ -4966,6 +4996,14 @@ msgstr "这是运维诊断信息，可能包含系列名称和书库路径。“
 msgid "It may have been deleted, or the link points to a series this library never had."
 msgstr "它可能已被删除，或者链接指向的系列从未在此库中。"
 
+#: src/pages/StoryArcDetailPage.tsx
+msgid "It may have been deleted, or the link points to an arc this library never had."
+msgstr "它可能已被删除，或者链接指向此库从未有过的故事线。"
+
+#: src/pages/IssueDetailPage.tsx
+msgid "It may have been removed, or the link points to an issue this library never had."
+msgstr "它可能已被移除，或者链接指向此库从未有过的刊物。"
+
 #: src/components/activity/timeline/TimelineView.tsx
 msgid "Items that need you stay above until you act on them."
 msgstr "需要你处理的项目会一直留在上方，直到你处理它们。"
@@ -5105,6 +5143,7 @@ msgstr "级别"
 #: src/components/layout/AppSidebar.tsx
 #: src/components/layout/CommandPalette.tsx
 #: src/components/layout/MobileTabBar.tsx
+#: src/components/series/SeriesTable.tsx
 #: src/pages/IssueDetailPage.tsx
 #: src/pages/SearchPage.tsx
 #: src/pages/SeriesDetailPage.tsx
@@ -5361,15 +5400,14 @@ msgid "MAL Client ID"
 msgstr "MAL 客户端 ID"
 
 #: src/components/data-table/cells/CoverCell.tsx
-#: src/components/queue/upcomingColumns.tsx
 #: src/components/queue/WantedBySeries.tsx
 #: src/components/releases/IndustryReleasesView.tsx
 #: src/components/releases/releaseFormat.ts
 #: src/components/series/SeriesContentKind.tsx
 #: src/components/series/SeriesFilters.tsx
 #: src/components/series/SeriesTable.tsx
+#: src/components/ui/KindBadge.tsx
 #: src/pages/SearchPage.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Manga"
 msgstr "日漫"
 
@@ -5465,11 +5503,6 @@ msgstr "手动审核"
 #: src/pages/ActivityPage.tsx
 msgid "Manual review required; it will not retry automatically."
 msgstr "需要手动审核；不会自动重试。"
-
-#: src/components/releases/MyReleasesView.tsx
-#: src/pages/WantedPage.tsx
-msgid "Manual search may take several minutes. Continue?"
-msgstr "手动搜索可能需要几分钟。继续吗？"
 
 #: src/components/whats-new/WhatsNewArchive.tsx
 msgid "Mark as read"
@@ -6336,10 +6369,6 @@ msgstr "没找到？按 ComicVine 或 MangaDex ID 搜索，或粘贴链接。"
 #: src/components/queue/WantedBySeries.tsx
 #: src/lib/wantedAnnotation.ts
 msgid "Not found"
-msgstr "未找到"
-
-#: src/pages/NotFoundPage.tsx
-msgid "NOT FOUND"
 msgstr "未找到"
 
 #: src/lib/wantedAnnotation.ts
@@ -7260,6 +7289,10 @@ msgid "Refreshing…"
 msgstr "刷新中…"
 
 #: src/components/settings/ApiTab.tsx
+msgid "Regenerate"
+msgstr "重新生成"
+
+#: src/components/settings/ApiTab.tsx
 msgid "Regenerate API key"
 msgstr "重新生成 API 密钥"
 
@@ -7270,6 +7303,10 @@ msgstr "根据你的书库重新生成推荐"
 #: src/components/settings/ApiTab.tsx
 msgid "Regenerate the API key before copying it."
 msgstr "复制前请先重新生成 API 密钥。"
+
+#: src/components/settings/ApiTab.tsx
+msgid "Regenerate the API key?"
+msgstr "重新生成 API 密钥？"
 
 #: src/components/settings/ApiTab.tsx
 msgid "Register at https://metron.cloud"
@@ -7330,6 +7367,7 @@ msgstr "已发布"
 
 #: src/components/layout/AppSidebar.tsx
 #: src/components/layout/CommandPalette.tsx
+#: src/components/releases/IndustryReleasesView.tsx
 #: src/pages/DashboardPage.tsx
 #: src/pages/ReleasesPage.tsx
 msgid "Releases"
@@ -7480,6 +7518,10 @@ msgid "requeue"
 msgstr "重新排队"
 
 #: src/pages/ActivityPage.tsx
+msgid "Requeue"
+msgstr "重新排队"
+
+#: src/pages/ActivityPage.tsx
 msgid "Requeue {name}"
 msgstr "重新排队 {name}"
 
@@ -7492,8 +7534,8 @@ msgid "Requeue this failed direct download after confirmation"
 msgstr "确认后重新排队此失败的直接下载"
 
 #: src/pages/ActivityPage.tsx
-msgid "Requeue this failed direct download? It will be retried by the DDL worker."
-msgstr "重新排队此失败的直接下载？DDL 工作进程会重试它。"
+msgid "Requeue this failed direct download?"
+msgstr "重新排队此失败的直接下载？"
 
 #: src/pages/ActivityPage.tsx
 msgid "requeueing…"
@@ -8106,6 +8148,11 @@ msgstr "搜索日漫系列…"
 msgid "Search for arcs above to track reading progress across series and issues."
 msgstr "在上方搜索故事线，跟踪跨系列和期刊的阅读进度。"
 
+#: src/components/releases/MyReleasesView.tsx
+#: src/pages/WantedPage.tsx
+msgid "Search for every wanted issue now?"
+msgstr "立即搜索所有待获取刊物？"
+
 #: src/components/storyarcs/StoryArcEmptyState.tsx
 msgid "Search for story arcs above to add them to your watchlist. Track reading progress across multiple series and issues."
 msgstr "在上方搜索故事线，将它们添加到关注列表。跟踪跨多个系列和期刊的阅读进度。"
@@ -8158,7 +8205,9 @@ msgstr "搜索缺少的期刊"
 msgid "Search not queued"
 msgstr "搜索未加入队列"
 
+#: src/components/releases/MyReleasesView.tsx
 #: src/pages/IssueDetailPage.tsx
+#: src/pages/WantedPage.tsx
 msgid "Search now"
 msgstr "立即搜索"
 
@@ -8267,10 +8316,6 @@ msgstr "搜索文本"
 #: src/components/ui/EmptyState.tsx
 msgid "Search the providers you've connected and add series to start monitoring issues."
 msgstr "搜索你已连接的提供方并添加系列，开始监控期刊。"
-
-#: src/pages/WantedPage.tsx
-msgid "Search this one Wanted issue?"
-msgstr "搜索这一期待获取刊物？"
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Search timed out"
@@ -8418,6 +8463,10 @@ msgstr "选择所有可见期刊"
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Select optional {item}"
 msgstr "选择可选的 {item}"
+
+#: src/components/settings/SettingField.tsx
+msgid "Select…"
+msgstr "请选择…"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "selected"
@@ -8746,6 +8795,10 @@ msgstr "跳过"
 msgid "Skip for now"
 msgstr "暂时跳过"
 
+#: src/components/layout/SkipLink.tsx
+msgid "Skip to content"
+msgstr "跳到内容"
+
 #: src/components/series/IssueStatusMenu.tsx
 #: src/lib/statusTone.ts
 msgid "Skipped"
@@ -8817,14 +8870,6 @@ msgstr "排序结果"
 msgid "sort: <0>{sortLabel}</0>"
 msgstr "排序：<0>{sortLabel}</0>"
 
-#: src/components/series/SeriesTable.tsx
-msgid "sorted ascending"
-msgstr "升序"
-
-#: src/components/series/SeriesTable.tsx
-msgid "sorted descending"
-msgstr "降序"
-
 #: src/components/ai-elements/attachments.tsx
 msgid "Source"
 msgstr "来源"
@@ -8842,8 +8887,8 @@ msgid "Standard cover"
 msgstr "标准封面"
 
 #: src/components/settings/LogsTab.tsx
-msgid "Start a new log file? The current log is kept as a rotated archive — the viewer will show only what happens from now on."
-msgstr "开始新的日志文件？当前日志会保留为轮转归档 — 查看器只会显示从现在起发生的内容。"
+msgid "Start a new log file?"
+msgstr "开始新的日志文件？"
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Start a new search"
@@ -9137,6 +9182,10 @@ msgstr "已配置的下载目录在服务器上不存在。请检查路径以及
 msgid "The connection was interrupted. No file was downloaded."
 msgstr "连接中断。没有下载任何文件。"
 
+#: src/components/settings/LogsTab.tsx
+msgid "The current log is kept as an archive. This page then shows only what happens from now on."
+msgstr "当前日志会保留为归档。此后本页只显示从现在起发生的内容。"
+
 #: src/lib/healthBand.ts
 msgid "the download client is disabled"
 msgstr "下载客户端已禁用"
@@ -9294,9 +9343,18 @@ msgstr "无法准备此操作。"
 msgid "This action does not apply to this problem."
 msgstr "此操作不适用于这个问题。"
 
+#: src/lib/chatDialogs.ts
+msgid "This also removes its images."
+msgstr "这也会移除其中的图片。"
+
 #: src/components/storyarcs/ArcMissingSeries.tsx
 msgid "This arc reads through series you don't track yet. Add them and Comicarr marks just the issues the arc needs as Wanted."
 msgstr "此故事线涉及你尚未跟踪的系列。添加它们后，Comicarr 只会将故事线需要的期刊标记为待获取。"
+
+#: src/components/releases/MyReleasesView.tsx
+#: src/pages/WantedPage.tsx
+msgid "This can take several minutes."
+msgstr "这可能需要几分钟。"
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "This candidate cannot be grabbed. Select a ready or overrideable result."
@@ -10043,6 +10101,7 @@ msgstr "卷"
 msgid "volumes"
 msgstr "卷"
 
+#: src/components/series/MangaVolumes.tsx
 #: src/components/series/SeriesRowPopovers.tsx
 #: src/pages/SeriesDetailPage.tsx
 msgid "Volumes"

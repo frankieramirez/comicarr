@@ -1,4 +1,5 @@
 import { ph, t } from "@lingui/core/macro";
+import { FILTER_CHIP } from "@/lib/segmented";
 import { errorText } from "@/lib/api";
 import { Trans } from "@lingui/react/macro";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -11,6 +12,7 @@ import {
   type BulkIssueResult,
 } from "@/hooks/useQueue";
 import { useRetrySearchRun } from "@/hooks/useSeries";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import FilterField from "@/components/ui/FilterField";
 import WeekStrip from "@/components/releases/WeekStrip";
@@ -96,6 +98,7 @@ export default function MyReleasesView({
   const bulkQueueMutation = useBulkQueueIssues();
   const bulkUnqueueMutation = useBulkUnqueueIssues();
   const { addToast } = useToast();
+  const confirm = useConfirm();
   const { startReview, reviewSheetProps } = useInteractiveReview();
   const { blockers, pausedReason } = useSearchBlockers();
 
@@ -223,7 +226,13 @@ export default function MyReleasesView({
   };
 
   const handleForceSearch = async () => {
-    if (window.confirm(t`Manual search may take several minutes. Continue?`)) {
+    if (
+      await confirm({
+        title: t`Search for every wanted issue now?`,
+        description: t`This can take several minutes.`,
+        confirmLabel: t`Search now`,
+      })
+    ) {
       try {
         const result = await forceSearchMutation.mutateAsync();
         setForceRunId(
@@ -287,7 +296,7 @@ export default function MyReleasesView({
               type="button"
               aria-pressed={tab === option.value}
               onClick={() => setTab(option.value)}
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control border border-border-subtle px-3 text-[13px] text-foreground-2 hover:text-foreground aria-pressed:border-border-strong aria-pressed:bg-surface-2 aria-pressed:font-medium aria-pressed:text-foreground"
+              className={FILTER_CHIP}
             >
               {option.label}
               <span className="font-mono text-xs text-muted-foreground">
@@ -378,6 +387,7 @@ export default function MyReleasesView({
               error={error}
               title={t`Unable to load your releases`}
               onRetry={() => refetch()}
+              isRetrying={isFetching}
             />
           </div>
         )}

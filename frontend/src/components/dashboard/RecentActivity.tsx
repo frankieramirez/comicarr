@@ -1,10 +1,11 @@
 import { plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { Link } from "react-router-dom";
+import { StatusDot } from "@/components/ui/status-dot";
+import { SectionHeader } from "@/components/ui/section-header";
 import {
   PanelBody,
   PanelSkeleton,
-  SectionHeader,
 } from "@/components/dashboard/DashboardPanel";
 import {
   sentenceFor,
@@ -72,10 +73,8 @@ function EventRow({ event }: { event: TimelineEvent }) {
       data-status={event.status}
       data-activity={event.activity}
     >
-      <div
-        className={`min-w-0 flex-1 truncate ${trouble ? "" : "text-foreground"}`}
-        style={trouble ? { color: "var(--status-error)" } : undefined}
-      >
+      <div className="min-w-0 flex-1 truncate text-foreground">
+        {trouble && <StatusDot tone="error" className="me-1.5 align-middle" />}
         <EventHeadline event={event} />
       </div>
       <span className="mono-meta shrink-0">

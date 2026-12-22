@@ -15,7 +15,7 @@ import type {
   WritableConfig,
 } from "../../types/config.generated";
 import { CONFIG_MINIMUMS } from "../../types/config.generated";
-import { minimumHint, typedInteger } from "@/lib/settingValues";
+import { minimumHint } from "@/lib/settingValues";
 import { formatNumber } from "@/lib/intl";
 
 interface AiTabProps {
@@ -94,7 +94,7 @@ export function AiTab({
           label={t`Base URL`}
           value={formData.ai_base_url}
           type="text"
-          onChange={(value) => onChange("ai_base_url", value as string)}
+          onChange={(value) => onChange("ai_base_url", value)}
           placeholder="http://localhost:11434/v1"
           helpText={t`OpenAI-compatible API base URL (e.g., Ollama, LiteLLM, OpenRouter)`}
         />
@@ -102,7 +102,7 @@ export function AiTab({
           label={t`API Key`}
           value={apiKey}
           type="password"
-          onChange={(value) => onChange("ai_api_key", value as string)}
+          onChange={(value) => onChange("ai_api_key", value)}
           placeholder={
             apiKeyIsSet ? t`Key saved (enter new value to change)` : "sk-..."
           }
@@ -116,7 +116,7 @@ export function AiTab({
           label={t`Model Name`}
           value={formData.ai_model}
           type="text"
-          onChange={(value) => onChange("ai_model", value as string)}
+          onChange={(value) => onChange("ai_model", value)}
           placeholder="llama3.2:latest"
           helpText={t`Model identifier to use for AI requests`}
         />
@@ -144,12 +144,12 @@ export function AiTab({
           {testResult && (
             <div className="flex items-center gap-2">
               {testResult.success ? (
-                <CheckCircle2 className="h-4 w-4 text-[var(--status-active)]" />
+                <CheckCircle2 className="h-4 w-4 text-status-active" />
               ) : (
                 <XCircle className="h-4 w-4 text-destructive" />
               )}
               <span
-                className={`text-sm ${testResult.success ? "text-[var(--status-active)]" : "text-destructive"}`}
+                className={`text-sm ${testResult.success ? "text-foreground" : "text-destructive"}`}
               >
                 {testResult.message}
               </span>
@@ -166,9 +166,8 @@ export function AiTab({
           label={t`Timeout (seconds)`}
           value={formData.ai_timeout}
           type="number"
-          onChange={(value) =>
-            onChange("ai_timeout", parseInt(value as string) || 30)
-          }
+          onChange={(value) => onChange("ai_timeout", value)}
+          error={errors?.ai_timeout}
           placeholder="30"
           helpText={t`Maximum time to wait for an AI response`}
         />
@@ -177,7 +176,7 @@ export function AiTab({
           value={formData.ai_rpm_limit}
           type="number"
           min={CONFIG_MINIMUMS.ai_rpm_limit}
-          onChange={(value) => onChange("ai_rpm_limit", typedInteger(value))}
+          onChange={(value) => onChange("ai_rpm_limit", value)}
           placeholder="20"
           helpText={`${t`Maximum number of AI requests per minute`} ${minimumHint("ai_rpm_limit")}`}
           error={errors?.ai_rpm_limit}
@@ -186,12 +185,8 @@ export function AiTab({
           label={t`Daily Token Limit`}
           value={formData.ai_daily_token_limit}
           type="number"
-          onChange={(value) =>
-            onChange(
-              "ai_daily_token_limit",
-              parseInt(value as string) || 100000,
-            )
-          }
+          onChange={(value) => onChange("ai_daily_token_limit", value)}
+          error={errors?.ai_daily_token_limit}
           placeholder="100000"
           helpText={t`Maximum total tokens per day across all AI features`}
         />

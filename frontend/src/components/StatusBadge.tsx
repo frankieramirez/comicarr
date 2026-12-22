@@ -1,3 +1,4 @@
+import { StatusDot } from "@/components/ui/status-dot";
 import { statusTone } from "@/lib/statusTone";
 
 interface StatusBadgeProps {
@@ -32,20 +33,14 @@ export default function StatusBadge({
       ? "inline-flex items-center gap-1.5 text-xs text-foreground-2"
       : "inline-flex items-center gap-2 text-[13px] text-foreground-2";
   // "Needs you" states keep the words at full contrast, not just the dot.
-  const needsYou = tone.badgeVariant === "error";
+  const needsYou = tone.dot === "error";
   return (
     <span
       className={className ?? textClass}
       title={caption}
       aria-label={caption ? `${text}: ${caption}` : text}
     >
-      {showIcon && (
-        <span
-          data-testid="status-dot"
-          className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
-          style={{ backgroundColor: tone.token }}
-        />
-      )}
+      {showIcon && <StatusDot tone={tone.dot} />}
       <span className={needsYou ? "text-foreground" : undefined}>{text}</span>
     </span>
   );

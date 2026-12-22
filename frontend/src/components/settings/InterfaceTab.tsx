@@ -58,23 +58,21 @@ export function InterfaceTab({
           label={t`Launch Browser`}
           type="checkbox"
           checked={formData.launch_browser}
-          onChange={(checked) => onChange("launch_browser", checked as boolean)}
+          onChange={(checked) => onChange("launch_browser", checked)}
           helpText={t`Automatically open browser when Comicarr starts`}
         />
         <SettingField
           label={t`Cover wall on sign-in`}
           type="checkbox"
           checked={formData.login_cover_wall}
-          onChange={(checked) =>
-            onChange("login_cover_wall", checked as boolean)
-          }
+          onChange={(checked) => onChange("login_cover_wall", checked)}
           helpText={t`Show your library's covers behind the sign-in form. Anyone who can reach the sign-in page sees them. Series rated adult are always left out; unrated series can appear.`}
         />
         <SettingField
           label={t`Track print copies`}
           type="checkbox"
           checked={formData.shelf_enabled}
-          onChange={(checked) => onChange("shelf_enabled", checked as boolean)}
+          onChange={(checked) => onChange("shelf_enabled", checked)}
           helpText={t`Record the physical books you own. Adds a shelf mark to issues and volumes, and a Shelf tab to the Library. It never changes what Comicarr searches for or downloads.`}
         />
       </SettingGroup>

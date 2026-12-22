@@ -58,7 +58,7 @@ export default function WhatsNewArchive() {
   if (archiveQuery.isLoading) {
     return (
       <div
-        className="rounded-lg border px-3 py-3 text-[12.5px] text-muted-foreground"
+        className="rounded-lg border px-3 py-3 text-[13px] text-muted-foreground"
         style={{ borderColor: "var(--border)", background: "var(--card)" }}
       >
         <Trans>Loading release history…</Trans>
@@ -69,7 +69,7 @@ export default function WhatsNewArchive() {
   if (archiveQuery.isError) {
     return (
       <div
-        className="rounded-lg border px-3 py-3 text-[12.5px] text-muted-foreground"
+        className="rounded-lg border px-3 py-3 text-[13px] text-muted-foreground"
         style={{ borderColor: "var(--border)", background: "var(--card)" }}
       >
         <Trans>Could not load release history.</Trans>
@@ -104,7 +104,7 @@ export default function WhatsNewArchive() {
             )}
           </div>
           <p
-            className="text-[11.5px] text-muted-foreground"
+            className="text-xs text-muted-foreground"
             data-testid="whats-new-archive-summary"
           >
             {pending

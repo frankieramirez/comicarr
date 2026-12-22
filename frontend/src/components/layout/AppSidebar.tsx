@@ -211,7 +211,7 @@ export default function AppSidebar() {
               <span className="flex-1 text-[13px]">{label}</span>
               {count ? (
                 <span
-                  className="font-mono text-xs text-[var(--status-error)] group-data-[collapsible=icon]:hidden"
+                  className="font-mono text-xs text-status-error group-data-[collapsible=icon]:hidden"
                   aria-label={plural(count, {
                     one: "# needs you",
                     other: "# need you",

@@ -4,6 +4,7 @@ import { Trans } from "@lingui/react/macro";
 import { useCallback, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { RefreshCw, Search, SlidersHorizontal } from "lucide-react";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import {
   useWanted,
@@ -19,6 +20,7 @@ import { useWantedColumns } from "@/components/queue/wantedColumns";
 import BulkActionBar from "@/components/queue/BulkActionBar";
 import ErrorDisplay from "@/components/ui/ErrorDisplay";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 import FilterField from "@/components/ui/FilterField";
 import { useServerPage } from "@/components/data-table/useServerPage";
 import { useTableState } from "@/components/data-table/useTableState";
@@ -68,6 +70,7 @@ export default function WantedPage() {
   const searchWantedIssue = useSearchWantedIssue();
   const bulkUnqueue = useBulkUnqueueIssues();
   const { addToast } = useToast();
+  const confirm = useConfirm();
 
   const columns = useWantedColumns();
   const { table, selectedIds, clearSelection } = useTableState({
@@ -95,7 +98,13 @@ export default function WantedPage() {
   };
 
   const handleForceSearch = async () => {
-    if (window.confirm(t`Manual search may take several minutes. Continue?`)) {
+    if (
+      await confirm({
+        title: t`Search for every wanted issue now?`,
+        description: t`This can take several minutes.`,
+        confirmLabel: t`Search now`,
+      })
+    ) {
       try {
         const result = await forceSearch.mutateAsync();
         const withRunReference = (message: string) => {
@@ -169,7 +178,7 @@ export default function WantedPage() {
 
   const handleSearchSelected = async () => {
     const issueId = selectedIds[0];
-    if (!issueId || !window.confirm(t`Search this one Wanted issue?`)) return;
+    if (!issueId) return;
     try {
       const result = await searchWantedIssue.mutateAsync(issueId);
       addToast({
@@ -193,7 +202,7 @@ export default function WantedPage() {
   const matchCount = isFiltering ? total : null;
 
   return (
-    <div className="page-transition flex h-full min-h-0 flex-col">
+    <PageShell scroll="own">
       <PageHeader
         title={t`Wanted`}
         meta={
@@ -318,6 +327,7 @@ export default function WantedPage() {
                 error={error}
                 title={t`Unable to load wanted issues`}
                 onRetry={() => refetch()}
+                isRetrying={isFetching}
               />
             </div>
           )}
@@ -346,6 +356,6 @@ export default function WantedPage() {
         onSearch={() => void handleSearchSelected()}
         isLoading={bulkUnqueue.isPending || searchWantedIssue.isPending}
       />
-    </div>
+    </PageShell>
   );
 }

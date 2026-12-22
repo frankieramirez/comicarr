@@ -3,6 +3,8 @@ import { Trans } from "@lingui/react/macro";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import type { Tone } from "@/lib/tone";
+import { StatusDot } from "@/components/ui/status-dot";
 import { ChatComposer } from "@/components/ai/ChatComposer";
 import { ChatExamplePrompts } from "@/components/ai/ChatExamplePrompts";
 import { ChatMessage } from "@/components/ai/ChatMessage";
@@ -35,7 +37,7 @@ import {
   renameChatThread,
   streamChatTurn,
 } from "@/lib/chatApi";
-import { confirmChatDelete, promptChatTitle } from "@/lib/chatDialogs";
+import { promptChatTitle, useConfirmChatDelete } from "@/lib/chatDialogs";
 import { createLocalId } from "@/lib/ids";
 import { isEditableTarget } from "@/lib/keyboard";
 import type {
@@ -72,17 +74,18 @@ function optimisticMessage(
 }
 
 /** Circuit-breaker state rendered as the status dot next to the model name. */
-const CIRCUIT_DOT: Record<string, string> = {
-  closed: "var(--status-active)",
-  half_open: "var(--status-paused)",
-  "half-open": "var(--status-paused)",
-  open: "var(--status-error)",
+const CIRCUIT_DOT: Record<string, Tone> = {
+  closed: "active",
+  half_open: "paused",
+  "half-open": "paused",
+  open: "error",
 };
 
 export default function ChatPage() {
   const { threadId } = useParams<{ threadId: string }>();
   const activeThreadKey = threadId || "draft";
   const navigate = useNavigate();
+  const confirmDelete = useConfirmChatDelete();
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { addToast } = useToast();
@@ -452,8 +455,8 @@ export default function ChatPage() {
     if (title) void handleRename(id, title);
   };
 
-  const confirmDeleteThread = (id: string, title: string) => {
-    if (confirmChatDelete(title)) void handleDelete(id);
+  const confirmDeleteThread = async (id: string, title: string) => {
+    if (await confirmDelete(title)) void handleDelete(id);
   };
 
   const threadList = (
@@ -587,14 +590,8 @@ export default function ChatPage() {
             </div>
             {aiStatus?.model && (
               <div className="hidden h-7 items-center gap-1.5 rounded-control border border-border-subtle bg-surface-1 px-2.5 sm:flex">
-                <span
-                  aria-hidden="true"
-                  className="size-1.5 rounded-full"
-                  style={{
-                    background:
-                      CIRCUIT_DOT[aiStatus.circuit_state] ||
-                      "var(--muted-foreground)",
-                  }}
+                <StatusDot
+                  tone={CIRCUIT_DOT[aiStatus.circuit_state] || "muted"}
                 />
                 <span className="mono-meta">{aiStatus.model}</span>
               </div>

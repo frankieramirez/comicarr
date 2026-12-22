@@ -12,8 +12,11 @@ import { Trans } from "@lingui/react/macro";
  * ledger of every outcome and carries no band actions — audit vs work queue.
  */
 
+import { cn } from "@/lib/utils";
+import { StatusDot } from "@/components/ui/status-dot";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
 import { useMemo, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { Link, useSearchParams } from "react-router-dom";
 import PageHeader from "@/components/layout/PageHeader";
 import { ActivityTabs } from "@/components/activity/ActivityTabs";
@@ -35,7 +38,7 @@ import {
   actionLabel,
   batchFailureLines,
   batchFailureTitle,
-  stageAccent,
+  stageTone,
   stageDescription,
   stageLabel,
   type AttentionGroup,
@@ -272,6 +275,7 @@ export default function AttentionPage() {
             error={band.error}
             title={t`Unable to load needs attention`}
             onRetry={() => void band.refetch()}
+            isRetrying={band.isFetching}
           />
         </div>
       </PageShell>
@@ -351,7 +355,6 @@ export default function AttentionPage() {
               value={age}
               onChange={(e) => setAge(e.target.value as AgeFilter)}
               className="rounded-control border bg-transparent px-2 py-1.5 mono-meta"
-              style={{ borderColor: "var(--border)" }}
             >
               <option value="all">
                 <Trans>any age</Trans>
@@ -401,10 +404,7 @@ export default function AttentionPage() {
                 {problemsSummary(selectedGroupCount, selectedIssues)}
               </span>
               {selectedIssues > 25 && (
-                <span
-                  className="font-mono text-[10px]"
-                  style={{ color: "var(--status-paused)" }}
-                >
+                <span className="font-mono text-[10px] text-foreground-2">
                   <Trans>25 at a time — the rest stay here</Trans>
                 </span>
               )}
@@ -417,7 +417,9 @@ export default function AttentionPage() {
                 </span>
               ) : (
                 sharedActions(selectedMembers).map((action) => (
-                  <button
+                  <Button
+                    variant="outline"
+                    size="compact"
                     key={action}
                     type="button"
                     disabled={batch.isPending}
@@ -436,12 +438,10 @@ export default function AttentionPage() {
                         void runAction(action, keys);
                       }
                     }}
-                    className="rounded-md border px-2 py-1 font-mono text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-60"
-                    style={{ borderColor: "var(--border)" }}
                   >
                     {actionLabel(action)}
                     {action === "stop_wanting" ? "…" : ""}
-                  </button>
+                  </Button>
                 ))
               )}
               <button
@@ -574,17 +574,13 @@ function GroupPanel({
 
   const [override, setOverride] = useState<boolean | null>(null);
   const expanded = override ?? (focused || mixedStages);
-  const accent = stageAccent(group.stage);
 
   return (
     <li
-      className="rounded-control border p-3"
-      style={{
-        borderColor: focused ? accent : "var(--border)",
-        background: focused
-          ? "color-mix(in oklab, var(--primary) 5%, transparent)"
-          : undefined,
-      }}
+      className={cn(
+        "rounded-control border p-3",
+        focused && "border-primary bg-primary/5",
+      )}
     >
       <div className="flex items-start gap-2">
         <input
@@ -600,10 +596,10 @@ function GroupPanel({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span
-              className="font-mono text-[9px] uppercase tracking-wider"
-              style={{ color: accent }}
+              className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-foreground-2"
               title={stageDescription(group.stage)}
             >
+              <StatusDot tone={stageTone(group.stage)} />
               {stageLabel(group.stage)}
             </span>
             <RelativeTime value={group.newest_updated_at} />
@@ -616,7 +612,7 @@ function GroupPanel({
             {group.comicid ? (
               <Link
                 to={`/library/${group.comicid}`}
-                className="hover:text-[var(--primary)]"
+                className="underline-offset-2 hover:underline"
               >
                 {group.series_label}
               </Link>
@@ -639,19 +635,19 @@ function GroupPanel({
               </span>
             ) : (
               group.available_actions.map((action) => (
-                <button
+                <Button
+                  variant="outline"
+                  size="compact"
                   key={action}
                   type="button"
                   disabled={busy}
                   onClick={() => onAction(action, memberKeys)}
-                  className="rounded-md border px-2 py-1 font-mono text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-60"
-                  style={{ borderColor: "var(--border)" }}
                 >
                   {actionLabel(action)}
                   {action === "stop_wanting" && group.member_count > 1
                     ? "…"
                     : ""}
-                </button>
+                </Button>
               ))
             )}
             {group.member_count > 1 && (
@@ -675,10 +671,7 @@ function GroupPanel({
           </div>
 
           {expanded && (
-            <ul
-              className="mt-2 space-y-1 border-t pt-2"
-              style={{ borderColor: "var(--border)" }}
-            >
+            <ul className="mt-2 space-y-1 border-t pt-2">
               {group.members.map((member) => (
                 <li
                   key={member.release_key}
@@ -696,10 +689,10 @@ function GroupPanel({
                   {/* Only worth naming when the group can't speak for it. */}
                   {mixedStages && (
                     <span
-                      className="shrink-0 font-mono text-[9px] uppercase"
-                      style={{ color: stageAccent(member.stage) }}
+                      className="inline-flex shrink-0 items-center gap-1.5 text-[11px] uppercase text-foreground-2"
                       title={stageDescription(member.stage)}
                     >
+                      <StatusDot tone={stageTone(member.stage)} />
                       {stageLabel(member.stage)}
                     </span>
                   )}

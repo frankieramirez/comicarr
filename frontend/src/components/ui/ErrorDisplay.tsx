@@ -3,12 +3,15 @@ import { AlertCircle, RefreshCw, WifiOff, ServerOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getErrorMessage, isRetryableError } from "@/lib/api";
 
-interface ErrorDisplayProps {
+type ErrorDisplayProps = {
   error: Error | unknown;
   title?: string;
-  onRetry?: () => void;
-  isRetrying?: boolean;
-}
+} & (
+  | { onRetry?: undefined; isRetrying?: undefined }
+  // A query keeps its error while it refetches, so without `isRetrying` the
+  // button looks dead until the request settles.
+  | { onRetry: () => void; isRetrying: boolean }
+);
 
 /**
  * User-friendly error display component with retry functionality
@@ -28,22 +31,22 @@ export default function ErrorDisplay({
         error.message.includes("fetch") ||
         error.message.includes("network")
       ) {
-        return <WifiOff className="w-8 h-8 text-[var(--status-error)]" />;
+        return <WifiOff className="w-8 h-8 text-status-error" />;
       }
       const httpMatch = error.message.match(/status: (\d+)/);
       if (httpMatch) {
         const status = parseInt(httpMatch[1], 10);
         if (status >= 500) {
-          return <ServerOff className="w-8 h-8 text-[var(--status-error)]" />;
+          return <ServerOff className="w-8 h-8 text-status-error" />;
         }
       }
     }
-    return <AlertCircle className="w-8 h-8 text-[var(--status-error)]" />;
+    return <AlertCircle className="w-8 h-8 text-status-error" />;
   };
 
   return (
     <div className="flex flex-col items-center justify-center py-12 px-4">
-      <div className="bg-[var(--status-error-bg)] rounded-full p-4 mb-4">
+      <div className="bg-status-error-bg rounded-full p-4 mb-4">
         {getIcon()}
       </div>
       <h3 className="text-lg font-semibold text-foreground mb-2">
