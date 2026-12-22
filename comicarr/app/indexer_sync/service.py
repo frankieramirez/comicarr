@@ -130,14 +130,6 @@ def _require_managed(record: SearchProvider) -> None:
         raise MylarApiError("%s is not managed by Prowlarr" % record.name)
 
 
-def _origin(host) -> tuple:
-    try:
-        parts = urlsplit(str(host or ""))
-    except ValueError:
-        return ("", "")
-    return (parts.scheme.lower(), parts.netloc.lower())
-
-
 def _listed(provider: SearchProvider) -> dict:
     managed = is_prowlarr_managed(provider)
     row = {
@@ -300,10 +292,9 @@ def _change_provider(ctx, params) -> dict:
         before = records[index]
         _require_managed(before)
         after = _record_from({**params, "name": params.get("name") or before.name}, kind, base=before)
-        if _origin(after.host) != _origin(before.host) and "prov_apikey" not in params:
-            # The stored key was vetted for the old server only; Settings
-            # refuses the same move without the key (update_providers).
-            raise MylarApiError("A new API key is required when changing a provider origin")
+        if after.host != before.host and "prov_apikey" not in params:
+            # The stored key was given for the old address only. Prowlarr always sends it.
+            raise MylarApiError("An API key is required when changing the host")
         records[index] = after
         _save(ctx, kind, records)
     logger.info("[INDEXER-SYNC] Changed %s provider %s" % (kind, records[index].name))

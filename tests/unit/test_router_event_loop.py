@@ -16,6 +16,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from comicarr.app.ai import service as ai_service
+from comicarr.app.ai.router import router as ai_router
 from comicarr.app.core.context import AppContext, get_context
 from comicarr.app.core.security import require_session
 from comicarr.app.series import service as series_service
@@ -36,6 +38,7 @@ def client():
     app = FastAPI()
     app.include_router(series_router)
     app.include_router(storyarcs_router)
+    app.include_router(ai_router)
     app.dependency_overrides[require_session] = lambda: "alice"
     app.dependency_overrides[get_context] = lambda: AppContext(config=SimpleNamespace())
     return TestClient(app)
@@ -107,4 +110,33 @@ def test_save_generated_arc_runs_service_off_the_event_loop(client, monkeypatch)
     )
 
     assert response.status_code == 200
+    assert observed["on_event_loop"] is False
+
+
+def test_ai_connection_test_runs_off_the_event_loop(client, monkeypatch):
+    observed = {}
+
+    def test_connection(*_args):
+        observed["on_event_loop"] = _on_event_loop()
+        return {"success": True}
+
+    monkeypatch.setattr(ai_service, "test_connection", test_connection)
+
+    response = client.post("/api/ai/test", json={"base_url": "http://ai.example", "api_key": "k", "model": "m"})
+
+    assert response.status_code == 200
+    assert observed["on_event_loop"] is False
+
+
+def test_ai_status_poll_runs_off_the_event_loop(client, monkeypatch):
+    """Every page polls this, and it queries the database."""
+    observed = {}
+
+    def get_ai_status():
+        observed["on_event_loop"] = _on_event_loop()
+        return {}
+
+    monkeypatch.setattr(ai_service, "get_ai_status", get_ai_status)
+
+    assert client.get("/api/ai/status").status_code == 200
     assert observed["on_event_loop"] is False

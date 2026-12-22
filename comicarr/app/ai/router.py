@@ -31,7 +31,7 @@ router = APIRouter(prefix="/api/ai", tags=["ai"])
 
 
 @router.get("/status", dependencies=[Depends(require_session)])
-async def ai_status():
+def ai_status():
     """Return AI configuration and usage status."""
     status = ai_service.get_ai_status()
     return JSONResponse(content=status)
@@ -54,19 +54,19 @@ async def ai_test(request: Request, ctx: AppContext = Depends(get_context)):
             content={"success": False, "error": "base_url, api_key, and model are required"},
         )
 
-    result = ai_service.test_connection(base_url, api_key, model)
+    result = await asyncio.to_thread(ai_service.test_connection, base_url, api_key, model)
     return JSONResponse(content=result)
 
 
 @router.get("/activity", dependencies=[Depends(require_session)])
-async def ai_activity(limit: int = 50, offset: int = 0):
+def ai_activity(limit: int = 50, offset: int = 0):
     """Return AI activity feed entries."""
     entries = ai_service.get_activity(limit=limit, offset=offset)
     return JSONResponse(content={"entries": entries})
 
 
 @router.get("/chat/threads")
-async def chat_threads(
+def chat_threads(
     cursor: str | None = None,
     limit: int = 20,
     username: str = Depends(require_session),
@@ -80,7 +80,7 @@ async def chat_threads(
 
 
 @router.get("/chat/threads/{thread_id}")
-async def chat_thread_detail(thread_id: str, username: str = Depends(require_session)):
+def chat_thread_detail(thread_id: str, username: str = Depends(require_session)):
     """Return one owned thread and its persisted messages."""
     thread = chat_store.get_thread(username, thread_id)
     if thread is None:
@@ -98,7 +98,7 @@ async def chat_thread_update(request: Request, thread_id: str, username: str = D
     if not isinstance(body, dict) or not isinstance(body.get("title"), str):
         return JSONResponse(status_code=400, content={"error": "title is required"})
     try:
-        thread = chat_store.rename_thread(username, thread_id, body["title"])
+        thread = await asyncio.to_thread(chat_store.rename_thread, username, thread_id, body["title"])
     except ValueError as e:
         return JSONResponse(status_code=400, content={"error": str(e)})
     if thread is None:
@@ -106,34 +106,39 @@ async def chat_thread_update(request: Request, thread_id: str, username: str = D
     return JSONResponse(content=thread)
 
 
+def _delete_thread(username, thread_id):
+    """Remove a thread's rows and files; return the response status and body."""
+    if not chat_store.owns_thread(username, thread_id):
+        return 404, {"error": "Chat thread not found"}
+    try:
+        quarantine = chat_images.quarantine_thread(thread_id)
+    except OSError:
+        return 500, {"error": "Could not remove chat attachments"}
+    try:
+        paths = chat_store.delete_thread(username, thread_id)
+    except Exception:
+        chat_images.restore_quarantine(quarantine)
+        raise
+    if paths is None:
+        chat_images.restore_quarantine(quarantine)
+        return 404, {"error": "Chat thread not found"}
+    if not chat_images.delete_quarantine(quarantine):
+        return 500, {"error": "Chat was deleted but attachment cleanup must be retried"}
+    return 200, {"success": True}
+
+
 @router.delete("/chat/threads/{thread_id}")
 async def chat_thread_delete(thread_id: str, username: str = Depends(require_session)):
     """Delete one owned thread and its attachment files."""
     async with get_thread_lock(thread_id):
-        if not chat_store.owns_thread(username, thread_id):
-            return JSONResponse(status_code=404, content={"error": "Chat thread not found"})
-        try:
-            quarantine = chat_images.quarantine_thread(thread_id)
-        except OSError:
-            return JSONResponse(status_code=500, content={"error": "Could not remove chat attachments"})
-        try:
-            paths = chat_store.delete_thread(username, thread_id)
-        except Exception:
-            chat_images.restore_quarantine(quarantine)
-            raise
-        if paths is None:
-            chat_images.restore_quarantine(quarantine)
-            return JSONResponse(status_code=404, content={"error": "Chat thread not found"})
-        if not chat_images.delete_quarantine(quarantine):
-            return JSONResponse(
-                status_code=500, content={"error": "Chat was deleted but attachment cleanup must be retried"}
-            )
-        release_thread_lock(thread_id)
-    return JSONResponse(content={"success": True})
+        status_code, content = await asyncio.to_thread(_delete_thread, username, thread_id)
+        if status_code == 200:
+            release_thread_lock(thread_id)
+    return JSONResponse(status_code=status_code, content=content)
 
 
 @router.get("/chat/threads/{thread_id}/attachments/{attachment_id}")
-async def chat_attachment(
+def chat_attachment(
     thread_id: str,
     attachment_id: str,
     username: str = Depends(require_session),
@@ -324,7 +329,7 @@ async def chat_action_dismiss(
 
 
 @router.get("/suggestions", dependencies=[Depends(require_session)])
-async def ai_suggestions():
+def ai_suggestions():
     """Return cached AI-generated pull list suggestions."""
     from comicarr.app.ai.pull_list import get_cached_suggestions
 
@@ -333,7 +338,7 @@ async def ai_suggestions():
 
 
 @router.get("/recommendations", dependencies=[Depends(require_session)])
-async def ai_recommendations():
+def ai_recommendations():
     """Return cached AI-generated series recommendations."""
     from comicarr.app.ai.recommendations import get_cached_recommendations
 

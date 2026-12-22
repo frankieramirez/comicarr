@@ -166,7 +166,7 @@ How it works:
 1. For user-visible app changes, run `npm run changeset` and choose the bump type
 2. For maintenance-only work, omit the changeset; CI will warn but will not block the PR
 3. Changesets automatically maintains a `Version Packages` PR with changelog and version bumps
-4. Merging the `Version Packages` PR creates the GitHub Release, git tag, and triggers the Docker image build
+4. Merging the `Version Packages` PR waits for CI on that commit, builds the Docker image, boots it on amd64 and arm64, tags it, and then creates the git tag and GitHub Release. If a step fails, nothing after it is published; fix the cause and use **Re-run failed jobs** on the Release run
 
 Version files (`package.json`, `pyproject.toml`, `frontend/package.json`, and lockfiles) are updated automatically — never edit versions by hand outside release automation.
 

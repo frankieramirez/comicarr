@@ -35,8 +35,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 from starlette.routing import Match, Mount
 
-from comicarr.app.core import db, runtime
-from comicarr.app.core.security import login_rate_limiter
+from comicarr.app.core import db, runtime, security
 from comicarr.app.core.tables import comics, issues, metadata, snatched
 from comicarr.app.series import service as series_service
 
@@ -373,7 +372,7 @@ def test_unauthenticated_request_gets_basic_challenge(library):
                 response = library.client.get(url, headers=headers, auth=auth)
                 # Wrong passwords count toward the sign-in lockout; this test
                 # checks the challenge, not the lockout, so clear the count.
-                login_rate_limiter().record_success("testclient")
+                security._OPDS_LIMITER.record_success("testclient")
                 assert response.status_code == 401, (app.name, url, auth)
                 assert response.headers["WWW-Authenticate"].startswith("Basic realm="), (app.name, url)
 

@@ -36,7 +36,6 @@ def configured(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(runtime.current(), "config", config, raising=False)
     monkeypatch.setattr(runtime.current(), "log_level", 1, raising=False)
-    monkeypatch.setitem(comicarr_logger._secrets_cache, "config", None)
 
     lg = logging.getLogger("comicarr")
     saved = lg.handlers[:], lg.level, lg.propagate
@@ -92,7 +91,6 @@ def test_tracebacks_are_redacted(configured):
 
 def test_credential_shaped_text_is_redacted_without_config(configured, monkeypatch):
     monkeypatch.setattr(runtime.current(), "config", None, raising=False)
-    monkeypatch.setitem(comicarr_logger._secrets_cache, "config", object())
 
     comicarr_logger.info("GET http://user:pw@example/api?apikey=abcdef123456&t=search")
 

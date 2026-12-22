@@ -109,8 +109,9 @@ jobs:
 
   # ===========================================================================
   # Backend Lint
-  # Always runs: this job name is a required status check. When there are no
-  # backend-relevant paths, report success without installing or linting.
+  # Always runs: this job name is a required status check. The repository guards
+  # run on every PR, because several of them scan frontend/ and docs/. When there
+  # are no backend-relevant paths, only the guards run.
   # ===========================================================================
   backend-lint:
     name: Backend Lint
@@ -118,24 +119,26 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Skip backend lint (no relevant changes)
-        if: needs.changes.outputs.backend != 'true'
-        run: |
-          echo "No backend-relevant paths changed; skipping Backend Lint."
-          {
-            echo "### Backend Lint"
-            echo
-            echo "Skipped — no backend-relevant changes."
-          } >> "$GITHUB_STEP_SUMMARY"
-
       - uses: actions/checkout@v7
-        if: needs.changes.outputs.backend == 'true'
 
       - name: Set up Python 3.11
-        if: needs.changes.outputs.backend == 'true'
         uses: actions/setup-python@v7
         with:
           python-version: "3.11"
+
+      # Stdlib-only source scans; the list lives in package.json.
+      - name: Run repository guards
+        run: npm run lint:guards
+
+      - name: Skip backend lint (no relevant changes)
+        if: needs.changes.outputs.backend != 'true'
+        run: |
+          echo "No backend-relevant paths changed; only the repository guards ran."
+          {
+            echo "### Backend Lint"
+            echo
+            echo "Repository guards ran. The rest was skipped: no backend-relevant changes."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # Pin to match uv.lock / ruff-pre-commit rev so local hooks and CI agree.
       - name: Install linting tools
@@ -149,12 +152,6 @@ jobs:
       - name: Run modern backend quality ratchet
         if: needs.changes.outputs.backend == 'true'
         run: python scripts/run_ruff.py modern
-
-      # Deleting a module-level global cannot make its reassignment fail, so
-      # the only gate against GLOBAL_MESSAGES coming back is a source scan.
-      - name: Check retired globals stay retired
-        if: needs.changes.outputs.backend == 'true'
-        run: python scripts/check_retired_globals.py
 
       - name: Run ruff formatter check
         if: needs.changes.outputs.backend == 'true'

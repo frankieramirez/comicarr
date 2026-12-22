@@ -1,5 +1,14 @@
 name: Release
 
+# A release publishes in this order, and each step needs the one before it:
+#   1. ci-passed      CI and Test Suite are green for this exact commit
+#   2. docker-build   one amd64+arm64 image, pushed only as ghcr.io/...:candidate
+#   3. docker-smoke   that image boots and completes setup on both architectures
+#   4. publish        the tested digest gets the :version and :latest tags, then
+#                     the git tag and GitHub Release are created
+# The app's update check reads the latest GitHub Release, so it must come last.
+# If a step fails, fix the cause and use "Re-run failed jobs" on this run.
+
 on:
   push:
     branches:
@@ -56,23 +65,101 @@ jobs:
         if: steps.changesets.outputs['has-changesets'] == 'false'
         run: npm run prepare-github-release
 
-      - name: Create GitHub release
-        if: steps.prepare.outputs.should_release == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release create "${{ steps.prepare.outputs.tag_name }}" \
-            --target "${{ github.sha }}" \
-            --title "${{ steps.prepare.outputs.tag_name }}" \
-            --notes-file "${{ steps.prepare.outputs.release_notes_path }}"
-
-  docker-build:
-    name: Docker Build
+  ci-passed:
+    name: CI passed on this commit
     needs: changesets
     if: needs.changesets.outputs.should_release == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 100
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Wait for CI and Test Suite
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/release/wait-for-ci.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" ci.yml test.yml
+
+  docker-build:
+    name: Docker Build
+    needs: [changesets, ci-passed]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push the candidate
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: ghcr.io/frankieramirez/comicarr:candidate
+          build-args: |
+            COMICARR_BUILD_ID=${{ needs.changesets.outputs.tag_name }}
+            COMICARR_BUILD_COMMIT=${{ github.sha }}
+          platforms: linux/amd64,linux/arm64
+          cache-from: type=registry,ref=ghcr.io/frankieramirez/comicarr:buildcache
+          cache-to: type=registry,ref=ghcr.io/frankieramirez/comicarr:buildcache,mode=max
+
+  docker-smoke:
+    name: Boot the image (${{ matrix.arch }})
+    needs: docker-build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Boot the image and complete first-run setup
+        env:
+          IMAGE: ghcr.io/frankieramirez/comicarr@${{ needs.docker-build.outputs.digest }}
+        run: python3 scripts/docker_first_run_smoke.py --image "$IMAGE"
+
+  publish:
+    name: Publish
+    needs: [changesets, docker-build, docker-smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
       packages: write
     env:
       # Docker Hub is a mirror; GHCR is canonical. Surfaced as env because the
@@ -110,11 +197,11 @@ jobs:
         run: |
           {
             echo 'value<<TAGS_EOF'
-            echo "ghcr.io/frankieramirez/comicarr:latest"
             echo "ghcr.io/frankieramirez/comicarr:${VERSION}"
+            echo "ghcr.io/frankieramirez/comicarr:latest"
             if [ -n "$DOCKERHUB_TOKEN" ]; then
-              echo "docker.io/comicarr/comicarr:latest"
               echo "docker.io/comicarr/comicarr:${VERSION}"
+              echo "docker.io/comicarr/comicarr:latest"
             fi
             echo TAGS_EOF
           } >> "$GITHUB_OUTPUT"
@@ -125,18 +212,30 @@ jobs:
             echo "::warning::DOCKERHUB_TOKEN is not set — publishing to GHCR only. docker.io/comicarr/comicarr will not receive ${VERSION}."
           fi
 
-      - name: Build and push
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          push: true
-          tags: ${{ steps.tags.outputs.value }}
-          build-args: |
-            COMICARR_BUILD_ID=${{ needs.changesets.outputs.tag_name }}
-            COMICARR_BUILD_COMMIT=${{ github.sha }}
-          platforms: linux/amd64,linux/arm64
-          cache-from: type=registry,ref=ghcr.io/frankieramirez/comicarr:buildcache
-          cache-to: type=registry,ref=ghcr.io/frankieramirez/comicarr:buildcache,mode=max
+      # Copies the tested manifest by digest; nothing is built again.
+      - name: Tag the tested image
+        env:
+          SOURCE: ghcr.io/frankieramirez/comicarr@${{ needs.docker-build.outputs.digest }}
+          TAGS: ${{ steps.tags.outputs.value }}
+        run: |
+          while read -r tag; do
+            [ -n "$tag" ] || continue
+            docker buildx imagetools create --tag "$tag" "$SOURCE"
+          done <<<"$TAGS"
+
+      # Reads the version's section of CHANGELOG.md again: the notes file from
+      # the first job is on another runner.
+      - name: Write release notes
+        id: notes
+        run: node scripts/release/prepare-github-release.mjs
+
+      - name: Create GitHub release
+        if: steps.notes.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.changesets.outputs.tag_name }}
+          NOTES: ${{ steps.notes.outputs.release_notes_path }}
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file "$NOTES"
 
       # Without this the Docker Hub landing page the homepage links to is blank.
       - name: Sync Docker Hub description

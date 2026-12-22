@@ -218,10 +218,6 @@ def _error_xml(message):
     return Response(content=xml, media_type="text/xml", status_code=400)
 
 
-def _not_enabled():
-    return _error_xml("OPDS not enabled")
-
-
 def _page_size():
     return runtime.current().config.OPDS_PAGESIZE
 
@@ -249,9 +245,6 @@ def _prev_link(href):
 @router.get("/", dependencies=[Depends(require_opds_auth)])
 def opds_root(request: Request, ctx: AppContext = Depends(get_context)):
     """OPDS catalog root -- navigation feed."""
-    if not runtime.current().config.OPDS_ENABLE:
-        return _not_enabled()
-
     opdsroot = _opds_root()
     feed = {}
     feed["title"] = "Comicarr OPDS"
@@ -367,9 +360,6 @@ def opds_publishers(
     ctx: AppContext = Depends(get_context),
 ):
     """OPDS publishers list."""
-    if not runtime.current().config.OPDS_ENABLE:
-        return _not_enabled()
-
     opdsroot = _opds_root()
     page_size = _page_size()
     feed = {}
@@ -420,9 +410,6 @@ def opds_all_titles(
     ctx: AppContext = Depends(get_context),
 ):
     """OPDS all titles list."""
-    if not runtime.current().config.OPDS_ENABLE:
-        return _not_enabled()
-
     opdsroot = _opds_root()
     page_size = _page_size()
     feed = {}
@@ -461,9 +448,6 @@ def opds_publisher(
     ctx: AppContext = Depends(get_context),
 ):
     """OPDS publisher detail -- comics from a specific publisher."""
-    if not runtime.current().config.OPDS_ENABLE:
-        return _not_enabled()
-
     opdsroot = _opds_root()
     page_size = _page_size()
     links = [_start_link(opdsroot), _self_link(_opds_url("publishers", publisher, index=index or None))]
@@ -504,9 +488,6 @@ def opds_comic(
     ctx: AppContext = Depends(get_context),
 ):
     """OPDS comic detail -- issues for a specific comic."""
-    if not runtime.current().config.OPDS_ENABLE:
-        return _not_enabled()
-
     opdsroot = _opds_root()
     page_size = _page_size()
     links = []
@@ -616,9 +597,6 @@ def opds_recent(
     ctx: AppContext = Depends(get_context),
 ):
     """OPDS recent additions feed."""
-    if not runtime.current().config.OPDS_ENABLE:
-        return _not_enabled()
-
     opdsroot = _opds_root()
     page_size = _page_size()
     links = []
@@ -774,9 +752,6 @@ def opds_issue(
     ctx: AppContext = Depends(get_context),
 ):
     """OPDS issue detail -- resolve file location for download."""
-    if not runtime.current().config.OPDS_ENABLE:
-        return _not_enabled()
-
     file_path, filename, resolved_issue_id = _resolve_issue_file(issue_id)
     if file_path is None:
         return _error_xml("Issue Not Found")
@@ -805,9 +780,6 @@ def opds_stream(
 
     Streams individual pages from a comic archive for compatible readers.
     """
-    if not runtime.current().config.OPDS_ENABLE:
-        return _not_enabled()
-
     file_path, filename, resolved_issue_id = _resolve_issue_file(issue_id)
     if file_path is None:
         return _error_xml("Issue Not Found")
@@ -858,9 +830,6 @@ def opds_storyarcs(
     ctx: AppContext = Depends(get_context),
 ):
     """OPDS story arcs listing."""
-    if not runtime.current().config.OPDS_ENABLE:
-        return _not_enabled()
-
     from operator import itemgetter
 
     opdsroot = _opds_root()
@@ -930,9 +899,6 @@ def opds_storyarc(
     ctx: AppContext = Depends(get_context),
 ):
     """OPDS story arc detail -- issues in reading order."""
-    if not runtime.current().config.OPDS_ENABLE:
-        return _not_enabled()
-
     opdsroot = _opds_root()
     page_size = _page_size()
     links = []
@@ -1091,9 +1057,6 @@ def opds_readlist(
     ctx: AppContext = Depends(get_context),
 ):
     """OPDS reading list feed."""
-    if not runtime.current().config.OPDS_ENABLE:
-        return _not_enabled()
-
     opdsroot = _opds_root()
     page_size = _page_size()
     links = []
@@ -1224,9 +1187,6 @@ def opds_oneoffs(
     ctx: AppContext = Depends(get_context),
 ):
     """OPDS one-offs / grab bag listing."""
-    if not runtime.current().config.OPDS_ENABLE:
-        return _not_enabled()
-
     opdsroot = _opds_root()
     page_size = _page_size()
     links = []
@@ -1286,9 +1246,6 @@ def opds_oneoff_file(
     ctx: AppContext = Depends(get_context),
 ):
     """Download one file from the grab-bag (one-offs) folder by its name."""
-    if not runtime.current().config.OPDS_ENABLE:
-        return _not_enabled()
-
     grabbag = runtime.current().config.GRABBAG_DIR
     if not grabbag or not os.path.isdir(grabbag):
         return _error_xml("Issue Not Found")

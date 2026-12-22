@@ -30,6 +30,14 @@ rolling deployment, scale workers down, run `upgrade head` once, verify the
 revision, then start or scale the application back up. The application does not
 coordinate concurrent migration leaders across separate processes.
 
+Before Comicarr upgrades an existing SQLite database at startup, it copies the
+file to `backups/upgrades/` in the data directory and keeps the last two copies.
+To go back to the previous version, stop Comicarr, replace `comicarr.db` with
+the copy, delete any `comicarr.db-wal` and `comicarr.db-shm` files, and start the
+old version. If the copy fails, Comicarr logs an error and still upgrades.
+PostgreSQL and MySQL databases, and upgrades run with `alembic` by hand, are not
+copied.
+
 ## Operator workflow
 
 1. Back up the database and verify the backup can be restored.
