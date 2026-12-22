@@ -23,9 +23,8 @@ import threading
 
 import comicarr
 from comicarr.app.common import dates as common_dates
-from comicarr.app.core import logger, runtime
+from comicarr.app.core import job_history, logger, runtime
 from comicarr.app.search import rss_feeds
-from comicarr.app.system import service as system_service
 
 rss_lock = threading.Lock()
 
@@ -55,9 +54,7 @@ class tehMain:
                 )
                 return
 
-            system_service.job_management(
-                write=True, job="RSS Feeds", current_run=common_dates.utctimestamp(), status="Running"
-            )
+            job_history.job_management(job="RSS Feeds", current_run=common_dates.utctimestamp(), status="Running")
             runtime.current().rss_status = "Running"
 
             logger.info("[RSS-FEEDS] Initiating RSS Feed Check for NZB Providers.")
@@ -76,8 +73,8 @@ class tehMain:
             logger.info("[RSS-FEEDS] Watchlist Check complete.")
             if forcerss:
                 logger.info("[RSS-FEEDS] Successfully ran a forced RSS Check.")
-            system_service.job_management(
-                write=True, job="RSS Feeds", last_run_completed=common_dates.utctimestamp(), status="Waiting"
+            job_history.job_management(
+                job="RSS Feeds", last_run_completed=common_dates.utctimestamp(), status="Waiting"
             )
             runtime.current().rss_status = "Waiting"
             return True

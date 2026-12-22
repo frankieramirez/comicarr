@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import comicarr
+from comicarr.app.common import app_version
 from comicarr.app.config.registry import REGISTRY, readable_keys, writable_keys
 from comicarr.app.core import runtime
 from comicarr.app.core.context import AppContext
@@ -63,7 +64,7 @@ def test_get_safe_config_exposes_update_policy_keys():
         db_file=":memory:",
         config=config,
     )
-    with patch.object(system_service, "get_release_version", return_value="0.21.0"):
+    with patch.object(app_version, "get_release_version", return_value="0.21.0"):
         # Real get_safe_config iterates _READABLE_KEYS from the live registry.
         result = system_service.get_safe_config(ctx)
 
@@ -94,7 +95,7 @@ def ctx(monkeypatch):
     monkeypatch.setattr(runtime, "_runtime", context)
     with (
         patch("comicarr.app.core.runtime.get_runtime_if_initialized", return_value=context),
-        patch.object(system_service, "get_release_version", return_value="0.21.0"),
+        patch.object(app_version, "get_release_version", return_value="0.21.0"),
     ):
         yield context
 

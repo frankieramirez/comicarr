@@ -44,7 +44,8 @@ from sqlalchemy import text
 import comicarr.app.config.ini
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common.redaction import redact_diagnostic_error
-from comicarr.app.core import db, logger, runtime
+from comicarr.app.core import db, job_history, logger, runtime
+from comicarr.app.core.jobs import JOBS
 from comicarr.app.downloads import sabnzbd
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.search import rss_runner
@@ -52,7 +53,6 @@ from comicarr.app.search import service as search_service
 from comicarr.app.series import service as series_service
 from comicarr.app.series import watchlist_refresh
 from comicarr.app.system import maintenance, versioncheck, versioncheckit
-from comicarr.app.system import service as system_service
 from comicarr.app.weekly import pull_runner
 
 _INITIALIZED = False
@@ -61,8 +61,13 @@ _INITIALIZED = False
 UPGRADE_BACKUPS_KEPT = 2
 
 
-def _add_recurring_job(**kwargs):
-    return runtime.current().scheduler.add_job(max_instances=1, coalesce=True, **kwargs)
+def _add_recurring_job(*, id, **kwargs):
+    """Register one job from ``core/jobs.py``, on its configured interval unless *trigger* is given."""
+    spec = JOBS[id]
+    if "trigger" not in kwargs:
+        minutes = int(getattr(runtime.current().config, spec.interval_key))
+        kwargs["trigger"] = IntervalTrigger(minutes=minutes, timezone="UTC")
+    return runtime.current().scheduler.add_job(id=id, name=spec.name, max_instances=1, coalesce=True, **kwargs)
 
 
 def ensure_sab_completed_reconcile():
@@ -96,7 +101,6 @@ def ensure_sab_completed_reconcile():
     job = _add_recurring_job(
         func=reconcile_completed_sab_downloads,
         id=JOB_ID,
-        name="SABnzbd Completed Reconcile",
         trigger=IntervalTrigger(minutes=INTERVAL_MINUTES, timezone="UTC"),
     )
     logger.info("[SAB-RECONCILE] Checking completed SABnzbd history every %s minutes." % INTERVAL_MINUTES)
@@ -114,7 +118,6 @@ def _add_inflight_recheck():
     return _add_recurring_job(
         func=sweep,
         id=JOB_ID,
-        name="In-flight Re-check",
         trigger=IntervalTrigger(minutes=INTERVAL_MINUTES, timezone="UTC"),
         replace_existing=True,
     )
@@ -625,9 +628,7 @@ def start(ctx):
                 func=watchlist_refresh.run_scheduled_refresh,
                 id="dbupdater",
                 next_run_time=datetime.datetime.utcnow(),
-                name="DB Updater",
                 args=[None, True],
-                trigger=IntervalTrigger(hours=0, minutes=runtime.current().config.DBUPDATE_INTERVAL, timezone="UTC"),
             )
             updater_job.pause()
 
@@ -637,8 +638,6 @@ def start(ctx):
                 func=run_scheduled_search,
                 id="search",
                 next_run_time=datetime.datetime.utcnow(),
-                name="Auto-Search",
-                trigger=IntervalTrigger(hours=0, minutes=runtime.current().config.SEARCH_INTERVAL, timezone="UTC"),
             )
             search_job.pause()
 
@@ -646,7 +645,6 @@ def start(ctx):
             weekly_job = _add_recurring_job(
                 func=ws.run,
                 id="weekly",
-                name="Weekly Pullist",
                 next_run_time=datetime.datetime.utcnow(),
                 trigger=IntervalTrigger(hours=4, minutes=0, timezone="UTC"),
             )
@@ -656,12 +654,8 @@ def start(ctx):
             rss_job = _add_recurring_job(
                 func=rs.run,
                 id="rss",
-                name="RSS Feeds",
                 args=[True],
                 next_run_time=datetime.datetime.utcnow(),
-                trigger=IntervalTrigger(
-                    hours=0, minutes=int(runtime.current().config.RSS_CHECKINTERVAL), timezone="UTC"
-                ),
             )
             rss_job.pause()
 
@@ -669,10 +663,6 @@ def start(ctx):
             version_job = _add_recurring_job(
                 func=vs.run,
                 id="version",
-                name="Check Version",
-                trigger=IntervalTrigger(
-                    hours=0, minutes=runtime.current().config.CHECK_GITHUB_INTERVAL, timezone="UTC"
-                ),
             )
             version_job.pause()
 
@@ -682,10 +672,6 @@ def start(ctx):
             monitor_job = _add_recurring_job(
                 func=fm.run,
                 id="monitor",
-                name="Folder Monitor",
-                trigger=IntervalTrigger(
-                    hours=0, minutes=int(runtime.current().config.DOWNLOAD_SCAN_INTERVAL), timezone="UTC"
-                ),
             )
             monitor_job.pause()
 
@@ -694,24 +680,15 @@ def start(ctx):
             importinbox_job = _add_recurring_job(
                 func=importinbox.run,
                 id="importinbox",
-                name="Import Inbox Scanner",
-                trigger=IntervalTrigger(
-                    hours=0, minutes=int(runtime.current().config.IMPORT_SCAN_INTERVAL), timezone="UTC"
-                ),
             )
             importinbox_job.pause()
 
-            from comicarr.app.manga.sync import JOB_NAME as MANGA_SYNC_JOB_NAME
             from comicarr.app.manga.sync import run_manga_sync
 
             manga_sync_job = _add_recurring_job(
                 func=run_manga_sync,
                 id="manga_sync",
-                name=MANGA_SYNC_JOB_NAME,
                 next_run_time=datetime.datetime.utcnow(),
-                trigger=IntervalTrigger(
-                    hours=0, minutes=int(runtime.current().config.DBUPDATE_INTERVAL), timezone="UTC"
-                ),
             )
             manga_sync_job.pause()
 
@@ -720,7 +697,6 @@ def start(ctx):
             _add_recurring_job(
                 func=run_ledger_retention,
                 id="ledger_retention",
-                name="Ledger Retention",
                 trigger=IntervalTrigger(days=1, timezone="UTC"),
             )
 
@@ -729,7 +705,6 @@ def start(ctx):
             _add_recurring_job(
                 func=activity_retention.run,
                 id="activity_retention",
-                name=activity_retention.JOB_NAME,
                 next_run_time=datetime.datetime.utcnow(),
                 trigger=IntervalTrigger(hours=24, minutes=0, timezone="UTC"),
             )
@@ -739,7 +714,6 @@ def start(ctx):
             _add_recurring_job(
                 func=interactive_sessions.run,
                 id="interactive_search_retention",
-                name=interactive_sessions.JOB_NAME,
                 next_run_time=datetime.datetime.utcnow(),
                 trigger=IntervalTrigger(hours=24, minutes=0, timezone="UTC"),
             )
@@ -749,7 +723,6 @@ def start(ctx):
             _add_recurring_job(
                 func=connection_checks.run,
                 id=connection_checks.JOB_ID,
-                name=connection_checks.JOB_NAME,
                 next_run_time=datetime.datetime.utcnow() + datetime.timedelta(minutes=2),
                 trigger=IntervalTrigger(minutes=connection_checks.CHECK_INTERVAL_MINUTES, timezone="UTC"),
             )
@@ -795,15 +768,13 @@ def start(ctx):
                 set_runtime_field(ctx, "started", True)
                 return
 
-            monitors = system_service.job_management(startup=True)
+            job_history.restore_at_startup()
 
-            sched_weekly_last = monitors["weekly"]["last"]
-            sched_search_last = monitors["search"]["last"]
-            sched_updater_last = monitors["updater"]["last"]
-            monitors["monitor"]["last"]
-            monitors["version"]["last"]
-            sched_rss_last = monitors["rss"]["last"]
-            sched_manga_sync_last = monitors.get("manga_sync", {}).get("last")
+            sched_weekly_last = ctx.sched_weekly_last
+            sched_search_last = ctx.sched_search_last
+            sched_updater_last = ctx.sched_dbupdate_last
+            sched_rss_last = ctx.sched_rss_last
+            sched_manga_sync_last = ctx.sched_manga_sync_last
 
             if ctx.updater_status != "Paused":
                 if sched_updater_last is not None:
@@ -912,10 +883,6 @@ def start(ctx):
                 _add_recurring_job(
                     func=downloads_service.ddl_health_check,
                     id="ddl_health",
-                    name="DDL Health Check",
-                    trigger=IntervalTrigger(
-                        hours=0, minutes=int(runtime.current().config.DDL_STUCK_CHECK_INTERVAL), timezone="UTC"
-                    ),
                 )
                 logger.info(
                     "[DDL-HEALTH] DDL health check enabled, running every %s minutes"
@@ -932,12 +899,6 @@ def start(ctx):
             logger.info("[WEEKLY] Checking for existance of Weekly Comic listing...")
 
             weekly_interval = weektimer * 60 * 60
-            try:
-                if sched_weekly_last:
-                    pass
-            except Exception:
-                sched_weekly_last = None
-
             weektimestamp = common_dates.utctimestamp()
             if sched_weekly_last is not None:
                 weekly_timestamp = float(sched_weekly_last)
@@ -1036,7 +997,7 @@ def start(ctx):
             try:
                 runtime.current().scheduler.start()
                 logger.info("Background Schedulers successfully started...")
-                system_service.job_management(write=True)
+                job_history.refresh_statuses()
             except Exception as e:
                 logger.info(e)
                 runtime.current().scheduler.print_jobs()

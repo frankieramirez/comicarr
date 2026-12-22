@@ -168,7 +168,6 @@ class AppContext:
     version_status: str = "Waiting"
     updater_status: str = "Waiting"
     manga_sync_status: str = "Waiting"
-    force_status: dict = field(default_factory=dict)
     importinbox_status: str = "Waiting"
     weekly_manual_next_run: object = None
     # Last-run timestamps the scheduler restores at start-up (epoch seconds).

@@ -16,12 +16,12 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from sqlalchemy import create_engine, func, select
 
+from comicarr.app.core.jobs import JOBS
 from comicarr.app.core.tables import interactive_search_candidates, interactive_search_sessions, metadata
 from comicarr.app.search.evaluation import ReleaseCandidateEvaluation
 from comicarr.app.search.interactive_sessions import (
     CLAIM_LEASE_SECONDS,
     JOB_ID,
-    JOB_NAME,
     MAX_CANDIDATES,
     InteractiveCandidateConflict,
     InteractiveSearchAuthorizationError,
@@ -34,7 +34,6 @@ from comicarr.app.search.interactive_sessions import (
     read_server_candidate,
     read_session,
 )
-from comicarr.app.system import service as system_service
 
 NOW = datetime.datetime(2026, 8, 11, 15, 0, tzinfo=datetime.timezone.utc)
 
@@ -390,9 +389,9 @@ def test_candidate_and_record_limits_fail_before_any_write(engine):
         assert conn.execute(select(func.count()).select_from(interactive_search_candidates)).scalar_one() == 0
 
 
-def test_scheduler_job_name_matches_retention_service():
+def test_scheduler_knows_the_retention_job():
     assert JOB_ID == "interactive_search_retention"
-    assert system_service.SCHEDULER_JOB_NAMES[JOB_ID] == JOB_NAME
+    assert JOB_ID in JOBS
 
 
 def test_completion_surfaces_truncated_results_as_a_failure(engine):

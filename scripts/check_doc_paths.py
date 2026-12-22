@@ -23,7 +23,7 @@ in ``GUIDES`` must match a real file: the whole path, or a path's tail
 (``app/search/engine.py`` matches ``comicarr/app/search/engine.py``).
 
 To name a file that is gone on purpose, reword the sentence without its
-extension. There is no allowlist beyond ``NOT_A_REPO_FILE``.
+extension. There is no allowlist.
 
 Contributor-facing only — no changeset (CLAUDE.md).
 
@@ -45,9 +45,6 @@ SKIP_DIR_NAMES = {".git", ".venv", "node_modules", "dist", "__pycache__"}
 # `<domain>/router.py` and `{a,b}.py` are patterns, so a name must not follow one.
 PATH_RE = re.compile(r"(?<![\w<>*{}$./-])((?:[\w.-]+/)*[\w.-]+\.(?:py|tsx|ts|mjs|css|md|toml))(?![\w/*-])")
 
-# Named in the guides, but created on the reader's machine or an example.
-NOT_A_REPO_FILE: frozenset[str] = frozenset()
-
 
 def repo_files() -> set[str]:
     """Every path in the tree, plus each of its tails."""
@@ -68,7 +65,7 @@ def find_missing(text: str, files: set[str]) -> list[tuple[int, str]]:
     missing = []
     for number, line in enumerate(text.splitlines(), start=1):
         for name in PATH_RE.findall(line):
-            if name not in files and name not in NOT_A_REPO_FILE:
+            if name not in files:
                 missing.append((number, name))
     return missing
 

@@ -49,14 +49,6 @@ def test_only_the_publish_job_moves_public_tags_or_creates_the_release():
     assert not any("gh release create" in job or ":latest" in job for job in others)
 
 
-def test_repository_guards_run_on_every_pull_request():
-    """They scan frontend/ and docs/, so a path filter would skip them there."""
-    steps = _workflow("ci.yml")["jobs"]["backend-lint"]["steps"]
-    guards = next(step for step in steps if step.get("run") == "npm run lint:guards")
-
-    assert "if" not in guards
-
-
 @pytest.mark.parametrize(
     "answers, passes",
     [

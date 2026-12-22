@@ -25,7 +25,7 @@ import requests
 
 import comicarr
 from comicarr.app.acquisition.models import DispatchState, ItemOutcome, RunState
-from comicarr.app.core import db, logger, runtime
+from comicarr.app.core import db, job_history, logger, runtime
 from comicarr.app.core.tables import issues
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
@@ -1203,19 +1203,15 @@ def run_scheduled_search() -> None:
     an Error run and re-raised so the scheduler's health listener sees it.
     """
     from comicarr.app.common import dates as common_dates
-    from comicarr.app.system import service as system_service
 
     logger.info("[SEARCH] Running Search for Wanted.")
-    system_service.job_management(
-        write=True, job="Auto-Search", current_run=common_dates.utctimestamp(), status="Running"
-    )
+    job_history.job_management(job="Auto-Search", current_run=common_dates.utctimestamp(), status="Running")
     runtime.current().search_status = "Running"
     try:
         comicarr.app.search.engine.searchforissue()
     except Exception as e:
         runtime.current().search_status = "Error"
-        system_service.job_management(
-            write=True,
+        job_history.job_management(
             job="Auto-Search",
             last_run_completed=common_dates.utctimestamp(),
             status="Error",
@@ -1223,7 +1219,5 @@ def run_scheduled_search() -> None:
             failure_message=e,
         )
         raise
-    system_service.job_management(
-        write=True, job="Auto-Search", last_run_completed=common_dates.utctimestamp(), status="Waiting"
-    )
+    job_history.job_management(job="Auto-Search", last_run_completed=common_dates.utctimestamp(), status="Waiting")
     runtime.current().search_status = "Waiting"

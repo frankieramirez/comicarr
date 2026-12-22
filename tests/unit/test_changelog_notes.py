@@ -19,6 +19,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from comicarr.app.common import app_version
 from comicarr.app.core import runtime
 from comicarr.app.core.context import AppContext
 from comicarr.app.system import changelog_notes
@@ -174,7 +175,6 @@ class TestParseReleaseBody:
 
 class TestCheckGithubCachesReleaseBody:
     def test_behind_check_caches_body_for_notes(self, monkeypatch):
-        from comicarr.app.system import service as system_service
         from comicarr.app.system import versioncheck
 
         changelog_notes.clear_cached_release_body()
@@ -191,7 +191,7 @@ class TestCheckGithubCachesReleaseBody:
         }
         with (
             patch.object(versioncheck.requests, "get", return_value=response),
-            patch.object(system_service, "get_release_version", return_value="0.21.0"),
+            patch.object(app_version, "get_release_version", return_value="0.21.0"),
             patch("comicarr.app.core.runtime.get_runtime_if_initialized", return_value=None),
         ):
             result = versioncheck.checkGithub()
@@ -204,7 +204,6 @@ class TestCheckGithubCachesReleaseBody:
         changelog_notes.clear_cached_release_body()
 
     def test_current_check_clears_stale_cache(self, monkeypatch):
-        from comicarr.app.system import service as system_service
         from comicarr.app.system import versioncheck
 
         changelog_notes.set_cached_release_body("0.22.0", "stale body")
@@ -218,7 +217,7 @@ class TestCheckGithubCachesReleaseBody:
         response.json.return_value = {"tag_name": "v0.21.0", "body": "should clear"}
         with (
             patch.object(versioncheck.requests, "get", return_value=response),
-            patch.object(system_service, "get_release_version", return_value="0.21.0"),
+            patch.object(app_version, "get_release_version", return_value="0.21.0"),
             patch("comicarr.app.core.runtime.get_runtime_if_initialized", return_value=None),
         ):
             versioncheck.checkGithub()

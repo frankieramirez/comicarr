@@ -32,7 +32,7 @@ from comicarr.app.core.tables import (
     pipeline_journal,
     snatched,
 )
-from comicarr.app.downloads import handoff, journal, postprocessing, recovery
+from comicarr.app.downloads import handoff, journal, nzbget, postprocessing, recovery
 from comicarr.app.manga import add as manga_add
 from comicarr.app.series import service as series_service
 from tests.fakes import manga as manga_fake
@@ -645,7 +645,6 @@ def nzb(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime.current(), "use_sabnzbd", False, raising=False)
     monkeypatch.setattr(runtime.current(), "nzb_queue", queue.Queue(), raising=False)
     monkeypatch.setattr(runtime.current(), "return_nzb_queue", queue.Queue(), raising=False)
-    monkeypatch.setattr("comicarr.app.downloads.nzbget.time.sleep", lambda _seconds: None)
     monkeypatch.setattr("comicarr.app.downloads.service.time.sleep", lambda _seconds: None)
     monkeypatch.setattr(
         "comicarr.app.downloads.postprocess_match.time",
@@ -691,9 +690,11 @@ def test_nzbget_history_polling_follows_the_job_into_history(nzb):
     nzb.start(nzbid, polls=2)
     _nzbget_download_lands(nzb)
 
+    for _check in range(2):
+        assert pipeline.monitor_nzbget(item)["status"] == nzbget.STILL_DOWNLOADING
+        assert runtime.current().nzb_queue.get_nowait() is item
     nzstat = pipeline.monitor_nzbget(item)
 
-    assert [call["method"] for call in nzb.calls].count("listgroups") == 3
     assert nzstat["status"] is True and nzstat["failed"] is False
     assert pipeline.post_process_next().status == "processed"
     _assert_in_library(nzb)

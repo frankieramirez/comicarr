@@ -21,6 +21,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from comicarr.app.common import app_version
 from comicarr.app.config.registry import REGISTRY
 from comicarr.app.core import runtime
 from comicarr.app.core.context import AppContext
@@ -91,7 +92,7 @@ class TestResolveAndDismiss:
         return context
 
     def test_seed_writes_current_and_returns_null(self, ctx):
-        with patch.object(system_service, "get_release_version", return_value="0.21.0"):
+        with patch.object(app_version, "get_release_version", return_value="0.21.0"):
             pending = whats_new.resolve_pending_whats_new(ctx)
 
         assert pending is None
@@ -100,7 +101,7 @@ class TestResolveAndDismiss:
 
     def test_pending_does_not_write(self, ctx):
         runtime.current().config.LAST_SEEN_VERSION = "0.20.0"
-        with patch.object(system_service, "get_release_version", return_value="0.21.0"):
+        with patch.object(app_version, "get_release_version", return_value="0.21.0"):
             pending = whats_new.resolve_pending_whats_new(ctx)
 
         assert pending == {"from": "0.20.0", "to": "0.21.0"}
@@ -108,7 +109,7 @@ class TestResolveAndDismiss:
 
     def test_equal_quiet_does_not_write(self, ctx):
         runtime.current().config.LAST_SEEN_VERSION = "0.21.0"
-        with patch.object(system_service, "get_release_version", return_value="0.21.0"):
+        with patch.object(app_version, "get_release_version", return_value="0.21.0"):
             pending = whats_new.resolve_pending_whats_new(ctx)
 
         assert pending is None
@@ -116,7 +117,7 @@ class TestResolveAndDismiss:
 
     def test_downgrade_quiet_does_not_write(self, ctx):
         runtime.current().config.LAST_SEEN_VERSION = "0.22.0"
-        with patch.object(system_service, "get_release_version", return_value="0.21.0"):
+        with patch.object(app_version, "get_release_version", return_value="0.21.0"):
             pending = whats_new.resolve_pending_whats_new(ctx)
 
         assert pending is None
@@ -125,7 +126,7 @@ class TestResolveAndDismiss:
 
     def test_dismiss_writes_current(self, ctx):
         runtime.current().config.LAST_SEEN_VERSION = "0.20.0"
-        with patch.object(system_service, "get_release_version", return_value="0.21.0"):
+        with patch.object(app_version, "get_release_version", return_value="0.21.0"):
             result = whats_new.dismiss_whats_new(ctx)
 
         assert result == {"success": True, "last_seen_version": "0.21.0"}
@@ -151,14 +152,14 @@ class TestVersionInfoIncludesPending:
         return context
 
     def test_get_version_info_exposes_pending_whats_new(self, ctx):
-        with patch.object(system_service, "get_release_version", return_value="0.21.0"):
+        with patch.object(app_version, "get_release_version", return_value="0.21.0"):
             info = system_service.get_version_info(ctx)
         assert info["pending_whats_new"] == {"from": "0.20.0", "to": "0.21.0"}
         runtime.current().config.writeconfig.assert_not_called()
 
     def test_get_version_info_null_when_caught_up(self, ctx):
         runtime.current().config.LAST_SEEN_VERSION = "0.21.0"
-        with patch.object(system_service, "get_release_version", return_value="0.21.0"):
+        with patch.object(app_version, "get_release_version", return_value="0.21.0"):
             info = system_service.get_version_info(ctx)
         assert info["pending_whats_new"] is None
 

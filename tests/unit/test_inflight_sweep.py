@@ -229,6 +229,22 @@ def test_unreachable_torrent_at_boot_is_flagged_then_resumed_by_the_sweep(monkey
     assert inflight_sweep.sweep()["rechecked"] == 0
 
 
+def test_a_recheck_that_raises_is_tried_again_on_the_next_pass(monkeypatch):
+    key = "probe-raises"
+    _insert(key, journal.SNATCHED, {"issueid": "I1", recovery.RECHECK_FLAG: True}, downloader_type="torrent")
+
+    def fail(row, probes=None):
+        raise RuntimeError("probe broke")
+
+    monkeypatch.setattr(recovery, "_resolve_row", fail)
+    assert inflight_sweep.sweep()["rechecked"] == 0
+    assert _payload(key)[recovery.RECHECK_FLAG] is True
+
+    monkeypatch.setattr(recovery, "_resolve_row", lambda row, probes=None: "still-reenqueued")
+    assert inflight_sweep.sweep()["rechecked"] == 1
+    assert _payload(key)[recovery.RECHECK_FLAG] is False
+
+
 def test_activity_offers_retry_for_a_stopped_import_from_any_client(tmp_path):
     key = "torrent-stop"
     _insert(key, journal.POST_PROCESSING, _stopped_payload(tmp_path), downloader_type="torrent")

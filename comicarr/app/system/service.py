@@ -13,35 +13,18 @@ System domain service — auth verification, config management, admin ops.
 Module-level functions (not classes) — matches existing codebase style.
 """
 
-import calendar
-import ctypes
 import datetime
 import hmac
-import json
 import os
 import platform
 import re
 import secrets
-import shlex
-import subprocess
-import sys
-import threading
-from collections import deque, namedtuple
-from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from collections import deque
+from urllib.parse import urlsplit
 
-from apscheduler.events import (
-    EVENT_JOB_ERROR,
-    EVENT_JOB_EXECUTED,
-    EVENT_JOB_MAX_INSTANCES,
-    EVENT_JOB_MISSED,
-)
 from apscheduler.triggers.interval import IntervalTrigger
-from sqlalchemy import select
 
-from comicarr.app.acquisition.models import DispatchState
-from comicarr.app.common import dates as common_dates
-from comicarr.app.common.dates import normalize_utc_datetime
+from comicarr.app.common import app_version
 from comicarr.app.common.redaction import redact_sensitive_text
 from comicarr.app.config import ini as config_ini
 from comicarr.app.config.log_level import (
@@ -53,20 +36,20 @@ from comicarr.app.config.log_level import (
 )
 from comicarr.app.config.registry import (
     readable_keys,
-    scheduler_job_intervals,
-    scheduler_job_required_config,
     writable_keys,
 )
 from comicarr.app.config.setting_values import check_setting_values
-from comicarr.app.core import db, lifecycle, logger, runtime
+from comicarr.app.core import db, job_history, lifecycle, logger, runtime
+from comicarr.app.core.jobs import JOBS
 from comicarr.app.core.security import LoginRateLimiter
-from comicarr.app.core.tables import comics, jobhistory
+from comicarr.app.core.tables import comics
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.search import prowlarr
 from comicarr.app.search.provider_config import (
     SearchProvider,
     normalize_category_list,
     providers_from_config,
+    safe_provider_host,
 )
 from comicarr.app.search.providers import effective_provider_plan
 from comicarr.app.system import job_results, log_files
@@ -79,36 +62,10 @@ def login_rate_limiter():
     return _rate_limiter
 
 
-_fallback_weekly_refresh_lock = threading.Lock()
-
-WEEKLY_JOB_NAME = "Weekly Pullist"
-SCHEDULER_JOB_NAMES = {
-    "dbupdater": "DB Updater",
-    "search": "Auto-Search",
-    "weekly": WEEKLY_JOB_NAME,
-    "rss": "RSS Feeds",
-    "version": "Check Version",
-    "monitor": "Folder Monitor",
-    "importinbox": "Import Inbox Scanner",
-    "ddl_health": "DDL Health Check",
-    "sab_completed_reconcile": "SABnzbd Completed Reconcile",
-    "inflight_recheck": "In-flight Re-check",
-    "ledger_retention": "Ledger Retention",
-    "activity_retention": "Activity Event Retention",
-    "interactive_search_retention": "Interactive Search Retention",
-    "manga_sync": "Manga ledger sync",
-    "connection_check": "Connection Check",
-}
-
 SETUP_PERSISTENCE_ERROR = "Failed to persist initial credentials"
 CONFIG_PERSISTENCE_ERROR = "Failed to persist configuration"
 IMP_FILE_OPTS_ERROR = "IMP_FILE_OPTS must be move, copy, hardlink, softlink, or empty to follow FILE_OPTS"
 PROVIDER_CONFIG_PERSISTENCE_ERROR = "Failed to persist provider configuration"
-
-
-def get_weekly_refresh_lock():
-    """Return the process-wide lock that serializes weekly refresh requests."""
-    return _fallback_weekly_refresh_lock
 
 
 # A download client's host and the secret Comicarr sends it. Pointing a client
@@ -307,51 +264,6 @@ def initial_setup(ctx, username, password, setup_token):
 
 _READABLE_KEYS = sorted(readable_keys())
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
-
-
-def get_release_version():
-    """Return the Changesets-managed release version (semver), not a git SHA.
-
-    User-facing ``config.version`` must match the frontend package badge. The
-    runtime ``current_version`` field is often a commit hash or an unexpanded
-    export-subst placeholder; those stay on ``/api/system/version`` / build
-    identity, not on the app version string.
-
-    Preference order:
-    1. ``pyproject.toml`` project.version (release SSOT in source/Docker trees)
-    2. ``importlib.metadata`` for pure installs without a nearby pyproject
-    """
-    version = _read_pyproject_version()
-    if version:
-        return version
-    try:
-        from importlib.metadata import version as package_version
-
-        return package_version("comicarr")
-    except Exception:
-        return None
-
-
-def _read_pyproject_version():
-    """Read [project].version from the repo pyproject.toml when present."""
-    pyproject = _REPO_ROOT / "pyproject.toml"
-    if not pyproject.is_file():
-        return None
-    try:
-        try:
-            import tomllib
-        except ModuleNotFoundError:
-            import tomli as tomllib
-        with open(pyproject, "rb") as f:
-            data = tomllib.load(f)
-        version = data.get("project", {}).get("version")
-        if not version or "%" in str(version) or "$" in str(version):
-            return None
-        return str(version)
-    except Exception:
-        return None
-
 
 def get_safe_config(ctx):
     """Return configuration as a safe dict (no passwords/keys)."""
@@ -366,7 +278,7 @@ def get_safe_config(ctx):
             result[key] = val
     for host_key in ("SAB_HOST", "PROWLARR_HOST", *_CLIENT_SECRET_FOR_HOST):
         if host_key in result:
-            result[host_key] = _safe_provider_host(result[host_key])
+            result[host_key] = safe_provider_host(result[host_key])
 
     secret_indicators = {
         "api_key_set": "API_KEY",
@@ -398,7 +310,7 @@ def get_safe_config(ctx):
         result["torrent_downloader_label"] = torrent_labels.get(torrent_val, "None")
 
     result = {k.lower(): v for k, v in result.items()}
-    version = get_release_version()
+    version = app_version.get_release_version()
     if version:
         result["version"] = version
     result["newznab"] = _safe_provider_projection(ctx.config, "newznab")
@@ -413,19 +325,6 @@ def get_safe_config(ctx):
         result["data_dir"] = str(data_dir)
     result["python_version"] = platform.python_version()
     return result
-
-
-def _safe_provider_host(value):
-    """Return a provider URL without userinfo credentials."""
-    host = str(value or "")
-    try:
-        parsed = urlsplit(host)
-        if parsed.username or parsed.password:
-            safe_netloc = parsed.netloc.rsplit("@", 1)[-1]
-            host = urlunsplit((parsed.scheme, safe_netloc, parsed.path, parsed.query, parsed.fragment))
-    except ValueError:
-        return ""
-    return redact_sensitive_text(host)
 
 
 def _http_origin(value):
@@ -451,7 +350,7 @@ def _safe_provider_projection(config, provider_type):
     for provider in providers_from_config(config, provider_type):
         row = {
             "name": provider.name,
-            "host": _safe_provider_host(provider.host),
+            "host": safe_provider_host(provider.host),
             "verify": provider.verify,
             "categories": ",".join(provider.categories),
             "enabled": provider.enabled,
@@ -713,9 +612,7 @@ def update_config(ctx, key_values):
     if prowlarr_error:
         return {"success": False, "error": prowlarr_error}
 
-    interval_changed = any(
-        k in set(SCHEDULER_JOB_INTERVALS.values()) or k in set(SCHEDULER_JOB_REQUIRED_CONFIG.values()) for k in filtered
-    )
+    interval_changed = not _JOB_CONFIG_KEYS.isdisjoint(filtered)
 
     with config_transaction_lock():
         rss_was_on = bool(getattr(ctx.config, "ENABLE_RSS", False))
@@ -814,7 +711,7 @@ def _validate_prowlarr_update(ctx, filtered):
         else:
             if _http_origin(host) is None:
                 return "Prowlarr URL must be a valid HTTP or HTTPS URL"
-            if host == _safe_provider_host(getattr(ctx.config, "PROWLARR_HOST", None)):
+            if host == safe_provider_host(getattr(ctx.config, "PROWLARR_HOST", None)):
                 filtered["PROWLARR_HOST"] = getattr(ctx.config, "PROWLARR_HOST", None)
             if (
                 _http_origin(host) != _http_origin(getattr(ctx.config, "PROWLARR_HOST", None))
@@ -836,7 +733,7 @@ def check_prowlarr_connection(ctx, body):
     body = body if isinstance(body, dict) else {}
     stored_host = getattr(ctx.config, "PROWLARR_HOST", None) if ctx.config else None
     host = str(body.get("host") or "").strip() or stored_host
-    if host == _safe_provider_host(stored_host):
+    if host == safe_provider_host(stored_host):
         host = stored_host
     api_key = str(body.get("api_key") or "").strip()
     if not api_key and ctx.config and _http_origin(host) == _http_origin(stored_host):
@@ -890,7 +787,7 @@ def update_providers(ctx, provider_data):
     if object_payload:
         existing = providers_from_config(ctx.config, provider_type)
         by_id = {str(record.id): record for record in existing if record.id is not None}
-        by_identity = {(record.name, _safe_provider_host(record.host)): record for record in existing}
+        by_identity = {(record.name, safe_provider_host(record.host)): record for record in existing}
         normalized = []
         for row in providers:
             if not isinstance(row, dict):
@@ -900,7 +797,7 @@ def update_providers(ctx, provider_data):
             if "verify" in row and not isinstance(row["verify"], bool):
                 return {"success": False, "error": "Provider verify must be a boolean"}
             old = by_id.get(str(row.get("id"))) or by_identity.get(
-                (str(row.get("name") or ""), _safe_provider_host(row.get("host")))
+                (str(row.get("name") or ""), safe_provider_host(row.get("host")))
             )
             credential = row.get("api_key", row.get("apikey"))
             host = str(row.get("host") or "")
@@ -914,7 +811,7 @@ def update_providers(ctx, provider_data):
                         "error": "A new API key is required when changing a provider origin",
                     }
                 credential = old.api_key
-            if old is not None and host == _safe_provider_host(old.host):
+            if old is not None and host == safe_provider_host(old.host):
                 host = old.host
             rss_uid = None
             if provider_type == "newznab":
@@ -979,7 +876,7 @@ def check_indexer_connection(ctx, body):
             None,
         )
     host = str(body.get("host") or "").strip()
-    if old is not None and host == _safe_provider_host(old.host):
+    if old is not None and host == safe_provider_host(old.host):
         host = old.host
     if _http_origin(host) is None:
         return {"success": False, "error": "Indexer URL must be a valid HTTP or HTTPS URL"}
@@ -994,9 +891,8 @@ def check_indexer_connection(ctx, body):
     return connections.check_indexer(kind, host, api_key, verify=verify, name=body.get("name"))
 
 
-SCHEDULER_JOB_INTERVALS = scheduler_job_intervals()
-
-SCHEDULER_JOB_REQUIRED_CONFIG = scheduler_job_required_config()
+# Saving one of these changes when a scheduled job runs, or whether it runs at all.
+_JOB_CONFIG_KEYS = {key for spec in JOBS.values() for key in (spec.interval_key, spec.gate_key) if key}
 
 _INTERVAL_PARKED_JOBS = set()
 
@@ -1010,7 +906,7 @@ def _job_may_run(ctx, job_id):
     if getattr(ctx, "acquisition_workers_blocked", False):
         return False
 
-    required_key = SCHEDULER_JOB_REQUIRED_CONFIG.get(job_id)
+    required_key = JOBS[job_id].gate_key
     if required_key and not getattr(ctx.config, required_key, None):
         return False
 
@@ -1051,7 +947,10 @@ def _reconfigure_schedulers(ctx):
 
     now = datetime.datetime.now(datetime.timezone.utc)
     rescheduled = []
-    for job_id, config_key in SCHEDULER_JOB_INTERVALS.items():
+    for job_id, spec in JOBS.items():
+        config_key = spec.interval_key
+        if config_key is None:
+            continue
         try:
             minutes = int(getattr(ctx.config, config_key, None))
         except (TypeError, ValueError):
@@ -1115,7 +1014,7 @@ def get_version_info(ctx):
         "current_version_name": ctx.current_version_name,
         "current_release_name": ctx.current_release_name,
         "latest_version": ctx.latest_version,
-        "release_version": get_release_version(),
+        "release_version": app_version.get_release_version(),
         "update_state": update_state,
         "update_reason": update_reason,
         "install_type": ctx.install_type,
@@ -1302,7 +1201,7 @@ def get_job_info(ctx, include_acquisition=True):
 
             acquisition = get_acquisition_health()
         except Exception as e:
-            acquisition = {"unavailable": {"reason": "schema_unavailable", "error": sanitize_job_error(e)}}
+            acquisition = {"unavailable": {"reason": "schema_unavailable", "error": job_history.sanitize_job_error(e)}}
     if not ctx.scheduler:
         result = {"jobs": []}
         if include_acquisition:
@@ -1311,7 +1210,7 @@ def get_job_info(ctx, include_acquisition=True):
 
     jobs = []
     for job in ctx.scheduler.get_jobs():
-        history = _get_weekly_job_history() if job.id == "weekly" else _get_job_history(job.name)
+        history = job_history.read(job.name)
         status = history.get("status") or "Waiting"
         if job.next_run_time is None:
             status = "Paused"
@@ -1327,7 +1226,9 @@ def get_job_info(ctx, include_acquisition=True):
                 "last_attempt": history.get("prev_run_timestamp"),
                 "last_success": history.get("last_success_timestamp"),
                 "last_failure": history.get("last_failure_timestamp"),
-                "last_error": sanitize_job_error(history.get("last_error")) if history.get("last_error") else None,
+                "last_error": job_history.sanitize_job_error(history.get("last_error"))
+                if history.get("last_error")
+                else None,
             },
         }
         summary = job_results.summarize(job.id, history.get("prev_run_timestamp"))
@@ -1343,7 +1244,9 @@ def get_job_info(ctx, include_acquisition=True):
                 {
                     "last_success_timestamp": history.get("last_success_timestamp"),
                     "last_failure_timestamp": history.get("last_failure_timestamp"),
-                    "last_error": sanitize_job_error(history.get("last_error")) if history.get("last_error") else None,
+                    "last_error": job_history.sanitize_job_error(history.get("last_error"))
+                    if history.get("last_error")
+                    else None,
                 }
             )
         jobs.append(job_info)
@@ -1358,57 +1261,13 @@ def _weekly_state(status):
     return (status or "Waiting").strip().lower()
 
 
-def _get_weekly_job_history():
-    """Read durable weekly-job outcome data without making job status unavailable on DB errors."""
-    try:
-        return (
-            db.select_one(
-                select(
-                    jobhistory.c.status,
-                    jobhistory.c.prev_run_timestamp,
-                    jobhistory.c.last_success_timestamp,
-                    jobhistory.c.last_failure_timestamp,
-                    jobhistory.c.last_error,
-                ).where(jobhistory.c.JobName == WEEKLY_JOB_NAME)
-            )
-            or {}
-        )
-    except Exception as e:
-        logger.warn("[WEEKLY] Could not read durable refresh status: %s" % e)
-        return {}
-
-
-def _get_job_history(job_name):
-    """Read one durable scheduler outcome without making diagnostics fail."""
-    try:
-        return (
-            db.select_one(
-                select(
-                    jobhistory.c.status,
-                    jobhistory.c.prev_run_timestamp,
-                    jobhistory.c.last_success_timestamp,
-                    jobhistory.c.last_failure_timestamp,
-                    jobhistory.c.last_error,
-                ).where(jobhistory.c.JobName == str(job_name))
-            )
-            or {}
-        )
-    except Exception as e:
-        logger.warn("[SCHEDULER] Could not read durable status for %s: %s" % (job_name, e))
-        return {}
-
-
-# Jobs Activity > Health may start early. Retention sweeps and the version
-# check stay on their own schedule: running them by hand fixes nothing.
-RUNNABLE_JOBS = frozenset({"search", "rss", "monitor", "dbupdater", "importinbox", "manga_sync", "weekly"})
-
-
 def request_job_run(ctx, job_id):
     """Move one scheduled job's next run to now, the way weekly refresh does.
 
     Returns ``None`` for a job that is not runnable from Activity > Health.
     """
-    if job_id not in RUNNABLE_JOBS:
+    spec = JOBS.get(job_id)
+    if spec is None or not spec.runnable:
         return None
     if job_id == "weekly":
         return request_weekly_refresh(ctx)
@@ -1428,7 +1287,7 @@ def request_weekly_refresh(ctx):
     """Queue the existing weekly APScheduler job for an immediate, coalesced run."""
     from comicarr.app.core.runtime import set_runtime_field
 
-    with get_weekly_refresh_lock():
+    with job_history.weekly_refresh_lock():
         scheduler = getattr(ctx, "scheduler", None)
         if scheduler is None:
             return {"accepted": False, "state": "unavailable", "error": "Weekly scheduler is unavailable"}
@@ -1458,7 +1317,7 @@ def request_weekly_refresh(ctx):
         job.modify(next_run_time=next_run_time)
         set_runtime_field(ctx, "weekly_status", "Queued")
         try:
-            db.upsert("jobhistory", {"status": "Queued"}, {"JobName": WEEKLY_JOB_NAME})
+            db.upsert("jobhistory", {"status": "Queued"}, {"JobName": JOBS["weekly"].name})
         except Exception as e:
             logger.warn("[WEEKLY] Could not persist refresh request state: %s" % e)
 
@@ -1467,80 +1326,6 @@ def request_weekly_refresh(ctx):
             "state": "queued",
             "next_run_time": str(next_run_time),
         }
-
-
-def sanitize_job_error(error):
-    """Keep operational errors useful without persisting credentials or large tracebacks."""
-    message = re.sub(r"\s+", " ", str(error or "")).strip()
-    message = redact_sensitive_text(message)
-    return message[:500] or "Scheduled job failed; check server logs for details."
-
-
-def _event_timestamp(event):
-    scheduled = getattr(event, "scheduled_run_time", None)
-    if scheduled is None:
-        scheduled_runs = getattr(event, "scheduled_run_times", None) or []
-        scheduled = scheduled_runs[-1] if scheduled_runs else None
-    if isinstance(scheduled, datetime.datetime):
-        return normalize_utc_datetime(scheduled).timestamp()
-    return datetime.datetime.now(datetime.timezone.utc).timestamp()
-
-
-def persist_scheduler_event(event):
-    """Persist APScheduler dispatch outcome without claiming acquisition completion."""
-    job_id = str(getattr(event, "job_id", "unknown"))
-    job_name = SCHEDULER_JOB_NAMES.get(job_id, job_id)
-    timestamp = _event_timestamp(event)
-    event_code = getattr(event, "code", None)
-    values = {
-        "prev_run_timestamp": timestamp,
-        "prev_run_datetime": datetime.datetime.fromtimestamp(timestamp, tz=datetime.timezone.utc).isoformat(),
-        "last_run_completed": "True",
-    }
-    if event_code == EVENT_JOB_EXECUTED:
-        values.update(
-            {
-                "status": DispatchState.ACCEPTED.value,
-                "last_success_timestamp": timestamp,
-                "last_error": None,
-            }
-        )
-    elif event_code == EVENT_JOB_ERROR:
-        logger.error(
-            "[SCHEDULER] Job %s failed: %s\n%s"
-            % (
-                job_name,
-                sanitize_job_error(getattr(event, "exception", None)),
-                redact_sensitive_text(getattr(event, "traceback", None) or ""),
-            )
-        )
-        values.update(
-            {
-                "status": DispatchState.ERROR.value,
-                "last_failure_timestamp": timestamp,
-                "last_error": sanitize_job_error(getattr(event, "exception", None)),
-            }
-        )
-    elif event_code == EVENT_JOB_MISSED:
-        values.update(
-            {
-                "status": DispatchState.MISSED.value,
-                "last_failure_timestamp": timestamp,
-                "last_error": "Scheduled run was missed.",
-            }
-        )
-    elif event_code == EVENT_JOB_MAX_INSTANCES:
-        values.update(
-            {
-                "status": DispatchState.MAX_INSTANCES.value,
-                "last_failure_timestamp": timestamp,
-                "last_error": "Scheduled run was blocked by the max-instance limit.",
-            }
-        )
-    else:
-        return False
-    db.upsert("jobhistory", values, {"JobName": job_name})
-    return True
 
 
 def get_startup_diagnostics(ctx, include_acquisition=True):
@@ -1575,7 +1360,11 @@ def get_startup_diagnostics(ctx, include_acquisition=True):
                 provider_blocklist=ctx.provider_blocklist,
             )
         except Exception as e:
-            result["acquisition"] = {"blocked": True, "reason": "health_unavailable", "error": sanitize_job_error(e)}
+            result["acquisition"] = {
+                "blocked": True,
+                "reason": "health_unavailable",
+                "error": job_history.sanitize_job_error(e),
+            }
     return result
 
 
@@ -2071,603 +1860,3 @@ def notify_ddl_stuck(item, age_minutes):
         logger.info("[DDL-HEALTH] Sending Matrix notification")
         matrix = notifiers.MATRIX()
         matrix.notify("DDL Stuck", subject, snatched_nzb=stuck_name, sent_to="DDL", prov="DDL")
-
-
-QueueInfo = namedtuple("QueueInfo", ("name", "is_alive", "size"))
-
-
-def script_env(mode, vars):
-    comicarr_env = os.environ.copy()
-    shell_cmd = sys.executable
-    if mode == "on-snatch":
-        runscript = runtime.current().config.SNATCH_SCRIPT
-        if runtime.current().config.SNATCH_SHELL_LOCATION is not None:
-            shell_cmd = runtime.current().config.SNATCH_SHELL_LOCATION
-        if "torrentinfo" in vars:
-            if "hash" in vars["torrentinfo"]:
-                comicarr_env["comicarr_release_hash"] = vars["torrentinfo"]["hash"]
-            if "torrent_filename" in vars["torrentinfo"]:
-                comicarr_env["comicarr_torrent_filename"] = vars["torrentinfo"]["torrent_filename"]
-            if "name" in vars["torrentinfo"]:
-                comicarr_env["comicarr_release_name"] = vars["torrentinfo"]["name"]
-            if "folder" in vars["torrentinfo"]:
-                comicarr_env["comicarr_release_folder"] = vars["torrentinfo"]["folder"]
-            if "label" in vars["torrentinfo"]:
-                comicarr_env["comicarr_release_label"] = vars["torrentinfo"]["label"]
-            if "total_filesize" in vars["torrentinfo"]:
-                comicarr_env["comicarr_release_filesize"] = str(vars["torrentinfo"]["total_filesize"])
-            if "time_started" in vars["torrentinfo"]:
-                comicarr_env["comicarr_release_start"] = str(vars["torrentinfo"]["time_started"])
-            if "filepath" in vars["torrentinfo"]:
-                comicarr_env["comicarr_torrent_file"] = str(vars["torrentinfo"]["filepath"])
-            else:
-                try:
-                    comicarr_env["comicarr_release_files"] = "|".join(vars["torrentinfo"]["files"])
-                except TypeError:
-                    comicarr_env["comicarr_release_files"] = "|".join(json.dumps(vars["torrentinfo"]["files"]))
-        elif "nzbinfo" in vars:
-            comicarr_env["comicarr_release_id"] = vars["nzbinfo"]["id"]
-            if "client_id" in vars["nzbinfo"]:
-                comicarr_env["comicarr_client_id"] = vars["nzbinfo"]["client_id"]
-            comicarr_env["comicarr_release_nzbname"] = vars["nzbinfo"]["nzbname"]
-            comicarr_env["comicarr_release_link"] = vars["nzbinfo"]["link"]
-            comicarr_env["comicarr_release_nzbpath"] = vars["nzbinfo"]["nzbpath"]
-            if "blackhole" in vars["nzbinfo"]:
-                comicarr_env["comicarr_release_blackhole"] = vars["nzbinfo"]["blackhole"]
-        comicarr_env["comicarr_release_provider"] = vars["provider"]
-        if "comicinfo" in vars:
-            try:
-                if vars["comicinfo"]["comicid"] is not None:
-                    comicarr_env["comicarr_comicid"] = vars["comicinfo"]["comicid"]
-                else:
-                    comicarr_env["comicarr_comicid"] = "None"
-            except Exception:
-                pass
-            try:
-                if vars["comicinfo"]["issueid"] is not None:
-                    comicarr_env["comicarr_issueid"] = vars["comicinfo"]["issueid"]
-                else:
-                    comicarr_env["comicarr_issueid"] = "None"
-            except Exception:
-                pass
-            try:
-                if vars["comicinfo"]["issuearcid"] is not None:
-                    comicarr_env["comicarr_issuearcid"] = vars["comicinfo"]["issuearcid"]
-                else:
-                    comicarr_env["comicarr_issuearcid"] = "None"
-            except Exception:
-                pass
-            comicarr_env["comicarr_comicname"] = vars["comicinfo"]["comicname"]
-            comicarr_env["comicarr_issuenumber"] = str(vars["comicinfo"]["issuenumber"])
-            try:
-                comicarr_env["comicarr_comicvolume"] = str(vars["comicinfo"]["volume"])
-            except Exception:
-                pass
-            try:
-                comicarr_env["comicarr_seriesyear"] = str(vars["comicinfo"]["seriesyear"])
-            except Exception:
-                pass
-            try:
-                comicarr_env["comicarr_issuedate"] = str(vars["comicinfo"]["issuedate"])
-            except Exception:
-                pass
-
-        comicarr_env["comicarr_release_pack"] = str(vars["pack"])
-        if vars["pack"] is True:
-            if vars["pack_numbers"] is not None:
-                comicarr_env["comicarr_release_pack_numbers"] = vars["pack_numbers"]
-            if vars["pack_issuelist"] is not None:
-                comicarr_env["comicarr_release_pack_issuelist"] = vars["pack_issuelist"]
-        comicarr_env["comicarr_method"] = vars["method"]
-        comicarr_env["comicarr_client"] = vars["clientmode"]
-
-    elif mode == "post-process":
-        runscript = runtime.current().config.EXTRA_SCRIPTS
-        if runtime.current().config.ES_SHELL_LOCATION is not None:
-            shell_cmd = runtime.current().config.ES_SHELL_LOCATION
-
-    elif mode == "pre-process":
-        runscript = runtime.current().config.PRE_SCRIPTS
-        if runtime.current().config.PRE_SHELL_LOCATION is not None:
-            shell_cmd = runtime.current().config.PRE_SHELL_LOCATION
-
-    logger.fdebug("Initiating " + mode + " script detection.")
-    with open(runscript, "r") as f:
-        first_line = f.readline()
-
-    if runscript.endswith(".sh"):
-        shell_cmd = re.sub("#!", "", first_line)
-        if shell_cmd == "" or shell_cmd is None:
-            shell_cmd = "/bin/bash"
-
-    curScriptName = shell_cmd + " " + runscript
-    logger.fdebug("snatch script detected...enabling: " + str(curScriptName))
-
-    script_cmd = shlex.split(curScriptName)
-    logger.fdebug("Executing command " + str(script_cmd))
-    try:
-        subprocess.call(script_cmd, env=dict(comicarr_env))
-    except OSError:
-        logger.warn("Unable to run extra_script: " + str(script_cmd))
-        return False
-    except TypeError as e:
-        bad_environment = False
-        for key, value in comicarr_env.items():
-            if not isinstance(key, str) or not isinstance(value, str):
-                bad_environment = True
-                if key in os.environ:
-                    logger.error("Invalid global environment variable: {k!r} = {v!r}".format(k=key, v=value))
-                else:
-                    logger.error("Invalid Comicarr environment variable: {k!r} = {v!r}".format(k=key, v=value))
-        if not bad_environment:
-            raise e
-    else:
-        return True
-
-
-def job_management(
-    write=False,
-    job=None,
-    last_run_completed=None,
-    current_run=None,
-    status=None,
-    failure=False,
-    failure_message=None,
-    startup=False,
-):
-    from comicarr.app.common.dates import utctimestamp
-
-    jobresults = []
-
-    if startup is True:
-        from sqlalchemy import select
-
-        job_info = db.select_all(
-            select(
-                jobhistory.c.JobName,
-                jobhistory.c.status,
-                jobhistory.c.prev_run_timestamp,
-                jobhistory.c.last_success_timestamp,
-            ).distinct()
-        )
-        for ji in job_info:
-            jstatus = ji["status"]
-            if jstatus is None:
-                jstatus = "Waiting"
-            elif jstatus == "Running" or (jstatus == "Queued" and "weekly" in ji["JobName"].lower()):
-                was_running = jstatus == "Running"
-                jstatus = "Waiting"
-                recovery_values = {"status": jstatus}
-                if was_running:
-                    if "weekly" in ji["JobName"].lower():
-                        interrupted_error = "Previous weekly refresh was interrupted by restart."
-                    else:
-                        interrupted_error = "Previous %s run was interrupted by restart." % ji["JobName"]
-                    recovery_values.update(
-                        {
-                            "status": "Interrupted",
-                            "last_failure_timestamp": ji["prev_run_timestamp"],
-                            "last_error": interrupted_error,
-                        }
-                    )
-                db.upsert("jobhistory", recovery_values, {"JobName": ji["JobName"]})
-            if "update" in ji["JobName"].lower():
-                if runtime.current().sched_dbupdate_last is None:
-                    runtime.current().sched_dbupdate_last = ji["prev_run_timestamp"]
-                if jstatus is None:
-                    jstatus = "Waiting"
-                runtime.current().updater_status = jstatus
-            elif "search" in ji["JobName"].lower():
-                if runtime.current().sched_search_last is None:
-                    runtime.current().sched_search_last = ji["prev_run_timestamp"]
-                if jstatus is None:
-                    jstatus = "Waiting"
-                runtime.current().search_status = jstatus
-            elif "rss" in ji["JobName"].lower():
-                if runtime.current().sched_rss_last is None:
-                    runtime.current().sched_rss_last = ji["prev_run_timestamp"]
-                if jstatus is None or jstatus == "Paused":
-                    if runtime.current().config.ENABLE_RSS:
-                        jstatus = "Waiting"
-                if any([jstatus == "Waiting", jstatus == "Running"]) and runtime.current().config.ENABLE_RSS is False:
-                    jstatus = "Paused"
-                runtime.current().rss_status = jstatus
-            elif "weekly" in ji["JobName"].lower():
-                if runtime.current().sched_weekly_last is None:
-                    runtime.current().sched_weekly_last = ji["last_success_timestamp"] or ji["prev_run_timestamp"]
-                if jstatus is None:
-                    jstatus = "Waiting"
-                runtime.current().weekly_status = jstatus
-            elif "version" in ji["JobName"].lower():
-                if runtime.current().sched_version_last is None:
-                    runtime.current().sched_version_last = ji["prev_run_timestamp"]
-                if jstatus is None or jstatus == "Paused":
-                    if runtime.current().config.CHECK_GITHUB:
-                        jstatus = "Waiting"
-                if any([jstatus == "Waiting", jstatus == "Running"]) and runtime.current().config.CHECK_GITHUB is False:
-                    jstatus = "Paused"
-                runtime.current().version_status = jstatus
-            elif "monitor" in ji["JobName"].lower():
-                if runtime.current().sched_monitor_last is None:
-                    runtime.current().sched_monitor_last = ji["prev_run_timestamp"]
-                if jstatus is None or jstatus == "Paused":
-                    if runtime.current().config.CHECK_FOLDER:
-                        jstatus = "Waiting"
-                if any([jstatus == "Waiting", jstatus == "Running"]) and runtime.current().config.CHECK_FOLDER is False:
-                    jstatus = "Paused"
-                runtime.current().monitor_status = jstatus
-            elif "ledger sync" in ji["JobName"].lower():
-                if runtime.current().sched_manga_sync_last is None:
-                    runtime.current().sched_manga_sync_last = ji["prev_run_timestamp"]
-                if jstatus is None:
-                    jstatus = "Waiting"
-                runtime.current().manga_sync_status = jstatus
-
-        return {
-            "weekly": {"last": runtime.current().sched_weekly_last, "status": runtime.current().weekly_status},
-            "monitor": {"last": runtime.current().sched_monitor_last, "status": runtime.current().monitor_status},
-            "search": {"last": runtime.current().sched_search_last, "status": runtime.current().search_status},
-            "updater": {"last": runtime.current().sched_dbupdate_last, "status": runtime.current().updater_status},
-            "version": {"last": runtime.current().sched_version_last, "status": runtime.current().version_status},
-            "rss": {"last": runtime.current().sched_rss_last, "status": runtime.current().rss_status},
-            "manga_sync": {
-                "last": runtime.current().sched_manga_sync_last,
-                "status": runtime.current().manga_sync_status,
-            },
-        }
-
-    for jb in runtime.current().scheduler.get_jobs():
-        jobinfo = str(jb)
-        jobname = jobinfo[: jobinfo.find("(") - 1].strip()
-        jobstatus = jobinfo[jobinfo.find("],") + 2 : len(jobinfo) - 1].strip()
-        next_the_run = False
-        prev_run_timestamp = None
-        sched_status = "Waiting" if "next run" in jobstatus else "Paused"
-
-        if jobname == "DB Updater":
-            prev_run_timestamp = runtime.current().sched_dbupdate_last
-            if "next run" in jobstatus:
-                runtime.current().updater_status = "Waiting"
-                if any(ky == "updater" for ky, vl in runtime.current().force_status.items()):
-                    runtime.current().updater_status = runtime.current().force_status["updater"]
-                    next_the_run = True
-            else:
-                runtime.current().updater_status = "Paused"
-            sched_status = runtime.current().updater_status
-        elif jobname == "Auto-Search":
-            prev_run_timestamp = runtime.current().sched_search_last
-            if "next run" in jobstatus:
-                runtime.current().search_status = "Waiting"
-                if any(ky == "search" for ky, vl in runtime.current().force_status.items()):
-                    runtime.current().search_status = runtime.current().force_status["search"]
-                    next_the_run = True
-            else:
-                runtime.current().search_status = "Paused"
-            sched_status = runtime.current().search_status
-        elif jobname == "RSS Feeds":
-            prev_run_timestamp = runtime.current().sched_rss_last
-            if "next run" in jobstatus:
-                runtime.current().rss_status = "Waiting"
-                if any(ky == "rss" for ky, vl in runtime.current().force_status.items()):
-                    runtime.current().rss_status = runtime.current().force_status["rss"]
-                    next_the_run = True
-            else:
-                runtime.current().rss_status = "Paused"
-            sched_status = runtime.current().rss_status
-        elif jobname == "Weekly Pullist":
-            prev_run_timestamp = runtime.current().sched_weekly_last
-            if "next run" in jobstatus:
-                if runtime.current().weekly_status not in {"Error", "Running", "Queued"}:
-                    runtime.current().weekly_status = "Waiting"
-                if any(ky == "weekly" for ky, vl in runtime.current().force_status.items()):
-                    runtime.current().weekly_status = runtime.current().force_status["weekly"]
-                    next_the_run = True
-            else:
-                runtime.current().weekly_status = "Paused"
-            sched_status = runtime.current().weekly_status
-        elif jobname == "Check Version":
-            prev_run_timestamp = runtime.current().sched_version_last
-            if "next run" in jobstatus:
-                runtime.current().version_status = "Waiting"
-                if any(ky == "version" for ky, vl in runtime.current().force_status.items()):
-                    runtime.current().version_status = runtime.current().force_status["version"]
-                    next_the_run = True
-            else:
-                runtime.current().version_status = "Paused"
-            sched_status = runtime.current().version_status
-        elif jobname == "Folder Monitor":
-            prev_run_timestamp = runtime.current().sched_monitor_last
-            if "next run" in jobstatus:
-                runtime.current().monitor_status = "Waiting"
-                if any(ky == "monitor" for ky, vl in runtime.current().force_status.items()):
-                    runtime.current().monitor_status = runtime.current().force_status["monitor"]
-                    next_the_run = True
-            else:
-                runtime.current().monitor_status = "Paused"
-            sched_status = runtime.current().monitor_status
-        elif jobname == "Manga ledger sync":
-            prev_run_timestamp = runtime.current().sched_manga_sync_last
-            if "next run" in jobstatus:
-                runtime.current().manga_sync_status = "Waiting"
-                if any(ky == "manga_sync" for ky, vl in runtime.current().force_status.items()):
-                    runtime.current().manga_sync_status = runtime.current().force_status["manga_sync"]
-                    next_the_run = True
-            else:
-                runtime.current().manga_sync_status = "Paused"
-            sched_status = runtime.current().manga_sync_status
-
-        jtime = None
-        try:
-            jobtimetmp = jobinfo.split("at: ")[1].split(".")[0].strip()
-        except Exception:
-            jobtime = None
-        else:
-            if next_the_run is False:
-                jtime = float(
-                    calendar.timegm(datetime.datetime.strptime(jobtimetmp[:-1], "%Y-%m-%d %H:%M:%S %Z").timetuple())
-                )
-                jobtime = datetime.datetime.utcfromtimestamp(jtime)
-            else:
-                jobtime = None
-
-        if prev_run_timestamp is not None:
-            prev_run_time_utc = datetime.datetime.utcfromtimestamp(float(prev_run_timestamp))
-            prev_run_time_utc = prev_run_time_utc.replace(microsecond=0)
-        else:
-            prev_run_time_utc = None
-
-        jobresults.append(
-            {
-                "jobname": jobname,
-                "next_run_datetime": jobtime,
-                "prev_run_datetime": prev_run_time_utc,
-                "next_run_timestamp": jtime,
-                "prev_run_timestamp": prev_run_timestamp,
-                "status": sched_status,
-            }
-        )
-
-    if not write:
-        return jobresults
-    else:
-        if job is None:
-            for x in jobresults:
-                updateCtrl = {"JobName": x["jobname"]}
-                updateVals = {
-                    "next_run_timestamp": x["next_run_timestamp"],
-                    "prev_run_timestamp": x["prev_run_timestamp"],
-                    "next_run_datetime": x["next_run_datetime"],
-                    "prev_run_datetime": x["prev_run_datetime"],
-                    "status": x["status"],
-                }
-
-                db.upsert("jobhistory", updateVals, updateCtrl)
-        else:
-            updateCtrl = {"JobName": job}
-            if current_run is not None:
-                pr_datetime = datetime.datetime.fromtimestamp(current_run, tz=datetime.timezone.utc)
-                pr_datetime = pr_datetime.replace(microsecond=0)
-                updateVals = {
-                    "prev_run_timestamp": current_run,
-                    "prev_run_datetime": pr_datetime.isoformat(),
-                    "status": status,
-                }
-            elif last_run_completed is not None:
-                terminal_datetime = datetime.datetime.fromtimestamp(
-                    last_run_completed, tz=datetime.timezone.utc
-                ).replace(microsecond=0)
-                terminal_values = {
-                    "prev_run_timestamp": last_run_completed,
-                    "prev_run_datetime": terminal_datetime.isoformat(),
-                    "last_run_completed": "True",
-                    "status": status,
-                }
-                if failure:
-                    terminal_values.update(
-                        {
-                            "last_failure_timestamp": last_run_completed,
-                            "last_error": sanitize_job_error(failure_message),
-                        }
-                    )
-                else:
-                    terminal_values.update(
-                        {
-                            "last_success_timestamp": last_run_completed,
-                            "last_error": None,
-                        }
-                    )
-                db.upsert("jobhistory", terminal_values, updateCtrl)
-                if any(
-                    [
-                        job == "DB Updater",
-                        job == "Auto-Search",
-                        job == "RSS Feeds",
-                        job == "Weekly Pullist",
-                        job == "Check Version",
-                        job == "Folder Monitor",
-                    ]
-                ):
-                    jobstore = None
-                    nextrun_stamp = None
-                    nextrun_date = None
-                    for jbst in runtime.current().scheduler.get_jobs():
-                        jb = str(jbst)
-                        if "Status Updater" in jb.lower():
-                            continue
-                        elif job == "DB Updater" and "update" in jb.lower():
-                            if any(ky == "updater" for ky, vl in runtime.current().force_status.items()):
-                                runtime.current().updater_status = runtime.current().force_status["updater"]
-                                runtime.current().force_status.pop("updater")
-
-                            if runtime.current().updater_status != "Paused":
-                                if runtime.current().db_backfill is True:
-                                    nextrun_stamp = utctimestamp() + (runtime.current().config.BACKFILL_TIMESPAN * 60)
-                                    logger.fdebug(
-                                        "[BACKFILL-UPDATER] Will fire off every %s"
-                                        " minutes until backlog is decimated."
-                                        % (runtime.current().config.BACKFILL_TIMESPAN)
-                                    )
-                                else:
-                                    nextrun_stamp = utctimestamp() + (
-                                        int(runtime.current().config.DBUPDATE_INTERVAL) * 60
-                                    )
-                            else:
-                                runtime.current().scheduler.pause_job("dbupdater")
-                            jobstore = jbst
-                            break
-                        elif job == "Auto-Search" and "search" in jb.lower():
-                            if any(ky == "search" for ky, vl in runtime.current().force_status.items()):
-                                runtime.current().search_status = runtime.current().force_status["search"]
-                                runtime.current().force_status.pop("search")
-
-                            if runtime.current().search_status != "Paused":
-                                if failure is True:
-                                    logger.info(
-                                        "Previous job could not run due to other jobs. Scheduling Auto-Search for 10 minutes from now."
-                                    )
-                                    s_interval = 10 * 60
-                                else:
-                                    s_interval = runtime.current().config.SEARCH_INTERVAL * 60
-                                nextrun_stamp = utctimestamp() + s_interval
-                            else:
-                                runtime.current().scheduler.pause_job("search")
-                            jobstore = jbst
-                            break
-                        elif job == "RSS Feeds" and "rss" in jb.lower():
-                            if any(ky == "rss" for ky, vl in runtime.current().force_status.items()):
-                                runtime.current().rss_status = runtime.current().force_status["rss"]
-                                runtime.current().force_status.pop("rss")
-
-                            if runtime.current().rss_status != "Paused":
-                                nextrun_stamp = utctimestamp() + (int(runtime.current().config.RSS_CHECKINTERVAL) * 60)
-                            else:
-                                runtime.current().scheduler.pause_job("rss")
-                            runtime.current().sched_rss_last = last_run_completed
-                            jobstore = jbst
-                            break
-                        elif job == "Weekly Pullist" and "weekly" in jb.lower():
-                            if any(ky == "weekly" for ky, vl in runtime.current().force_status.items()):
-                                runtime.current().weekly_status = runtime.current().force_status["weekly"]
-                                runtime.current().force_status.pop("weekly")
-
-                            if runtime.current().weekly_status != "Paused":
-                                nextrun_date = getattr(jbst, "next_run_time", None)
-                                if nextrun_date is not None:
-                                    nextrun_stamp = nextrun_date.timestamp()
-                            else:
-                                runtime.current().scheduler.pause_job("weekly")
-                            runtime.current().sched_weekly_last = last_run_completed
-                            jobstore = jbst
-                            break
-                        elif job == "Check Version" and "version" in jb.lower():
-                            if any(ky == "version" for ky, vl in runtime.current().force_status.items()):
-                                runtime.current().version_status = runtime.current().force_status["version"]
-                                runtime.current().force_status.pop("version")
-
-                            if runtime.current().version_status != "Paused":
-                                nextrun_stamp = utctimestamp() + (runtime.current().config.CHECK_GITHUB_INTERVAL * 60)
-                            else:
-                                runtime.current().scheduler.pause_job("version")
-                            jobstore = jbst
-                            break
-                        elif job == "Folder Monitor" and "monitor" in jb.lower():
-                            if any(ky == "monitor" for ky, vl in runtime.current().force_status.items()):
-                                runtime.current().monitor_status = runtime.current().force_status["monitor"]
-                                runtime.current().force_status.pop("monitor")
-
-                            if runtime.current().monitor_status != "Paused":
-                                nextrun_stamp = utctimestamp() + (
-                                    int(runtime.current().config.DOWNLOAD_SCAN_INTERVAL) * 60
-                                )
-                            else:
-                                runtime.current().scheduler.pause_job("monitor")
-                            jobstore = jbst
-                            break
-
-                    if jobstore is not None:
-                        if nextrun_stamp is not None:
-                            if job == "Weekly Pullist":
-                                nextrun_date = getattr(jobstore, "next_run_time", None)
-                            else:
-                                nextrun_date = datetime.datetime.fromtimestamp(nextrun_stamp, tz=datetime.timezone.utc)
-                                jobstore.modify(next_run_time=nextrun_date)
-                            if nextrun_date is not None:
-                                nextrun_date = nextrun_date.replace(microsecond=0)
-                    else:
-                        nextrun_stamp = utctimestamp() + (int(runtime.current().config.RSS_CHECKINTERVAL) * 60)
-                        nextrun_date = datetime.datetime.fromtimestamp(nextrun_stamp, tz=datetime.timezone.utc)
-                        runtime.current().sched_rss_last = last_run_completed
-
-                if nextrun_date is not None:
-                    logger.fdebug("ReScheduled job: %s to %s" % (job, common_dates.utc_date_to_local(nextrun_date)))
-                lastrun_comp = datetime.datetime.fromtimestamp(last_run_completed, tz=datetime.timezone.utc)
-                lastrun_comp = lastrun_comp.replace(microsecond=0)
-                updateVals = {
-                    "prev_run_timestamp": last_run_completed,
-                    "prev_run_datetime": lastrun_comp.isoformat(),
-                    "last_run_completed": "True",
-                    "next_run_timestamp": nextrun_stamp,
-                    "next_run_datetime": nextrun_date.isoformat() if nextrun_date is not None else None,
-                    "status": status,
-                }
-                if failure:
-                    updateVals.update(
-                        {
-                            "last_failure_timestamp": last_run_completed,
-                            "last_error": sanitize_job_error(failure_message),
-                        }
-                    )
-                else:
-                    updateVals.update(
-                        {
-                            "last_success_timestamp": last_run_completed,
-                            "last_error": None,
-                        }
-                    )
-
-            logger.fdebug("Job update for %s: %s" % (updateCtrl, updateVals))
-            db.upsert("jobhistory", updateVals, updateCtrl)
-
-
-def get_free_space(folder):
-    from comicarr.app.common.numbers import sizeof_fmt
-
-    min_threshold = 100000000
-    if platform.system() == "Windows":
-        free_bytes = ctypes.c_ulonglong(0)
-        ctypes.windll.kernel32.GetDiskFreeSpaceExW(ctypes.c_wchar_p(folder), None, None, ctypes.pointer(free_bytes))
-        dst_freesize = free_bytes.value
-    else:
-        st = os.statvfs(folder)
-        dst_freesize = st.f_bavail * st.f_frsize
-    logger.fdebug("[FREESPACE-CHECK] %s has %s free" % (folder, sizeof_fmt(dst_freesize)))
-    if min_threshold > dst_freesize:
-        logger.warn("[FREESPACE-CHECK] There is only %s space left on %s" % (dst_freesize, folder))
-        return False
-    else:
-        return True
-
-
-def tail_that_log():
-    """Tail a file and get X lines from the end"""
-    lines_found = []
-
-    f = open(os.path.join(runtime.current().config.LOG_DIR, "comicarr.log"), "r")
-    lines = 100
-    buffer = 4098
-
-    block_counter = -1
-
-    while len(lines_found) <= lines:
-        try:
-            f.seek(block_counter * buffer, os.SEEK_END)
-        except IOError:
-            f.seek(0)
-            lines_found = f.readlines()
-            break
-
-        lines_found = f.readlines()
-
-        block_counter -= 1
-
-    return lines_found[-lines:]

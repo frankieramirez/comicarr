@@ -21,7 +21,7 @@ export const DOT_TONE: Record<HealthTone, Tone> = {
   idle: "muted",
 };
 
-/** Jobs Activity can start early; mirrors RUNNABLE_JOBS on the server. */
+/** Jobs Activity can start early; mirrors `runnable` in comicarr/app/core/jobs.py. */
 export const RUNNABLE_JOBS = new Set([
   "search",
   "rss",

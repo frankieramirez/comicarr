@@ -40,7 +40,6 @@ MAX_RECORD_BYTES = 64 * 1024
 CLEANUP_BATCH_SIZE = 500
 CLAIM_LEASE_SECONDS = 60 * 60
 JOB_ID = "interactive_search_retention"
-JOB_NAME = "Interactive Search Retention"
 
 _ENTITY_TYPES = frozenset({"issue", "annual", "story_arc_issue", "series"})
 _SAFE_IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$")

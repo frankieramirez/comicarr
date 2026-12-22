@@ -11,8 +11,6 @@
 
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 
 class _MockConfig:
     """Minimal config object for testing."""

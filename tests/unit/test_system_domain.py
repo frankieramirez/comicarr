@@ -16,8 +16,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from comicarr.app.common import app_version
 from comicarr.app.common import dates as common_dates
-from comicarr.app.core import runtime
+from comicarr.app.core import job_history, runtime
 
 # Ensure LOG_LEVEL is set for tests (logger.info checks LOG_LEVEL > 0)
 if runtime.current().log_level is None:
@@ -614,7 +615,7 @@ class TestConfigService:
     def test_get_safe_config_uses_release_version_not_git_sha(self):
         """config.version is the release semver, never ctx.current_version (git SHA)."""
         ctx = _make_test_ctx(current_version="a1b2c3d4e5f6789")
-        with patch.object(system_service, "get_release_version", return_value="0.20.10"):
+        with patch.object(app_version, "get_release_version", return_value="0.20.10"):
             result = system_service.get_safe_config(ctx)
         assert result["version"] == "0.20.10"
         assert result["version"] != ctx.current_version
@@ -622,11 +623,11 @@ class TestConfigService:
     def test_get_safe_config_ignores_stale_current_version_name(self):
         """Install tags on the runtime context must not leak into config.version."""
         ctx = _make_test_ctx(current_version="deadbeef", current_version_name="v0.19.13")
-        with patch.object(system_service, "get_release_version", return_value="0.20.10"):
+        with patch.object(app_version, "get_release_version", return_value="0.20.10"):
             result = system_service.get_safe_config(ctx)
         assert result["version"] == "0.20.10"
 
-    @patch.object(system_service, "_read_pyproject_version", return_value=None)
+    @patch.object(app_version, "_read_pyproject_version", return_value=None)
     @patch("importlib.metadata.version", return_value="0.8.0")
     def test_get_safe_config_falls_back_to_importlib_metadata(self, mock_version, mock_pyproject):
         """get_safe_config uses importlib when pyproject is unavailable."""
@@ -635,7 +636,7 @@ class TestConfigService:
         assert result["version"] == "0.8.0"
         mock_version.assert_called_once_with("comicarr")
 
-    @patch.object(system_service, "_read_pyproject_version", return_value=None)
+    @patch.object(app_version, "_read_pyproject_version", return_value=None)
     @patch("importlib.metadata.version", side_effect=Exception("not found"))
     def test_get_safe_config_omits_version_when_unavailable(self, mock_version, mock_pyproject):
         """get_safe_config omits version key when all release sources fail."""
@@ -646,15 +647,15 @@ class TestConfigService:
     def test_get_release_version_prefers_pyproject_over_importlib(self):
         """pyproject.toml is the release SSOT when both sources are present."""
         with (
-            patch.object(system_service, "_read_pyproject_version", return_value="0.20.10"),
+            patch.object(app_version, "_read_pyproject_version", return_value="0.20.10"),
             patch("importlib.metadata.version", return_value="0.19.13") as mock_meta,
         ):
-            assert system_service.get_release_version() == "0.20.10"
+            assert app_version.get_release_version() == "0.20.10"
             mock_meta.assert_not_called()
 
     def test_get_release_version_reads_live_pyproject(self):
         """Repo pyproject.toml is readable and looks like a release version."""
-        version = system_service.get_release_version()
+        version = app_version.get_release_version()
         assert version is not None
         assert re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?", version)
 
@@ -1408,14 +1409,6 @@ class TestConfigService:
         assert len(result["jobs"]) == 1
         assert result["jobs"][0]["id"] == "search_job"
 
-    def test_job_management_returns_empty_list_without_scheduler_jobs(self, monkeypatch):
-        """A display-only scheduler read has a stable empty-list contract."""
-        scheduler = MagicMock()
-        scheduler.get_jobs.return_value = []
-        monkeypatch.setattr(runtime.current(), "scheduler", scheduler)
-
-        assert system_service.job_management(write=False) == []
-
     def test_operational_poll_can_skip_duplicate_acquisition_health(self):
         ctx = _make_test_ctx()
         ctx.scheduler.get_jobs.return_value = []
@@ -1439,8 +1432,8 @@ class TestConfigService:
         ctx.scheduler.get_jobs.return_value = [mock_job]
 
         with patch.object(
-            system_service,
-            "_get_weekly_job_history",
+            job_history,
+            "read",
             return_value={
                 "status": "Error",
                 "last_success_timestamp": 100.0,
@@ -1514,13 +1507,11 @@ class TestConfigService:
         next_run = datetime.datetime(2026, 7, 10, 16, 0, 0)
 
         class WeeklyJob:
+            id = "weekly"
             next_run_time = next_run
 
             def __init__(self):
                 self.modify_calls = 0
-
-            def __str__(self):
-                return "Weekly Pullist (trigger: interval], next run at: 2026-07-10 16:00:00 UTC)"
 
             def modify(self, **_kwargs):
                 self.modify_calls += 1
@@ -1528,14 +1519,13 @@ class TestConfigService:
         job = WeeklyJob()
         scheduler = MagicMock()
         scheduler.get_jobs.return_value = [job]
+        scheduler.get_job.return_value = job
         monkeypatch.setattr(runtime.current(), "scheduler", scheduler)
         monkeypatch.setattr(runtime.current(), "weekly_status", "Waiting")
         monkeypatch.setattr(runtime.current(), "sched_weekly_last", None)
-        monkeypatch.setattr(runtime.current(), "force_status", {})
 
         with patch.object(system_service.db, "upsert") as upsert:
-            system_service.job_management(
-                write=True,
+            job_history.job_management(
                 job="Weekly Pullist",
                 last_run_completed=1_783_692_000.0,
                 status="Waiting",
@@ -1550,15 +1540,15 @@ class TestConfigService:
         """A display-only datetime failure cannot erase the durable job outcome."""
         next_run = datetime.datetime(2026, 7, 10, 16, tzinfo=datetime.timezone.utc)
         job = MagicMock()
+        job.id = "weekly"
         job.name = "Weekly Pullist"
         job.next_run_time = next_run
-        job.__str__.return_value = "Weekly Pullist (trigger: interval], next run at: 2026-07-10 16:00:00 UTC)"
         scheduler = MagicMock()
         scheduler.get_jobs.return_value = [job]
+        scheduler.get_job.return_value = job
         monkeypatch.setattr(runtime.current(), "scheduler", scheduler)
         monkeypatch.setattr(runtime.current(), "weekly_status", "Waiting")
         monkeypatch.setattr(runtime.current(), "sched_weekly_last", None)
-        monkeypatch.setattr(runtime.current(), "force_status", {})
         monkeypatch.setattr(
             common_dates,
             "utc_date_to_local",
@@ -1566,8 +1556,7 @@ class TestConfigService:
         )
 
         with patch.object(system_service.db, "upsert") as upsert, pytest.raises(RuntimeError, match="presentation"):
-            system_service.job_management(
-                write=True,
+            job_history.job_management(
                 job="Weekly Pullist",
                 last_run_completed=1_783_692_000.0,
                 status="Error",
@@ -1598,15 +1587,15 @@ class TestConfigService:
         )
 
         with patch.object(system_service.db, "upsert") as upsert:
-            result = system_service.job_management(startup=True)
+            job_history.restore_at_startup()
 
-        assert result["weekly"] == {"last": 100.0, "status": "Waiting"}
+        assert (runtime.current().sched_weekly_last, runtime.current().weekly_status) == (100.0, "Waiting")
         upsert.assert_called_once_with(
             "jobhistory",
             {
                 "status": "Interrupted",
                 "last_failure_timestamp": 200.0,
-                "last_error": "Previous weekly refresh was interrupted by restart.",
+                "last_error": "Previous Weekly Pullist run was interrupted by restart.",
             },
             {"JobName": "Weekly Pullist"},
         )
@@ -1629,9 +1618,9 @@ class TestConfigService:
         )
 
         with patch.object(system_service.db, "upsert") as upsert:
-            result = system_service.job_management(startup=True)
+            job_history.restore_at_startup()
 
-        assert result["weekly"] == {"last": 100.0, "status": "Waiting"}
+        assert (runtime.current().sched_weekly_last, runtime.current().weekly_status) == (100.0, "Waiting")
         upsert.assert_called_once_with("jobhistory", {"status": "Waiting"}, {"JobName": "Weekly Pullist"})
 
     def test_startup_marks_every_running_acquisition_job_interrupted(self, monkeypatch):
@@ -1651,9 +1640,9 @@ class TestConfigService:
         )
 
         with patch.object(system_service.db, "upsert") as upsert:
-            result = system_service.job_management(startup=True)
+            job_history.restore_at_startup()
 
-        assert result["search"] == {"last": 300.0, "status": "Waiting"}
+        assert (runtime.current().sched_search_last, runtime.current().search_status) == (300.0, "Waiting")
         values = upsert.call_args.args[1]
         assert values["status"] == "Interrupted"
         assert values["last_failure_timestamp"] == 300.0
@@ -1684,14 +1673,16 @@ class TestConfigService:
             ],
         )
 
-        assert system_service.job_management(startup=True)[job]["status"] == "Paused"
+        job_history.restore_at_startup()
+        assert getattr(runtime.current(), "%s_status" % job) == "Paused"
 
         setattr(config, setting, on)
 
-        assert system_service.job_management(startup=True)[job]["status"] == "Waiting"
+        job_history.restore_at_startup()
+        assert getattr(runtime.current(), "%s_status" % job) == "Waiting"
 
     def test_a_blocked_start_never_reads_the_stored_job_statuses(self, monkeypatch):
-        """Acquisition blocked: start() returns before job_management(startup=True),
+        """Acquisition blocked: start() returns before restore_at_startup(),
         so a job enabled in the config still stays paused."""
         from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -1721,9 +1712,7 @@ class TestConfigService:
             "comicarr.app.acquisition.maintenance.refresh_runtime_state",
             lambda _config: SimpleNamespace(reason="maintenance_active"),
         )
-        monkeypatch.setattr(
-            system_service, "job_management", lambda **kwargs: pytest.fail("job statuses read while blocked")
-        )
+        monkeypatch.setattr(job_history, "restore_at_startup", lambda: pytest.fail("job statuses read while blocked"))
 
         lifecycle.start(current)
 
@@ -1731,7 +1720,7 @@ class TestConfigService:
         assert scheduler.get_job("monitor").next_run_time is None
 
     def test_sanitize_job_error_redacts_credentials(self):
-        message = system_service.sanitize_job_error(
+        message = job_history.sanitize_job_error(
             "token=secret {'apikey': 'quoted-api-secret'} Authorization: Bearer bearer-secret "
             "https://user:pass@example.test failed"
         )

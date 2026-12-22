@@ -18,11 +18,10 @@ from sqlalchemy import create_engine, select
 from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController, ensure_acquisition_schema
 from comicarr.app.acquisition.runs import RunLedger
 from comicarr.app.common import dates as common_dates
-from comicarr.app.core import runtime
+from comicarr.app.core import job_history, runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import issues, jobhistory, metadata
 from comicarr.app.series import add, add_workers, folder_rescan, watchlist_refresh
-from comicarr.app.system import service as system_service
 
 
 class _LeaseContext:
@@ -291,7 +290,7 @@ def _configure_updater(monkeypatch, *, annuals_on, rows, cv_results):
     monkeypatch.setattr(watchlist_refresh.db, "select_one", MagicMock(return_value=None))
     monkeypatch.setattr(watchlist_refresh.db, "select_all", MagicMock(return_value=rows))
     monkeypatch.setattr(watchlist_refresh.db, "upsert", MagicMock())
-    monkeypatch.setattr(system_service, "job_management", MagicMock())
+    monkeypatch.setattr(job_history, "job_management", MagicMock())
     monkeypatch.setattr(common_dates, "utctimestamp", MagicMock(return_value="now"))
     return refresh_thread
 
@@ -372,7 +371,7 @@ def _run_db_updater_with_stored(monkeypatch, last_date):
             {"JobName": "DB Updater", "prev_run_datetime": "2026-10-01 00:00:00", "last_date": last_date},
         )
     monkeypatch.setattr(watchlist_refresh.db, "get_engine", lambda: engine)
-    monkeypatch.setattr(watchlist_refresh.system_service, "job_management", MagicMock())
+    monkeypatch.setattr(job_history, "job_management", MagicMock())
     get_comic = MagicMock(return_value=False)
     monkeypatch.setattr(watchlist_refresh.cv, "getComic", get_comic)
 

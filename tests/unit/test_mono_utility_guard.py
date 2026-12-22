@@ -15,11 +15,13 @@
 #  You should have received a copy of the GNU General Public License
 #  along with Comicarr.  If not, see <http://www.gnu.org/licenses/>.
 
-"""Tests for scripts/check_mono_utilities.py — exact duplicate ratchet."""
+"""Tests for scripts/check_mono_utilities.py — type sizes only move toward DESIGN.md."""
 
 import importlib.util
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "check_mono_utilities.py"
@@ -31,6 +33,34 @@ def _load():
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def _with_source(guard, monkeypatch, tmp_path, classes):
+    src = tmp_path / "frontend" / "src"
+    src.mkdir(parents=True)
+    (src / "Box.tsx").write_text('export const c = "%s";\n' % classes, encoding="utf-8")
+    monkeypatch.setattr(guard, "ROOT", tmp_path)
+    monkeypatch.setattr(guard, "SRC", src)
+    monkeypatch.setattr(guard, "MAX_TEN_PX_UPPERCASE", 0)
+
+
+@pytest.mark.parametrize(
+    "classes, allowed, message",
+    [
+        ("text-[11px] text-[13px] text-[15px] text-xs", 0, None),
+        ("md:text-[28px] text-[12px]", 2, None),
+        ("md:text-[28px] text-[12px]", 1, "rose to 2"),
+        ("md:text-[28px] text-[12px]", 3, "fell to 2"),
+        ("text-[12.5px]", 1, "fraction of a pixel"),
+    ],
+)
+def test_sizes_off_the_steps_only_shrink(tmp_path, monkeypatch, capsys, classes, allowed, message):
+    guard = _load()
+    _with_source(guard, monkeypatch, tmp_path, classes)
+    monkeypatch.setattr(guard, "MAX_OFF_STEP_SIZES", allowed)
+
+    assert guard.main() == (1 if message else 0)
+    assert (message or "") in capsys.readouterr().err
 
 
 def test_real_tree_passes():
@@ -49,6 +79,7 @@ def test_exact_label_duplicate_is_rejected(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(guard, "ROOT", tmp_path)
     monkeypatch.setattr(guard, "SRC", src)
     monkeypatch.setattr(guard, "MAX_TEN_PX_UPPERCASE", 1)
+    monkeypatch.setattr(guard, "MAX_OFF_STEP_SIZES", 1)
     assert guard.main() == 1
     err = capsys.readouterr().err
     assert "mono-label" in err
@@ -78,6 +109,7 @@ def test_opacity_muted_is_not_an_exact_meta(tmp_path, monkeypatch):
         'export const c = "font-mono text-[11px] text-muted-foreground/70";\n',
         encoding="utf-8",
     )
+    monkeypatch.setattr(guard, "MAX_OFF_STEP_SIZES", 0)
     monkeypatch.setattr(guard, "ROOT", tmp_path)
     monkeypatch.setattr(guard, "SRC", src)
     monkeypatch.setattr(guard, "MAX_TEN_PX_UPPERCASE", 0)

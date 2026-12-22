@@ -266,8 +266,8 @@ sanctioned effect utilities, all defined in `frontend/src/index.css`. The
 - **Do NOT add arbitrary font sizes outside the v2 steps.** v2 text is 11px
   (labels, metadata), 13px (rows, controls), 15px (section titles) and the
   Tailwind `text-sm`/`text-xs` steps. `text-[10px]` is for kind badges only.
-  `scripts/check_font_sizes.py` rejects fractional sizes and holds the rest to a
-  per-file baseline that only shrinks.
+  `scripts/check_mono_utilities.py` rejects fractional sizes and holds the rest
+  to a total that only shrinks.
 
 - **Do NOT define a utility around an undefined variable.** `.card-shadow` applied
   `box-shadow: var(--card-shadow)` with `--card-shadow` defined nowhere — a no-op
@@ -292,7 +292,7 @@ target state — the rules above are the target state.
 
 | Drift | Extent | Impact |
 |-------|--------|--------|
-| `text-[Npx]` off the 11/13/15px steps | 164 usages, 45 files (2026-12-22) | Gated, shrink-only: `scripts/check_font_sizes.py` |
+| `text-[Npx]` off the 11/13/15px steps | 163 usages, 45 files (2026-12-22) | Gated, shrink-only: `scripts/check_mono_utilities.py` |
 | Inline `style={{ }}` | 198 attributes, 60 files (2026-12-22) | Tokens bypass the class layer |
 | Radix holdouts | `avatar.tsx`, `bubble.tsx`, `marker.tsx` + 2 deps | Two primitive libraries in one app |
 | `--text-muted` contrast | 2.95:1 both themes | Decorative only; see below |
@@ -327,8 +327,7 @@ Both gates run under `npm run lint:guards`:
 python3 scripts/check_design_tokens.py    # no var() resolves to nothing; --status-* is exhaustive; color utilities name a --color-* key
 python3 scripts/check_palette_classes.py  # no new palette literals
 python3 scripts/check_radius_literals.py  # no on-scale rounded-[2|4|5|6|10|14px]
-python3 scripts/check_mono_utilities.py   # no exact .mono-label / .mono-meta duplicates
-python3 scripts/check_font_sizes.py       # no fractional sizes; off-step sizes only shrink
+python3 scripts/check_mono_utilities.py   # no exact .mono-label / .mono-meta duplicates, no fractional sizes; off-step sizes only shrink
 ```
 
 The remaining rows have no gate.

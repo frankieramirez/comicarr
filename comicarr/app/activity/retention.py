@@ -26,7 +26,6 @@ from comicarr.app.core.tables import activity_events
 
 RETENTION_DAYS = 90
 JOB_ID = "activity_retention"
-JOB_NAME = "Activity Event Retention"
 
 
 def _cutoff_iso(now: datetime.datetime | None = None) -> str:

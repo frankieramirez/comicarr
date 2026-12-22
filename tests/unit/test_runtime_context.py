@@ -25,7 +25,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import comicarr
-from comicarr.app.core import lifecycle, runtime
+from comicarr.app.core import job_history, lifecycle, runtime
 from comicarr.app.core.context import AppContext, get_context
 from comicarr.app.core.runtime import (
     RuntimeNotInitializedError,
@@ -208,15 +208,15 @@ def test_factory_carries_migrated_fields_over_from_the_bootstrap(_legacy_runtime
     from comicarr.app.core import runtime
 
     monkeypatch.setattr(runtime, "_bootstrap", AppContext(config=runtime.current().config))
-    force_status = {"search": "Running"}
+    provider_status = {"search": "Running"}
     runtime.current().search_status = "Running"
-    runtime.current().force_status = force_status
+    runtime.current().provider_status = provider_status
     runtime.current().sched_rss_last = 1700000000.0
 
     ctx = create_runtime()
 
     assert ctx.search_status == "Running"
-    assert ctx.force_status is force_status
+    assert ctx.provider_status is provider_status
     assert ctx.sched_rss_last == 1700000000.0
     assert runtime.current() is ctx
 
@@ -434,20 +434,14 @@ def test_start_migration_gate_refresh_failure_blocks_context_and_alias(_legacy_r
     assert runtime.current().acquisition_block_reason == "migration_reconciliation_gate_unavailable"
 
 
-def test_job_management_paused_weekly_updates_context_and_alias(_legacy_runtime_objects, monkeypatch):
+def test_a_paused_weekly_job_updates_context_and_alias(_legacy_runtime_objects):
     """The scheduler Paused branch must write weekly_status on the context."""
     ctx = create_runtime()
     set_runtime_field(ctx, "weekly_status", "Waiting")
 
-    class WeeklyJob:
-        def __str__(self):
-            return "Weekly Pullist (trigger: interval], paused)"
+    ctx.scheduler.get_jobs.return_value = [SimpleNamespace(id="weekly", next_run_time=None)]
 
-    ctx.scheduler.get_jobs.return_value = [WeeklyJob()]
-    monkeypatch.setattr(runtime.current(), "sched_weekly_last", None, raising=False)
-    monkeypatch.setattr(runtime.current(), "force_status", {})
-
-    system_service.job_management(write=False)
+    job_history.refresh_statuses()
 
     assert ctx.weekly_status == "Paused"
     assert runtime.current().weekly_status == "Paused"

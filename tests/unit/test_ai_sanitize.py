@@ -9,8 +9,6 @@
 
 """Tests for comicarr.app.ai.sanitize."""
 
-import pytest
-
 from comicarr.app.ai.sanitize import sanitize_input, spotlight_wrap
 
 

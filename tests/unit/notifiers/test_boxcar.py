@@ -1,7 +1,5 @@
 """Tests for BOXCAR notifier."""
 
-import pytest
-from unittest.mock import MagicMock
 import urllib.error
 
 

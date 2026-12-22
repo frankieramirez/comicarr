@@ -23,6 +23,9 @@ only module that still needs the raw tuple shape.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from urllib.parse import urlsplit, urlunsplit
+
+from comicarr.app.common.redaction import redact_sensitive_text
 
 PROVIDER_EXTRA_FIELDS = ("EXTRA_NEWZNABS", "EXTRA_TORZNABS")
 PROVIDER_EXTRA_WIDTHS = (6, 7)
@@ -48,6 +51,19 @@ def canonical_provider_boolean(value):
     at the edge cannot become disagreement in the middle.
     """
     return "1" if str(value).strip().lower() in _PROVIDER_BOOLEAN_TRUE else "0"
+
+
+def safe_provider_host(value):
+    """Return a provider URL without userinfo credentials."""
+    host = str(value or "")
+    try:
+        parsed = urlsplit(host)
+        if parsed.username or parsed.password:
+            safe_netloc = parsed.netloc.rsplit("@", 1)[-1]
+            host = urlunsplit((parsed.scheme, safe_netloc, parsed.path, parsed.query, parsed.fragment))
+    except ValueError:
+        return ""
+    return redact_sensitive_text(host)
 
 
 def provider_boolean(value) -> bool:

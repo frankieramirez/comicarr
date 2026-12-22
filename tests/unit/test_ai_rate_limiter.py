@@ -9,11 +9,6 @@
 
 """Tests for comicarr.app.ai.rate_limiter."""
 
-import datetime
-from unittest.mock import patch
-
-import pytest
-
 from comicarr.app.ai.rate_limiter import AIRateLimiter
 
 

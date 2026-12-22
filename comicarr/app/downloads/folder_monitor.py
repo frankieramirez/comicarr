@@ -14,8 +14,7 @@
 import os
 
 from comicarr.app.common import dates as common_dates
-from comicarr.app.core import logger, runtime
-from comicarr.app.system import service as system_service
+from comicarr.app.core import job_history, logger, runtime
 
 
 class FolderCheck:
@@ -37,11 +36,8 @@ class FolderCheck:
             )
             runtime.current().scheduler.pause_job("monitor")
             runtime.current().monitor_status = "Paused"
-            system_service.job_management(write=True)
         else:
-            system_service.job_management(
-                write=True, job="Folder Monitor", current_run=common_dates.utctimestamp(), status="Running"
-            )
+            job_history.job_management(job="Folder Monitor", current_run=common_dates.utctimestamp(), status="Running")
             runtime.current().monitor_status = "Running"
             from comicarr.app.downloads import postprocessing
             from comicarr.app.downloads.pp_commands import monitored_folders
@@ -54,9 +50,9 @@ class FolderCheck:
                 outcome = postprocessing.run({"nzb_name": "Manual Run", "nzb_folder": folder, "source": "monitor"})
                 if outcome.status == "busy":
                     runtime.current().monitor_status = "Waiting"
-                    system_service.job_management(write=True, job="Folder Monitor", status="Waiting")
+                    job_history.job_management(job="Folder Monitor", status="Waiting")
                     return {"status": "IN PROGRESS"}
             logger.info("%s Finished checking for newly snatched downloads" % self.module)
-            system_service.job_management(
-                write=True, job="Folder Monitor", last_run_completed=common_dates.utctimestamp(), status="Waiting"
+            job_history.job_management(
+                job="Folder Monitor", last_run_completed=common_dates.utctimestamp(), status="Waiting"
             )

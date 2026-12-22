@@ -21,7 +21,6 @@
 import http.client
 import os
 import re
-import time
 import xmlrpc.client
 from base64 import standard_b64encode
 
@@ -58,13 +57,7 @@ def _download_succeeded(status, retired):
     return retired is not None and status == "WARNING/SCRIPT"
 
 
-MONITOR_SLICE_SECONDS = 600
 STILL_DOWNLOADING = "still_downloading"
-
-
-def _paused(group):
-    """True when NZBGet reports this queued job as paused (PAUSED, or a paused post-process)."""
-    return "PAUSED" in str((group or {}).get("Status") or "").upper()
 
 
 class NZBGet(object):
@@ -196,35 +189,15 @@ class NZBGet(object):
                 logger.warn("Unable to locate NZBID %s in active queue. Could it be finished already ?" % nzbid)
                 return self.historycheck(nzbinfo)
 
-            # The NZB monitor is one thread for every NZBGet job. Watch this job
-            # for one slice only, then hand it back, so a paused or stalled job
-            # cannot hold every other completion behind it.
-            deadline = time.monotonic() + MONITOR_SLICE_SECONDS
-            stat = False
-            while stat is False:
-                if _paused(queuedl[0]):
-                    logger.fdebug("NZBID %s is paused in NZBGet; checking it again later." % nzbid)
-                    return {"status": STILL_DOWNLOADING, "failed": False}
-                if time.monotonic() >= deadline:
-                    logger.fdebug("NZBID %s is still downloading; checking the other jobs first." % nzbid)
-                    return {"status": STILL_DOWNLOADING, "failed": False}
-                time.sleep(10)
-                queueinfo = self.server.listgroups()
-                queuedl = [qu for qu in queueinfo if str(qu["NZBID"]) == str(nzbid)]
-                if len(queuedl) == 0:
-                    logger.fdebug("Item is no longer in active queue. It should be finished by my calculations")
-                    stat = True
-                else:
-                    logger.fdebug("status: %s" % queuedl[0]["Status"])
-                    logger.fdebug("name: %s" % queuedl[0]["NZBName"])
-                    logger.fdebug("FileSize: %sMB" % queuedl[0]["FileSizeMB"])
-                    logger.fdebug("Download Left: %sMB" % queuedl[0]["RemainingSizeMB"])
-                    logger.fdebug("health: %s" % (queuedl[0]["Health"] / 10))
-                    logger.fdebug("destination: %s" % queuedl[0]["DestDir"])
-
-            logger.fdebug("File has now downloaded!")
-            time.sleep(5)
-            return self.historycheck(nzbinfo)
+            # The NZB monitor is one thread for every NZBGet job, so this looks
+            # once and never waits: the monitor puts an unfinished job at the
+            # back of the line and checks the others first.
+            job = queuedl[0]
+            logger.fdebug(
+                "NZBID %s is still in the NZBGet queue: status %s, %s of %s MB left"
+                % (nzbid, job.get("Status"), job.get("RemainingSizeMB"), job.get("FileSizeMB"))
+            )
+            return {"status": STILL_DOWNLOADING, "failed": False}
 
     def queuecheck(self, nzbid):
         """True when NZBGet still has the job in its active queue.

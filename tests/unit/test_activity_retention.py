@@ -16,14 +16,13 @@ from sqlalchemy import insert, select
 
 from comicarr.app.activity.retention import (
     JOB_ID,
-    JOB_NAME,
     RETENTION_DAYS,
     purge_expired_activity_events,
 )
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
+from comicarr.app.core.jobs import JOBS
 from comicarr.app.core.tables import activity_events, metadata
-from comicarr.app.system import service as system_service
 
 
 @pytest.fixture(autouse=True)
@@ -95,6 +94,6 @@ def test_purge_does_not_touch_empty_table():
     assert _remaining_subject_ids() == set()
 
 
-def test_scheduler_job_name_matches_retention_module():
+def test_scheduler_knows_the_retention_job():
     assert JOB_ID == "activity_retention"
-    assert system_service.SCHEDULER_JOB_NAMES[JOB_ID] == JOB_NAME
+    assert JOB_ID in JOBS

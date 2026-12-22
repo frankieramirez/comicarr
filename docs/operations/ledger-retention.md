@@ -95,7 +95,7 @@ or Settings control.
 
 - Registered via `_add_recurring_job` in `comicarr/app/core/lifecycle.py` with id
   `ledger_retention`
-- Display name in `SCHEDULER_JOB_NAMES`: **Ledger Retention**
+- Display name in `comicarr/app/core/jobs.py`: **Ledger Retention**
   (`comicarr/app/system/service.py`)
 - Independent of `SEARCH_INTERVAL`, DB Updater, and narrative retention
 

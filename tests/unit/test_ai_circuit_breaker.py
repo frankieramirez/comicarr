@@ -11,9 +11,6 @@
 
 import threading
 import time
-from unittest.mock import patch
-
-import pytest
 
 from comicarr.app.ai.circuit_breaker import (
     STATE_CLOSED,
