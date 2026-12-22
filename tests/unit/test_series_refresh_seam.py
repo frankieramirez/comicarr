@@ -161,6 +161,48 @@ def test_comic_refresh_adds_new_issues_and_restores_existing_status(engine, fake
     fakes.emit.assert_not_called()
 
 
+def test_comic_refresh_keeps_a_skip_the_user_chose_for_an_upcoming_issue(engine, fakes):
+    _insert_comic(engine)
+    with engine.begin() as conn:
+        for issue_id, number, intent, status in (
+            ("u1", "1", "skipped", "Skipped"),
+            ("u2", "2", "ignored", "Skipped"),
+            ("u3", "3", None, "Skipped"),
+        ):
+            conn.execute(
+                issues.insert(),
+                {
+                    "IssueID": issue_id,
+                    "ComicID": "100",
+                    "ComicName": "Absolute Batman",
+                    "Issue_Number": number,
+                    "IssueDate": "2099-01-01",
+                    "ReleaseDate": "2099-01-01",
+                    "Status": status,
+                    "AcquisitionIntent": intent,
+                },
+            )
+    fakes.add.return_value = {
+        "status": "complete",
+        "issuedata": [
+            _issue_data("100", "u1", "1", "2099-01-01"),
+            _issue_data("100", "u2", "2", "2099-01-01"),
+            _issue_data("100", "u3", "3", "2099-01-01"),
+        ],
+        "anndata": None,
+    }
+
+    series_refresh.refresh_series_metadata(["100"], calledfrom="dupechk")
+
+    rows = _issues_by_id(engine, "100")
+    # An explicit Skip/Ignore survives the delete-and-reinsert refresh.
+    assert (rows["u1"]["Status"], rows["u1"]["AcquisitionIntent"]) == ("Skipped", "skipped")
+    assert (rows["u2"]["Status"], rows["u2"]["AcquisitionIntent"]) == ("Skipped", "ignored")
+    # A policy Skipped upcoming issue is still re-derived (AUTOWANT_UPCOMING).
+    assert rows["u3"]["Status"] == "Wanted"
+    assert rows["u3"]["AcquisitionIntent"] is None
+
+
 def test_comic_refresh_failure_keeps_issue_rows_and_emits_failed(engine, fakes):
     _insert_comic(engine)
     with engine.begin() as conn:

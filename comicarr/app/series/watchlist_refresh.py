@@ -42,6 +42,14 @@ from comicarr.app.series import service as series_service
 from comicarr.app.system import service as system_service
 
 
+def _explicit_intent(row):
+    """The user's explicit acquisition intent on a pre-refresh row, or None for policy."""
+    value = (row or {}).get("AcquisitionIntent")
+    if not value or str(value).lower() == "policy":
+        return None
+    return str(value).lower()
+
+
 def run_refresh_queue(queue, ledger=None, maintenance=None):
     from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController, maintenance_retry_delay
     from comicarr.app.acquisition.models import ItemOutcome
@@ -506,7 +514,10 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                                         else:
                                             newVAL = {"Status": issue["Status"]}
 
-                                    if all([issuenew["Status"] is None, issue["Status"] == "Skipped"]):
+                                    intent = _explicit_intent(issue)
+                                    if intent is None and all(
+                                        [issuenew["Status"] is None, issue["Status"] == "Skipped"]
+                                    ):
                                         if issuenew["ReleaseDate"] == "0000-00-00":
                                             dk = re.sub("-", "", issue["IssueDate"]).strip()
                                         else:
@@ -557,6 +568,13 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                                                     newVAL = {"Status": "Wanted"}
                                                 else:
                                                     newVAL = {"Status": "Skipped"}
+
+                                    if intent is not None:
+                                        # The refresh deletes and re-inserts the rows; carry the
+                                        # user's own Want/Skip/Ignore over instead of re-deriving it.
+                                        if newVAL is None:
+                                            newVAL = {"Status": issue["Status"]}
+                                        newVAL["AcquisitionIntent"] = intent
 
                                     if newVAL is not None:
                                         if issue["IssueDate_Edit"] is not None:
