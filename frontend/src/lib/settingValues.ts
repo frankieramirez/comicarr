@@ -57,6 +57,10 @@ export function settingRefusalMessage(refusal: SettingRefusal): string | null {
     }
     case "setting_not_whole_number":
       return t`Enter a whole number.`;
+    case "ddl_priority_order_invalid": {
+      const mirrors = String(params.mirrors ?? "");
+      return t`List each GetComics mirror once: ${ph({ mirrors })}.`;
+    }
     case "mangadex_language_unknown": {
       const codes = String(params.codes ?? "");
       return t`Unknown MangaDex language code: ${ph({ codes })}. Use codes like en, ja or pt-br.`;

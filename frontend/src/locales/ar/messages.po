@@ -4387,6 +4387,10 @@ msgstr "احصل على مفتاح API من https://comicvine.gamespot.com/api/"
 msgid "Get your Client ID from https://myanimelist.net/apiconfig"
 msgstr "احصل على معرّف العميل من https://myanimelist.net/apiconfig"
 
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "GetComics server"
+msgstr "خادم GetComics"
+
 #: src/pages/SettingsPage.tsx
 msgid "Getting files"
 msgstr "جلب الملفات"
@@ -5209,6 +5213,10 @@ msgstr "السبب المرجّح: {cause}"
 msgid "List"
 msgstr "قائمة"
 
+#: src/lib/settingValues.ts
+msgid "List each GetComics mirror once: {mirrors}."
+msgstr "اذكر كل مرآة من مرايا GetComics مرة واحدة: {mirrors}."
+
 #: src/components/series/SeriesTable.tsx
 #: src/pages/SearchPage.tsx
 msgid "List view"
@@ -5640,6 +5648,14 @@ msgstr "تم نسخ نقطة نهاية MCP"
 msgid "MCP is on. Regenerating this key disconnects every connected MCP agent at once; each one needs the new key."
 msgstr "MCP مفعّل. إعادة إنشاء هذا المفتاح تفصل كل وكلاء MCP المتصلين دفعة واحدة؛ ويحتاج كل منهم إلى المفتاح الجديد."
 
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "MediaFire"
+msgstr "MediaFire"
+
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "Mega"
+msgstr "Mega"
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Members are at different stages — select the rows you mean."
 msgstr "الأعضاء في مراحل مختلفة — حدد الصفوف التي تقصدها."
@@ -5727,6 +5743,10 @@ msgstr "يجب أن يكون الحد الأدنى للحجم رقمًا موج�
 #: src/pages/SettingsPage.tsx
 msgid "Minimum size must be less than maximum size"
 msgstr "يجب أن يكون الحد الأدنى للحجم أقل من الحد الأقصى"
+
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "Mirror order"
+msgstr "ترتيب المرايا"
 
 #: src/components/queue/WantedBySeries.tsx
 #: src/components/series/MangaVolumes.tsx
@@ -5822,10 +5842,12 @@ msgstr "نقل {name} للأسفل"
 msgid "Move {name} up"
 msgstr "نقل {name} للأعلى"
 
+#: src/components/settings/DdlMirrorOrder.tsx
 #: src/components/settings/ProviderOrderSettings.tsx
 msgid "Move {provider} down"
 msgstr "نقل {provider} للأسفل"
 
+#: src/components/settings/DdlMirrorOrder.tsx
 #: src/components/settings/ProviderOrderSettings.tsx
 msgid "Move {provider} up"
 msgstr "نقل {provider} للأعلى"
@@ -6879,6 +6901,10 @@ msgstr "اختر سلسلة لـ {title}"
 #: src/components/releases/MyReleasesView.tsx
 msgid "Pick All or clear the filter to see the whole week."
 msgstr "اختر «الكل» أو امسح عامل التصفية لرؤية الأسبوع كاملًا."
+
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "Pixeldrain"
+msgstr "Pixeldrain"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Place imported files in the library"
@@ -9262,6 +9288,10 @@ msgstr "تعذّر إكمال الاستجابة."
 msgid "The review queue is clear. Scan the watched inbox to check for new files."
 msgstr "قائمة المراجعة خالية. افحص صندوق الوارد المراقَب للتحقق من وجود ملفات جديدة."
 
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "The saved order doesn't list each mirror exactly once. Move a mirror and save to store the order shown."
+msgstr "الترتيب المحفوظ لا يذكر كل مرآة مرة واحدة بالضبط. انقل مرآة واحفظ لتخزين الترتيب المعروض."
+
 #: src/components/activity/health/HealthView.tsx
 msgid "The scheduler isn't running, so no background jobs are scheduled."
 msgstr "المجدول لا يعمل، لذا لا توجد مهام خلفية مجدولة."
@@ -10265,6 +10295,10 @@ msgstr "ما الجديد"
 #: src/components/layout/Layout.tsx
 msgid "What's New failed to load"
 msgstr "تعذّر تحميل «ما الجديد»"
+
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "When a GetComics post offers several download links, Comicarr tries them in this order."
+msgstr "عندما يوفّر منشور GetComics عدة روابط تنزيل، يجرّبها Comicarr بهذا الترتيب."
 
 #: src/components/settings/AboutTab.tsx
 msgid "When enabled, Comicarr checks for new releases automatically on a schedule. Turn off to stop automatic checks; you can still use Check now."

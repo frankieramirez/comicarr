@@ -108,6 +108,55 @@ class TestMangaDexLists:
         assert result["params"] == {"ratings": "spicy"}
 
 
+class TestDdlMirrorOrder:
+    def test_an_order_naming_each_mirror_once_is_stored_as_json(self):
+        ctx = _ctx()
+
+        result = system_service.update_config(ctx, {"ddl_priority_order": "Main, mega,mediafire , pixeldrain"})
+
+        assert result == {"success": True}
+        ctx.config.apply_transaction.assert_called_once_with(
+            {"DDL_PRIORITY_ORDER": '["main", "mega", "mediafire", "pixeldrain"]'}
+        )
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "",
+            "main",
+            "main, main, mega, mediafire",
+            "main, mega, mediafire, example",
+            "main, mega, mediafire, pixeldrain, mega",
+            ["main", "mega", "mediafire", "pixeldrain"],
+            None,
+        ],
+    )
+    def test_anything_else_is_refused(self, value):
+        ctx = _ctx()
+
+        result = system_service.update_config(ctx, {"ddl_priority_order": value})
+
+        assert result["code"] == "ddl_priority_order_invalid"
+        assert result["field"] == "ddl_priority_order"
+        ctx.config.apply_transaction.assert_not_called()
+
+
+class TestDdlMirrorOrderRead:
+    @pytest.mark.parametrize(
+        ("stored", "shown"),
+        [
+            (["mega", "mediafire", "pixeldrain", "main"], "mega, mediafire, pixeldrain, main"),
+            ([], ""),
+        ],
+    )
+    def test_a_stored_list_is_read_as_text(self, stored, shown):
+        assert system_service.get_safe_config(_ctx(DDL_PRIORITY_ORDER=stored))["ddl_priority_order"] == shown
+
+    @pytest.mark.parametrize("stored", [{"main": 1}, "main", ["main", 1]])
+    def test_anything_but_a_list_of_names_is_left_out(self, stored):
+        assert "ddl_priority_order" not in system_service.get_safe_config(_ctx(DDL_PRIORITY_ORDER=stored))
+
+
 class TestDiscord:
     def test_turning_on_without_a_webhook_is_refused(self):
         result = check_setting_values(_ctx().config, {"DISCORD_ENABLED": True})

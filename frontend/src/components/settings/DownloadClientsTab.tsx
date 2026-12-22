@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { SectionHeader } from "@/components/ui/section-header";
+import { DdlMirrorOrder } from "./DdlMirrorOrder";
 import { SettingGroup } from "./SettingGroup";
 import { SettingField } from "./SettingField";
 import {
@@ -554,12 +555,18 @@ function ClientFields({
       );
     case "ddl":
       return (
-        <p className="text-[13px] text-foreground-2">
-          <Trans>
-            Built in. Comicarr downloads GetComics, Mega, MediaFire and
-            Pixeldrain links itself, so there is nothing to connect.
-          </Trans>
-        </p>
+        <div className="grid gap-3">
+          <p className="text-[13px] text-foreground-2">
+            <Trans>
+              Built in. Comicarr downloads GetComics, Mega, MediaFire and
+              Pixeldrain links itself, so there is nothing to connect.
+            </Trans>
+          </p>
+          <DdlMirrorOrder
+            value={formData.ddl_priority_order}
+            onChange={(v) => onChange("ddl_priority_order", v)}
+          />
+        </div>
       );
     case "blackhole":
       return (

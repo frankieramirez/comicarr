@@ -4387,6 +4387,10 @@ msgstr "在 https://comicvine.gamespot.com/api/ 获取你的 API 密钥"
 msgid "Get your Client ID from https://myanimelist.net/apiconfig"
 msgstr "在 https://myanimelist.net/apiconfig 获取你的客户端 ID"
 
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "GetComics server"
+msgstr "GetComics 服务器"
+
 #: src/pages/SettingsPage.tsx
 msgid "Getting files"
 msgstr "获取文件"
@@ -5209,6 +5213,10 @@ msgstr "可能的原因：{cause}"
 msgid "List"
 msgstr "列表"
 
+#: src/lib/settingValues.ts
+msgid "List each GetComics mirror once: {mirrors}."
+msgstr "每个 GetComics 镜像只列一次：{mirrors}。"
+
 #: src/components/series/SeriesTable.tsx
 #: src/pages/SearchPage.tsx
 msgid "List view"
@@ -5640,6 +5648,14 @@ msgstr "MCP 端点已复制"
 msgid "MCP is on. Regenerating this key disconnects every connected MCP agent at once; each one needs the new key."
 msgstr "MCP 已开启。重新生成此密钥会立即断开所有已连接的 MCP 代理；每个代理都需要新密钥。"
 
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "MediaFire"
+msgstr "MediaFire"
+
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "Mega"
+msgstr "Mega"
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Members are at different stages — select the rows you mean."
 msgstr "成员处于不同阶段 — 请选择你要处理的行。"
@@ -5727,6 +5743,10 @@ msgstr "最小大小必须是正数"
 #: src/pages/SettingsPage.tsx
 msgid "Minimum size must be less than maximum size"
 msgstr "最小大小必须小于最大大小"
+
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "Mirror order"
+msgstr "镜像顺序"
 
 #: src/components/queue/WantedBySeries.tsx
 #: src/components/series/MangaVolumes.tsx
@@ -5822,10 +5842,12 @@ msgstr "下移 {name}"
 msgid "Move {name} up"
 msgstr "上移 {name}"
 
+#: src/components/settings/DdlMirrorOrder.tsx
 #: src/components/settings/ProviderOrderSettings.tsx
 msgid "Move {provider} down"
 msgstr "下移 {provider}"
 
+#: src/components/settings/DdlMirrorOrder.tsx
 #: src/components/settings/ProviderOrderSettings.tsx
 msgid "Move {provider} up"
 msgstr "上移 {provider}"
@@ -6879,6 +6901,10 @@ msgstr "为 {title} 选择系列"
 #: src/components/releases/MyReleasesView.tsx
 msgid "Pick All or clear the filter to see the whole week."
 msgstr "选择“全部”或清除筛选，即可查看整周。"
+
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "Pixeldrain"
+msgstr "Pixeldrain"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Place imported files in the library"
@@ -9262,6 +9288,10 @@ msgstr "无法完成响应。"
 msgid "The review queue is clear. Scan the watched inbox to check for new files."
 msgstr "审核队列已清空。扫描监控的收件箱以检查新文件。"
 
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "The saved order doesn't list each mirror exactly once. Move a mirror and save to store the order shown."
+msgstr "已保存的顺序没有让每个镜像恰好出现一次。移动一个镜像并保存，即可保存显示的顺序。"
+
 #: src/components/activity/health/HealthView.tsx
 msgid "The scheduler isn't running, so no background jobs are scheduled."
 msgstr "调度器未运行，因此没有安排任何后台任务。"
@@ -10265,6 +10295,10 @@ msgstr "新内容"
 #: src/components/layout/Layout.tsx
 msgid "What's New failed to load"
 msgstr "无法加载新内容"
+
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "When a GetComics post offers several download links, Comicarr tries them in this order."
+msgstr "当 GetComics 帖子提供多个下载链接时，Comicarr 会按此顺序尝试。"
 
 #: src/components/settings/AboutTab.tsx
 msgid "When enabled, Comicarr checks for new releases automatically on a schedule. Turn off to stop automatic checks; you can still use Check now."

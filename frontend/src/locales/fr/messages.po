@@ -4387,6 +4387,10 @@ msgstr "Obtenez votre clé d’API sur https://comicvine.gamespot.com/api/"
 msgid "Get your Client ID from https://myanimelist.net/apiconfig"
 msgstr "Obtenez votre Client ID sur https://myanimelist.net/apiconfig"
 
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "GetComics server"
+msgstr "Serveur GetComics"
+
 #: src/pages/SettingsPage.tsx
 msgid "Getting files"
 msgstr "Récupération des fichiers"
@@ -5209,6 +5213,10 @@ msgstr "Cause probable : {cause}"
 msgid "List"
 msgstr "Liste"
 
+#: src/lib/settingValues.ts
+msgid "List each GetComics mirror once: {mirrors}."
+msgstr "Indiquez chaque miroir GetComics une seule fois : {mirrors}."
+
 #: src/components/series/SeriesTable.tsx
 #: src/pages/SearchPage.tsx
 msgid "List view"
@@ -5640,6 +5648,14 @@ msgstr "Point de terminaison MCP copié"
 msgid "MCP is on. Regenerating this key disconnects every connected MCP agent at once; each one needs the new key."
 msgstr "MCP est activé. Régénérer cette clé déconnecte d’un coup tous les agents MCP connectés ; chacun aura besoin de la nouvelle clé."
 
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "MediaFire"
+msgstr "MediaFire"
+
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "Mega"
+msgstr "Mega"
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Members are at different stages — select the rows you mean."
 msgstr "Les éléments sont à des étapes différentes : sélectionnez les lignes concernées."
@@ -5727,6 +5743,10 @@ msgstr "La taille minimale doit être un nombre positif"
 #: src/pages/SettingsPage.tsx
 msgid "Minimum size must be less than maximum size"
 msgstr "La taille minimale doit être inférieure à la taille maximale"
+
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "Mirror order"
+msgstr "Ordre des miroirs"
 
 #: src/components/queue/WantedBySeries.tsx
 #: src/components/series/MangaVolumes.tsx
@@ -5822,10 +5842,12 @@ msgstr "Descendre {name}"
 msgid "Move {name} up"
 msgstr "Monter {name}"
 
+#: src/components/settings/DdlMirrorOrder.tsx
 #: src/components/settings/ProviderOrderSettings.tsx
 msgid "Move {provider} down"
 msgstr "Descendre {provider}"
 
+#: src/components/settings/DdlMirrorOrder.tsx
 #: src/components/settings/ProviderOrderSettings.tsx
 msgid "Move {provider} up"
 msgstr "Monter {provider}"
@@ -6879,6 +6901,10 @@ msgstr "Choisir une série pour {title}"
 #: src/components/releases/MyReleasesView.tsx
 msgid "Pick All or clear the filter to see the whole week."
 msgstr "Choisissez Tout ou effacez le filtre pour voir toute la semaine."
+
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "Pixeldrain"
+msgstr "Pixeldrain"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Place imported files in the library"
@@ -9262,6 +9288,10 @@ msgstr "La réponse n’a pas pu être terminée."
 msgid "The review queue is clear. Scan the watched inbox to check for new files."
 msgstr "La file de vérification est vide. Analysez la boîte surveillée pour chercher de nouveaux fichiers."
 
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "The saved order doesn't list each mirror exactly once. Move a mirror and save to store the order shown."
+msgstr "L’ordre enregistré ne cite pas chaque miroir exactement une fois. Déplacez un miroir puis enregistrez pour conserver l’ordre affiché."
+
 #: src/components/activity/health/HealthView.tsx
 msgid "The scheduler isn't running, so no background jobs are scheduled."
 msgstr "Le planificateur n’est pas en marche : aucune tâche de fond n’est planifiée."
@@ -10265,6 +10295,10 @@ msgstr "Nouveautés"
 #: src/components/layout/Layout.tsx
 msgid "What's New failed to load"
 msgstr "Impossible de charger les nouveautés"
+
+#: src/components/settings/DdlMirrorOrder.tsx
+msgid "When a GetComics post offers several download links, Comicarr tries them in this order."
+msgstr "Quand une publication GetComics propose plusieurs liens de téléchargement, Comicarr les essaie dans cet ordre."
 
 #: src/components/settings/AboutTab.tsx
 msgid "When enabled, Comicarr checks for new releases automatically on a schedule. Turn off to stop automatic checks; you can still use Check now."

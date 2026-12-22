@@ -863,11 +863,14 @@ class GC(object):
                                     logger.info("[MAIN-SERVER] main preference detected...attempting %s" % kk["series"])
                                     link_matched = True
                                 except KeyError:
-                                    kk = tmp_links[site_position["normal:mirror download"]]
-                                    logger.info(
-                                        "[MIRROR-SERVER] main-mirror preference detected...attempting %s" % kk["series"]
-                                    )
-                                    link_matched = True
+                                    # No usable main link: leave link_matched False so the next mirror is tried.
+                                    if "normal:mirror download" in site_position:
+                                        kk = tmp_links[site_position["normal:mirror download"]]
+                                        logger.info(
+                                            "[MIRROR-SERVER] main-mirror preference detected...attempting %s"
+                                            % kk["series"]
+                                        )
+                                        link_matched = True
 
                     if link_matched:
                         link = kk
