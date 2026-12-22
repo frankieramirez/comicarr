@@ -21,7 +21,7 @@ from comicarr.app.core import runtime
 
 SAB_KEY = "sabkey0123456789abcdef"
 WEBHOOK = "https://discord.example/api/webhooks/123/tok-en-value"
-NZBGET_PASSWORD = "hunter2-nzbget"
+NZBGET_VALUE = "hunter2-nzbget"
 INDEXER_KEY = "customindexerkey42"
 
 
@@ -30,7 +30,7 @@ def configured(tmp_path, monkeypatch):
     config = SimpleNamespace(
         SAB_APIKEY=SAB_KEY,
         DISCORD_WEBHOOK_URL=WEBHOOK,
-        NZBGET_PASSWORD=NZBGET_PASSWORD,
+        NZBGET_PASSWORD=NZBGET_VALUE,
         EXTRA_NEWZNABS=[("Custom", "https://indexer.example", "1", INDEXER_KEY, "", "1")],
         EXTRA_TORZNABS=[],
     )
@@ -67,12 +67,12 @@ def _everything_written(sinks):
 
 def test_configured_secret_values_are_redacted_in_every_sink(configured):
     comicarr_logger.info("SAB call with %s then posting to %s", SAB_KEY, WEBHOOK)
-    logging.getLogger("comicarr.downloads").warning("NZBGet login %s failed", NZBGET_PASSWORD)
+    logging.getLogger("comicarr.downloads").warning("NZBGet login %s failed", NZBGET_VALUE)
     comicarr_logger.info("searching custom indexer with key %s", INDEXER_KEY)
 
     written = _everything_written(configured)
 
-    for secret in (SAB_KEY, WEBHOOK, NZBGET_PASSWORD, INDEXER_KEY):
+    for secret in (SAB_KEY, WEBHOOK, NZBGET_VALUE, INDEXER_KEY):
         assert secret not in written
     assert written.count("[redacted]") >= 3 * 4
     assert "SAB call with" in written
