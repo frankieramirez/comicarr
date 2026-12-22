@@ -232,7 +232,7 @@ function ImportSummary({
 
   return (
     <div
-      className="rounded-lg border border-[var(--status-active)]/40 bg-[var(--status-active)]/10 px-3.5 py-3 text-[12px] text-foreground"
+      className="rounded-lg border border-status-active/40 bg-status-active/10 px-3.5 py-3 text-[12px] text-foreground"
       role="status"
     >
       <Trans>

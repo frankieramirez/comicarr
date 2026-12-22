@@ -10,20 +10,20 @@ import {
   Search,
   Wrench,
 } from "lucide-react";
+import { TONE_TEXT } from "@/lib/tone";
+import { StatusDot } from "@/components/ui/status-dot";
+import { SectionHeader } from "@/components/ui/section-header";
 import {
   BATCH_REASONS_TOAST_MS,
   actionLabel,
   batchFailureLines,
   batchFailureTitle,
-  stageAccent,
+  stageTone,
   type AttentionCause,
   type BandAction,
 } from "@/components/activity/timeline";
 import { StopWantingDialog } from "@/components/activity/attention/StopWantingDialog";
-import {
-  PanelUnavailable,
-  SectionHeader,
-} from "@/components/dashboard/DashboardPanel";
+import { PanelUnavailable } from "@/components/dashboard/DashboardPanel";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -142,8 +142,10 @@ function CauseRow({
       data-testid="needs-attention-cause"
     >
       <Icon
-        className="size-[18px] shrink-0 self-start mt-0.5"
-        style={{ color: stageAccent(cause.stage) }}
+        className={cn(
+          "size-[18px] shrink-0 self-start mt-0.5",
+          TONE_TEXT[stageTone(cause.stage)],
+        )}
         aria-hidden="true"
       />
       <div className="min-w-0 flex-1 max-sm:basis-[calc(100%-32px)]">
@@ -231,8 +233,7 @@ function BlockerRow({
       data-testid="needs-attention-blocker"
     >
       <Icon
-        className="size-[18px] shrink-0 self-start mt-0.5"
-        style={{ color: "var(--status-paused)" }}
+        className="size-[18px] shrink-0 self-start mt-0.5 text-status-paused"
         aria-hidden="true"
       />
       <div className="min-w-0 flex-1 max-sm:basis-[calc(100%-32px)]">
@@ -382,11 +383,7 @@ export default function NeedsAttentionBand() {
       <section data-testid="needs-attention-empty">
         <SectionHeader title={t`Needs you`} />
         <div className="flex items-center gap-2 py-2 text-sm text-foreground-2">
-          <span
-            className="size-1.5 rounded-full"
-            style={{ background: "var(--status-active)" }}
-            aria-hidden="true"
-          />
+          <StatusDot tone="active" />
           <Trans>Nothing needs you</Trans>
         </div>
       </section>

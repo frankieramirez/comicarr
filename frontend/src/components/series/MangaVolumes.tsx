@@ -10,6 +10,7 @@ import { useToast } from "@/components/ui/toast";
 import { useSetMangaVolumeEnd } from "@/hooks/useSeries";
 import { formatNumber } from "@/lib/intl";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
+import { COVERAGE_FILL } from "@/lib/tone";
 import { cn } from "@/lib/utils";
 import type { MangaCoverageKind, MangaProgress, MangaVolume } from "@/types";
 
@@ -20,20 +21,6 @@ import type { MangaCoverageKind, MangaProgress, MangaVolume } from "@/types";
  * have, solid for its own file and lighter when it is inside a volume file.
  * Amber is a hole below the highest chapter you have.
  */
-
-const KIND_COLOR: Record<MangaCoverageKind, string> = {
-  chapter: "var(--status-downloaded)",
-  // Lighter than a chapter file through opacity (KIND_OPACITY).
-  volume: "var(--status-downloaded)",
-  inFlight: "var(--in-flight)",
-  gap: "var(--status-paused)",
-  wanted: "var(--status-wanted)",
-  notWanted: "var(--surface-3)",
-};
-
-const KIND_OPACITY: Partial<Record<MangaCoverageKind, number>> = {
-  volume: 0.5,
-};
 
 function kindLabel(kind: MangaCoverageKind): string {
   switch (kind) {
@@ -79,11 +66,8 @@ export function MangaCoverageStrip({
         <div
           key={`${segment.kind}-${segment.from}`}
           title={`${kindLabel(segment.kind)}: ${segmentRange(segment.from, segment.to)}`}
-          style={{
-            flexGrow: segment.count,
-            background: KIND_COLOR[segment.kind],
-            opacity: KIND_OPACITY[segment.kind],
-          }}
+          className={COVERAGE_FILL[segment.kind]}
+          style={{ flexGrow: segment.count }}
         />
       ))}
     </div>
@@ -121,7 +105,6 @@ export function MangaCoverageBar({ progress }: { progress: MangaProgress }) {
           <Stat
             value={formatNumber(progress.chaptersGap)}
             label={t`missing before your latest chapter`}
-            color="var(--status-paused)"
           />
         )}
       </dl>
@@ -137,11 +120,10 @@ export function MangaCoverageBar({ progress }: { progress: MangaProgress }) {
             <span key={kind} className="inline-flex items-center gap-1.5">
               <span
                 aria-hidden="true"
-                className="inline-block size-2 rounded-sm"
-                style={{
-                  background: KIND_COLOR[kind],
-                  opacity: KIND_OPACITY[kind],
-                }}
+                className={cn(
+                  "inline-block size-2 rounded-sm",
+                  COVERAGE_FILL[kind],
+                )}
               />
               {kindLabel(kind)}
             </span>
@@ -156,24 +138,11 @@ export function MangaCoverageBar({ progress }: { progress: MangaProgress }) {
   );
 }
 
-function Stat({
-  value,
-  label,
-  color,
-}: {
-  value: string;
-  label: string;
-  color?: string;
-}) {
+function Stat({ value, label }: { value: string; label: string }) {
   return (
     <div className="flex items-baseline gap-1.5">
       <dt className="sr-only">{label}</dt>
-      <dd
-        className="font-mono text-[15px] font-semibold"
-        style={color ? { color } : undefined}
-      >
-        {value}
-      </dd>
+      <dd className="font-mono text-[15px] font-semibold">{value}</dd>
       <span aria-hidden="true" className="text-[12px] text-muted-foreground">
         {label}
       </span>
@@ -316,7 +285,7 @@ function RangeText({ volume }: { volume: MangaVolume }) {
       <span className="font-mono">{range}</span>
       {volume.rangeSource === "estimated" && (
         <span
-          className="rounded-sm border border-dashed border-[var(--status-paused)] px-1 text-[10px] text-foreground-2"
+          className="rounded-sm border border-dashed border-status-paused px-1 text-[10px] text-foreground-2"
           title={t`MangaDex doesn't list this volume's chapters`}
         >
           <Trans>estimated</Trans>

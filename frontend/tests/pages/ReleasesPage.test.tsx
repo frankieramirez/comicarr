@@ -432,10 +432,8 @@ describe("ReleasesPage", () => {
     );
     const { container } = render(<ReleasesPage />);
     await screen.findByText("Absolute Batman");
-    const style = container
-      .querySelector('[data-testid="status-dot"]')
-      ?.getAttribute("style");
-    expect(style).toContain("var(--status-wanted)");
+    const dot = container.querySelector('[data-testid="status-dot"]');
+    expect(dot?.className).toContain("bg-status-wanted");
   });
 
   it("offers interactive review for wanted releases", async () => {

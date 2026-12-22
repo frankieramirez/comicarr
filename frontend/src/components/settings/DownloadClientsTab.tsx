@@ -2,6 +2,8 @@ import { ph, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { useId, useState } from "react";
 import { ArrowRight, ChevronDown, Loader2, Plug, Plus, X } from "lucide-react";
+import type { Tone } from "@/lib/tone";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -13,6 +15,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { SectionHeader } from "@/components/ui/section-header";
 import { SettingGroup } from "./SettingGroup";
 import { SettingField } from "./SettingField";
 import {
@@ -128,27 +131,27 @@ function Switch({
 function statusOf(
   card: ClientCard,
   check: ConnectionCheck | undefined,
-): { tone: string; label: string; detail: string | null } {
+): { tone: Tone; label: string; detail: string | null } {
   if (!card.enabled) {
-    return { tone: "var(--muted-foreground)", label: t`Off`, detail: null };
+    return { tone: "muted", label: t`Off`, detail: null };
   }
   if (!check || check.ok === null) {
     return {
-      tone: "var(--muted-foreground)",
+      tone: "muted",
       label: check?.result || t`Not checked yet`,
       detail: null,
     };
   }
   if (!check.ok) {
     return {
-      tone: "var(--status-error)",
+      tone: "error",
       label: t`Unreachable`,
       detail: check.result,
     };
   }
   if (card.client.id === "ddl") {
     return {
-      tone: "var(--status-active)",
+      tone: "active",
       label: t`Ready`,
       detail: t`built in`,
     };
@@ -161,7 +164,7 @@ function statusOf(
       : check.latency_label === "local"
         ? t`local folder`
         : null;
-  return { tone: "var(--status-active)", label: t`Connected`, detail };
+  return { tone: "active", label: t`Connected`, detail };
 }
 
 function sendReleasesLabel(kind: ClientKind, client: string): string {
@@ -669,11 +672,7 @@ function ClientRow({
             status.detail ? `${status.label} · ${status.detail}` : status.label
           }
         >
-          <span
-            aria-hidden="true"
-            className="size-1.5 rounded-full"
-            style={{ background: status.tone }}
-          />
+          <StatusDot tone={status.tone} />
           <span className="text-foreground-2 max-sm:sr-only">
             {status.label}
           </span>
@@ -749,15 +748,7 @@ function ClientRow({
                   t`Save to test these settings.`
                 ) : tested ? (
                   <>
-                    <span
-                      aria-hidden="true"
-                      className="size-1.5 rounded-full"
-                      style={{
-                        background: check.ok
-                          ? "var(--status-active)"
-                          : "var(--status-error)",
-                      }}
-                    />
+                    <StatusDot tone={check.ok ? "active" : "error"} />
                     <span className="font-mono">{tested}</span>
                   </>
                 ) : (
@@ -820,53 +811,47 @@ export function DownloadClientsTab({
   return (
     <div className="space-y-6">
       <section>
-        <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-[15px] font-semibold text-foreground">
-              <Trans>Download clients</Trans>
-            </h2>
-            <p className="mt-0.5 text-[13px] text-foreground-2">
-              <Trans>
-                Where Comicarr sends the releases it picks: one client for each
-                kind of release.
-              </Trans>
-            </p>
-          </div>
-          {addable.length > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button type="button" variant="outline" size="toolbar" />
-                }
-              >
-                <Plus />
-                <Trans>Add client</Trans>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                {groups.map(([kind, label], index) => {
-                  const options = addable.filter((c) => c.kind === kind);
-                  if (!options.length) return null;
-                  return (
-                    <DropdownMenuGroup key={kind}>
-                      {index > 0 && <DropdownMenuSeparator />}
-                      <DropdownMenuLabel className="mono-label">
-                        {label}
-                      </DropdownMenuLabel>
-                      {options.map((client) => (
-                        <DropdownMenuItem
-                          key={client.id}
-                          onClick={() => choose(client)}
-                        >
-                          {client.label}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuGroup>
-                  );
-                })}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </div>
+        <SectionHeader
+          className="mb-3"
+          title={t`Download clients`}
+          description={t`Where Comicarr sends the releases it picks: one client for each kind of release.`}
+          actions={
+            addable.length > 0 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button type="button" variant="outline" size="toolbar" />
+                  }
+                >
+                  <Plus />
+                  <Trans>Add client</Trans>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                  {groups.map(([kind, label], index) => {
+                    const options = addable.filter((c) => c.kind === kind);
+                    if (!options.length) return null;
+                    return (
+                      <DropdownMenuGroup key={kind}>
+                        {index > 0 && <DropdownMenuSeparator />}
+                        <DropdownMenuLabel className="mono-label">
+                          {label}
+                        </DropdownMenuLabel>
+                        {options.map((client) => (
+                          <DropdownMenuItem
+                            key={client.id}
+                            onClick={() => choose(client)}
+                          >
+                            {client.label}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuGroup>
+                    );
+                  })}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )
+          }
+        />
         {cards.length > 0 ? (
           <div
             data-testid="download-client-cards"

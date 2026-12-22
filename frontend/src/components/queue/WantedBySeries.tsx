@@ -3,6 +3,8 @@ import { Trans } from "@lingui/react/macro";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronRight, Search } from "lucide-react";
+import type { Tone } from "@/lib/tone";
+import { StatusDot } from "@/components/ui/status-dot";
 import { FILTER_CHIP } from "@/lib/segmented";
 import KindBadge from "@/components/ui/KindBadge";
 import { Button } from "@/components/ui/button";
@@ -53,10 +55,10 @@ const SORTS = (): { value: WantedSeriesParams["sort"]; label: string }[] => [
   { value: "name", label: t`Name` },
 ];
 
-const BUCKET_COLOR: Record<WantedBucket, string> = {
-  not_found: "var(--status-paused)",
-  searching: "var(--in-flight)",
-  queued: "var(--text-muted)",
+const BUCKET_TONE: Record<WantedBucket, Tone> = {
+  not_found: "paused",
+  searching: "in-flight",
+  queued: "muted",
 };
 
 function WhyCell({
@@ -70,11 +72,7 @@ function WhyCell({
   if (searchPaused && series.why !== "not_found") {
     return (
       <span className="inline-flex items-center gap-1.5 text-[13px]">
-        <span
-          aria-hidden="true"
-          className="size-1.5 shrink-0 rounded-full"
-          style={{ background: "var(--status-paused)" }}
-        />
+        <StatusDot tone="paused" />
         <span
           className="text-foreground"
           title={t`Search paused: ${searchPaused}`}
@@ -86,11 +84,7 @@ function WhyCell({
   }
   return (
     <span className="inline-flex items-center gap-1.5 text-[13px]">
-      <span
-        aria-hidden="true"
-        className="size-1.5 shrink-0 rounded-full"
-        style={{ background: BUCKET_COLOR[series.why] }}
-      />
+      <StatusDot tone={BUCKET_TONE[series.why]} />
       <span
         className={
           series.why === "queued" ? "text-foreground-2" : "text-foreground"

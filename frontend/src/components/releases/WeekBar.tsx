@@ -26,15 +26,17 @@ export default function WeekBar({
         </Button>
       )}
       <div className="inline-flex h-8 items-stretch overflow-hidden rounded-md border border-border-strong">
-        <button
+        <Button
+          variant="ghost"
+          size="icon-sm"
           type="button"
           aria-label={t`Previous week`}
           disabled={!week?.prev}
           onClick={() => week?.prev && onNavigate(week.prev)}
-          className="flex w-8 items-center justify-center text-foreground-2 hover:bg-surface-2 disabled:opacity-40"
+          className="h-auto rounded-none text-foreground-2"
         >
           <ChevronLeft className="size-3.5" />
-        </button>
+        </Button>
         <div
           className="flex min-w-0 items-baseline gap-2 self-center border-x border-border-strong px-3 leading-8"
           aria-live="polite"
@@ -48,15 +50,17 @@ export default function WeekBar({
             </span>
           )}
         </div>
-        <button
+        <Button
+          variant="ghost"
+          size="icon-sm"
           type="button"
           aria-label={t`Next week`}
           disabled={!week?.next}
           onClick={() => week?.next && onNavigate(week.next)}
-          className="flex w-8 items-center justify-center text-foreground-2 hover:bg-surface-2 disabled:opacity-40"
+          className="h-auto rounded-none text-foreground-2"
         >
           <ChevronRight className="size-3.5" />
-        </button>
+        </Button>
       </div>
     </div>
   );

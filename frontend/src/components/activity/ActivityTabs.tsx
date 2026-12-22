@@ -66,7 +66,7 @@ export function ActivityTabs({
         label={t`Needs you`}
         meta={
           attention > 0 ? (
-            <span style={{ color: "var(--status-error)" }}>{attention}</span>
+            <span className="text-status-error">{attention}</span>
           ) : undefined
         }
         onClick={() => navigate("/activity/attention")}
@@ -76,7 +76,7 @@ export function ActivityTabs({
         label={t`Health`}
         meta={
           failingJobs > 0 ? (
-            <span style={{ color: "var(--status-error)" }}>
+            <span className="text-status-error">
               <Trans>{failingJobs} failing</Trans>
             </span>
           ) : undefined

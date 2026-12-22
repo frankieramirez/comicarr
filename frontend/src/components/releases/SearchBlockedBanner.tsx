@@ -32,8 +32,7 @@ export default function SearchBlockedBanner({
     >
       <TriangleAlert
         aria-hidden="true"
-        className="size-4 shrink-0"
-        style={{ color: "var(--status-paused)" }}
+        className="size-4 shrink-0 text-status-paused"
       />
       <div className="min-w-0 flex-1 basis-64">
         <p className="text-sm text-foreground">{TITLES()[blocker.key]}</p>

@@ -2,6 +2,7 @@ import { ph, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { Link } from "react-router-dom";
 import { Inbox, Library } from "lucide-react";
+import { StatusDot } from "@/components/ui/status-dot";
 import { useConfig } from "@/hooks/useConfig";
 import { libraryScanFolders, SETTINGS_FOLDERS } from "@/lib/libraryFolders";
 
@@ -72,13 +73,7 @@ function Source({
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 text-[13px]">
           <span className="font-medium text-foreground">{title}</span>
-          <span
-            aria-hidden="true"
-            className="size-1.5 rounded-full"
-            style={{
-              background: live ? "var(--status-active)" : "var(--text-muted)",
-            }}
-          />
+          <StatusDot tone={live ? "active" : "muted"} />
           <span className="text-muted-foreground">{state}</span>
         </div>
         <div className="truncate font-mono text-[11px] text-foreground-2">

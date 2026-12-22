@@ -5,6 +5,7 @@ import type {
   ConnectionCheck,
   ScheduledJobHealth,
 } from "@/hooks/useAcquisitionHealth";
+import type { Tone } from "@/lib/tone";
 
 /**
  * Activity > Health rows: plain-language background jobs and connections
@@ -13,11 +14,11 @@ import type {
 
 export type HealthTone = "ok" | "warn" | "fail" | "idle";
 
-export const TONE_COLOR: Record<HealthTone, string> = {
-  ok: "var(--status-downloaded)",
-  warn: "var(--status-paused)",
-  fail: "var(--status-error)",
-  idle: "var(--text-muted)",
+export const DOT_TONE: Record<HealthTone, Tone> = {
+  ok: "downloaded",
+  warn: "paused",
+  fail: "error",
+  idle: "muted",
 };
 
 /** Jobs Activity can start early; mirrors RUNNABLE_JOBS on the server. */

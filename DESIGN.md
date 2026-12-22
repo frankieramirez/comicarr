@@ -131,10 +131,15 @@ Each is defined in `:root` and `.dark` and registered as `--color-*`, so
   Headers are 11px uppercase sans, `tracking-[0.04em]`, muted: `GRID_LIST_HEADER`
   from `components/data-table/gridColumns.ts`. A grid list carries `role="table"`,
   `row`, `columnheader` and `cell`, because its divs say nothing on their own.
-- **Section headers.** `SectionHeader` from `components/dashboard/DashboardPanel`
+- **Section headers.** `SectionHeader` from `components/ui/section-header.tsx`
   (`variant="main"` 15px semibold, `variant="rail"` 11px uppercase) with an
-  optional mono meta and a `label ›` link.
-- **Status.** A 6px dot plus plain text (`StatusBadge variant="dot"`), not a
+  optional mono `meta`, a `description`, `actions` and a `label ›` link. A bare
+  `<h2>` is already 15px semibold and a bare `<h3>` 13px, so do not size them.
+- **Buttons.** `Button` for every action, `size="compact"` in dense rows and
+  `size="toolbar"` in headers. A raw `<button>` is only for a control that is not
+  a button to look at, such as a selectable card, a table row or a segment.
+- **Status.** A 6px dot plus plain text (`StatusBadge variant="dot"`, or
+  `StatusDot` from `components/ui/status-dot.tsx` beside your own words), not a
   glowing pill, in dense rows.
 - **Row actions.** `ghost` `compact` buttons at reduced opacity that brighten on
   `group-hover/row` and on focus. One `default` button per screen at most.
@@ -158,10 +163,12 @@ before it merges.
 ### Status
 
 `--status-{active,wanted,downloaded,paused,ended,error,skipped}` and their
-`-bg` pairs are **the** semantic color set — ~163 usages across the app, and the
-only vocabulary `StatusBadge` understands. Reach for these whenever the meaning
-is "this item is in state X". `lib/statusTone.ts` is the lookup; `StatusBadge`
-offers `variant="pill"` (glowing) and `variant="dot"` (dense rows). Do not
+`-bg` pairs are **the** semantic color set, and the only vocabulary `StatusBadge`
+understands. Reach for these whenever the meaning is "this item is in state X".
+They are registered, so write `bg-status-error`, `text-status-paused` or
+`border-status-active/30`; `var(--status-*)` in a component fails the guard. Data
+that maps a state to a colour stores a `Tone` from `lib/tone.ts`, which also holds
+the class for each use. `lib/statusTone.ts` is the lookup from a status word. Do not
 re-map Wanted to `--primary` or Downloaded to `--status-active` at a call site.
 
 That list is exhaustive. There is no `--status-success` and no
@@ -250,7 +257,7 @@ sanctioned effect utilities, all defined in `frontend/src/index.css`. The
   dark-only-token bug got in and stayed in: they bypass Tailwind, so nothing at
   build time can tell you the property doesn't resolve. Prefer a utility class;
   where a token isn't yet Tailwind-registered, `text-[var(--token)]` at least keeps
-  the value in the class layer. 190 inline `style={{` attributes across the
+  the value in the class layer. 53 lines with an inline `style={{` across the
   frontend (down from 251 after the v2 facelift).
 
 - **Do NOT add arbitrary font sizes outside the v2 steps.** v2 text is 11px
@@ -282,7 +289,7 @@ target state — the rules above are the target state.
 
 | Drift | Extent | Impact |
 |-------|--------|--------|
-| `text-[Npx]` off the 11/13/15px steps | 171 usages, 46 files (2026-12-22) | Gated, shrink-only: `scripts/check_font_sizes.py` |
+| `text-[Npx]` off the 11/13/15px steps | 164 usages, 45 files (2026-12-22) | Gated, shrink-only: `scripts/check_font_sizes.py` |
 | Inline `style={{ }}` | 198 attributes, 60 files (2026-12-22) | Tokens bypass the class layer |
 | Radix holdouts | `avatar.tsx`, `bubble.tsx`, `marker.tsx` + 2 deps | Two primitive libraries in one app |
 | `--text-muted` contrast | 2.95:1 both themes | Decorative only; see below |
@@ -337,9 +344,7 @@ grep -rln '@radix-ui' --include='*.tsx' src
 
 1. **Token first.** Add or change the value in `:root` **and** `.dark`.
 2. **Register it** in `@theme inline` as `--color-*` if components should reach it
-   by class name rather than `var()`. The `--status-*` family is currently
-   unregistered, which is why every consumer writes
-   `bg-[var(--status-active-bg)]` instead of `bg-status-active`.
+   by class name rather than `var()`.
 3. **Check both themes.** Toggle light/dark before opening the PR. Most bugs in
    *Known drift* are things that look right in exactly one theme.
 4. **Changeset?** Apply the `CLAUDE.md` test: a visible change an *operator* could

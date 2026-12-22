@@ -1,6 +1,9 @@
 import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { useState, type ReactElement, type ReactNode } from "react";
+import { COVERAGE_FILL } from "@/lib/tone";
+import { cn } from "@/lib/utils";
+import type { MangaCoverageKind } from "@/types";
 import StatusBadge from "@/components/StatusBadge";
 import {
   HoverCard,
@@ -27,24 +30,23 @@ import { MangaCoverageStrip } from "./MangaVolumes";
 function Line({
   label,
   value,
-  color,
-  faded,
+  kind,
 }: {
   label: string;
   value: string;
   /** A swatch matching the series page's coverage colors. */
-  color?: string;
-  /** The lighter swatch the coverage bar uses for chapters inside a volume. */
-  faded?: boolean;
+  kind?: MangaCoverageKind;
 }) {
   return (
     <div className="flex items-baseline justify-between gap-4">
       <dt className="flex items-center gap-1.5 text-foreground-2">
-        {color ? (
+        {kind ? (
           <span
             aria-hidden="true"
-            className="inline-block size-2 shrink-0 rounded-sm"
-            style={{ background: color, opacity: faded ? 0.5 : undefined }}
+            className={cn(
+              "inline-block size-2 shrink-0 rounded-sm",
+              COVERAGE_FILL[kind],
+            )}
           />
         ) : null}
         {label}
@@ -90,26 +92,25 @@ function HaveBreakdownBody({ comicId }: { comicId: string }) {
         <Line
           label={t`Chapters inside those volumes`}
           value={number(data?.summary?.covered)}
-          color="var(--status-downloaded)"
-          faded
+          kind="volume"
         />
         <Line
           label={t`Chapter files`}
           value={number(chapterFiles)}
-          color="var(--status-downloaded)"
+          kind="chapter"
         />
         {inFlight > 0 && (
           <Line
             label={t`Downloading`}
             value={number(inFlight)}
-            color="var(--in-flight)"
+            kind="inFlight"
           />
         )}
         {progress.chaptersGap > 0 && (
           <Line
             label={t`Missing before your latest chapter`}
             value={number(progress.chaptersGap)}
-            color="var(--status-paused)"
+            kind="gap"
           />
         )}
       </dl>

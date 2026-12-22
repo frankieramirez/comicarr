@@ -5,22 +5,22 @@ const TONE = {
   error: {
     role: "alert" as const,
     className:
-      "bg-[var(--status-error-bg)] border-[color-mix(in_oklab,var(--status-error)_30%,transparent)] [&_svg]:text-[var(--status-error)]",
+      "bg-status-error-bg border-status-error/30 [&_svg]:text-status-error",
   },
   warning: {
     role: "alert" as const,
     className:
-      "bg-[var(--status-paused-bg)] border-[color-mix(in_oklab,var(--status-paused)_30%,transparent)] [&_svg]:text-[var(--status-paused)]",
+      "bg-status-paused-bg border-status-paused/30 [&_svg]:text-status-paused",
   },
   success: {
     role: "status" as const,
     className:
-      "bg-[var(--status-active-bg)] border-[color-mix(in_oklab,var(--status-active)_30%,transparent)] [&_svg]:text-[var(--status-active)]",
+      "bg-status-active-bg border-status-active/30 [&_svg]:text-status-active",
   },
   info: {
     role: "status" as const,
     className:
-      "bg-[var(--status-wanted-bg)] border-[color-mix(in_oklab,var(--status-wanted)_30%,transparent)] [&_svg]:text-[var(--status-wanted)]",
+      "bg-status-wanted-bg border-status-wanted/30 [&_svg]:text-status-wanted",
   },
 } as const;
 

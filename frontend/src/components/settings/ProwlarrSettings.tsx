@@ -173,9 +173,9 @@ export function ProwlarrSettings({
             className="flex items-center gap-2 text-[12px]"
           >
             {testResult.success ? (
-              <CheckCircle2 className="h-4 w-4 text-[var(--status-active)]" />
+              <CheckCircle2 className="h-4 w-4 text-status-active" />
             ) : (
-              <XCircle className="h-4 w-4 text-[var(--status-error)]" />
+              <XCircle className="h-4 w-4 text-status-error" />
             )}
             {resultMessage(testResult)}
           </p>

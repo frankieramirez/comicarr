@@ -1,5 +1,7 @@
 import { ph, plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
+import { StatusDot } from "@/components/ui/status-dot";
+import { SectionHeader } from "@/components/ui/section-header";
 import { isSearchableStatus, isWantableStatus } from "@/lib/issueStatus";
 import { formatBytes, formatNumber } from "@/lib/intl";
 import type { ReactNode } from "react";
@@ -7,7 +9,6 @@ import { Link, useParams } from "react-router-dom";
 import { Activity, LibraryBig, Search, Star } from "lucide-react";
 import PageShell from "@/components/layout/PageShell";
 import IssueStatusMenu from "@/components/series/IssueStatusMenu";
-import { SectionHeader } from "@/components/dashboard/DashboardPanel";
 import { ShelfSheet } from "@/components/shelf/ShelfSheet";
 import { Button, buttonVariants } from "@/components/ui/button";
 import ErrorDisplay from "@/components/ui/ErrorDisplay";
@@ -97,16 +98,8 @@ function CandidateRow({ row }: { row: SearchCandidate }) {
         {megabytes(row.size_bytes)}
       </span>
       <span className="flex items-center gap-1.5 whitespace-nowrap text-foreground-2">
-        <span
-          aria-hidden="true"
-          className="size-1.5 rounded-full"
-          style={{
-            background: row.chosen
-              ? "var(--status-downloaded)"
-              : accepted
-                ? "var(--text-muted)"
-                : "var(--status-error)",
-          }}
+        <StatusDot
+          tone={row.chosen ? "downloaded" : accepted ? "muted" : "error"}
         />
         {row.chosen
           ? t`Chosen`
@@ -354,11 +347,7 @@ export default function IssueDetailPage() {
                   className="mt-1.5 flex items-center gap-2 text-[13px] text-foreground"
                   data-testid="issue-cause-line"
                 >
-                  <span
-                    aria-hidden="true"
-                    className="size-1.5 shrink-0 rounded-full"
-                    style={{ background: "var(--status-paused)" }}
-                  />
+                  <StatusDot tone="paused" />
                   {cause.headline}.
                 </p>
               ) : null}

@@ -3,6 +3,7 @@ import type { UpcomingIssue } from "@/types";
 import { isOwnedStatus } from "@/lib/issueStatus";
 import { parseDay } from "@/lib/releaseWeek";
 import { formatDate, formatNumber } from "@/lib/intl";
+import type { Tone } from "@/lib/tone";
 
 /**
  * Where one of this week's releases stands, in the words Releases > Mine
@@ -16,7 +17,7 @@ export interface ReleaseState {
   bucket: ReleaseBucket;
   label: string;
   detail?: string;
-  tone: string;
+  tone: Tone;
   /** Download percent, when the client reports one. */
   progress?: number | null;
   /** Needs you because setup stops every search, not because of this issue. */
@@ -77,7 +78,7 @@ export function releaseState(
     return {
       bucket: "needs_you",
       label: issue.attention,
-      tone: "var(--status-error)",
+      tone: "error",
     };
   }
   if (isOwnedStatus(status)) {
@@ -85,7 +86,7 @@ export function releaseState(
       bucket: "downloaded",
       label: t`Downloaded`,
       detail: landedLabel(issue.downloaded_at, now),
-      tone: "var(--status-downloaded)",
+      tone: "downloaded",
     };
   }
   if (status === "snatched") {
@@ -93,13 +94,13 @@ export function releaseState(
       return {
         bucket: "in_progress",
         label: t`Importing`,
-        tone: "var(--in-flight)",
+        tone: "in-flight",
       };
     }
     return {
       bucket: "in_progress",
       label: t`Downloading`,
-      tone: "var(--in-flight)",
+      tone: "in-flight",
       progress: issue.download?.percent ?? null,
     };
   }
@@ -109,7 +110,7 @@ export function releaseState(
         bucket: "coming_up",
         label: t`Out ${ph({ day: formatDate(parseDay(day), WEEKDAY) })}`,
         detail: searchPaused ? t`search paused` : t`wanted`,
-        tone: "var(--text-muted)",
+        tone: "muted",
       };
     }
     if (searchPaused) {
@@ -117,7 +118,7 @@ export function releaseState(
         bucket: "needs_you",
         label: t`Can't search`,
         detail: searchPaused,
-        tone: "var(--status-paused)",
+        tone: "paused",
         setupBlocked: true,
       };
     }
@@ -125,13 +126,13 @@ export function releaseState(
       bucket: "in_progress",
       label: t`Searching`,
       detail: t`wanted`,
-      tone: "var(--status-wanted)",
+      tone: "wanted",
     };
   }
   return {
     bucket: day && day > today ? "coming_up" : "other",
     label: issue.Status || t`Unknown`,
-    tone: "var(--text-muted)",
+    tone: "muted",
   };
 }
 

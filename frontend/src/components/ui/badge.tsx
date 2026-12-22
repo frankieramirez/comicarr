@@ -23,13 +23,13 @@ const Badge = React.forwardRef<HTMLSpanElement, BadgeProps>(
       default: "border border-border-strong text-muted-foreground",
       secondary: "bg-secondary text-secondary-foreground",
       outline: "border border-input bg-background text-foreground",
-      active: "bg-[var(--status-active-bg)] text-foreground",
-      paused: "bg-[var(--status-paused-bg)] text-foreground",
-      ended: "bg-[var(--status-ended-bg)] text-foreground",
-      error: "bg-[var(--status-error-bg)] text-foreground",
-      wanted: "bg-[var(--status-wanted-bg)] text-foreground",
-      downloaded: "bg-[var(--status-downloaded-bg)] text-foreground",
-      skipped: "bg-[var(--status-skipped-bg)] text-foreground",
+      active: "bg-status-active-bg text-foreground",
+      paused: "bg-status-paused-bg text-foreground",
+      ended: "bg-status-ended-bg text-foreground",
+      error: "bg-status-error-bg text-foreground",
+      wanted: "bg-status-wanted-bg text-foreground",
+      downloaded: "bg-status-downloaded-bg text-foreground",
+      skipped: "bg-status-skipped-bg text-foreground",
     };
 
     return (

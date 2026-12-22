@@ -1,5 +1,6 @@
 import { ph, plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
+import { StatusDot } from "@/components/ui/status-dot";
 import { isInFlightStatus, isOwnedStatus } from "@/lib/issueStatus";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
 import { useCallback, useRef, useState, type UIEvent } from "react";
@@ -879,13 +880,13 @@ export default function SeriesDetailPage() {
   };
 
   const segments = [
-    { key: "have", value: have, color: "var(--status-downloaded)" },
-    { key: "in-flight", value: inFlight, color: "var(--in-flight)" },
-    { key: "wanted", value: wanted, color: "var(--status-wanted)" },
+    { key: "have", value: have, fill: "bg-status-downloaded" },
+    { key: "in-flight", value: inFlight, fill: "bg-in-flight" },
+    { key: "wanted", value: wanted, fill: "bg-status-wanted" },
     {
       key: "rest",
       value: Math.max(0, total - have - inFlight - wanted),
-      color: "var(--surface-3)",
+      fill: "bg-surface-3",
     },
   ].filter((segment) => segment.value > 0);
   const progressSummary = [
@@ -895,10 +896,10 @@ export default function SeriesDetailPage() {
     .filter(Boolean)
     .join(", ");
   const statusTone = isPaused
-    ? "var(--status-paused)"
+    ? "paused"
     : comic.Status?.toLowerCase() === "ended"
-      ? "var(--status-ended)"
-      : "var(--status-active)";
+      ? "ended"
+      : "active";
   const statusWord = isPaused
     ? t`Paused`
     : comic.Status?.toLowerCase() === "ended"
@@ -958,7 +959,8 @@ export default function SeriesDetailPage() {
               segments.map((segment) => (
                 <div
                   key={segment.key}
-                  style={{ flexGrow: segment.value, background: segment.color }}
+                  className={segment.fill}
+                  style={{ flexGrow: segment.value }}
                 />
               ))
             )}
@@ -1073,11 +1075,7 @@ export default function SeriesDetailPage() {
 
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-foreground-2">
                   <span className="inline-flex items-center gap-1.5">
-                    <span
-                      className="size-1.5 rounded-full"
-                      style={{ background: statusTone }}
-                      aria-hidden="true"
-                    />
+                    <StatusDot tone={statusTone} />
                     {statusWord}
                   </span>
                   {(comic.ComicPublisher || comic.ComicYear) && (
@@ -1203,7 +1201,7 @@ export default function SeriesDetailPage() {
                     <DropdownMenuItem
                       disabled={deleteMutation.isPending}
                       onClick={() => void handleDelete()}
-                      className="text-[var(--status-error)]"
+                      className="text-status-error"
                     >
                       <Trash2 />
                       <Trans>Delete</Trans>
@@ -1232,10 +1230,8 @@ export default function SeriesDetailPage() {
                   segments.map((segment) => (
                     <div
                       key={segment.key}
-                      style={{
-                        flexGrow: segment.value,
-                        background: segment.color,
-                      }}
+                      className={segment.fill}
+                      style={{ flexGrow: segment.value }}
                     />
                   ))
                 )}
@@ -1386,14 +1382,15 @@ export default function SeriesDetailPage() {
                     <Trans>Mark on shelf</Trans>
                   </Button>
                 ) : null}
-                <button
+                <Button
+                  variant="ghost"
+                  size="compact"
                   type="button"
                   onClick={() => setSelectedRows(new Set())}
                   disabled={bulkSetIssueStatus.isPending}
-                  className="mono-label transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <Trans>Clear</Trans>
-                </button>
+                </Button>
               </div>
             )}
 
@@ -1914,11 +1911,7 @@ export default function SeriesDetailPage() {
                   </div>
                 )}
                 {searchRun.isError && (
-                  <div
-                    role="alert"
-                    className="mt-3"
-                    style={{ color: "var(--status-error)" }}
-                  >
+                  <div role="alert" className="mt-3 text-status-error">
                     <Trans>
                       Unable to refresh the run outcome. It remains recorded and
                       can be checked from Activity.

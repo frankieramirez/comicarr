@@ -31,7 +31,7 @@ export function ActivityFeedEntry({ entry }: ActivityFeedEntryProps) {
     <div className="flex items-start gap-3 py-3 px-4 border-b border-border last:border-b-0">
       <div className="flex-shrink-0 mt-0.5">
         {entry.success ? (
-          <CheckCircle2 className="h-4 w-4 text-[var(--status-active)]" />
+          <CheckCircle2 className="h-4 w-4 text-status-active" />
         ) : (
           <XCircle className="h-4 w-4 text-destructive" />
         )}

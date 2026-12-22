@@ -18,17 +18,17 @@ const STATUS_CONFIG = () =>
   ({
     owned: {
       label: t`Owned`,
-      dotClass: "bg-[var(--status-downloaded)]",
+      dotClass: "bg-status-downloaded",
       textClass: "text-foreground-2",
     },
     wanted: {
       label: t`Wanted`,
-      dotClass: "bg-[var(--status-wanted)]",
+      dotClass: "bg-status-wanted",
       textClass: "text-foreground-2",
     },
     not_tracked: {
       label: t`Not Tracked`,
-      dotClass: "bg-[var(--status-skipped)]",
+      dotClass: "bg-status-skipped",
       textClass: "text-muted-foreground",
     },
   }) as const;

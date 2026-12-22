@@ -237,7 +237,7 @@ export function SeriesFolder({
             </fieldset>
 
             {error ? (
-              <p role="alert" className="text-sm text-[var(--status-error)]">
+              <p role="alert" className="text-sm text-status-error">
                 {error}
               </p>
             ) : null}

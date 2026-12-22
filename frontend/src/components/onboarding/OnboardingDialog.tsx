@@ -361,15 +361,12 @@ function MigrateStep({
             placeholder="/mylar3"
             className="flex-1 bg-transparent outline-none text-[13px] font-mono placeholder:text-muted-foreground"
           />
-          <button
+          <Button
+            variant="outline"
+            size="compact"
             type="button"
             onClick={() => preview.mutate(path.trim())}
             disabled={preview.isPending || !path.trim()}
-            className="inline-flex items-center gap-1.5 font-mono text-[10px] px-2 py-1 rounded border disabled:opacity-60"
-            style={{
-              borderColor: "var(--border)",
-              color: "var(--muted-foreground)",
-            }}
           >
             {preview.isPending ? (
               <Loader2 className="w-3 h-3 animate-spin" />
@@ -377,7 +374,7 @@ function MigrateStep({
               <SearchCheck className="w-3 h-3" />
             )}
             <Trans>validate</Trans>
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -609,11 +606,7 @@ function DoneStep({
         <Trans>Migration complete</Trans>
       </MonoLabel>
       <div className="flex items-center gap-2 text-[18px] font-semibold tracking-tight">
-        <Check
-          className="w-5 h-5"
-          style={{ color: "var(--status-active)" }}
-          strokeWidth={2.25}
-        />
+        <Check className="w-5 h-5 text-status-active" strokeWidth={2.25} />
         <Trans>Your library is ready.</Trans>
       </div>
       <div className="text-[12px] text-muted-foreground leading-relaxed">

@@ -1,3 +1,5 @@
+import { SectionHeader } from "@/components/ui/section-header";
+
 interface SettingGroupProps {
   title: string;
   description?: string;
@@ -11,14 +13,7 @@ export function SettingGroup({
 }: SettingGroupProps) {
   return (
     <section className="mb-8">
-      <div className="mb-4">
-        <h2 className="text-[15px] font-semibold text-foreground">{title}</h2>
-        {description && (
-          <div className="mt-0.5 text-[13px] leading-relaxed text-foreground-2">
-            {description}
-          </div>
-        )}
-      </div>
+      <SectionHeader title={title} description={description} className="mb-4" />
       <div className="space-y-2">{children}</div>
     </section>
   );

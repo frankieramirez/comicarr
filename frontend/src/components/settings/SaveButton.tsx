@@ -1,5 +1,6 @@
 import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Button } from "@/components/ui/button";
 
 interface SaveButtonProps {
@@ -27,11 +28,7 @@ export function SaveButton({
       aria-label={t`Unsaved changes`}
       className="z-10 flex shrink-0 items-center gap-3 border-t border-border-subtle bg-background px-8 py-3"
     >
-      <span
-        aria-hidden="true"
-        className="size-1.5 rounded-full"
-        style={{ background: "var(--status-wanted)" }}
-      />
+      <StatusDot tone="wanted" />
       <span className="text-[13px] font-medium text-foreground">
         <Trans>Unsaved changes</Trans>
       </span>

@@ -1,5 +1,6 @@
 import { t } from "@lingui/core/macro";
 import type { IssueDisplayState, SeriesStatus } from "@/types/states.generated";
+import type { Tone } from "@/lib/tone";
 
 /**
  * Every issue and series state the backend registry declares
@@ -21,16 +22,14 @@ export type StatusBadgeVariant =
 
 export type StatusTone = {
   key: string;
-  token: string;
+  dot: Tone;
   label: string;
   badgeVariant: StatusBadgeVariant;
-  glowColor: string;
 };
 
 const MUTED: Omit<StatusTone, "key" | "label"> = {
-  token: "var(--muted-foreground)",
+  dot: "muted",
   badgeVariant: "default",
-  glowColor: "var(--muted-foreground)",
 };
 
 const TONES = {
@@ -39,27 +38,24 @@ const TONES = {
     get label() {
       return t`Active`;
     },
-    token: "var(--status-active)",
+    dot: "active",
     badgeVariant: "active",
-    glowColor: "var(--status-active)",
   },
   paused: {
     key: "paused",
     get label() {
       return t`Paused`;
     },
-    token: "var(--status-paused)",
+    dot: "paused",
     badgeVariant: "paused",
-    glowColor: "var(--status-paused)",
   },
   ended: {
     key: "ended",
     get label() {
       return t`Ended`;
     },
-    token: "var(--status-ended)",
+    dot: "ended",
     badgeVariant: "ended",
-    glowColor: "var(--status-ended)",
   },
   loading: {
     key: "loading",
@@ -73,54 +69,48 @@ const TONES = {
     get label() {
       return t`Downloaded`;
     },
-    token: "var(--status-downloaded)",
+    dot: "downloaded",
     badgeVariant: "downloaded",
-    glowColor: "var(--status-downloaded)",
   },
   wanted: {
     key: "wanted",
     get label() {
       return t`Wanted`;
     },
-    token: "var(--status-wanted)",
+    dot: "wanted",
     badgeVariant: "wanted",
-    glowColor: "var(--status-wanted)",
   },
   skipped: {
     key: "skipped",
     get label() {
       return t`Skipped`;
     },
-    token: "var(--status-skipped)",
+    dot: "skipped",
     badgeVariant: "skipped",
-    glowColor: "var(--status-skipped)",
   },
   ignored: {
     key: "ignored",
     get label() {
       return t`Ignored`;
     },
-    token: "var(--status-skipped)",
+    dot: "skipped",
     badgeVariant: "skipped",
-    glowColor: "var(--status-skipped)",
   },
   reserved: {
     key: "reserved",
     get label() {
       return t`Reserved`;
     },
-    token: "var(--status-paused)",
+    dot: "paused",
     badgeVariant: "paused",
-    glowColor: "var(--status-paused)",
   },
   snatched: {
     key: "snatched",
     get label() {
       return t`Snatched`;
     },
-    token: "var(--status-active)",
+    dot: "active",
     badgeVariant: "active",
-    glowColor: "var(--status-active)",
   },
   archived: {
     key: "archived",
@@ -143,9 +133,8 @@ const TONES = {
     get label() {
       return t`Failed`;
     },
-    token: "var(--status-error)",
+    dot: "error",
     badgeVariant: "error",
-    glowColor: "var(--status-error)",
   },
   // A series its metadata provider returned nothing for.
   error: {
@@ -153,18 +142,16 @@ const TONES = {
     get label() {
       return t`Error`;
     },
-    token: "var(--status-error)",
+    dot: "error",
     badgeVariant: "error",
-    glowColor: "var(--status-error)",
   },
   unknown: {
     key: "unknown",
     get label() {
       return t`Unknown`;
     },
-    token: "var(--status-paused)",
+    dot: "paused",
     badgeVariant: "paused",
-    glowColor: "var(--status-paused)",
   },
   // The projection says "Missing" for a wanted issue with no explicit
   // intent; on screen it is Wanted, the word every count uses.
@@ -173,54 +160,48 @@ const TONES = {
     get label() {
       return t`Wanted`;
     },
-    token: "var(--status-wanted)",
+    dot: "wanted",
     badgeVariant: "wanted",
-    glowColor: "var(--status-wanted)",
   },
   queued: {
     key: "queued",
     get label() {
       return t`Queued`;
     },
-    token: "var(--status-paused)",
+    dot: "paused",
     badgeVariant: "paused",
-    glowColor: "var(--status-paused)",
   },
   pending: {
     key: "pending",
     get label() {
       return t`Pending`;
     },
-    token: "var(--status-paused)",
+    dot: "paused",
     badgeVariant: "paused",
-    glowColor: "var(--status-paused)",
   },
   completed: {
     key: "completed",
     get label() {
       return t`Completed`;
     },
-    token: "var(--status-active)",
+    dot: "active",
     badgeVariant: "active",
-    glowColor: "var(--status-active)",
   },
   done: {
     key: "done",
     get label() {
       return t`Done`;
     },
-    token: "var(--status-active)",
+    dot: "active",
     badgeVariant: "active",
-    glowColor: "var(--status-active)",
   },
   "manual review": {
     key: "manual review",
     get label() {
       return t`Manual review`;
     },
-    token: "var(--status-paused)",
+    dot: "paused",
     badgeVariant: "paused",
-    glowColor: "var(--status-paused)",
   },
 } satisfies Record<RegisteredStatusKey, StatusTone> &
   Record<string, StatusTone>;

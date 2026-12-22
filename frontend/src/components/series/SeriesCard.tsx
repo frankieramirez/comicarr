@@ -1,6 +1,7 @@
 import { Trans } from "@lingui/react/macro";
 import { useState, type SyntheticEvent } from "react";
 import { ImageOff } from "lucide-react";
+import { StatusDot } from "@/components/ui/status-dot";
 import { getProgressPercentage, seriesCoverSrc } from "@/lib/series-utils";
 import type { Comic } from "@/types";
 
@@ -59,11 +60,7 @@ export default function SeriesCard({ comic, onClick }: SeriesCardProps) {
         {isPaused && (
           <span className="absolute start-2 top-2 inline-flex items-center gap-1.5 rounded-md bg-background/85 px-1.5 py-0.5 text-[11px] text-foreground backdrop-blur-sm">
             <Trans>
-              <span
-                className="size-1.5 rounded-full"
-                style={{ background: "var(--status-paused)" }}
-                aria-hidden="true"
-              />
+              <StatusDot tone="paused" />
               Paused
             </Trans>
           </span>
@@ -75,11 +72,8 @@ export default function SeriesCard({ comic, onClick }: SeriesCardProps) {
           aria-hidden="true"
         >
           <div
-            className="h-full"
-            style={{
-              width: `${percentage}%`,
-              background: "var(--status-downloaded)",
-            }}
+            className="h-full bg-status-downloaded"
+            style={{ width: `${percentage}%` }}
           />
         </div>
       </div>

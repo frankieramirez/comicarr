@@ -4,6 +4,7 @@ import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, ExternalLink, ImageOff, Plus, X } from "lucide-react";
+import { StatusDot } from "@/components/ui/status-dot";
 import { AiSuggestions } from "@/components/weekly/AiSuggestions";
 import { Button } from "@/components/ui/button";
 import FilterField from "@/components/ui/FilterField";
@@ -285,12 +286,7 @@ export default function IndustryReleasesView({
       {showsManga && (refreshing || manga?.error) && (
         <div
           role="status"
-          className="shrink-0 px-4 pb-2 text-[13px] md:px-8"
-          style={{
-            color: refreshing
-              ? "var(--status-active)"
-              : "var(--muted-foreground)",
-          }}
+          className="shrink-0 px-4 pb-2 text-[13px] text-foreground-2 md:px-8"
         >
           {refreshing
             ? t`Loading this week's manga, manhwa and manhua from MangaUpdates…`
@@ -729,12 +725,10 @@ function WeeklyTable({
               </div>
               <div role="cell">
                 {/* Phones keep only the dot so the title holds half the row. */}
-                <span
-                  role="img"
-                  aria-label={badge.label}
-                  title={badge.label}
-                  className="md:hidden inline-block h-2 w-2 rounded-full"
-                  style={{ backgroundColor: statusTone(badge.status)?.token }}
+                <StatusDot
+                  tone={statusTone(badge.status)?.dot ?? "muted"}
+                  label={badge.label}
+                  className="md:hidden"
                 />
                 <span className={DESKTOP_COL}>
                   {state === "not_in_library" ? (

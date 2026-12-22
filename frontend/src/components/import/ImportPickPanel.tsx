@@ -156,9 +156,7 @@ export default function ImportPickPanel({
     >
       <div className="flex items-start gap-3 border-b border-border-subtle px-4 py-3">
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-[15px] font-semibold text-foreground">
-            {title}
-          </h2>
+          <h2 className="truncate">{title}</h2>
           <p className="mt-0.5 text-xs text-foreground-2">{meta.join(" · ")}</p>
         </div>
         <Button

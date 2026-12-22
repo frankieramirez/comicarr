@@ -13,6 +13,7 @@ import {
   RefreshCw,
   ShieldCheck,
 } from "lucide-react";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Button } from "@/components/ui/button";
 import StatusBadge from "@/components/StatusBadge";
 import { Callout } from "@/components/ui/callout";
@@ -149,6 +150,12 @@ function HealthStatus({
   );
 }
 
+const METRIC_DOT = {
+  ready: "active",
+  warning: "paused",
+  danger: "error",
+} as const;
+
 function Metric({
   label,
   value,
@@ -158,24 +165,14 @@ function Metric({
   value: string | number;
   tone?: Tone;
 }) {
-  const color =
-    tone === "ready"
-      ? "var(--status-active)"
-      : tone === "warning"
-        ? "var(--status-paused)"
-        : tone === "danger"
-          ? "var(--status-error)"
-          : "var(--foreground)";
   return (
     <div className="min-w-0 rounded-lg border px-3 py-2.5">
       <div className="text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
         {label}
       </div>
-      <div
-        className="mt-1 truncate font-mono text-[12px] font-semibold"
-        style={{ color }}
-      >
-        {value}
+      <div className="mt-1 flex items-center gap-1.5 font-mono text-[12px] font-semibold">
+        {tone !== "neutral" && <StatusDot tone={METRIC_DOT[tone]} />}
+        <span className="truncate">{value}</span>
       </div>
     </div>
   );
@@ -690,12 +687,12 @@ export function AcquisitionHealthTab() {
         <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
           {operations.diagnostics.data?.build?.verified ? (
             <span className="inline-flex items-center gap-1">
-              <ShieldCheck className="h-3.5 w-3.5 text-[var(--status-active)]" />
+              <ShieldCheck className="h-3.5 w-3.5 text-status-active" />
               <Trans>Verified build</Trans>
             </span>
           ) : (
             <span className="inline-flex items-center gap-1">
-              <CircleAlert className="h-3.5 w-3.5 text-[var(--status-paused)]" />
+              <CircleAlert className="h-3.5 w-3.5 text-status-paused" />
               <Trans>Build commit is not verified</Trans>
             </span>
           )}
@@ -914,7 +911,7 @@ export function AcquisitionHealthTab() {
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-[13px] font-semibold">
+                  <h3>
                     <Trans>Repair preview</Trans>
                   </h3>
                   <p className="mt-0.5 text-[11px] text-muted-foreground">
@@ -1034,9 +1031,7 @@ export function AcquisitionHealthTab() {
             <article className="space-y-3 rounded-lg border p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-[13px] font-semibold">
-                    {repairHeading(repairState)}
-                  </h3>
+                  <h3>{repairHeading(repairState)}</h3>
                   <p className="mt-0.5 mono-meta">{visibleRun.run_id}</p>
                 </div>
                 <HealthStatus

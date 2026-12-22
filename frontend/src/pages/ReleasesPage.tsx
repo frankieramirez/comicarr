@@ -1,4 +1,5 @@
 import { ph, t } from "@lingui/core/macro";
+import { cn } from "@/lib/utils";
 import { errorText } from "@/lib/api";
 import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -214,15 +215,10 @@ export default function ReleasesPage() {
         <div
           role={weeklyStatus === "error" ? "alert" : "status"}
           aria-live={weeklyStatus === "error" ? "assertive" : "polite"}
-          className="shrink-0 px-8 pb-2 text-[13px]"
-          style={{
-            color:
-              weeklyStatus === "error"
-                ? "var(--status-error)"
-                : weeklyStatus === "running"
-                  ? "var(--status-active)"
-                  : "var(--muted-foreground)",
-          }}
+          className={cn(
+            "shrink-0 px-8 pb-2 text-[13px]",
+            weeklyStatus === "error" ? "text-destructive" : "text-foreground-2",
+          )}
         >
           {refreshMessage}
           {weeklyStatus === "error" &&

@@ -20,10 +20,7 @@ function FileSaveState({ state }: { state: SaveState }) {
   if (state === "saved") {
     return (
       <span className="inline-flex items-center gap-1 text-foreground-2">
-        <Check
-          aria-hidden="true"
-          className="size-3 text-[var(--status-active)]"
-        />
+        <Check aria-hidden="true" className="size-3 text-status-active" />
         <Trans>Saved</Trans>
       </span>
     );

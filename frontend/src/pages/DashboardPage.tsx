@@ -1,13 +1,13 @@
 import { plural, t } from "@lingui/core/macro";
 import { useState, type SubmitEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { SectionHeader } from "@/components/ui/section-header";
 import { useAiStatus } from "@/hooks/useAiStatus";
 import { ArrowUp, RefreshCw } from "lucide-react";
 import {
   PanelBody,
   PanelSkeleton,
   PanelUnavailable,
-  SectionHeader,
 } from "@/components/dashboard/DashboardPanel";
 import {
   MostWanted,
@@ -245,14 +245,15 @@ export default function DashboardPage() {
                     className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
                   />
                   <Kbd className="hidden sm:inline-flex">⌘⇧K</Kbd>
-                  <button
+                  <Button
+                    size="icon-sm"
                     type="submit"
                     aria-label={t`Ask Comicarr`}
                     disabled={!question.trim()}
-                    className="flex size-7 shrink-0 items-center justify-center rounded-control bg-act text-act-foreground disabled:opacity-40"
+                    className="size-7 shrink-0 rounded-control"
                   >
                     <ArrowUp className="size-3.5" />
-                  </button>
+                  </Button>
                 </form>
               </div>
             )}

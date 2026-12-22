@@ -73,7 +73,7 @@ class ErrorBoundary extends React.Component<
             </div>
 
             <div className="p-6 sm:p-8 md:p-10">
-              <p className="mono-label text-[var(--status-error)]">
+              <p className="mono-label text-status-error">
                 <Trans>App error</Trans>
               </p>
               <h1

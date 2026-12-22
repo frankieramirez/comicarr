@@ -292,10 +292,8 @@ describe("ActivityPage", () => {
       useMemoryRouter: true,
     });
     await screen.findByText("Wanted Series");
-    const style = container
-      .querySelector('[data-testid="status-dot"]')
-      ?.getAttribute("style");
-    expect(style).toContain("var(--status-wanted)");
+    const dot = container.querySelector('[data-testid="status-dot"]');
+    expect(dot?.className).toContain("bg-status-wanted");
   });
 
   /**

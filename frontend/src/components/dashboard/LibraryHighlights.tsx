@@ -3,10 +3,10 @@ import { Trans } from "@lingui/react/macro";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ImageOff } from "lucide-react";
+import { SectionHeader } from "@/components/ui/section-header";
 import {
   PanelBody,
   PanelSkeleton,
-  SectionHeader,
 } from "@/components/dashboard/DashboardPanel";
 import { useSeries } from "@/hooks/useSeries";
 import { panelState } from "@/lib/panelState";

@@ -1,5 +1,6 @@
 import { ph, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
+import { StatusDot } from "@/components/ui/status-dot";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import HealthView from "@/components/activity/health/HealthView";
 import { useCallback, useMemo, useState } from "react";
@@ -298,11 +299,7 @@ function InFlightView() {
               item.kind === "run" ? String(item.item_id) : item.release_key
             }
           >
-            <span
-              className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full"
-              style={{ background: "var(--status-active)" }}
-              aria-hidden
-            />
+            <StatusDot tone="active" className="mt-[7px]" />
             <div className="min-w-0 flex-1">
               <div className="text-[13px]">
                 {href ? (
@@ -707,11 +704,12 @@ function QueueView() {
 
             const isRequeueing = isRequeuePending && requeueItemId === item.ID;
             return (
-              <button
+              <Button
+                variant="outline"
+                size="compact"
                 type="button"
                 onClick={() => void handleRequeue(item)}
                 disabled={isRequeueing}
-                className="rounded-md border px-2 py-1 font-mono text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-60"
                 aria-label={
                   item.series || item.filename
                     ? t`Requeue ${ph({ name: item.series || item.filename })}`
@@ -720,7 +718,7 @@ function QueueView() {
                 title={t`Requeue this failed direct download after confirmation`}
               >
                 {isRequeueing ? t`requeueing…` : t`requeue`}
-              </button>
+              </Button>
             );
           },
         }),

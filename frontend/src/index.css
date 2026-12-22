@@ -161,6 +161,20 @@ body {
   --color-act-foreground: var(--act-foreground);
   --color-act-hover: var(--act-hover);
   --color-in-flight: var(--in-flight);
+  --color-status-active: var(--status-active);
+  --color-status-active-bg: var(--status-active-bg);
+  --color-status-wanted: var(--status-wanted);
+  --color-status-wanted-bg: var(--status-wanted-bg);
+  --color-status-downloaded: var(--status-downloaded);
+  --color-status-downloaded-bg: var(--status-downloaded-bg);
+  --color-status-paused: var(--status-paused);
+  --color-status-paused-bg: var(--status-paused-bg);
+  --color-status-ended: var(--status-ended);
+  --color-status-ended-bg: var(--status-ended-bg);
+  --color-status-error: var(--status-error);
+  --color-status-error-bg: var(--status-error-bg);
+  --color-status-skipped: var(--status-skipped);
+  --color-status-skipped-bg: var(--status-skipped-bg);
   --font-mono: var(--font-mono);
 }
 
@@ -285,10 +299,10 @@ body {
     @apply text-2xl font-semibold;
   }
   h2 {
-    @apply text-2xl font-semibold;
+    @apply text-[15px] font-semibold;
   }
   h3 {
-    @apply text-xl font-semibold;
+    @apply text-[13px] font-semibold;
   }
 }
 

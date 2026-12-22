@@ -115,6 +115,13 @@ def test_optional_fallback_form_is_not_flagged(guard, tmp_path, monkeypatch):
     assert guard.main() == 0
 
 
+def test_status_token_read_with_var_in_a_component_is_rejected(guard, tmp_path, monkeypatch, capsys):
+    extra = {"Dot.tsx": 'export const c = "bg-[var(--status-active)]";\n'}
+    _point_at(guard, monkeypatch, tmp_path, _MIN_CSS, extra)
+    assert guard.main() == 1
+    assert "Dot.tsx:1: --status-active" in capsys.readouterr().err
+
+
 _THEME_CSS = (
     _MIN_CSS
     + """

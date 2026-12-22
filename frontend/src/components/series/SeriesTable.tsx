@@ -744,11 +744,8 @@ function SeriesRow({ row, onClick }: SeriesRowProps) {
       <div role="cell" className={`${DESKTOP_COL} flex items-center gap-2`}>
         <div className="flex-1 h-1 bg-surface-3 rounded-full overflow-hidden">
           <div
-            className="h-full rounded-full transition-all"
-            style={{
-              width: `${progress}%`,
-              background: "var(--status-downloaded)",
-            }}
+            className="h-full rounded-full transition-all bg-status-downloaded"
+            style={{ width: `${progress}%` }}
           />
         </div>
         <span className="mono-meta w-9 text-end tabular-nums">

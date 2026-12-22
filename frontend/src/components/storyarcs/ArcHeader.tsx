@@ -250,11 +250,8 @@ export default function ArcHeader({ arc }: ArcHeaderProps) {
           aria-label={t`${ph({ percent: Math.round(heldPct) })}% held: ${ph({ Have: arc.Have })} of ${ph({ Total: arc.Total })}`}
         >
           <div
-            className="rounded-full"
-            style={{
-              width: `${heldPct}%`,
-              background: "var(--status-downloaded)",
-            }}
+            className="rounded-full bg-status-downloaded"
+            style={{ width: `${heldPct}%` }}
           />
         </div>
       </div>

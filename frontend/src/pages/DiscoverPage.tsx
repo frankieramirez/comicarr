@@ -1,6 +1,7 @@
 import { plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { useCallback, useEffect, useRef } from "react";
+import { Button } from "@/components/ui/button";
 import { useQueryClient } from "@tanstack/react-query";
 import { Bot, Compass, RefreshCw } from "lucide-react";
 import PageHeader from "@/components/layout/PageHeader";
@@ -113,18 +114,19 @@ export default function DiscoverPage() {
           : t`AI not configured`;
 
   const refreshButton = aiConfigured ? (
-    <button
+    <Button
+      variant="outline"
+      size="toolbar"
       type="button"
       onClick={() => void handleRefresh()}
       disabled={refresh.isPending}
       title={t`Regenerate recommendations from your library`}
-      className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium disabled:opacity-50"
     >
       <RefreshCw
         className={`w-3.5 h-3.5 ${refresh.isPending ? "animate-spin" : ""}`}
       />
       {refresh.isPending ? t`Refreshing…` : t`Refresh`}
-    </button>
+    </Button>
   ) : null;
 
   return (
@@ -158,13 +160,15 @@ export default function DiscoverPage() {
             <div className="text-base font-semibold">
               <Trans>Failed to check AI status</Trans>
             </div>
-            <button
+            <Button
+              variant="ghost"
+              size="compact"
               type="button"
               onClick={() => void retryStatus()}
-              className="mt-3 text-xs text-muted-foreground hover:text-foreground"
+              className="mt-3"
             >
               <Trans>Retry</Trans>
-            </button>
+            </Button>
           </div>
         ) : !aiConfigured ? (
           <EmptyState
@@ -193,16 +197,18 @@ export default function DiscoverPage() {
                 ? t`Failed to refresh recommendations`
                 : t`Failed to load recommendations`}
             </div>
-            <button
+            <Button
+              variant="ghost"
+              size="compact"
               type="button"
               onClick={() =>
                 void (refresh.isError ? handleRefresh() : refetch())
               }
               disabled={refresh.isPending}
-              className="mt-3 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+              className="mt-3"
             >
               <Trans>Retry</Trans>
-            </button>
+            </Button>
           </div>
         ) : recommendations && recommendations.length > 0 ? (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">

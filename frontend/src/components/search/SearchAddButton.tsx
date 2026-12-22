@@ -146,7 +146,7 @@ export default function SearchAddButton({
         aria-label={t`${ph({ name: comic.name })} added`}
         className={`${baseClass} text-foreground-2`}
       >
-        <Check className="size-3.5 text-[var(--status-active)]" />
+        <Check className="size-3.5 text-status-active" />
         <Trans>Added</Trans>
       </button>
     );
@@ -242,7 +242,7 @@ export default function SearchAddButton({
               </p>
             </div>
             {folderError ? (
-              <p role="alert" className="text-sm text-[var(--status-error)]">
+              <p role="alert" className="text-sm text-status-error">
                 {folderError}
               </p>
             ) : null}

@@ -1,3 +1,4 @@
+import { StatusDot } from "@/components/ui/status-dot";
 import { statusTone } from "@/lib/statusTone";
 
 interface StatusBadgeProps {
@@ -39,13 +40,7 @@ export default function StatusBadge({
       title={caption}
       aria-label={caption ? `${text}: ${caption}` : text}
     >
-      {showIcon && (
-        <span
-          data-testid="status-dot"
-          className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
-          style={{ backgroundColor: tone.token }}
-        />
-      )}
+      {showIcon && <StatusDot tone={tone.dot} />}
       <span className={needsYou ? "text-foreground" : undefined}>{text}</span>
     </span>
   );

@@ -238,10 +238,7 @@ export function ShelfSheet({ target, onClose }: ShelfSheetProps) {
               />
             </label>
             {badPrice ? (
-              <p
-                role="alert"
-                className="text-[12px] text-[var(--status-error)]"
-              >
+              <p role="alert" className="text-[12px] text-status-error">
                 <Trans>Enter a price such as 4.99.</Trans>
               </p>
             ) : null}
@@ -252,7 +249,7 @@ export function ShelfSheet({ target, onClose }: ShelfSheetProps) {
                   variant="ghost"
                   size="toolbar"
                   disabled={busy}
-                  className="text-[var(--status-error)]"
+                  className="text-status-error"
                   onClick={() =>
                     void remove
                       .mutateAsync(editing.CopyID)

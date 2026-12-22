@@ -2,7 +2,7 @@ import { ph, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { Check } from "lucide-react";
 import { Link } from "react-router-dom";
-import { SectionHeader } from "@/components/dashboard/DashboardPanel";
+import { SectionHeader } from "@/components/ui/section-header";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { SetupStep } from "@/lib/setupSteps";
@@ -37,12 +37,10 @@ export default function SetupChecklist({ steps }: { steps: SetupStep[] }) {
           {steps.map((step) => (
             <span
               key={step.key}
-              className="h-1 flex-1 rounded-full"
-              style={{
-                background: step.done
-                  ? "var(--status-active)"
-                  : "var(--surface-3)",
-              }}
+              className={cn(
+                "h-1 flex-1 rounded-full",
+                step.done ? "bg-status-active" : "bg-surface-3",
+              )}
             />
           ))}
         </div>
@@ -58,11 +56,10 @@ export default function SetupChecklist({ steps }: { steps: SetupStep[] }) {
                 aria-hidden="true"
                 className={cn(
                   "flex size-[18px] shrink-0 items-center justify-center rounded-full border",
-                  step.done ? "border-transparent" : "border-border-strong",
+                  step.done
+                    ? "border-transparent bg-status-active"
+                    : "border-border-strong",
                 )}
-                style={
-                  step.done ? { background: "var(--status-active)" } : undefined
-                }
               >
                 {step.done && <Check className="size-3 text-background" />}
               </span>

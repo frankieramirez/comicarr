@@ -11,13 +11,13 @@ describe("Callout", () => {
       const { container } = render(<Callout tone={tone}>{tone}</Callout>);
       const el = container.firstElementChild as HTMLElement;
       const fill: Record<CalloutTone, string> = {
-        error: "bg-[var(--status-error-bg)]",
-        warning: "bg-[var(--status-paused-bg)]",
-        success: "bg-[var(--status-active-bg)]",
-        info: "bg-[var(--status-wanted-bg)]",
+        error: "error",
+        warning: "paused",
+        success: "active",
+        info: "wanted",
       };
-      expect(el.className).toContain(fill[tone]);
-      expect(el.className).toContain("_30%");
+      expect(el.className).toContain(`bg-status-${fill[tone]}-bg`);
+      expect(el.className).toContain(`border-status-${fill[tone]}/30`);
     },
   );
 
@@ -34,9 +34,9 @@ describe("Callout", () => {
     const { container } = render(<Callout tone="warning">Heads up</Callout>);
     const el = container.firstElementChild as HTMLElement;
     expect(el.className).toContain("text-foreground");
-    expect(el.className).toContain("[&_svg]:text-[var(--status-paused)]");
+    expect(el.className).toContain("[&_svg]:text-status-paused");
     expect(el.className.split(/\s+/)).not.toContain(
-      "text-[var(--status-paused)]",
+      "text-status-paused",
     );
   });
 });

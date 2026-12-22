@@ -1,7 +1,7 @@
 import { ph, t } from "@lingui/core/macro";
-import { Trans } from "@lingui/react/macro";
 import { AlertTriangle, KeyRound, Plug, Search } from "lucide-react";
 import { Link } from "react-router-dom";
+import { SectionHeader } from "@/components/ui/section-header";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { JobResultText } from "@/components/activity/health/JobResultText";
 import { useRunJobOutcome } from "@/hooks/useRunJobOutcome";
@@ -37,8 +37,7 @@ function Row({
       className="flex flex-wrap items-start gap-x-3.5 gap-y-2 border-b border-border-subtle px-4 py-3 last:border-b-0"
     >
       <Icon
-        className="mt-0.5 size-[18px] shrink-0"
-        style={{ color: "var(--status-error)" }}
+        className="mt-0.5 size-[18px] shrink-0 text-status-error"
         aria-hidden="true"
       />
       <div className="flex min-w-0 flex-1 basis-[calc(100%-32px)] flex-col sm:basis-0">
@@ -100,9 +99,11 @@ export function SystemProblemList({ problems }: { problems: SystemProblems }) {
       aria-label={t`Problems that stop all downloads`}
       className="mb-4 overflow-hidden rounded-lg border border-border bg-surface-1"
     >
-      <h2 className="border-b border-border-subtle px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
-        <Trans>Stops work for the whole library</Trans>
-      </h2>
+      <SectionHeader
+        variant="rail"
+        title={t`Stops work for the whole library`}
+        className="mb-0 border-b border-border-subtle px-4 py-2"
+      />
       <ul>
         {problems.blockers.map((blocker) => (
           <Row

@@ -1,4 +1,5 @@
 import { ph, plural, t } from "@lingui/core/macro";
+import { SectionHeader } from "@/components/ui/section-header";
 import { errorText } from "@/lib/api";
 import { Trans } from "@lingui/react/macro";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
@@ -37,7 +38,6 @@ import LibraryScanSection from "@/components/import/LibraryScanSection";
 import ImportInboxSection from "@/components/import/ImportInboxSection";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
-import { SectionHeader } from "@/components/dashboard/DashboardPanel";
 import { candidateTitle } from "@/lib/importPick";
 import ImportSourcesStrip from "@/components/import/ImportSourcesStrip";
 import { useServerPage } from "@/components/data-table/useServerPage";
@@ -689,13 +689,13 @@ export default function ImportPage() {
           </p>
           <div className="grid gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(20rem,0.65fr)]">
             <div>
-              <h3 className="mb-2 text-[13px] font-semibold text-foreground">
+              <h3 className="mb-2">
                 <Trans>Scan existing directories</Trans>
               </h3>
               <LibraryScanSection />
             </div>
             <div>
-              <h3 className="mb-2 text-[13px] font-semibold text-foreground">
+              <h3 className="mb-2">
                 <Trans>Watched inbox</Trans>
               </h3>
               <ImportInboxSection />

@@ -267,7 +267,7 @@ function MatchModalContent({
                     )}
 
                     {result.in_library && (
-                      <span className="rounded bg-[var(--status-active-bg)] px-2 py-1 text-xs text-foreground">
+                      <span className="rounded bg-status-active-bg px-2 py-1 text-xs text-foreground">
                         <Trans>In Library</Trans>
                       </span>
                     )}
