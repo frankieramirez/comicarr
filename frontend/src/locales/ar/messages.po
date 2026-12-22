@@ -6371,10 +6371,6 @@ msgstr "لم تجده؟ ابحث بمعرّف ComicVine أو MangaDex، أو ا�
 msgid "Not found"
 msgstr "غير موجود"
 
-#: src/pages/NotFoundPage.tsx
-msgid "NOT FOUND"
-msgstr "غير موجود"
-
 #: src/lib/wantedAnnotation.ts
 msgid "Not found {max_attempts}×"
 msgstr "غير موجود {max_attempts}×"
@@ -6776,10 +6772,6 @@ msgstr "حزمة"
 #: src/components/data-table/DataTableFooter.tsx
 msgid "page {page} of {pageCount}"
 msgstr "الصفحة {page} من {pageCount}"
-
-#: src/pages/NotFoundPage.tsx
-msgid "Page not found"
-msgstr "الصفحة غير موجودة"
 
 #: src/pages/SettingsPage.tsx
 msgid "Page settings discarded; unsaved indexer edits remain"
@@ -8026,7 +8018,6 @@ msgstr "بحث"
 #: src/components/storyarcs/ArcSearch.tsx
 #: src/lib/healthBand.ts
 #: src/pages/SearchPage.tsx
-#: src/pages/WantedPage.tsx
 msgid "Search"
 msgstr "بحث"
 
@@ -8325,10 +8316,6 @@ msgstr "نص البحث"
 #: src/components/ui/EmptyState.tsx
 msgid "Search the providers you've connected and add series to start monitoring issues."
 msgstr "ابحث لدى المزوّدين الذين ربطتهم وأضف سلاسل لبدء مراقبة الأعداد."
-
-#: src/pages/WantedPage.tsx
-msgid "Search this one Wanted issue?"
-msgstr "البحث عن هذا العدد المطلوب؟"
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Search timed out"

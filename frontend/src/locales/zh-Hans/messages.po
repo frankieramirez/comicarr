@@ -6371,10 +6371,6 @@ msgstr "没找到？按 ComicVine 或 MangaDex ID 搜索，或粘贴链接。"
 msgid "Not found"
 msgstr "未找到"
 
-#: src/pages/NotFoundPage.tsx
-msgid "NOT FOUND"
-msgstr "未找到"
-
 #: src/lib/wantedAnnotation.ts
 msgid "Not found {max_attempts}×"
 msgstr "未找到 {max_attempts} 次"
@@ -6776,10 +6772,6 @@ msgstr "合集"
 #: src/components/data-table/DataTableFooter.tsx
 msgid "page {page} of {pageCount}"
 msgstr "第 {page} 页，共 {pageCount} 页"
-
-#: src/pages/NotFoundPage.tsx
-msgid "Page not found"
-msgstr "找不到页面"
 
 #: src/pages/SettingsPage.tsx
 msgid "Page settings discarded; unsaved indexer edits remain"
@@ -8026,7 +8018,6 @@ msgstr "搜索"
 #: src/components/storyarcs/ArcSearch.tsx
 #: src/lib/healthBand.ts
 #: src/pages/SearchPage.tsx
-#: src/pages/WantedPage.tsx
 msgid "Search"
 msgstr "搜索"
 
@@ -8325,10 +8316,6 @@ msgstr "搜索文本"
 #: src/components/ui/EmptyState.tsx
 msgid "Search the providers you've connected and add series to start monitoring issues."
 msgstr "搜索你已连接的提供方并添加系列，开始监控期刊。"
-
-#: src/pages/WantedPage.tsx
-msgid "Search this one Wanted issue?"
-msgstr "搜索这一期待获取刊物？"
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Search timed out"

@@ -87,15 +87,6 @@ export const ISSUE_DISPLAY_STATE_VALUES = [
 ] as const;
 export type IssueDisplayState = (typeof ISSUE_DISPLAY_STATE_VALUES)[number];
 
-/** Nothing is on disk, and a search can still fix that. */
-export const SEARCHABLE_ISSUE_STATE_VALUES = ["Wanted", "Failed"] as const;
-export type SearchableIssueState =
-  (typeof SEARCHABLE_ISSUE_STATE_VALUES)[number];
-
-/** Not asked for; the issue page offers Want first. */
-export const WANTABLE_ISSUE_STATE_VALUES = ["Skipped", "Ignored"] as const;
-export type WantableIssueState = (typeof WANTABLE_ISSUE_STATE_VALUES)[number];
-
 /** Scheduler acceptance state of a durable search run; never implies the work finished. */
 export const SEARCH_RUN_DISPATCH_STATE_VALUES = [
   "pending",

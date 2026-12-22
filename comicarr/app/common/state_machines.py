@@ -174,20 +174,6 @@ _MACHINES = (
         owner="comicarr/app/series/service.py (project_issue_state)",
         enforced_by="projection, recomputed on every read",
         ts_type="IssueDisplayState",
-        subsets=(
-            StateSubset(
-                "searchable",
-                ("Wanted", "Failed"),
-                "Nothing is on disk, and a search can still fix that.",
-                ts_type="SearchableIssueState",
-            ),
-            StateSubset(
-                "wantable",
-                ("Skipped", "Ignored"),
-                "Not asked for; the issue page offers Want first.",
-                ts_type="WantableIssueState",
-            ),
-        ),
     ),
     StateMachine(
         name="search_run_dispatch_state",

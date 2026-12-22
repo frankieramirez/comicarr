@@ -2,7 +2,6 @@ import { ph, plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { StatusDot } from "@/components/ui/status-dot";
 import { SectionHeader } from "@/components/ui/section-header";
-import { isSearchableStatus, isWantableStatus } from "@/lib/issueStatus";
 import { formatBytes, formatNumber } from "@/lib/intl";
 import type { ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -33,6 +32,7 @@ import { getErrorMessage } from "@/lib/api";
 import { useSeriesShelf, useShelfEnabled } from "@/hooks/useShelf";
 import type { IssueMetadata } from "@/hooks/useIssueDetail";
 import { isNotFoundError } from "@/lib/api";
+import type { IssueDisplayState } from "@/types/states.generated";
 
 function issueNumber(issue: IssueMetadata): string {
   return String(issue.Issue_Number ?? issue.number ?? "").trim();
@@ -255,7 +255,14 @@ export default function IssueDetailPage() {
     .filter(Boolean)
     .join(" · ");
 
-  const rawStatus = String(issue.Status ?? issue.status ?? "");
+  // The type makes the compiler reject a state the registry does not have.
+  const rawStatus = String(
+    issue.Status ?? issue.status ?? "",
+  ) as IssueDisplayState;
+  /** Nothing is on disk, and a search can still fix that. */
+  const searchable = rawStatus === "Wanted" || rawStatus === "Failed";
+  /** Not asked for, so the page offers Want first. */
+  const wantable = rawStatus === "Skipped" || rawStatus === "Ignored";
   const size = sizeLabel(issue.ComicSize);
   // Rows with nothing to say are left out, so the column never reads as a
   // list of dashes (#1507).
@@ -364,7 +371,7 @@ export default function IssueDetailPage() {
             {issueId ? (
               <div className="flex shrink-0 flex-wrap items-center gap-2">
                 {cause && <IssueCauseActions cause={cause} label={title} />}
-                {!cause && isSearchableStatus(rawStatus) ? (
+                {!cause && searchable ? (
                   <Button
                     type="button"
                     size="toolbar"
@@ -393,7 +400,7 @@ export default function IssueDetailPage() {
                     <Trans>Search now</Trans>
                   </Button>
                 ) : null}
-                {!cause && isWantableStatus(rawStatus) ? (
+                {!cause && wantable ? (
                   <Button
                     type="button"
                     size="toolbar"

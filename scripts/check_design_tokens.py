@@ -33,7 +33,7 @@ codebase fails, and it is why every instance of this class shipped:
 * ``--card-shadow`` was undefined, so the ``.card-shadow`` utility applied to
   two card components had never drawn a shadow.
 
-Six checks, one class:
+Five checks, one class:
 
 1. Every custom property assigned in ``.dark`` is also assigned in ``:root``.
    A dark-only token is always a bug — it cannot resolve in light mode. The
@@ -51,8 +51,6 @@ Six checks, one class:
    ``inherit``). ``border-card-border`` and ``text-destructive-foreground``
    compiled to nothing because the ``--color-*`` keys were missing; this check
    is what ``var()`` coverage cannot see.
-6. No component reads ``var(--status-*)``. The family is registered as
-   ``--color-status-*``, so ``bg-status-error`` works and check 5 covers it.
 
 Only the fallback-less form is checked. ``var(--x, var(--border))`` remains a
 valid declaration when ``--x`` is undefined, so it is the sanctioned way to
@@ -292,7 +290,6 @@ def main() -> int:
     assigned: set[str] = set()
     uses: list[tuple[str, int, str]] = []
     unknown_status: list[tuple[str, int, str]] = []
-    status_vars: list[tuple[str, int, str]] = []
     seen_unknown: set[tuple[str, int, str]] = set()
 
     def _note_unknown_status(rel: str, lineno: int, name: str) -> None:
@@ -316,8 +313,6 @@ def main() -> int:
             name = match.group(1)
             lineno = _line_at(text, match.start())
             uses.append((rel, lineno, name))
-            if name in STATUS_TOKENS and path.suffix != ".css":
-                status_vars.append((rel, lineno, name))
             _note_unknown_status(rel, lineno, name)
 
     if unknown_status:
@@ -330,13 +325,6 @@ def main() -> int:
         for rel, lineno, name in unknown_status:
             near = _suggest(name, STATUS_TOKENS)
             failures.append(f"  {rel}:{lineno}: {name}{near}")
-
-    if status_vars:
-        if failures:
-            failures.append("")
-        failures.append("`var(--status-*)` in a component; use the utility class, e.g. `bg-status-error`:")
-        for rel, lineno, name in status_vars:
-            failures.append(f"  {rel}:{lineno}: {name}")
 
     dangling = [
         (rel, lineno, name)

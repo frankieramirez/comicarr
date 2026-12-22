@@ -6370,10 +6370,6 @@ msgstr "Not finding it? Search by ComicVine or MangaDex ID, or paste a link."
 msgid "Not found"
 msgstr "Not found"
 
-#: src/pages/NotFoundPage.tsx
-msgid "NOT FOUND"
-msgstr "NOT FOUND"
-
 #: src/lib/wantedAnnotation.ts
 msgid "Not found {max_attempts}×"
 msgstr "Not found {max_attempts}×"
@@ -6775,10 +6771,6 @@ msgstr "pack"
 #: src/components/data-table/DataTableFooter.tsx
 msgid "page {page} of {pageCount}"
 msgstr "page {page} of {pageCount}"
-
-#: src/pages/NotFoundPage.tsx
-msgid "Page not found"
-msgstr "Page not found"
 
 #: src/pages/SettingsPage.tsx
 msgid "Page settings discarded; unsaved indexer edits remain"
@@ -8025,7 +8017,6 @@ msgstr "search"
 #: src/components/storyarcs/ArcSearch.tsx
 #: src/lib/healthBand.ts
 #: src/pages/SearchPage.tsx
-#: src/pages/WantedPage.tsx
 msgid "Search"
 msgstr "Search"
 
@@ -8324,10 +8315,6 @@ msgstr "Search text"
 #: src/components/ui/EmptyState.tsx
 msgid "Search the providers you've connected and add series to start monitoring issues."
 msgstr "Search the providers you've connected and add series to start monitoring issues."
-
-#: src/pages/WantedPage.tsx
-msgid "Search this one Wanted issue?"
-msgstr "Search this one Wanted issue?"
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Search timed out"

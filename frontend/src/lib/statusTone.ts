@@ -10,26 +10,10 @@ import type { Tone } from "@/lib/tone";
  */
 type RegisteredStatusKey = Lowercase<IssueDisplayState | SeriesStatus>;
 
-export type StatusBadgeVariant =
-  | "default"
-  | "active"
-  | "paused"
-  | "ended"
-  | "error"
-  | "wanted"
-  | "downloaded"
-  | "skipped";
-
 export type StatusTone = {
   key: string;
   dot: Tone;
   label: string;
-  badgeVariant: StatusBadgeVariant;
-};
-
-const MUTED: Omit<StatusTone, "key" | "label"> = {
-  dot: "muted",
-  badgeVariant: "default",
 };
 
 const TONES = {
@@ -39,7 +23,6 @@ const TONES = {
       return t`Active`;
     },
     dot: "active",
-    badgeVariant: "active",
   },
   paused: {
     key: "paused",
@@ -47,7 +30,6 @@ const TONES = {
       return t`Paused`;
     },
     dot: "paused",
-    badgeVariant: "paused",
   },
   ended: {
     key: "ended",
@@ -55,14 +37,13 @@ const TONES = {
       return t`Ended`;
     },
     dot: "ended",
-    badgeVariant: "ended",
   },
   loading: {
     key: "loading",
     get label() {
       return t`Loading`;
     },
-    ...MUTED,
+    dot: "muted",
   },
   downloaded: {
     key: "downloaded",
@@ -70,7 +51,6 @@ const TONES = {
       return t`Downloaded`;
     },
     dot: "downloaded",
-    badgeVariant: "downloaded",
   },
   wanted: {
     key: "wanted",
@@ -78,7 +58,6 @@ const TONES = {
       return t`Wanted`;
     },
     dot: "wanted",
-    badgeVariant: "wanted",
   },
   skipped: {
     key: "skipped",
@@ -86,7 +65,6 @@ const TONES = {
       return t`Skipped`;
     },
     dot: "skipped",
-    badgeVariant: "skipped",
   },
   ignored: {
     key: "ignored",
@@ -94,7 +72,6 @@ const TONES = {
       return t`Ignored`;
     },
     dot: "skipped",
-    badgeVariant: "skipped",
   },
   reserved: {
     key: "reserved",
@@ -102,7 +79,6 @@ const TONES = {
       return t`Reserved`;
     },
     dot: "paused",
-    badgeVariant: "paused",
   },
   snatched: {
     key: "snatched",
@@ -110,14 +86,13 @@ const TONES = {
       return t`Snatched`;
     },
     dot: "active",
-    badgeVariant: "active",
   },
   archived: {
     key: "archived",
     get label() {
       return t`Archived`;
     },
-    ...MUTED,
+    dot: "muted",
   },
   // A manga chapter inside an owned volume: not a file of its own, so it
   // stays as quiet as Archived.
@@ -126,7 +101,7 @@ const TONES = {
     get label() {
       return t`Covered`;
     },
-    ...MUTED,
+    dot: "muted",
   },
   failed: {
     key: "failed",
@@ -134,7 +109,6 @@ const TONES = {
       return t`Failed`;
     },
     dot: "error",
-    badgeVariant: "error",
   },
   // A series its metadata provider returned nothing for.
   error: {
@@ -143,7 +117,6 @@ const TONES = {
       return t`Error`;
     },
     dot: "error",
-    badgeVariant: "error",
   },
   unknown: {
     key: "unknown",
@@ -151,7 +124,6 @@ const TONES = {
       return t`Unknown`;
     },
     dot: "paused",
-    badgeVariant: "paused",
   },
   // The projection says "Missing" for a wanted issue with no explicit
   // intent; on screen it is Wanted, the word every count uses.
@@ -161,7 +133,6 @@ const TONES = {
       return t`Wanted`;
     },
     dot: "wanted",
-    badgeVariant: "wanted",
   },
   queued: {
     key: "queued",
@@ -169,7 +140,6 @@ const TONES = {
       return t`Queued`;
     },
     dot: "paused",
-    badgeVariant: "paused",
   },
   pending: {
     key: "pending",
@@ -177,7 +147,6 @@ const TONES = {
       return t`Pending`;
     },
     dot: "paused",
-    badgeVariant: "paused",
   },
   completed: {
     key: "completed",
@@ -185,7 +154,6 @@ const TONES = {
       return t`Completed`;
     },
     dot: "active",
-    badgeVariant: "active",
   },
   done: {
     key: "done",
@@ -193,7 +161,6 @@ const TONES = {
       return t`Done`;
     },
     dot: "active",
-    badgeVariant: "active",
   },
   "manual review": {
     key: "manual review",
@@ -201,7 +168,6 @@ const TONES = {
       return t`Manual review`;
     },
     dot: "paused",
-    badgeVariant: "paused",
   },
 } satisfies Record<RegisteredStatusKey, StatusTone> &
   Record<string, StatusTone>;
@@ -229,7 +195,7 @@ function resolveKey(raw: string): string {
   return "";
 }
 
-/** Shared status → `--status-*` token, label, and Badge variant. */
+/** The dot colour and translated label for a status word. */
 export function statusTone(status?: string | null): StatusTone | null {
   if (!status) return null;
   const key = resolveKey(status);
@@ -241,7 +207,7 @@ export function statusTone(status?: string | null): StatusTone | null {
   return {
     key: "custom",
     label: status,
-    ...MUTED,
+    dot: "muted",
   };
 }
 

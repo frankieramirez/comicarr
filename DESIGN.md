@@ -120,8 +120,8 @@ Each is defined in `:root` and `.dark` and registered as `--color-*`, so
 ### v2 layout
 
 - **Page root.** Every routed page renders `components/layout/PageShell`.
-  Layout only gives it a bounded slot, so the page picks its width (`variant`)
-  and who scrolls (`scroll`). The page's `h1` also becomes the document title
+  Layout only gives it a bounded slot, so the page picks who
+  scrolls (`scroll`). The page's `h1` also becomes the document title
   and takes focus after a navigation (`hooks/useRouteAnnouncer.ts`).
 - **Gutter.** Page content sits on a 32px gutter (`px-8`). `PageHeader` is
   `px-8 pt-6 pb-4`; `TabRow` is `mx-8`.
@@ -169,7 +169,7 @@ before it merges.
 `-bg` pairs are **the** semantic color set, and the only vocabulary `StatusBadge`
 understands. Reach for these whenever the meaning is "this item is in state X".
 They are registered, so write `bg-status-error`, `text-status-paused` or
-`border-status-active/30`; `var(--status-*)` in a component fails the guard. Data
+`border-status-active/30`, not `var(--status-*)`. Data
 that maps a state to a colour stores a `Tone` from `lib/tone.ts`, which also holds
 the class for each use. `lib/statusTone.ts` is the lookup from a status word. Do not
 re-map Wanted to `--primary` or Downloaded to `--status-active` at a call site.

@@ -179,13 +179,6 @@ export default function WantedPage() {
   const handleSearchSelected = async () => {
     const issueId = selectedIds[0];
     if (!issueId) return;
-    if (
-      !(await confirm({
-        title: t`Search this one Wanted issue?`,
-        confirmLabel: t`Search`,
-      }))
-    )
-      return;
     try {
       const result = await searchWantedIssue.mutateAsync(issueId);
       addToast({

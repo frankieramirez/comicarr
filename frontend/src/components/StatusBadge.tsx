@@ -33,7 +33,7 @@ export default function StatusBadge({
       ? "inline-flex items-center gap-1.5 text-xs text-foreground-2"
       : "inline-flex items-center gap-2 text-[13px] text-foreground-2";
   // "Needs you" states keep the words at full contrast, not just the dot.
-  const needsYou = tone.badgeVariant === "error";
+  const needsYou = tone.dot === "error";
   return (
     <span
       className={className ?? textClass}
