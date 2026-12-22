@@ -3,6 +3,7 @@ import { msg, ph, plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { useEffect, useMemo, useState } from "react";
 import { Copy, Download, FilePlus2, RefreshCw, Search } from "lucide-react";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import {
@@ -188,6 +189,7 @@ export function LogsTab({ config, formData, onChange }: LogsTabProps) {
   });
   const { copy, isCopied } = useCopyToClipboard();
   const { addToast } = useToast();
+  const confirm = useConfirm();
   const files = useLogFiles();
   const { data, isLoading, isFetching, error, refetch } = useLogs(lineCount, {
     search: {
@@ -204,9 +206,11 @@ export function LogsTab({ config, formData, onChange }: LogsTabProps) {
 
   const handleStartNewLog = async () => {
     if (
-      !confirm(
-        t`Start a new log file? The current log is kept as a rotated archive — the viewer will show only what happens from now on.`,
-      )
+      !(await confirm({
+        title: t`Start a new log file?`,
+        description: t`The current log is kept as an archive. This page then shows only what happens from now on.`,
+        confirmLabel: t`New log`,
+      }))
     ) {
       return;
     }

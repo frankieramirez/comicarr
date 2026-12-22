@@ -28,6 +28,10 @@ describe("settingValueErrors", () => {
     expect(
       settingValueErrors({ rss_checkinterval: typedInteger("") }, false),
     ).toEqual({ rss_checkinterval: "Enter a whole number." });
+    // Also for a number the server sets no minimum for.
+    expect(settingValueErrors({ ai_timeout: Number.NaN }, false)).toEqual({
+      ai_timeout: "Enter a whole number.",
+    });
   });
 
   it("checks MangaDex lists but lets an empty list mean the default", () => {

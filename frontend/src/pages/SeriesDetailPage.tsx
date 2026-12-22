@@ -18,6 +18,7 @@ import {
   Trash2,
   ChevronLeft,
 } from "lucide-react";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import KindBadge from "@/components/ui/KindBadge";
 import { Badge } from "@/components/ui/badge";
 import PageShell from "@/components/layout/PageShell";
@@ -406,7 +407,7 @@ export default function SeriesDetailPage() {
       mutationObserver.disconnect();
     };
   }, []);
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const confirm = useConfirm();
   const [filter, setFilter] = useState<IssueFilter>("all");
   const [tab, setTab] = useState<"issues" | "volumes" | "settings">("issues");
   const [searchDialogOpen, setSearchDialogOpen] = useState(false);
@@ -777,6 +778,13 @@ export default function SeriesDetailPage() {
 
   const handleDelete = async () => {
     if (!comicId) return;
+    const confirmed = await confirm({
+      title: t`Delete this series?`,
+      description: t`Comicarr stops tracking it. Files on disk are untouched.`,
+      confirmLabel: t`Delete`,
+      tone: "destructive",
+    });
+    if (!confirmed) return;
     try {
       await deleteMutation.mutateAsync(comicId);
       navigate("/library");
@@ -1119,119 +1127,89 @@ export default function SeriesDetailPage() {
                 </p>
               )}
               <div className="col-span-2 flex shrink-0 flex-wrap items-center gap-2 md:pt-12">
-                {!showDeleteConfirm ? (
-                  <>
-                    <SearchMissingButton
-                      blocker={searchBlocker}
-                      missing={wanted}
-                      onClick={handleOpenSearch}
-                      disabled={!comicId || searchPreview.isFetching}
-                      aria-label={t`Search all missing`}
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="toolbar"
-                      className="bg-surface-2"
-                      onClick={handleRefresh}
-                      disabled={refreshMutation.isPending}
+                <SearchMissingButton
+                  blocker={searchBlocker}
+                  missing={wanted}
+                  onClick={handleOpenSearch}
+                  disabled={!comicId || searchPreview.isFetching}
+                  aria-label={t`Search all missing`}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="toolbar"
+                  className="bg-surface-2"
+                  onClick={handleRefresh}
+                  disabled={refreshMutation.isPending}
+                >
+                  <RefreshCw
+                    className={refreshMutation.isPending ? "animate-spin" : ""}
+                  />
+                  <Trans>Refresh</Trans>
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={t`More series actions`}
+                      >
+                        <MoreHorizontal />
+                      </Button>
+                    }
+                  />
+                  <DropdownMenuContent align="end" className="min-w-52">
+                    <DropdownMenuItem
+                      disabled={reviewDisabled}
+                      onClick={() => startMissingReview(false)}
+                      aria-label={t`Interactive Search for missing issues`}
                     >
-                      <RefreshCw
-                        className={
-                          refreshMutation.isPending ? "animate-spin" : ""
-                        }
-                      />
-                      <Trans>Refresh</Trans>
-                    </Button>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
+                      <Search />
+                      <Trans>Review missing</Trans>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={reviewDisabled}
+                      onClick={() => startMissingReview(true)}
+                      aria-label={t`Browse every indexer's releases for this series`}
+                    >
+                      <TextSearch />
+                      <Trans>Browse releases</Trans>
+                    </DropdownMenuItem>
+                    {comicId ? (
+                      <DropdownMenuItem
                         render={
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t`More series actions`}
-                          >
-                            <MoreHorizontal />
-                          </Button>
+                          <Link
+                            to={`/activity?scope_type=series&scope_id=${encodeURIComponent(comicId)}`}
+                          />
                         }
-                      />
-                      <DropdownMenuContent align="end" className="min-w-52">
-                        <DropdownMenuItem
-                          disabled={reviewDisabled}
-                          onClick={() => startMissingReview(false)}
-                          aria-label={t`Interactive Search for missing issues`}
-                        >
-                          <Search />
-                          <Trans>Review missing</Trans>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          disabled={reviewDisabled}
-                          onClick={() => startMissingReview(true)}
-                          aria-label={t`Browse every indexer's releases for this series`}
-                        >
-                          <TextSearch />
-                          <Trans>Browse releases</Trans>
-                        </DropdownMenuItem>
-                        {comicId ? (
-                          <DropdownMenuItem
-                            render={
-                              <Link
-                                to={`/activity?scope_type=series&scope_id=${encodeURIComponent(comicId)}`}
-                              />
-                            }
-                            aria-label={t`View activity for this series`}
-                          >
-                            <Activity />
-                            <Trans>Activity</Trans>
-                          </DropdownMenuItem>
-                        ) : null}
-                        <DropdownMenuItem
-                          disabled={
-                            pauseMutation.isPending || resumeMutation.isPending
-                          }
-                          onClick={() => void handlePauseResume()}
-                        >
-                          {isPaused ? <Play /> : <Pause />}
-                          {isPaused ? t`Resume` : t`Pause`}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          onClick={() => setShowDeleteConfirm(true)}
-                          className="text-[var(--status-error)]"
-                        >
-                          <Trash2 />
-                          <Trans>Delete</Trans>
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </>
-                ) : (
-                  <>
-                    <span className="text-[13px] text-foreground-2">
-                      <Trans>Delete this series?</Trans>
-                    </span>
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      size="toolbar"
-                      onClick={handleDelete}
+                        aria-label={t`View activity for this series`}
+                      >
+                        <Activity />
+                        <Trans>Activity</Trans>
+                      </DropdownMenuItem>
+                    ) : null}
+                    <DropdownMenuItem
+                      disabled={
+                        pauseMutation.isPending || resumeMutation.isPending
+                      }
+                      onClick={() => void handlePauseResume()}
+                    >
+                      {isPaused ? <Play /> : <Pause />}
+                      {isPaused ? t`Resume` : t`Pause`}
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
                       disabled={deleteMutation.isPending}
-                      className="font-semibold"
+                      onClick={() => void handleDelete()}
+                      className="text-[var(--status-error)]"
                     >
                       <Trash2 />
-                      <Trans>Confirm delete</Trans>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="toolbar"
-                      onClick={() => setShowDeleteConfirm(false)}
-                    >
-                      <Trans>Cancel</Trans>
-                    </Button>
-                  </>
-                )}
+                      <Trans>Delete</Trans>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
             </div>
 

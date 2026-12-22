@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
 import { useAuth } from "@/contexts/AuthContext";
-import { confirmChatDelete, promptChatTitle } from "@/lib/chatDialogs";
+import { promptChatTitle, useConfirmChatDelete } from "@/lib/chatDialogs";
 import type { ChatThreadSummary } from "@/types/chat";
 import {
   ArrowLeft,
@@ -91,6 +91,7 @@ export function ChatThreadList({
   onRetry,
 }: ChatThreadListProps) {
   const { user } = useAuth();
+  const confirmDelete = useConfirmChatDelete();
   const [busyId, setBusyId] = useState<string>();
   const [filter, setFilter] = useState("");
 
@@ -258,8 +259,9 @@ export function ChatThreadList({
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               className="text-destructive focus:text-destructive"
-                              onClick={() => {
-                                if (!confirmChatDelete(thread.title)) return;
+                              onClick={async () => {
+                                if (!(await confirmDelete(thread.title)))
+                                  return;
                                 setBusyId(thread.id);
                                 void onDelete(thread.id).finally(() =>
                                   setBusyId(undefined),

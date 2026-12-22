@@ -12,6 +12,7 @@ import {
   type BulkIssueResult,
 } from "@/hooks/useQueue";
 import { useRetrySearchRun } from "@/hooks/useSeries";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import FilterField from "@/components/ui/FilterField";
 import WeekStrip from "@/components/releases/WeekStrip";
@@ -97,6 +98,7 @@ export default function MyReleasesView({
   const bulkQueueMutation = useBulkQueueIssues();
   const bulkUnqueueMutation = useBulkUnqueueIssues();
   const { addToast } = useToast();
+  const confirm = useConfirm();
   const { startReview, reviewSheetProps } = useInteractiveReview();
   const { blockers, pausedReason } = useSearchBlockers();
 
@@ -224,7 +226,13 @@ export default function MyReleasesView({
   };
 
   const handleForceSearch = async () => {
-    if (window.confirm(t`Manual search may take several minutes. Continue?`)) {
+    if (
+      await confirm({
+        title: t`Search for every wanted issue now?`,
+        description: t`This can take several minutes.`,
+        confirmLabel: t`Search now`,
+      })
+    ) {
       try {
         const result = await forceSearchMutation.mutateAsync();
         setForceRunId(

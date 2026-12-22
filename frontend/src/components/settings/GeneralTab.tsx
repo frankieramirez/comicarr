@@ -30,18 +30,14 @@ export function GeneralTab({ config, formData, onChange }: GeneralTabProps) {
           label={t`Comics (Comic Vine)`}
           type="checkbox"
           checked={comicvineEnabled}
-          onChange={(checked) =>
-            onChange("comicvine_enabled", checked as boolean)
-          }
+          onChange={(checked) => onChange("comicvine_enabled", checked)}
           helpText={t`Enable comic search and metadata from Comic Vine`}
         />
         <SettingField
           label={t`Manga (MangaDex)`}
           type="checkbox"
           checked={mangadexEnabled}
-          onChange={(checked) =>
-            onChange("mangadex_enabled", checked as boolean)
-          }
+          onChange={(checked) => onChange("mangadex_enabled", checked)}
           helpText={t`Enable manga search and metadata from MangaDex`}
         />
       </SettingGroup>

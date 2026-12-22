@@ -15,6 +15,10 @@ import {
 } from "@/hooks/useImport";
 import { useConfig } from "@/hooks/useConfig";
 import { useIsMobile } from "@/hooks/use-mobile";
+import {
+  useConfirm,
+  type ConfirmOptions,
+} from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -82,11 +86,16 @@ function recordsDeleted(records: number): string {
   });
 }
 
-function deleteRecordsPrompt(records: number): string {
-  return plural(records, {
-    one: "Delete # import record? (Files on disk are untouched.)",
-    other: "Delete # import records? (Files on disk are untouched.)",
-  });
+function deleteRecordsPrompt(records: number): ConfirmOptions {
+  return {
+    title: plural(records, {
+      one: "Delete # import record?",
+      other: "Delete # import records?",
+    }),
+    description: t`Files on disk are untouched.`,
+    confirmLabel: t`Delete`,
+    tone: "destructive",
+  };
 }
 
 function confidentSummary(result: {
@@ -166,6 +175,7 @@ export default function ImportPage() {
   const importConfidentMutation = useImportConfident();
   const { data: appConfig } = useConfig();
   const { addToast } = useToast();
+  const confirm = useConfirm();
 
   const columns = useImportColumns();
   const isActionLoading =
@@ -318,7 +328,7 @@ export default function ImportPage() {
 
   async function handleGroupDelete(group: ImportGroup) {
     const impIds = group.files.map((f) => f.impID);
-    if (!window.confirm(deleteRecordsPrompt(impIds.length))) {
+    if (!(await confirm(deleteRecordsPrompt(impIds.length)))) {
       return;
     }
     try {
@@ -375,7 +385,7 @@ export default function ImportPage() {
   };
 
   const handleBulkDelete = async () => {
-    if (!window.confirm(deleteRecordsPrompt(selectedFileIds.length))) {
+    if (!(await confirm(deleteRecordsPrompt(selectedFileIds.length)))) {
       return;
     }
     try {

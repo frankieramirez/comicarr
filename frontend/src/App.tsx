@@ -14,6 +14,7 @@ import ProtectedRoute from "@/components/ProtectedRoute";
 import Layout from "@/components/layout/Layout";
 import FocusLayout from "@/components/layout/FocusLayout";
 import { ToastProvider } from "@/components/ui/toast";
+import { ConfirmProvider } from "@/components/ui/confirm-dialog";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import { RouteLoader } from "@/components/RouteLoader";
 import { ServerEventsProvider } from "@/contexts/ServerEventsContext";
@@ -205,9 +206,11 @@ function App() {
       <QueryClientProvider client={queryClient}>
         <ThemeProvider>
           <ToastProvider>
-            <AuthProvider>
-              <AppContent />
-            </AuthProvider>
+            <ConfirmProvider>
+              <AuthProvider>
+                <AppContent />
+              </AuthProvider>
+            </ConfirmProvider>
           </ToastProvider>
         </ThemeProvider>
       </QueryClientProvider>

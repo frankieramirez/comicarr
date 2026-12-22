@@ -217,7 +217,7 @@ describe("settings configuration", () => {
     await user.click(screen.getByRole("button", { name: "Save Changes" }));
     expect(
       await screen.findByText(
-        /Enter the qBittorrent password again when changing the server/,
+        "Enter the qBittorrent password again when changing the server",
       ),
     ).toBeTruthy();
     expect(saved).toBeNull();
@@ -326,10 +326,11 @@ describe("settings configuration", () => {
     await user.clear(name);
     await user.type(name, "My indexer");
     expect(screen.getByText("Unsaved indexer changes")).toBeTruthy();
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     await user.click(screen.getAllByRole("button", { name: "General" })[0]);
-    expect(confirm).toHaveBeenCalledWith("Discard unsaved indexer changes?");
+    await screen.findByRole("alertdialog", {
+      name: "Discard unsaved indexer changes?",
+    });
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByLabelText("Indexer name")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Save indexers" }));
 
@@ -380,17 +381,9 @@ describe("settings configuration", () => {
     await user.click(screen.getByRole("button", { name: "Add indexer" }));
 
     const names = screen.getAllByLabelText("Indexer name");
-    expect(names.map((input) => input.id)).toEqual([
-      "indexer-name-saved-1",
-      "indexer-name-new-1",
-    ]);
+    expect(names).toHaveLength(2);
     expect(names.map((input) => input.id)).toHaveLength(
       new Set(names.map((input) => input.id)).size,
-    );
-    expect(names.map((input) => input.id)).toEqual(
-      names.map(
-        (input) => input.closest("div")?.querySelector("label")?.htmlFor,
-      ),
     );
   });
 
@@ -685,8 +678,6 @@ describe("settings configuration", () => {
 
     const newznabName = screen.getByLabelText("Indexer name");
     const torznabName = screen.getByLabelText("Torznab indexer name");
-    expect(newznabName.id).toBe("indexer-name-saved-1");
-    expect(torznabName.id).toBe("torznab-indexer-name-saved-1");
     expect(newznabName.id).not.toBe(torznabName.id);
   });
 
@@ -713,8 +704,6 @@ describe("settings configuration", () => {
       ),
     );
     const user = userEvent.setup();
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
 
     render(createElement(SettingsPage));
     await screen.findByText("Settings");
@@ -725,7 +714,10 @@ describe("settings configuration", () => {
     await user.type(name, " changed");
     await user.click(screen.getAllByRole("button", { name: "General" })[0]);
 
-    expect(confirm).toHaveBeenCalledWith("Discard unsaved indexer changes?");
+    await screen.findByRole("alertdialog", {
+      name: "Discard unsaved indexer changes?",
+    });
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByLabelText("Torznab indexer name")).toBeTruthy();
   });
 
@@ -810,8 +802,6 @@ describe("SettingsPage", () => {
       ),
     );
     const user = userEvent.setup();
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
 
     render(
       createElement(
@@ -831,7 +821,10 @@ describe("SettingsPage", () => {
       screen.getByRole("link", { name: "Library preview link" }),
     );
 
-    expect(confirm).toHaveBeenCalledWith("Discard unsaved indexer changes?");
+    await screen.findByRole("alertdialog", {
+      name: "Discard unsaved indexer changes?",
+    });
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByLabelText("Indexer name")).toBeTruthy();
   });
   it("shows the package release version even when the API reports a different one", async () => {

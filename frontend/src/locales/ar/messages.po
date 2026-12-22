@@ -272,6 +272,16 @@ msgstr "{0, plural, one {إضافة سلسلة واحدة ووسم الأعدا�
 msgid "{0, plural, one {Adding # series. The arc's issues will be marked Wanted as they import.} other {Adding # series. The arc's issues will be marked Wanted as they import.}}"
 msgstr "{0, plural, one {جارٍ إضافة سلسلة واحدة. ستُوسم أعداد القوس القصصي كمطلوبة عند استيرادها.} two {جارٍ إضافة سلسلتان. ستُوسم أعداد القوس القصصي كمطلوبة عند استيرادها.} few {جارٍ إضافة # سلاسل. ستُوسم أعداد القوس القصصي كمطلوبة عند استيرادها.} many {جارٍ إضافة # سلسلة. ستُوسم أعداد القوس القصصي كمطلوبة عند استيرادها.} other {جارٍ إضافة # سلسلة. ستُوسم أعداد القوس القصصي كمطلوبة عند استيرادها.}}"
 
+#. placeholder {0}: selectedSeriesIds.length
+#: src/components/series/SeriesTable.tsx
+msgid "{0, plural, one {Comicarr stops tracking it. Files on disk are untouched.} other {Comicarr stops tracking them. Files on disk are untouched.}}"
+msgstr "{0, plural, one {سيتوقف Comicarr عن متابعتها. لن تتأثر الملفات على القرص.} two {سيتوقف Comicarr عن متابعتهما. لن تتأثر الملفات على القرص.} few {سيتوقف Comicarr عن متابعتها. لن تتأثر الملفات على القرص.} many {سيتوقف Comicarr عن متابعتها. لن تتأثر الملفات على القرص.} other {سيتوقف Comicarr عن متابعتها. لن تتأثر الملفات على القرص.}}"
+
+#. placeholder {0}: selectedSeriesIds.length
+#: src/components/series/SeriesTable.tsx
+msgid "{0, plural, one {Delete # series?} other {Delete # series?}}"
+msgstr "{0, plural, one {حذف سلسلة واحدة؟} two {حذف سلسلتين؟} few {حذف # سلاسل؟} many {حذف # سلسلة؟} other {حذف # سلسلة؟}}"
+
 #. placeholder {0}: tries(attempts)
 #: src/lib/wantedAnnotation.ts
 msgid "{0, plural, one {failed · # try} other {failed · # tries}}"
@@ -990,8 +1000,8 @@ msgid "{records, plural, one {# import record deleted} other {# import records d
 msgstr "{records, plural, one {تم حذف سجل واحد استيراد} two {تم حذف سجلان استيراد} few {تم حذف # سجلات استيراد} many {تم حذف # سجلًا استيراد} other {تم حذف # سجل استيراد}}"
 
 #: src/pages/ImportPage.tsx
-msgid "{records, plural, one {Delete # import record? (Files on disk are untouched.)} other {Delete # import records? (Files on disk are untouched.)}}"
-msgstr "{records, plural, one {حذف سجل واحد استيراد؟ (لن تتأثر الملفات على القرص.)} two {حذف سجلان استيراد؟ (لن تتأثر الملفات على القرص.)} few {حذف # سجلات استيراد؟ (لن تتأثر الملفات على القرص.)} many {حذف # سجلًا استيراد؟ (لن تتأثر الملفات على القرص.)} other {حذف # سجل استيراد؟ (لن تتأثر الملفات على القرص.)}}"
+msgid "{records, plural, one {Delete # import record?} other {Delete # import records?}}"
+msgstr "{records, plural, one {حذف سجل استيراد واحد؟} two {حذف سجلي استيراد؟} few {حذف # سجلات استيراد؟} many {حذف # سجل استيراد؟} other {حذف # سجل استيراد؟}}"
 
 #: src/components/whats-new/WhatsNewArchive.tsx
 msgid "{releases, plural, one {# release} other {# releases}}"
@@ -1862,6 +1872,14 @@ msgstr "تطبيق هذا التغيير؟"
 msgid "Apply uses the confirmed manifest only and fences new acquisition work first."
 msgstr "«تطبيق» يستخدم البيان المؤكد فقط ويوقف أعمال الاقتناء الجديدة أولًا."
 
+#: src/components/settings/ApiTab.tsx
+msgid "Apps and scripts that use the current key stop working, and every MCP agent is disconnected."
+msgstr "ستتوقف التطبيقات والبرامج النصية التي تستخدم المفتاح الحالي عن العمل، وسيُفصل كل وكلاء MCP."
+
+#: src/components/settings/ApiTab.tsx
+msgid "Apps and scripts that use the current key stop working."
+msgstr "ستتوقف التطبيقات والبرامج النصية التي تستخدم المفتاح الحالي عن العمل."
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "arc"
 msgstr "قوس"
@@ -1894,14 +1912,6 @@ msgstr "مؤرشف"
 #: src/components/ui/EmptyState.tsx
 msgid "ARCS · EMPTY"
 msgstr "الأقواس · فارغة"
-
-#: src/components/settings/ApiTab.tsx
-msgid "Are you sure you want to regenerate the API key? This will invalidate any existing API integrations and disconnect every MCP agent."
-msgstr "هل أنت متأكد من إعادة إنشاء مفتاح API؟ سيؤدي ذلك إلى إبطال أي تكاملات API حالية وفصل كل وكلاء MCP."
-
-#: src/components/settings/ApiTab.tsx
-msgid "Are you sure you want to regenerate the API key? This will invalidate any existing API integrations."
-msgstr "هل أنت متأكد من إعادة إنشاء مفتاح API؟ سيؤدي ذلك إلى إبطال أي تكاملات API حالية."
 
 #: src/components/ai/ChatExamplePrompts.tsx
 msgid "Ask about anything in your collection — gaps, publishers, duplicates — or drop a cover and I’ll tell you what it is."
@@ -2207,6 +2217,7 @@ msgstr "لا يمكن البحث"
 #: src/components/storyarcs/ArcHeader.tsx
 #: src/components/storyarcs/ArcIssueTable.tsx
 #: src/components/storyarcs/ArcMissingSeries.tsx
+#: src/components/ui/confirm-dialog.tsx
 #: src/pages/SeriesDetailPage.tsx
 msgid "Cancel"
 msgstr "إلغاء"
@@ -2722,6 +2733,14 @@ msgstr "واجه Comicarr مشكلة أثناء عرض هذه الصفحة. أع
 msgid "Comicarr returned the existing handoff outcome."
 msgstr "أعاد Comicarr نتيجة التسليم الحالية."
 
+#: src/pages/SeriesDetailPage.tsx
+msgid "Comicarr stops tracking it. Files on disk are untouched."
+msgstr "سيتوقف Comicarr عن متابعتها. لن تتأثر الملفات على القرص."
+
+#: src/pages/ActivityPage.tsx
+msgid "Comicarr tries the download again."
+msgstr "سيعيد Comicarr محاولة التنزيل."
+
 #: src/components/whats-new/WhatsNewModal.tsx
 msgid "Comicarr updated"
 msgstr "تم تحديث Comicarr"
@@ -2889,12 +2908,7 @@ msgid "Confirm"
 msgstr "تأكيد"
 
 #: src/components/storyarcs/ArcHeader.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Confirm delete"
-msgstr "تأكيد الحذف"
-
-#: src/components/series/SeriesTable.tsx
-msgid "Confirm Delete"
 msgstr "تأكيد الحذف"
 
 #: src/components/releases/ReleaseReviewSheet.tsx
@@ -3284,13 +3298,15 @@ msgstr "التصحيح وما فوق"
 #: src/components/ai/ChatThreadList.tsx
 #: src/components/import/ImportBulkActions.tsx
 #: src/components/series/SeriesTable.tsx
+#: src/lib/chatDialogs.ts
+#: src/pages/ImportPage.tsx
 #: src/pages/SeriesDetailPage.tsx
 msgid "Delete"
 msgstr "حذف"
 
 #: src/lib/chatDialogs.ts
-msgid "Delete “{title}”? This also removes its images."
-msgstr "حذف “{title}”؟ سيؤدي ذلك أيضًا إلى إزالة صورها."
+msgid "Delete “{title}”?"
+msgstr "حذف “{title}”؟"
 
 #: src/pages/ChatPage.tsx
 msgid "Delete chat"
@@ -3384,6 +3400,10 @@ msgstr "التنزيلات المباشرة"
 #: src/pages/ActivityPage.tsx
 msgid "Direct downloads, live"
 msgstr "التنزيلات المباشرة، مباشرة"
+
+#: src/pages/SettingsPage.tsx
+msgid "Discard"
+msgstr "تجاهل"
 
 #: src/pages/SettingsPage.tsx
 msgid "Discard unsaved indexer changes?"
@@ -4133,6 +4153,10 @@ msgstr "ملفات بانتظار المراجعة"
 #: src/pages/ImportPage.tsx
 msgid "Files Comicarr found but couldn't place on its own. Confirm a series and they move into your library."
 msgstr "ملفات وجدها Comicarr لكنه لم يستطع وضعها بنفسه. أكّد سلسلة وستنتقل إلى مكتبتك."
+
+#: src/pages/ImportPage.tsx
+msgid "Files on disk are untouched."
+msgstr "لن تتأثر الملفات على القرص."
 
 #: src/pages/ImportPage.tsx
 msgid "Files you ignore wait here until you bring them back."
@@ -5471,11 +5495,6 @@ msgstr "مراجعة يدوية"
 #: src/pages/ActivityPage.tsx
 msgid "Manual review required; it will not retry automatically."
 msgstr "تلزم مراجعة يدوية؛ لن تتم إعادة المحاولة تلقائيًا."
-
-#: src/components/releases/MyReleasesView.tsx
-#: src/pages/WantedPage.tsx
-msgid "Manual search may take several minutes. Continue?"
-msgstr "قد يستغرق البحث اليدوي عدة دقائق. متابعة؟"
 
 #: src/components/whats-new/WhatsNewArchive.tsx
 msgid "Mark as read"
@@ -7270,6 +7289,10 @@ msgid "Refreshing…"
 msgstr "جارٍ التحديث…"
 
 #: src/components/settings/ApiTab.tsx
+msgid "Regenerate"
+msgstr "إعادة الإنشاء"
+
+#: src/components/settings/ApiTab.tsx
 msgid "Regenerate API key"
 msgstr "إعادة إنشاء مفتاح API"
 
@@ -7280,6 +7303,10 @@ msgstr "إعادة إنشاء التوصيات من مكتبتك"
 #: src/components/settings/ApiTab.tsx
 msgid "Regenerate the API key before copying it."
 msgstr "أعد إنشاء مفتاح API قبل نسخه."
+
+#: src/components/settings/ApiTab.tsx
+msgid "Regenerate the API key?"
+msgstr "إعادة إنشاء مفتاح API؟"
 
 #: src/components/settings/ApiTab.tsx
 msgid "Register at https://metron.cloud"
@@ -7491,6 +7518,10 @@ msgid "requeue"
 msgstr "إعادة الإدراج"
 
 #: src/pages/ActivityPage.tsx
+msgid "Requeue"
+msgstr "إعادة الإدراج"
+
+#: src/pages/ActivityPage.tsx
 msgid "Requeue {name}"
 msgstr "إعادة إدراج {name}"
 
@@ -7503,8 +7534,8 @@ msgid "Requeue this failed direct download after confirmation"
 msgstr "إعادة إدراج هذا التنزيل المباشر الفاشل بعد التأكيد"
 
 #: src/pages/ActivityPage.tsx
-msgid "Requeue this failed direct download? It will be retried by the DDL worker."
-msgstr "إعادة إدراج هذا التنزيل المباشر الفاشل؟ سيعيد عامل DDL محاولته."
+msgid "Requeue this failed direct download?"
+msgstr "إعادة إدراج هذا التنزيل المباشر الفاشل؟"
 
 #: src/pages/ActivityPage.tsx
 msgid "requeueing…"
@@ -7987,6 +8018,7 @@ msgstr "بحث"
 #: src/components/storyarcs/ArcSearch.tsx
 #: src/lib/healthBand.ts
 #: src/pages/SearchPage.tsx
+#: src/pages/WantedPage.tsx
 msgid "Search"
 msgstr "بحث"
 
@@ -8117,6 +8149,11 @@ msgstr "ابحث عن سلسلة مانغا..."
 msgid "Search for arcs above to track reading progress across series and issues."
 msgstr "ابحث عن الأقواس أعلاه لتتبع تقدم القراءة عبر السلاسل والأعداد."
 
+#: src/components/releases/MyReleasesView.tsx
+#: src/pages/WantedPage.tsx
+msgid "Search for every wanted issue now?"
+msgstr "البحث الآن عن كل الأعداد المطلوبة؟"
+
 #: src/components/storyarcs/StoryArcEmptyState.tsx
 msgid "Search for story arcs above to add them to your watchlist. Track reading progress across multiple series and issues."
 msgstr "ابحث عن الأقواس القصصية أعلاه لإضافتها إلى قائمة المتابعة. تتبّع تقدم القراءة عبر سلاسل وأعداد متعددة."
@@ -8169,7 +8206,9 @@ msgstr "البحث عن الأعداد الناقصة"
 msgid "Search not queued"
 msgstr "لم يُضف البحث إلى قائمة الانتظار"
 
+#: src/components/releases/MyReleasesView.tsx
 #: src/pages/IssueDetailPage.tsx
+#: src/pages/WantedPage.tsx
 msgid "Search now"
 msgstr "ابحث الآن"
 
@@ -8429,6 +8468,10 @@ msgstr "تحديد كل الأعداد الظاهرة"
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Select optional {item}"
 msgstr "تحديد {item} الاختياري"
+
+#: src/components/settings/SettingField.tsx
+msgid "Select…"
+msgstr "اختر…"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "selected"
@@ -8849,8 +8892,8 @@ msgid "Standard cover"
 msgstr "الغلاف العادي"
 
 #: src/components/settings/LogsTab.tsx
-msgid "Start a new log file? The current log is kept as a rotated archive — the viewer will show only what happens from now on."
-msgstr "بدء ملف سجل جديد؟ يُحفظ السجل الحالي كأرشيف مُدوَّر — سيعرض العارض فقط ما يحدث من الآن فصاعدًا."
+msgid "Start a new log file?"
+msgstr "بدء ملف سجل جديد؟"
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Start a new search"
@@ -9144,6 +9187,10 @@ msgstr "مجلد التنزيل المُعد غير موجود على الخاد
 msgid "The connection was interrupted. No file was downloaded."
 msgstr "انقطع الاتصال. لم يُنزَّل أي ملف."
 
+#: src/components/settings/LogsTab.tsx
+msgid "The current log is kept as an archive. This page then shows only what happens from now on."
+msgstr "يُحفظ السجل الحالي كأرشيف. بعدها تعرض هذه الصفحة ما يحدث من الآن فصاعدًا فقط."
+
 #: src/lib/healthBand.ts
 msgid "the download client is disabled"
 msgstr "عميل التنزيل معطّل"
@@ -9301,9 +9348,18 @@ msgstr "تعذّر تحضير هذا الإجراء."
 msgid "This action does not apply to this problem."
 msgstr "هذا الإجراء لا ينطبق على هذه المشكلة."
 
+#: src/lib/chatDialogs.ts
+msgid "This also removes its images."
+msgstr "سيؤدي ذلك أيضًا إلى إزالة صورها."
+
 #: src/components/storyarcs/ArcMissingSeries.tsx
 msgid "This arc reads through series you don't track yet. Add them and Comicarr marks just the issues the arc needs as Wanted."
 msgstr "يمر هذا القوس عبر سلاسل لا تتابعها بعد. أضفها وسيسم Comicarr الأعداد التي يحتاجها القوس فقط كمطلوبة."
+
+#: src/components/releases/MyReleasesView.tsx
+#: src/pages/WantedPage.tsx
+msgid "This can take several minutes."
+msgstr "قد يستغرق ذلك عدة دقائق."
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "This candidate cannot be grabbed. Select a ready or overrideable result."

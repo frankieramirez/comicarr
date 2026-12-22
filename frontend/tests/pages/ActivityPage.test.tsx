@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
@@ -223,9 +223,7 @@ describe("ActivityPage", () => {
         status: "Downloading",
       },
     ];
-    const confirm = vi.fn(() => true);
     let requeueCalls = 0;
-    vi.stubGlobal("confirm", confirm);
     server.use(
       http.get("/api/downloads/queue", () =>
         HttpResponse.json({
@@ -265,7 +263,8 @@ describe("ActivityPage", () => {
       screen.getByRole("button", { name: /requeue failed series/i }),
     );
 
-    expect(confirm).toHaveBeenCalledOnce();
+    expect(requeueCalls).toBe(0);
+    await user.click(await screen.findByRole("button", { name: "Requeue" }));
     await waitFor(() => {
       expect(requeueCalls).toBe(1);
     });

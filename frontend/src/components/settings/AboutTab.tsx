@@ -70,16 +70,14 @@ export function AboutTab({ config, formData, onChange }: AboutTabProps) {
           label={t`Check for updates`}
           type="checkbox"
           checked={checkForUpdates}
-          onChange={(checked) => onChange("check_github", checked as boolean)}
+          onChange={(checked) => onChange("check_github", checked)}
           helpText={t`When enabled, Comicarr checks for new releases automatically on a schedule. Turn off to stop automatic checks; you can still use Check now.`}
         />
         <SettingField
           label={t`Announce releases to notifiers`}
           type="checkbox"
           checked={announceReleases}
-          onChange={(checked) =>
-            onChange("announce_releases", checked as boolean)
-          }
+          onChange={(checked) => onChange("announce_releases", checked)}
           helpText={t`When enabled, send a message through enabled notifiers when a new release is available. Uses enabled notifiers only; does not reuse snatch or grab flags.`}
         />
 

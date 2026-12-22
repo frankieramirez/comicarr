@@ -4,11 +4,7 @@ import { statusTone } from "@/lib/statusTone";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
 import { useState, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import {
-  createColumnHelper,
-  type RowSelectionState,
-  type SortingState,
-} from "@tanstack/react-table";
+import { createColumnHelper, type SortingState } from "@tanstack/react-table";
 import { useQueryStates, parseAsStringLiteral } from "nuqs";
 import {
   Trash2,
@@ -22,6 +18,7 @@ import {
   ChevronsUpDown,
   ImageOff,
 } from "lucide-react";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import StatusBadge from "@/components/StatusBadge";
@@ -101,8 +98,7 @@ export default function SeriesTable({
   const [params, setParams] = useQueryStates(seriesParams, {
     history: "replace",
   });
-  const [confirmDeleteFor, setConfirmDeleteFor] =
-    useState<RowSelectionState | null>(null);
+  const confirm = useConfirm();
 
   const bulkDeleteMutation = useBulkDeleteSeries();
   const bulkPauseMutation = useBulkPauseSeries();
@@ -207,15 +203,20 @@ export default function SeriesTable({
   const sorting = table.state.sorting;
   const effectivePage = table.state.pagination.pageIndex;
 
-  const rowSelection = table.state.rowSelection;
-  const confirmDelete =
-    confirmDeleteFor !== null && confirmDeleteFor === rowSelection;
-
   const handleBulkDelete = async () => {
-    if (!confirmDelete) {
-      setConfirmDeleteFor(rowSelection);
-      return;
-    }
+    const confirmed = await confirm({
+      title: plural(selectedSeriesIds.length, {
+        one: "Delete # series?",
+        other: "Delete # series?",
+      }),
+      description: plural(selectedSeriesIds.length, {
+        one: "Comicarr stops tracking it. Files on disk are untouched.",
+        other: "Comicarr stops tracking them. Files on disk are untouched.",
+      }),
+      confirmLabel: t`Delete`,
+      tone: "destructive",
+    });
+    if (!confirmed) return;
     try {
       await bulkDeleteMutation.mutateAsync(selectedSeriesIds);
       addToast({
@@ -226,7 +227,6 @@ export default function SeriesTable({
         }),
       });
       clearSelection();
-      setConfirmDeleteFor(null);
     } catch {
       addToast({
         type: "error",
@@ -422,7 +422,7 @@ export default function SeriesTable({
             className="h-7 text-xs"
           >
             <Trash2 className="w-3 h-3 me-1" />
-            {confirmDelete ? t`Confirm Delete` : t`Delete`}
+            <Trans>Delete</Trans>
           </Button>
           <Button
             size="sm"
@@ -449,7 +449,6 @@ export default function SeriesTable({
             variant="ghost"
             onClick={() => {
               clearSelection();
-              setConfirmDeleteFor(null);
             }}
             className="h-7 text-xs ms-auto"
           >

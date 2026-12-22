@@ -34,6 +34,9 @@ const LOCALE_RULES = [
   },
 ]
 
+const CONFIRM_MESSAGE =
+  'Ask with useConfirm from @/components/ui/confirm-dialog. The browser dialog ignores the theme, the language and the text direction.'
+
 export default tseslint.config(
   // The data-table ignore also covered the shared renderer the product tables
   // actually use, so it had never been linted. Now that the unused schema-driven
@@ -63,7 +66,7 @@ export default tseslint.config(
       ],
       'react-refresh/only-export-components': [
         'warn',
-        { allowConstantExport: true, allowExportNames: ['useAuth', 'useTheme', 'useToast', 'useSidebar', 'useServerEventsHealth', 'buttonVariants'] },
+        { allowConstantExport: true, allowExportNames: ['useAuth', 'useTheme', 'useToast', 'useSidebar', 'useServerEventsHealth', 'useConfirm', 'buttonVariants'] },
       ],
       // Row identity is the invariant the data-table/useTableState seam exists
       // to centralise, and `getRowId` can only be *required* if there is one
@@ -73,6 +76,11 @@ export default tseslint.config(
       // "en-US" (or the browser default from toLocale*String) ignores it, so
       // every formatter goes through src/lib/intl.ts (docs/architecture/i18n.md).
       'no-restricted-syntax': ['error', ...LOCALE_RULES, ...PHYSICAL_CLASS_RULES],
+      'no-restricted-globals': ['error', { name: 'confirm', message: CONFIRM_MESSAGE }],
+      'no-restricted-properties': [
+        'error',
+        { object: 'window', property: 'confirm', message: CONFIRM_MESSAGE },
+      ],
       'no-restricted-imports': [
         'error',
         {

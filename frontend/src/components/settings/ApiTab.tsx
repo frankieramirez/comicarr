@@ -1,5 +1,6 @@
 import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { SettingGroup } from "./SettingGroup";
 import { SettingField } from "./SettingField";
 import { Button } from "@/components/ui/button";
@@ -39,6 +40,7 @@ export function ApiTab({
   onRegeneratedApiKey,
 }: ApiTabProps) {
   const { addToast } = useToast();
+  const confirm = useConfirm();
   const generateApiKey = useGenerateApiKey();
   const displayedApiKey = regeneratedApiKey || "";
   const apiKeyIsSet = config.api_key_set || false;
@@ -71,11 +73,14 @@ export function ApiTab({
 
   const handleRegenerateApiKey = async () => {
     if (
-      !confirm(
-        mcpEnabled
-          ? t`Are you sure you want to regenerate the API key? This will invalidate any existing API integrations and disconnect every MCP agent.`
-          : t`Are you sure you want to regenerate the API key? This will invalidate any existing API integrations.`,
-      )
+      !(await confirm({
+        title: t`Regenerate the API key?`,
+        description: mcpEnabled
+          ? t`Apps and scripts that use the current key stop working, and every MCP agent is disconnected.`
+          : t`Apps and scripts that use the current key stop working.`,
+        confirmLabel: t`Regenerate`,
+        tone: "destructive",
+      }))
     ) {
       return;
     }
@@ -172,7 +177,7 @@ export function ApiTab({
             label={t`Comic Vine API Key`}
             value={formData.comicvine_api || ""}
             type="password"
-            onChange={(value) => onChange("comicvine_api", value as string)}
+            onChange={(value) => onChange("comicvine_api", value)}
             placeholder={
               comicvineApiIsSet
                 ? t`Key saved (enter new value to change)`
@@ -188,14 +193,14 @@ export function ApiTab({
             label={t`Verify SSL`}
             type="checkbox"
             checked={formData.cv_verify}
-            onChange={(checked) => onChange("cv_verify", checked as boolean)}
+            onChange={(checked) => onChange("cv_verify", checked)}
             helpText={t`Verify SSL certificates when connecting to Comic Vine`}
           />
           <SettingField
             label={t`Comic Vine Only`}
             type="checkbox"
             checked={formData.cv_only}
-            onChange={(checked) => onChange("cv_only", checked as boolean)}
+            onChange={(checked) => onChange("cv_only", checked)}
             helpText={t`Use only Comic Vine for metadata (ignore local cache)`}
           />
         </SettingGroup>
@@ -210,16 +215,14 @@ export function ApiTab({
             label={t`Use Metron for Search`}
             type="checkbox"
             checked={formData.use_metron_search}
-            onChange={(checked) =>
-              onChange("use_metron_search", checked as boolean)
-            }
+            onChange={(checked) => onChange("use_metron_search", checked)}
             helpText={t`Use Metron API instead of Comic Vine for search results`}
           />
           <SettingField
             label={t`Metron Username`}
             value={formData.metron_username}
             type="text"
-            onChange={(value) => onChange("metron_username", value as string)}
+            onChange={(value) => onChange("metron_username", value)}
             placeholder={t`Your Metron username`}
             helpText={t`Register at https://metron.cloud`}
           />
@@ -227,7 +230,7 @@ export function ApiTab({
             label={t`Metron Password`}
             value={formData.metron_password}
             type="password"
-            onChange={(value) => onChange("metron_password", value as string)}
+            onChange={(value) => onChange("metron_password", value)}
             placeholder={
               metronPasswordIsSet
                 ? t`Password saved (enter new value to change)`
@@ -250,14 +253,14 @@ export function ApiTab({
           label={t`Enable MAL`}
           type="checkbox"
           checked={formData.mal_enabled}
-          onChange={(checked) => onChange("mal_enabled", checked as boolean)}
+          onChange={(checked) => onChange("mal_enabled", checked)}
           helpText={t`Use MyAnimeList for manga search and metadata (MangaDex still provides chapter data)`}
         />
         <SettingField
           label={t`MAL Client ID`}
           value={formData.mal_client_id}
           type="password"
-          onChange={(value) => onChange("mal_client_id", value as string)}
+          onChange={(value) => onChange("mal_client_id", value)}
           placeholder={t`Your MAL API Client ID`}
           helpText={t`Get your Client ID from https://myanimelist.net/apiconfig`}
         />
@@ -272,9 +275,7 @@ export function ApiTab({
             label={t`Languages`}
             value={formData.mangadex_languages}
             type="text"
-            onChange={(value) =>
-              onChange("mangadex_languages", value as string)
-            }
+            onChange={(value) => onChange("mangadex_languages", value)}
             placeholder={LANGUAGE_CODE_EXAMPLE}
             helpText={t`Comma-separated language codes (e.g., en,ja)`}
             error={errors?.mangadex_languages}
@@ -283,9 +284,7 @@ export function ApiTab({
             label={t`Content Rating`}
             value={formData.mangadex_content_rating}
             type="text"
-            onChange={(value) =>
-              onChange("mangadex_content_rating", value as string)
-            }
+            onChange={(value) => onChange("mangadex_content_rating", value)}
             placeholder="safe,suggestive"
             helpText={t`Comma-separated ratings: safe, suggestive, erotica, pornographic`}
             error={errors?.mangadex_content_rating}

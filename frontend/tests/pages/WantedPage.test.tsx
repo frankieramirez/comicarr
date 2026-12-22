@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { waitFor } from "@testing-library/react";
+import { waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
 import { render, screen } from "../test-utils";
@@ -40,11 +40,14 @@ function renderWantedWithForceResult(result: Record<string, unknown>) {
     ),
     http.post("/api/search/force", () => HttpResponse.json(result)),
   );
-  vi.stubGlobal(
-    "confirm",
-    vi.fn(() => true),
-  );
   return render(<WantedPage />);
+}
+
+/** Click "Search now", then the same verb in the confirmation dialog. */
+async function forceSearch(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: /search now/i }));
+  const dialog = await screen.findByRole("alertdialog");
+  await user.click(within(dialog).getByRole("button", { name: "Search now" }));
 }
 
 function sagaIssue(
@@ -80,9 +83,7 @@ describe("WantedPage", () => {
       message: "Search initiated for wanted issues",
     });
 
-    await user.click(
-      await screen.findByRole("button", { name: /search now/i }),
-    );
+    await forceSearch(user);
 
     expect(
       await screen.findByText(
@@ -101,9 +102,7 @@ describe("WantedPage", () => {
       message: "No eligible wanted issues found",
     });
 
-    await user.click(
-      await screen.findByRole("button", { name: /search now/i }),
-    );
+    await forceSearch(user);
 
     expect(
       await screen.findByText(
@@ -126,9 +125,7 @@ describe("WantedPage", () => {
       message: "Search blocked: no complete acquisition route is ready",
     });
 
-    await user.click(
-      await screen.findByRole("button", { name: /search now/i }),
-    );
+    await forceSearch(user);
 
     expect(
       await screen.findByText(
@@ -152,9 +149,7 @@ describe("WantedPage", () => {
       message: "Search queued 2 Wanted issues; 1 could not be queued",
     });
 
-    await user.click(
-      await screen.findByRole("button", { name: /search now/i }),
-    );
+    await forceSearch(user);
 
     expect(await screen.findByText("Search partially accepted")).toBeTruthy();
     expect(
@@ -172,9 +167,7 @@ describe("WantedPage", () => {
       message: "Search failed to start",
     });
 
-    await user.click(
-      await screen.findByRole("button", { name: /search now/i }),
-    );
+    await forceSearch(user);
 
     expect(await screen.findByText("Search failed to start")).toBeTruthy();
     expect(

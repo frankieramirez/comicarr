@@ -35,7 +35,7 @@ import {
   renameChatThread,
   streamChatTurn,
 } from "@/lib/chatApi";
-import { confirmChatDelete, promptChatTitle } from "@/lib/chatDialogs";
+import { promptChatTitle, useConfirmChatDelete } from "@/lib/chatDialogs";
 import { createLocalId } from "@/lib/ids";
 import { isEditableTarget } from "@/lib/keyboard";
 import type {
@@ -83,6 +83,7 @@ export default function ChatPage() {
   const { threadId } = useParams<{ threadId: string }>();
   const activeThreadKey = threadId || "draft";
   const navigate = useNavigate();
+  const confirmDelete = useConfirmChatDelete();
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { addToast } = useToast();
@@ -452,8 +453,8 @@ export default function ChatPage() {
     if (title) void handleRename(id, title);
   };
 
-  const confirmDeleteThread = (id: string, title: string) => {
-    if (confirmChatDelete(title)) void handleDelete(id);
+  const confirmDeleteThread = async (id: string, title: string) => {
+    if (await confirmDelete(title)) void handleDelete(id);
   };
 
   const threadList = (

@@ -1,5 +1,6 @@
 import { ph, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import HealthView from "@/components/activity/health/HealthView";
 import { useCallback, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -602,13 +603,16 @@ function QueueView() {
     variables: requeueItemId,
   } = useRequeueDownload();
   const { addToast } = useToast();
+  const confirm = useConfirm();
 
   const handleRequeue = useCallback(
     async (item: QueueItem) => {
       if (
-        !window.confirm(
-          t`Requeue this failed direct download? It will be retried by the DDL worker.`,
-        )
+        !(await confirm({
+          title: t`Requeue this failed direct download?`,
+          description: t`Comicarr tries the download again.`,
+          confirmLabel: t`Requeue`,
+        }))
       ) {
         return;
       }
@@ -629,7 +633,7 @@ function QueueView() {
         });
       }
     },
-    [addToast, requeueDownload],
+    [addToast, confirm, requeueDownload],
   );
 
   const columns = useMemo(

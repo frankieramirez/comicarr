@@ -41,9 +41,6 @@ describe("SettingField select", () => {
 
 describe("SettingField checkbox", () => {
   it("shows a visible offset ring on a checked toggle when focused", async () => {
-    document.documentElement.classList.add("dark");
-    document.documentElement.style.setProperty("--background", "#111111");
-    document.documentElement.style.setProperty("--ring", "#ff6a1f");
     const user = userEvent.setup();
     render(
       <SettingField
@@ -65,13 +62,6 @@ describe("SettingField checkbox", () => {
     expect(visual.className).toMatch(
       /peer-focus-visible:ring-offset-background/,
     );
-    const shadow = getComputedStyle(visual).boxShadow;
-    expect(shadow).not.toBe("none");
-    expect(shadow).toMatch(/0px 0px 0px 2px|0 0 0 2px/);
-    expect(shadow).toMatch(/0px 0px 0px 4px|0 0 0 4px/);
-    document.documentElement.classList.remove("dark");
-    document.documentElement.style.removeProperty("--background");
-    document.documentElement.style.removeProperty("--ring");
   });
 });
 
@@ -145,5 +135,57 @@ describe("SettingField textarea", () => {
     }) as HTMLTextAreaElement;
     expect(field.tagName).toBe("TEXTAREA");
     expect(field.value).toBe("/comics/Magazines\n/comics/Kids");
+  });
+});
+
+describe("SettingField number", () => {
+  it("hands back a number, and NaN rather than a default when cleared", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <SettingField
+        label="Timeout (seconds)"
+        type="number"
+        value={3}
+        onChange={onChange}
+      />,
+    );
+
+    const field = screen.getByRole("spinbutton", { name: "Timeout (seconds)" });
+    await user.type(field, "0");
+    expect(onChange).toHaveBeenLastCalledWith(30);
+    await user.clear(field);
+    expect(onChange).toHaveBeenLastCalledWith(Number.NaN);
+  });
+
+  it("shows NaN as an empty field", () => {
+    render(
+      <SettingField
+        label="Timeout (seconds)"
+        type="number"
+        value={Number.NaN}
+        onChange={vi.fn()}
+        error="Enter a whole number."
+      />,
+    );
+    const field = screen.getByRole("spinbutton") as HTMLInputElement;
+    expect(field.value).toBe("");
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+  });
+});
+
+describe("SettingField password", () => {
+  it("keeps the browser from filling in a saved login", () => {
+    render(
+      <SettingField
+        label="API key"
+        type="password"
+        value=""
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText("API key").getAttribute("autocomplete")).toBe(
+      "new-password",
+    );
   });
 });

@@ -1,5 +1,6 @@
+import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
-import { useId, useState } from "react";
+import { useId, type ReactNode } from "react";
 import { Check } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,6 +12,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { typedInteger } from "@/lib/settingValues";
+import { cn } from "@/lib/utils";
 
 interface SelectOption {
   value: string | number;
@@ -27,235 +30,289 @@ export function labelForSelectValue(
   return options.find((option) => option.value.toString() === wanted)?.label;
 }
 
-interface SettingFieldProps {
+interface BaseProps {
   label: string;
-  value?: string | number;
-  onChange?: (value: string | boolean) => void;
-  type?: "text" | "password" | "number" | "checkbox" | "select" | "textarea";
-  readOnly?: boolean;
-  disabled?: boolean;
-  helpText?: string;
+  helpText?: ReactNode;
   error?: string;
-  options?: SelectOption[];
-  checked?: boolean;
+  disabled?: boolean;
+}
+
+interface LayoutProps {
+  readOnly?: false;
   placeholder?: string;
-  /** Minimum accepted value. Number fields only. */
+  /** Drop the row padding, for fields laid out in a grid inside a card. */
+  dense?: boolean;
+  /** Monospace, for hosts, paths and other machine values. */
+  mono?: boolean;
+  className?: string;
+}
+
+interface TextProps extends BaseProps, LayoutProps {
+  type?: "text" | "password" | "textarea";
+  value: string | undefined;
+  onChange: (value: string) => void;
+}
+
+interface NumberProps extends BaseProps, LayoutProps {
+  type: "number";
+  value: string | number | undefined;
+  /**
+   * Gets a whole number, or NaN while the field is empty or unreadable. Saving
+   * refuses NaN (`settingValueErrors`), so never swap in a default here.
+   */
+  onChange: (value: number) => void;
+  /** Minimum accepted value. */
   min?: number;
 }
 
-export function SettingField({
-  label,
-  value,
-  onChange = () => {},
-  type = "text",
-  readOnly = false,
-  disabled = false,
-  helpText,
-  error,
-  options = [],
-  checked,
-  placeholder,
-  min,
-}: SettingFieldProps) {
-  const uid = useId();
-  const fieldId = uid;
-  const helpId = `${uid}-help`;
-  const errorId = `${uid}-error`;
+interface CheckboxProps extends BaseProps {
+  type: "checkbox";
+  checked: boolean | undefined;
+  onChange: (checked: boolean) => void;
+}
+
+interface SelectProps extends BaseProps, LayoutProps {
+  type: "select";
+  value: string | number | undefined;
+  options: SelectOption[];
+  onChange: (value: string) => void;
+}
+
+interface ReadOnlyProps {
+  label: string;
+  helpText?: ReactNode;
+  type?: "text" | "number";
+  value: string | number | undefined;
+  readOnly: true;
+}
+
+/**
+ * One labelled setting. `type` decides what `onChange` hands back, so a
+ * checkbox cannot be wired to a text setting and no caller needs a cast.
+ */
+export type SettingFieldProps =
+  TextProps | NumberProps | CheckboxProps | SelectProps | ReadOnlyProps;
+
+export function SettingField(props: SettingFieldProps) {
+  if (props.type === "checkbox") return <CheckboxSetting {...props} />;
+  if (props.readOnly) return <ReadOnlySetting {...props} />;
+  return <InputSetting {...props} />;
+}
+
+function useFieldIds(helpText?: ReactNode, error?: string) {
+  const fieldId = useId();
+  const helpId = `${fieldId}-help`;
+  const errorId = `${fieldId}-error`;
   const describedBy =
     [helpText ? helpId : null, error ? errorId : null]
       .filter(Boolean)
       .join(" ") || undefined;
-  const testId = `field-${label.toLowerCase().replace(/\s+/g, "-")}`;
-  const [checkboxFocused, setCheckboxFocused] = useState(false);
+  return { fieldId, helpId, errorId, describedBy };
+}
 
-  if (type === "checkbox") {
-    return (
-      <label
-        htmlFor={fieldId}
-        className={`flex items-start gap-3 py-2.5 px-3 rounded-lg border-[0.5px] select-none ${
-          readOnly || disabled
-            ? "cursor-not-allowed opacity-60"
-            : "cursor-pointer"
-        }`}
-        style={{
-          borderColor: "var(--border)",
-          background: "var(--card)",
-        }}
+function testIdFor(label: string): string {
+  return `field-${label.toLowerCase().replace(/\s+/g, "-")}`;
+}
+
+function CheckboxSetting({
+  label,
+  helpText,
+  error,
+  disabled = false,
+  checked,
+  onChange,
+}: CheckboxProps) {
+  const { fieldId, helpId, errorId, describedBy } = useFieldIds(
+    helpText,
+    error,
+  );
+  return (
+    <label
+      htmlFor={fieldId}
+      className={cn(
+        "flex items-start gap-3 py-2.5 px-3 rounded-lg border-[0.5px] border-border bg-card select-none",
+        disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
+      )}
+    >
+      <input
+        id={fieldId}
+        data-testid={testIdFor(label)}
+        type="checkbox"
+        checked={!!checked}
+        onChange={(event) => onChange(event.target.checked)}
+        disabled={disabled}
+        aria-describedby={describedBy}
+        className="sr-only peer"
+      />
+      <span
+        className={cn(
+          "mt-0.5 shrink-0 w-4 h-4 rounded-[3px] grid place-items-center border peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-background",
+          checked ? "border-primary bg-primary" : "border-border",
+        )}
       >
-        <input
-          id={fieldId}
-          data-testid={testId}
-          type="checkbox"
-          checked={!!checked}
-          onChange={(e) => onChange(e.target.checked)}
-          onFocus={() => setCheckboxFocused(true)}
-          onBlur={() => setCheckboxFocused(false)}
-          disabled={readOnly || disabled}
-          className="sr-only peer"
-        />
-        <span
-          className="mt-0.5 shrink-0 w-4 h-4 rounded-[3px] grid place-items-center border peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-background"
-          style={{
-            borderColor: checked ? "var(--primary)" : "var(--border)",
-            background: checked ? "var(--primary)" : "transparent",
-            boxShadow: checkboxFocused
-              ? "0 0 0 2px var(--background), 0 0 0 4px var(--ring)"
-              : undefined,
-          }}
-        >
-          {checked && (
-            <Check
-              className="w-3 h-3 text-primary-foreground"
-              strokeWidth={3}
-            />
-          )}
-        </span>
-        <span className="flex-1 min-w-0">
-          <span className="block text-[13px] font-medium">{label}</span>
-          {helpText && (
-            <span
-              id={helpId}
-              className="block text-xs text-muted-foreground mt-0.5"
-            >
-              {helpText}
-            </span>
-          )}
-          {error && (
-            <span
-              id={errorId}
-              className="block text-xs mt-0.5"
-              style={{ color: "var(--status-error)" }}
-            >
-              {error}
-            </span>
-          )}
-        </span>
-      </label>
-    );
-  }
-
-  if (readOnly) {
-    return (
-      <div className="grid gap-2 sm:gap-4 py-3 sm:items-center grid-cols-1 sm:[grid-template-columns:200px_1fr]">
-        <div>
-          <div className="text-sm font-medium">{label}</div>
-          {helpText && (
-            <div className="text-xs text-muted-foreground mt-0.5 leading-snug">
-              {helpText}
-            </div>
-          )}
-        </div>
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="flex-1 min-w-0 font-mono text-[12px] px-3 py-1.5 rounded-control border bg-card break-all">
-            {value ?? "—"}
-          </div>
-          <span className="font-mono text-[10px] text-muted-foreground shrink-0">
-            <Trans>read-only</Trans>
-          </span>
-        </div>
-      </div>
-    );
-  }
-
-  if (type === "select") {
-    const selectedLabel = labelForSelectValue(options, value);
-    return (
-      <div className="py-2.5">
-        <Label htmlFor={fieldId} className="text-[13px] font-medium">
-          {label}
-        </Label>
-        <div className="mt-1.5">
-          <Select
-            value={value?.toString()}
-            onValueChange={onChange}
-            disabled={readOnly || disabled}
-          >
-            <SelectTrigger
-              id={fieldId}
-              data-testid={testId}
-              aria-describedby={describedBy}
-            >
-              <SelectValue placeholder={placeholder || "Select…"}>
-                {selectedLabel}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {options.map((option) => (
-                <SelectItem key={option.value} value={option.value.toString()}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+        {checked && (
+          <Check className="w-3 h-3 text-primary-foreground" strokeWidth={3} />
+        )}
+      </span>
+      <span className="flex-1 min-w-0">
+        <span className="block text-[13px] font-medium">{label}</span>
         {helpText && (
-          <p id={helpId} className="text-[11px] text-muted-foreground mt-1">
+          <span
+            id={helpId}
+            className="block text-xs text-muted-foreground mt-0.5"
+          >
             {helpText}
-          </p>
+          </span>
         )}
         {error && (
-          <p
-            id={errorId}
-            className="text-[11px] mt-1"
-            style={{ color: "var(--status-error)" }}
-          >
+          <span id={errorId} className="block text-xs text-destructive mt-0.5">
             {error}
-          </p>
+          </span>
+        )}
+      </span>
+    </label>
+  );
+}
+
+function ReadOnlySetting({ label, helpText, value }: ReadOnlyProps) {
+  return (
+    <div className="grid gap-2 sm:gap-4 py-3 sm:items-center grid-cols-1 sm:[grid-template-columns:200px_1fr]">
+      <div>
+        <div className="text-sm font-medium">{label}</div>
+        {helpText && (
+          <div className="text-xs text-muted-foreground mt-0.5 leading-snug">
+            {helpText}
+          </div>
         )}
       </div>
-    );
-  }
+      <div className="flex items-center gap-2 min-w-0">
+        <div className="flex-1 min-w-0 font-mono text-[12px] px-3 py-1.5 rounded-control border bg-card break-all">
+          {value ?? "—"}
+        </div>
+        <span className="font-mono text-[10px] text-muted-foreground shrink-0">
+          <Trans>read-only</Trans>
+        </span>
+      </div>
+    </div>
+  );
+}
 
+type InputSettingProps = TextProps | NumberProps | SelectProps;
+
+function InputSetting(props: InputSettingProps) {
+  const { label, helpText, error, dense = false, className } = props;
+  const { fieldId, helpId, errorId, describedBy } = useFieldIds(
+    helpText,
+    error,
+  );
   return (
-    <div className="py-2.5">
+    <div className={cn("min-w-0", !dense && "py-2.5", className)}>
       <Label htmlFor={fieldId} className="text-[13px] font-medium">
         {label}
       </Label>
-      {type === "textarea" ? (
-        <Textarea
+      <div className="mt-1.5">
+        <SettingControl
+          {...props}
           id={fieldId}
-          data-testid={testId}
-          value={value ?? ""}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={placeholder}
-          rows={3}
-          disabled={disabled}
-          aria-describedby={describedBy}
-          className="mt-1.5 font-mono"
+          describedBy={describedBy}
+          testId={testIdFor(label)}
         />
-      ) : (
-        <Input
-          id={fieldId}
-          data-testid={testId}
-          type={type}
-          value={
-            typeof value === "number" && Number.isNaN(value)
-              ? ""
-              : (value ?? "")
-          }
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={placeholder}
-          min={type === "number" ? min : undefined}
-          disabled={disabled}
-          aria-describedby={describedBy}
-          aria-invalid={error ? true : undefined}
-          className="mt-1.5"
-        />
-      )}
+      </div>
       {helpText && (
         <p id={helpId} className="text-[11px] text-muted-foreground mt-1">
           {helpText}
         </p>
       )}
       {error && (
-        <p
-          id={errorId}
-          className="text-[11px] mt-1"
-          style={{ color: "var(--status-error)" }}
-        >
+        <p id={errorId} className="text-[11px] text-destructive mt-1">
           {error}
         </p>
       )}
     </div>
+  );
+}
+
+function SettingControl(
+  props: InputSettingProps & {
+    id: string;
+    describedBy: string | undefined;
+    testId: string;
+  },
+) {
+  const { id, describedBy, testId, placeholder, disabled, error, mono } = props;
+  const shared = {
+    id,
+    "data-testid": testId,
+    "aria-describedby": describedBy,
+    "aria-invalid": error ? (true as const) : undefined,
+  };
+
+  if (props.type === "select") {
+    return (
+      <Select
+        value={props.value?.toString()}
+        onValueChange={(next) => {
+          if (typeof next === "string") props.onChange(next);
+        }}
+        disabled={disabled}
+      >
+        <SelectTrigger {...shared}>
+          <SelectValue placeholder={placeholder ?? t`Select…`}>
+            {labelForSelectValue(props.options, props.value)}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {props.options.map((option) => (
+            <SelectItem key={option.value} value={option.value.toString()}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    );
+  }
+
+  if (props.type === "textarea") {
+    return (
+      <Textarea
+        {...shared}
+        value={props.value ?? ""}
+        onChange={(event) => props.onChange(event.target.value)}
+        placeholder={placeholder}
+        rows={3}
+        disabled={disabled}
+        className="font-mono"
+      />
+    );
+  }
+
+  if (props.type === "number") {
+    return (
+      <Input
+        {...shared}
+        type="number"
+        value={Number.isNaN(props.value) ? "" : (props.value ?? "")}
+        onChange={(event) => props.onChange(typedInteger(event.target.value))}
+        placeholder={placeholder}
+        min={props.min}
+        disabled={disabled}
+        className={mono ? "font-mono" : undefined}
+      />
+    );
+  }
+
+  return (
+    <Input
+      {...shared}
+      type={props.type ?? "text"}
+      value={props.value ?? ""}
+      onChange={(event) => props.onChange(event.target.value)}
+      placeholder={placeholder}
+      disabled={disabled}
+      // A server's API key is not a site login: keep browsers from filling a
+      // saved Comicarr password into it.
+      autoComplete={props.type === "password" ? "new-password" : "off"}
+      className={mono ? "font-mono" : undefined}
+    />
   );
 }

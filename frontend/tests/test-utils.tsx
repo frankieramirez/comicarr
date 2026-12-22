@@ -11,6 +11,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, MemoryRouter } from "react-router-dom";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { ThemeProvider } from "@/contexts/ThemeContext";
+import { ConfirmProvider } from "@/components/ui/confirm-dialog";
 import { ToastProvider } from "@/components/ui/toast";
 
 // =============================================================================
@@ -89,7 +90,9 @@ function createAllProviders(
         <RouterComponent {...routerProps}>
           <ThemeProvider>
             <ToastProvider>
-              <AuthProvider>{children}</AuthProvider>
+              <ConfirmProvider>
+                <AuthProvider>{children}</AuthProvider>
+              </ConfirmProvider>
             </ToastProvider>
           </ThemeProvider>
         </RouterComponent>

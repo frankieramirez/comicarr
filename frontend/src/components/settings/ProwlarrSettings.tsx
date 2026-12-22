@@ -91,7 +91,7 @@ export function ProwlarrSettings({
         label={t`Search with Prowlarr`}
         type="checkbox"
         checked={enabled}
-        onChange={(value) => onChange("enable_prowlarr", value as boolean)}
+        onChange={(value) => onChange("enable_prowlarr", value)}
         helpText={t`Torrent results come from a provider named Prowlarr. You can remove the separate Torznab indexers you copied from it.`}
       />
       {enabled && (
@@ -99,7 +99,7 @@ export function ProwlarrSettings({
           label={t`Include Usenet indexers`}
           type="checkbox"
           checked={Boolean(formData.prowlarr_usenet)}
-          onChange={(value) => onChange("prowlarr_usenet", value as boolean)}
+          onChange={(value) => onChange("prowlarr_usenet", value)}
           helpText={t`Usenet results come from a provider named Prowlarr (Usenet) and go to your Usenet download client. Turn this on only if you remove the same indexers from Usenet indexers below, or each search hits them twice.`}
         />
       )}
@@ -118,7 +118,7 @@ export function ProwlarrSettings({
       <SettingField
         label={t`Prowlarr URL`}
         value={host}
-        onChange={(value) => onChange("prowlarr_host", value as string)}
+        onChange={(value) => onChange("prowlarr_host", value)}
         placeholder="http://prowlarr:9696"
         helpText={t`The address Comicarr can reach, including the port and any URL base.`}
       />
@@ -126,7 +126,7 @@ export function ProwlarrSettings({
         label={t`Prowlarr API key`}
         type="password"
         value={apiKey}
-        onChange={(value) => onChange("prowlarr_apikey", value as string)}
+        onChange={(value) => onChange("prowlarr_apikey", value)}
         placeholder={
           config.prowlarr_apikey_set
             ? t`API key saved (enter a new value to change)`
@@ -137,7 +137,7 @@ export function ProwlarrSettings({
       <SettingField
         label={t`Prowlarr categories`}
         value={formData.prowlarr_categories ?? ""}
-        onChange={(value) => onChange("prowlarr_categories", value as string)}
+        onChange={(value) => onChange("prowlarr_categories", value)}
         placeholder="7030"
         helpText={t`Newznab category numbers, separated by commas. 7030 is comics; add 7010 for magazines.`}
       />
@@ -145,7 +145,7 @@ export function ProwlarrSettings({
         label={t`Verify Prowlarr TLS certificate`}
         type="checkbox"
         checked={formData.prowlarr_verify ?? true}
-        onChange={(value) => onChange("prowlarr_verify", value as boolean)}
+        onChange={(value) => onChange("prowlarr_verify", value)}
       />
       <div className="flex flex-wrap items-center gap-3 pt-2">
         <Button

@@ -4,6 +4,7 @@ import { Trans } from "@lingui/react/macro";
 import { useCallback, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { RefreshCw, Search, SlidersHorizontal } from "lucide-react";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import {
   useWanted,
@@ -69,6 +70,7 @@ export default function WantedPage() {
   const searchWantedIssue = useSearchWantedIssue();
   const bulkUnqueue = useBulkUnqueueIssues();
   const { addToast } = useToast();
+  const confirm = useConfirm();
 
   const columns = useWantedColumns();
   const { table, selectedIds, clearSelection } = useTableState({
@@ -96,7 +98,13 @@ export default function WantedPage() {
   };
 
   const handleForceSearch = async () => {
-    if (window.confirm(t`Manual search may take several minutes. Continue?`)) {
+    if (
+      await confirm({
+        title: t`Search for every wanted issue now?`,
+        description: t`This can take several minutes.`,
+        confirmLabel: t`Search now`,
+      })
+    ) {
       try {
         const result = await forceSearch.mutateAsync();
         const withRunReference = (message: string) => {
@@ -170,7 +178,14 @@ export default function WantedPage() {
 
   const handleSearchSelected = async () => {
     const issueId = selectedIds[0];
-    if (!issueId || !window.confirm(t`Search this one Wanted issue?`)) return;
+    if (!issueId) return;
+    if (
+      !(await confirm({
+        title: t`Search this one Wanted issue?`,
+        confirmLabel: t`Search`,
+      }))
+    )
+      return;
     try {
       const result = await searchWantedIssue.mutateAsync(issueId);
       addToast({

@@ -1,7 +1,8 @@
 import { ph, t } from "@lingui/core/macro";
-import { useState, useEffect, useMemo } from "react";
-import { useLocation, useSearchParams } from "react-router-dom";
+import { useCallback, useState, useEffect, useMemo } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useConfig, useUpdateConfig } from "@/hooks/useConfig";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 import ErrorDisplay from "@/components/ui/ErrorDisplay";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -93,6 +94,7 @@ export default function SettingsPage() {
   const updateConfigMutation = useUpdateConfig();
   const { addToast } = useToast();
   const location = useLocation();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // The URL is the only source of truth for the open section. Keeping a
@@ -101,13 +103,23 @@ export default function SettingsPage() {
   const section: SectionId =
     parseSectionParam(searchParams.get("section")) ?? "general";
   const [providerDirty, setProviderDirty] = useState(false);
+  const confirm = useConfirm();
+  const confirmDiscard = useCallback(
+    () =>
+      confirm({
+        title: t`Discard unsaved indexer changes?`,
+        confirmLabel: t`Discard`,
+        tone: "destructive",
+      }),
+    [confirm],
+  );
 
-  const setSection = (id: SectionId) => {
+  const setSection = async (id: SectionId) => {
     if (
       section === "search" &&
       id !== "search" &&
       providerDirty &&
-      !window.confirm(t`Discard unsaved indexer changes?`)
+      !(await confirmDiscard())
     ) {
       return;
     }
@@ -170,14 +182,16 @@ export default function SettingsPage() {
         url.hash === location.hash
       )
         return;
-      if (!window.confirm(t`Discard unsaved indexer changes?`)) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
+      // The answer comes later, so hold the click and follow it on yes.
+      event.preventDefault();
+      event.stopPropagation();
+      void confirmDiscard().then((discard) => {
+        if (discard) navigate(url.pathname + url.search + url.hash);
+      });
     };
     document.addEventListener("click", confirmNavigation, true);
     return () => document.removeEventListener("click", confirmNavigation, true);
-  }, [location, providerDirty]);
+  }, [confirmDiscard, location, navigate, providerDirty]);
 
   useEffect(() => {
     if (config && Object.keys(formData).length === 0) {
@@ -399,7 +413,7 @@ export default function SettingsPage() {
               key={s.id}
               type="button"
               aria-pressed={section === s.id}
-              onClick={() => setSection(s.id)}
+              onClick={() => void setSection(s.id)}
               className={FILTER_CHIP}
             >
               {s.label}
@@ -426,7 +440,7 @@ export default function SettingsPage() {
                     key={s.id}
                     type="button"
                     aria-current={active ? "page" : undefined}
-                    onClick={() => setSection(s.id)}
+                    onClick={() => void setSection(s.id)}
                     className={`flex h-8 w-full items-center rounded-control px-2.5 text-start text-[13px] ${
                       active
                         ? "bg-surface-2 font-medium text-foreground"

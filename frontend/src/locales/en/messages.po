@@ -271,6 +271,16 @@ msgstr "{0, plural, one {Add # series & mark issues Wanted} other {Add # series 
 msgid "{0, plural, one {Adding # series. The arc's issues will be marked Wanted as they import.} other {Adding # series. The arc's issues will be marked Wanted as they import.}}"
 msgstr "{0, plural, one {Adding # series. The arc's issues will be marked Wanted as they import.} other {Adding # series. The arc's issues will be marked Wanted as they import.}}"
 
+#. placeholder {0}: selectedSeriesIds.length
+#: src/components/series/SeriesTable.tsx
+msgid "{0, plural, one {Comicarr stops tracking it. Files on disk are untouched.} other {Comicarr stops tracking them. Files on disk are untouched.}}"
+msgstr "{0, plural, one {Comicarr stops tracking it. Files on disk are untouched.} other {Comicarr stops tracking them. Files on disk are untouched.}}"
+
+#. placeholder {0}: selectedSeriesIds.length
+#: src/components/series/SeriesTable.tsx
+msgid "{0, plural, one {Delete # series?} other {Delete # series?}}"
+msgstr "{0, plural, one {Delete # series?} other {Delete # series?}}"
+
 #. placeholder {0}: tries(attempts)
 #: src/lib/wantedAnnotation.ts
 msgid "{0, plural, one {failed · # try} other {failed · # tries}}"
@@ -989,8 +999,8 @@ msgid "{records, plural, one {# import record deleted} other {# import records d
 msgstr "{records, plural, one {# import record deleted} other {# import records deleted}}"
 
 #: src/pages/ImportPage.tsx
-msgid "{records, plural, one {Delete # import record? (Files on disk are untouched.)} other {Delete # import records? (Files on disk are untouched.)}}"
-msgstr "{records, plural, one {Delete # import record? (Files on disk are untouched.)} other {Delete # import records? (Files on disk are untouched.)}}"
+msgid "{records, plural, one {Delete # import record?} other {Delete # import records?}}"
+msgstr "{records, plural, one {Delete # import record?} other {Delete # import records?}}"
 
 #: src/components/whats-new/WhatsNewArchive.tsx
 msgid "{releases, plural, one {# release} other {# releases}}"
@@ -1861,6 +1871,14 @@ msgstr "Apply this change?"
 msgid "Apply uses the confirmed manifest only and fences new acquisition work first."
 msgstr "Apply uses the confirmed manifest only and fences new acquisition work first."
 
+#: src/components/settings/ApiTab.tsx
+msgid "Apps and scripts that use the current key stop working, and every MCP agent is disconnected."
+msgstr "Apps and scripts that use the current key stop working, and every MCP agent is disconnected."
+
+#: src/components/settings/ApiTab.tsx
+msgid "Apps and scripts that use the current key stop working."
+msgstr "Apps and scripts that use the current key stop working."
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "arc"
 msgstr "arc"
@@ -1893,14 +1911,6 @@ msgstr "Archived"
 #: src/components/ui/EmptyState.tsx
 msgid "ARCS · EMPTY"
 msgstr "ARCS · EMPTY"
-
-#: src/components/settings/ApiTab.tsx
-msgid "Are you sure you want to regenerate the API key? This will invalidate any existing API integrations and disconnect every MCP agent."
-msgstr "Are you sure you want to regenerate the API key? This will invalidate any existing API integrations and disconnect every MCP agent."
-
-#: src/components/settings/ApiTab.tsx
-msgid "Are you sure you want to regenerate the API key? This will invalidate any existing API integrations."
-msgstr "Are you sure you want to regenerate the API key? This will invalidate any existing API integrations."
 
 #: src/components/ai/ChatExamplePrompts.tsx
 msgid "Ask about anything in your collection — gaps, publishers, duplicates — or drop a cover and I’ll tell you what it is."
@@ -2206,6 +2216,7 @@ msgstr "Can't search"
 #: src/components/storyarcs/ArcHeader.tsx
 #: src/components/storyarcs/ArcIssueTable.tsx
 #: src/components/storyarcs/ArcMissingSeries.tsx
+#: src/components/ui/confirm-dialog.tsx
 #: src/pages/SeriesDetailPage.tsx
 msgid "Cancel"
 msgstr "Cancel"
@@ -2721,6 +2732,14 @@ msgstr "Comicarr ran into a problem while rendering this page. Reload to start i
 msgid "Comicarr returned the existing handoff outcome."
 msgstr "Comicarr returned the existing handoff outcome."
 
+#: src/pages/SeriesDetailPage.tsx
+msgid "Comicarr stops tracking it. Files on disk are untouched."
+msgstr "Comicarr stops tracking it. Files on disk are untouched."
+
+#: src/pages/ActivityPage.tsx
+msgid "Comicarr tries the download again."
+msgstr "Comicarr tries the download again."
+
 #: src/components/whats-new/WhatsNewModal.tsx
 msgid "Comicarr updated"
 msgstr "Comicarr updated"
@@ -2888,13 +2907,8 @@ msgid "Confirm"
 msgstr "Confirm"
 
 #: src/components/storyarcs/ArcHeader.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Confirm delete"
 msgstr "Confirm delete"
-
-#: src/components/series/SeriesTable.tsx
-msgid "Confirm Delete"
-msgstr "Confirm Delete"
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Confirm grab"
@@ -3283,13 +3297,15 @@ msgstr "Debug and above"
 #: src/components/ai/ChatThreadList.tsx
 #: src/components/import/ImportBulkActions.tsx
 #: src/components/series/SeriesTable.tsx
+#: src/lib/chatDialogs.ts
+#: src/pages/ImportPage.tsx
 #: src/pages/SeriesDetailPage.tsx
 msgid "Delete"
 msgstr "Delete"
 
 #: src/lib/chatDialogs.ts
-msgid "Delete “{title}”? This also removes its images."
-msgstr "Delete “{title}”? This also removes its images."
+msgid "Delete “{title}”?"
+msgstr "Delete “{title}”?"
 
 #: src/pages/ChatPage.tsx
 msgid "Delete chat"
@@ -3383,6 +3399,10 @@ msgstr "Direct downloads"
 #: src/pages/ActivityPage.tsx
 msgid "Direct downloads, live"
 msgstr "Direct downloads, live"
+
+#: src/pages/SettingsPage.tsx
+msgid "Discard"
+msgstr "Discard"
 
 #: src/pages/SettingsPage.tsx
 msgid "Discard unsaved indexer changes?"
@@ -4132,6 +4152,10 @@ msgstr "Files awaiting review"
 #: src/pages/ImportPage.tsx
 msgid "Files Comicarr found but couldn't place on its own. Confirm a series and they move into your library."
 msgstr "Files Comicarr found but couldn't place on its own. Confirm a series and they move into your library."
+
+#: src/pages/ImportPage.tsx
+msgid "Files on disk are untouched."
+msgstr "Files on disk are untouched."
 
 #: src/pages/ImportPage.tsx
 msgid "Files you ignore wait here until you bring them back."
@@ -5470,11 +5494,6 @@ msgstr "Manual review"
 #: src/pages/ActivityPage.tsx
 msgid "Manual review required; it will not retry automatically."
 msgstr "Manual review required; it will not retry automatically."
-
-#: src/components/releases/MyReleasesView.tsx
-#: src/pages/WantedPage.tsx
-msgid "Manual search may take several minutes. Continue?"
-msgstr "Manual search may take several minutes. Continue?"
 
 #: src/components/whats-new/WhatsNewArchive.tsx
 msgid "Mark as read"
@@ -7269,6 +7288,10 @@ msgid "Refreshing…"
 msgstr "Refreshing…"
 
 #: src/components/settings/ApiTab.tsx
+msgid "Regenerate"
+msgstr "Regenerate"
+
+#: src/components/settings/ApiTab.tsx
 msgid "Regenerate API key"
 msgstr "Regenerate API key"
 
@@ -7279,6 +7302,10 @@ msgstr "Regenerate recommendations from your library"
 #: src/components/settings/ApiTab.tsx
 msgid "Regenerate the API key before copying it."
 msgstr "Regenerate the API key before copying it."
+
+#: src/components/settings/ApiTab.tsx
+msgid "Regenerate the API key?"
+msgstr "Regenerate the API key?"
 
 #: src/components/settings/ApiTab.tsx
 msgid "Register at https://metron.cloud"
@@ -7490,6 +7517,10 @@ msgid "requeue"
 msgstr "requeue"
 
 #: src/pages/ActivityPage.tsx
+msgid "Requeue"
+msgstr "Requeue"
+
+#: src/pages/ActivityPage.tsx
 msgid "Requeue {name}"
 msgstr "Requeue {name}"
 
@@ -7502,8 +7533,8 @@ msgid "Requeue this failed direct download after confirmation"
 msgstr "Requeue this failed direct download after confirmation"
 
 #: src/pages/ActivityPage.tsx
-msgid "Requeue this failed direct download? It will be retried by the DDL worker."
-msgstr "Requeue this failed direct download? It will be retried by the DDL worker."
+msgid "Requeue this failed direct download?"
+msgstr "Requeue this failed direct download?"
 
 #: src/pages/ActivityPage.tsx
 msgid "requeueing…"
@@ -7986,6 +8017,7 @@ msgstr "search"
 #: src/components/storyarcs/ArcSearch.tsx
 #: src/lib/healthBand.ts
 #: src/pages/SearchPage.tsx
+#: src/pages/WantedPage.tsx
 msgid "Search"
 msgstr "Search"
 
@@ -8116,6 +8148,11 @@ msgstr "Search for a manga series..."
 msgid "Search for arcs above to track reading progress across series and issues."
 msgstr "Search for arcs above to track reading progress across series and issues."
 
+#: src/components/releases/MyReleasesView.tsx
+#: src/pages/WantedPage.tsx
+msgid "Search for every wanted issue now?"
+msgstr "Search for every wanted issue now?"
+
 #: src/components/storyarcs/StoryArcEmptyState.tsx
 msgid "Search for story arcs above to add them to your watchlist. Track reading progress across multiple series and issues."
 msgstr "Search for story arcs above to add them to your watchlist. Track reading progress across multiple series and issues."
@@ -8168,7 +8205,9 @@ msgstr "Search missing issues"
 msgid "Search not queued"
 msgstr "Search not queued"
 
+#: src/components/releases/MyReleasesView.tsx
 #: src/pages/IssueDetailPage.tsx
+#: src/pages/WantedPage.tsx
 msgid "Search now"
 msgstr "Search now"
 
@@ -8428,6 +8467,10 @@ msgstr "Select all visible issues"
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Select optional {item}"
 msgstr "Select optional {item}"
+
+#: src/components/settings/SettingField.tsx
+msgid "Select…"
+msgstr "Select…"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "selected"
@@ -8848,8 +8891,8 @@ msgid "Standard cover"
 msgstr "Standard cover"
 
 #: src/components/settings/LogsTab.tsx
-msgid "Start a new log file? The current log is kept as a rotated archive — the viewer will show only what happens from now on."
-msgstr "Start a new log file? The current log is kept as a rotated archive — the viewer will show only what happens from now on."
+msgid "Start a new log file?"
+msgstr "Start a new log file?"
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Start a new search"
@@ -9143,6 +9186,10 @@ msgstr "The configured download directory does not exist on the server. Check th
 msgid "The connection was interrupted. No file was downloaded."
 msgstr "The connection was interrupted. No file was downloaded."
 
+#: src/components/settings/LogsTab.tsx
+msgid "The current log is kept as an archive. This page then shows only what happens from now on."
+msgstr "The current log is kept as an archive. This page then shows only what happens from now on."
+
 #: src/lib/healthBand.ts
 msgid "the download client is disabled"
 msgstr "the download client is disabled"
@@ -9300,9 +9347,18 @@ msgstr "This action could not be prepared."
 msgid "This action does not apply to this problem."
 msgstr "This action does not apply to this problem."
 
+#: src/lib/chatDialogs.ts
+msgid "This also removes its images."
+msgstr "This also removes its images."
+
 #: src/components/storyarcs/ArcMissingSeries.tsx
 msgid "This arc reads through series you don't track yet. Add them and Comicarr marks just the issues the arc needs as Wanted."
 msgstr "This arc reads through series you don't track yet. Add them and Comicarr marks just the issues the arc needs as Wanted."
+
+#: src/components/releases/MyReleasesView.tsx
+#: src/pages/WantedPage.tsx
+msgid "This can take several minutes."
+msgstr "This can take several minutes."
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "This candidate cannot be grabbed. Select a ready or overrideable result."

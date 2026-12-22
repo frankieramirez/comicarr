@@ -138,6 +138,13 @@ Each is defined in `:root` and `.dark` and registered as `--color-*`, so
   glowing pill, in dense rows.
 - **Row actions.** `ghost` `compact` buttons at reduced opacity that brighten on
   `group-hover/row` and on focus. One `default` button per screen at most.
+- **Confirmations.** `useConfirm` from `components/ui/confirm-dialog.tsx`: the
+  question as the title, the consequence as the description, the verb on the
+  button, and `tone: "destructive"` when it cannot be undone. ESLint rejects
+  `window.confirm`.
+- **Settings fields.** `SettingField` from `components/settings/SettingField.tsx`.
+  `type` decides what `onChange` gets, so no caller casts or parses. A cleared
+  number is `NaN`, which saving refuses; never replace it with a default.
 - **Kind badges.** `<KindBadge kind>` from `components/ui/KindBadge.tsx`, or the
   default `<Badge>` for any other label.
 - **Status words.** A `--status-*` colour goes on the dot, icon, border or fill.

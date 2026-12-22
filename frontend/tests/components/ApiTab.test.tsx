@@ -71,12 +71,10 @@ describe("ApiTab", () => {
   it("regenerates through the dedicated endpoint and copies the returned key", async () => {
     const returnedApiKey = "b".repeat(32);
     const onChange = vi.fn();
-    const confirm = vi.fn(() => true);
     const writeText = vi.fn().mockResolvedValue(undefined);
     let regenerateCalls = 0;
     let genericConfigCalls = 0;
 
-    vi.stubGlobal("confirm", confirm);
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { writeText },
@@ -102,12 +100,14 @@ describe("ApiTab", () => {
     );
 
     await userEvent.click(screen.getByTitle("Regenerate API key"));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Regenerate" }),
+    );
 
     await waitFor(() => {
       expect(regenerateCalls).toBe(1);
       expect(screen.getByDisplayValue(returnedApiKey)).toBeTruthy();
     });
-    expect(confirm).toHaveBeenCalledOnce();
     expect(genericConfigCalls).toBe(0);
     expect(onChange).not.toHaveBeenCalled();
     expect(screen.getByText("API key regenerated.")).toBeTruthy();
@@ -119,10 +119,7 @@ describe("ApiTab", () => {
 
   it("keeps a regenerated key when the API tab remounts", async () => {
     const returnedApiKey = "c".repeat(32);
-    const confirm = vi.fn(() => true);
     let resolveRegeneration: (() => void) | null = null;
-
-    vi.stubGlobal("confirm", confirm);
 
     server.use(
       http.post("/api/config/api-key/regenerate", async () => {
@@ -141,6 +138,9 @@ describe("ApiTab", () => {
     );
 
     await userEvent.click(screen.getByTitle("Regenerate API key"));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Regenerate" }),
+    );
     await userEvent.click(
       screen.getByRole("button", { name: "Toggle API tab" }),
     );
