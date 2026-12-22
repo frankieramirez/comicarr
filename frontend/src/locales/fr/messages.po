@@ -8884,7 +8884,6 @@ msgstr "statut"
 #: src/components/queue/upcomingColumns.tsx
 #: src/components/queue/wantedColumns.tsx
 #: src/components/series/SeriesFilters.tsx
-#: src/components/series/SeriesTable.tsx
 #: src/components/settings/AboutTab.tsx
 #: src/components/storyarcs/ArcIssueTable.tsx
 #: src/pages/ActivityPage.tsx
