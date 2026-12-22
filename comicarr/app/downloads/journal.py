@@ -274,7 +274,7 @@ _PAYLOAD_KEYS = frozenset(
         "fail_cause",
         "recovery_count",
         # Set when startup recovery could not reach the downloader; the
-        # in-flight sweep probes the row again (recovery.mark_recheck).
+        # in-flight sweep probes the row again (recovery.recheck).
         "recovery_recheck",
         # An owed story-arc copy (#1225): what recovery needs to make it from
         # the placed library file without the download.

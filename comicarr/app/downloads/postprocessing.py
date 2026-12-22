@@ -278,16 +278,12 @@ def _command(row, payload):
     }
 
 
-def _recovery_count(payload):
+def recovery_attempts(payload):
+    """How many re-drives this claim has spent against ``MAX_RECOVERY_ATTEMPTS``."""
     try:
         return int((payload or {}).get("recovery_count") or 0)
     except (TypeError, ValueError):
         return 0
-
-
-def recovery_attempts(payload):
-    """How many re-drives this claim has spent against ``MAX_RECOVERY_ATTEMPTS``."""
-    return _recovery_count(payload)
 
 
 def _legacy_stop_result(value):
@@ -306,7 +302,7 @@ def _claim_recovery(release_key, item, payload):
     # import of runs would cycle at startup.
     from comicarr.app.acquisition.runs import MAX_RECOVERY_ATTEMPTS
 
-    recovered = _recovery_count(payload)
+    recovered = recovery_attempts(payload)
     if recovered >= MAX_RECOVERY_ATTEMPTS:
         _quarantine(item, "recovery_attempts_exhausted:post_processing", release_key)
         return False
@@ -333,24 +329,6 @@ def is_stalled_stop(row, payload=None):
     if payload is None:
         payload = journal.load_payload(row.get("payload_json"))
     return isinstance(payload, dict) and payload.get("fail_detail") == STOPPED_DETAIL
-
-
-def _stalled_stop_redrive(item, key):
-    """Re-claim a stopped release for a new attempt, within the recovery bound.
-
-    Returns True when this attempt may run, False when the release is not a
-    stopped claim, and None when the bound is spent (the row is now Manual
-    Review).
-    """
-    if not key:
-        return False
-    row = journal.read_one(key)
-    payload = journal.load_payload((row or {}).get("payload_json")) or {}
-    if not is_stalled_stop(row, payload):
-        return False
-    if not _claim_recovery(key, item, payload):
-        return None
-    return True
 
 
 def _note_unfinished_claim(release_key, value):
@@ -457,8 +435,10 @@ def run(request):
             key = None
             won = True
         if not won and not _failed_import_redrive(item, key):
-            redrive = _stalled_stop_redrive(item, key)
-            if redrive is None:
+            row = journal.read_one(key) if key else None
+            if not is_stalled_stop(row):
+                return PostProcessResult("duplicate", outcome=NOTHING)
+            if not _claim_recovery(key, item, journal.load_payload(row.get("payload_json"))):
                 return PostProcessResult(
                     "failed",
                     detail="recovery_attempts_exhausted:post_processing",
@@ -466,8 +446,6 @@ def run(request):
                     outcome=FAILED,
                     fail_reason="recovery_attempts_exhausted",
                 )
-            if not redrive:
-                return PostProcessResult("duplicate", outcome=NOTHING)
         item["journal_release_key"] = key
         step = "process"
         execution = _execute(item)

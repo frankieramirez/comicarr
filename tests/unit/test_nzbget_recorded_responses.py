@@ -43,7 +43,6 @@ def nzb(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(runtime.current(), "use_nzbget", True, raising=False)
     monkeypatch.setattr(runtime.current(), "use_sabnzbd", False, raising=False)
-    monkeypatch.setattr("comicarr.app.downloads.nzbget.time.sleep", lambda _seconds: None)
     fake.nzb = pipeline.cached_nzb(tmp_path)
     return fake
 
@@ -66,15 +65,13 @@ def test_append_returns_the_nzbid_nzbget_assigned(nzb):
     assert nzb.jobs[nzbid]["name"] == pipeline.RELEASE
 
 
-def test_processor_polls_the_queue_until_the_job_reaches_history(nzb):
+def test_processor_reports_the_job_once_it_reaches_history(nzb):
     _send(nzb)
     [nzbid] = nzb.jobs
-    nzb.start(nzbid, polls=3)
+    nzb.start(nzbid, polls=1)
 
-    found = nzbget.NZBGet().processor(_monitor_item(nzbid))
-
-    assert len([call for call in nzb.calls if call["method"] == "listgroups"]) == 4
-    assert found["status"] == "file not found"
+    assert nzbget.NZBGet().processor(_monitor_item(nzbid))["status"] == nzbget.STILL_DOWNLOADING
+    assert nzbget.NZBGet().processor(_monitor_item(nzbid))["status"] == "file not found"
     nzb.forget(nzbid)
     assert nzbget.NZBGet().historycheck(_monitor_item(nzbid)) == {"status": False}
 
@@ -270,22 +267,12 @@ def _stuck_processor(status):
     return client
 
 
-def test_a_paused_job_is_handed_back_instead_of_blocking_the_monitor(monkeypatch):
-    monkeypatch.setattr("comicarr.app.downloads.nzbget.time.sleep", lambda _seconds: None)
-    client = _stuck_processor("PAUSED")
+@pytest.mark.parametrize("status", ["PAUSED", "DOWNLOADING"])
+def test_an_unfinished_job_is_checked_once_and_handed_back(status):
+    client = _stuck_processor(status)
 
     assert client.processor(_monitor_item(7)) == {"status": nzbget.STILL_DOWNLOADING, "failed": False}
     assert client.server.polls == 1
-
-
-def test_a_slow_job_gets_one_slice_then_goes_to_the_back_of_the_line(monkeypatch):
-    clock = iter(range(0, 10_000, 100))
-    monkeypatch.setattr("comicarr.app.downloads.nzbget.time.sleep", lambda _seconds: None)
-    monkeypatch.setattr("comicarr.app.downloads.nzbget.time.monotonic", lambda: next(clock))
-    client = _stuck_processor("DOWNLOADING")
-
-    assert client.processor(_monitor_item(7))["status"] == nzbget.STILL_DOWNLOADING
-    assert 1 < client.server.polls <= nzbget.MONITOR_SLICE_SECONDS // 100 + 2
 
 
 def test_monitor_requeues_a_still_downloading_job_at_the_back(monkeypatch):

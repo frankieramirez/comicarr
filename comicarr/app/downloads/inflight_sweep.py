@@ -31,29 +31,16 @@ from comicarr.app.downloads import journal
 INTERVAL_MINUTES = 10
 JOB_ID = "inflight_recheck"
 BASE_BACKOFF_MINUTES = 10
-MAX_REDRIVES_PER_PASS = 3
 
 _DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
-def _quiet_for(row, now):
+def _redrive_due(row, attempts, now):
     try:
         updated = datetime.datetime.strptime(str(row.get("updated_date") or ""), _DATE_FORMAT)
     except ValueError:
-        return None
-    return now - updated
-
-
-def _stopped_redrive_due(row, payload, now):
-    from comicarr.app.downloads import postprocessing
-
-    if not postprocessing.is_stalled_stop(row, payload):
-        return False
-    quiet = _quiet_for(row, now)
-    if quiet is None:
         return True
-    attempts = postprocessing.recovery_attempts(payload)
-    return quiet >= datetime.timedelta(minutes=BASE_BACKOFF_MINUTES * (2**attempts))
+    return now - updated >= datetime.timedelta(minutes=BASE_BACKOFF_MINUTES * 2**attempts)
 
 
 def sweep(now=None):
@@ -79,7 +66,7 @@ def sweep(now=None):
         try:
             if postprocessing.is_stalled_stop(row, payload):
                 summary["stopped"] += 1
-                if summary["redriven"] >= MAX_REDRIVES_PER_PASS or not _stopped_redrive_due(row, payload, now):
+                if not _redrive_due(row, postprocessing.recovery_attempts(payload), now):
                     continue
                 result = postprocessing.recover(rkey)
                 if result.status == "busy":
@@ -88,8 +75,7 @@ def sweep(now=None):
                 summary["redriven"] += 1
                 logger.info("[INFLIGHT-SWEEP] re-drove stopped post-processing for %s: %s" % (rkey, result.action))
             elif payload.get(recovery.RECHECK_FLAG):
-                recovery.clear_recheck(rkey, row.get("stage"), payload)
-                action = recovery.resolve_flagged_row(row)
+                action = recovery.recheck(row)
                 summary["rechecked"] += 1
                 logger.info("[INFLIGHT-SWEEP] re-checked %s: %s" % (rkey, action))
         except Exception as e:

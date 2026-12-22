@@ -1982,7 +1982,7 @@ def nzb_monitor(queue):
             if item == "exit":
                 logger.info("Cleaning up workers for shutdown")
                 break
-            logger.info("Now monitoring NZB client id=%s" % (item.get("nzo_id") or item.get("NZBID")))
+            logger.fdebug("Now monitoring NZB client id=%s" % (item.get("nzo_id") or item.get("NZBID")))
             route = item.get("clientmode")
             controller = MaintenanceController()
             try:
