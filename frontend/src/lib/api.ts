@@ -5,7 +5,7 @@ import { ph, t } from "@lingui/core/macro";
  */
 
 import type { LoginResponse, LogoutResponse, SessionResponse } from "@/types";
-import { isMockEnabled, mockApiResponse } from "@/lib/mockData";
+import { isMockEnabled, mockResponse } from "@/lib/mockMode";
 
 const AUTH_BASE = "/api/auth";
 
@@ -173,7 +173,7 @@ export async function login(
   remember = true,
 ): Promise<LoginResponse> {
   if (isMockEnabled()) {
-    const mocked = mockApiResponse("POST", `${AUTH_BASE}/login`);
+    const mocked = await mockResponse("POST", `${AUTH_BASE}/login`);
     if (mocked !== undefined) return mocked as LoginResponse;
   }
   try {
@@ -209,7 +209,7 @@ export async function login(
  */
 export async function logout(): Promise<LogoutResponse> {
   if (isMockEnabled()) {
-    const mocked = mockApiResponse("POST", `${AUTH_BASE}/logout`);
+    const mocked = await mockResponse("POST", `${AUTH_BASE}/logout`);
     if (mocked !== undefined) return mocked as LogoutResponse;
   }
   try {
@@ -245,7 +245,7 @@ export async function logout(): Promise<LogoutResponse> {
  */
 export async function checkSession(): Promise<SessionResponse> {
   if (isMockEnabled()) {
-    const mocked = mockApiResponse("GET", `${AUTH_BASE}/check-session`);
+    const mocked = await mockResponse("GET", `${AUTH_BASE}/check-session`);
     if (mocked !== undefined) return mocked as SessionResponse;
   }
   try {
@@ -281,7 +281,7 @@ export async function checkSetup(
   options: CheckSetupOptions = {},
 ): Promise<{ needs_setup: boolean }> {
   if (isMockEnabled()) {
-    const mocked = mockApiResponse("GET", `${AUTH_BASE}/check-setup`);
+    const mocked = await mockResponse("GET", `${AUTH_BASE}/check-setup`);
     if (mocked !== undefined) return mocked as { needs_setup: boolean };
   }
   try {
@@ -393,7 +393,7 @@ export async function apiRequest<T = unknown>(
   signal?: AbortSignal,
 ): Promise<T> {
   if (isMockEnabled()) {
-    const mocked = mockApiResponse(method, path, body);
+    const mocked = await mockResponse(method, path, body);
     if (mocked !== undefined) {
       return mocked as T;
     }

@@ -1,5 +1,6 @@
 /**
- * Mock data for Comicarr UI testing.
+ * Mock data for Comicarr UI testing. Development only: `lib/mockMode.ts` loads
+ * this file on demand, and an ordinary production build leaves it out.
  *
  * Enable by appending `?mock=1` to any URL (persisted to localStorage), or
  * run `localStorage.setItem('comicarr:mock', '1')` in the console. Disable
@@ -1222,38 +1223,6 @@ function seriesDetail(id: string) {
           }
         : null,
   };
-}
-
-/**
- * Return true when mock mode is enabled via `?mock=1` URL param (persisted
- * in localStorage) or manual `localStorage.setItem('comicarr:mock','1')`.
- */
-export function isMockEnabled(): boolean {
-  if (typeof window === "undefined") return false;
-
-  let paramMock: "1" | "0" | null = null;
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const raw = params.get("mock");
-    if (raw === "1") paramMock = "1";
-    else if (raw === "0") paramMock = "0";
-  } catch (ignored) {
-    void ignored;
-  }
-
-  try {
-    if (paramMock === "1") {
-      localStorage.setItem("comicarr:mock", "1");
-      return true;
-    }
-    if (paramMock === "0") {
-      localStorage.removeItem("comicarr:mock");
-      return false;
-    }
-    return localStorage.getItem("comicarr:mock") === "1";
-  } catch {
-    return paramMock === "1";
-  }
 }
 
 let mockAuthenticated = true;

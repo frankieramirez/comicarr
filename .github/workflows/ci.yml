@@ -107,6 +107,16 @@ jobs:
         working-directory: frontend
         run: npm run build
 
+      # The mock library is for `npm run dev` only (src/lib/mockMode.ts).
+      - name: Check the build has no mock library
+        if: needs.changes.outputs.frontend == 'true'
+        working-directory: frontend
+        run: |
+          if [ -e dist/mock-sw.js ] || grep -rlq "mock.local" dist/assets; then
+            echo "::error::The mock library is in the production build."
+            exit 1
+          fi
+
   # ===========================================================================
   # Backend Lint
   # Always runs: this job name is a required status check. The repository guards
