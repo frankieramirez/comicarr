@@ -23,10 +23,12 @@ import os
 import platform
 import sys
 import threading
+import time
 import traceback
 from logging import Formatter
 
 from comicarr.app.common import dates as common_dates
+from comicarr.app.common.redaction import redact_sensitive_text
 from comicarr.app.core import runtime
 
 MAX_LOGLIST_ENTRIES = 2500
@@ -55,6 +57,59 @@ def threshold_for_level(loglevel):
 
 
 logger = logging.getLogger("comicarr")
+
+
+_SECRETS_TTL_SECONDS = 5.0
+_secrets_cache = {"config": None, "at": 0.0, "values": ()}
+
+
+def _current_secrets():
+    """Configured secret values, re-read at most every few seconds."""
+    config = runtime.current().config
+    now = time.monotonic()
+    cached = _secrets_cache
+    if cached["config"] is config and now - cached["at"] < _SECRETS_TTL_SECONDS:
+        return cached["values"]
+    values = ()
+    if config is not None:
+        # Imported here: the config module logs through this one.
+        from comicarr.app.config.ini import configured_secrets
+
+        values = tuple(configured_secrets(config))
+    _secrets_cache.update(config=config, at=now, values=values)
+    return values
+
+
+class RedactingFilter(logging.Filter):
+    """Remove secrets from every record before any sink writes it.
+
+    Covers the file, the console (Docker logs) and the Web UI list. Known
+    secret values come from the running config; credential-shaped text
+    (``apikey=...``, URL userinfo, Authorization headers) is caught by pattern.
+    """
+
+    def filter(self, record):
+        try:
+            secrets = _current_secrets()
+            message = record.getMessage()
+            redacted = redact_sensitive_text(message, secrets)
+            if redacted != message or record.args:
+                record.msg = redacted
+                record.args = None
+            if record.exc_info and not record.exc_text:
+                record.exc_text = "".join(traceback.format_exception(*record.exc_info)).rstrip()
+            if record.exc_text:
+                record.exc_text = redact_sensitive_text(record.exc_text, secrets)
+        except Exception as e:
+            # Never drop a record because redaction failed; say so instead.
+            record.msg = "[log record could not be redacted: %s]" % type(e).__name__
+            record.args = None
+            record.exc_info = None
+            record.exc_text = None
+        return True
+
+
+_REDACTING_FILTER = RedactingFilter()
 
 
 class LogListHandler(logging.Handler):
@@ -116,6 +171,7 @@ def initLogger(console=True, log_dir=False, init=False, loglevel=1, max_logsize=
 
     loglist_handler = LogListHandler()
     loglist_handler.setLevel(threshold)
+    loglist_handler.addFilter(_REDACTING_FILTER)
     logger.addHandler(loglist_handler)
 
     if log_dir:
@@ -127,6 +183,7 @@ def initLogger(console=True, log_dir=False, init=False, loglevel=1, max_logsize=
         file_handler = RFHandler(filename, "a", maxBytes=max_logsize, backupCount=max_logfiles)
         file_handler.setLevel(threshold)
         file_handler.setFormatter(file_formatter)
+        file_handler.addFilter(_REDACTING_FILTER)
 
         logger.addHandler(file_handler)
 
@@ -138,6 +195,7 @@ def initLogger(console=True, log_dir=False, init=False, loglevel=1, max_logsize=
         console_handler = logging.StreamHandler()
         console_handler.setFormatter(console_formatter)
         console_handler.setLevel(threshold)
+        console_handler.addFilter(_REDACTING_FILTER)
 
         logger.addHandler(console_handler)
 

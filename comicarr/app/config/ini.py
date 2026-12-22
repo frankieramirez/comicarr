@@ -133,6 +133,30 @@ ENCRYPTED_CONFIG_ITEMS = OrderedDict(
     }
 )
 
+
+def configured_secrets(cfg):
+    """Every secret value this config holds at runtime, for redacting text.
+
+    Covers each key in ENCRYPTED_CONFIG_ITEMS (passwords, API keys, tokens,
+    notifier webhook URLs, the database URL) plus the API keys of custom
+    Newznab and Torznab indexers.
+    """
+    if cfg is None:
+        return []
+    secrets = []
+    for attr_name in ENCRYPTED_CONFIG_ITEMS:
+        value = getattr(cfg, attr_name, None)
+        if isinstance(value, (tuple, list)):
+            value = value[0] if value else None
+        if isinstance(value, str) and value not in ("", "None") and not value.startswith("gAAAAA"):
+            secrets.append(value)
+    for attr_name in ("EXTRA_NEWZNABS", "EXTRA_TORZNABS"):
+        for entry in getattr(cfg, attr_name, None) or []:
+            if isinstance(entry, (list, tuple)) and len(entry) > 3 and entry[3]:
+                secrets.append(str(entry[3]))
+    return secrets
+
+
 SEARCH_DELAY_DEFAULT_SECONDS = 60
 SEARCH_DELAY_FLOOR_SECONDS = REGISTRY["SEARCH_DELAY"].minimum
 

@@ -43,6 +43,7 @@ from comicarr.app.acquisition.models import DispatchState
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common.dates import normalize_utc_datetime
 from comicarr.app.common.redaction import redact_sensitive_text
+from comicarr.app.config import ini as config_ini
 from comicarr.app.config.log_level import (
     ACCEPTED_FORMS,
     NAME_FOR_LEVEL,
@@ -1223,13 +1224,8 @@ def _log_dir(ctx):
 
 
 def _log_provider_secrets(ctx):
-    provider_secrets = []
-    if ctx.config:
-        for attr_name in ("EXTRA_NEWZNABS", "EXTRA_TORZNABS"):
-            for entry in getattr(ctx.config, attr_name, []) or []:
-                if isinstance(entry, (list, tuple)) and len(entry) > 3:
-                    provider_secrets.append(entry[3])
-    return provider_secrets
+    """Every configured secret, so the log viewer and download never show one."""
+    return config_ini.configured_secrets(ctx.config)
 
 
 def list_log_files(ctx):
