@@ -344,6 +344,21 @@ def test_recover_moved_finishes_db_facts_without_execution(monkeypatch, tmp_path
         assert conn.execute(select(nzblog)).fetchall() == []
 
 
+def test_recover_moved_rescans_the_series_when_the_issue_was_never_marked(monkeypatch, tmp_path):
+    from comicarr.app.series import folder_rescan
+
+    key = "moved-unmarked"
+    _insert_journal(key, journal.MOVED, payload={"issueid": "I1", "comicid": "C1", "nzb_name": "Saga.001.cbz"})
+    rescans = []
+    monkeypatch.setattr(folder_rescan, "force_rescan", lambda comic_id, **kw: rescans.append(comic_id))
+
+    result = postprocessing.recover(key)
+
+    assert result.action == "moved-finish-dbfacts"
+    assert rescans == ["C1"]
+    assert _row(key)["stage"] == journal.POST_PROCESSED
+
+
 def test_recover_post_processing_redrives_without_fresh_claim(monkeypatch, tmp_path, monkeypatch_exec):
     key = "redrive-release"
     _insert_journal(

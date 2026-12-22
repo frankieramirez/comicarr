@@ -33,13 +33,9 @@ ALTERNATE_PYTHON_MANIFESTS = (
 
 def test_python_dependencies_have_one_authoritative_lock():
     dependabot = yaml.safe_load((ROOT_DIR / ".github/dependabot.yml").read_text())
-    root_ecosystems = {
-        update["package-ecosystem"] for update in dependabot["updates"] if update["directory"] == "/"
-    }
+    root_ecosystems = {update["package-ecosystem"] for update in dependabot["updates"] if update["directory"] == "/"}
 
-    alternate_manifests = sorted(
-        path.name for pattern in ALTERNATE_PYTHON_MANIFESTS for path in ROOT_DIR.glob(pattern)
-    )
+    alternate_manifests = sorted(path.name for pattern in ALTERNATE_PYTHON_MANIFESTS for path in ROOT_DIR.glob(pattern))
 
     assert alternate_manifests == []
     assert "uv" in root_ecosystems

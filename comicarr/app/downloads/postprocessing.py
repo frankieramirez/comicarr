@@ -516,6 +516,24 @@ def _recover_arc_copy(release_key, row, payload):
     return PostProcessResult("processed", action="arc-copy-finished", outcome=COMPLETED)
 
 
+def _rescan_moved_series(release_key, payload):
+    """Record a file placed before a restart that cut off the issue update.
+
+    The run stopped after the move and before the issue was marked
+    Downloaded. A series rescan finds the placed file and records it, so
+    closing the journal row does not leave the issue at Snatched.
+    """
+    comic_id = (payload or {}).get("comicid") if isinstance(payload, dict) else None
+    if not comic_id:
+        return
+    from comicarr.app.series import folder_rescan
+
+    try:
+        folder_rescan.force_rescan(comic_id, module="[POST-PROCESSING]")
+    except Exception as e:
+        logger.warn("[POST-PROCESSING] Rescan after recovered move %s failed: %s", release_key, type(e).__name__)
+
+
 def recover(release_key):
     """Continue authoritative journal state without repeating a fresh claim."""
     from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController
@@ -550,6 +568,8 @@ def recover(release_key):
             if recover_arc_only_placement(release_key, row, payload) is not None:
                 return PostProcessResult("processed", action="arc-only-finished", outcome=COMPLETED)
         if row["stage"] == journal.MOVED or obligation_already_fulfilled(row):
+            if row["stage"] == journal.MOVED and not obligation_already_fulfilled(row):
+                _rescan_moved_series(release_key, payload)
             finish_obligation(release_key, row, payload)
             action = "moved-finish-dbfacts" if row["stage"] == journal.MOVED else "post_processing-already-fulfilled"
             return PostProcessResult("processed", action=action, outcome=COMPLETED)
