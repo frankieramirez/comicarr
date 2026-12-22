@@ -285,6 +285,11 @@ def _recovery_count(payload):
         return 0
 
 
+def recovery_attempts(payload):
+    """How many re-drives this claim has spent against ``MAX_RECOVERY_ATTEMPTS``."""
+    return _recovery_count(payload)
+
+
 def _legacy_stop_result(value):
     entries = value
     if isinstance(value, dict):
@@ -311,6 +316,43 @@ def _claim_recovery(release_key, item, payload):
     return True
 
 
+STOPPED_DETAIL = "postprocess_stopped"
+
+
+def is_stalled_stop(row, payload=None):
+    """True for a post-processing claim whose last run stopped on a recoverable error.
+
+    A stop (library disk full, share not mounted, file not yet visible) keeps
+    the claim, so without this a later attempt for the same release reads as
+    a duplicate and the download waits for a restart.
+    """
+    if not row or row.get("stage") != journal.POST_PROCESSING:
+        return False
+    if row.get("status") in journal.RESOLVED_STATUSES:
+        return False
+    if payload is None:
+        payload = journal.load_payload(row.get("payload_json"))
+    return isinstance(payload, dict) and payload.get("fail_detail") == STOPPED_DETAIL
+
+
+def _stalled_stop_redrive(item, key):
+    """Re-claim a stopped release for a new attempt, within the recovery bound.
+
+    Returns True when this attempt may run, False when the release is not a
+    stopped claim, and None when the bound is spent (the row is now Manual
+    Review).
+    """
+    if not key:
+        return False
+    row = journal.read_one(key)
+    payload = journal.load_payload((row or {}).get("payload_json")) or {}
+    if not is_stalled_stop(row, payload):
+        return False
+    if not _claim_recovery(key, item, payload):
+        return None
+    return True
+
+
 def _note_unfinished_claim(release_key, value):
     """Rotate an expected stop (or other unfinished claim) out of oldest-first order."""
     if not release_key:
@@ -320,7 +362,7 @@ def _note_unfinished_claim(release_key, value):
         return
     payload = journal.load_payload(row.get("payload_json")) or {}
     if _legacy_stop_result(value):
-        payload["fail_detail"] = "postprocess_stopped"
+        payload["fail_detail"] = STOPPED_DETAIL
     else:
         payload.setdefault("fail_detail", "postprocess_unfinished")
     journal.record_transition(release_key, journal.POST_PROCESSING, payload=payload)
@@ -415,7 +457,17 @@ def run(request):
             key = None
             won = True
         if not won and not _failed_import_redrive(item, key):
-            return PostProcessResult("duplicate", outcome=NOTHING)
+            redrive = _stalled_stop_redrive(item, key)
+            if redrive is None:
+                return PostProcessResult(
+                    "failed",
+                    detail="recovery_attempts_exhausted:post_processing",
+                    action="post_processing-manual-review",
+                    outcome=FAILED,
+                    fail_reason="recovery_attempts_exhausted",
+                )
+            if not redrive:
+                return PostProcessResult("duplicate", outcome=NOTHING)
         item["journal_release_key"] = key
         step = "process"
         execution = _execute(item)

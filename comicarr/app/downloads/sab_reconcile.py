@@ -77,11 +77,23 @@ def sab_client_post_processing_enabled():
     )
 
 
+def _stalled_stop(row, payload=None):
+    from comicarr.app.downloads import postprocessing
+
+    return postprocessing.is_stalled_stop(row, payload)
+
+
 def retry_postprocess_eligible(row, payload=None):
-    """Whether Activity → In Flight should offer Retry post-processing."""
-    if not row or row.get("stage") not in _RETRYABLE_STAGES:
+    """Whether Activity → In Flight should offer Retry post-processing.
+
+    A post-processing run that stopped on a recoverable error (disk full,
+    share offline) is retryable whatever client fetched it.
+    """
+    if not row or not post_processing_enabled():
         return False
-    if not post_processing_enabled():
+    if _stalled_stop(row, payload):
+        return True
+    if row.get("stage") not in _RETRYABLE_STAGES:
         return False
     payload = payload or {}
     return row_targets_sab(row, payload)
@@ -144,6 +156,14 @@ def queue_completed_postprocess(row):
     if journal.is_terminal(current.get("stage")):
         return {"action": "terminal", "release_key": rkey}
     stage = current.get("stage")
+    if _stalled_stop(current):
+        # The claim is kept after a stop; post-processing re-claims it within
+        # its recovery bound when this queued attempt runs.
+        payload = journal.load_payload(current.get("payload_json")) or {}
+        item, rejected = _validated_item(current, payload)
+        if rejected:
+            return rejected
+        return _put_postprocess(current, item)
     if stage not in _RETRYABLE_STAGES:
         return {"action": "busy", "release_key": rkey, "stage": stage}
 

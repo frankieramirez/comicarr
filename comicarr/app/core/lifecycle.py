@@ -100,6 +100,23 @@ def ensure_sab_completed_reconcile():
     return job
 
 
+def _add_inflight_recheck():
+    """Schedule the sweep that re-drives stopped imports and unreachable-at-boot rows.
+
+    The sweep itself is a no-op while post-processing is off, so the job is
+    always present and follows the setting without rescheduling.
+    """
+    from comicarr.app.downloads.inflight_sweep import INTERVAL_MINUTES, JOB_ID, sweep
+
+    return _add_recurring_job(
+        func=sweep,
+        id=JOB_ID,
+        name="In-flight Re-check",
+        trigger=IntervalTrigger(minutes=INTERVAL_MINUTES, timezone="UTC"),
+        replace_existing=True,
+    )
+
+
 def _ensure_api_key(config):
     """Generate an API key when none is usable, and save it so it survives a restart."""
     if config.API_KEY and len(config.API_KEY) == 32:
@@ -863,6 +880,7 @@ def start(ctx):
 
             if runtime.current().config.POST_PROCESSING is True:
                 queue_schedule("pp_queue", "start", ctx=ctx)
+            _add_inflight_recheck()
 
             if runtime.current().config.ENABLE_DDL is True:
                 queue_schedule("ddl_queue", "start", ctx=ctx)
