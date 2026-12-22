@@ -4996,6 +4996,14 @@ msgstr "هذا تشخيص للمشغّل وقد يحتوي على أسماء س�
 msgid "It may have been deleted, or the link points to a series this library never had."
 msgstr "ربما حُذفت، أو أن الرابط يشير إلى سلسلة لم تكن في هذه المكتبة قط."
 
+#: src/pages/StoryArcDetailPage.tsx
+msgid "It may have been deleted, or the link points to an arc this library never had."
+msgstr "ربما حُذف، أو أن الرابط يشير إلى قوس قصصي لم يكن في هذه المكتبة قط."
+
+#: src/pages/IssueDetailPage.tsx
+msgid "It may have been removed, or the link points to an issue this library never had."
+msgstr "ربما أُزيل، أو أن الرابط يشير إلى عدد لم يكن في هذه المكتبة قط."
+
 #: src/components/activity/timeline/TimelineView.tsx
 msgid "Items that need you stay above until you act on them."
 msgstr "العناصر التي تحتاجك تبقى في الأعلى حتى تتعامل معها."

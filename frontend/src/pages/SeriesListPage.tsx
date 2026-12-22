@@ -8,8 +8,8 @@ import { useLibrarySummary } from "@/hooks/useLibrarySummary";
 import { useSeries } from "@/hooks/useSeries";
 import SeriesTable from "@/components/series/SeriesTable";
 import PageHeader from "@/components/layout/PageHeader";
+import { RouteError } from "@/components/layout/RouteState";
 import PageShell from "@/components/layout/PageShell";
-import ErrorDisplay from "@/components/ui/ErrorDisplay";
 
 export default function SeriesListPage() {
   const {
@@ -24,17 +24,13 @@ export default function SeriesListPage() {
 
   if (error) {
     return (
-      <div className="p-8">
-        <h1 className="sr-only">
-          <Trans>Library</Trans>
-        </h1>
-        <ErrorDisplay
-          error={error}
-          title={t`Unable to load your library`}
-          onRetry={() => void refetch()}
-          isRetrying={isFetching}
-        />
-      </div>
+      <RouteError
+        title={t`Library`}
+        message={t`Unable to load your library`}
+        error={error}
+        onRetry={() => void refetch()}
+        isRetrying={isFetching}
+      />
     );
   }
 

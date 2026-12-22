@@ -4,7 +4,6 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useConfig, useUpdateConfig } from "@/hooks/useConfig";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
-import ErrorDisplay from "@/components/ui/ErrorDisplay";
 import { Skeleton } from "@/components/ui/skeleton";
 import { GeneralTab } from "@/components/settings/GeneralTab";
 import { InterfaceTab } from "@/components/settings/InterfaceTab";
@@ -21,6 +20,7 @@ import { AboutTab } from "@/components/settings/AboutTab";
 import { LogsTab } from "@/components/settings/LogsTab";
 import { SaveButton } from "@/components/settings/SaveButton";
 import PageHeader from "@/components/layout/PageHeader";
+import { RouteError, RouteLoading } from "@/components/layout/RouteState";
 import PageShell from "@/components/layout/PageShell";
 import { FILTER_CHIP } from "@/lib/segmented";
 import { prepareConfigSaveData } from "@/lib/configSave";
@@ -346,26 +346,23 @@ export default function SettingsPage() {
 
   if (isLoading) {
     return (
-      <div className="p-6">
-        <Skeleton className="h-6 w-48 mb-2" />
-        <Skeleton className="h-4 w-96 mb-6" />
+      <RouteLoading title={t`Settings`}>
+        <Skeleton className="h-8 w-48" />
+        <Skeleton className="h-4 w-96 max-w-full" />
         <Skeleton className="h-[480px] w-full" />
-      </div>
+      </RouteLoading>
     );
   }
 
   if (error) {
     return (
-      <div className="p-6">
-        <ErrorDisplay
-          error={error}
-          title={t`Unable to load settings`}
-          onRetry={() => {
-            void refetch();
-          }}
-          isRetrying={isFetching}
-        />
-      </div>
+      <RouteError
+        title={t`Settings`}
+        message={t`Unable to load settings`}
+        error={error}
+        onRetry={() => void refetch()}
+        isRetrying={isFetching}
+      />
     );
   }
 

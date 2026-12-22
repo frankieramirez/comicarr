@@ -4996,6 +4996,14 @@ msgstr "Es ist eine Diagnose für Betreiber und kann Seriennamen und Bibliotheks
 msgid "It may have been deleted, or the link points to a series this library never had."
 msgstr "Sie wurde vielleicht gelöscht, oder der Link zeigt auf eine Serie, die diese Bibliothek nie hatte."
 
+#: src/pages/StoryArcDetailPage.tsx
+msgid "It may have been deleted, or the link points to an arc this library never had."
+msgstr "Er wurde vielleicht gelöscht, oder der Link führt zu einem Story-Arc, den es in dieser Bibliothek nie gab."
+
+#: src/pages/IssueDetailPage.tsx
+msgid "It may have been removed, or the link points to an issue this library never had."
+msgstr "Sie wurde vielleicht entfernt, oder der Link führt zu einer Ausgabe, die es in dieser Bibliothek nie gab."
+
 #: src/components/activity/timeline/TimelineView.tsx
 msgid "Items that need you stay above until you act on them."
 msgstr "Elemente, die dich brauchen, bleiben oben, bis du dich darum kümmerst."

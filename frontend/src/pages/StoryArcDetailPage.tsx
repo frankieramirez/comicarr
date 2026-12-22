@@ -1,16 +1,18 @@
 import { plural, t } from "@lingui/core/macro";
-import { Trans } from "@lingui/react/macro";
-import { useParams, Link } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { BookMarked } from "lucide-react";
 import { SectionHeader } from "@/components/ui/section-header";
 import { useStoryArcDetail } from "@/hooks/useStoryArcs";
+import {
+  RouteError,
+  RouteLoading,
+  RouteNotFound,
+} from "@/components/layout/RouteState";
 import PageShell from "@/components/layout/PageShell";
 import ArcHeader from "@/components/storyarcs/ArcHeader";
 import ArcIssueTable from "@/components/storyarcs/ArcIssueTable";
 import ArcMissingSeries from "@/components/storyarcs/ArcMissingSeries";
-import { buttonVariants } from "@/components/ui/button";
 import EmptyState from "@/components/ui/EmptyState";
-import ErrorDisplay from "@/components/ui/ErrorDisplay";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isNotFoundError } from "@/lib/api";
 
@@ -21,10 +23,7 @@ export default function StoryArcDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="space-y-5 px-8 pt-5">
-        <h1 className="sr-only">
-          <Trans>Story arc</Trans>
-        </h1>
+      <RouteLoading title={t`Story arc`}>
         <Skeleton className="h-4 w-48" />
         <div className="flex gap-5">
           <Skeleton className="aspect-[2/3] w-24 rounded-md" />
@@ -34,47 +33,29 @@ export default function StoryArcDetailPage() {
           </div>
         </div>
         <Skeleton className="h-64 w-full rounded-md" />
-      </div>
+      </RouteLoading>
     );
   }
 
   if (error && !isNotFoundError(error)) {
     return (
-      <div className="px-8 pt-5">
-        <ErrorDisplay
-          error={error}
-          title={t`Unable to load story arc`}
-          onRetry={() => {
-            void refetch();
-          }}
-          isRetrying={isFetching}
-        />
-      </div>
+      <RouteError
+        title={t`Story arc`}
+        message={t`Unable to load story arc`}
+        error={error}
+        onRetry={() => void refetch()}
+        isRetrying={isFetching}
+      />
     );
   }
 
   if (!data) {
     return (
-      <div className="px-8">
-        <div className="mx-auto max-w-lg py-16 text-center">
-          <h1 className="text-lg font-semibold">
-            <Trans>Story arc not found</Trans>
-          </h1>
-          <p className="mt-2 text-sm text-foreground-2">
-            {error?.message || t`Story arc not found`}
-          </p>
-          <Link
-            to="/story-arcs"
-            className={buttonVariants({
-              variant: "outline",
-              size: "toolbar",
-              className: "mt-6",
-            })}
-          >
-            <Trans>Back to story arcs</Trans>
-          </Link>
-        </div>
-      </div>
+      <RouteNotFound
+        title={t`Story arc not found`}
+        description={t`It may have been deleted, or the link points to an arc this library never had.`}
+        links={[{ label: t`Back to story arcs`, to: "/story-arcs" }]}
+      />
     );
   }
 

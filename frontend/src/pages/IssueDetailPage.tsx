@@ -7,11 +7,15 @@ import { formatBytes, formatNumber } from "@/lib/intl";
 import type { ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Activity, LibraryBig, Search, Star } from "lucide-react";
+import {
+  RouteError,
+  RouteLoading,
+  RouteNotFound,
+} from "@/components/layout/RouteState";
 import PageShell from "@/components/layout/PageShell";
 import IssueStatusMenu from "@/components/series/IssueStatusMenu";
 import { ShelfSheet } from "@/components/shelf/ShelfSheet";
 import { Button, buttonVariants } from "@/components/ui/button";
-import ErrorDisplay from "@/components/ui/ErrorDisplay";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { useIssueDetail } from "@/hooks/useIssueDetail";
@@ -195,10 +199,7 @@ export default function IssueDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="space-y-5 px-8 pt-5 page-transition">
-        <h1 className="sr-only">
-          <Trans>Issue</Trans>
-        </h1>
+      <RouteLoading title={t`Issue`}>
         <Skeleton className="h-4 w-64" />
         <div className="flex gap-5">
           <Skeleton className="aspect-[2/3] w-24 rounded-md" />
@@ -207,55 +208,34 @@ export default function IssueDetailPage() {
             <Skeleton className="h-4 w-1/3" />
           </div>
         </div>
-      </div>
+      </RouteLoading>
     );
   }
 
   if (isError && !missingIssue) {
     return (
-      <div className="px-8 pt-5 page-transition">
-        <ErrorDisplay
-          error={error}
-          title={t`Unable to load issue`}
-          onRetry={() => {
-            void refetch();
-          }}
-          isRetrying={isFetching}
-        />
-      </div>
+      <RouteError
+        title={t`Issue`}
+        message={t`Unable to load issue`}
+        error={error}
+        onRetry={() => void refetch()}
+        isRetrying={isFetching}
+      />
     );
   }
 
   if (isError || !data) {
-    const message = error instanceof Error ? error.message : t`Issue not found`;
     return (
-      <div className="px-8 page-transition">
-        <div className="mx-auto max-w-lg py-16 text-center">
-          <h1 className="text-lg font-semibold">
-            <Trans>Issue not found</Trans>
-          </h1>
-          <p className="mt-2 text-sm text-foreground-2">{message}</p>
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
-            {comicId ? (
-              <Link
-                to={`/library/${comicId}`}
-                className={buttonVariants({ size: "toolbar" })}
-              >
-                <Trans>Back to series</Trans>
-              </Link>
-            ) : null}
-            <Link
-              to="/library"
-              className={buttonVariants({
-                variant: "outline",
-                size: "toolbar",
-              })}
-            >
-              <Trans>Back to library</Trans>
-            </Link>
-          </div>
-        </div>
-      </div>
+      <RouteNotFound
+        title={t`Issue not found`}
+        description={t`It may have been removed, or the link points to an issue this library never had.`}
+        links={[
+          ...(comicId
+            ? [{ label: t`Back to series`, to: `/library/${comicId}` }]
+            : []),
+          { label: t`Back to library`, to: "/library" },
+        ]}
+      />
     );
   }
 

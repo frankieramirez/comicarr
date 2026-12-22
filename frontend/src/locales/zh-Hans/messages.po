@@ -4996,6 +4996,14 @@ msgstr "这是运维诊断信息，可能包含系列名称和书库路径。“
 msgid "It may have been deleted, or the link points to a series this library never had."
 msgstr "它可能已被删除，或者链接指向的系列从未在此库中。"
 
+#: src/pages/StoryArcDetailPage.tsx
+msgid "It may have been deleted, or the link points to an arc this library never had."
+msgstr "它可能已被删除，或者链接指向此库从未有过的故事线。"
+
+#: src/pages/IssueDetailPage.tsx
+msgid "It may have been removed, or the link points to an issue this library never had."
+msgstr "它可能已被移除，或者链接指向此库从未有过的刊物。"
+
 #: src/components/activity/timeline/TimelineView.tsx
 msgid "Items that need you stay above until you act on them."
 msgstr "需要你处理的项目会一直留在上方，直到你处理它们。"

@@ -79,7 +79,7 @@ BASELINE: dict[str, int] = {
     "components/shelf/ShelfSheet.tsx": 3,
     "components/storyarcs/ArcHeader.tsx": 1,
     "components/storyarcs/ArcSearch.tsx": 1,
-    "components/ui/EmptyState.tsx": 3,
+    "components/ui/EmptyState.tsx": 2,
     "components/ui/FilterField.tsx": 1,
     "components/ui/badge.tsx": 1,
     "components/ui/button.tsx": 2,

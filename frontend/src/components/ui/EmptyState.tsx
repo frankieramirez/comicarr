@@ -1,6 +1,7 @@
 import { t } from "@lingui/core/macro";
 import { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   BookOpen,
   Calendar,
@@ -104,39 +105,17 @@ export default function EmptyState({
   const description = customDescription || config?.description || "";
   const action = customAction || config?.action;
 
-  const isOutline = action?.variant === "outline";
+  const ctaVariant = action?.variant === "outline" ? "outline" : "default";
   const cta = action && (
-    <span
-      className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-control text-[12px] font-semibold ${
-        isOutline ? "border" : ""
-      }`}
-      style={
-        isOutline
-          ? {
-              borderColor: "var(--border)",
-              background: "transparent",
-              color: "var(--foreground)",
-            }
-          : {
-              background: "var(--act)",
-              color: "var(--act-foreground)",
-            }
-      }
-    >
+    <>
       {action.label}
-      <ArrowRight className="w-3.5 h-3.5" />
-    </span>
+      <ArrowRight className="rtl:rotate-180" />
+    </>
   );
 
   return (
     <div className="flex flex-col items-center justify-center py-16 px-6 text-center">
-      <div
-        className="w-11 h-11 rounded-full grid place-items-center mb-5"
-        style={{
-          border: "1px solid var(--border)",
-          background: "var(--secondary)",
-        }}
-      >
+      <div className="w-11 h-11 rounded-full grid place-items-center mb-5 border bg-secondary">
         <Icon className="w-4 h-4 text-muted-foreground" strokeWidth={1.5} />
       </div>
       <div className="font-mono text-[10px] tracking-[0.12em] text-muted-foreground mb-2">
@@ -154,18 +133,19 @@ export default function EmptyState({
         (action.to ? (
           <Link
             to={action.to}
-            className="rounded-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            className={buttonVariants({ variant: ctaVariant, size: "toolbar" })}
           >
             {cta}
           </Link>
         ) : action.onClick ? (
-          <button
+          <Button
             type="button"
+            variant={ctaVariant}
+            size="toolbar"
             onClick={action.onClick}
-            className="rounded-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
           >
             {cta}
-          </button>
+          </Button>
         ) : null)}
       {children}
     </div>

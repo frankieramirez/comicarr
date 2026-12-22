@@ -14,16 +14,34 @@ function LatePage() {
   return <h1>{title}</h1>;
 }
 
+/** Swaps its loading heading for a new element, as RouteLoading does. */
+function LoadingPage() {
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLoaded(true), 20);
+    return () => clearTimeout(timer);
+  }, []);
+  return loaded ? (
+    <h1>Saga</h1>
+  ) : (
+    <div data-route-loading>
+      <h1>Series</h1>
+    </div>
+  );
+}
+
 function Shell() {
   useRouteAnnouncer();
   return (
     <>
       <Link to="/late">Open series</Link>
+      <Link to="/loading">Open slow series</Link>
       <Link to="/form">Open form</Link>
       <main id={MAIN_ID} tabIndex={-1}>
         <Routes>
           <Route path="/" element={<h1>Library</h1>} />
           <Route path="/late" element={<LatePage />} />
+          <Route path="/loading" element={<LoadingPage />} />
           <Route
             path="/form"
             element={
@@ -60,6 +78,17 @@ describe("useRouteAnnouncer", () => {
       expect(document.activeElement).toBe(screen.getByRole("heading")),
     );
     await waitFor(() => expect(document.title).toBe("Saga · Comicarr"));
+  });
+
+  it("waits for a loading page before it moves focus", async () => {
+    start();
+    await userEvent.click(screen.getByText("Open slow series"));
+    await waitFor(() => expect(document.title).toBe("Series · Comicarr"));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: "Saga" }),
+      ),
+    );
   });
 
   it("leaves focus in a field the page focused itself", async () => {

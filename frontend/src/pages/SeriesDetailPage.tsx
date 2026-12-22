@@ -22,6 +22,11 @@ import {
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import KindBadge from "@/components/ui/KindBadge";
 import { Badge } from "@/components/ui/badge";
+import {
+  RouteError,
+  RouteLoading,
+  RouteNotFound,
+} from "@/components/layout/RouteState";
 import PageShell from "@/components/layout/PageShell";
 import IssueStatusMenu from "@/components/series/IssueStatusMenu";
 import {
@@ -53,7 +58,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import ErrorDisplay from "@/components/ui/ErrorDisplay";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { ReleaseReviewSheet } from "@/components/releases/ReleaseReviewSheet";
@@ -516,10 +520,7 @@ export default function SeriesDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="p-5 space-y-4">
-        <h1 className="sr-only">
-          <Trans>Series</Trans>
-        </h1>
+      <RouteLoading title={t`Series`}>
         <Skeleton className="h-6 w-64" />
         <div className="grid gap-7 md:grid-cols-[140px_minmax(0,1fr)] xl:grid-cols-[140px_minmax(0,1fr)_260px]">
           <Skeleton className="aspect-[2/3] w-[140px]" />
@@ -530,46 +531,29 @@ export default function SeriesDetailPage() {
           </div>
           <Skeleton className="h-40 w-full md:col-span-2 xl:col-span-1" />
         </div>
-      </div>
+      </RouteLoading>
     );
   }
 
   if (error && !isNotFoundError(error)) {
     return (
-      <div className="p-5">
-        <ErrorDisplay
-          error={error}
-          title={t`Unable to load series`}
-          onRetry={() => {
-            void refetch();
-          }}
-          isRetrying={isFetching}
-        />
-      </div>
+      <RouteError
+        title={t`Series`}
+        message={t`Unable to load series`}
+        error={error}
+        onRetry={() => void refetch()}
+        isRetrying={isFetching}
+      />
     );
   }
 
   if (!seriesData) {
     return (
-      <div className="p-5">
-        <div className="mx-auto max-w-lg py-16 text-center">
-          <h1 className="text-lg font-semibold">
-            <Trans>Series not found</Trans>
-          </h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            <Trans>
-              It may have been deleted, or the link points to a series this
-              library never had.
-            </Trans>
-          </p>
-          <Link
-            to="/library"
-            className="mt-6 inline-block text-sm text-primary hover:underline"
-          >
-            <Trans>Back to library</Trans>
-          </Link>
-        </div>
-      </div>
+      <RouteNotFound
+        title={t`Series not found`}
+        description={t`It may have been deleted, or the link points to a series this library never had.`}
+        links={[{ label: t`Back to library`, to: "/library" }]}
+      />
     );
   }
 

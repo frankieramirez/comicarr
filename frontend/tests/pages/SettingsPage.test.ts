@@ -13,6 +13,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** The heading is there while the page loads too, so wait for the version beside it. */
+function findLoadedSettings() {
+  return screen.findByText(/ · .*config\.ini/);
+}
+
 describe("settings configuration", () => {
   it("chooses the library and import folders from Folders and naming", async () => {
     let saved: unknown = null;
@@ -101,7 +106,7 @@ describe("settings configuration", () => {
       const user = userEvent.setup();
 
       render(createElement(SettingsPage));
-      await screen.findByText("Settings");
+      await findLoadedSettings();
       const comics = await screen.findByText("Comics (Comic Vine)");
       await user.click(comics);
       await user.click(screen.getByRole("button", { name: "Save Changes" }));
@@ -162,7 +167,7 @@ describe("settings configuration", () => {
     const user = userEvent.setup();
 
     render(createElement(SettingsPage));
-    await screen.findByText("Settings");
+    await findLoadedSettings();
     await user.click(
       screen.getAllByRole("button", { name: "Download clients" })[0],
     );
@@ -204,7 +209,7 @@ describe("settings configuration", () => {
     );
     const user = userEvent.setup();
     render(createElement(SettingsPage));
-    await screen.findByText("Settings");
+    await findLoadedSettings();
     await user.click(
       screen.getAllByRole("button", { name: "Download clients" })[0],
     );
@@ -252,7 +257,7 @@ describe("settings configuration", () => {
     );
     const user = userEvent.setup();
     render(createElement(SettingsPage));
-    await screen.findByText("Settings");
+    await findLoadedSettings();
     await user.click(
       screen.getAllByRole("button", { name: "Download clients" })[0],
     );
@@ -314,7 +319,7 @@ describe("settings configuration", () => {
     const user = userEvent.setup();
 
     render(createElement(SettingsPage));
-    await screen.findByText("Settings");
+    await findLoadedSettings();
     await user.click(
       screen.getAllByRole("button", { name: "Indexers and search" })[0],
     );
@@ -373,7 +378,7 @@ describe("settings configuration", () => {
     const user = userEvent.setup();
 
     render(createElement(SettingsPage));
-    await screen.findByText("Settings");
+    await findLoadedSettings();
     await user.click(
       screen.getAllByRole("button", { name: "Indexers and search" })[0],
     );
@@ -420,7 +425,7 @@ describe("settings configuration", () => {
     const user = userEvent.setup();
 
     render(createElement(SettingsPage));
-    await screen.findByText("Settings");
+    await findLoadedSettings();
     await user.click(
       screen.getAllByRole("button", { name: "Indexers and search" })[0],
     );
@@ -473,7 +478,7 @@ describe("settings configuration", () => {
     const user = userEvent.setup();
 
     render(createElement(SettingsPage));
-    await screen.findByText("Settings");
+    await findLoadedSettings();
     await user.click(
       screen.getAllByRole("button", { name: "Indexers and search" })[0],
     );
@@ -502,7 +507,7 @@ describe("settings configuration", () => {
     const user = userEvent.setup();
 
     render(createElement(SettingsPage));
-    await screen.findByText("Settings");
+    await findLoadedSettings();
     await user.click(
       screen.getAllByRole("button", { name: "Indexers and search" })[0],
     );
@@ -546,7 +551,7 @@ describe("settings configuration", () => {
     const user = userEvent.setup();
 
     render(createElement(SettingsPage));
-    await screen.findByText("Settings");
+    await findLoadedSettings();
     await user.click(
       screen.getAllByRole("button", { name: "Indexers and search" })[0],
     );
@@ -613,7 +618,7 @@ describe("settings configuration", () => {
     const user = userEvent.setup();
 
     render(createElement(SettingsPage));
-    await screen.findByText("Settings");
+    await findLoadedSettings();
     await user.click(
       screen.getAllByRole("button", { name: "Indexers and search" })[0],
     );
@@ -670,7 +675,7 @@ describe("settings configuration", () => {
     const user = userEvent.setup();
 
     render(createElement(SettingsPage));
-    await screen.findByText("Settings");
+    await findLoadedSettings();
     await user.click(
       screen.getAllByRole("button", { name: "Indexers and search" })[0],
     );
@@ -706,7 +711,7 @@ describe("settings configuration", () => {
     const user = userEvent.setup();
 
     render(createElement(SettingsPage));
-    await screen.findByText("Settings");
+    await findLoadedSettings();
     await user.click(
       screen.getAllByRole("button", { name: "Indexers and search" })[0],
     );
@@ -772,9 +777,9 @@ describe("SettingsPage", () => {
 
     render(createElement(SettingsPage));
 
-    expect(await screen.findByText("Settings")).toBeTruthy();
+    await findLoadedSettings();
     await user.click(
-      screen.getAllByRole("button", { name: "Acquisition health" })[0],
+      (await screen.findAllByRole("button", { name: "Acquisition health" }))[0],
     );
 
     expect(await screen.findByText("Evidence-driven repair")).toBeTruthy();
@@ -811,7 +816,7 @@ describe("SettingsPage", () => {
         createElement(SettingsPage),
       ),
     );
-    await screen.findByText("Settings");
+    await findLoadedSettings();
     await user.click(
       screen.getAllByRole("button", { name: "Indexers and search" })[0],
     );
@@ -851,7 +856,9 @@ describe("SettingsPage", () => {
     ).toBeTruthy();
     expect(screen.queryByText(/0\.19\.13/)).toBeNull();
 
-    await user.click(screen.getAllByRole("button", { name: "About" })[0]);
+    await user.click(
+      (await screen.findAllByRole("button", { name: "About" }))[0],
+    );
     expect(await screen.findByText(formatAppVersion(false))).toBeTruthy();
     expect(screen.queryByText("0.19.13")).toBeNull();
   });
@@ -888,8 +895,10 @@ describe("SettingsPage", () => {
     const user = userEvent.setup();
 
     render(createElement(SettingsPage));
-    expect(await screen.findByText("Settings")).toBeTruthy();
-    await user.click(screen.getAllByRole("button", { name: "About" })[0]);
+    await findLoadedSettings();
+    await user.click(
+      (await screen.findAllByRole("button", { name: "About" }))[0],
+    );
 
     expect(await screen.findByText("Updates")).toBeTruthy();
     expect(screen.getByText("Check for updates")).toBeTruthy();
@@ -944,8 +953,10 @@ describe("SettingsPage", () => {
     const user = userEvent.setup();
 
     render(createElement(SettingsPage));
-    expect(await screen.findByText("Settings")).toBeTruthy();
-    await user.click(screen.getAllByRole("button", { name: "About" })[0]);
+    await findLoadedSettings();
+    await user.click(
+      (await screen.findAllByRole("button", { name: "About" }))[0],
+    );
 
     expect(
       await screen.findByText("Could not reach the release source"),

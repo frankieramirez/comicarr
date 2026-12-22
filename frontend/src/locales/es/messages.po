@@ -4996,6 +4996,14 @@ msgstr "Es un diagnóstico para el operador y puede contener nombres de series y
 msgid "It may have been deleted, or the link points to a series this library never had."
 msgstr "Puede que se haya eliminado, o el enlace apunta a una serie que esta biblioteca nunca tuvo."
 
+#: src/pages/StoryArcDetailPage.tsx
+msgid "It may have been deleted, or the link points to an arc this library never had."
+msgstr "Puede que se haya eliminado, o que el enlace apunte a un arco que esta biblioteca nunca tuvo."
+
+#: src/pages/IssueDetailPage.tsx
+msgid "It may have been removed, or the link points to an issue this library never had."
+msgstr "Puede que se haya quitado, o que el enlace apunte a un número que esta biblioteca nunca tuvo."
+
 #: src/components/activity/timeline/TimelineView.tsx
 msgid "Items that need you stay above until you act on them."
 msgstr "Los elementos que te necesitan se quedan arriba hasta que actúes sobre ellos."

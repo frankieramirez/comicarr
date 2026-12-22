@@ -131,6 +131,9 @@ Each is defined in `:root` and `.dark` and registered as `--color-*`, so
   Headers are 11px uppercase sans, `tracking-[0.04em]`, muted: `GRID_LIST_HEADER`
   from `components/data-table/gridColumns.ts`. A grid list carries `role="table"`,
   `row`, `columnheader` and `cell`, because its divs say nothing on their own.
+- **Page states.** `RouteLoading`, `RouteError` and `RouteNotFound` from
+  `components/layout/RouteState.tsx`. They keep the `px-8` gutter and the one
+  `h1`, so the page does not jump when its data arrives.
 - **Section headers.** `SectionHeader` from `components/ui/section-header.tsx`
   (`variant="main"` 15px semibold, `variant="rail"` 11px uppercase) with an
   optional mono `meta`, a `description`, `actions` and a `label ›` link. A bare
