@@ -108,6 +108,7 @@ export interface ReadableConfig {
   matrix_onsnatch?: boolean;
   check_folder?: string;
   additional_check_folders?: string;
+  usenet_retention?: number;
   nzb_downloader?: number;
   torrent_downloader?: number;
   sab_host?: string;
@@ -289,6 +290,7 @@ export interface WritableConfig {
   matrix_onsnatch?: boolean;
   check_folder?: string;
   additional_check_folders?: string;
+  usenet_retention?: number;
   nzb_downloader?: number;
   torrent_downloader?: number;
   sab_host?: string;
@@ -352,5 +354,6 @@ export const CONFIG_MINIMUMS = {
   rss_checkinterval: 20,
   search_interval: 360,
   dbupdate_interval: 60,
+  usenet_retention: 1,
   ai_rpm_limit: 1,
 } as const satisfies Partial<Record<keyof WritableConfig, number>>;

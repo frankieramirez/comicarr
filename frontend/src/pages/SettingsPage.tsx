@@ -293,7 +293,11 @@ export default function SettingsPage() {
     }
     return {
       ...errors,
-      ...settingValueErrors(data, Boolean(config?.discord_webhook_url_set)),
+      ...settingValueErrors(
+        data,
+        Boolean(config?.discord_webhook_url_set),
+        config,
+      ),
     };
   };
 

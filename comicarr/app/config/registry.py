@@ -373,7 +373,7 @@ _KEYS: tuple[ConfigKey, ...] = (
     ),
     ConfigKey("MANUAL_PP_FOLDER", str, "PostProcess", None),
     ConfigKey("PROVIDER_ORDER", str, "Providers", None),
-    ConfigKey("USENET_RETENTION", int, "Providers", 3500),
+    ConfigKey("USENET_RETENTION", int, "Providers", 3500, readable=True, writable=True, minimum=1),
     ConfigKey("NZB_DOWNLOADER", int, "Client", 3, readable=True, writable=True),
     ConfigKey("TORRENT_DOWNLOADER", int, "Client", 0, readable=True, writable=True),
     ConfigKey("SAB_HOST", str, "SABnzbd", None, readable=True, writable=True),

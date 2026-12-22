@@ -9983,6 +9983,22 @@ msgstr "Hay indexadores de Usenet configurados, pero están desactivados. Activa
 msgid "Usenet results come from a provider named Prowlarr (Usenet) and go to your Usenet download client. Turn this on only if you remove the same indexers from Usenet indexers below, or each search hits them twice."
 msgstr "Los resultados de Usenet vienen de un proveedor llamado Prowlarr (Usenet) y van a tu cliente de descarga de Usenet. Actívalo solo si quitas esos mismos indexadores de Indexadores de Usenet abajo; si no, cada búsqueda los consulta dos veces."
 
+#: src/components/settings/SearchTab.tsx
+msgid "Usenet results posted longer ago than this are skipped. Set it to your Usenet provider’s retention. Default 3500."
+msgstr "Se omiten los resultados de Usenet publicados hace más tiempo. Pon aquí la retención de tu proveedor de Usenet. Predeterminado 3500."
+
+#: src/components/settings/SearchTab.tsx
+msgid "Usenet retention"
+msgstr "Retención de Usenet"
+
+#: src/components/settings/SearchTab.tsx
+msgid "Usenet retention (days)"
+msgstr "Retención de Usenet (días)"
+
+#: src/lib/settingValues.ts
+msgid "Usenet retention must be {minimum} day or more."
+msgstr "La retención de Usenet debe ser de {minimum} día o más."
+
 #: src/components/settings/NotificationsTab.tsx
 msgid "User Key"
 msgstr "Clave de usuario"

@@ -177,6 +177,18 @@ export function SearchTab({
         />
       </SettingGroup>
 
+      <SettingGroup title={t`Usenet retention`}>
+        <SettingField
+          label={t`Usenet retention (days)`}
+          type="number"
+          min={CONFIG_MINIMUMS.usenet_retention}
+          value={formData.usenet_retention}
+          onChange={(value) => onChange("usenet_retention", value)}
+          helpText={`${t`Usenet results posted longer ago than this are skipped. Set it to your Usenet provider’s retention. Default 3500.`} ${minimumHint("usenet_retention")}`}
+          error={errors?.usenet_retention}
+        />
+      </SettingGroup>
+
       <SettingGroup title={t`RSS check`}>
         <SettingField
           label={t`Enable RSS`}
