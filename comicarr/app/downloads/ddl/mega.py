@@ -20,11 +20,56 @@
 import os
 import sys
 
+import requests
+from urllib3.util import parse_url
+
 import comicarr
 from comicarr.app.common import numbers as common_numbers
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.downloads.ddl import mega_public
 from comicarr.app.library import directories
+
+GETCOMICS_HOSTS = ("getcomics.org", "www.getcomics.org")
+GETCOMICS_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 6.1; WOW64; rv:40.0) Gecko/20100101 Firefox/40.1",
+    "Referer": "https://getcomics.org",
+}
+MAX_REDIRECTS = 5
+
+
+def _is_getcomics(link):
+    # urllib3's parser is the one requests connects with; urlsplit can read a different host.
+    return parse_url(link or "").host in GETCOMICS_HOSTS
+
+
+def _behind_getcomics(link):
+    """Return the address a GetComics redirect link points to; other links come back unchanged.
+
+    Only GetComics is asked. The next address is read from its answer, never requested here.
+    """
+    if not _is_getcomics(link):
+        return link
+    with requests.Session() as session:
+        if runtime.current().config.ENABLE_PROXY:
+            session.proxies.update(
+                {"http": runtime.current().config.HTTP_PROXY, "https": runtime.current().config.HTTPS_PROXY}
+            )
+        for _hop in range(MAX_REDIRECTS):
+            with session.get(
+                link,
+                headers=GETCOMICS_HEADERS,
+                allow_redirects=False,
+                stream=True,
+                timeout=mega_public.TIMEOUT_SECONDS,
+            ) as response:
+                if response.next is None:
+                    raise mega_public.MegaDownloadError(
+                        "bad_link", "GetComics did not redirect to a Mega link (HTTP %s)" % response.status_code
+                    )
+                link = response.next.url
+            if not _is_getcomics(link):
+                return link
+    raise mega_public.MegaDownloadError("bad_link", "GetComics redirected more than %d times" % MAX_REDIRECTS)
 
 
 class MegaNZ(object):
@@ -45,7 +90,7 @@ class MegaNZ(object):
         logger.info("dl_location: %s / filename: %s" % (self.dl_location, filename))
 
         try:
-            info = mega_public.resolve(link)
+            info = mega_public.resolve(_behind_getcomics(link))
             logger.info("[MEGA] resolved %s [%s bytes]" % (info.name, info.size))
             db.upsert(
                 "ddl_info",
