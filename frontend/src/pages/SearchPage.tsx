@@ -19,7 +19,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useSearchComics, useSearchManga } from "@/hooks/useSearch";
+import {
+  DEFAULT_SEARCH_PAGE_SIZE,
+  SEARCH_PAGE_SIZES,
+  useSearchComics,
+  useSearchManga,
+} from "@/hooks/useSearch";
 import { useContentSources } from "@/hooks/useContentSources";
 import SearchResultsTable from "@/components/search/SearchResultsTable";
 import SearchResultsGrid from "@/components/search/SearchResultsGrid";
@@ -100,6 +105,10 @@ export default function SearchPage() {
   const urlQuery = searchParams.get("q") || "";
   const urlPage = parseInt(searchParams.get("page") || "1") || 1;
   const urlSort = searchParams.get("sort") || "relevance";
+  const urlSize =
+    SEARCH_PAGE_SIZES.find(
+      (size) => String(size) === searchParams.get("size"),
+    ) ?? DEFAULT_SEARCH_PAGE_SIZE;
   const rawView = searchParams.get("view");
   const view: SearchView =
     rawView === "grid" || rawView === "list" ? rawView : readSavedView();
@@ -133,11 +142,13 @@ export default function SearchPage() {
     searchMode === "comic" ? urlQuery : "",
     urlPage,
     comicApiSort,
+    urlSize,
   );
   const mangaSearch = useSearchManga(
     searchMode === "manga" ? urlQuery : "",
     urlPage,
     mangaApiSort,
+    urlSize,
   );
   const activeSearch = searchMode === "manga" ? mangaSearch : comicSearch;
   const { data, isLoading, error } = activeSearch;
@@ -152,6 +163,7 @@ export default function SearchPage() {
         q: searchQuery.trim(),
         page: "1",
         sort: urlSort,
+        size: String(urlSize),
         type: searchMode,
         view,
       });
@@ -164,6 +176,7 @@ export default function SearchPage() {
     const params: Record<string, string> = {
       type: newMode,
       sort: newSort,
+      size: String(urlSize),
       page: "1",
       view,
     };
@@ -181,6 +194,13 @@ export default function SearchPage() {
   const handleSortChange = (value: string) => {
     const params: Record<string, string> = Object.fromEntries(searchParams);
     params.sort = value;
+    params.page = "1";
+    setSearchParams(params);
+  };
+
+  const handlePageSizeChange = (size: number) => {
+    const params: Record<string, string> = Object.fromEntries(searchParams);
+    params.size = String(size);
     params.page = "1";
     setSearchParams(params);
   };
@@ -488,6 +508,9 @@ export default function SearchPage() {
           pageCount={totalPages}
           onPrevPage={() => handlePageChange(urlPage - 1)}
           onNextPage={() => handlePageChange(urlPage + 1)}
+          pageSize={urlSize}
+          pageSizeOptions={SEARCH_PAGE_SIZES}
+          onPageSizeChange={handlePageSizeChange}
         />
       )}
     </PageShell>
