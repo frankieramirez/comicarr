@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.66.4
+
+### Patch Changes
+
+- 343f33c: The Direct download card under Settings → Download clients now shows the GetComics mirror order, with arrows to change it. When a GetComics post offers several download links, Comicarr tries them in this order. Until now the order could only be changed in config.ini. With the GetComics server first, a post with no usable main link now moves on to the next mirror instead of failing the download.
+- bdf1eec: Settings → Indexers and search now shows Usenet retention, so you can see and change it. Comicarr skips Usenet results posted longer ago than this many days, and until now the value could only be changed in config.ini. Upgraded Mylar3 configs often carry 1500, which quietly hides releases older than about four years.
+
 ## 0.66.3
 
 ### Patch Changes
