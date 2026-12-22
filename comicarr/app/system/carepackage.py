@@ -59,7 +59,7 @@ _SECRET_ENV_PATTERNS = (
 
 
 def _is_secret_env_name(name):
-    """Environment names a care package never prints, such as COMICARR_DATABASE_URL."""
+    """Environment names a support bundle never prints, such as COMICARR_DATABASE_URL."""
     upper = name.upper()
     return any(pattern in upper for pattern in _SECRET_ENV_PATTERNS)
 
