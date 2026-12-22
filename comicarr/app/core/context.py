@@ -124,8 +124,6 @@ class AppContext:
     use_utorrent: bool = False
     use_watchdir: bool = False
     # Search, pull-list and provider state the engines share.
-    keys_32p: dict = None
-    wwt_cf_cookievalue: object = None
     search_tier_date: str = None
     pullnew: str = None
     pullbyfile: bool = False

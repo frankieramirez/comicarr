@@ -16,12 +16,6 @@ def test_experimental_identity_matches_legacy_path():
     assert generate_id("experimental", "https://example.test/a/release-1/file", "Series") == "release-1"
 
 
-def test_direct_provider_identities_are_preserved():
-    assert generate_id("32P", "torrent-1", "Series") == "torrent-1"
-    assert generate_id("WWT", "torrent-2", "Series") == "torrent-2"
-    assert generate_id("DEM", "https://example.test/files/torrent-3.torrent", "Series") == "torrent-3"
-
-
 def test_newznab_query_id_is_preferred():
     assert generate_id("newznab", "https://indexer.test/api?t=search&id=123&apikey=secret", "Series") == "123"
 

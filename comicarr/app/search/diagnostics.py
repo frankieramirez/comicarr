@@ -64,7 +64,7 @@ def safe_provider_name(is_info, site=None):
         source_kind = "ddl"
     elif provider_type in ("newznab", "usenet") or "newznab" in nzbprov.lower():
         source_kind = "usenet"
-    elif provider_type in ("torznab", "torrent") or "torrent" in nzbprov.lower() or nzbprov == "32P":
+    elif provider_type in ("torznab", "torrent") or "torrent" in nzbprov.lower():
         source_kind = "torrent"
     else:
         source_kind = "unknown"

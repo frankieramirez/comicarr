@@ -52,20 +52,11 @@ def test_carepackage_clean_config_and_logs_redact_newer_secrets(tmp_path, monkey
     with open(config_path, "w") as config_file:
         parser.write(config_file)
 
-    runtime_32p_credentials = {
-        "user": "24680",
-        "auth": "runtime-auth-token",
-        "authkey": "runtime-auth-key",
-        "passkey": "runtime-pass-key",
-    }
-    monkeypatch.setattr(runtime.current(), "keys_32p", runtime_32p_credentials)
-
     log_path = log_dir / "comicarr.log"
     log_path.write_text(
         "slack-secret mattermost-secret matrix-secret ai-secret "
         "github-secret postgres://user:database-secret@example/db\n"
         "uid:24680 / authkey:runtime-auth-key / passkey:runtime-pass-key\n"
-        "32P feed auth=runtime-auth-token\n"
     )
     (data_dir / "comicarr.db").write_text("")
 
@@ -86,7 +77,9 @@ def test_carepackage_clean_config_and_logs_redact_newer_secrets(tmp_path, monkey
         "ai-secret",
         "database-secret",
         "github-secret",
-        *runtime_32p_credentials.values(),
+        "24680",
+        "runtime-auth-key",
+        "runtime-pass-key",
     )
     expected_redacted_options = (
         ("Git", "git_token"),
@@ -167,7 +160,6 @@ def test_carepackage_redacts_fernet_provider_extras_without_runtime_config(tmp_p
     monkeypatch.setattr(runtime.current(), "config", None)
     monkeypatch.setattr(runtime.current(), "data_dir", str(data_dir))
     monkeypatch.setattr(runtime.current(), "prog_dir", str(tmp_path))
-    monkeypatch.setattr(runtime.current(), "keys_32p", {})
 
     package = carePackage(maintenance=True)
     package.cleaned_config()
@@ -223,7 +215,6 @@ def test_carepackage_missing_provider_key_redacts_without_creating_replacement(t
     monkeypatch.setattr(runtime.current(), "config", None)
     monkeypatch.setattr(runtime.current(), "data_dir", str(data_dir))
     monkeypatch.setattr(runtime.current(), "prog_dir", str(tmp_path))
-    monkeypatch.setattr(runtime.current(), "keys_32p", {})
 
     package = carePackage(maintenance=True)
     package.cleaned_config()

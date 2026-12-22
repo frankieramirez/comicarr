@@ -2104,9 +2104,6 @@ class Config(object):
                 self.GOTIFY_SERVER_URL += "/"
                 config.set("GOTIFY", "gotify_server_url", self.GOTIFY_SERVER_URL)
 
-        if self.MODE_32P is False and self.RSSFEED_32P is not None:
-            runtime.current().keys_32p = self.parse_32pfeed(self.RSSFEED_32P)
-
         if self.AUTO_SNATCH is True and self.AUTO_SNATCH_SCRIPT is None:
             self.AUTO_SNATCH_SCRIPT = os.path.join(
                 runtime.current().prog_dir, "post-processing", "torrent-auto-snatch", "getlftp.sh"
@@ -2166,34 +2163,6 @@ class Config(object):
         else:
             self.TORRENT_DOWNLOADER = 0
             runtime.current().use_watchdir = True
-
-    def parse_32pfeed(self, rssfeedline):
-        keys_32p = {}
-        if self.ENABLE_32P and len(rssfeedline) > 1:
-            userid_st = rssfeedline.find("&user")
-            userid_en = rssfeedline.find("&", userid_st + 1)
-            if userid_en == -1:
-                userid_32p = rssfeedline[userid_st + 6 :]
-            else:
-                userid_32p = rssfeedline[userid_st + 6 : userid_en]
-
-            auth_st = rssfeedline.find("&auth")
-            auth_en = rssfeedline.find("&", auth_st + 1)
-            if auth_en == -1:
-                auth_32p = rssfeedline[auth_st + 6 :]
-            else:
-                auth_32p = rssfeedline[auth_st + 6 : auth_en]
-
-            authkey_st = rssfeedline.find("&authkey")
-            authkey_en = rssfeedline.find("&", authkey_st + 1)
-            if authkey_en == -1:
-                authkey_32p = rssfeedline[authkey_st + 9 :]
-            else:
-                authkey_32p = rssfeedline[authkey_st + 9 : authkey_en]
-
-            keys_32p = {"user": userid_32p, "auth": auth_32p, "authkey": authkey_32p, "passkey": self.PASSKEY_32P}
-
-        return keys_32p
 
     def get_extras(self):
         extra_newznabs = parse_provider_extras(self.EXTRA_NEWZNABS, self.CONFIG_VERSION)

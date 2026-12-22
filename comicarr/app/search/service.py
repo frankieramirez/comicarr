@@ -14,7 +14,6 @@ Module-level functions wrapping existing search.py (~4300 lines) and
 rsscheck.py. Preserves ThreadPoolExecutor for parallel provider queries.
 """
 
-import datetime
 import errno
 import re
 import time
@@ -27,7 +26,7 @@ import requests
 import comicarr
 from comicarr.app.acquisition.models import DispatchState, ItemOutcome, RunState
 from comicarr.app.core import db, logger, runtime
-from comicarr.app.core.tables import issues, ref32p
+from comicarr.app.core.tables import issues
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
 from comicarr.app.library import filers
@@ -36,8 +35,6 @@ from comicarr.app.search.commands import SearchCommand, SearchCommandError
 from comicarr.app.search.routes import classify, route_health
 
 # Legacy torrent sites the RSS engine and the link resolver share.
-WWTURL = "https://worldwidetorrents.to/"
-DEMURL = "https://www.demonoid.pw/"
 
 
 def find_comic(
@@ -674,85 +671,6 @@ def LoadAlternateSearchNames(seriesname_alt, comicid):
         logger.info("AlternateNames returned:" + str(Alternate_Names))
 
         return Alternate_Names
-
-
-def torrent_create(site, linkid, alt=None):
-    if any([site == "32P", site == "TOR"]):
-        pass
-    elif site == "DEM":
-        url = DEMURL + "files/download/" + str(linkid) + "/"
-    elif site == "WWT":
-        url = WWTURL + "download.php"
-
-    return url
-
-
-def parse_32pfeed(rssfeedline):
-    keys_32p = {}
-    if runtime.current().config.ENABLE_32P and len(rssfeedline) > 1:
-        userid_st = rssfeedline.find("&user")
-        userid_en = rssfeedline.find("&", userid_st + 1)
-        if userid_en == -1:
-            USERID_32P = rssfeedline[userid_st + 6 :]
-        else:
-            USERID_32P = rssfeedline[userid_st + 6 : userid_en]
-
-        auth_st = rssfeedline.find("&auth")
-        auth_en = rssfeedline.find("&", auth_st + 1)
-        if auth_en == -1:
-            AUTH_32P = rssfeedline[auth_st + 6 :]
-        else:
-            AUTH_32P = rssfeedline[auth_st + 6 : auth_en]
-
-        authkey_st = rssfeedline.find("&authkey")
-        authkey_en = rssfeedline.find("&", authkey_st + 1)
-        if authkey_en == -1:
-            AUTHKEY_32P = rssfeedline[authkey_st + 9 :]
-        else:
-            AUTHKEY_32P = rssfeedline[authkey_st + 9 : authkey_en]
-
-        keys_32p = {
-            "user": USERID_32P,
-            "auth": AUTH_32P,
-            "authkey": AUTHKEY_32P,
-            "passkey": runtime.current().config.PASSKEY_32P,
-        }
-
-    return keys_32p
-
-
-def checkthe_id(comicid=None, up_vals=None):
-    from sqlalchemy import select
-
-    from comicarr.app.common.dates import now
-
-    if not up_vals:
-        chk = db.select_one(select(ref32p).where(ref32p.c.ComicID == comicid))
-        if chk is None:
-            return None
-        else:
-            if chk["Updated"] is None:
-                logger.fdebug(
-                    "Reference found for 32p - but the id has never been verified after populating. Verifying it is still the right id before proceeding."
-                )
-                return None
-            else:
-                c_obj_date = datetime.datetime.strptime(chk["Updated"], "%Y-%m-%d %H:%M:%S")
-                n_date = datetime.datetime.now()
-                absdiff = abs(n_date - c_obj_date)
-                hours = (absdiff.days * 24 * 60 * 60 + absdiff.seconds) / 3600.0
-                if hours >= 24:
-                    logger.fdebug(
-                        "Reference found for 32p - but older than 24hours since last checked. Verifying it is still the right id before proceeding."
-                    )
-                    return None
-                else:
-                    return {"id": chk["ID"], "series": chk["Series"]}
-
-    else:
-        ctrlVal = {"ComicID": comicid}
-        newVal = {"Series": up_vals[0]["series"], "ID": up_vals[0]["id"], "Updated": now()}
-        db.upsert("ref32p", newVal, ctrlVal)
 
 
 def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False):
