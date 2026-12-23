@@ -16,19 +16,27 @@ from requests.exceptions import HTTPError
 from comicarr.app.core import logger, runtime
 from comicarr.app.search import mb
 
+# ComicVine puts the resource type in front of the ID.
+_COMICVINE_PROVIDERS = {"4050": "comicvine", "4000": "comicvine-issue"}
+
+
+class _ComicVineRefused(Exception):
+    """ComicVine answered, but with an error of its own."""
+
 
 def parse_identifier(query):
     query = query.strip()
-    if re.fullmatch(r"4050-[1-9][0-9]*", query):
-        return "comicvine", query[5:]
+    match = re.fullmatch(r"(4050|4000)-([1-9][0-9]*)", query)
+    if match:
+        return _COMICVINE_PROVIDERS[match[1]], match[2]
     try:
         url = urlsplit(query)
         if url.scheme not in ("https", "http") or url.username or url.password or url.port:
             return None
         if url.hostname in ("comicvine.gamespot.com", "www.comicvine.gamespot.com"):
-            match = re.fullmatch(r"/(?:[^/]+/)?4050-([1-9][0-9]*)/?", url.path)
+            match = re.fullmatch(r"/(?:[^/]+/)?(4050|4000)-([1-9][0-9]*)/?", url.path)
             if match:
-                return "comicvine", match[1]
+                return _COMICVINE_PROVIDERS[match[1]], match[2]
         elif url.hostname in ("metron.cloud", "www.metron.cloud"):
             match = re.fullmatch(r"/series/([1-9][0-9]*)/?", url.path)
             if match:
@@ -36,6 +44,28 @@ def parse_identifier(query):
     except ValueError:
         return None
     return None
+
+
+def _comicvine_resource(ctx, key, path, field_list):
+    """Return one ComicVine resource, or None when it doesn't exist."""
+    limiter = getattr(ctx, "cv_rate_limiter", None) or runtime.current().cv_rate_limiter
+    session = getattr(ctx, "cv_session", None) or runtime.current().cv_session
+    limiter.acquire()
+    response = session.get(
+        runtime.current().cv_url + path,
+        params={"api_key": key, "format": "json", "field_list": field_list},
+        verify=ctx.config.CV_VERIFY,
+        timeout=runtime.current().cv_timeout,
+    )
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    data = response.json()
+    if data.get("status_code") == 101:
+        return None
+    if data.get("status_code") != 1:
+        raise _ComicVineRefused()
+    return data.get("results") or None
 
 
 def lookup(ctx, provider, identifier):
@@ -77,30 +107,26 @@ def lookup(ctx, provider, identifier):
         key = getattr(ctx.config, "COMICVINE_API", None)
         if not key or key == "None":
             return {"error": "ComicVine API key is not configured"}
+        failure = "ComicVine could not look up this %s." % ("issue" if provider == "comicvine-issue" else "volume")
         try:
-            limiter = getattr(ctx, "cv_rate_limiter", None) or runtime.current().cv_rate_limiter
-            session = getattr(ctx, "cv_session", None) or runtime.current().cv_session
-            limiter.acquire()
-            response = session.get(
-                runtime.current().cv_url + "volume/4050-%s/" % identifier,
-                params={
-                    "api_key": key,
-                    "format": "json",
-                    "field_list": "id,name,start_year,publisher,count_of_issues,image,site_detail_url",
-                },
-                verify=ctx.config.CV_VERIFY,
-                timeout=runtime.current().cv_timeout,
+            if provider == "comicvine-issue":
+                # An issue's ID says nothing about its series' ID, so ask for the series first.
+                issue = _comicvine_resource(ctx, key, "issue/4000-%s/" % identifier, "id,volume")
+                if issue is None:
+                    return {"results": []}
+                if str(issue.get("id")) != identifier:
+                    return {"error": "ComicVine returned a different issue"}
+                volume_id = (issue.get("volume") or {}).get("id")
+                if not re.fullmatch(r"[1-9][0-9]*", str(volume_id)):
+                    return {"results": []}
+                identifier = str(volume_id)
+            series = _comicvine_resource(
+                ctx,
+                key,
+                "volume/4050-%s/" % identifier,
+                "id,name,start_year,publisher,count_of_issues,image,site_detail_url",
             )
-            if response.status_code == 404:
-                return {"results": []}
-            response.raise_for_status()
-            data = response.json()
-            if data.get("status_code") == 101:
-                return {"results": []}
-            if data.get("status_code") != 1:
-                return {"error": "ComicVine could not look up this volume. Check the API key and try again."}
-            series = data.get("results")
-            if not series:
+            if series is None:
                 return {"results": []}
             if str(series.get("id")) != identifier:
                 return {"error": "ComicVine returned a different volume"}
@@ -118,9 +144,11 @@ def lookup(ctx, provider, identifier):
                 "url": series.get("site_detail_url"),
                 "metadata_source": "comicvine",
             }
+        except _ComicVineRefused:
+            return {"error": failure + " Check the API key and try again."}
         except Exception as e:
             logger.warn("[COMICVINE] Exact volume lookup failed (%s)" % type(e).__name__)
-            return {"error": "ComicVine could not look up this volume. Check the connection and try again."}
+            return {"error": failure + " Check the connection and try again."}
 
     library = mb.listLibrary()
     library_id = candidate.get("cv_comicid") or comic_id
