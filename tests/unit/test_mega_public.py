@@ -406,13 +406,21 @@ def test_direct_mega_link_does_not_ask_getcomics(meganz, getcomics, monkeypatch)
     assert getcomics.asked == []
 
 
-def test_link_that_only_looks_like_getcomics_is_not_requested(meganz, getcomics, monkeypatch):
+@pytest.mark.parametrize(
+    "link",
+    [
+        # requests would connect to files.example here, while urlsplit reads getcomics.org.
+        "https://files.example\\@getcomics.org/book.cbz",
+        "http://getcomics.org/dls/example-token",
+        "https://getcomics.org:8443/dls/example-token",
+    ],
+    ids=["disguised", "plain-http", "other-port"],
+)
+def test_first_link_that_is_not_https_getcomics_is_not_requested(meganz, getcomics, link):
     downloader, _writes, _folder = meganz
     _proxy(False)
-    # requests would connect to files.example here, while urlsplit reads getcomics.org.
-    disguised = "https://files.example\\@getcomics.org/book.cbz"
 
-    result = downloader.ddl_download(disguised, None, 7, issueid="42", site="GC-Mega")
+    result = downloader.ddl_download(link, None, 7, issueid="42", site="GC-Mega")
 
     assert result["link_type_failure"] == "GC-Mega"
     assert getcomics.asked == []
