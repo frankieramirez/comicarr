@@ -219,10 +219,13 @@ export default function SearchPage() {
   const totalPages = pagination
     ? Math.ceil(pagination.total / pagination.limit)
     : 0;
-  const startIndex = pagination ? pagination.offset + 1 : 0;
-  const endIndex = pagination
-    ? pagination.offset + (pagination.returned ?? 0)
-    : 0;
+  // Also counts the page we're on: it can lie past the end the provider reports.
+  const pageCount = Math.max(totalPages, urlPage);
+  // A page can come back empty when everything on it was filtered out.
+  const hasRows = searchResults.length > 0;
+  const startIndex = pagination && hasRows ? pagination.offset + 1 : 0;
+  const endIndex =
+    pagination && hasRows ? pagination.offset + (pagination.returned ?? 0) : 0;
 
   const showBothTabs = comicsEnabled && mangaEnabled;
 
@@ -499,14 +502,16 @@ export default function SearchPage() {
       </div>
 
       {/* Pager — sibling of the scroll region, so it rides the viewport edge. */}
-      {!isLoading && !error && searchResults.length > 0 && pagination && (
+      {!isLoading && !error && (hasRows || pageCount > 1) && pagination && (
         <DataTableFooter
           start={startIndex}
           end={endIndex}
           total={pagination.total}
           page={urlPage}
-          pageCount={totalPages}
-          onPrevPage={() => handlePageChange(urlPage - 1)}
+          pageCount={pageCount}
+          onPrevPage={() =>
+            handlePageChange(Math.min(urlPage - 1, Math.max(totalPages, 1)))
+          }
           onNextPage={() => handlePageChange(urlPage + 1)}
           pageSize={urlSize}
           pageSizeOptions={SEARCH_PAGE_SIZES}

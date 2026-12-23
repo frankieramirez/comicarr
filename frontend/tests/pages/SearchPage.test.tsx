@@ -149,18 +149,21 @@ describe("SearchPage result views", () => {
 
 describe("SearchPage page size", () => {
   /** Answers every comic and manga search with one row and records its body. */
-  function recordSearches(total: number) {
+  function recordSearches(total: number, emptyOffsets: number[] = []) {
     const requests: Record<string, unknown>[] = [];
     const answer = async ({ request }: { request: Request }) => {
       const body = (await request.json()) as Record<string, unknown>;
       requests.push(body);
+      const results = emptyOffsets.includes(body.offset as number)
+        ? []
+        : [{ comicid: "1", name: "Example Series", issues: "4" }];
       return HttpResponse.json({
-        results: [{ comicid: "1", name: "Example Series", issues: "4" }],
+        results,
         pagination: {
           total,
           limit: body.limit,
           offset: body.offset,
-          returned: 1,
+          returned: results.length,
         },
       });
     };
@@ -251,6 +254,44 @@ describe("SearchPage page size", () => {
       await screen.findByRole("group", { name: "Rows per page" }),
     ).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "Pagination" })).toBeNull();
+  });
+
+  it("can move on from a page whose results were all filtered out", async () => {
+    const user = userEvent.setup();
+    const requests = recordSearches(51, [0]);
+    openSearch("&size=50");
+
+    const next = await screen.findByRole("button", { name: "Next page" });
+    // Header and footer.
+    expect(screen.getAllByText("0–0 of 51")).toHaveLength(2);
+    await user.click(next);
+
+    expect(await screen.findByText("Example Series")).toBeTruthy();
+    expect(requests[1]).toMatchObject({ limit: 50, offset: 50 });
+  });
+
+  it.each([
+    ["an empty last page", 2, 50],
+    ["a page far past the end", 99, 50],
+  ])("can go back from %s", async (_name, page, total) => {
+    const user = userEvent.setup();
+    const requests = recordSearches(total, [(page - 1) * 50]);
+    openSearch(`&size=50&page=${page}`);
+
+    expect(await screen.findByText(`page ${page} of ${page}`)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Previous page" }));
+
+    expect(await screen.findByText("Example Series")).toBeTruthy();
+    expect(requests[1]).toMatchObject({ limit: 50, offset: 0 });
+  });
+
+  it("shows no pager when nothing matches", async () => {
+    recordSearches(0, [0]);
+    openSearch("");
+
+    expect(await screen.findByText(/No results for/)).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Pagination" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Rows per page" })).toBeNull();
   });
 
   it("keeps the size for a new search and for manga", async () => {
