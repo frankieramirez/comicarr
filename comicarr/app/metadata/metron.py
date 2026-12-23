@@ -145,21 +145,12 @@ def search_series(name, mode="series", issue=None, limityear=None, limit=None, o
     page_offset = offset if offset else 0
 
     try:
-        page_size = 30
-        page_number = (page_offset // page_size) + 1
-
-        results = api.series_list(
-            {
-                "name": name,
-                "page": page_number,
-            }
-        )
-
-        results_list = list(results)
+        # mokkari follows Metron's own pages, so this is every match; take our page out of it.
+        results_list = list(api.series_list({"name": name}))
         total_results = len(results_list)
         comiclist = []
 
-        for series in results_list:
+        for series in results_list[page_offset : page_offset + limit if limit else None]:
             metron_id = str(series.id) if hasattr(series, "id") else None
 
             if metron_id is None:
@@ -221,9 +212,6 @@ def search_series(name, mode="series", issue=None, limityear=None, limit=None, o
                     "metadata_source": "metron",
                 }
             )
-
-            if limit and len(comiclist) >= limit:
-                break
 
         _backfill_images(comiclist)
 

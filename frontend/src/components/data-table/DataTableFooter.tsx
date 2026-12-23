@@ -63,7 +63,7 @@ export function DataTableFooter({
           <span>{notes}</span>
         </>
       )}
-      <div className="ms-auto flex items-center gap-3">
+      <div className="ms-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
         {pageSize != null && pageSizeOptions && onPageSizeChange && (
           <div
             role="group"
