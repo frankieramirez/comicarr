@@ -183,10 +183,11 @@ def restore_at_startup():
         switch = _SWITCHES.get(job_id)
         if switch is not None:
             enabled = getattr(ctx.config, switch)
-            if status == "Paused" and enabled:
-                status = "Waiting"
-            elif status == "Waiting" and enabled is False:
+            if not enabled:
+                # Whatever the last run left behind: "accepted", "error", "missed", ...
                 status = "Paused"
+            elif status == "Paused":
+                status = "Waiting"
 
         last_field, status_field = _RUNTIME_FIELDS[job_id]
         if getattr(ctx, last_field) is None:
