@@ -52,6 +52,14 @@ GC_URL = "https://getcomics.org"
 
 
 class GC(object):
+    # Which link labels on a GetComics post belong to each DDL_PRIORITY_ORDER mirror.
+    MIRROR_SITES = {
+        "mega": ("mega",),
+        "mediafire": ("mediafire",),
+        "pixeldrain": ("pixeldrain",),
+        "main": ("download now", "mirror download"),
+    }
+
     def cookie_receipt(self, main_url=None):
 
         flare_test = False
@@ -813,9 +821,10 @@ class GC(object):
                                 logger.info("[MEGA] SD-Digital preference detected...attempting %s" % kk["series"])
                                 link_matched = True
                             except KeyError:
-                                kk = tmp_links[site_position["normal:mega"]]
-                                logger.info("[MEGA] mega preference detected...attempting %s" % kk["series"])
-                                link_matched = True
+                                if "normal:mega" in site_position:
+                                    kk = tmp_links[site_position["normal:mega"]]
+                                    logger.info("[MEGA] mega preference detected...attempting %s" % kk["series"])
+                                    link_matched = True
 
                     elif not link_matched and site_lp == "pixeldrain":
                         sub_site_chk = [y for y in tmp_sites if "pixel" in y]
@@ -827,11 +836,12 @@ class GC(object):
                                 )
                                 link_matched = True
                             except KeyError:
-                                kk = tmp_links[site_position["normal:pixeldrain"]]
-                                logger.info(
-                                    "[PixelDrain] PixelDrain preference detected...attempting %s" % kk["series"]
-                                )
-                                link_matched = True
+                                if "normal:pixeldrain" in site_position:
+                                    kk = tmp_links[site_position["normal:pixeldrain"]]
+                                    logger.info(
+                                        "[PixelDrain] PixelDrain preference detected...attempting %s" % kk["series"]
+                                    )
+                                    link_matched = True
 
                     elif not link_matched and site_lp == "mediafire":
                         sub_site_chk = [y for y in tmp_sites if "mediafire" in y]
@@ -841,9 +851,12 @@ class GC(object):
                                 logger.info("[mediafire] SD-Digital preference detected...attempting %s" % kk["series"])
                                 link_matched = True
                             except KeyError:
-                                kk = tmp_links[site_position["normal:mediafire"]]
-                                logger.info("[mediafire] mediafire preference detected...attempting %s" % kk["series"])
-                                link_matched = True
+                                if "normal:mediafire" in site_position:
+                                    kk = tmp_links[site_position["normal:mediafire"]]
+                                    logger.info(
+                                        "[mediafire] mediafire preference detected...attempting %s" % kk["series"]
+                                    )
+                                    link_matched = True
 
                     elif not link_matched and site_lp == "main":
                         try:
@@ -918,6 +931,24 @@ class GC(object):
                             if force_title:
                                 series = link["series"]
                             link_matched = True
+
+            if not link_matched:
+                # No mirror in the order had a preferred link: use the first one that has an HD link.
+                if runtime.current().config.DDL_PREFER_UPSCALED:
+                    qualities = ("HD-Upscaled", "HD-Digital")
+                else:
+                    qualities = ("HD-Digital", "HD-Upscaled")
+                fallbacks = [
+                    "%s:%s" % (quality, site)
+                    for mirror in runtime.current().config.DDL_PRIORITY_ORDER
+                    for quality in qualities
+                    for site in self.MIRROR_SITES.get(mirror, ())
+                ]
+                fallback = next((key for key in fallbacks if key in site_position), None)
+                if fallback is not None:
+                    link = tmp_links[site_position[fallback]]
+                    series = link["series"]
+                    logger.info("[DDL] No preferred link available, attempting %s for %s" % (fallback, series))
 
         else:
             logger.info("No valid items available that I am able to download from. Not downloading...")
