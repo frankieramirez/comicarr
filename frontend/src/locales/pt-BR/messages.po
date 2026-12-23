@@ -8105,8 +8105,8 @@ msgid "Search by ID"
 msgstr "Buscar por ID"
 
 #: src/components/import/MatchModal.tsx
-msgid "Search by name, or paste a ComicVine volume ID (4050-12345), ComicVine volume URL, or Metron series URL."
-msgstr "Busque pelo nome ou cole um ID de volume do ComicVine (4050-12345), uma URL de volume do ComicVine ou uma URL de série do Metron."
+msgid "Search by name, or paste a ComicVine volume or issue ID (4050-12345 or 4000-12345), a link to either, or a Metron series URL."
+msgstr "Busque pelo nome ou cole um ID de volume ou de edição do ComicVine (4050-12345 ou 4000-12345), um link para qualquer um deles ou uma URL de série do Metron."
 
 #: src/components/ai/ChatThreadList.tsx
 msgid "Search chats"
