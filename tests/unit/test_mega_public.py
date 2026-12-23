@@ -295,6 +295,10 @@ def getcomics(monkeypatch):
 
     site = SimpleNamespace(routes={}, asked=[], sent=[])
 
+    class _UnreadBody(io.BytesIO):
+        def read(self, *_args, **_kwargs):
+            raise AssertionError("the body of a GetComics answer was read")
+
     class _Adapter(requests.adapters.BaseAdapter):
         def send(self, request, timeout=None, proxies=None, **_kwargs):
             site.asked.append(request.url)
@@ -306,7 +310,7 @@ def getcomics(monkeypatch):
                 response.headers["Location"] = answer
             response.url = request.url
             response.request = request
-            response.raw = io.BytesIO(b"")
+            response.raw = _UnreadBody()
             return response
 
         def close(self):
@@ -316,13 +320,16 @@ def getcomics(monkeypatch):
 
     def _session():
         session = real_session()
-        session.trust_env = False
         session.mount("https://", _Adapter())
+        session.mount("http://", _Adapter())
         return session
 
     from comicarr.app.downloads.ddl import mega
 
-    monkeypatch.setattr(mega, "requests", SimpleNamespace(Session=_session), raising=False)
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    monkeypatch.setattr(mega, "requests", SimpleNamespace(Session=_session, Request=requests.Request), raising=False)
     return site
 
 
@@ -337,9 +344,13 @@ def _proxy(enabled):
 def test_getcomics_redirect_reaches_the_mega_file(meganz, getcomics, monkeypatch, proxied):
     downloader, _writes, folder = meganz
     _proxy(proxied)
+    if proxied:
+        # Comicarr's own setting wins over the environment.
+        monkeypatch.setenv("HTTPS_PROXY", "http://environment.example:3128")
     # Five redirects, the most that are followed.
     hops = [GETCOMICS_LINK] + ["https://www.getcomics.org/dls/%d" % hop for hop in range(4)]
-    getcomics.routes = dict(zip(hops, hops[1:] + [LINK], strict=True))
+    # The second answer is a relative address.
+    getcomics.routes = dict(zip(hops, [hops[1], "/dls/1", *hops[3:], LINK], strict=True))
     monkeypatch.setattr(mega_public.requests, "Session", lambda: _Session())
 
     result = downloader.ddl_download(GETCOMICS_LINK, None, 7, issueid="42", site="GC-Mega")
@@ -359,10 +370,14 @@ def test_getcomics_redirect_reaches_the_mega_file(meganz, getcomics, monkeypatch
     [
         (None, 1),
         ("https://files.example/book.cbz", 1),
+        ("https://files.example/?from=mega.nz/file/%s" % LINK.partition("/file/")[2], 1),
+        ("http://getcomics.org/dls/example-token", 1),
+        ("https://getcomics.org:8443/dls/example-token", 1),
         (GETCOMICS_LINK, 5),
-        ("https://mega.nz/folder/AbCdEfGh#secretfolderkey", 1),
+        ("https://mega.nz/folder/AbCdEfGh#secretkey", 1),
+        ("https://mega.nz:99999/file/AbCdEfGh#secretkey", 1),
     ],
-    ids=["no-redirect", "other-site", "loop", "mega-folder"],
+    ids=["no-redirect", "other-site", "mega-lookalike", "plain-http", "other-port", "loop", "mega-folder", "malformed"],
 )
 def test_getcomics_link_without_a_mega_file_is_a_link_type_failure(
     meganz, getcomics, monkeypatch, answer, requests_made
@@ -380,7 +395,7 @@ def test_getcomics_link_without_a_mega_file_is_a_link_type_failure(
     assert getcomics.asked == [GETCOMICS_LINK] * requests_made
     assert mega_session.posts == []
     assert len(warnings) == 1 and "bad_link" in warnings[0]
-    assert "secretfolderkey" not in warnings[0]
+    assert "secretkey" not in warnings[0]
 
 
 def test_direct_mega_link_does_not_ask_getcomics(meganz, getcomics, monkeypatch):
