@@ -400,10 +400,15 @@ def test_getcomics_link_without_a_mega_file_is_a_link_type_failure(
 
 def test_direct_mega_link_does_not_ask_getcomics(meganz, getcomics, monkeypatch):
     downloader, _writes, _folder = meganz
+    logged = []
     monkeypatch.setattr(mega_public.requests, "Session", lambda: _Session())
+    monkeypatch.setattr("comicarr.app.downloads.ddl.mega.logger.info", logged.append)
 
     assert downloader.ddl_download(LINK, None, 7, issueid="42", site="GC-Mega")["success"] is True
     assert getcomics.asked == []
+    address, _, key = LINK.partition("#")
+    assert logged[0] == "trying link: %s" % address
+    assert key not in "".join(logged)
 
 
 @pytest.mark.parametrize(

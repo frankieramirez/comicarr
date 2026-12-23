@@ -101,7 +101,8 @@ class MegaNZ(object):
                 logger.warn("[ABORTING] Error trying to validate/create DDL download directory: %s." % self.dl_location)
                 return {"success": False, "filename": filename, "path": None}
 
-        logger.info("trying link: %s" % (link,))
+        # What follows "#" is the file's key.
+        logger.info("trying link: %s" % (link or "").partition("#")[0])
         logger.info("dl_location: %s / filename: %s" % (self.dl_location, filename))
 
         try:
