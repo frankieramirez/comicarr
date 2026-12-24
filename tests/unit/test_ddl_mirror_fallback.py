@@ -43,6 +43,7 @@ LINKS = {
 }
 KEY = "issue-1|ddl|ddl:post"
 FAILS = {"success": False, "filename": None, "path": None}
+LOADSITE = getcomics.GC.loadsite
 
 
 def _page(*link_types):
@@ -338,6 +339,78 @@ def test_a_mirror_whose_request_fails_counts_as_a_failed_mirror(worker, caplog):
     assert _rows(failed) == []
     assert "Mega: ConnectionError for id=post" in caplog.text
     assert SECRET not in caplog.text
+
+
+class _BrokenPage:
+    status_code = 200
+
+    @property
+    def content(self):
+        raise requests.exceptions.ChunkedEncodingError("broke off")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        requests.ConnectionError("offline"),
+        _BrokenPage(),
+        SimpleNamespace(status_code=503, content=b"<html>busy</html>"),
+    ],
+    ids=["offline", "breaks-off", "error-page"],
+)
+def test_the_saved_page_is_used_when_getcomics_does_not_deliver(worker, monkeypatch, answer):
+    def get(_session, _link, **_kwargs):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(getcomics.GC, "loadsite", LOADSITE)
+    monkeypatch.setattr(getcomics.GC, "cookie_receipt", lambda _gc: None)
+    monkeypatch.setattr(requests.Session, "get", get)
+    page = worker.tmp_path / "html_cache" / "getcomics-post.html"
+    page.write_text(_page("GC-Mega", "GC-Pixel"), encoding="utf-8")
+    worker.answers = {"GC-Mega": FAILS, "GC-Pixel": lambda: worker.file("Example.cbz")}
+
+    worker.run()
+
+    assert worker.tried == ["GC-Mega", "GC-Pixel"]
+    assert _rows(ddl_info)[0]["status"] == "Completed"
+
+
+def test_an_unreachable_page_that_was_never_saved_is_an_error(worker):
+    worker.page = requests.ConnectionError("offline")
+
+    with pytest.raises(requests.ConnectionError):
+        getcomics.GC(comicid="comic-1", issueid="issue-1").parse_downloadresults(
+            "post", "https://getcomics.example/post", [{"pack": False}]
+        )
+
+
+def test_a_release_is_not_blamed_when_every_request_fails(worker):
+    offline = requests.ConnectionError(LINKS["GC-Mega"][1])
+    worker.answers = {"GC-Mega": offline, "GC-Pixel": offline}
+
+    worker.run()
+
+    assert worker.tried == ["GC-Mega", "GC-Pixel"]
+    [row] = _rows(pipeline_journal)
+    assert (row["stage"], row["fail_reason"]) == ("manual_review", "submission_outcome_unknown:ConnectionError")
+    assert _rows(failed) == []
+    assert _statuses()["issue-1"] == "Snatched"
+
+
+@pytest.mark.parametrize("answers", ["first", "last"])
+def test_one_mirror_that_answers_is_enough_to_call_the_release_failed(worker, answers):
+    offline = requests.ConnectionError("offline")
+    worker.answers = {
+        "GC-Mega": FAILS if answers == "first" else offline,
+        "GC-Pixel": offline if answers == "first" else FAILS,
+    }
+
+    worker.run()
+
+    assert _rows(ddl_info)[0]["status"] == "Failed"
+    assert len(_rows(failed)) == 1
 
 
 @pytest.mark.parametrize(

@@ -1295,16 +1295,20 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
             def _run_ddl_side_effect(item=item, ddl_result=ddl_result):
                 from_getcomics = item["site"] == "DDL(GetComics)"
                 tried = []
+                unanswered = None
                 while True:
                     name = _ddl_mirror_name(item)
                     try:
                         result = _download_ddl_link(item)
+                        unanswered = False
                     except requests.RequestException as e:
                         if not from_getcomics:
                             raise
                         # Not the text of the error: it can hold a signed link.
                         logger.warn("[DOWNLOADS-DDL] %s: %s for id=%s" % (name, type(e).__name__, item["id"]))
                         result = {"success": False, "filename": None, "path": None}
+                        if unanswered is not False:
+                            unanswered = e
                     if from_getcomics and result.get("success") and result.get("filename") is not None:
                         if not check_file_condition(result["path"])["status"]:
                             logger.warn("[DOWNLOADS-DDL] %s: damaged file for id=%s" % (name, item["id"]))
@@ -1320,6 +1324,9 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                     failed_types.append(item["link_type"])
                     following = _next_getcomics_mirror(item, failed_types)
                     if following is None:
+                        if unanswered:
+                            # Every request failed: that says nothing about the release.
+                            raise unanswered
                         break
                     logger.warn(
                         "[DOWNLOADS-DDL] %s failed; trying %s for id=%s"

@@ -277,11 +277,13 @@ class GC(object):
         self.cookie_receipt()
         t = self.session.get(link, verify=True, headers=self.headers, stream=True, timeout=(30, 30))
 
+        # Read all of it first: a page that breaks off or an error page must not replace a saved one.
+        page = t.content
+        if t.status_code >= 400 and os.path.exists(title + ".html"):
+            logger.warn("[DDL] GetComics answered %s for id=%s; using the saved page" % (t.status_code, id))
+            return
         with open(title + ".html", "wb") as f:
-            for chunk in t.iter_content(chunk_size=1024):
-                if chunk:
-                    f.write(chunk)
-                    f.flush()
+            f.write(page)
 
     def perform_search_queries(self, queryline):
         page_no = 1
@@ -532,9 +534,13 @@ class GC(object):
         size = None
         title = os.path.join(runtime.current().config.CACHE_DIR, "html_cache", "getcomics-" + id)
 
-        if not os.path.exists(title):
-            logger.fdebug("Unable to locate local cached html file - attempting to retrieve page results again..")
+        try:
             self.loadsite(id, mainlink)
+        except requests.RequestException as e:
+            # The page saved when the release was grabbed lists the same mirrors.
+            if not os.path.exists(title + ".html"):
+                raise
+            logger.warn("[DDL] Could not reload the page of id=%s (%s); using the saved one" % (id, type(e).__name__))
 
         soup = BeautifulSoup(open(title + ".html", encoding="utf-8"), "html.parser")
 
@@ -1035,7 +1041,7 @@ class GC(object):
             logger.warn("Unable to retrieve any valid immediate download links. They might not exist.")
             return {"success": False, "links_exhausted": link_type_failure}
         if all([link is not None, len(links) == 0]):
-            logger.info("Only one item discovered, changing queue length to accomodate: %s" % link["series"])
+            logger.info("[DDL] Only one item discovered, changing queue length to accomodate: %s" % link["series"])
             links = [link]
         elif len(links) > 0:
             if link is not None:
