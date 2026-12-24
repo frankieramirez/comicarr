@@ -1874,7 +1874,7 @@ def tidy_manga_folder(run, nzb_dir):
 
 # A file name that says what it is: a volume, a chapter or a sample.
 _NAMES_ITSELF = re.compile(
-    r"(?<![a-z0-9])(?:sample|(?:v(?:ol(?:ume)?)?|c(?:h(?:apter)?)?)[\W_]*\d+)(?![a-z0-9])", re.IGNORECASE
+    r"(?<![a-z0-9])(?:sample|(v(?:ol(?:ume)?)?|c(?:h(?:apter)?)?)[\W_]*(\d+))(?![a-z0-9])", re.IGNORECASE
 )
 
 
@@ -1883,13 +1883,19 @@ def _grabbed_volume(run, series, series_issues, filename):
 
     None when the file name or the release name states something else.
     """
-    from comicarr.app.manga.manga_parser import parse_manga_filename
+    from comicarr.app.manga.manga_parser import outside_series_name, parse_manga_filename
 
     grabbed = next((row for row in series_issues if row["IssueID"] == run.context.issue_id), None)
     volume = comicvine_volume_number(series, grabbed)
     if volume is None or _NAMES_ITSELF.search(filename):
         return None
-    release = parse_manga_filename("%s.cbz" % run.nzb_name, release_names=True)
+    # The parser reads nothing from "Title.c012.2025.Digital", so look for every
+    # volume or chapter the release name states first.
+    series_name = series["ComicName"]
+    for marker, number in _NAMES_ITSELF.findall(outside_series_name(str(run.nzb_name), series_name)):
+        if marker[:1] in ("c", "C") or (marker and normalize_volume_number(number) != volume):
+            return None
+    release = parse_manga_filename("%s.cbz" % run.nzb_name, series_name=series_name, release_names=True)
     if release is not None and (
         release["chapter_number"] is not None or normalize_volume_number(release["volume_number"]) != volume
     ):

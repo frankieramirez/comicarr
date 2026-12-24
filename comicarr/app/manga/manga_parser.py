@@ -119,16 +119,27 @@ _PAT_RELEASE_VOLUME = re.compile(
 )
 
 # The year straight after the volume, with dots for spaces:
-# "Title.v01.2025.Digital.Group". A name that also has a chapter is left out.
+# "Title.v01.2025.Digital.Group".
 _PAT_VOLUME_YEAR = re.compile(
-    r"^(?!.*\bc(?:h(?:apter)?)?[\s.]*\d)"
-    r"(?P<series>.+?)[\s.]+"
+    r"^(?P<series>.+?)[\s.]+"
     r"v(?:ol(?:ume)?[\s.]*)?(?P<volume>\d+)"
     r"(?:[\s.]+manga)?[\s.]+[(\[]?(?:19|20)\d{2}[)\]]?(?:[\s.]+\D.*)?$",
     re.IGNORECASE,
 )
 
 _RELEASE_PATTERNS = [*_PATTERNS[:-1], _PAT_RELEASE_VOLUME, _PAT_VOLUME_YEAR, _PAT_BARE_NUMBER]
+
+# "c012", "Ch.12", "Chapter 12" or "#12", but not the scan tag "c2c".
+_CHAPTER_OR_ISSUE = re.compile(r"(?:(?<![a-z0-9])c(?:h(?:apter)?)?[\W_]*|#\s*)\d+(?![a-z0-9])", re.IGNORECASE)
+
+
+def outside_series_name(text, series_name):
+    """``text`` without the series name, whose own numbers ("Area C 5") state no chapter or volume."""
+    words = re.findall(r"[^\W_]+", str(series_name or ""))
+    if not words:
+        return text
+    name = r"(?<![^\W_])%s(?![^\W_])" % r"[\W_]+".join(words)
+    return re.sub(name, " ", text, count=1, flags=re.IGNORECASE)
 
 
 # Every pattern above anchors its number at the end of the stem, but scene
@@ -188,7 +199,8 @@ def parse_manga_filename(
         bare_numbers: Folder-level bare numbers used by auto.
         volume_count: Known volume-ledger size for auto.
         chapter_count: Known chapter-ledger size for auto.
-        release_names: Also read volumes the way release names write them.
+        release_names: Also read volumes the way release names write them,
+            and read no volume from a name that has a chapter or issue too.
 
     Returns:
         A dict with keys ``series_name``, ``chapter_number`` (float or None),
@@ -231,6 +243,13 @@ def parse_manga_filename(
     m, pattern = _match_patterns(stem, _RELEASE_PATTERNS if release_names else _PATTERNS)
     if m:
         result = _build_result(m)
+        if (
+            release_names
+            and result is not None
+            and result["chapter_number"] is None
+            and _CHAPTER_OR_ISSUE.search(outside_series_name(stem, series_name))
+        ):
+            return None
         if result is not None and pattern is _PAT_BARE_NUMBER:
             return apply_bare_number(result, resolved_mode)
         return result

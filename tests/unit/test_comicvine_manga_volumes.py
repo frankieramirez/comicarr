@@ -641,6 +641,7 @@ ALL_WANTED = dict.fromkeys(["i1", "i6", "i20", "i21"], WANTED)
         ("daffa0q1.pdf", "20", SAMPLE_RELEASE.replace("21.2026", "20.2026")),
         ("c61q8a.pdf", "21", SAMPLE_RELEASE),
         ("daace6q1.pdf", "21", "a0b1c2"),
+        ("daace6q1.pdf", "21", SAMPLE_RELEASE + ".1"),
     ],
 )
 def test_digits_in_an_obfuscated_name_mean_nothing(tmp_path, name, volume, nzb_name):
@@ -662,6 +663,11 @@ def test_digits_in_an_obfuscated_name_mean_nothing(tmp_path, name, volume, nzb_n
         (["daace6q1.pdf"], {"nzb_name": "VIZ.Media.-.Sample.Vol.06.2026.HYBRID.MANGA.eBook-21A1"}),
         (["daace6q1.pdf"], {"nzb_name": "Sample 021"}),
         (["daace6q1.pdf"], {"nzb_name": "Sample v21 c005"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample.v21.c005.2026.Digital"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample.c021.2026.Digital"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample.Vol.06.Digital.2026"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample #21"}),
+        (["daace6q1.pdf"], {"nzb_name": "021"}),
     ],
 )
 def test_an_obfuscated_file_is_not_guessed(tmp_path, names, options):
@@ -764,14 +770,105 @@ def test_the_rss_cache_prefers_the_volume_over_a_chapter_with_its_number(client)
     assert client == [("i5", VOLUME_FIVE)]
 
 
+CHAPTER_NAMES = [
+    "Example.c012.Vol.05",
+    "Example Ch.12 Vol.05",
+    "Example c012 Vol 5",
+    "Example #12 Vol 5",
+    "Example Chapter 12 Volume 5 (2025)",
+    "Example.Vol.05.2025.Ch.12.Digital",
+    "Example c012 v05",
+]
+
+
+@pytest.mark.parametrize("name", CHAPTER_NAMES)
+@pytest.mark.parametrize("how", ["import", "rescan"])
+def test_a_file_that_also_names_a_chapter_is_not_the_volume(tmp_path, name, how):
+    folder = _download(tmp_path, name + ".cbz")
+    if how == "import":
+        _import(folder, tmp_path)
+    else:
+        rescan_manga_series({**_rows(comics)[0], "ComicLocation": str(folder)})
+
+    assert _rows(issues)[0]["Status"] == "Wanted"
+    assert _rows(manga_volumes) == []
+
+
+@pytest.mark.parametrize(
+    "name", ["Example v05", "Example Vol. 5", "Example.v05.2025.c2c", "Example 012 v05", "Example Arc 2 v05"]
+)
+def test_a_volume_file_keeps_its_volume(tmp_path, name):
+    folder = _download(tmp_path, name + ".cbz")
+
+    rescan_manga_series({**_rows(comics)[0], "ComicLocation": str(folder)})
+
+    assert (_rows(issues)[0]["Status"], _rows(issues)[0]["Location"]) == ("Downloaded", name + ".cbz")
+
+
+@pytest.mark.parametrize("name", ["Example C 5 v05.pdf", "Example.C.5.Vol.05.2026.pdf", "abc6q1.pdf"])
+def test_a_number_in_the_series_name_is_not_a_chapter(tmp_path, name):
+    _set(comics, ComicName="Example C 5", ComicName_Filesafe="Example C 5")
+
+    _import(_download(tmp_path, name), tmp_path, nzb_name="VIZ.Media.Example.C.5.Vol.05.2026.MANGA")
+
+    assert _rows(issues)[0]["Status"] == "Downloaded"
+
+
+def test_only_the_whole_series_name_is_left_out():
+    assert parse_manga_filename("Group c012 Vol.05.cbz", series_name="C", release_names=True) is None
+
+
+def test_other_series_still_read_a_volume_beside_a_chapter():
+    assert parse_manga_filename("Example c012 v05.cbz")["volume_number"] == 5
+
+
+@pytest.mark.parametrize("mode", ["move", "copy"])
+def test_an_obfuscated_file_is_moved_or_copied(tmp_path, mode):
+    runtime.current().config.FILE_OPTS = mode
+    folder = _download(tmp_path, "abc6q1.pdf")
+
+    _import(folder, tmp_path)
+
+    assert _rows(issues)[0]["Location"] == "Example v05.pdf"
+    assert (tmp_path / "manga" / "Example" / "Example v05.pdf").is_file()
+    assert (folder / "abc6q1.pdf").exists() is (mode == "copy")
+
+
+@pytest.mark.parametrize(
+    "stored, files, location",
+    [
+        ("Example v05.cbz", ["Example Vol. 05 (2004).cbz"], "Example Vol. 05 (2004).cbz"),
+        (None, ["Example v05.cbz"], "Example v05.cbz"),
+        ("Example v05.cbz", ["Example Vol. 05 (2004).cbz", "Example v05.cbz"], "Example v05.cbz"),
+        ("Example v05.cbz", ["Example v05.cbr", "Example v05.cbz"], "Example v05.cbz"),
+        ("Example v05.cbr", ["Example v05.cbz"], "Example v05.cbz"),
+        ("Example v05.cbz", ["a/Example Vol. 05.cbz", "b Example v05.cbz"], "b Example v05.cbz"),
+        ("Example v05.cbz", ["a/Example Vol. 05.cbz"], "Example v05.cbz"),
+        ("Example v05.cbz", ["Example v06.cbz"], "Example v05.cbz"),
+        ("Example v05.cbz", [], "Example v05.cbz"),
+    ],
+)
+def test_a_downloaded_volume_follows_its_renamed_file(tmp_path, stored, files, location):
+    folder = tmp_path / "library"
+    (folder / "a").mkdir(parents=True)
+    for name in files:
+        (folder / name).write_bytes(b"volume")
+    _set(issues, Status="Downloaded", Location=stored)
+
+    rescan_manga_series({**_rows(comics)[0], "ComicLocation": str(folder)})
+
+    issue = _rows(issues)[0]
+    assert (issue["Status"], issue["Location"]) == ("Downloaded", location)
+
+
 def test_a_rescan_keeps_an_archived_volume(tmp_path):
     (tmp_path / "Example v05 (2004) (Digital).cbz").write_bytes(b"volume")
     _set(comics, ComicLocation=str(tmp_path))
-    _set(issues, Status="Archived")
+    _set(issues, Status="Archived", Location="Example v05.cbz")
 
     rescan_manga_series(_rows(comics)[0])
 
-    assert _rows(issues)[0]["Status"] == "Archived"
+    assert (_rows(issues)[0]["Status"], _rows(issues)[0]["Location"]) == ("Archived", "Example v05.cbz")
 
 
 def test_an_ordinary_comic_is_still_searched_by_issue(indexer):
