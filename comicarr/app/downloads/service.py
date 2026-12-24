@@ -21,6 +21,7 @@ import time
 import zipfile
 
 import rarfile
+import requests
 
 import comicarr
 from comicarr.app.attention import Failure, ManualReview, record
@@ -934,20 +935,24 @@ def duplicate_filecheck(filename, ComicID=None, IssueID=None, StoryArcID=None, r
 
 
 def reverse_the_pack_snatch(pack_id, comicid):
+    from sqlalchemy import update
+
     logger.info(
         "[REVERSE UNO] Reversal of issues marked as Snatched via pack download reversing due to invalid link retrieval.."
     )
     reverselist = [
         issueid for issueid, packid in runtime.current().pack_issueids_dont_queue.items() if pack_id == packid
     ]
-    for x in reverselist:
-        db.upsert("issues", {"Status": "Skipped"}, {"IssueID": x})
-    if reverselist:
-        logger.info("[REVERSE UNO] Reversal completed for %s issues" % len(reverselist))
+    # Only what is still Snatched: the issue that was searched for is Wanted again, others may be Downloaded by now.
+    still_snatched = issues.c.IssueID.in_(reverselist) & (issues.c.Status == "Snatched")
+    with db.get_engine().begin() as conn:
+        reversed_count = conn.execute(update(issues).where(still_snatched).values(Status="Skipped")).rowcount
+    if reversed_count:
+        logger.info("[REVERSE UNO] Reversal completed for %s issues" % reversed_count)
         try:
             from comicarr.app.activity.producers import emit_grab_cancelled_series
 
-            emit_grab_cancelled_series(comicid, count=len(reverselist))
+            emit_grab_cancelled_series(comicid, count=reversed_count)
         except Exception as e:
             logger.fdebug("[ACTIVITY] grab.cancelled @series emit skipped: %s" % e)
 
@@ -1154,6 +1159,98 @@ def ddl_downloader(queue):
             _ACTIVE_DDL_ITEM["id"] = None
 
 
+_DDL_MIRROR_NAMES = {
+    "GC-Main": "GetComics server",
+    "GC-Mirror": "GetComics mirror",
+    "GC-Mega": "Mega",
+    "GC-Media": "MediaFire",
+    "GC-Pixel": "Pixeldrain",
+}
+
+
+def _ddl_mirror_name(item):
+    if item["site"] != "DDL(GetComics)":
+        return "Mega"
+    return _DDL_MIRROR_NAMES.get(item["link_type"], "Pixeldrain")
+
+
+def _download_ddl_link(item):
+    if item["site"] == "DDL(GetComics)":
+        try:
+            remote_filesize = item["remote_filesize"]
+        except Exception:
+            try:
+                from comicarr.app.common.numbers import human2bytes
+
+                remote_filesize = human2bytes(re.sub("/s", "", item["size"][:-1]).strip())
+            except Exception:
+                remote_filesize = 0
+
+        if item["link_type"] in {"GC-Main", "GC-Mirror"}:
+            return getcomics.GC().downloadit(
+                id=item["id"],
+                link=item["link"],
+                mainlink=item["mainlink"],
+                resume=item["resume"],
+                issueid=item["issueid"],
+                remote_filesize=remote_filesize,
+                link_type=item["link_type"],
+            )
+        if item["link_type"] == "GC-Mega":
+            return mega.MegaNZ().ddl_download(item["link"], None, item["id"], item["issueid"], item["link_type"])
+        if item["link_type"] == "GC-Media":
+            return mediafire.MediaFire().ddl_download(item["link"], item["id"], item["issueid"])
+        return pixeldrain.PixelDrain().ddl_download(item["link"], item["id"], item["issueid"])
+    return mega.MegaNZ().ddl_download(item["link"], item["filename"], item["id"], item["issueid"], item["link_type"])
+
+
+def _ddl_must_pause(queue):
+    """Return whether shutdown or maintenance is waiting for the DDL worker."""
+    from comicarr.app.acquisition.maintenance import MaintenanceController
+
+    with queue.mutex:
+        if "exit" in queue.queue:
+            return True
+    return MaintenanceController().status().active
+
+
+def _next_getcomics_mirror(item, failed_types, queue):
+    """Find the next untried link of this GetComics post.
+
+    Returns ``(command, requeued)``: the command to run now, or None. ``requeued``
+    is True when the command was put back in the queue because the worker has to pause.
+    """
+    try:
+        ggc = getcomics.GC(comicid=item["comicid"], issueid=item["issueid"], oneoff=item["oneoff"])
+        ggc.queue_commands = False
+        found = ggc.parse_downloadresults(
+            item["id"], item["mainlink"], item["comicinfo"], item["packinfo"], failed_types
+        )
+        commands = (found or {}).get("commands") or []
+        if len(commands) != 1:
+            # A post split into several downloads gets new ids: queue them, as a search does.
+            for command in commands:
+                queue_ddl_download(command)
+            return None, False
+        following = commands[0]
+        if following["link_type"] in failed_types:
+            return None, False
+        # The journal and the blocklist know this download by the name it was grabbed under.
+        following["filename"] = item["filename"]
+        if _ddl_must_pause(queue):
+            runtime.current().ddl_queued.discard(item["id"])
+            return None, bool(queue_ddl_download(following)["success"])
+        db.upsert(
+            "ddl_info",
+            DDLCommand.from_mapping(following).to_persisted_values(status="Downloading"),
+            {"ID": item["id"]},
+        )
+        return following, False
+    except Exception as e:
+        logger.warn("[DOWNLOADS-DDL] Could not get the next mirror for id=%s: %s" % (item["id"], type(e).__name__))
+        return None, False
+
+
 def _ddl_downloader_loop(queue, link_type_failure, active_item):
     from sqlalchemy import delete
 
@@ -1216,42 +1313,42 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
             ddl_finalization = {"complete": False}
 
             def _run_ddl_side_effect(item=item, ddl_result=ddl_result):
-                if item["site"] == "DDL(GetComics)":
+                from_getcomics = item["site"] == "DDL(GetComics)"
+                tried = []
+                while True:
+                    name = _ddl_mirror_name(item)
                     try:
-                        remote_filesize = item["remote_filesize"]
-                    except Exception:
-                        try:
-                            from comicarr.app.common.numbers import human2bytes
-
-                            remote_filesize = human2bytes(re.sub("/s", "", item["size"][:-1]).strip())
-                        except Exception:
-                            remote_filesize = 0
-
-                    if item["link_type"] in {"GC-Main", "GC-Mirror"}:
-                        ddz = getcomics.GC()
-                        result = ddz.downloadit(
-                            id=item["id"],
-                            link=item["link"],
-                            mainlink=item["mainlink"],
-                            resume=item["resume"],
-                            issueid=item["issueid"],
-                            remote_filesize=remote_filesize,
-                            link_type=item["link_type"],
-                        )
-                    elif item["link_type"] == "GC-Mega":
-                        result = mega.MegaNZ().ddl_download(
-                            item["link"], None, item["id"], item["issueid"], item["link_type"]
-                        )
-                    elif item["link_type"] == "GC-Media":
-                        result = mediafire.MediaFire().ddl_download(item["link"], item["id"], item["issueid"])
-                    else:
-                        result = pixeldrain.PixelDrain().ddl_download(item["link"], item["id"], item["issueid"])
-                else:
-                    result = mega.MegaNZ().ddl_download(
-                        item["link"], item["filename"], item["id"], item["issueid"], item["link_type"]
+                        result = _download_ddl_link(item)
+                    except requests.RequestException as e:
+                        if not from_getcomics:
+                            raise
+                        # Not the text of the error: it can hold a signed link.
+                        logger.warn("[DOWNLOADS-DDL] %s: %s for id=%s" % (name, type(e).__name__, item["id"]))
+                        result = {"success": False, "filename": None, "path": None}
+                    if from_getcomics and result.get("success") and result.get("filename") is not None:
+                        if not check_file_condition(result["path"])["status"]:
+                            logger.warn("[DOWNLOADS-DDL] %s: damaged file for id=%s" % (name, item["id"]))
+                            result["success"] = False
+                    if result.get("success"):
+                        detail = "%s failed, used %s" % (", ".join(tried), name) if tried else None
+                        break
+                    tried.append(name)
+                    detail = "tried %s" % ", ".join(tried)
+                    if not from_getcomics:
+                        break
+                    failed_types = link_type_failure.setdefault(item["id"], [])
+                    failed_types.append(item["link_type"])
+                    following, result["requeued"] = _next_getcomics_mirror(item, failed_types, queue)
+                    if following is None:
+                        break
+                    logger.warn(
+                        "[DOWNLOADS-DDL] %s failed; trying %s for id=%s"
+                        % (name, _ddl_mirror_name(following), item["id"])
                     )
+                    # The finalizer and the rest of the worker read this same dict.
+                    item.update(following)
                 ddl_result["value"] = result
-                return {"status": bool(result.get("success")), "ddl_id": item["id"]}
+                return {"status": bool(result.get("success")), "ddl_id": item["id"], "handoff_detail": detail}
 
             def _finalize_ddl_handoff(
                 _response,
@@ -1312,6 +1409,7 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                         % (item.get("id"), type(status_error).__name__)
                     )
                 runtime.current().ddl_queued.discard(item["id"])
+                link_type_failure.pop(item["id"], None)
                 continue
             ddzstat = ddl_result["value"]
 
@@ -1463,23 +1561,8 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                 ddl_cleanup(item["id"])
             else:
                 if item["site"] == "DDL(GetComics)":
-                    try:
-                        ddzstat["links_exhausted"]
-                    except KeyError:
-                        try:
-                            link_type_failure[item["id"]].append(item["link_type"])
-                        except KeyError:
-                            link_type_failure[item["id"]] = [item["link_type"]]
-                        runtime.current().ddl_queued.discard(item["id"])
-                        ggc = getcomics.GC(comicid=item["comicid"], issueid=item["issueid"], oneoff=item["oneoff"])
-                        ggc.parse_downloadresults(
-                            item["id"],
-                            item["mainlink"],
-                            item["comicinfo"],
-                            item["packinfo"],
-                            link_type_failure[item["id"]],
-                        )
-                    else:
+                    # A requeued download still has mirrors to try; its row is already Queued.
+                    if not ddzstat.get("requeued"):
                         nval = {"status": "Failed", "updated_date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
                         db.upsert("ddl_info", nval, ctrlval)
                         reverse_the_pack_snatch(item["id"], item["comicid"])

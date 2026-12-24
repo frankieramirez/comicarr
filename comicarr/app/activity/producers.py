@@ -184,6 +184,8 @@ def emit_for_journal_stage(
             detail = payload.get("fail_detail")
             if detail:
                 reason_detail = redact_sensitive_text(str(detail))[:1000]
+    elif stage == "snatched" and isinstance(payload, dict):
+        reason_detail = payload.get("handoff_detail")
 
     return record_activity(
         activity,
