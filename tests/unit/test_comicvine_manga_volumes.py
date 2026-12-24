@@ -669,6 +669,8 @@ def test_digits_in_an_obfuscated_name_mean_nothing(tmp_path, name, volume, nzb_n
         (["daace6q1.pdf"], {"nzb_name": "Sample #21"}),
         (["daace6q1.pdf"], {"nzb_name": "021"}),
         (["daace6q1.pdf"], {"nzb_name": "Sample.v21.2026.Digital.Sample"}),
+        (["#12.pdf"], {"nzb_name": "Sample v21 (2026) (Digital)"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample #12 v21"}),
     ],
 )
 def test_an_obfuscated_file_is_not_guessed(tmp_path, names, options):
@@ -678,6 +680,14 @@ def test_an_obfuscated_file_is_not_guessed(tmp_path, names, options):
 def test_a_volume_in_the_file_name_wins_over_the_grab(tmp_path):
     expected = {**ALL_WANTED, "i6": ("Downloaded", "Sample v06.pdf")}
     assert _import_sample(tmp_path, "Sample v06.pdf") == expected
+
+
+def test_a_number_sign_in_the_series_name_is_no_issue_number(tmp_path):
+    _set(comics, ComicName="Example #1", ComicName_Filesafe="Example #1")
+
+    _import(_download(tmp_path, "abc6q1.pdf"), tmp_path, nzb_name="VIZ.Media.Example.#1.Vol.05.2026.MANGA")
+
+    assert _rows(issues)[0]["Status"] == "Downloaded"
 
 
 def test_an_obfuscated_file_of_a_chapters_series_is_left_unmatched(tmp_path):
