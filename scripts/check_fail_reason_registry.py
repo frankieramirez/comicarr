@@ -18,6 +18,11 @@ write onto ``pipeline_journal.fail_reason`` via:
 * temporary direct ``journal.mark_failed(...)`` / ``mark_manual_review(...)``
 * the inline quarantine write at ``journal.py`` (immutable payload conflict)
 
+The Activity timeline words each reason itself, so its lexicon in
+``frontend/src/components/activity/timeline/sentences.ts`` must cover the whole
+registry, with the same words as ``REASON_PHRASES``, plus every literal
+``reason_code`` an activity producer writes.
+
 Runtime stays fail-open (#523). Contributor-facing only — no changeset.
 
 Wire-in: ``npm run lint:guards``.
@@ -26,11 +31,13 @@ Wire-in: ``npm run lint:guards``.
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REASONS_PATH = ROOT / "comicarr" / "app" / "attention" / "_policy.py"
+TIMELINE_LEXICON = "frontend/src/components/activity/timeline/sentences.ts"
 
 # Trees that can write pipeline_journal.fail_reason. Vendor and test fixtures
 # are out of scope for the gate.
@@ -391,6 +398,54 @@ def _iter_scan_files() -> list[Path]:
     return sorted(set(files))
 
 
+def _reason_code_literals(node: ast.AST | None) -> set[str]:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return {node.value}
+    if isinstance(node, ast.IfExp):
+        return _reason_code_literals(node.body) | _reason_code_literals(node.orelse)
+    if isinstance(node, ast.BoolOp):
+        return set().union(*(_reason_code_literals(value) for value in node.values))
+    return set()
+
+
+def _activity_reason_codes(files: list[Path]) -> set[str]:
+    """Literal ``reason_code`` values: keyword arguments, assignments and defaults."""
+    found: set[str] = set()
+    for path in files:
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+            if isinstance(node, ast.keyword) and node.arg == "reason_code":
+                found |= _reason_code_literals(node.value)
+            elif isinstance(node, ast.Assign) and path.parent.name == "activity":
+                # Only the producers: search evaluation has its own reason_code.
+                if any(_const_name(target) == "reason_code" for target in node.targets):
+                    found |= _reason_code_literals(node.value)
+            elif isinstance(node, ast.arguments):
+                for arg, default in zip(node.kwonlyargs, node.kw_defaults, strict=True):
+                    if arg.arg == "reason_code":
+                        found |= _reason_code_literals(default)
+    return found
+
+
+def _timeline_errors(tokens: set[str]) -> list[str]:
+    """Compare the timeline's lexicon with ``tokens`` and the backend's phrases."""
+    source = (ROOT / TIMELINE_LEXICON).read_text(encoding="utf-8")
+    block = source.partition("const REASON_LEXICON")[2].partition("\n});")[0]
+    lexicon = dict(re.findall(r'^  "?([\w-]+)"?:\s*t`([^`]*)`', block, re.MULTILINE))
+    phrases: dict[str, str] = {}
+    for node in ast.parse(REASONS_PATH.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and _const_name(node.targets[0]) == "REASON_PHRASES":
+            phrases = ast.literal_eval(node.value)
+    return [
+        "Reason %r has no phrase in REASON_LEXICON (%s)." % (token, TIMELINE_LEXICON)
+        for token in sorted(tokens - set(lexicon))
+    ] + [
+        "Reason %r reads %r in REASON_LEXICON (%s) but %r in REASON_PHRASES."
+        % (token, lexicon[token], TIMELINE_LEXICON, phrase)
+        for token, phrase in sorted(phrases.items())
+        if token in lexicon and lexicon[token] != phrase
+    ]
+
+
 def main() -> int:
     registry = _load_registry()
     files = _iter_scan_files()
@@ -403,6 +458,8 @@ def main() -> int:
         found, file_errors = _scan_file(path, const_map)
         writable |= found
         errors.extend(file_errors)
+
+    errors.extend(_timeline_errors(registry | _activity_reason_codes(files)))
 
     missing = sorted(writable - registry)
 

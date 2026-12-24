@@ -48,10 +48,17 @@ def guard():
     sys.modules.pop(spec.name, None)
 
 
+def _write_fake_lexicon(root: Path, entries: str) -> None:
+    path = root / "frontend" / "src" / "components" / "activity" / "timeline" / "sentences.ts"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("const REASON_LEXICON = (): Record<string, string> => ({\n%s});\n" % entries)
+
+
 def _write_fake_registry(root: Path) -> Path:
     path = root / "comicarr" / "app" / "attention" / "_policy.py"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(_FAKE_REGISTRY)
+    _write_fake_lexicon(root, "  known_reason: t`a known reason`,\n")
     return path
 
 
@@ -187,3 +194,38 @@ def test_quarantine_wrapper_dynamic_caller_fails_closed(guard, tmp_path, monkeyp
     _point_at_fake_tree(guard, monkeypatch, tmp_path)
 
     assert guard.main() == 1
+
+
+@pytest.mark.parametrize(
+    "entries",
+    ["", "  known_reason: t`other words`,\n"],
+    ids=["missing", "different-words"],
+)
+def test_timeline_lexicon_must_match_the_registry(guard, tmp_path, monkeypatch, capsys, entries):
+    _write_fake_registry(tmp_path)
+    _write_fake_lexicon(tmp_path, entries)
+    _point_at_fake_tree(guard, monkeypatch, tmp_path)
+
+    assert guard.main() == 1
+    assert "'known_reason'" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'emit(reason_code="new_code")\n',
+        'emit(reason_code="new_code" if failed else None)\n',
+        'reason_code = fail_reason or "new_code"\n',
+        'def emit(*, reason_code="new_code"):\n    pass\n',
+    ],
+    ids=["keyword", "conditional", "assignment", "default"],
+)
+def test_timeline_lexicon_must_cover_producer_reason_codes(guard, tmp_path, monkeypatch, capsys, source):
+    _write_fake_registry(tmp_path)
+    module = tmp_path / "comicarr" / "app" / "activity" / "producers.py"
+    module.parent.mkdir(parents=True, exist_ok=True)
+    module.write_text(source)
+    _point_at_fake_tree(guard, monkeypatch, tmp_path)
+
+    assert guard.main() == 1
+    assert "'new_code'" in capsys.readouterr().err

@@ -24,9 +24,60 @@ const REASON_LEXICON = (): Record<string, string> => ({
   search_lock_held: t`another search was already running`,
   download_failed: t`the download failed`,
   import_failed: t`import failed`,
+  refresh_failed: t`the refresh failed`,
+  rescan_failed: t`the series folder couldn't be scanned`,
+  issue_not_found: t`the issue isn't in the library`,
+  file_not_found: t`the comic file wasn't found`,
+  metadata_write_failed: t`the metadata couldn't be written to the file`,
+  metatag_copy_failed: t`the tagged file couldn't be copied to the library`,
+  cv_batch_limit: t`tagging this many issues would go over the Comic Vine batch limit`,
+  nothing_to_search: t`no wanted issues to search for`,
+  no_results: t`no results for any issue`,
+  cancelled_by_operator: t`it was stopped on request`,
+  pack_reversed: t`the pack had no usable download link`,
+  // Download failures. Same words as REASON_PHRASES in
+  // comicarr/app/attention/_policy.py; check_fail_reason_registry.py compares them.
+  downloaded_invalid_artifact_command: t`downloaded file failed post-process checks`,
+  invalid_recovered_postprocess_command: t`recovered download has a bad post-process command`,
+  invalid_postprocess_command: t`post-process command is invalid`,
+  postprocess_error: t`post-processing failed`,
+  recovered_postprocess_error: t`recovered download failed post-processing`,
+  ddl_artifact_state_persistence_error: t`could not save download state (direct download)`,
+  torrent_artifact_state_persistence_error: t`could not save download state (torrent)`,
+  nzb_artifact_state_persistence_error: t`could not save download state (NZB)`,
+  sab_completed_file_not_found: t`completed download file was not found (path or storage mapping)`,
+  sab_job_missing_from_client: t`SABnzbd no longer has this job (removed from queue or history)`,
+  reserved_without_persisted_acceptance: t`download reserved but never fully accepted`,
+  done_signal_without_library_placement: t`download finished but was never imported into the library`,
+  route_acceptance_missing_identity: t`the downloader accepted it without identifying it`,
+  submission_outcome_unknown: t`submission result unknown — check the downloader`,
+  route_not_restart_safe: t`this route can't resume after a restart`,
+  download_failed_no_auto_handling: t`download failed and auto-handling is off`,
+  submission_rejected: t`the downloader rejected the submission`,
+  recovery_attempts_exhausted: t`post-processing could not finish after several restarts`,
+  torrent_monitor_item_rejected: t`torrent monitor hit an unexpected error on this download`,
+  nzb_monitor_item_rejected: t`NZB monitor hit an unexpected error on this download`,
+  torrent_monitor_unreachable: t`torrent client was unreachable while the download was still in progress`,
+  torrent_autosnatch_script_error: t`the auto-snatch script failed while retrieving a completed torrent`,
+  // Download failures Comicarr handles itself, so they never reach Needs you.
+  download_gone: t`the downloader no longer has this download`,
+  download_failed_researching: t`the download failed, so Comicarr is searching for another copy`,
+  ddl_download_or_artifact_validation_failed: t`the direct download failed or its file didn't pass the checks`,
+  "ddl-worker-rejected": t`the direct download hit an unexpected error`,
+  ddl_stalled: t`the direct download stalled`,
+  torrent_hash_not_in_client: t`the torrent client no longer has this torrent`,
+  torrent_invalid_hash: t`the torrent's hash is invalid`,
+  legacy_downloading_without_correlation: t`an older download can't be matched to its release`,
+  ambiguous_ddl_acceptance_after_restart: t`a restart interrupted the direct download`,
+  immutable_payload_conflict: t`new details for this download didn't match the saved ones`,
 });
 
-const UNMAPPED_REASON_PHRASE = "something went wrong";
+const unmappedReasonPhrase = () => t`something went wrong`;
+
+/** A stored code can carry a cause after a colon: `postprocess_error:OSError`. */
+function mappedReason(code: string): string | undefined {
+  return new Map(Object.entries(REASON_LEXICON())).get(code.split(":", 1)[0]);
+}
 
 /**
  * Lexicon lookup. Unmapped codes return a generic phrase (not the raw token).
@@ -35,10 +86,13 @@ const UNMAPPED_REASON_PHRASE = "something went wrong";
  */
 export function reasonPhrase(code?: string | null): string | null {
   if (!code) return null;
-  return REASON_LEXICON()[code] ?? UNMAPPED_REASON_PHRASE;
+  return mappedReason(code) ?? unmappedReasonPhrase();
 }
 
-/** Secondary detail line: mapped phrase, plus raw token when unmapped. */
+/**
+ * Secondary detail line: mapped phrase, plus raw token when unmapped. A mapped
+ * code's cause leads the detail, so the line still names what failed.
+ */
 export function reasonDetailLine(
   code?: string | null,
   detail?: string | null,
@@ -49,12 +103,17 @@ export function reasonDetailLine(
   if (!code) {
     return { phrase: null, rawCode: null, detail: detail ?? null };
   }
-  const mapped = REASON_LEXICON()[code];
+  const mapped = mappedReason(code);
   if (mapped) {
-    return { phrase: mapped, rawCode: null, detail: detail ?? null };
+    const cause = code.split(":").slice(1).join(":");
+    return {
+      phrase: mapped,
+      rawCode: null,
+      detail: [cause, detail].filter(Boolean).join(" · ") || null,
+    };
   }
   return {
-    phrase: UNMAPPED_REASON_PHRASE,
+    phrase: unmappedReasonPhrase(),
     rawCode: code,
     detail: detail ?? null,
   };
