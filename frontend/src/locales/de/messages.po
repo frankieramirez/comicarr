@@ -1272,6 +1272,10 @@ msgstr "am Ziel existiert bereits eine Datei"
 msgid "A ready route has a configured provider, client, path, and restart-safe handoff correlation."
 msgstr "Eine bereite Route hat einen eingerichteten Anbieter, Client, Pfad und eine neustartsichere Übergabezuordnung."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "a restart interrupted the direct download"
+msgstr "ein Neustart hat den direkten Download unterbrochen"
+
 #: src/components/settings/MediaManagementTab.tsx
 msgid "A series can use its own folder inside any library root. The destination and manga destination directories are always roots."
 msgstr "Eine Serie kann einen eigenen Ordner in jedem Bibliotheksstamm verwenden. Das Zielverzeichnis und das Manga-Zielverzeichnis sind immer Stammordner."
@@ -1718,6 +1722,10 @@ msgstr "Eine vorhandene Comic-Sammlung an einem anderen Ort. Importierte Serien 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "An existing manga collection somewhere else. Blank scans the manga library folder. Manga scans never use the comic library folder."
 msgstr "Eine vorhandene Manga-Sammlung an einem anderen Ort. Leer wird der Manga-Bibliotheksordner durchsucht. Manga-Scans verwenden nie den Comic-Bibliotheksordner."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "an older download can't be matched to its release"
+msgstr "ein älterer Download kann keinem Release zugeordnet werden"
 
 #: src/lib/api.ts
 msgid "An unexpected error occurred ({status}). Please try again."
@@ -2822,6 +2830,10 @@ msgstr "Vollständige Treffer"
 msgid "Completed"
 msgstr "Abgeschlossen"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "completed download file was not found (path or storage mapping)"
+msgstr "fertige Download-Datei wurde nicht gefunden (Pfad- oder Speicherzuordnung)"
+
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "Completed downloads"
 msgstr "Abgeschlossene Downloads"
@@ -3099,6 +3111,18 @@ msgstr "Dieser Chat konnte nicht umbenannt werden."
 #: src/pages/ActivityPage.tsx
 msgid "Could not retry post-processing"
 msgstr "Nachbearbeitung konnte nicht erneut versucht werden"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "could not save download state (direct download)"
+msgstr "Download-Status konnte nicht gespeichert werden (direkter Download)"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "could not save download state (NZB)"
+msgstr "Download-Status konnte nicht gespeichert werden (NZB)"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "could not save download state (torrent)"
+msgstr "Download-Status konnte nicht gespeichert werden (Torrent)"
 
 #: src/pages/ActivityPage.tsx
 msgid "Could not stop this item"
@@ -3498,6 +3522,14 @@ msgstr "Download-Verzeichnis"
 msgid "Download events will appear here."
 msgstr "Download-Ereignisse erscheinen hier."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "download failed and auto-handling is off"
+msgstr "Download fehlgeschlagen und die automatische Behandlung ist aus"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "download finished but was never imported into the library"
+msgstr "Download abgeschlossen, aber nie in die Bibliothek importiert"
+
 #: src/components/settings/LogsTab.tsx
 msgid "Download full file"
 msgstr "Ganze Datei herunterladen"
@@ -3509,6 +3541,10 @@ msgstr "Ganze Datei herunterladen speichert <0>{selectedFileName}</0> vollständ
 #: src/components/settings/LogsTab.tsx
 msgid "Download full file saves the whole selected file with secrets redacted."
 msgstr "Ganze Datei herunterladen speichert die gesamte ausgewählte Datei mit geschwärzten Geheimnissen."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "download reserved but never fully accepted"
+msgstr "Download reserviert, aber nie vollständig angenommen"
 
 #: src/lib/healthBand.ts
 msgid "Download route ready"
@@ -3530,6 +3566,10 @@ msgstr "Heruntergeladen"
 #: src/components/activity/timeline/sentences.ts
 msgid "Downloaded {label}"
 msgstr "{label} heruntergeladen"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "downloaded file failed post-process checks"
+msgstr "heruntergeladene Datei hat die Prüfungen der Nachbearbeitung nicht bestanden"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "downloader unreachable"
@@ -5008,6 +5048,10 @@ msgstr "Er wurde vielleicht gelöscht, oder der Link führt zu einem Story-Arc, 
 msgid "It may have been removed, or the link points to an issue this library never had."
 msgstr "Sie wurde vielleicht entfernt, oder der Link führt zu einer Ausgabe, die es in dieser Bibliothek nie gab."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "it was stopped on request"
+msgstr "es wurde auf Anfrage gestoppt"
+
 #: src/components/activity/timeline/TimelineView.tsx
 msgid "Items that need you stay above until you act on them."
 msgstr "Elemente, die dich brauchen, bleiben oben, bis du dich darum kümmerst."
@@ -5947,6 +5991,10 @@ msgstr "Neuer Comic-Tag"
 msgid "New comic series folders are created here. A folder that already exists on the server. In Docker, use the path inside the container, such as /comics."
 msgstr "Hier werden Ordner für neue Comic-Serien angelegt. Ein Ordner, der auf dem Server bereits existiert. In Docker den Pfad im Container verwenden, etwa /comics."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "new details for this download didn't match the saved ones"
+msgstr "neue Angaben zu diesem Download passten nicht zu den gespeicherten"
+
 #: src/components/series/SeriesFolder.tsx
 msgid "New downloads and imports go to {location}."
 msgstr "Neue Downloads und Importe landen in {location}."
@@ -6243,6 +6291,10 @@ msgstr "keine Ergebnisse für {count}"
 msgid "No results for {label}"
 msgstr "Keine Ergebnisse für {label}"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "no results for any issue"
+msgstr "keine Ergebnisse für irgendeine Ausgabe"
+
 #: src/components/ui/EmptyState.tsx
 msgid "No results found"
 msgstr "Keine Ergebnisse gefunden"
@@ -6337,6 +6389,10 @@ msgstr "keine Bände anzuzeigen"
 #: src/components/ui/EmptyState.tsx
 msgid "No wanted issues"
 msgstr "Keine gesuchten Ausgaben"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "no wanted issues to search for"
+msgstr "keine gesuchten Ausgaben zum Suchen"
 
 #: src/components/queue/WantedBySeries.tsx
 msgid "No wanted series match."
@@ -6593,6 +6649,10 @@ msgstr "Bei Nachbearbeitung benachrichtigen"
 #: src/components/settings/NotificationsTab.tsx
 msgid "Notify on snatch"
 msgstr "Beim Abruf benachrichtigen"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "NZB monitor hit an unexpected error on this download"
+msgstr "NZB-Überwachung stieß bei diesem Download auf einen unerwarteten Fehler"
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "Off"
@@ -6939,9 +6999,21 @@ msgstr "Port"
 msgid "Port number for web interface"
 msgstr "Portnummer der Weboberfläche"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "post-process command is invalid"
+msgstr "Nachbearbeitungsbefehl ist ungültig"
+
 #: src/lib/healthBand.ts
 msgid "Post-processing"
 msgstr "Nachbearbeitung"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "post-processing could not finish after several restarts"
+msgstr "Nachbearbeitung konnte nach mehreren Neustarts nicht abgeschlossen werden"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "post-processing failed"
+msgstr "Nachbearbeitung fehlgeschlagen"
 
 #: src/pages/ActivityPage.tsx
 msgid "Post-processing queued"
@@ -7241,6 +7313,14 @@ msgstr "Eintragslimit"
 #: src/components/settings/InterfaceTab.tsx
 msgid "Record the physical books you own. Adds a shelf mark to issues and volumes, and a Shelf tab to the Library. It never changes what Comicarr searches for or downloads."
 msgstr "Erfasse die gedruckten Bücher, die du besitzt. Fügt Ausgaben und Bänden eine Regalmarke und der Bibliothek einen Tab „Regal“ hinzu. Was Comicarr sucht oder herunterlädt, ändert sich dadurch nie."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "recovered download failed post-processing"
+msgstr "Nachbearbeitung des wiederhergestellten Downloads fehlgeschlagen"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "recovered download has a bad post-process command"
+msgstr "wiederhergestellter Download hat einen fehlerhaften Nachbearbeitungsbefehl"
 
 #: src/components/ErrorBoundary.tsx
 msgid "RECOVERY"
@@ -7847,6 +7927,10 @@ msgstr "Läuft…"
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "SABnzbd API key"
 msgstr "SABnzbd-API-Schlüssel"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "SABnzbd no longer has this job (removed from queue or history)"
+msgstr "SABnzbd hat diesen Auftrag nicht mehr (aus Warteschlange oder Verlauf entfernt)"
 
 #: src/pages/SettingsPage.tsx
 msgid "SABnzbd URL must use HTTP or HTTPS"
@@ -8875,6 +8959,10 @@ msgstr "Einige Änderungen konnten nicht abgeschlossen werden."
 msgid "Some Wanted issues were queued, but others need attention."
 msgstr "Einige gesuchte Ausgaben wurden eingereiht, andere brauchen Aufmerksamkeit."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "something went wrong"
+msgstr "etwas ist schiefgelaufen"
+
 #: src/components/ui/ErrorDisplay.tsx
 msgid "Something went wrong"
 msgstr "Etwas ist schiefgelaufen"
@@ -9045,6 +9133,10 @@ msgstr "Story-Arcs"
 msgid "Stuck over 7 days"
 msgstr "Seit über 7 Tagen hängend"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "submission result unknown — check the downloader"
+msgstr "Ergebnis der Übermittlung unbekannt – prüfe den Downloader"
+
 #: src/components/ai/ChatActionCard.tsx
 msgid "Suggested action"
 msgstr "Vorgeschlagene Aktion"
@@ -9101,6 +9193,10 @@ msgstr "{label} wird getaggt"
 #: src/components/activity/timeline/sentences.ts
 msgid "Tagging stopped on {label} — needs your decision"
 msgstr "Tagging bei {label} angehalten – deine Entscheidung ist nötig"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "tagging this many issues would go over the Comic Vine batch limit"
+msgstr "so viele Ausgaben zu taggen würde das Comic-Vine-Stapellimit überschreiten"
 
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "Take me to the dashboard"
@@ -9176,6 +9272,10 @@ msgstr "Die Adresse, unter der Comicarr erreichbar ist, inklusive Port und event
 msgid "the archive wouldn't open"
 msgstr "das Archiv ließ sich nicht öffnen"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the auto-snatch script failed while retrieving a completed torrent"
+msgstr "das Auto-Snatch-Skript ist beim Abrufen eines fertigen Torrents fehlgeschlagen"
+
 #: src/lib/importPick.ts
 msgid "The best guess scored {best}%, under your {confidence_bar}% auto-import bar."
 msgstr "Die beste Vermutung erreichte {best} %, unter deiner Schwelle für automatischen Import von {confidence_bar} %."
@@ -9187,6 +9287,10 @@ msgstr "Die Aufschlüsselung konnte nicht geladen werden."
 #: src/components/releases/pullAttempts.ts
 msgid "The built-in release calendar could not be reached. It needs no setup, and Comicarr tries it again on the next refresh."
 msgstr "Der eingebaute Veröffentlichungskalender ist nicht erreichbar. Er braucht keine Einrichtung, und Comicarr versucht es bei der nächsten Aktualisierung erneut."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the comic file wasn't found"
+msgstr "die Comic-Datei wurde nicht gefunden"
 
 #: src/components/releases/MyReleasesView.tsx
 msgid "The comics pull list for this week isn’t available yet, so this shows your series’ own release dates. Some comics may be missing until it is."
@@ -9212,6 +9316,18 @@ msgstr "Die Verbindung wurde unterbrochen. Es wurde keine Datei heruntergeladen.
 msgid "The current log is kept as an archive. This page then shows only what happens from now on."
 msgstr "Das aktuelle Protokoll wird als Archiv aufbewahrt. Diese Seite zeigt danach nur noch, was ab jetzt passiert."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the direct download failed or its file didn't pass the checks"
+msgstr "der direkte Download ist fehlgeschlagen oder seine Datei hat die Prüfungen nicht bestanden"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the direct download hit an unexpected error"
+msgstr "beim direkten Download ist ein unerwarteter Fehler aufgetreten"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the direct download stalled"
+msgstr "der direkte Download ist hängen geblieben"
+
 #: src/lib/healthBand.ts
 msgid "the download client is disabled"
 msgstr "der Download-Client ist deaktiviert"
@@ -9232,6 +9348,10 @@ msgstr "das Download-Verzeichnis ist nicht erreichbar"
 msgid "the download failed"
 msgstr "der Download ist fehlgeschlagen"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the download failed, so Comicarr is searching for another copy"
+msgstr "der Download ist fehlgeschlagen, deshalb sucht Comicarr nach einer anderen Kopie"
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "The download folder is gone or outside your download folders. Search again, or use Import manually to choose another folder."
 msgstr "Der Download-Ordner ist nicht mehr vorhanden oder liegt außerhalb deiner Download-Ordner. Suche erneut oder wähle über „Manuell importieren“ einen anderen Ordner."
@@ -9239,6 +9359,18 @@ msgstr "Der Download-Ordner ist nicht mehr vorhanden oder liegt außerhalb deine
 #: src/components/activity/timeline/sentences.ts
 msgid "the downloaded file failed its integrity check"
 msgstr "die heruntergeladene Datei hat die Integritätsprüfung nicht bestanden"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the downloader accepted it without identifying it"
+msgstr "der Downloader hat es angenommen, ohne es zu identifizieren"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the downloader no longer has this download"
+msgstr "der Downloader hat diesen Download nicht mehr"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the downloader rejected the submission"
+msgstr "der Downloader hat die Übermittlung abgelehnt"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "the file carries no usable metadata"
@@ -9268,17 +9400,33 @@ msgstr "Der Import konnte nicht eingereiht werden."
 msgid "The issue is no longer in your library."
 msgstr "Die Ausgabe ist nicht mehr in deiner Bibliothek."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the issue isn't in the library"
+msgstr "die Ausgabe ist nicht in der Bibliothek"
+
 #: src/pages/IssueDetailPage.tsx
 msgid "The last search found nothing for this issue."
 msgstr "Die letzte Suche hat für diese Ausgabe nichts gefunden."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the metadata couldn't be written to the file"
+msgstr "die Metadaten konnten nicht in die Datei geschrieben werden"
 
 #: src/components/queue/WantedPacingBanner.tsx
 msgid "The next round starts when the feeds bring something new. {fresh}"
 msgstr "Die nächste Runde startet, wenn die Feeds etwas Neues bringen. {fresh}"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the pack had no usable download link"
+msgstr "das Paket hatte keinen brauchbaren Download-Link"
+
 #: src/components/RouteLoader.tsx
 msgid "The page code did not load. Try again or choose another section."
 msgstr "Der Seitencode wurde nicht geladen. Versuche es erneut oder wähle einen anderen Abschnitt."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the refresh failed"
+msgstr "die Aktualisierung ist fehlgeschlagen"
 
 #: src/components/ai/ChatMessage.tsx
 msgid "The response could not be completed."
@@ -9320,6 +9468,10 @@ msgstr "die ausgewählte Protokolldatei"
 msgid "The selected release was handed to the configured download route."
 msgstr "Die gewählte Erscheinung wurde an die eingerichtete Download-Route übergeben."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the series folder couldn't be scanned"
+msgstr "der Serienordner konnte nicht gescannt werden"
+
 #: src/components/releases/IndustryReleasesView.tsx
 #: src/components/releases/MangaAddDialog.tsx
 msgid "The series is being added to your library."
@@ -9336,6 +9488,18 @@ msgstr "Der Server hat länger als {seconds} Sekunden für die Antwort gebraucht
 #: src/lib/shelf.ts
 msgid "The shelf could not be updated. Please try again."
 msgstr "Das Regal konnte nicht aktualisiert werden. Bitte versuche es erneut."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the tagged file couldn't be copied to the library"
+msgstr "die getaggte Datei konnte nicht in die Bibliothek kopiert werden"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent client no longer has this torrent"
+msgstr "der Torrent-Client hat diesen Torrent nicht mehr"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent's hash is invalid"
+msgstr "der Hash des Torrents ist ungültig"
 
 #: src/pages/SeriesDetailPage.tsx
 msgid "The Usenet download client is disabled. Choose one in Download client settings."
@@ -9425,6 +9589,10 @@ msgstr "Diese Erscheinung stammt von MangaUpdates, daher sucht Comicarr dieselbe
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "This repair owns the fence; wait for durable progress before another action."
 msgstr "Diese Reparatur hält die Sperre; warte auf dauerhaften Fortschritt, bevor du eine andere Aktion startest."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "this route can't resume after a restart"
+msgstr "diese Route kann nach einem Neustart nicht fortgesetzt werden"
 
 #: src/components/ErrorBoundary.tsx
 msgid "This screen needs a fresh start."
@@ -9552,9 +9720,17 @@ msgstr "Torrent"
 msgid "Torrent client"
 msgstr "Torrent-Client"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "torrent client was unreachable while the download was still in progress"
+msgstr "Torrent-Client war nicht erreichbar, während der Download noch lief"
+
 #: src/components/settings/SearchTab.tsx
 msgid "Torrent indexers"
 msgstr "Torrent-Indexer"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "torrent monitor hit an unexpected error on this download"
+msgstr "Torrent-Überwachung stieß bei diesem Download auf einen unerwarteten Fehler"
 
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Torrent results come from a provider named Prowlarr. You can remove the separate Torznab indexers you copied from it."

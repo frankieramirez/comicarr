@@ -1272,6 +1272,10 @@ msgstr "目标位置已存在文件"
 msgid "A ready route has a configured provider, client, path, and restart-safe handoff correlation."
 msgstr "就绪的路由具备已配置的提供方、客户端、路径，以及可在重启后关联的交接。"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "a restart interrupted the direct download"
+msgstr "重启中断了直接下载"
+
 #: src/components/settings/MediaManagementTab.tsx
 msgid "A series can use its own folder inside any library root. The destination and manga destination directories are always roots."
 msgstr "系列可以在任一书库根目录下使用自己的文件夹。目标目录和日漫目标目录始终是根目录。"
@@ -1718,6 +1722,10 @@ msgstr "位于其他位置的现有漫画收藏。导入的系列保持原位。
 #: src/components/settings/MediaManagementTab.tsx
 msgid "An existing manga collection somewhere else. Blank scans the manga library folder. Manga scans never use the comic library folder."
 msgstr "位于其他位置的现有漫画（日漫）收藏。留空则扫描日漫库文件夹。日漫扫描从不使用漫画库文件夹。"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "an older download can't be matched to its release"
+msgstr "无法将较早的下载匹配到其发布资源"
 
 #: src/lib/api.ts
 msgid "An unexpected error occurred ({status}). Please try again."
@@ -2822,6 +2830,10 @@ msgstr "完整匹配"
 msgid "Completed"
 msgstr "已完成"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "completed download file was not found (path or storage mapping)"
+msgstr "未找到已完成的下载文件（路径或存储映射）"
+
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "Completed downloads"
 msgstr "已完成的下载"
@@ -3099,6 +3111,18 @@ msgstr "无法重命名此聊天。"
 #: src/pages/ActivityPage.tsx
 msgid "Could not retry post-processing"
 msgstr "无法重试后处理"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "could not save download state (direct download)"
+msgstr "无法保存下载状态（直接下载）"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "could not save download state (NZB)"
+msgstr "无法保存下载状态（NZB）"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "could not save download state (torrent)"
+msgstr "无法保存下载状态（种子）"
 
 #: src/pages/ActivityPage.tsx
 msgid "Could not stop this item"
@@ -3498,6 +3522,14 @@ msgstr "下载目录"
 msgid "Download events will appear here."
 msgstr "下载事件会显示在这里。"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "download failed and auto-handling is off"
+msgstr "下载失败，且自动处理已关闭"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "download finished but was never imported into the library"
+msgstr "下载已完成，但从未导入书库"
+
 #: src/components/settings/LogsTab.tsx
 msgid "Download full file"
 msgstr "下载完整文件"
@@ -3509,6 +3541,10 @@ msgstr "“下载完整文件”会将 <0>{selectedFileName}</0> 的全部内容
 #: src/components/settings/LogsTab.tsx
 msgid "Download full file saves the whole selected file with secrets redacted."
 msgstr "“下载完整文件”会保存所选的整个文件，并隐去敏感信息。"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "download reserved but never fully accepted"
+msgstr "下载已预留，但从未被完全接受"
 
 #: src/lib/healthBand.ts
 msgid "Download route ready"
@@ -3530,6 +3566,10 @@ msgstr "已下载"
 #: src/components/activity/timeline/sentences.ts
 msgid "Downloaded {label}"
 msgstr "已下载 {label}"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "downloaded file failed post-process checks"
+msgstr "下载的文件未通过后处理检查"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "downloader unreachable"
@@ -5008,6 +5048,10 @@ msgstr "它可能已被删除，或者链接指向此库从未有过的故事线
 msgid "It may have been removed, or the link points to an issue this library never had."
 msgstr "它可能已被移除，或者链接指向此库从未有过的刊物。"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "it was stopped on request"
+msgstr "已按请求停止"
+
 #: src/components/activity/timeline/TimelineView.tsx
 msgid "Items that need you stay above until you act on them."
 msgstr "需要你处理的项目会一直留在上方，直到你处理它们。"
@@ -5947,6 +5991,10 @@ msgstr "新漫画日"
 msgid "New comic series folders are created here. A folder that already exists on the server. In Docker, use the path inside the container, such as /comics."
 msgstr "新漫画系列的文件夹在这里创建。必须是服务器上已存在的文件夹。使用 Docker 时，请填写容器内的路径，例如 /comics。"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "new details for this download didn't match the saved ones"
+msgstr "此下载的新信息与已保存的信息不一致"
+
 #: src/components/series/SeriesFolder.tsx
 msgid "New downloads and imports go to {location}."
 msgstr "新的下载和导入会放到 {location}。"
@@ -6243,6 +6291,10 @@ msgstr "{count} 没有结果"
 msgid "No results for {label}"
 msgstr "{label} 没有结果"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "no results for any issue"
+msgstr "所有刊物均无结果"
+
 #: src/components/ui/EmptyState.tsx
 msgid "No results found"
 msgstr "未找到结果"
@@ -6337,6 +6389,10 @@ msgstr "没有可显示的卷"
 #: src/components/ui/EmptyState.tsx
 msgid "No wanted issues"
 msgstr "没有待获取刊物"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "no wanted issues to search for"
+msgstr "没有待获取的刊物需要搜索"
 
 #: src/components/queue/WantedBySeries.tsx
 msgid "No wanted series match."
@@ -6593,6 +6649,10 @@ msgstr "后处理时通知"
 #: src/components/settings/NotificationsTab.tsx
 msgid "Notify on snatch"
 msgstr "抓取时通知"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "NZB monitor hit an unexpected error on this download"
+msgstr "NZB 监视器在处理此下载时遇到意外错误"
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "Off"
@@ -6939,9 +6999,21 @@ msgstr "端口"
 msgid "Port number for web interface"
 msgstr "网页界面的端口号"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "post-process command is invalid"
+msgstr "后处理命令无效"
+
 #: src/lib/healthBand.ts
 msgid "Post-processing"
 msgstr "后处理"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "post-processing could not finish after several restarts"
+msgstr "多次重启后仍无法完成后处理"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "post-processing failed"
+msgstr "后处理失败"
 
 #: src/pages/ActivityPage.tsx
 msgid "Post-processing queued"
@@ -7241,6 +7313,14 @@ msgstr "记录上限"
 #: src/components/settings/InterfaceTab.tsx
 msgid "Record the physical books you own. Adds a shelf mark to issues and volumes, and a Shelf tab to the Library. It never changes what Comicarr searches for or downloads."
 msgstr "记录你拥有的实体书。会在每期和每卷上添加书架标记，并在书库中添加“书架”标签页。它绝不会改变 Comicarr 搜索或下载的内容。"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "recovered download failed post-processing"
+msgstr "恢复的下载后处理失败"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "recovered download has a bad post-process command"
+msgstr "恢复的下载带有错误的后处理命令"
 
 #: src/components/ErrorBoundary.tsx
 msgid "RECOVERY"
@@ -7847,6 +7927,10 @@ msgstr "运行中…"
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "SABnzbd API key"
 msgstr "SABnzbd API 密钥"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "SABnzbd no longer has this job (removed from queue or history)"
+msgstr "SABnzbd 中已没有此任务（已从队列或历史记录中移除）"
 
 #: src/pages/SettingsPage.tsx
 msgid "SABnzbd URL must use HTTP or HTTPS"
@@ -8875,6 +8959,10 @@ msgstr "部分更改未能完成。"
 msgid "Some Wanted issues were queued, but others need attention."
 msgstr "部分待获取刊物已加入队列，但其他的需要关注。"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "something went wrong"
+msgstr "出了点问题"
+
 #: src/components/ui/ErrorDisplay.tsx
 msgid "Something went wrong"
 msgstr "出错了"
@@ -9045,6 +9133,10 @@ msgstr "故事线"
 msgid "Stuck over 7 days"
 msgstr "卡住超过 7 天"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "submission result unknown — check the downloader"
+msgstr "提交结果未知 — 请检查下载器"
+
 #: src/components/ai/ChatActionCard.tsx
 msgid "Suggested action"
 msgstr "建议操作"
@@ -9101,6 +9193,10 @@ msgstr "正在标记 {label}"
 #: src/components/activity/timeline/sentences.ts
 msgid "Tagging stopped on {label} — needs your decision"
 msgstr "在 {label} 处停止标记 — 需要你的决定"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "tagging this many issues would go over the Comic Vine batch limit"
+msgstr "标记这么多刊物会超出 Comic Vine 批量限制"
 
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "Take me to the dashboard"
@@ -9176,6 +9272,10 @@ msgstr "Comicarr 能访问的地址，包括端口和 URL 基础路径（如有�
 msgid "the archive wouldn't open"
 msgstr "归档无法打开"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the auto-snatch script failed while retrieving a completed torrent"
+msgstr "自动抓取脚本在获取已完成的种子时失败"
+
 #: src/lib/importPick.ts
 msgid "The best guess scored {best}%, under your {confidence_bar}% auto-import bar."
 msgstr "最佳猜测得分为 {best}%，低于你的 {confidence_bar}% 自动导入门槛。"
@@ -9187,6 +9287,10 @@ msgstr "无法加载明细。"
 #: src/components/releases/pullAttempts.ts
 msgid "The built-in release calendar could not be reached. It needs no setup, and Comicarr tries it again on the next refresh."
 msgstr "无法连接内置的发行日历。它无需设置，Comicarr 会在下次刷新时重试。"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the comic file wasn't found"
+msgstr "未找到漫画文件"
 
 #: src/components/releases/MyReleasesView.tsx
 msgid "The comics pull list for this week isn’t available yet, so this shows your series’ own release dates. Some comics may be missing until it is."
@@ -9212,6 +9316,18 @@ msgstr "连接中断。没有下载任何文件。"
 msgid "The current log is kept as an archive. This page then shows only what happens from now on."
 msgstr "当前日志会保留为归档。此后本页只显示从现在起发生的内容。"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the direct download failed or its file didn't pass the checks"
+msgstr "直接下载失败，或其文件未通过检查"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the direct download hit an unexpected error"
+msgstr "直接下载遇到意外错误"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the direct download stalled"
+msgstr "直接下载已停滞"
+
 #: src/lib/healthBand.ts
 msgid "the download client is disabled"
 msgstr "下载客户端已禁用"
@@ -9232,6 +9348,10 @@ msgstr "无法访问下载目录"
 msgid "the download failed"
 msgstr "下载失败"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the download failed, so Comicarr is searching for another copy"
+msgstr "下载失败，Comicarr 正在搜索其他副本"
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "The download folder is gone or outside your download folders. Search again, or use Import manually to choose another folder."
 msgstr "下载文件夹已不存在，或不在你的下载文件夹范围内。请再次搜索，或使用“手动导入”选择其他文件夹。"
@@ -9239,6 +9359,18 @@ msgstr "下载文件夹已不存在，或不在你的下载文件夹范围内。
 #: src/components/activity/timeline/sentences.ts
 msgid "the downloaded file failed its integrity check"
 msgstr "下载的文件未通过完整性检查"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the downloader accepted it without identifying it"
+msgstr "下载器已接受，但未提供标识"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the downloader no longer has this download"
+msgstr "下载器中已没有此下载"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the downloader rejected the submission"
+msgstr "下载器拒绝了提交"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "the file carries no usable metadata"
@@ -9268,17 +9400,33 @@ msgstr "无法将导入加入队列。"
 msgid "The issue is no longer in your library."
 msgstr "这一期已不在你的资料库中。"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the issue isn't in the library"
+msgstr "该刊物不在书库中"
+
 #: src/pages/IssueDetailPage.tsx
 msgid "The last search found nothing for this issue."
 msgstr "上次搜索没有找到这一期的任何内容。"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the metadata couldn't be written to the file"
+msgstr "无法将元数据写入文件"
 
 #: src/components/queue/WantedPacingBanner.tsx
 msgid "The next round starts when the feeds bring something new. {fresh}"
 msgstr "下一轮会在订阅源带来新内容时开始。{fresh}"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the pack had no usable download link"
+msgstr "该合集没有可用的下载链接"
+
 #: src/components/RouteLoader.tsx
 msgid "The page code did not load. Try again or choose another section."
 msgstr "页面代码未能加载。请重试或选择其他分区。"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the refresh failed"
+msgstr "刷新失败"
 
 #: src/components/ai/ChatMessage.tsx
 msgid "The response could not be completed."
@@ -9320,6 +9468,10 @@ msgstr "所选日志文件"
 msgid "The selected release was handed to the configured download route."
 msgstr "所选发布已交给已配置的下载路由。"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the series folder couldn't be scanned"
+msgstr "无法扫描系列文件夹"
+
 #: src/components/releases/IndustryReleasesView.tsx
 #: src/components/releases/MangaAddDialog.tsx
 msgid "The series is being added to your library."
@@ -9336,6 +9488,18 @@ msgstr "服务器超过 {seconds} 秒未响应。请重试。"
 #: src/lib/shelf.ts
 msgid "The shelf could not be updated. Please try again."
 msgstr "无法更新书架，请重试。"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the tagged file couldn't be copied to the library"
+msgstr "无法将已标记的文件复制到书库"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent client no longer has this torrent"
+msgstr "种子客户端中已没有此种子"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent's hash is invalid"
+msgstr "种子的哈希值无效"
 
 #: src/pages/SeriesDetailPage.tsx
 msgid "The Usenet download client is disabled. Choose one in Download client settings."
@@ -9425,6 +9589,10 @@ msgstr "此发布来自 MangaUpdates，因此 Comicarr 会在你的日漫提供�
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "This repair owns the fence; wait for durable progress before another action."
 msgstr "此修复持有写入锁；请等待持久进度后再执行其他操作。"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "this route can't resume after a restart"
+msgstr "此路由在重启后无法恢复"
 
 #: src/components/ErrorBoundary.tsx
 msgid "This screen needs a fresh start."
@@ -9552,9 +9720,17 @@ msgstr "种子"
 msgid "Torrent client"
 msgstr "种子客户端"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "torrent client was unreachable while the download was still in progress"
+msgstr "下载仍在进行时无法访问种子客户端"
+
 #: src/components/settings/SearchTab.tsx
 msgid "Torrent indexers"
 msgstr "种子索引器"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "torrent monitor hit an unexpected error on this download"
+msgstr "种子监视器在处理此下载时遇到意外错误"
 
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Torrent results come from a provider named Prowlarr. You can remove the separate Torznab indexers you copied from it."

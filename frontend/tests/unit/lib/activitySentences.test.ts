@@ -56,6 +56,46 @@ describe("reasonPhrase", () => {
     expect(reasonPhrase(null)).toBeNull();
   });
 
+  it.each([
+    ["submission_rejected", "the downloader rejected the submission", "extra"],
+    [
+      "route_not_restart_safe:rtorrent",
+      "this route can't resume after a restart",
+      "rtorrent · extra",
+    ],
+    [
+      "ddl-worker-rejected",
+      "the direct download hit an unexpected error",
+      "extra",
+    ],
+  ])("says %s in plain words without the raw code", (code, phrase, detail) => {
+    expect(reasonPhrase(code)).toBe(phrase);
+    expect(reasonDetailLine(code, "extra")).toEqual({
+      phrase,
+      rawCode: null,
+      detail,
+    });
+  });
+
+  it("shows a code's cause when there is no other detail", () => {
+    expect(
+      reasonDetailLine("download_failed_no_auto_handling:unpack").detail,
+    ).toBe("unpack");
+  });
+
+  it.each(["constructor", "__proto__"])("treats %s as unknown", (code) => {
+    expect(reasonPhrase(code)).toBe("something went wrong");
+    expect(reasonDetailLine(code).rawCode).toBe(code);
+  });
+
+  it("keeps the whole code when its base is unknown", () => {
+    expect(reasonDetailLine("weird_token:OSError")).toEqual({
+      phrase: "something went wrong",
+      rawCode: "weird_token:OSError",
+      detail: null,
+    });
+  });
+
   it("exposes the raw token only as expand detail for unmapped codes", () => {
     const line = reasonDetailLine("weird_token", "extra");
     expect(line.phrase).toBe("something went wrong");
