@@ -170,7 +170,8 @@ def _job_folder(slot):
         entries = os.listdir(folder)
     except OSError:
         return None
-    return folder if any(entry.lower().endswith(DEFAULT_EXTENSIONS) for entry in entries) else None
+    comics = (entry for entry in entries if entry.lower().endswith(DEFAULT_EXTENSIONS))
+    return folder if any(os.path.isfile(os.path.join(folder, comic)) for comic in comics) else None
 
 
 def _file_left_by_failed_script(slot):

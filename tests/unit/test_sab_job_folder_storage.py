@@ -16,6 +16,11 @@ import pytest
 
 from comicarr.app.core import runtime
 from comicarr.app.downloads import sabnzbd
+from comicarr.app.downloads.postprocess_pipeline import (
+    PostProcessInputContext,
+    PostProcessInputResult,
+    PostProcessInputStage,
+)
 
 JOB = "Example.Comic.001.2026-GROUP"
 NZBINFO = {"nzo_id": "SABnzbd_nzo_abc123", "issueid": "1", "comicid": "2", "download_info": {}}
@@ -124,6 +129,16 @@ def test_job_folder_without_a_comic_is_not_a_finished_import(monkeypatch, downlo
     assert result["status"] == "file not found"
 
 
+def test_folder_named_like_a_comic_does_not_count_as_one(monkeypatch, downloads):
+    comic = downloads / JOB / "Example Comic 001 (2026).cbz"
+    (downloads / JOB / "archive.cbz").mkdir()
+    comic.rename(downloads / JOB / "archive.cbz" / comic.name)
+
+    result = _historycheck(monkeypatch, str(downloads / JOB))
+
+    assert result["status"] == "file not found"
+
+
 def test_missing_job_folder_is_reported_as_not_found(monkeypatch, tmp_path):
     result = _historycheck(monkeypatch, "/sab/complete/comics/" + JOB, sab_directory=str(tmp_path))
 
@@ -137,3 +152,26 @@ def test_file_storage_is_still_reported_as_its_folder_and_name(monkeypatch, down
 
     assert result["location"] == str(downloads / JOB)
     assert result["name"] == comic.name
+
+
+@pytest.mark.parametrize(
+    "reported, opened",
+    [("/sab/complete/comics/%s.1" % JOB, JOB + ".1"), ("/sab/complete/comics/" + JOB, JOB), ("", JOB), ("/sab/", JOB)],
+    ids=["repeated", "first", "none", "no-name"],
+)
+def test_reported_folder_is_opened_before_one_named_like_the_release(downloads, reported, opened):
+    (downloads / (JOB + ".1")).mkdir()
+    context = PostProcessInputContext(
+        nzb_name=JOB,
+        nzb_folder=reported,
+        module="",
+        ddl=False,
+        use_sabnzbd=True,
+        use_nzbget=False,
+        sab_direct_unpack=True,
+        sab_directory=str(downloads),
+        nzbget_directory=None,
+        nzbget_category=None,
+    )
+
+    assert PostProcessInputStage().resolve(context) == PostProcessInputResult(str(downloads / opened))

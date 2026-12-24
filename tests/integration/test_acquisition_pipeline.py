@@ -492,14 +492,14 @@ def _land_with_extras(folder, *archives):
     return folder
 
 
-def _sab_finishes_as_folder(sab, monkeypatch, *archives, mapped=False):
+def _sab_finishes_as_folder(sab, monkeypatch, *archives, mapped=False, suffix=""):
     """Several files are left, so SABnzbd reports the job's folder and not a file."""
     _response, item = pipeline.send_to_sab(sab.nzb)
     [nzo_id] = sab.jobs
     monkeypatch.setattr(runtime.current().config, "SAB_DIRECT_UNPACK", mapped)
     category = sab.local_complete if mapped else sab.local_complete / sab.category
-    folder = _land_with_extras(category / pipeline.RELEASE, *archives)
-    remote = "%s/%s/%s" % (sab.complete_dir, sab.category, pipeline.RELEASE)
+    folder = _land_with_extras(category / (pipeline.RELEASE + suffix), *archives)
+    remote = "%s/%s/%s" % (sab.complete_dir, sab.category, folder.name)
     sab.complete(nzo_id, remote if mapped else str(folder))
     return item, folder
 
@@ -523,15 +523,21 @@ def test_sab_job_folder_with_extras_is_imported(sab, monkeypatch, mapped, file_o
     assert _names(folder) == kept + ["file_id.diz", "release.nfo"]
 
 
+@pytest.mark.parametrize("leftover", [False, True], ids=["alone", "beside-an-older-folder"])
 @pytest.mark.parametrize("found_by", ["sweep", "restart"])
-def test_sab_job_folder_missed_by_the_monitor_is_imported(sab, monkeypatch, found_by):
+def test_sab_job_folder_missed_by_the_monitor_is_imported(sab, monkeypatch, found_by, leftover):
     from comicarr.app.downloads import sab_reconcile
 
     config = runtime.current().config
     monkeypatch.setattr(config, "POST_PROCESSING", True)
     monkeypatch.setattr(config, "NZB_DOWNLOADER", 0)
     monkeypatch.setattr(config, "SAB_REMOVE_COMPLETED", True)
-    _item, folder = _sab_finishes_as_folder(sab, monkeypatch, pipeline.FILENAME, mapped=True)
+    if leftover:
+        _land_with_extras(sab.local_complete / pipeline.RELEASE)
+    # SABnzbd appends ".1" when the folder of an earlier download is still there.
+    _item, folder = _sab_finishes_as_folder(
+        sab, monkeypatch, pipeline.FILENAME, mapped=True, suffix=".1" if leftover else ""
+    )
 
     if found_by == "sweep":
         assert sab_reconcile.reconcile_completed_sab_downloads()["enqueued"] == 1
