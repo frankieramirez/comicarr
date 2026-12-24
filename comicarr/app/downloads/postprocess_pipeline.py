@@ -119,13 +119,14 @@ class PostProcessInputStage:
                 else:
                     job_folder = os.path.join(context.sab_directory, context.nzb_name)
                     basename_folder = os.path.join(context.sab_directory, os.path.basename(folder))
-                    if self._path_exists(job_folder):
-                        folder = job_folder
-                        self._log.fdebug(
-                            f"{context.module} SABnzbd Download folder option enabled. Directory set to : {folder}"
-                        )
-                    elif self._path_exists(basename_folder):
-                        folder = basename_folder
+                    folders = [job_folder, basename_folder]
+                    if os.path.basename(folder):
+                        # The folder SABnzbd reported comes first: a repeated job lands in
+                        # "JOB.1" while the "JOB" of an earlier one may still be there.
+                        folders.reverse()
+                    found = next((path for path in folders if self._path_exists(path)), None)
+                    if found is not None:
+                        folder = found
                         self._log.fdebug(
                             f"{context.module} SABnzbd Download folder option enabled. Directory set to : {folder}"
                         )

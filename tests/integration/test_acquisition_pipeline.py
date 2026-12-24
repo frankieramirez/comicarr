@@ -482,6 +482,109 @@ def test_sab_completed_path_without_remote_path_mapping(sab):
     _assert_in_library(sab)
 
 
+def _land_with_extras(folder, *archives):
+    """A finished job folder that holds the usual extras beside its archives."""
+    for filename in archives:
+        pipeline.write_download(folder / filename)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "release.nfo").write_bytes(b"info")
+    (folder / "file_id.diz").write_bytes(b"info")
+    return folder
+
+
+def _sab_finishes_as_folder(sab, monkeypatch, *archives, mapped=False, suffix=""):
+    """Several files are left, so SABnzbd reports the job's folder and not a file."""
+    _response, item = pipeline.send_to_sab(sab.nzb)
+    [nzo_id] = sab.jobs
+    monkeypatch.setattr(runtime.current().config, "SAB_DIRECT_UNPACK", mapped)
+    category = sab.local_complete if mapped else sab.local_complete / sab.category
+    folder = _land_with_extras(category / (pipeline.RELEASE + suffix), *archives)
+    remote = "%s/%s/%s" % (sab.complete_dir, sab.category, folder.name)
+    sab.complete(nzo_id, remote if mapped else str(folder))
+    return item, folder
+
+
+def _names(folder):
+    return sorted(entry.name for entry in folder.iterdir())
+
+
+@pytest.mark.parametrize("file_opts", ["move", "copy"])
+@pytest.mark.parametrize("mapped", [True, False], ids=["mapped", "shared"])
+def test_sab_job_folder_with_extras_is_imported(sab, monkeypatch, mapped, file_opts):
+    monkeypatch.setattr(runtime.current().config, "FILE_OPTS", file_opts)
+    item, folder = _sab_finishes_as_folder(sab, monkeypatch, pipeline.FILENAME, mapped=mapped)
+
+    assert pipeline.monitor_sab(item)["location"] == str(folder)
+    assert pipeline.post_process_next().status == "processed"
+
+    _assert_in_library(sab)
+    assert _names(sab.series_root) == [pipeline.FILENAME]
+    kept = [pipeline.FILENAME] if file_opts == "copy" else []
+    assert _names(folder) == kept + ["file_id.diz", "release.nfo"]
+
+
+@pytest.mark.parametrize("leftover", [False, True], ids=["alone", "beside-an-older-folder"])
+@pytest.mark.parametrize("found_by", ["sweep", "restart"])
+def test_sab_job_folder_missed_by_the_monitor_is_imported(sab, monkeypatch, found_by, leftover):
+    from comicarr.app.downloads import sab_reconcile
+
+    config = runtime.current().config
+    monkeypatch.setattr(config, "POST_PROCESSING", True)
+    monkeypatch.setattr(config, "NZB_DOWNLOADER", 0)
+    monkeypatch.setattr(config, "SAB_REMOVE_COMPLETED", True)
+    if leftover:
+        _land_with_extras(sab.local_complete / pipeline.RELEASE)
+    # SABnzbd appends ".1" when the folder of an earlier download is still there.
+    _item, folder = _sab_finishes_as_folder(
+        sab, monkeypatch, pipeline.FILENAME, mapped=True, suffix=".1" if leftover else ""
+    )
+
+    if found_by == "sweep":
+        assert sab_reconcile.reconcile_completed_sab_downloads()["enqueued"] == 1
+    else:
+        assert recovery.replay_pipeline()["actions"] == {"complete-pp-enqueued": 1}
+
+    assert sab.jobs == {}
+    assert not any("del_files" in call for call in sab.calls)
+    assert pipeline.post_process_next().status == "processed"
+    _assert_in_library(sab)
+    assert _names(folder) == ["file_id.diz", "release.nfo"]
+
+
+@pytest.mark.parametrize("client", ["sab", "nzb"])
+def test_job_folder_with_another_comic_leaves_that_comic_in_place(client, request, monkeypatch):
+    """Both clients import the issue that was asked for and leave the other file alone."""
+    fake = request.getfixturevalue(client)
+    other = "Example Hero 005 (2024).cbz"
+    if client == "sab":
+        item, folder = _sab_finishes_as_folder(fake, monkeypatch, pipeline.FILENAME, other)
+        pipeline.monitor_sab(item)
+    else:
+        _response, item = pipeline.send_to_nzbget(fake.nzb)
+        [nzbid] = fake.jobs
+        folder = fake.local_completed / fake.category / pipeline.RELEASE
+        _land_with_extras(folder, pipeline.FILENAME, other)
+        fake.complete(nzbid)
+        pipeline.monitor_nzbget(item)
+
+    assert pipeline.post_process_next().status == "processed"
+    _assert_in_library(fake)
+    assert _names(fake.series_root) == [pipeline.FILENAME]
+    assert _names(folder) == [other, "file_id.diz", "release.nfo"]
+
+
+def test_sab_job_folder_with_a_nested_comic_goes_to_manual_review(sab, monkeypatch):
+    """A comic below the top level is not opened, and must not count as a failed download."""
+    monkeypatch.setattr(runtime.current().config, "FAILED_DOWNLOAD_HANDLING", True)
+    item, folder = _sab_finishes_as_folder(sab, monkeypatch, "nested/" + pipeline.FILENAME)
+
+    assert pipeline.monitor_sab(item)["status"] == "file not found"
+
+    assert runtime.current().pp_queue.empty()
+    assert journal.read_one(pipeline.release_key())["stage"] == journal.MANUAL_REVIEW
+    assert (folder / "nested" / pipeline.FILENAME).is_file()
+
+
 def test_sab_missing_completed_path_goes_to_manual_review(sab):
     _response, item = pipeline.send_to_sab(sab.nzb)
     [nzo_id] = sab.jobs
@@ -937,6 +1040,31 @@ def test_manga_v_prefixed_volume_is_a_volume_in_any_mode(manga):
     assert (manga.manga_root / "Sakamoto Days v01 (2021) (Digital).cbz").is_file()
     assert _owned_volumes() == {"1": "Downloaded"}
     assert _downloaded() == []
+
+
+def test_manga_pdf_volume_in_a_job_folder_with_extras_is_imported(manga):
+    from comicarr.app.manga.ledger import volume_id
+
+    name = "Sakamoto.Days.v02"
+    filename = "Sakamoto Days v02 (2021) (Digital).pdf"
+    _response, item = pipeline.send_to_sab(
+        pipeline.cached_nzb(manga.tmp_path, name),
+        name,
+        issueid=volume_id(pipeline.MANGA_ID, "2"),
+        comicid=pipeline.MANGA_ID,
+        series=pipeline.MANGA_SERIES,
+    )
+    [nzo_id] = manga.jobs
+    folder = _land_with_extras(manga.local_complete / manga.category / name)
+    (folder / filename).write_bytes(b"%PDF-1.7 pages")
+    manga.complete(nzo_id, str(folder))
+
+    pipeline.monitor_sab(item)
+
+    assert pipeline.post_process_next().status == "processed"
+    assert _names(manga.manga_root) == [filename]
+    assert _owned_volumes() == {"2": "Downloaded"}
+    assert _names(folder) == ["file_id.diz", "release.nfo"]
 
 
 def test_manga_volume_covers_its_chapters_without_marking_them_have(manga):
