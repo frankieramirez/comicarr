@@ -310,28 +310,19 @@ def test_an_unreadable_page_ends_the_download_as_failed(worker, caplog):
     assert SECRET not in caplog.text
 
 
-def test_a_post_split_into_several_downloads_queues_each_of_them(worker, monkeypatch):
-    parts = [_command("GC-Pixel", id="post-1"), _command("GC-Pixel", id="post-2")]
+def test_a_failed_part_of_a_split_post_does_not_queue_the_post_again(worker):
+    part = (
+        '<li>Example Series Vol. %d #1-5 (2025) (50 MB) <a href="https://getcomics.example/dls/%d">Main Server</a></li>'
+    )
+    worker.page = _page("GC-Mega", "GC-Pixel") + "<h3>TPBs</h3><ul>" + part % (1, 1) + part % (2, 2) + "</ul>"
+    runtime.current().pack_issueids_dont_queue.update({"issue-2": "post-3"})
+    worker.answers = {"GC-Mega": FAILS}
 
-    def parse(gc, item_id, *args):
-        if item_id != "post":
-            return {"success": False}
-        if getattr(gc, "queue_commands", True):
-            for part in parts:
-                service.queue_ddl_download(part)
-        return {"success": True, "commands": parts}
+    worker.run(id="post-3", comicinfo=[{"pack": True, "booktype": "TPB"}], pack=True)
 
-    monkeypatch.setattr(getcomics.GC, "parse_downloadresults", parse)
-    worker.answers = {"GC-Mega": FAILS, "GC-Pixel": lambda: worker.file("Example.cbz")}
-
-    worker.run()
-
-    assert worker.tried == ["GC-Mega", "GC-Pixel", "GC-Pixel"]
-    assert {row["ID"]: row["status"] for row in _rows(ddl_info)} == {
-        "post": "Failed",
-        "post-1": "Completed",
-        "post-2": "Completed",
-    }
+    assert worker.tried == ["GC-Mega"]
+    assert {row["ID"]: row["status"] for row in _rows(ddl_info)} == {"post-3": "Failed"}
+    assert _statuses()["issue-2"] == "Skipped"
 
 
 def test_a_mirror_whose_request_fails_counts_as_a_failed_mirror(worker, caplog):
@@ -434,8 +425,28 @@ def test_a_page_that_offers_a_failed_mirror_again_does_not_loop(worker, monkeypa
     assert _rows(ddl_info)[0]["status"] == "Failed"
 
 
+def test_the_next_mirror_is_tried_when_its_row_cannot_be_saved(worker, monkeypatch):
+    upsert = service.db.upsert
+
+    def fail_for_the_next_mirror(table, values, keys):
+        if table == "ddl_info" and values.get("link_type") == "GC-Pixel":
+            raise OSError("database is locked")
+        return upsert(table, values, keys)
+
+    monkeypatch.setattr(service.db, "upsert", fail_for_the_next_mirror)
+    worker.answers = {"GC-Mega": FAILS, "GC-Pixel": lambda: worker.file("Example.cbz")}
+
+    worker.run()
+
+    assert worker.tried == ["GC-Mega", "GC-Pixel"]
+    assert _rows(ddl_info)[0]["status"] == "Completed"
+    assert _rows(failed) == []
+
+
 @pytest.mark.parametrize("reason", ["shutdown", "maintenance"])
-def test_the_next_mirror_waits_for_shutdown_and_maintenance(worker, reason):
+def test_a_download_tries_its_mirrors_through_shutdown_and_maintenance(worker, reason):
+    """Like any running download it finishes first; its one journal row never says failed."""
+
     def pause():
         if reason == "shutdown":
             worker.queue.put("exit")
@@ -443,30 +454,17 @@ def test_the_next_mirror_waits_for_shutdown_and_maintenance(worker, reason):
             MaintenanceController().acquire_fence("test", "run-1", "test")
         return FAILS
 
-    worker.answers = {"GC-Mega": pause}
+    worker.answers = {"GC-Mega": pause, "GC-Pixel": lambda: worker.file("Example.cbz")}
 
     worker.run()
 
-    assert worker.tried == ["GC-Mega"]
-    [download] = _rows(ddl_info)
-    assert (download["status"], download["link_type"]) == ("Queued", "GC-Pixel")
-    # Waiting is not failing: nothing is blocklisted and the issue is still on its way.
-    assert _rows(failed) == []
-    assert _statuses()["issue-1"] == "Snatched"
-    if reason == "shutdown":
-        assert [command["id"] for command in worker.queue.queue] == ["post"]
-    else:
-        MaintenanceController().release_fence("test", "run-1", 1)
-        service.recover_queued_ddl_commands(worker.queue)
-
-    worker.answers["GC-Pixel"] = lambda: worker.file("Example.cbz")
-    service._ddl_downloader_loop(worker.queue, worker.link_type_failure, {"value": None})
-
     assert worker.tried == ["GC-Mega", "GC-Pixel"]
+    assert _events() == [
+        ("grab", "succeeded", None, "Mega failed, used Pixeldrain"),
+        ("download", "succeeded", None, None),
+    ]
     assert _rows(ddl_info)[0]["status"] == "Completed"
-    assert _rows(failed) == []
-    assert _statuses()["issue-1"] == "Snatched"
-    assert runtime.current().pp_queue.qsize() == 1
+    assert MaintenanceController().status().drained
 
 
 def test_an_accepted_download_resumes_and_keeps_its_journal_row(worker):

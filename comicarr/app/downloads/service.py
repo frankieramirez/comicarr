@@ -1204,22 +1204,8 @@ def _download_ddl_link(item):
     return mega.MegaNZ().ddl_download(item["link"], item["filename"], item["id"], item["issueid"], item["link_type"])
 
 
-def _ddl_must_pause(queue):
-    """Return whether shutdown or maintenance is waiting for the DDL worker."""
-    from comicarr.app.acquisition.maintenance import MaintenanceController
-
-    with queue.mutex:
-        if "exit" in queue.queue:
-            return True
-    return MaintenanceController().status().active
-
-
-def _next_getcomics_mirror(item, failed_types, queue):
-    """Find the next untried link of this GetComics post.
-
-    Returns ``(command, requeued)``: the command to run now, or None. ``requeued``
-    is True when the command was put back in the queue because the worker has to pause.
-    """
+def _next_getcomics_mirror(item, failed_types):
+    """Return the command for the next untried link of this GetComics post, or None."""
     try:
         ggc = getcomics.GC(comicid=item["comicid"], issueid=item["issueid"], oneoff=item["oneoff"])
         ggc.queue_commands = False
@@ -1227,28 +1213,22 @@ def _next_getcomics_mirror(item, failed_types, queue):
             item["id"], item["mainlink"], item["comicinfo"], item["packinfo"], failed_types
         )
         commands = (found or {}).get("commands") or []
-        if len(commands) != 1:
-            # A post split into several downloads gets new ids: queue them, as a search does.
-            for command in commands:
-                queue_ddl_download(command)
-            return None, False
+        # A post split into several downloads has no single next link for this one.
+        if len(commands) != 1 or commands[0]["link_type"] in failed_types:
+            return None
         following = commands[0]
-        if following["link_type"] in failed_types:
-            return None, False
         # The journal and the blocklist know this download by the name it was grabbed under.
         following["filename"] = item["filename"]
-        if _ddl_must_pause(queue):
-            runtime.current().ddl_queued.discard(item["id"])
-            return None, bool(queue_ddl_download(following)["success"])
-        db.upsert(
-            "ddl_info",
-            DDLCommand.from_mapping(following).to_persisted_values(status="Downloading"),
-            {"ID": item["id"]},
-        )
-        return following, False
+        values = DDLCommand.from_mapping(following).to_persisted_values(status="Downloading")
     except Exception as e:
         logger.warn("[DOWNLOADS-DDL] Could not get the next mirror for id=%s: %s" % (item["id"], type(e).__name__))
-        return None, False
+        return None
+    try:
+        db.upsert("ddl_info", values, {"ID": item["id"]})
+    except Exception as e:
+        # The row only shows which mirror is running: the download itself can go on.
+        logger.warn("[DOWNLOADS-DDL] Could not save the next mirror for id=%s: %s" % (item["id"], type(e).__name__))
+    return following
 
 
 def _ddl_downloader_loop(queue, link_type_failure, active_item):
@@ -1338,7 +1318,7 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                         break
                     failed_types = link_type_failure.setdefault(item["id"], [])
                     failed_types.append(item["link_type"])
-                    following, result["requeued"] = _next_getcomics_mirror(item, failed_types, queue)
+                    following = _next_getcomics_mirror(item, failed_types)
                     if following is None:
                         break
                     logger.warn(
@@ -1358,9 +1338,7 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                 ddl_rkey=ddl_rkey,
                 ddl_finalization=ddl_finalization,
             ):
-                # A requeued download has not failed: its next mirror runs when the worker resumes.
-                if not ddl_result["value"].get("requeued"):
-                    ddl_finalization["complete"] = _finalize_ddl_download(item, ddl_result["value"], ddl_rkey)
+                ddl_finalization["complete"] = _finalize_ddl_download(item, ddl_result["value"], ddl_rkey)
 
             try:
                 handoff.perform_handoff(
@@ -1563,15 +1541,13 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                 ddl_cleanup(item["id"])
             else:
                 if item["site"] == "DDL(GetComics)":
-                    # A requeued download still has mirrors to try; its row is already Queued.
-                    if not ddzstat.get("requeued"):
-                        nval = {"status": "Failed", "updated_date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
-                        db.upsert("ddl_info", nval, ctrlval)
-                        reverse_the_pack_snatch(item["id"], item["comicid"])
-                        runtime.current().ddl_queued.discard(item["id"])
-                        runtime.current().ddl_stuck_notified.discard(item["id"])
-                        link_type_failure.pop(item["id"], None)
-                        ddl_cleanup(item["id"])
+                    nval = {"status": "Failed", "updated_date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
+                    db.upsert("ddl_info", nval, ctrlval)
+                    reverse_the_pack_snatch(item["id"], item["comicid"])
+                    runtime.current().ddl_queued.discard(item["id"])
+                    runtime.current().ddl_stuck_notified.discard(item["id"])
+                    link_type_failure.pop(item["id"], None)
+                    ddl_cleanup(item["id"])
                 else:
                     with db.get_engine().begin() as conn:
                         conn.execute(delete(ddl_info).where(ddl_info.c.ID == item["id"]))
