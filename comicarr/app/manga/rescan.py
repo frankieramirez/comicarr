@@ -21,6 +21,7 @@ from comicarr.app.core import db, logger
 from comicarr.app.core.tables import comics as t_comics
 from comicarr.app.core.tables import issues as t_issues
 from comicarr.app.imports.scanutil import COMIC_EXTENSIONS
+from comicarr.app.manga.acquisition import comicvine_volume_number
 from comicarr.app.manga.parse import parse_in_series_context
 
 MANGA_EXTENSIONS = COMIC_EXTENSIONS
@@ -178,6 +179,12 @@ def mark_parsed_files_downloaded(comic_id, files, *, directory=None):
                 count += 1
             manga_volumes.record_volume(comic_id, volume_number, manga_volumes.DOWNLOADED, location=filename)
             logger.fdebug("[MANGA-RESCAN] Volume %s is in the library: %s" % (volume_number, filename))
+        # A ComicVine row is the volume itself, so it is owned with its file.
+        series = db.select_one(select(t_comics).where(t_comics.c.ComicID == comic_id))
+        for issue in all_issues or ():
+            filename = volume_files.get(comicvine_volume_number(series, issue))
+            if filename and issue.get("Status") not in manga_volumes.COVERING:
+                db.upsert("issues", {"Status": "Downloaded", "Location": filename}, {"IssueID": issue["IssueID"]})
         count += _release_chapters_held_by_volume_files(all_issues or (), volume_files.values())
 
     # Always recount: a refresh stores Have as 0, and a rescan that finds

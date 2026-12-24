@@ -9,8 +9,10 @@
 
 """What automatic search should enqueue for a manga Series."""
 
+import re
 from decimal import Decimal, InvalidOperation
 
+from comicarr.app.common import series_kind
 from comicarr.app.manga.ledger import last_released_volume, normalize_volume_number
 
 MONITOR_MODES = frozenset({"blended", "volumes", "chapters"})
@@ -22,6 +24,35 @@ def normalize_monitor_mode(value):
         return DEFAULT_MONITOR_MODE
     mode = str(value).strip().lower()
     return mode if mode in MONITOR_MODES else DEFAULT_MONITOR_MODE
+
+
+def comicvine_volume_series(series):
+    """Whether the issues of this series are volumes: ComicVine manga monitored by volumes.
+
+    A One-Shot is released under its bare title, with no volume to look for.
+    """
+    return bool(
+        series
+        and series_kind.is_manga(series)
+        and series_kind.provider_of(series) is series_kind.SeriesProvider.COMICVINE
+        and normalize_monitor_mode(series.get("MonitorMode")) == "volumes"
+        and (series.get("Corrected_Type") or series.get("Type")) != "One-Shot"
+    )
+
+
+def comicvine_volume_number(series, issue):
+    """The volume a ComicVine manga issue row stands for, or None.
+
+    ComicVine lists a licensed manga's English volumes as the series' issues:
+    the volume is in Issue_Number, and VolumeNumber and ChapterNumber are
+    empty.
+    """
+    if not issue or not comicvine_volume_series(series):
+        return None
+    if any(normalize_volume_number(issue.get(column)) is not None for column in ("ChapterNumber", "VolumeNumber")):
+        return None
+    number = str(issue.get("Issue_Number") or "").strip()
+    return normalize_volume_number(number) if re.fullmatch(r"[0-9]+(\.[0-9]+)?", number) else None
 
 
 def blended_search_targets(
@@ -79,13 +110,13 @@ def blended_search_targets(
 
 
 def search_terms_for_target(series_name, target):
-    """Volume targets search vNN; chapter targets search cNNN — never both."""
+    """Volume targets search vNN and vol NN; chapter targets search cNNN — never both."""
     if not series_name or not target:
         return []
     name = series_name.strip()
     if target.get("kind") == "volume":
         padded = _pad_volume(target.get("number"))
-        return ["%s v%s" % (name, padded)] if padded else []
+        return ["%s v%s" % (name, padded), "%s vol %s" % (name, padded)] if padded else []
     padded = _pad_chapter(target.get("number"))
     if not padded:
         return []
@@ -174,6 +205,9 @@ def search_plan_for_series(series, issues, volume_states=None):
     owned volume is skipped, a chapter inside any released volume is left to
     that volume in blended mode, and every volume up to the highest known
     one is a target.
+
+    ComicVine rows that are volumes themselves are the plan: each Wanted one
+    is a volume target that keeps its issue id.
     """
     from comicarr.app.manga import coverage
 
@@ -181,6 +215,14 @@ def search_plan_for_series(series, issues, volume_states=None):
         rows = [{"VolumeNumber": number, "Status": status} for number, status in volume_states.items()]
     else:
         rows = list(volume_states or ())
+    volume_issues = [(comicvine_volume_number(series, issue), issue) for issue in issues or ()]
+    if any(number is not None for number, _issue in volume_issues):
+        owned = {normalize_volume_number(row["VolumeNumber"]) for row in rows if row.get("Status") in _OWNED_STATUSES}
+        return [
+            {"kind": "volume", "id": issue.get("IssueID"), "number": number}
+            for number, issue in volume_issues
+            if number is not None and number not in owned and issue.get("Status") == "Wanted"
+        ]
     ranges = coverage.volume_ranges(issues, rows)
     holding = {identity: volume for volume, entry in ranges.items() for identity in entry["chapters"]}
     filed = [

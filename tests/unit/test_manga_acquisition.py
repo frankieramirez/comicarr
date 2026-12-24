@@ -62,7 +62,7 @@ def test_volumes_only_and_chapters_only_toggles():
 
 def test_volume_targets_search_v_prefix_not_chapter_tokens():
     terms = search_terms_for_target("One Piece", {"kind": "volume", "number": "10"})
-    assert terms == ["One Piece v10"]
+    assert terms == ["One Piece v10", "One Piece vol 10"]
     chapter_terms = search_terms_for_target("One Piece", {"kind": "chapter", "number": "1161"})
     assert chapter_terms == ["One Piece c1161", "One Piece chapter 1161"]
 

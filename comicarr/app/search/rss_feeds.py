@@ -1241,7 +1241,7 @@ def mangaCheck():
 
             for target in targets:
                 if target.get("kind") == "volume":
-                    issue_id = volume_id(comic_id, target.get("number"))
+                    issue_id = target.get("id") or volume_id(comic_id, target.get("number"))
                     issue_number = target.get("number")
                     chapter_number = None
                     volume_number = target.get("number")

@@ -542,7 +542,11 @@ def _search_init(
             ]
         else:
             altnames = gen_altnames(ComicName, AlternateSearch, filesafe, smode)
-        if manga_volume_target:
+        if manga_volume_target and unfiltered_pass_active():
+            # The query stays the bare title; its results are matched as volumes.
+            names = [ComicName, *(x["ComicName"] for x in gen_altnames(ComicName, AlternateSearch, filesafe, smode))]
+            manga_volume_terms = {name: name for name in names}
+        elif manga_volume_target:
             altnames, manga_volume_terms = manga_volume_altnames(altnames, volume_number)
 
         while tmp_prov_count > prov_count:
@@ -1193,6 +1197,8 @@ def NZB_SEARCH(
     is_info = {
         "ComicName": ComicName,
         "manga_match_name": manga_match_name,
+        "manga_names": tuple((manga_volume_terms or {}).values()),
+        "Publisher": Publisher,
         "nzbprov": nzbprov,
         "RSS": RSS,
         "UseFuzzy": UseFuzzy,
@@ -2763,6 +2769,13 @@ def searchforissue(
                     ignore_booktype = bool(comic["IgnoreType"])
                     if any([comic["AllowPacks"] == 1, comic["AllowPacks"] == "1"]):
                         allow_packs = True
+                    if smode == "want":
+                        from comicarr.app.manga.acquisition import comicvine_volume_number
+
+                        comicvine_volume = comicvine_volume_number(comic, result)
+                        if comicvine_volume is not None:
+                            manga_volume_number = comicvine_volume
+                            booktype = "Manga"
 
                 if all([IssueDate == "0000-00-00", StoreDate == "0000-00-00"]):
                     IssueYear = SeriesYear
@@ -4207,7 +4220,7 @@ def searchforissue_checker(issueid, storedate, issuedate, digitaldate, info):
 def _build_manga_search_terms(series_name, chapter_num, volume_num):
     """Build manga-specific search query variations.
 
-    Volume targets search ``vNN`` only. Chapter targets search ``cNNN`` /
+    Volume targets search ``vNN`` and ``vol NN`` only. Chapter targets search ``cNNN`` /
     ``chapter NNN`` only. Never both — the blended frontier already chose
     which kind to look for.
     """
@@ -4249,7 +4262,7 @@ def manga_volume_altnames(altnames, volume_num):
     alternate, already split and de-duplicated -- and replaces each entry with
     its volume query, so no pass is left searching a bare name with an issue
     number appended. Alternate titles keep their coverage: each one gets its
-    own "<alt> vNN" rather than being dropped.
+    own "<alt> vNN" and "<alt> vol NN" rather than being dropped.
 
     Returns ``(entries, terms)`` where ``terms`` maps each query back to the
     name the release will actually parse as, which is what the matcher has to

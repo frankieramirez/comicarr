@@ -16,6 +16,7 @@ bare numbers so ``Naruto 12.cbr`` can be a volume.
 import os
 import re
 
+from comicarr.app.manga.acquisition import comicvine_volume_series
 from comicarr.app.manga.bare_numbers import normalize_mode
 from comicarr.app.manga.ledger import normalize_volume_number
 
@@ -69,4 +70,6 @@ def parse_in_series_context(filename, *, series=None, filenames=None, series_nam
     if issues is not None:
         vol_count, ch_count = ledger_counts_from_issues(issues)
     kwargs = parse_kwargs_for_series(series, siblings, volume_count=vol_count, chapter_count=ch_count)
-    return parse_manga_filename(filename, series_name=series_name, **kwargs)
+    return parse_manga_filename(
+        filename, series_name=series_name, release_names=comicvine_volume_series(series), **kwargs
+    )

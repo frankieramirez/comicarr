@@ -1,0 +1,900 @@
+#  Copyright (C) 2026 Comicarr contributors
+#
+#  This file is part of Comicarr.
+#
+#  Comicarr is free software: you can redistribute it and/or modify
+#  it under the terms of the GNU General Public License as published by
+#  the Free Software Foundation, either version 3 of the License, or
+#  (at your option) any later version.
+
+"""A ComicVine manga series lists its English volumes as issues.
+
+The volume is in Issue_Number and VolumeNumber/ChapterNumber are empty, so
+these rows have to be searched, matched, imported and rescanned as volumes.
+Only the indexer's answer and the download client are faked.
+"""
+
+import re
+import threading
+import types
+from unittest.mock import MagicMock
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+from sqlalchemy import insert, select, update
+
+from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
+from comicarr.app.common.placement import place
+from comicarr.app.core import runtime
+from comicarr.app.core.context import AppContext
+from comicarr.app.core.db import get_engine, shutdown_engine
+from comicarr.app.core.tables import annuals, comics, issues, manga_volumes, metadata, rssdb, snatched
+from comicarr.app.downloads.postprocess_pipeline import PostProcessItemDeps, PostProcessRequest, process_download
+from comicarr.app.manga.acquisition import comicvine_volume_number
+from comicarr.app.manga.manga_parser import parse_manga_filename
+from comicarr.app.manga.rescan import rescan_manga_series
+from comicarr.app.manga.volumes import record_volume
+from comicarr.app.metadata import tagging
+from comicarr.app.search import engine as search
+from comicarr.app.search import interactive, rss_feeds
+from comicarr.app.search.evaluation import _VOLUME_THEN_YEAR, EvaluationSession
+
+VOLUME_FIVE = "Example v05 (2004) (Digital) (Group)"
+# Posted before the street date ComicVine records for the volume.
+POSTED = "Tue, 01 Jan 2002 00:00:00 +0000"
+# The ways release names write volume 5.
+RELEASES = [
+    "VIZ.Media.-.Example.Vol.05.2026.HYBRID.MANGA.eBook-GRP",
+    "VIZ.Media.Example.Vol.05.2026.HYBRiD.MANGA.eBook-GRP",
+    "VIZ.Media.Example.Vol.05.2025.HYBRiD.MANGA",
+    "Example v05 [2025] [Digital] [Group]",
+    "Example.v05.2025.Digital.Group",
+    "Kodansha.-.Example.Vol.05.2026.HYBRID.MANGA.eBook-21A1",
+    "TOKYOPOP.-.Example.Vol.05.Manga.2026.Retail.Comic.eBook-Group",
+    "Example.v05.(2025).(Digital).(Group)",
+]
+
+
+class Config:
+    """Real values for what these paths branch on; False for everything else."""
+
+    def __init__(self, **values):
+        self.__dict__.update(
+            NEWZNAB=True,
+            EXTRA_NEWZNABS=[("indexer", "https://indexer.example", "0", "key", "1#7030", "1", 1)],
+            EXTRA_TORZNABS=[],
+            PROVIDER_ORDER={"0": "indexer"},
+            IGNORE_SEARCH_WORDS=[],
+            ENABLE_RSS=True,
+            RSS_CHECKINTERVAL=20,
+            USENET_RETENTION=None,
+            SEARCH_DELAY=None,
+            SAB_PRIORITY=None,
+            PREFERRED_QUALITY=0,
+            FILE_OPTS="move",
+            **values,
+        )
+
+    def __getattr__(self, name):
+        return False
+
+
+@pytest.fixture(autouse=True)
+def library(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime.current(), "data_dir", str(tmp_path))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    shutdown_engine()
+    engine = get_engine()
+    metadata.create_all(engine)
+    assert ensure_acquisition_schema(engine).ready
+    monkeypatch.setattr(runtime.current(), "config", Config(), raising=False)
+    monkeypatch.setattr(runtime.current(), "search_lock", threading.Lock(), raising=False)
+    monkeypatch.setattr(runtime.current(), "use_sabnzbd", True, raising=False)
+    monkeypatch.setattr(runtime.current(), "use_blackhole", False, raising=False)
+    monkeypatch.setattr(runtime.current(), "provider_blocklist", [], raising=False)
+    monkeypatch.setattr(search, "_indexer_cooldowns", {})
+    _add_series()
+    yield
+    shutdown_engine()
+
+
+def _add_series(comic_id="900", rows=(("i5", "5"),), **values):
+    series = {
+        "ComicID": comic_id,
+        "ComicName": "Example",
+        "ComicName_Filesafe": "Example",
+        "ComicYear": "2003",
+        "ComicPublisher": "Publisher",
+        "ComicVersion": "v1",
+        "Type": "Print",
+        "ContentType": "manga",
+        "MonitorMode": "volumes",
+        "UseFuzzy": "0",
+        "Status": "Active",
+    }
+    with get_engine().begin() as conn:
+        conn.execute(insert(comics).values(**{**series, **values}))
+        for issue_id, number in rows:
+            conn.execute(
+                insert(issues).values(
+                    IssueID=issue_id,
+                    ComicID=comic_id,
+                    ComicName="Example",
+                    Issue_Number=number,
+                    Int_IssueNumber=int(number) * 1000,
+                    IssueDate="2004-10-31",
+                    ReleaseDate="2004-10-06",
+                    DigitalDate="0000-00-00",
+                    DateAdded="2010-01-01",
+                    Status="Wanted",
+                )
+            )
+
+
+def _set(table, **values):
+    with get_engine().begin() as conn:
+        conn.execute(update(table).values(**values))
+
+
+def _rows(table):
+    with get_engine().connect() as conn:
+        return [dict(row) for row in conn.execute(select(table)).mappings()]
+
+
+@pytest.fixture
+def indexer(monkeypatch):
+    """An indexer that answers with ``titles``, or those ``answers(query, title)`` picks; records the queries."""
+    state = types.SimpleNamespace(titles=[VOLUME_FIVE], queries=[], answers=None)
+
+    def get(url, **_kwargs):
+        state.queries.append(parse_qs(urlparse(url).query)["q"][0])
+        items = "".join(
+            "<item><title>%s</title><guid>https://indexer.example/details/%d</guid>"
+            "<link>https://indexer.example/get/%d</link><pubDate>%s</pubDate>"
+            '<enclosure url="https://indexer.example/get/%d" length="1000" type="application/x-nzb"/></item>'
+            % (title, n, n, POSTED, n)
+            for n, title in enumerate(state.titles)
+            if state.answers is None or state.answers(state.queries[-1], title)
+        )
+        content = ('<?xml version="1.0"?><rss version="2.0"><channel>%s</channel></rss>' % items).encode()
+        return types.SimpleNamespace(status_code=200, content=content, headers={}, raise_for_status=lambda: None)
+
+    monkeypatch.setattr(search, "get_http_session", lambda **_kwargs: types.SimpleNamespace(get=get))
+    return state
+
+
+@pytest.fixture
+def client(monkeypatch):
+    """A download client that accepts every release; records them."""
+    sent = []
+
+    def searcher(_nzbprov, nzbname, comicinfo, *_args, **_kwargs):
+        sent.append((comicinfo[0]["IssueID"], comicinfo[0]["nzbtitle"]))
+        return {
+            "nzbid": comicinfo[0]["nzbid"],
+            "nzbname": nzbname,
+            "sent_to": "client",
+            "alt_nzbname": None,
+            "SARC": None,
+        }
+
+    monkeypatch.setattr(search, "searcher", searcher)
+    monkeypatch.setattr(search, "notify_snatch", lambda *_args: None)
+    return sent
+
+
+def _review(issue_id="i5", unfiltered=False, **kwargs):
+    """Run an Interactive Search; return {title: verdict}."""
+    evaluator = EvaluationSession(review=True)
+    if unfiltered:
+        with search.unfiltered_series_pass():
+            search.searchforissue(issue_id, manual=True, evaluator=evaluator, **kwargs)
+    else:
+        search.searchforissue(issue_id, manual=True, evaluator=evaluator, **kwargs)
+    return {e.candidate["title"]: e.verdict["reason_code"] for e in evaluator.evaluations}
+
+
+def test_interactive_search_asks_for_the_volume_and_accepts_only_that_one(indexer):
+    accepted = [VOLUME_FIVE, "Example v05 (Digital)", "Example Vol. 05 (2004)", "Example Vol 5"]
+    indexer.titles = [*accepted, "Example v06 (2004) (Digital)"]
+
+    verdicts = _review()
+
+    assert indexer.queries == ["example v05", "example vol 05"]
+    assert {title: verdicts[title] for title in accepted} == dict.fromkeys(accepted, "accepted.issue")
+    assert verdicts["Example v06 (2004) (Digital)"] == "rejected.volume_mismatch"
+
+
+def test_a_chapter_release_is_not_taken_for_the_volume(indexer):
+    chapters = ["Example 005 (2004)", "Example c005 (2004)", "Example v05 c005 (2004)", "Example v05 005 (2004)"]
+    indexer.titles = [*chapters, VOLUME_FIVE]
+
+    verdicts = _review()
+
+    assert verdicts[VOLUME_FIVE] == "accepted.issue"
+    assert {verdicts[title] for title in chapters} == {"rejected.issue_mismatch"}
+
+
+def test_unfiltered_series_search_keeps_the_bare_title_and_matches_volumes(indexer):
+    indexer.titles = [VOLUME_FIVE, "Example v06 (2004)"]
+
+    verdicts = _review(unfiltered=True)
+
+    assert indexer.queries == ["example"]
+    assert verdicts == {VOLUME_FIVE: "accepted.issue", "Example v06 (2004)": "rejected.volume_mismatch"}
+
+
+def _by_words(query, title):
+    """Answer the way an indexer does: with titles that hold every word of the query."""
+    return set(query.split()) <= set(re.findall("[a-z0-9]+", title.lower()))
+
+
+@pytest.mark.parametrize("publisher", ["Viz", "Kodansha Comics USA", "Tokyopop"])
+def test_interactive_search_accepts_the_names_releases_use(indexer, publisher):
+    _set(comics, ComicPublisher=publisher)
+    others = {"viz", "kodansha", "tokyopop"} - {publisher.split()[0].lower()}
+    indexer.titles = [name for name in RELEASES if name.split(".")[0].lower() not in others]
+
+    assert _review() == dict.fromkeys(indexer.titles, "accepted.issue")
+
+
+def test_an_automatic_search_also_asks_for_vol(indexer, client):
+    indexer.titles = [RELEASES[0]]
+    indexer.answers = _by_words
+    _set(comics, ComicPublisher="Viz")
+
+    assert search.searchforissue("i5")["status"] is True
+
+    assert indexer.queries == ["example v05", "example vol 05"]
+    assert client == [("i5", RELEASES[0])]
+
+
+def test_an_automatic_search_that_finds_nothing_sends_each_query_once(indexer, client):
+    indexer.titles = []
+
+    search.searchforissue("i5")
+
+    assert indexer.queries == ["example v05", "example vol 05"]
+
+
+@pytest.mark.parametrize("volume, parts", [("v19.2025", ("v19", "2025")), ("v01.5", None), ("v01.25", None)])
+def test_only_a_year_is_split_off_the_volume(volume, parts):
+    found = _VOLUME_THEN_YEAR.fullmatch(volume)
+    assert (found and found.groups()) == parts
+
+
+@pytest.mark.parametrize(
+    "publisher, accepted, rejected",
+    [
+        (
+            "Viz",
+            [
+                "VIZ Example v05",
+                "VIZ - Example v05",
+                "VIZ.Media.Example.Vol.05.2026.MANGA",
+                "VIZ.Media.-.Example.Vol.05.2026.MANGA",
+            ],
+            [
+                "Viz Super Example v05",
+                "Vertical Example v05",
+                "Vertical - Example v05",
+                "Other Example v05",
+                "Vizard Example v05",
+            ],
+        ),
+        (
+            "Kodansha Comics USA",
+            [
+                "Kodansha.-.Example.Vol.05.2026.MANGA",
+                "Kodansha.Comics.Example.Vol.05.2026.MANGA",
+                "Kodansha Comics USA Example v05",
+            ],
+            ["VIZ.Media.Example.Vol.05.2026.MANGA", "Kodansha.Super.Example.Vol.05.2026.MANGA"],
+        ),
+        (
+            "Square Enix Manga & Books",
+            ["Square.Enix.Example.Vol.05.2026.MANGA", "Square.Enix.Manga.Example.Vol.05.2026.MANGA"],
+            ["Square.Enix.Super.Example.Vol.05.2026.MANGA", "Enix.Example.Vol.05.2026.MANGA"],
+        ),
+        (
+            "Seven Seas Entertainment",
+            ["Seven Seas Example v05", "Seven Seas Entertainment - Example v05"],
+            ["Seven Example v05", "Seven Deadly Example v05"],
+        ),
+        ("Dark Horse Comics", ["Dark Horse Manga Example v05"], ["Dark Example v05"]),
+        ("Yen Press", ["Yen Press - Example v05"], ["VIZ Media Example v05"]),
+        (None, ["Example v05"], ["VIZ Media Example v05"]),
+    ],
+)
+def test_only_the_series_own_publisher_may_stand_before_the_title(indexer, publisher, accepted, rejected):
+    _set(comics, ComicPublisher=publisher)
+    indexer.titles = accepted + rejected
+
+    assert _review() == {
+        **dict.fromkeys(accepted, "accepted.issue"),
+        **dict.fromkeys(rejected, "rejected.series_mismatch"),
+    }
+
+
+def test_a_series_named_like_its_publisher_is_still_found(indexer):
+    _set(comics, ComicName="Vertical Example", ComicName_Filesafe="Vertical Example", ComicPublisher="Vertical")
+    accepted = ["Vertical Example v05 (2004)", "Vertical.-.Vertical.Example.Vol.05.2026.MANGA"]
+    indexer.titles = [*accepted, "Example v05 (2004)"]
+
+    assert _review() == {**dict.fromkeys(accepted, "accepted.issue"), "Example v05 (2004)": "rejected.series_mismatch"}
+
+
+def test_a_publisher_before_the_title_is_ignored_for_volumes_only(indexer):
+    _set(comics, ContentType="comic", ComicPublisher="Viz")
+    indexer.titles = ["VIZ Media Example 005 (2004)"]
+    _set(issues, IssueDate="2001-10-31", ReleaseDate="2001-10-06")
+
+    assert _review() == {"VIZ Media Example 005 (2004)": "rejected.series_mismatch"}
+
+
+def test_the_operators_ignored_words_still_apply(indexer):
+    runtime.current().config.IGNORE_SEARCH_WORDS = ["ebook"]
+    indexer.titles = [RELEASES[0], RELEASES[4]]
+
+    assert _review() == {RELEASES[0]: "ignored.search_word", RELEASES[4]: "accepted.issue"}
+
+
+@pytest.fixture(params=["ComicVine", "MangaDex"])
+def volume_series(request):
+    """Volume 5 of a ComicVine series, and of a MangaDex one."""
+    if request.param == "MangaDex":
+        _set(comics, ComicID="md-900", Type="Manga")
+        _set(issues, ComicID="md-900", VolumeNumber="5")
+
+
+def test_a_release_both_queries_find_is_listed_once(indexer, volume_series):
+    indexer.titles = [VOLUME_FIVE, "Example v06 (2004)"]
+    evaluator = EvaluationSession(review=True)
+
+    search.searchforissue("i5", manual=True, evaluator=evaluator)
+
+    assert indexer.queries == ["example v05", "example vol 05"]
+    assert [e.candidate["title"] for e in evaluator.evaluations] == indexer.titles
+
+
+def test_a_release_only_an_alternate_title_matches_is_listed_as_accepted(indexer):
+    _set(comics, AlternateSearch="Sample")
+    indexer.titles = ["Sample v05 (2004)"]
+
+    assert _review() == {"Sample v05 (2004)": "accepted.issue"}
+
+
+@pytest.fixture
+def interactive_search(monkeypatch):
+    """Run an Interactive Search for volume 5; return its candidates by title and a function that grabs one."""
+    monkeypatch.setattr(interactive.search_routes, "route_health", lambda _ctx: {"success": True})
+    monkeypatch.setattr(interactive, "start_background_thread", lambda run, kwargs, **_options: run(**kwargs))
+    owner = {"actor": "operator", "browser_session": "browser"}
+
+    def run():
+        ctx = AppContext(config=runtime.current().config)
+        session = interactive.start_search(ctx, entity_type="issue", entity_id="i5", **owner)["session_id"]
+        candidates = interactive.get_search(session_id=session, **owner)["candidates"]
+
+        def grab(candidate, **options):
+            return interactive.grab_candidate(
+                ctx, session_id=session, candidate_id=candidate["candidate_id"], **owner, **options
+            )
+
+        return {candidate["candidate"]["title"]: candidate for candidate in candidates}, grab
+
+    return run
+
+
+def test_a_release_both_queries_find_can_be_grabbed(indexer, client, volume_series, interactive_search):
+    offered, grab = interactive_search()
+
+    assert grab(offered[VOLUME_FIVE])["status"] == "submitted"
+    assert client == [("i5", VOLUME_FIVE)]
+
+
+def test_an_ignored_release_is_grabbed_only_with_the_override(indexer, client, volume_series, interactive_search):
+    runtime.current().config.IGNORE_SEARCH_WORDS = ["ebook"]
+    title = "Example.v05.2004.eBook"
+    indexer.titles = [title]
+
+    offered, grab = interactive_search()
+    verdict = offered[title]["verdict"]
+    assert (verdict["reason_code"], verdict["overrideable"]) == ("ignored.search_word", True)
+
+    assert grab(offered[title])["code"] == "override_required"
+    assert client == []
+
+    assert grab(offered[title], override=True)["status"] == "submitted"
+    assert client == [("i5", title)]
+
+
+def test_a_publishers_ignored_release_is_grabbed_with_the_override(indexer, client, interactive_search):
+    runtime.current().config.IGNORE_SEARCH_WORDS = ["ebook"]
+    _set(comics, ComicPublisher="Viz")
+    indexer.titles = RELEASES[:3]
+
+    offered, grab = interactive_search()
+
+    assert grab(offered[RELEASES[1]], override=True)["status"] == "submitted"
+    assert client == [("i5", RELEASES[1])]
+
+
+OTHER_EDITIONS = [
+    "Example v05 (Colossal Edition)",
+    "Example v05 (Omnibus)",
+    "Example v05 (3-in-1 Edition)",
+    "Example v05 (2 in 1)",
+]
+
+
+@pytest.mark.parametrize("unfiltered", [False, True])
+def test_another_edition_is_not_the_volume(indexer, unfiltered):
+    indexer.titles = [*OTHER_EDITIONS, "Example v05 (Digital Edition)"]
+
+    assert _review(unfiltered=unfiltered) == {
+        **dict.fromkeys(OTHER_EDITIONS, "rejected.book_type"),
+        "Example v05 (Digital Edition)": "accepted.issue",
+    }
+
+
+def test_another_edition_can_be_grabbed_with_the_override(indexer, client, interactive_search):
+    indexer.titles = OTHER_EDITIONS[:1]
+
+    offered, grab = interactive_search()
+
+    assert grab(offered[OTHER_EDITIONS[0]], override=True)["status"] == "submitted"
+    assert client == [("i5", OTHER_EDITIONS[0])]
+
+
+def test_a_series_that_is_the_edition_accepts_it(indexer):
+    name = "Example Colossal Edition"
+    _set(comics, ComicName=name, ComicName_Filesafe=name, AlternateSearch="Example")
+    indexer.titles = ["Example Colossal Edition v05 (2004)", "Example v05 (Colossal Edition)"]
+
+    assert _review() == dict.fromkeys(indexer.titles, "accepted.issue")
+
+
+@pytest.mark.parametrize("unfiltered", [False, True])
+def test_an_alternate_title_may_name_the_edition(indexer, unfiltered):
+    _set(comics, AlternateSearch="Example Omnibus")
+    indexer.titles = ["Example v05 (Omnibus)"]
+
+    assert _review(unfiltered=unfiltered) == {"Example v05 (Omnibus)": "accepted.issue"}
+
+
+def test_an_ordinary_comic_accepts_any_edition(indexer):
+    _set(comics, ContentType="comic")
+    _set(issues, IssueDate="2001-10-31", ReleaseDate="2001-10-06")
+    indexer.titles = ["Example 005 (2001) (Omnibus)"]
+
+    assert _review() == {"Example 005 (2001) (Omnibus)": "accepted.issue"}
+
+
+def test_a_mangadex_volume_accepts_any_edition(indexer):
+    _set(comics, ComicID="md-900", Type="Manga")
+    _set(issues, ComicID="md-900", VolumeNumber="5")
+    indexer.titles = OTHER_EDITIONS[:3]
+
+    assert _review() == dict.fromkeys(OTHER_EDITIONS[:3], "accepted.issue")
+
+
+def test_an_automatic_search_is_snatched_and_imported_as_the_issue(indexer, client, tmp_path):
+    indexer.titles = ["Example v06 (2004)", VOLUME_FIVE]
+
+    found = search.searchforissue("i5")
+
+    assert found["status"] is True
+    assert client == [("i5", VOLUME_FIVE)]
+    # The first query found it, so the second is not sent.
+    assert indexer.queries == ["example v05"]
+    assert _rows(issues)[0]["Status"] == "Snatched"
+    assert [(row["IssueID"], row["Status"]) for row in _rows(snatched)] == [("i5", "Snatched")]
+
+    download = tmp_path / "download"
+    download.mkdir()
+    (download / "Example v05 (2004) (Digital).cbz").write_bytes(b"volume five")
+    tagged = _import(download, tmp_path)
+
+    issue = _rows(issues)[0]
+    assert (issue["Status"], issue["Location"]) == ("Downloaded", "Example v05 (2004) (Digital).cbz")
+    assert [(row["VolumeNumber"], row["Status"]) for row in _rows(manga_volumes)] == [("5", "Downloaded")]
+    assert tagged == ["i5"]
+    assert _rows(comics)[0]["Have"] == 1
+
+
+def _import(
+    download, tmp_path, tag_file=None, issue_id="i5", comic_id="900", nzb_name="Example.v05.2004.Digital.Group"
+):
+    """Import the ``download`` folder for one volume; return the issue ids that were tagged."""
+    manga_root = tmp_path / "manga"
+    tagged = []
+
+    def record_tag(_folder, issueid=None, filename=None):
+        tagged.append(issueid)
+        return filename
+
+    runtime.current().config.ENABLE_META = True
+    process_download(
+        PostProcessRequest(
+            nzb_name=nzb_name,
+            nzb_folder=str(download),
+            issue_id=issue_id,
+            comic_id=comic_id,
+            api_call=True,
+        ),
+        match=MagicMock(side_effect=AssertionError("manga has its own import")),
+        deps=PostProcessItemDeps(
+            place=place,
+            tag_file=tag_file or record_tag,
+            validate_directory=lambda *_a, **_k: True,
+            set_permissions=lambda _path: True,
+            weekly_check=lambda *_a, **_k: None,
+            totals=lambda *_a, **_k: None,
+            foundsearch=lambda *_a, **_k: None,
+            extract_cover=lambda *_a, **_k: {"ComicImage": None},
+            manga_destination=lambda: str(manga_root),
+        ),
+    )
+    return tagged
+
+
+@pytest.mark.parametrize("name", [*RELEASES, "Example Vol. 05 (2004)", "Example Vol.05"])
+@pytest.mark.parametrize("how", ["import", "rescan"])
+def test_a_file_named_like_its_release_is_the_volume(tmp_path, name, how):
+    folder = tmp_path / "files"
+    folder.mkdir()
+    (folder / (name + ".cbz")).write_bytes(b"volume five")
+
+    if how == "import":
+        assert _import(folder, tmp_path) == ["i5"]
+    else:
+        _set(comics, ComicLocation=str(folder))
+        rescan_manga_series(_rows(comics)[0])
+
+    issue = _rows(issues)[0]
+    assert (issue["Status"], issue["Location"]) == ("Downloaded", name + ".cbz")
+    assert [(row["VolumeNumber"], row["Status"]) for row in _rows(manga_volumes)] == [("5", "Downloaded")]
+
+
+def _download(tmp_path, *names):
+    folder = tmp_path / RELEASES[1]
+    folder.mkdir()
+    for name in names:
+        (folder / name).write_bytes(b"%PDF-1.4")
+    return folder
+
+
+@pytest.mark.parametrize(
+    "name, placed",
+    [
+        ("viz.media.example.vol.05.2026.hybrid.manga.ebook-grp.pdf", None),
+        ("grp-example05.pdf", "Example v05.pdf"),
+        ("abc123.pdf", "Example v05.pdf"),
+    ],
+)
+def test_a_pdf_is_imported_untagged_and_found_again(tmp_path, name, placed):
+    """An obfuscated file is the volume it was grabbed for, and is named so."""
+    config = runtime.current().config
+    config.IGNORE_SEARCH_WORDS = [".exe", ".iso", "pdf-xpost", "pdf"]
+    config.CACHE_DIR = str(tmp_path)
+    config.CT_TAG_CR = True
+
+    _import(_download(tmp_path, name), tmp_path, tag_file=tagging.run)
+
+    issue = _rows(issues)[0]
+    assert (issue["Status"], issue["Location"]) == ("Downloaded", placed or name)
+    _set(issues, Status="Wanted", Location=None)
+    rescan_manga_series(_rows(comics)[0])
+    assert _rows(issues)[0]["Status"] == "Downloaded"
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["abc123.pdf", "def456.pdf"],
+        ["Example_v06.pdf"],
+        ["Example.v05.c012.2025.Digital.pdf"],
+        ["Example v06.pdf"],
+        ["Example 012.pdf"],
+        ["sample.pdf"],
+        ["Sample_006.pdf"],
+    ],
+)
+def test_a_file_that_may_be_something_else_is_not_the_volume(tmp_path, names):
+    _import(_download(tmp_path, *names), tmp_path)
+
+    assert _rows(issues)[0]["Status"] == "Wanted"
+
+
+SAMPLE_RELEASE = "VIZ.Media.-.Sample.Vol.21.2026.HYBRID.MANGA.eBook-21A1"
+
+
+def _import_sample(tmp_path, *names, issue_id="i21", nzb_name=SAMPLE_RELEASE):
+    """Import ``names`` for volume 21 of a series that also has volumes 1, 6 and 20; return each issue's state."""
+    _add_series(
+        "901",
+        rows=(("i1", "1"), ("i6", "6"), ("i20", "20"), ("i21", "21")),
+        ComicName="Sample",
+        ComicName_Filesafe="Sample",
+    )
+    folder = _download(tmp_path, *names)
+    (folder / "sample.nfo").write_bytes(b"nfo")
+    _import(folder, tmp_path, issue_id=issue_id, comic_id="901", nzb_name=nzb_name)
+    return _sample_issues()
+
+
+def _sample_issues():
+    return {row["IssueID"]: (row["Status"], row["Location"]) for row in _rows(issues) if row["ComicID"] == "901"}
+
+
+WANTED = ("Wanted", None)
+
+
+ALL_WANTED = dict.fromkeys(["i1", "i6", "i20", "i21"], WANTED)
+
+
+@pytest.mark.parametrize(
+    "name, volume, nzb_name",
+    [
+        ("daace6q1.pdf", "21", SAMPLE_RELEASE),
+        ("daffa0q1.pdf", "20", SAMPLE_RELEASE.replace("21.2026", "20.2026")),
+        ("c61q8a.pdf", "21", SAMPLE_RELEASE),
+        ("daace6q1.pdf", "21", "a0b1c2"),
+    ],
+)
+def test_digits_in_an_obfuscated_name_mean_nothing(tmp_path, name, volume, nzb_name):
+    expected = {**ALL_WANTED, "i" + volume: ("Downloaded", "Sample v%s.pdf" % volume)}
+
+    assert _import_sample(tmp_path, name, issue_id="i" + volume, nzb_name=nzb_name) == expected
+    assert [(row["VolumeNumber"], row["Status"]) for row in _rows(manga_volumes)] == [(volume, "Downloaded")]
+
+    [series] = [row for row in _rows(comics) if row["ComicID"] == "901"]
+    rescan_manga_series(series)
+    assert _sample_issues() == expected
+
+
+@pytest.mark.parametrize(
+    "names, options",
+    [
+        (["daace6q1.pdf", "daace6q2.pdf"], {}),
+        (["daace6q1.pdf"], {"issue_id": None, "nzb_name": "Manual Run"}),
+        (["daace6q1.pdf"], {"nzb_name": "VIZ.Media.-.Sample.Vol.06.2026.HYBRID.MANGA.eBook-21A1"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample 021"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample v21 c005"}),
+    ],
+)
+def test_an_obfuscated_file_is_not_guessed(tmp_path, names, options):
+    assert _import_sample(tmp_path, *names, **options) == ALL_WANTED
+
+
+def test_a_volume_in_the_file_name_wins_over_the_grab(tmp_path):
+    expected = {**ALL_WANTED, "i6": ("Downloaded", "Sample v06.pdf")}
+    assert _import_sample(tmp_path, "Sample v06.pdf") == expected
+
+
+def test_an_obfuscated_file_of_a_chapters_series_is_left_unmatched(tmp_path):
+    _set(comics, MonitorMode="chapters")
+
+    _import(_download(tmp_path, "abc123.pdf"), tmp_path)
+
+    assert _rows(issues)[0]["Status"] == "Wanted"
+
+
+@pytest.mark.parametrize(
+    "name, volume, chapter",
+    [
+        ("Example.v05.c012.2025.Digital", None, None),
+        ("Example.c012.v05.2025.Digital", None, None),
+        ("Example v05 c012 (2025) (Digital)", 5, 12),
+        ("Example v05 2004 012", None, 12),
+        ("Example V 5", None, 5),
+        ("Example.v01.5.2025.Digital", None, None),
+    ],
+)
+def test_other_file_names_are_read_as_before(name, volume, chapter):
+    parsed = parse_manga_filename(name + ".cbz", bare_number_mode="chapters", release_names=True) or {}
+    assert (parsed.get("volume_number"), parsed.get("chapter_number")) == (volume, chapter)
+
+
+def _cache(*titles):
+    rss_feeds.rssdbupdate(
+        [
+            {"Site": "indexer", "Title": title, "Link": "https://indexer.example/%d" % n, "Pubdate": POSTED, "Size": 1}
+            for n, title in enumerate(titles)
+        ],
+        len(titles),
+        "usenet",
+    )
+
+
+def test_an_old_wanted_volume_is_found_in_the_rss_cache(client):
+    """The Wanted scan queues only recent rows, and the RSS scan reads no volumes."""
+    _cache("Example v06 (2004) (Digital)", VOLUME_FIVE)
+    assert {row["Issue_Number"] for row in _rows(rssdb)} == {None}
+
+    search.searchforissue(rsschecker="yes")
+    assert client == []
+
+    rss_feeds.mangaCheck()
+    assert client == [("i5", VOLUME_FIVE)]
+    assert _rows(issues)[0]["Status"] == "Snatched"
+
+    rss_feeds.mangaCheck()
+    assert len(client) == 1
+
+
+@pytest.mark.parametrize("status", ["Skipped", "Snatched", "Downloaded"])
+def test_the_rss_cache_is_searched_for_wanted_volumes_only(client, status):
+    _cache(VOLUME_FIVE)
+    _set(issues, Status=status)
+
+    rss_feeds.mangaCheck()
+
+    assert client == []
+
+
+def test_a_volume_whose_file_is_recorded_is_not_searched(client):
+    _cache(VOLUME_FIVE)
+    record_volume("900", "5", "Downloaded")
+
+    rss_feeds.mangaCheck()
+
+    assert client == []
+
+
+def test_a_rescan_marks_the_volume_it_finds(tmp_path):
+    (tmp_path / "Example v05 (2004).cbz").write_bytes(b"volume five")
+    _set(comics, ComicLocation=str(tmp_path))
+
+    rescan_manga_series(_rows(comics)[0])
+
+    issue = _rows(issues)[0]
+    assert (issue["Status"], issue["Location"]) == ("Downloaded", "Example v05 (2004).cbz")
+
+
+# --- everything else is searched as before ---------------------------------
+
+
+def test_the_rss_cache_prefers_the_volume_over_a_chapter_with_its_number(client):
+    _cache("Example 005 (2004)", VOLUME_FIVE)
+
+    rss_feeds.mangaCheck()
+
+    assert client == [("i5", VOLUME_FIVE)]
+
+
+def test_a_rescan_keeps_an_archived_volume(tmp_path):
+    (tmp_path / "Example v05 (2004) (Digital).cbz").write_bytes(b"volume")
+    _set(comics, ComicLocation=str(tmp_path))
+    _set(issues, Status="Archived")
+
+    rescan_manga_series(_rows(comics)[0])
+
+    assert _rows(issues)[0]["Status"] == "Archived"
+
+
+def test_an_ordinary_comic_is_still_searched_by_issue(indexer):
+    _set(comics, ContentType="comic")
+
+    verdicts = _review()
+
+    assert indexer.queries == ["example 005"]
+    assert verdicts == {VOLUME_FIVE: "rejected.before_reference_date"}
+
+
+@pytest.mark.parametrize("mode", [None, "blended", "chapters"])
+def test_a_series_not_monitored_by_volumes_is_searched_as_before(indexer, client, mode):
+    _set(comics, MonitorMode=mode)
+    _cache(VOLUME_FIVE)
+
+    verdicts = _review()
+    rss_feeds.mangaCheck()
+
+    assert indexer.queries == ["example 005"]
+    assert verdicts == {VOLUME_FIVE: "rejected.before_reference_date"}
+    assert client == []
+
+
+def test_a_mangadex_chapter_is_still_searched_as_a_chapter(indexer):
+    _set(comics, ComicID="md-900", Type="Manga")
+    _set(issues, ComicID="md-900", ChapterNumber="5", VolumeNumber="1")
+
+    verdicts = _review()
+
+    assert indexer.queries == ["example 005", "example c005", "example chapter 005"]
+    assert verdicts[VOLUME_FIVE] == "rejected.before_reference_date"
+
+
+def test_an_annual_of_a_comicvine_manga_is_still_an_annual(indexer):
+    with get_engine().begin() as conn:
+        conn.execute(
+            insert(annuals).values(
+                IssueID="a5",
+                ComicID="900",
+                ComicName="Example",
+                ReleaseComicName="Example Annual",
+                Issue_Number="5",
+                IssueDate="2004-10-31",
+                ReleaseDate="2004-10-06",
+                DigitalDate="0000-00-00",
+                Status="Wanted",
+                Deleted=0,
+            )
+        )
+
+    _review("a5", entity_type="annual")
+
+    assert indexer.queries == ["example annual 005"]
+
+
+ROW = {"Issue_Number": "5", "ChapterNumber": None, "VolumeNumber": None}
+SERIES = {"ComicID": "900", "ContentType": "manga", "Type": "Print", "MonitorMode": "volumes"}
+
+
+@pytest.mark.parametrize(
+    "series, issue, volume",
+    [
+        ({}, {}, "5"),
+        ({}, {"Issue_Number": "05"}, "5"),
+        ({"MonitorMode": None}, {}, None),
+        ({"MonitorMode": "blended"}, {}, None),
+        ({}, {"Issue_Number": "1.5"}, "1.5"),
+        ({"MonitorMode": "chapters"}, {}, None),
+        ({"ContentType": "comic"}, {}, None),
+        ({"ComicID": "md-900"}, {}, None),
+        ({"ComicID": "mal-900"}, {}, None),
+        ({"Type": "One-Shot"}, {}, None),
+        ({"Corrected_Type": "One-Shot"}, {}, None),
+        ({}, {"ChapterNumber": "5"}, None),
+        ({}, {"VolumeNumber": "2"}, None),
+        ({}, {"Issue_Number": "nan"}, None),
+        ({}, {"Issue_Number": "5.AU"}, None),
+        ({}, {"Issue_Number": None}, None),
+    ],
+)
+def test_which_rows_are_volumes(series, issue, volume):
+    assert comicvine_volume_number({**SERIES, **series}, {**ROW, **issue}) == volume
+
+
+CHAPTER_FILES = {
+    "19": "Example Vol. 19 (2026).cbz",
+    "3": "Example Vol 3 (2020).cbz",
+    "2": "Example Volume 2.cbz",
+    "9": "Example - Vol. 9.cbz",
+}
+
+
+@pytest.mark.parametrize("before", ["Wanted", "Downloaded"])
+@pytest.mark.parametrize(
+    "comic_id, how, wanted_becomes",
+    [
+        ("md-901", "import", "Downloaded"),
+        ("md-901", "rescan", "Downloaded"),
+        ("901", "import", "Downloaded"),
+        ("901", "rescan", "Wanted"),
+    ],
+)
+def test_a_series_of_chapters_keeps_its_file_names(tmp_path, comic_id, how, wanted_becomes, before):
+    """MangaDex and Blended ComicVine series read "Vol 19" as the number 19, as they always did."""
+    _add_series(comic_id, rows=[("x" + number, number) for number in CHAPTER_FILES], MonitorMode="blended")
+    with get_engine().begin() as conn:
+        for number, name in CHAPTER_FILES.items():
+            values = {"Status": before, "Location": name if before == "Downloaded" else None}
+            if comic_id.startswith("md-"):
+                values["ChapterNumber"] = number
+            conn.execute(update(issues).where(issues.c.IssueID == "x" + number).values(**values))
+    folder = _download(tmp_path, *CHAPTER_FILES.values())
+
+    if how == "import":
+        _import(folder, tmp_path, issue_id="x19", comic_id=comic_id, nzb_name="Example Vol. 19 (2026)")
+    else:
+        [series] = [row for row in _rows(comics) if row["ComicID"] == comic_id]
+        rescan_manga_series({**series, "ComicLocation": str(folder)})
+
+    after = "Downloaded" if before == "Downloaded" else wanted_becomes
+    rows = {row["Issue_Number"]: row for row in _rows(issues) if row["ComicID"] == comic_id}
+    assert {number: row["Status"] for number, row in rows.items()} == dict.fromkeys(CHAPTER_FILES, after)
+    if after == "Downloaded":
+        assert {number: row["Location"] for number, row in rows.items()} == CHAPTER_FILES
+    assert _rows(manga_volumes) == []

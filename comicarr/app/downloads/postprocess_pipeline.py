@@ -38,6 +38,7 @@ from comicarr.app.core.tables import annuals, comics, issues, snatched, storyarc
 from comicarr.app.downloads import journal
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.pp_commands import safe_walk
+from comicarr.app.manga.acquisition import comicvine_volume_number
 from comicarr.app.manga.ledger import is_volume_target, normalize_volume_number
 from comicarr.app.storyarcs import service as storyarcs_service
 
@@ -1871,6 +1872,31 @@ def tidy_manga_folder(run, nzb_dir):
     run.tidy(nzb_dir, True)
 
 
+# A file name that says what it is: a volume, a chapter or a sample.
+_NAMES_ITSELF = re.compile(
+    r"(?<![a-z0-9])(?:sample|(?:v(?:ol(?:ume)?)?|c(?:h(?:apter)?)?)[\W_]*\d+)(?![a-z0-9])", re.IGNORECASE
+)
+
+
+def _grabbed_volume(run, series, series_issues, filename):
+    """The volume an obfuscated file ("abc6q1.pdf") was grabbed for, or None.
+
+    None when the file name or the release name states something else.
+    """
+    from comicarr.app.manga.manga_parser import parse_manga_filename
+
+    grabbed = next((row for row in series_issues if row["IssueID"] == run.context.issue_id), None)
+    volume = comicvine_volume_number(series, grabbed)
+    if volume is None or _NAMES_ITSELF.search(filename):
+        return None
+    release = parse_manga_filename("%s.cbz" % run.nzb_name, release_names=True)
+    if release is not None and (
+        release["chapter_number"] is not None or normalize_volume_number(release["volume_number"]) != volume
+    ):
+        return None
+    return volume
+
+
 def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
     """Post-process a downloaded manga release for ``run.context.comic_id``.
 
@@ -1976,15 +2002,25 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
             continue
 
         # A volume file is owned as a volume, never as one of its chapter
-        # rows (ADR-0004, #1278); it has no issue row to tag from.
+        # rows (ADR-0004, #1278); it has no issue row to tag from. ComicVine
+        # is the exception: there the issue row is the volume, so it is
+        # tagged from and marked too.
         volume_number = None
+        volume_issue = None
         if parsed is not None and is_volume_target(parsed.get("chapter_number"), parsed.get("volume_number")):
             volume_number = normalize_volume_number(parsed.get("volume_number"))
+        obfuscated = parsed is None and len(manga_files) == 1
+        if obfuscated:
+            volume_number = _grabbed_volume(run, comicnzb, series_issues, filename)
+        if volume_number is not None:
+            volume_issue = next(
+                (row for row in series_issues if comicvine_volume_number(comicnzb, row) == volume_number), None
+            )
 
         # Resolve the ledger row first: the tagger needs the IssueID, and
         # tagging happens here, at the download location, because it can
         # rename the file -- so the name that gets placed is the tagged one.
-        matching = None if volume_number is not None else match_manga_issue(comic_id, parsed)
+        matching = volume_issue if volume_number is not None else match_manga_issue(comic_id, parsed)
 
         # Kept so the download original can be tidied after placement: the
         # tagger copies into CACHE_DIR and returns the CACHE path, so what
@@ -2001,6 +2037,14 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
             if tag_issueid is not None:
                 filepath = metatag_manga_file(run, deps, filepath, tag_issueid)
                 filename = os.path.basename(filepath)
+
+        if obfuscated and volume_number is not None:
+            # A folder rescan has only the name to go by.
+            filename = "%s v%s%s" % (
+                common_strings.filesafe(series_name),
+                volume_number.zfill(2),
+                os.path.splitext(filename)[1],
+            )
 
         dst = os.path.join(series_folder, filename)
 
@@ -2042,12 +2086,14 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
         run.journal(journal.POST_PROCESSING)
 
         if volume_number is not None:
-            from comicarr.app.downloads import queries as downloads_queries
             from comicarr.app.manga import volumes as manga_volumes
 
             issueid = manga_volumes.record_volume(
                 comic_id, volume_number, manga_volumes.DOWNLOADED, location=os.path.basename(dst)
             )
+        if volume_number is not None and matching is None:
+            from comicarr.app.downloads import queries as downloads_queries
+
             downloads_queries.mark_snatched_post_processed(issueid)
             logger.info("%s Volume %s is in the library: %s" % (module, volume_number, filename))
             run.narrate("Matched to volume %s" % volume_number)

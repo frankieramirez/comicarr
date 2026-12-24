@@ -176,7 +176,7 @@ def test_manga_check_searches_blended_targets_not_every_wanted_chapter():
 
 def test_build_manga_search_terms_is_exclusive_volume_or_chapter():
     volume_terms = _build_manga_search_terms("One Piece", None, "10")
-    assert volume_terms == ["One Piece v10"]
+    assert volume_terms == ["One Piece v10", "One Piece vol 10"]
     chapter_terms = _build_manga_search_terms("One Piece", "1161", "103")
     assert "One Piece c1161" in chapter_terms
     assert "One Piece chapter 1161" in chapter_terms
@@ -293,11 +293,21 @@ def test_manga_volume_altnames_leaves_no_bare_name_to_search_by_issue_number():
 
     entries, terms = search.manga_volume_altnames(altnames, "30")
 
-    assert [x["ComicName"] for x in entries] == ["One-Punch Man v30", "Onepunchman v30"]
+    assert [x["ComicName"] for x in entries] == [
+        "One-Punch Man v30",
+        "One-Punch Man vol 30",
+        "Onepunchman v30",
+        "Onepunchman vol 30",
+    ]
     # the bare name is gone -- nothing left that would append an issue number
     assert "One-Punch Man" not in [x["ComicName"] for x in entries]
     # alternates keep their coverage rather than being dropped
-    assert terms == {"One-Punch Man v30": "One-Punch Man", "Onepunchman v30": "Onepunchman"}
+    assert terms == {
+        "One-Punch Man v30": "One-Punch Man",
+        "One-Punch Man vol 30": "One-Punch Man",
+        "Onepunchman v30": "Onepunchman",
+        "Onepunchman vol 30": "Onepunchman",
+    }
 
 
 def test_manga_volume_altnames_keeps_a_bang_title_unsplit():
@@ -312,7 +322,7 @@ def test_manga_volume_altnames_keeps_a_bang_title_unsplit():
 
     entries, terms = search.manga_volume_altnames(altnames, "1")
 
-    assert [x["ComicName"] for x in entries] == ["Gantz! v01"]
+    assert [x["ComicName"] for x in entries] == ["Gantz! v01", "Gantz! vol 01"]
     assert terms["Gantz! v01"] == "Gantz!"
 
 
@@ -333,9 +343,9 @@ def test_half_volume_keeps_its_fraction_through_search_and_match():
     "v01" and then failed the exact volume comparison (1 against 1.5) -- the
     row could never snatch.
     """
-    assert search_terms_for_target("Kanojo", {"kind": "volume", "number": "1.5"}) == ["Kanojo v01.5"]
+    assert search_terms_for_target("Kanojo", {"kind": "volume", "number": "1.5"}) == ["Kanojo v01.5", "Kanojo vol 01.5"]
     # whole volumes keep their existing zero-padded form
-    assert search_terms_for_target("Kanojo", {"kind": "volume", "number": "2"}) == ["Kanojo v02"]
+    assert search_terms_for_target("Kanojo", {"kind": "volume", "number": "2"}) == ["Kanojo v02", "Kanojo vol 02"]
 
     assert volume_numbers_match("v01.5", "1.5") is True
     # and the truncated form must NOT satisfy the half volume
@@ -406,7 +416,7 @@ def test_a_fractional_volume_search_term_round_trips():
     """The term that is searched must satisfy the volume that was wanted."""
     from comicarr.app.manga.ledger import volume_numbers_match
 
-    (term,) = search_terms_for_target("Kanojo", {"kind": "volume", "number": "1.25"})
+    (term, _vol_term) = search_terms_for_target("Kanojo", {"kind": "volume", "number": "1.25"})
 
     assert term == "Kanojo v01.25"
     assert volume_numbers_match("v01.25", "1.25") is True
