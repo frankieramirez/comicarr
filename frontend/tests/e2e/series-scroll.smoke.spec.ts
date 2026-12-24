@@ -88,6 +88,57 @@ for (const viewport of [
   });
 }
 
+// The list's own width picks its columns: all eight from 952px, no type or arc
+// from 640px, the phone layout below. The open sidebar takes 224px.
+for (const { width, height, checkbox, type } of [
+  { width: 1196, height: 620, checkbox: true, type: true },
+  { width: 936, height: 471, checkbox: true, type: false },
+  { width: 894, height: 471, checkbox: true, type: false },
+  { width: 769, height: 471, checkbox: false, type: false },
+]) {
+  test(`series list fits its columns to its width (${width}x${height})`, async ({
+    page,
+  }) => {
+    // Rows only offer Interactive Search when a search route is ready.
+    await page.route("**/api/search/health", async (route) => {
+      const response = await route.fetch();
+      const json = (await response.json()) as Record<string, unknown>;
+      await route.fulfill({ json: { ...json, viable_route: true } });
+    });
+    await page.setViewportSize({ width, height });
+    await openSeries(page);
+
+    const list = page.getByTestId("series-issue-list");
+    await expect(
+      list.getByRole("columnheader", { name: "type", exact: true }),
+    ).toBeVisible({ visible: type });
+    await expect(
+      list.getByRole("checkbox", {
+        name: "Select Scroll issue 1",
+        exact: true,
+      }),
+    ).toBeVisible({ visible: checkbox });
+
+    const search = list.getByRole("button", {
+      name: "Interactive Search for Scroll issue 1",
+      exact: true,
+    });
+    await search.scrollIntoViewIfNeeded();
+    await expect(search).toBeInViewport({ ratio: 1 });
+    const listBox = (await list.boundingBox())!;
+    const searchBox = (await search.boundingBox())!;
+    const size = await list.evaluate((node) => ({
+      client: node.clientWidth,
+      scroll: node.scrollWidth,
+    }));
+    expect(searchBox.x).toBeGreaterThanOrEqual(listBox.x);
+    expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(
+      listBox.x + size.client,
+    );
+    expect(size.scroll).toBeLessThanOrEqual(size.client);
+  });
+}
+
 test("series hero stays put while the issue list scrolls (desktop)", async ({
   page,
 }, testInfo) => {
