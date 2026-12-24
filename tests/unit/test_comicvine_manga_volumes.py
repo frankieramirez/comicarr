@@ -668,6 +668,7 @@ def test_digits_in_an_obfuscated_name_mean_nothing(tmp_path, name, volume, nzb_n
         (["daace6q1.pdf"], {"nzb_name": "Sample.Vol.06.Digital.2026"}),
         (["daace6q1.pdf"], {"nzb_name": "Sample #21"}),
         (["daace6q1.pdf"], {"nzb_name": "021"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample.v21.2026.Digital.Sample"}),
     ],
 )
 def test_an_obfuscated_file_is_not_guessed(tmp_path, names, options):
@@ -816,6 +817,13 @@ def test_a_number_in_the_series_name_is_not_a_chapter(tmp_path, name):
 
 def test_only_the_whole_series_name_is_left_out():
     assert parse_manga_filename("Group c012 Vol.05.cbz", series_name="C", release_names=True) is None
+
+
+def test_a_series_name_written_without_its_punctuation_is_left_out_too():
+    parsed = parse_manga_filename("Examples C 5 v05.cbz", series_name="Example's C 5", release_names=True)
+
+    assert parsed["volume_number"] == 5
+    assert parse_manga_filename("Example c5 v05.cbz", series_name="Example C 5", release_names=True) is None
 
 
 def test_other_series_still_read_a_volume_beside_a_chapter():

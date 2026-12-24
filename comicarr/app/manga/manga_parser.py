@@ -135,7 +135,9 @@ _CHAPTER_OR_ISSUE = re.compile(r"(?:(?<![a-z0-9])c(?:h(?:apter)?)?[\W_]*|#\s*)\d
 
 def outside_series_name(text, series_name):
     """``text`` without the series name, whose own numbers ("Area C 5") state no chapter or volume."""
-    words = re.findall(r"[^\W_]+", str(series_name or ""))
+    # Punctuation inside a word may be missing from the text: "Areas" for "Area's".
+    words = [r"[\W_]*".join(re.findall(r"[^\W_]+", word)) for word in str(series_name or "").split()]
+    words = [word for word in words if word]
     if not words:
         return text
     name = r"(?<![^\W_])%s(?![^\W_])" % r"[\W_]+".join(words)

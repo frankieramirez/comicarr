@@ -1890,10 +1890,10 @@ def _grabbed_volume(run, series, series_issues, filename):
     if volume is None or _NAMES_ITSELF.search(filename):
         return None
     # The parser reads nothing from "Title.c012.2025.Digital", so look for every
-    # volume or chapter the release name states first.
+    # volume, chapter or sample the release name states first.
     series_name = series["ComicName"]
     for marker, number in _NAMES_ITSELF.findall(outside_series_name(str(run.nzb_name), series_name)):
-        if marker[:1] in ("c", "C") or (marker and normalize_volume_number(number) != volume):
+        if marker[:1].lower() != "v" or normalize_volume_number(number) != volume:
             return None
     release = parse_manga_filename("%s.cbz" % run.nzb_name, series_name=series_name, release_names=True)
     if release is not None and (
