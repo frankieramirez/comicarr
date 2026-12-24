@@ -1358,7 +1358,9 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                 ddl_rkey=ddl_rkey,
                 ddl_finalization=ddl_finalization,
             ):
-                ddl_finalization["complete"] = _finalize_ddl_download(item, ddl_result["value"], ddl_rkey)
+                # A requeued download has not failed: its next mirror runs when the worker resumes.
+                if not ddl_result["value"].get("requeued"):
+                    ddl_finalization["complete"] = _finalize_ddl_download(item, ddl_result["value"], ddl_rkey)
 
             try:
                 handoff.perform_handoff(

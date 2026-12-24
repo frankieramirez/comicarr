@@ -450,6 +450,9 @@ def test_the_next_mirror_waits_for_shutdown_and_maintenance(worker, reason):
     assert worker.tried == ["GC-Mega"]
     [download] = _rows(ddl_info)
     assert (download["status"], download["link_type"]) == ("Queued", "GC-Pixel")
+    # Waiting is not failing: nothing is blocklisted and the issue is still on its way.
+    assert _rows(failed) == []
+    assert _statuses()["issue-1"] == "Snatched"
     if reason == "shutdown":
         assert [command["id"] for command in worker.queue.queue] == ["post"]
     else:
@@ -461,6 +464,9 @@ def test_the_next_mirror_waits_for_shutdown_and_maintenance(worker, reason):
 
     assert worker.tried == ["GC-Mega", "GC-Pixel"]
     assert _rows(ddl_info)[0]["status"] == "Completed"
+    assert _rows(failed) == []
+    assert _statuses()["issue-1"] == "Snatched"
+    assert runtime.current().pp_queue.qsize() == 1
 
 
 def test_an_accepted_download_resumes_and_keeps_its_journal_row(worker):
