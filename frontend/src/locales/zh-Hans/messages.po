@@ -5901,6 +5901,10 @@ msgstr "名称（A-Z）"
 msgid "Name (Z-A)"
 msgstr "名称（Z-A）"
 
+#: src/components/settings/MediaManagementTab.tsx
+msgid "Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them."
+msgstr "使用文件格式模式命名书库中漫画系列的已下载期号。关闭时，不对这些文件使用文件格式。"
+
 #: src/pages/ImportPage.tsx
 msgid "Needs a pick"
 msgstr "需要选择"
@@ -7478,6 +7482,10 @@ msgstr "重命名"
 #: src/pages/ChatPage.tsx
 msgid "Rename chat"
 msgstr "重命名聊天"
+
+#: src/components/settings/MediaManagementTab.tsx
+msgid "Rename downloaded files"
+msgstr "重命名已下载的文件"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Rename files on import"

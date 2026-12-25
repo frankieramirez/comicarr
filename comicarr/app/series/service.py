@@ -1657,7 +1657,7 @@ def updateComicLocation():
                     else:
                         first = replace_all(folderformat, values)
                         if runtime.current().config.REPLACE_SPACES:
-                            first = first.replace(" ", runtime.current().config.REPLACE_CHAR)
+                            first = first.replace(" ", runtime.current().config.REPLACE_CHAR or "_")
                         comlocation = os.path.join(runtime.current().config.NEWCOM_DIR, first).strip()
 
                 else:

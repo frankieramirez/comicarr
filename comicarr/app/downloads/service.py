@@ -583,14 +583,13 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
 
     if arc:
         issuenum = issuenzb["IssueNumber"]
-        issuedate = issuenzb["IssueDate"]
         publisher = issuenzb["IssuePublisher"]
         series = issuenzb["ComicName"]
         seriesfilename = series
         seriesyear = issuenzb["SeriesYear"]
         arcdir = filesafe(issuenzb["StoryArc"])
         if runtime.current().config.REPLACE_SPACES:
-            arcdir = arcdir.replace(" ", runtime.current().config.REPLACE_CHAR)
+            arcdir = arcdir.replace(" ", runtime.current().config.REPLACE_CHAR or "_")
         if runtime.current().config.STORYARCDIR:
             if runtime.current().config.STORYARC_LOCATION is None:
                 storyarcd = os.path.join(runtime.current().config.DESTINATION_DIR, "StoryArcs", arcdir)
@@ -604,7 +603,6 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
         comversion = None
     else:
         issuenum = issuenzb["Issue_Number"]
-        issuedate = issuenzb["IssueDate"]
         comicnzb = db.select_one(select(comics).where(comics.c.ComicID == comicid))
         publisher = comicnzb["ComicPublisher"]
         series = comicnzb["ComicName"]
@@ -753,11 +751,20 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
     if runtime.current().config.UNICODE_ISSUENUMBER:
         prettycomiss = unicodeissue
 
-    issueyear = issuedate[:4]
-    month = issuedate[5:7].replace("-", "").strip()
-    month_name = fullmonth(month)
+    # The same date as an ordinary series download: cover, then release, then digital, then the series year.
+    from comicarr.app.downloads.postprocess_pipeline import _issue_naming_date
+
+    naming_date = _issue_naming_date(issuenzb)
+    if naming_date is None:
+        issueyear = str(seriesyear) if str(seriesyear)[:4].isdigit() else ""
+        month = ""
+    else:
+        issueyear = naming_date[:4]
+        month = naming_date[5:7].replace("-", "").strip()
+    month_name = fullmonth(month) if month.isdigit() else None
     if month_name is None:
-        month_name = "None"
+        # Empty, not "None": a skipped "$monthname" would be cut down to "name" by "$month".
+        month_name = ""
 
     if comversion is None:
         comversion = "None"
@@ -822,19 +829,14 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
         "$Annual": "Annual",
     }
 
-    extensions = (".cbr", ".cbz", ".cb7")
-    if ofilename.lower().endswith(extensions):
-        path, ext = os.path.splitext(ofilename)
+    stem, ext = os.path.splitext(ofilename)
 
     if runtime.current().config.FILE_FORMAT == "":
-        if ofilename.lower().endswith(extensions):
-            nfilename = ofilename[:-4]
-        else:
-            nfilename = ofilename
+        nfilename = stem
     else:
         nfilename = replace_all(chunk_file_format, file_values)
         if runtime.current().config.REPLACE_SPACES:
-            nfilename = nfilename.replace(" ", runtime.current().config.REPLACE_CHAR)
+            nfilename = nfilename.replace(" ", runtime.current().config.REPLACE_CHAR or "_")
 
     nfilename = re.sub(r"[\,\:]", "", nfilename) + ext.lower()
 

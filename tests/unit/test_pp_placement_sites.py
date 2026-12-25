@@ -598,6 +598,14 @@ class TestMissingIssueDates:
 
         assert (library["series_folder"] / "Saga 1 (2013).cbz").exists()
 
+    def test_a_date_without_a_month_leaves_the_month_name_empty(self, library, monkeypatch):
+        _set_issue_dates(IssueDate=None, ReleaseDate="2013")
+        config = Config(RENAME_FILES=True, FILE_FORMAT="$Series $Issue ($monthname $Year)")
+
+        _drive_process_next(library, monkeypatch, config=config)
+
+        assert (library["series_folder"] / "Saga 1 ( 2013).cbz").exists()
+
 
 class TestIssueNamingDate:
     def test_prefers_the_cover_date(self):

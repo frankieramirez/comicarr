@@ -51,6 +51,34 @@ describe("settings configuration", () => {
     });
   });
 
+  it("turns off renaming of downloaded files from Folders and naming", async () => {
+    let saved: unknown = null;
+    server.use(
+      http.get("/api/config", () => HttpResponse.json({ rename_files: true })),
+      http.put("/api/config", async ({ request }) => {
+        saved = await request.json();
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    const user = userEvent.setup();
+
+    render(createElement(SettingsPage), {
+      route: "/settings?section=media",
+      useMemoryRouter: true,
+    });
+    const rename = await screen.findByRole("checkbox", {
+      name: /^Rename downloaded files\b/,
+    });
+    await waitFor(() =>
+      expect((rename as HTMLInputElement).checked).toBe(true),
+    );
+    await user.click(rename);
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => expect(saved).not.toBeNull());
+    expect(saved).toEqual({ rename_files: false });
+  });
+
   it("turns RSS on from Search settings, where the Wanted banner links", async () => {
     let saved: unknown = null;
     server.use(

@@ -1279,7 +1279,8 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     logger.fdebug("%s Issue Year : %s" % (module, issueyear))
     month_name = common_dates.fullmonth(month) if month.isdigit() else None
     if month_name is None:
-        month_name = "None"
+        # Empty, not "None": a skipped "$monthname" would be cut down to "name" by "$month".
+        month_name = ""
     publisher = comicnzb["ComicPublisher"]
     run.narrate("Publisher: %s" % publisher)
     logger.fdebug("%s Publisher: %s" % (module, publisher))
@@ -1552,7 +1553,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     else:
         nfilename = common_strings.replace_all(chunk_file_format, file_values)
         if config.REPLACE_SPACES:
-            nfilename = nfilename.replace(" ", config.REPLACE_CHAR)
+            nfilename = nfilename.replace(" ", config.REPLACE_CHAR or "_")
     nfilename = re.sub("[\\,\\:\\?\"']", "", nfilename)
     nfilename = re.sub(r"[\/\*]", "-", nfilename)
     if ml is not None and ml["ForcedMatch"] is True:
