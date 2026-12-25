@@ -1873,8 +1873,11 @@ def tidy_manga_folder(run, nzb_dir):
 
 
 # A file name that says what it is: a volume, a chapter, an issue or a sample.
+# The last group is what continues the number, as in "v05.5" and "v05-06"; a year or ".0" does not.
 _NAMES_ITSELF = re.compile(
-    r"(?:#\s*\d+|(?<![a-z0-9])(?:sample|(v(?:ol(?:ume)?)?|c(?:h(?:apter)?)?)[\W_]*(\d+)))(?![a-z0-9])", re.IGNORECASE
+    r"(?:#\s*\d+|(?<![a-z0-9])(?:sample|(v(?:ol(?:ume)?)?|c(?:h(?:apter)?)?)[\W_]*(\d+)"
+    r"((?:[\W_](?!(?:19|20)\d{2}(?!\d)|0+(?!\d))\d+)*)))(?![a-z0-9])",
+    re.IGNORECASE,
 )
 
 
@@ -1892,8 +1895,8 @@ def _grabbed_volume(run, series, series_issues, filename):
     # The parser reads nothing from "Title.c012.2025.Digital", so look for every
     # volume, chapter, issue or sample the release name states first.
     series_name = series["ComicName"]
-    for marker, number in _NAMES_ITSELF.findall(outside_series_name(str(run.nzb_name), series_name)):
-        if marker[:1].lower() != "v" or normalize_volume_number(number) != volume:
+    for marker, number, more in _NAMES_ITSELF.findall(outside_series_name(str(run.nzb_name), series_name)):
+        if marker[:1].lower() != "v" or more or normalize_volume_number(number) != volume:
             return None
     release = parse_manga_filename("%s.cbz" % run.nzb_name, series_name=series_name, release_names=True)
     if release is not None and (

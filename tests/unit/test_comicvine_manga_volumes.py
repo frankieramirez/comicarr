@@ -690,6 +690,8 @@ ALL_WANTED = dict.fromkeys(["i1", "i6", "i20", "i21"], WANTED)
         ("c61q8a.pdf", "21", SAMPLE_RELEASE),
         ("daace6q1.pdf", "21", "a0b1c2"),
         ("daace6q1.pdf", "21", SAMPLE_RELEASE + ".1"),
+        ("daace6q1.pdf", "21", "Sample v21.0 (2026)"),
+        ("daace6q1.pdf", "21", "Sample.v21.5th.Anniversary"),
     ],
 )
 def test_digits_in_an_obfuscated_name_mean_nothing(tmp_path, name, volume, nzb_name):
@@ -721,6 +723,10 @@ def test_digits_in_an_obfuscated_name_mean_nothing(tmp_path, name, volume, nzb_n
         (["abc#12.pdf"], {}),
         (["daace6q1.pdf"], {"nzb_name": "Sample.v21.2026.Digital#12"}),
         (["daace6q1.pdf"], {"nzb_name": "Sample #12 v21"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample v21.5 (2026) (Digital)"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample.v21.5.2026.Digital"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample v21-22 (2026)"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample v21_5"}),
     ],
 )
 def test_an_obfuscated_file_is_not_guessed(tmp_path, names, options):
