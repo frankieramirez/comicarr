@@ -112,6 +112,21 @@ def volume_rows(comic_id):
     return [dict(row) for row in rows or ()]
 
 
+def covered_chapter_ids(comic_id):
+    """Find chapters in owned volumes using the series' full chapter roster."""
+    from comicarr.app.manga.coverage import volume_ranges
+
+    rows = volume_rows(comic_id)
+    owned = covering_volumes({row["VolumeNumber"]: row["Status"] for row in rows})
+    if not owned:
+        return set()
+    chapters = db.select_all(
+        select(issues.c.IssueID, issues.c.ChapterNumber, issues.c.VolumeNumber).where(issues.c.ComicID == comic_id)
+    )
+    ranges = volume_ranges(chapters, rows)
+    return {issue_id for number in owned for issue_id in ranges.get(number, {}).get("chapters", ())}
+
+
 # The Status of a row that only carries an operator's end chapter for a
 # volume the library neither owns nor has grabbed.
 NOT_OWNED = ""

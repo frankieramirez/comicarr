@@ -67,6 +67,7 @@ from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.ddl import external_server as exs
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
 from comicarr.app.library import filechecker
+from comicarr.app.manga import volumes as manga_volumes
 from comicarr.app.notifications import service as notifiers
 from comicarr.app.search import diagnostics as search_diagnostics
 from comicarr.app.search import failures as search_failures
@@ -133,6 +134,9 @@ def _wanted_candidate_rows(table, statuses, *extra_conditions):
             table,
             comics.c.Status.label("SeriesStatus"),
             comics.c.ComicID.label("SeriesComicID"),
+            series_kind.manga_sql_clause(comics.c.ComicID, comics.c.ContentType, comics.c.ContentKindSetBy).label(
+                "SeriesIsManga"
+            ),
         )
         .select_from(table.outerjoin(comics, comics.c.ComicID == table.c.ComicID))
         .where(table.c.Status.in_(statuses), *extra_conditions)
@@ -1940,7 +1944,15 @@ def searchforissue(
                             issues_1 = _wanted_candidate_rows(issues, ["Wanted", "Failed"])
                         else:
                             issues_1 = _wanted_candidate_rows(issues, ["Wanted"])
+                        covered_chapters = set()
+                        for comic_id in {row["ComicID"] for row in issues_1 if row["SeriesIsManga"]}:
+                            covered_chapters.update(manga_volumes.covered_chapter_ids(comic_id))
+
                         for iss in issues_1:
+                            if iss["IssueID"] in covered_chapters:
+                                if rsschecker:
+                                    rss_ineligible_ids.append(iss["IssueID"])
+                                continue
                             checkit = searchforissue_checker(
                                 iss["IssueID"],
                                 iss["ReleaseDate"],
