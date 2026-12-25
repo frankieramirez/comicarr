@@ -64,7 +64,7 @@ MAX_TEN_PX_UPPERCASE = 6
 SIZE_RE = re.compile(r"(?<![\w-])text-\[(\d+(?:\.\d+)?)px\]")
 SIZE_STEPS = frozenset({"11", "13", "15"})
 # ``text-[Npx]`` usages off the steps. This number only ever shrinks.
-MAX_OFF_STEP_SIZES = 163
+MAX_OFF_STEP_SIZES = 162
 
 
 def _off_step_sizes() -> list[tuple[str, str]]:

@@ -91,21 +91,41 @@ describe("Prowlarr settings", () => {
     ).toBe(true);
   });
 
-  it("warns when torrent search is off", () => {
-    renderSettings({ enable_prowlarr: true }, { enable_torrent_search: false });
-
-    expect(screen.getByRole("alert").textContent).toContain(
-      "Torrent search is off",
+  it("enables torrent search from settings", async () => {
+    const changes: Array<[string, unknown]> = [];
+    const user = userEvent.setup();
+    render(
+      createElement(ProwlarrSettings, {
+        config: { enable_torrent_search: false },
+        formData: { enable_prowlarr: true },
+        onChange: (key, value) => changes.push([key, value]),
+      }),
     );
+
+    const toggle = screen.getByRole<HTMLInputElement>("checkbox", {
+      name: /enable torrent search/i,
+    });
+    expect(toggle.checked).toBe(false);
+    await user.click(toggle);
+    expect(changes).toEqual([["enable_torrent_search", true]]);
   });
 
-  it("does not warn about torrent search when Usenet indexers are included", () => {
+  it("keeps Usenet opt-in separate from torrent search", () => {
     renderSettings(
       { enable_prowlarr: true, prowlarr_usenet: true },
       { enable_torrent_search: false },
     );
 
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.getByRole<HTMLInputElement>("checkbox", {
+        name: /enable torrent search/i,
+      }).checked,
+    ).toBe(false);
+    expect(
+      screen.getByRole<HTMLInputElement>("checkbox", {
+        name: /include usenet indexers/i,
+      }).checked,
+    ).toBe(true);
   });
 
   it("saves the Usenet opt-in", async () => {

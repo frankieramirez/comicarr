@@ -3,7 +3,6 @@ import { Trans } from "@lingui/react/macro";
 import { useState } from "react";
 import { CheckCircle2, Loader2, XCircle, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Callout } from "@/components/ui/callout";
 import { apiRequest } from "@/lib/api";
 import { SettingGroup } from "./SettingGroup";
 import { SettingField } from "./SettingField";
@@ -51,6 +50,9 @@ export function ProwlarrSettings({
   const [testResult, setTestResult] = useState<ProwlarrTestResult | null>(null);
 
   const enabled = Boolean(formData.enable_prowlarr);
+  const searchTorrents = Boolean(
+    formData.enable_torrent_search ?? config.enable_torrent_search,
+  );
   const host = formData.prowlarr_host ?? "";
   const apiKey = formData.prowlarr_apikey ?? "";
   const canTest =
@@ -94,6 +96,15 @@ export function ProwlarrSettings({
         onChange={(value) => onChange("enable_prowlarr", value)}
         helpText={t`Torrent results come from a provider named Prowlarr. You can remove the separate Torznab indexers you copied from it.`}
       />
+      <SettingField
+        label={t`Enable torrent search`}
+        type="checkbox"
+        checked={searchTorrents}
+        onChange={(value) =>
+          onChange("enable_torrent_search", value as boolean)
+        }
+        helpText={t`Send selected torrent releases to the configured download client.`}
+      />
       {enabled && (
         <SettingField
           label={t`Include Usenet indexers`}
@@ -103,18 +114,6 @@ export function ProwlarrSettings({
           helpText={t`Usenet results come from a provider named Prowlarr (Usenet) and go to your Usenet download client. Turn this on only if you remove the same indexers from Usenet indexers below, or each search hits them twice.`}
         />
       )}
-      {enabled &&
-        !formData.prowlarr_usenet &&
-        config.enable_torrent_search === false && (
-          <Callout tone="warning" className="text-[12px]">
-            <Trans>
-              Torrent search is off and Usenet indexers are not included, so
-              Prowlarr won't be searched. Turn on Include Usenet indexers, or
-              set enable_torrent_search under [Torrents] in the config file
-              shown in the Settings header.
-            </Trans>
-          </Callout>
-        )}
       <SettingField
         label={t`Prowlarr URL`}
         value={host}
