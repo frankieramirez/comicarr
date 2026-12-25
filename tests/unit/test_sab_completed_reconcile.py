@@ -17,11 +17,13 @@ import types
 import pytest
 import requests
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 
+from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
-from comicarr.app.core.tables import issues, metadata, nzblog, pipeline_journal
-from comicarr.app.downloads import journal, recovery_classify, sab_reconcile
+from comicarr.app.core.tables import comics, failed, issues, metadata, nzblog, pipeline_journal
+from comicarr.app.downloads import handoff, journal, postprocessing, recovery_classify, sab_reconcile, service
 from comicarr.app.downloads.sab_reconcile import RetryPostProcessError
 from comicarr.app.downloads.sabnzbd import match_completed_slot, normalize_release_name
 
@@ -425,6 +427,279 @@ def test_failed_sab_job_without_failed_handling_is_terminalized(pp_queue, monkey
     assert _drain(pp_queue) == []
     assert journal.read_one(row["release_key"])["stage"] == journal.FAILED
     assert removed == [("SABnzbd_nzo_014", "Failed")]
+
+
+@pytest.fixture
+def grab(tmp_path, monkeypatch):
+    """Issue 14 was grabbed from Beta, and SABnzbd failed that job.
+
+    ``history`` lists the download history's rows as (issue, indexer, release id).
+    Returns the grab and the retries it leads to.
+    """
+    config = runtime.current().config
+    for name in ("FAILED_DOWNLOAD_HANDLING", "FAILED_AUTO"):
+        monkeypatch.setattr(config, name, True, raising=False)
+    monkeypatch.setattr(runtime.current(), "acquisition_workers_blocked", False)
+    monkeypatch.setattr("comicarr.app.downloads.recovery._ENQUEUE_THROTTLE_SECONDS", 0)
+    monkeypatch.setattr("comicarr.app.downloads.sabnzbd.SABnzbd.remove_history", lambda self, *args: None)
+    monkeypatch.setattr(
+        "comicarr.app.downloads.sabnzbd.SABnzbd.historycheck",
+        lambda self, nzbinfo, **kwargs: {
+            "status": True,
+            "failed": True,
+            "name": "Absolute.Superman.014",
+            "location": str(tmp_path),
+        },
+    )
+    retries = []
+    monkeypatch.setattr("comicarr.app.search.commands.enqueue_failed_download_retry", retries.append)
+    key = "14|beta"
+
+    def _grab(history=(("15", "Beta", "other-id"), ("14", "Alpha", "Alpha-id"), ("14", "Beta", "Beta-id"))):
+        assert ensure_acquisition_schema(get_engine()).ready
+        name = {"ComicID": "C14", "ComicName": "Absolute Superman"}
+        with get_engine().begin() as conn:
+            conn.execute(comics.insert().values(ComicYear="2024", **name))
+            conn.execute(issues.insert().values(IssueID="14", Issue_Number="14", Status="Snatched", **name))
+            for issue, indexer, release in history:
+                conn.execute(
+                    nzblog.insert().values(
+                        IssueID=issue, PROVIDER=indexer, ID=release, NZBName="Absolute.Superman.0%s" % issue
+                    )
+                )
+        payload = {
+            "issueid": "14",
+            "comicid": "C14",
+            "provider": "Beta (newznab)",
+            "nzbname": "Absolute.Superman.014",
+        }
+        fields = {"issueid": "14", "provider": "Beta (newznab)", "nzbname": "Absolute.Superman.014"}
+        handoff.reserve(key, "sabnzbd", payload, **fields)
+        handoff.record_acceptance(
+            key, "sabnzbd", {"status": True, "nzo_id": "SABnzbd_nzo_014"}, payload=payload, **fields
+        )
+        return key
+
+    return types.SimpleNamespace(make=_grab, retries=retries)
+
+
+def _failed_releases():
+    with get_engine().connect() as conn:
+        status = conn.execute(select(issues.c.Status)).scalar_one()
+        return status, [(row["Provider"], row["ID"]) for row in conn.execute(select(failed)).mappings()]
+
+
+def _run_sweep(key, pp_queue):
+    assert sab_reconcile.reconcile_completed_sab_downloads()["enqueued"] == 1
+    [item] = _drain(pp_queue)
+    return postprocessing.run(item)
+
+
+def _run_retry(key, pp_queue):
+    assert sab_reconcile.retry_postprocess(key)["success"] is True
+    [item] = _drain(pp_queue)
+    return postprocessing.run(item)
+
+
+def _run_recovery(key, pp_queue):
+    assert sab_reconcile.reconcile_completed_sab_downloads()["enqueued"] == 1
+    [item] = _drain(pp_queue)
+    assert journal.record_transition(key, journal.POST_PROCESSING, payload=item, issueid="14")
+    return postprocessing.recover(key)
+
+
+def _run_after_a_restart(key, pp_queue):
+    """The job failed while Comicarr was down."""
+    from comicarr.app.downloads import recovery
+
+    recovery.replay_pipeline()
+    [item] = _drain(pp_queue)
+    return postprocessing.run(item)
+
+
+def _run_after_a_restart_during_the_download(key, pp_queue):
+    """The monitor item is rebuilt from the journal, and sees the job fail later."""
+    from comicarr.app.downloads import recovery, sabnzbd
+
+    client = sabnzbd.SABnzbd
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(client, "queuecheck", lambda self, nzo_id, ignore_category=False: True)
+        patch.setattr(runtime.current(), "nzb_queue", queue_module.Queue(), raising=False)
+        recovery.replay_pipeline()
+        [item] = _drain(runtime.current().nzb_queue)
+        nzstat = {**client({}).historycheck(item), "download_info": item["download_info"]}
+        nzstat.update(issueid=item["issueid"], comicid=item["comicid"], apicall=True, ddl=False)
+        service.cdh_monitor(runtime.current().nzb_queue, item, nzstat)
+    [item] = _drain(pp_queue)
+    return postprocessing.run(item)
+
+
+def _run_with_only_the_indexer_name(key, pp_queue):
+    assert sab_reconcile.reconcile_completed_sab_downloads()["enqueued"] == 1
+    [item] = _drain(pp_queue)
+    return postprocessing.run({**item, "download_info": {"provider": "Beta (newznab)"}})
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        _run_sweep,
+        _run_retry,
+        _run_recovery,
+        _run_after_a_restart,
+        _run_after_a_restart_during_the_download,
+        _run_with_only_the_indexer_name,
+    ],
+)
+def test_a_failed_job_is_blocked_under_its_own_indexer_and_searched_again(grab, pp_queue, route):
+    """The journal row has no indexer id, and another grab of this issue used the same name."""
+    key = grab.make()
+
+    route(key, pp_queue)
+
+    assert _failed_releases() == ("Failed", [("Beta", "Beta-id")])
+    assert [retry["issueid"] for retry in grab.retries] == ["14"]
+    assert journal.read_one(key)["stage"] == journal.FAILED
+
+
+@pytest.mark.parametrize(
+    "own_row", [[], [("14", "Beta", None)], [("14", "Beta (newznab)", "old-id"), ("14", "Beta", "Beta-id")]]
+)
+def test_a_failed_job_without_a_known_release_blocks_no_other(grab, pp_queue, own_row):
+    key = grab.make(history=[("14", "Alpha", "Alpha-id"), *own_row])
+
+    _run_sweep(key, pp_queue)
+
+    assert _failed_releases() == ("Snatched", [])
+    assert grab.retries == []
+    assert journal.read_one(key)["stage"] == journal.MANUAL_REVIEW
+
+
+def test_a_journal_row_without_an_indexer_matches_no_history_row(grab):
+    grab.make(history=[("16", "", "unknown-id")])
+    _insert_journal("16|", journal.DOWNLOADED, payload={"issueid": "16"}, issueid="16")
+
+    assert service._grabbed_release({"journal_release_key": "16|"}) == {}
+
+
+@pytest.fixture
+def pack(grab):
+    """Issues 13 and 14 came from one release; 14 is the one that failed."""
+    grab.key = grab.make(history=[("13", "Beta", "Beta-id"), ("14", "Beta", "Beta-id")])
+    with get_engine().begin() as conn:
+        conn.execute(nzblog.update().values(NZBName="Absolute.Superman.014"))
+        name = {"ComicID": "C14", "ComicName": "Absolute Superman"}
+        conn.execute(issues.insert().values(IssueID="13", Issue_Number="13", Status="Snatched", **name))
+    return grab
+
+
+def _issue_statuses():
+    with get_engine().connect() as conn:
+        rows = dict(conn.execute(select(issues.c.IssueID, issues.c.Status)).all())
+        return rows, [row["IssueID"] for row in conn.execute(select(failed)).mappings()]
+
+
+def test_a_failed_pack_job_marks_the_issue_it_was_grabbed_for(pack, pp_queue):
+    _run_sweep(pack.key, pp_queue)
+
+    assert _issue_statuses() == ({"13": "Snatched", "14": "Failed"}, ["14"])
+    assert [retry["issueid"] for retry in pack.retries] == ["14"]
+    assert journal.read_one(pack.key)["stage"] == journal.FAILED
+
+
+@pytest.mark.parametrize("issueid, marked", [("14", "14"), (None, "13")])
+def test_failed_handling_finds_the_history_row_of_a_known_issue(pack, issueid, marked):
+    """Without an issue, the release name alone still finds a row."""
+    from comicarr.app.downloads.failed import FailedProcessor
+
+    FailedProcessor(
+        nzb_name="Absolute.Superman.014",
+        nzb_folder="/x",
+        id="Beta-id",
+        issueid=issueid,
+        comicid="C14",
+        prov="Beta",
+        queue=queue_module.Queue(),
+    ).Process()
+
+    assert _issue_statuses()[1] == [marked]
+
+
+@pytest.fixture
+def renamed(grab):
+    """The history row of this issue and indexer has another release name."""
+    grab.key = grab.make()
+    with get_engine().begin() as conn:
+        conn.execute(nzblog.update().values(NZBName="Another.Release"))
+    return grab
+
+
+def test_failed_handling_that_stops_goes_to_review_at_once(renamed, pp_queue):
+    _run_sweep(renamed.key, pp_queue)
+
+    assert _failed_releases() == ("Snatched", [])
+    assert renamed.retries == []
+    assert journal.read_one(renamed.key)["stage"] == journal.MANUAL_REVIEW
+
+
+def test_failed_handling_of_a_followed_download_still_waits_when_it_stops(renamed, pp_queue):
+    """The queue monitor's item names the release itself."""
+    assert sab_reconcile.reconcile_completed_sab_downloads()["enqueued"] == 1
+    [item] = _drain(pp_queue)
+
+    postprocessing.run({**item, "download_info": {"provider": "Beta", "id": "Beta-id"}})
+
+    assert journal.read_one(renamed.key)["stage"] == journal.POST_PROCESSING
+
+
+def test_a_failed_job_without_automatic_retry_needs_no_review(grab, pp_queue, monkeypatch):
+    monkeypatch.setattr(runtime.current().config, "FAILED_AUTO", False)
+    key = grab.make()
+
+    _run_sweep(key, pp_queue)
+
+    assert _failed_releases() == ("Failed", [("Beta", "Beta-id")])
+    assert grab.retries == []
+    assert journal.read_one(key)["stage"] == journal.FAILED
+
+
+def test_a_retry_is_not_lost_when_the_journal_cannot_be_read_afterwards(grab, pp_queue, monkeypatch):
+    key = grab.make()
+    read_one = journal.read_one
+
+    def unreadable_once_failed(release_key):
+        row = read_one(release_key)
+        if row and row["stage"] == journal.FAILED:
+            raise OperationalError("SELECT", {}, Exception("database is locked"))
+        return row
+
+    monkeypatch.setattr(journal, "read_one", unreadable_once_failed)
+
+    _run_sweep(key, pp_queue)
+
+    assert _failed_releases() == ("Failed", [("Beta", "Beta-id")])
+    assert [retry["issueid"] for retry in grab.retries] == ["14"]
+    assert read_one(key)["stage"] == journal.FAILED
+
+
+def test_a_failed_job_that_names_its_indexer_needs_no_history(monkeypatch):
+    seen = {}
+
+    class Processor:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+
+        def Process(self):
+            pass
+
+    monkeypatch.setattr("comicarr.app.downloads.failed.FailedProcessor", Processor)
+    monkeypatch.setattr(service, "_grabbed_release", lambda item: pytest.fail("looked up the history"))
+
+    service.run_failed_processor(
+        {"nzb_name": "x", "nzb_folder": "/x", "download_info": {"provider": "Beta", "id": "Beta-id"}}
+    )
+
+    assert (seen["prov"], seen["id"]) == ("Beta", "Beta-id")
 
 
 def test_losing_the_transition_does_not_queue_a_second_item(pp_queue, tmp_path, monkeypatch):
