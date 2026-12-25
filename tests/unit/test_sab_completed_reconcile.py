@@ -17,6 +17,7 @@ import types
 import pytest
 import requests
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
 from comicarr.app.core import runtime
@@ -622,6 +623,63 @@ def test_failed_handling_finds_the_history_row_of_a_known_issue(pack, issueid, m
     ).Process()
 
     assert _issue_statuses()[1] == [marked]
+
+
+@pytest.fixture
+def renamed(grab):
+    """The history row of this issue and indexer has another release name."""
+    grab.key = grab.make()
+    with get_engine().begin() as conn:
+        conn.execute(nzblog.update().values(NZBName="Another.Release"))
+    return grab
+
+
+def test_failed_handling_that_stops_goes_to_review_at_once(renamed, pp_queue):
+    _run_sweep(renamed.key, pp_queue)
+
+    assert _failed_releases() == ("Snatched", [])
+    assert renamed.retries == []
+    assert journal.read_one(renamed.key)["stage"] == journal.MANUAL_REVIEW
+
+
+def test_failed_handling_of_a_followed_download_still_waits_when_it_stops(renamed, pp_queue):
+    """The queue monitor's item names the release itself."""
+    assert sab_reconcile.reconcile_completed_sab_downloads()["enqueued"] == 1
+    [item] = _drain(pp_queue)
+
+    postprocessing.run({**item, "download_info": {"provider": "Beta", "id": "Beta-id"}})
+
+    assert journal.read_one(renamed.key)["stage"] == journal.POST_PROCESSING
+
+
+def test_a_failed_job_without_automatic_retry_needs_no_review(grab, pp_queue, monkeypatch):
+    monkeypatch.setattr(runtime.current().config, "FAILED_AUTO", False)
+    key = grab.make()
+
+    _run_sweep(key, pp_queue)
+
+    assert _failed_releases() == ("Failed", [("Beta", "Beta-id")])
+    assert grab.retries == []
+    assert journal.read_one(key)["stage"] == journal.FAILED
+
+
+def test_a_retry_is_not_lost_when_the_journal_cannot_be_read_afterwards(grab, pp_queue, monkeypatch):
+    key = grab.make()
+    read_one = journal.read_one
+
+    def unreadable_once_failed(release_key):
+        row = read_one(release_key)
+        if row and row["stage"] == journal.FAILED:
+            raise OperationalError("SELECT", {}, Exception("database is locked"))
+        return row
+
+    monkeypatch.setattr(journal, "read_one", unreadable_once_failed)
+
+    _run_sweep(key, pp_queue)
+
+    assert _failed_releases() == ("Failed", [("Beta", "Beta-id")])
+    assert [retry["issueid"] for retry in grab.retries] == ["14"]
+    assert read_one(key)["stage"] == journal.FAILED
 
 
 def test_a_failed_job_that_names_its_indexer_needs_no_history(monkeypatch):

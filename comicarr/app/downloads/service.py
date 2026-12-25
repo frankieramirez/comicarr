@@ -2158,7 +2158,8 @@ def run_failed_processor(item):
     from comicarr.app.downloads import failed as failed_mod
 
     info = item["download_info"]
-    if "id" not in info:
+    from_history = "id" not in info
+    if from_history:
         # The SABnzbd sweep, startup recovery and "Retry post-processing" queue a
         # journal row, which has no indexer id; the download history has it. Without
         # exactly one history row for that indexer, the lookup below fails as before
@@ -2176,7 +2177,17 @@ def run_failed_processor(item):
         journal_release_key=item.get("journal_release_key"),
         fail_cause=item.get("fail_cause"),
     ).Process()
-    return None if messages.empty() else messages.get_nowait()
+    message = None if messages.empty() else messages.get_nowait()
+    if from_history and postprocessing._mode(message) != "retry":
+        from comicarr.app.downloads import journal
+
+        # FailedProcessor can stop without a result, for example when the issue is
+        # gone. Nothing follows the download on these routes, so it goes to review
+        # now, as before, instead of after the re-drives run out. A retry is only
+        # asked for once the failure is recorded, and is always passed on.
+        if not journal.is_terminal(journal.read_one(item["journal_release_key"])["stage"]):
+            raise LookupError("failed download handling stopped for %s" % item["journal_release_key"])
+    return message
 
 
 def terminalize_unhandled_failed_download(item):
