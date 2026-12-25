@@ -763,7 +763,8 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
         month = naming_date[5:7].replace("-", "").strip()
     month_name = fullmonth(month) if month.isdigit() else None
     if month_name is None:
-        month_name = "None"
+        # Empty, not "None": a skipped "$monthname" would be cut down to "name" by "$month".
+        month_name = ""
 
     if comversion is None:
         comversion = "None"

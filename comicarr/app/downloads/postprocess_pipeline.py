@@ -1279,7 +1279,8 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     logger.fdebug("%s Issue Year : %s" % (module, issueyear))
     month_name = common_dates.fullmonth(month) if month.isdigit() else None
     if month_name is None:
-        month_name = "None"
+        # Empty, not "None": a skipped "$monthname" would be cut down to "name" by "$month".
+        month_name = ""
     publisher = comicnzb["ComicPublisher"]
     run.narrate("Publisher: %s" % publisher)
     logger.fdebug("%s Publisher: %s" % (module, publisher))

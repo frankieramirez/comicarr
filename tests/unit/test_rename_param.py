@@ -150,6 +150,15 @@ def test_a_missing_cover_date_takes_the_month_from_the_release_date(start, tmp_p
     assert _issue_3() == "Example Series 003 (December 12 2023).cbz"
 
 
+@pytest.mark.parametrize(
+    "release_date, year", [(None, "2024"), ("2023", "2023"), ("2023-00-20", "2023"), ("2023-13-20", "2023")]
+)
+def test_a_date_without_a_month_leaves_the_month_name_empty(start, tmp_path, release_date, year):
+    _undated(tmp_path, start, "$Series $Issue ($monthname $Year)", release_date=release_date)
+
+    assert _issue_3() == "Example Series 003 ( %s).cbz" % year
+
+
 def test_a_series_year_that_is_not_a_year_is_left_out(start, tmp_path):
     _undated(tmp_path, start, "$Series $Issue ($Year)", arc_year="None")
 
