@@ -27,6 +27,7 @@ from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import activity_events, comics, ddl_info, failed, issues, metadata, pipeline_journal
 from comicarr.app.downloads import getcomics, handoff, journal, service
+from comicarr.app.search import _pack_membership
 
 SECRET = "s3cr3tkey"
 INFO = (
@@ -316,14 +317,39 @@ def test_a_failed_part_of_a_split_post_does_not_queue_the_post_again(worker):
         '<li>Example Series Vol. %d #1-5 (2025) (50 MB) <a href="https://getcomics.example/dls/%d">Main Server</a></li>'
     )
     worker.page = _page("GC-Mega", "GC-Pixel") + "<h3>TPBs</h3><ul>" + part % (1, 1) + part % (2, 2) + "</ul>"
-    runtime.current().pack_issueids_dont_queue.update({"issue-2": "post-3"})
     worker.answers = {"GC-Mega": FAILS}
 
     worker.run(id="post-3", comicinfo=[{"pack": True, "booktype": "TPB"}], pack=True)
 
     assert worker.tried == ["GC-Mega"]
     assert {row["ID"]: row["status"] for row in _rows(ddl_info)} == {"post-3": "Failed"}
-    assert _statuses()["issue-2"] == "Skipped"
+
+
+@pytest.mark.parametrize("parts", [FAILS, None], ids=["every-download-fails", "only-the-last-fails"])
+def test_a_split_pack_keeps_its_issues_snatched_when_a_download_fails(worker, parts):
+    """One download cannot tell which issues the others brought, so nothing is released."""
+    part = '<li>Example Series Vol. %d #1-5 (2025) (50 MB) <a href="' + LINKS["GC-Main"][1] + '">Main Server</a></li>'
+    worker.page = _page("GC-Mega") + "<h3>TPBs</h3><ul>" + part % 1 + part % 2 + "</ul>"
+    worker.answers = {"GC-Main": parts or (lambda: worker.file("Part.cbz")), "GC-Mega": FAILS}
+    with get_engine().begin() as conn:
+        for number in (1, 2, 3):
+            conn.execute(
+                update(issues).where(issues.c.IssueID == "issue-%d" % number).values(Int_IssueNumber=number * 1000)
+            )
+    claimed = _pack_membership.issue_find_ids("Example Series", "comic-1", "1-3", "1", "post")
+    assert set(runtime.current().pack_issueids_dont_queue.values()) == {"post"}
+    pack = {"pack": True, "pack_numbers": "1-3", "pack_issuelist": claimed}
+    gc = getcomics.GC(comicid="comic-1", issueid="issue-1")
+    gc.loadsite("post", "https://getcomics.example/post")
+    queued = gc.parse_downloadresults(
+        "post", "https://getcomics.example/post", [{"pack": True, "booktype": "TPB"}], pack
+    )
+    assert queued["queued_ids"] == ["post-1", "post-2", "post-3"]
+
+    service._ddl_downloader_loop(worker.queue, worker.link_type_failure, {"value": None})
+
+    assert worker.tried == ["GC-Main", "GC-Main", "GC-Mega"]
+    assert _statuses() == {"issue-1": "Wanted", "issue-2": "Snatched", "issue-3": "Snatched"}
 
 
 def test_a_mirror_whose_request_fails_counts_as_a_failed_mirror(worker, caplog):
@@ -354,7 +380,7 @@ class _BrokenPage:
     [
         requests.ConnectionError("offline"),
         _BrokenPage(),
-        SimpleNamespace(status_code=503, content=b"<html>busy</html>"),
+        SimpleNamespace(status_code=503, close=lambda: None),
     ],
     ids=["offline", "breaks-off", "error-page"],
 )
@@ -584,6 +610,25 @@ def test_a_failed_pack_releases_only_the_issues_it_still_holds(worker):
     worker.run(comicinfo=[{"pack": True, "booktype": None}], pack=True)
 
     assert _statuses() == {"issue-1": "Wanted", "issue-2": "Skipped", "issue-3": "Downloaded"}
+
+
+def test_a_pack_releases_its_issues_before_it_is_marked_failed(worker, monkeypatch):
+    upsert = service.db.upsert
+
+    def stop_at_failed(table, values, keys):
+        if table == "ddl_info" and values.get("status") == "Failed":
+            raise SystemExit
+        return upsert(table, values, keys)
+
+    monkeypatch.setattr(service.db, "upsert", stop_at_failed)
+    runtime.current().pack_issueids_dont_queue.update({"issue-1": "post", "issue-2": "post"})
+    worker.page = _page("GC-Mega")
+    worker.answers = {"GC-Mega": FAILS}
+
+    with pytest.raises(SystemExit):
+        worker.run(comicinfo=[{"pack": True, "booktype": None}], pack=True)
+
+    assert _statuses()["issue-2"] == "Skipped"
 
 
 @pytest.mark.parametrize(

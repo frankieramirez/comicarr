@@ -277,11 +277,12 @@ class GC(object):
         self.cookie_receipt()
         t = self.session.get(link, verify=True, headers=self.headers, stream=True, timeout=(30, 30))
 
-        # Read all of it first: a page that breaks off or an error page must not replace a saved one.
-        page = t.content
         if t.status_code >= 400 and os.path.exists(title + ".html"):
             logger.warn("[DDL] GetComics answered %s for id=%s; using the saved page" % (t.status_code, id))
+            t.close()
             return
+        # Read all of it first: a page that breaks off must not replace a saved one.
+        page = t.content
         with open(title + ".html", "wb") as f:
             f.write(page)
 
