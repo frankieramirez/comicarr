@@ -121,7 +121,7 @@ _KEYS: tuple[ConfigKey, ...] = (
     ConfigKey("FFTONEWCOM_DIR", bool, "Update", False),
     ConfigKey("INTERFACE", str, "General", "carbon"),
     ConfigKey("MOVE_FILES", bool, "General", False),
-    ConfigKey("RENAME_FILES", bool, "General", False),
+    ConfigKey("RENAME_FILES", bool, "General", False, readable=True, writable=True),
     ConfigKey("FOLDER_FORMAT", str, "General", "$Series ($Year)", readable=True, writable=True),
     ConfigKey("FILE_FORMAT", str, "General", "$Series $Annual $Issue ($Year)", readable=True, writable=True),
     ConfigKey("REPLACE_SPACES", bool, "General", False, readable=True, writable=True),

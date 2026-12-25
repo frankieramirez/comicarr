@@ -5901,6 +5901,10 @@ msgstr "الاسم (أ-ي)"
 msgid "Name (Z-A)"
 msgstr "الاسم (ي-أ)"
 
+#: src/components/settings/MediaManagementTab.tsx
+msgid "Name downloaded comic issues with the File Format pattern. When off, they keep their downloaded name, except for characters that are unsafe in file names."
+msgstr "تسمية أعداد القصص المصورة المنزّلة باستخدام نمط تنسيق الملف. عند الإيقاف، تحتفظ باسمها عند التنزيل، باستثناء الأحرف غير الآمنة في أسماء الملفات."
+
 #: src/pages/ImportPage.tsx
 msgid "Needs a pick"
 msgstr "يحتاج إلى اختيار"
@@ -7478,6 +7482,10 @@ msgstr "إعادة تسمية"
 #: src/pages/ChatPage.tsx
 msgid "Rename chat"
 msgstr "إعادة تسمية الدردشة"
+
+#: src/components/settings/MediaManagementTab.tsx
+msgid "Rename downloaded files"
+msgstr "إعادة تسمية الملفات المنزّلة"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Rename files on import"

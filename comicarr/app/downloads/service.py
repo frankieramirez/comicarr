@@ -590,7 +590,7 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
         seriesyear = issuenzb["SeriesYear"]
         arcdir = filesafe(issuenzb["StoryArc"])
         if runtime.current().config.REPLACE_SPACES:
-            arcdir = arcdir.replace(" ", runtime.current().config.REPLACE_CHAR)
+            arcdir = arcdir.replace(" ", runtime.current().config.REPLACE_CHAR or "_")
         if runtime.current().config.STORYARCDIR:
             if runtime.current().config.STORYARC_LOCATION is None:
                 storyarcd = os.path.join(runtime.current().config.DESTINATION_DIR, "StoryArcs", arcdir)
@@ -753,9 +753,10 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
     if runtime.current().config.UNICODE_ISSUENUMBER:
         prettycomiss = unicodeissue
 
+    issuedate = issuedate or ""
     issueyear = issuedate[:4]
     month = issuedate[5:7].replace("-", "").strip()
-    month_name = fullmonth(month)
+    month_name = fullmonth(month) if month else None
     if month_name is None:
         month_name = "None"
 
@@ -822,19 +823,14 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
         "$Annual": "Annual",
     }
 
-    extensions = (".cbr", ".cbz", ".cb7")
-    if ofilename.lower().endswith(extensions):
-        path, ext = os.path.splitext(ofilename)
+    stem, ext = os.path.splitext(ofilename)
 
     if runtime.current().config.FILE_FORMAT == "":
-        if ofilename.lower().endswith(extensions):
-            nfilename = ofilename[:-4]
-        else:
-            nfilename = ofilename
+        nfilename = stem
     else:
         nfilename = replace_all(chunk_file_format, file_values)
         if runtime.current().config.REPLACE_SPACES:
-            nfilename = nfilename.replace(" ", runtime.current().config.REPLACE_CHAR)
+            nfilename = nfilename.replace(" ", runtime.current().config.REPLACE_CHAR or "_")
 
     nfilename = re.sub(r"[\,\:]", "", nfilename) + ext.lower()
 

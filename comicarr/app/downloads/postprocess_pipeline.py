@@ -1552,7 +1552,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     else:
         nfilename = common_strings.replace_all(chunk_file_format, file_values)
         if config.REPLACE_SPACES:
-            nfilename = nfilename.replace(" ", config.REPLACE_CHAR)
+            nfilename = nfilename.replace(" ", config.REPLACE_CHAR or "_")
     nfilename = re.sub("[\\,\\:\\?\"']", "", nfilename)
     nfilename = re.sub(r"[\/\*]", "-", nfilename)
     if ml is not None and ml["ForcedMatch"] is True:

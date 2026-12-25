@@ -105,6 +105,13 @@ export function MediaManagementTab({
           placeholder={t`$Series ($Year)`}
         />
         <SettingField
+          label={t`Rename downloaded files`}
+          type="checkbox"
+          checked={formData.rename_files ?? false}
+          onChange={(v) => onChange("rename_files", v)}
+          helpText={t`Name downloaded comic issues with the File Format pattern. When off, they keep their downloaded name, except for characters that are unsafe in file names.`}
+        />
+        <SettingField
           label={t`File Format`}
           value={formData.file_format || ""}
           onChange={(v) => onChange("file_format", v)}

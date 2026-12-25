@@ -5901,6 +5901,10 @@ msgstr "Nom (A-Z)"
 msgid "Name (Z-A)"
 msgstr "Nom (Z-A)"
 
+#: src/components/settings/MediaManagementTab.tsx
+msgid "Name downloaded comic issues with the File Format pattern. When off, they keep their downloaded name, except for characters that are unsafe in file names."
+msgstr "Nomme les numéros de comics téléchargés selon le modèle de Format de fichier. Si cette option est désactivée, ils gardent leur nom de téléchargement, sauf les caractères risqués dans un nom de fichier."
+
 #: src/pages/ImportPage.tsx
 msgid "Needs a pick"
 msgstr "Choix requis"
@@ -7478,6 +7482,10 @@ msgstr "Renommer"
 #: src/pages/ChatPage.tsx
 msgid "Rename chat"
 msgstr "Renommer le chat"
+
+#: src/components/settings/MediaManagementTab.tsx
+msgid "Rename downloaded files"
+msgstr "Renommer les fichiers téléchargés"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Rename files on import"
