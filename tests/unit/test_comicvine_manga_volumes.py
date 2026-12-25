@@ -52,6 +52,8 @@ RELEASES = [
     "Kodansha.-.Example.Vol.05.2026.HYBRID.MANGA.eBook-21A1",
     "TOKYOPOP.-.Example.Vol.05.Manga.2026.Retail.Comic.eBook-Group",
     "Example.v05.(2025).(Digital).(Group)",
+    "VIZ.Media-Example.Vol.05.2025.HYBRID.MANGA",
+    "Kodansha-Example.Vol.05.2025.HYBRID.MANGA",
 ]
 
 
@@ -233,7 +235,7 @@ def _by_words(query, title):
 def test_interactive_search_accepts_the_names_releases_use(indexer, publisher):
     _set(comics, ComicPublisher=publisher)
     others = {"viz", "kodansha", "tokyopop"} - {publisher.split()[0].lower()}
-    indexer.titles = [name for name in RELEASES if name.split(".")[0].lower() not in others]
+    indexer.titles = [name for name in RELEASES if re.split("[.-]", name)[0].lower() not in others]
 
     assert _review() == dict.fromkeys(indexer.titles, "accepted.issue")
 
@@ -273,6 +275,7 @@ def test_only_a_year_is_split_off_the_volume(volume, parts):
                 "VIZ - Example v05",
                 "VIZ.Media.Example.Vol.05.2026.MANGA",
                 "VIZ.Media.-.Example.Vol.05.2026.MANGA",
+                "VIZ-Example.Vol.05.2026.MANGA",
             ],
             [
                 "Viz Super Example v05",
@@ -280,6 +283,8 @@ def test_only_a_year_is_split_off_the_volume(volume, parts):
                 "Vertical - Example v05",
                 "Other Example v05",
                 "Vizard Example v05",
+                "VizExample v05",
+                "VIZ.Media-Super.Example.Vol.05.2026.MANGA",
             ],
         ),
         (
@@ -314,6 +319,18 @@ def test_only_the_series_own_publisher_may_stand_before_the_title(indexer, publi
         **dict.fromkeys(accepted, "accepted.issue"),
         **dict.fromkeys(rejected, "rejected.series_mismatch"),
     }
+
+
+def test_a_hyphen_after_the_publisher_and_one_in_the_title_are_told_apart(indexer):
+    _set(comics, ComicName="One-Punch Man", ComicName_Filesafe="One-Punch Man", ComicPublisher="Viz")
+    _set(issues, ComicName="One-Punch Man")
+    indexer.titles = [
+        "VIZ.Media-One-Punch.Man.Vol.05.2016.HYBRID.MANGA",
+        "VIZ.Media.One-Punch.Man.Vol.05.2016.HYBRID.MANGA",
+        "One-Punch.Man.v05.2016.Digital",
+    ]
+
+    assert _review() == dict.fromkeys(indexer.titles, "accepted.issue")
 
 
 def test_a_series_named_like_its_publisher_is_still_found(indexer):

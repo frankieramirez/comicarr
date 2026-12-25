@@ -139,7 +139,7 @@ _PUBLISHER_GENERIC = "Media|Comics|Manga|Press|Entertainment"
 
 
 def _without_publisher(title, publisher):
-    """``title`` without the series' own publisher in front ("VIZ Media - ").
+    """``title`` without the series' own publisher in front ("VIZ Media - ", "VIZ Media-").
 
     The words before the publisher's first generic one are required: "Seven
     Seas" for "Seven Seas Entertainment". The rest is optional.
@@ -151,7 +151,7 @@ def _without_publisher(title, publisher):
     end = next((n for n, word in enumerate(words) if n and generic.fullmatch(word)), len(words))
     name, rest = (r"\s+".join(map(re.escape, part)) for part in (words[:end], words[end:]))
     optional = "%s|%s" % (rest, _PUBLISHER_GENERIC) if rest else _PUBLISHER_GENERIC
-    return re.sub(r"^%s\s+(?:(?:%s)\s+)?(?:-\s+)?(?=\S)" % (name, optional), "", title, count=1, flags=re.IGNORECASE)
+    return re.sub(r"^%s(?:\s+(?:%s))?(?:\s*-\s*|\s+)(?=\S)" % (name, optional), "", title, count=1, flags=re.IGNORECASE)
 
 
 # Books that number their volumes differently from the ordinary edition.
