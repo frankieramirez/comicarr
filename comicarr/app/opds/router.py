@@ -17,11 +17,13 @@ dedicated route returning ``application/atom+xml`` responses.
 
 import glob
 import os
+from decimal import Decimal, InvalidOperation
 from urllib.parse import quote, urlencode
 from xml.sax.saxutils import escape, quoteattr
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
+from sqlalchemy import func, select
 from starlette.responses import FileResponse
 
 from comicarr.app.common import dates as common_dates
@@ -29,7 +31,9 @@ from comicarr.app.common.library_roots import is_servable_library_file
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.context import AppContext, get_context
 from comicarr.app.core.security import require_opds_auth
-from comicarr.app.core.tables import annuals, comics, issues, readlist, snatched, storyarcs
+from comicarr.app.core.tables import annuals, comics, issues, manga_volumes, readlist, snatched, storyarcs
+from comicarr.app.imports.scanutil import COMIC_EXTENSIONS
+from comicarr.app.manga.volumes import COVERING
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.opds.service import comic_pages, mark_issue_read, open_archive, page_count, scale_image
 from comicarr.app.series import service as series_service
@@ -124,6 +128,16 @@ def _get_link(href=None, ltype=None, rel=None, title=None):
     return "<link %s/>" % " ".join(parts)
 
 
+def _file_media_type(extension):
+    return {
+        ".cbr": "application/x-cbr",
+        ".rar": "application/x-cbr",
+        ".cbz": "application/x-cbz",
+        ".zip": "application/x-cbz",
+        ".pdf": "application/pdf",
+    }.get(extension, "application/octet-stream")
+
+
 def _entry_xml(entry):
     """Render a single OPDS <entry> element.
 
@@ -147,14 +161,7 @@ def _entry_xml(entry):
         link_type = "application/atom+xml; profile=opds-catalog; kind=navigation"
     if rel == "file":
         ext = os.path.splitext(href.split("file=")[-1] if "file=" in href else href)[1].lower()
-        if ext in (".cbr", ".rar"):
-            mime = "application/x-cbr"
-        elif ext in (".cbz", ".zip"):
-            mime = "application/x-cbz"
-        elif ext == ".pdf":
-            mime = "application/pdf"
-        else:
-            mime = "application/octet-stream"
+        mime = entry.get("file_media_type") or _file_media_type(ext)
         lines.append(
             '  <link href=%s type=%s rel="http://opds-spec.org/acquisition"/>' % (quoteattr(href), quoteattr(mime))
         )
@@ -242,6 +249,46 @@ def _prev_link(href):
     return {"href": href, "type": _nav_link(), "rel": "previous"}
 
 
+def _owned_volume_files():
+    return (
+        manga_volumes.c.Status.in_(COVERING) & manga_volumes.c.Location.is_not(None) & (manga_volumes.c.Location != "")
+    )
+
+
+def _series_with_owned_volumes():
+    stmt = (
+        select(manga_volumes.c.ComicID, func.max(manga_volumes.c.updated_at).label("updated_at"))
+        .where(_owned_volume_files())
+        .group_by(manga_volumes.c.ComicID)
+    )
+    return {row["ComicID"]: row["updated_at"] for row in db.select_all(stmt)}
+
+
+def _volume_file(series_dir, location):
+    if not series_dir or not location or os.path.splitext(location)[1].lower() not in COMIC_EXTENSIONS:
+        return None
+    path = os.path.join(series_dir, location)
+    if is_servable_library_file(path, runtime.current().config) and os.path.isfile(path):
+        return path
+    return None
+
+
+def _volume_order(row):
+    number = row["VolumeNumber"]
+    try:
+        numeric = Decimal(number)
+        if numeric.is_finite():
+            return (0, -numeric, row["VolumeID"])
+    except InvalidOperation:
+        pass
+    return (1, Decimal(0), row["VolumeID"])
+
+
+def _volume_media_type(path):
+    extension = os.path.splitext(path)[1].lower()
+    return "application/x-cb7" if extension == ".cb7" else _file_media_type(extension)
+
+
 @router.get("/", dependencies=[Depends(require_opds_auth)])
 def opds_root(request: Request, ctx: AppContext = Depends(get_context)):
     """OPDS catalog root -- navigation feed."""
@@ -288,7 +335,8 @@ def opds_root(request: Request, ctx: AppContext = Depends(get_context)):
         )
 
     comics_list = series_service.havetotals()
-    count = sum(1 for c in comics_list if c["haveissues"] is not None and c["haveissues"] > 0)
+    owned_volumes = _series_with_owned_volumes()
+    count = sum(1 for c in comics_list if (c["haveissues"] or 0) > 0 or c["ComicID"] in owned_volumes)
     if count > -1:
         entries.append(
             {
@@ -376,14 +424,18 @@ def opds_publishers(
         publishers = [dict(row._mapping) for row in conn.execute(stmt)]
 
     comics_list = series_service.havetotals()
+    owned_volumes = _series_with_owned_volumes()
     for publisher in publishers:
         lastupdated = "0000-00-00"
         totaltitles = 0
         for comic in comics_list:
-            if comic["ComicPublisher"] == publisher["ComicPublisher"] and comic["haveissues"] > 0:
+            if comic["ComicPublisher"] == publisher["ComicPublisher"] and (
+                (comic["haveissues"] or 0) > 0 or comic["ComicID"] in owned_volumes
+            ):
                 totaltitles += 1
-                if comic["DateAdded"] > lastupdated:
-                    lastupdated = comic["DateAdded"]
+                updated = comic["DateAdded"] or owned_volumes.get(comic["ComicID"])
+                if updated:
+                    lastupdated = max(lastupdated, updated)
         if totaltitles > 0:
             entries.append(
                 {
@@ -420,13 +472,14 @@ def opds_all_titles(
     entries = []
 
     comics_list = series_service.havetotals()
+    owned_volumes = _series_with_owned_volumes()
     for comic in comics_list:
-        if comic["haveissues"] > 0:
+        if (comic["haveissues"] or 0) > 0 or comic["ComicID"] in owned_volumes:
             entries.append(
                 {
                     "title": "%s (%s) (comicID: %s)" % (comic["ComicName"], comic["ComicYear"], comic["ComicID"]),
                     "id": "comic:%s (%s) [%s]" % (comic["ComicName"], comic["ComicYear"], comic["ComicID"]),
-                    "updated": comic["DateAdded"],
+                    "updated": comic["DateAdded"] or owned_volumes.get(comic["ComicID"]) or common_dates.now(),
                     "content": "%s (%s)" % (comic["ComicName"], comic["ComicYear"]),
                     "href": _opds_url("comics", comic["ComicID"]),
                     "kind": "acquisition",
@@ -454,13 +507,16 @@ def opds_publisher(
     entries = []
 
     allcomics = series_service.havetotals()
+    owned_volumes = _series_with_owned_volumes()
     for comic in allcomics:
-        if comic["ComicPublisher"] == publisher and comic["haveissues"] > 0:
+        if comic["ComicPublisher"] == publisher and (
+            (comic["haveissues"] or 0) > 0 or comic["ComicID"] in owned_volumes
+        ):
             entries.append(
                 {
                     "title": "%s (%s)" % (comic["ComicName"], comic["ComicYear"]),
                     "id": "comic:%s (%s)" % (comic["ComicName"], comic["ComicYear"]),
-                    "updated": comic["DateAdded"],
+                    "updated": comic["DateAdded"] or owned_volumes.get(comic["ComicID"]) or common_dates.now(),
                     "content": "%s (%s)" % (comic["ComicName"], comic["ComicYear"]),
                     "href": _opds_url("comics", comic["ComicID"]),
                     "kind": "acquisition",
@@ -484,18 +540,16 @@ def opds_publisher(
 @router.get("/comics/{comic_id}", dependencies=[Depends(require_opds_auth)])
 def opds_comic(
     comic_id: str,
-    index: int = Query(0),
+    index: int = Query(0, ge=0),
     ctx: AppContext = Depends(get_context),
 ):
-    """OPDS comic detail -- issues for a specific comic."""
+    """OPDS series detail with manga volumes and individual issues."""
     opdsroot = _opds_root()
     page_size = _page_size()
     links = []
     entries = []
 
     with db.get_engine().connect() as conn:
-        from sqlalchemy import select
-
         stmt = select(comics).where(comics.c.ComicID == comic_id)
         result = [dict(row._mapping) for row in conn.execute(stmt)]
         comic = result[0] if result else None
@@ -503,15 +557,11 @@ def opds_comic(
         return _error_xml("Comic Not Found")
 
     with db.get_engine().connect() as conn:
-        from sqlalchemy import select
-
         stmt = select(issues).where(issues.c.ComicID == comic_id).order_by(issues.c.Int_IssueNumber.desc())
         issues_list = [dict(row._mapping) for row in conn.execute(stmt)]
 
     if runtime.current().config.ANNUALS_ON:
         with db.get_engine().connect() as conn:
-            from sqlalchemy import select
-
             stmt = select(annuals).where(annuals.c.ComicID == comic_id)
             annuals_list = [dict(row._mapping) for row in conn.execute(stmt)]
     else:
@@ -520,10 +570,30 @@ def opds_comic(
     for annual in annuals_list:
         issues_list.append(annual)
 
-    issues_list = [x for x in issues_list if x["Location"]]
-
-    if index <= len(issues_list):
-        subset = issues_list[index : (index + page_size)]
+    volumes = db.select_all(select(manga_volumes).where(manga_volumes.c.ComicID == comic_id, _owned_volume_files()))
+    available_volumes = [
+        volume
+        for volume in sorted(volumes, key=_volume_order)
+        if _volume_file(comic["ComicLocation"], volume["Location"])
+    ]
+    volume_locations = {volume["Location"] for volume in available_volumes}
+    issues_list = [issue for issue in issues_list if issue["Location"] and issue["Location"] not in volume_locations]
+    for volume in available_volumes[index : index + page_size]:
+        entries.append(
+            {
+                "title": f"{comic['ComicName']} Volume {volume['VolumeNumber']}",
+                "id": "urn:comicarr:manga-volume:" + volume["VolumeID"],
+                "updated": volume["updated_at"],
+                "href": _opds_url("volumes", volume["VolumeID"]),
+                "file_media_type": _volume_media_type(volume["Location"]),
+                "kind": "acquisition",
+                "rel": "file",
+            }
+        )
+    volume_count = len(available_volumes)
+    issue_start = max(0, index - volume_count)
+    if issue_start <= len(issues_list):
+        subset = issues_list[issue_start : issue_start + page_size - len(entries)]
         for issue in subset:
             if "DateAdded" in issue and issue["DateAdded"]:
                 updated = issue["DateAdded"]
@@ -584,7 +654,7 @@ def opds_comic(
     feed["updated"] = comic["DateAdded"]
     links.append(_start_link(opdsroot))
     links.append(_self_link(_opds_url("comics", comic_id, index=index or None)))
-    links.extend(_page_links(["comics", comic_id], index, page_size, len(issues_list)))
+    links.extend(_page_links(["comics", comic_id], index, page_size, volume_count + len(issues_list)))
 
     feed["links"] = links
     feed["entries"] = entries
@@ -766,6 +836,20 @@ def opds_issue(
         filename=filename,
         media_type="application/octet-stream",
     )
+
+
+@router.api_route("/volumes/{volume_id:path}", methods=["GET", "HEAD"], dependencies=[Depends(require_opds_auth)])
+def opds_volume(volume_id: str):
+    """Serve the registered file of an owned manga volume."""
+    volume = db.select_one(
+        select(manga_volumes.c.Location, comics.c.ComicLocation)
+        .join(comics, comics.c.ComicID == manga_volumes.c.ComicID)
+        .where(manga_volumes.c.VolumeID == volume_id, _owned_volume_files())
+    )
+    path = _volume_file(volume["ComicLocation"], volume["Location"]) if volume else None
+    if path is None:
+        raise HTTPException(404, "Manga volume unavailable.")
+    return FileResponse(path, filename=os.path.basename(path), media_type=_volume_media_type(path))
 
 
 @router.get("/stream/{issue_id}", dependencies=[Depends(require_opds_auth)])
