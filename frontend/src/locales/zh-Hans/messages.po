@@ -5902,8 +5902,8 @@ msgid "Name (Z-A)"
 msgstr "名称（Z-A）"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Name downloaded comic issues with the File Format pattern. When off, they keep their downloaded name, except for characters that are unsafe in file names."
-msgstr "使用文件格式模式命名已下载的漫画期号。关闭时，文件保留下载时的名称，但会去除文件名中不安全的字符。"
+msgid "Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them."
+msgstr "使用文件格式模式命名书库中漫画系列的已下载期号。关闭时，不对这些文件使用文件格式。"
 
 #: src/pages/ImportPage.tsx
 msgid "Needs a pick"

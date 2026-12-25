@@ -109,7 +109,7 @@ export function MediaManagementTab({
           type="checkbox"
           checked={formData.rename_files ?? false}
           onChange={(v) => onChange("rename_files", v)}
-          helpText={t`Name downloaded comic issues with the File Format pattern. When off, they keep their downloaded name, except for characters that are unsafe in file names.`}
+          helpText={t`Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them.`}
         />
         <SettingField
           label={t`File Format`}

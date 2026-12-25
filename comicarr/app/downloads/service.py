@@ -583,7 +583,6 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
 
     if arc:
         issuenum = issuenzb["IssueNumber"]
-        issuedate = issuenzb["IssueDate"]
         publisher = issuenzb["IssuePublisher"]
         series = issuenzb["ComicName"]
         seriesfilename = series
@@ -604,7 +603,6 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
         comversion = None
     else:
         issuenum = issuenzb["Issue_Number"]
-        issuedate = issuenzb["IssueDate"]
         comicnzb = db.select_one(select(comics).where(comics.c.ComicID == comicid))
         publisher = comicnzb["ComicPublisher"]
         series = comicnzb["ComicName"]
@@ -753,10 +751,17 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
     if runtime.current().config.UNICODE_ISSUENUMBER:
         prettycomiss = unicodeissue
 
-    issuedate = issuedate or ""
-    issueyear = issuedate[:4]
-    month = issuedate[5:7].replace("-", "").strip()
-    month_name = fullmonth(month) if month else None
+    # The same date as an ordinary series download: cover, then release, then digital, then the series year.
+    from comicarr.app.downloads.postprocess_pipeline import _issue_naming_date
+
+    naming_date = _issue_naming_date(issuenzb)
+    if naming_date is None:
+        issueyear = str(seriesyear) if str(seriesyear)[:4].isdigit() else ""
+        month = ""
+    else:
+        issueyear = naming_date[:4]
+        month = naming_date[5:7].replace("-", "").strip()
+    month_name = fullmonth(month) if month.isdigit() else None
     if month_name is None:
         month_name = "None"
 

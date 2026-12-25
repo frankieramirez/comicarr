@@ -5902,8 +5902,8 @@ msgid "Name (Z-A)"
 msgstr "Nombre (Z-A)"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Name downloaded comic issues with the File Format pattern. When off, they keep their downloaded name, except for characters that are unsafe in file names."
-msgstr "Nombra los números de cómic descargados con el patrón de Formato de archivo. Si está desactivado, conservan su nombre de descarga, salvo los caracteres no seguros en nombres de archivo."
+msgid "Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them."
+msgstr "Nombra los números descargados de las series de cómic de tu biblioteca con el patrón de Formato de archivo. Si está desactivado, el Formato de archivo no se usa para ellos."
 
 #: src/pages/ImportPage.tsx
 msgid "Needs a pick"
