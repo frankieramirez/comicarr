@@ -174,12 +174,13 @@ def record_acceptance(release_key, route, response, payload=None, **fields):
     normalized = normalize_route(route)
     explicit_rejection = response is False or response == "fail"
     response = response if isinstance(response, dict) else {}
+    detail = redact_sensitive_text(response.get("handoff_detail"))[:1000]
     if explicit_rejection or response.get("status") is False:
         record(
             Failure(
                 release_key=release_key,
                 reason="submission_rejected",
-                payload={"route": normalized},
+                payload={"route": normalized, **({"fail_detail": detail} if detail else {})},
                 **_attention_identity(fields, downloader_type=normalized),
             )
         )
@@ -190,6 +191,8 @@ def record_acceptance(release_key, route, response, payload=None, **fields):
     accepted_payload = dict(payload or {})
     accepted_payload["route"] = normalized
     accepted_payload["client"] = normalized
+    if detail:
+        accepted_payload["handoff_detail"] = detail
     if identity_key and identity not in (None, ""):
         accepted_payload[identity_key] = str(identity)
         if identity_key == "nzo_id":

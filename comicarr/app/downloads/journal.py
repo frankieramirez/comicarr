@@ -272,6 +272,8 @@ _PAYLOAD_KEYS = frozenset(
         "download_info",
         "fail_detail",
         "fail_cause",
+        # What happened on the way to a successful handoff, such as a failed mirror.
+        "handoff_detail",
         "recovery_count",
         # Set when startup recovery could not reach the downloader; the
         # in-flight sweep probes the row again (recovery.recheck).

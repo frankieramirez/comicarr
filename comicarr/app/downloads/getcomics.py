@@ -277,11 +277,14 @@ class GC(object):
         self.cookie_receipt()
         t = self.session.get(link, verify=True, headers=self.headers, stream=True, timeout=(30, 30))
 
+        if t.status_code >= 400 and os.path.exists(title + ".html"):
+            logger.warn("[DDL] GetComics answered %s for id=%s; using the saved page" % (t.status_code, id))
+            t.close()
+            return
+        # Read all of it first: a page that breaks off must not replace a saved one.
+        page = t.content
         with open(title + ".html", "wb") as f:
-            for chunk in t.iter_content(chunk_size=1024):
-                if chunk:
-                    f.write(chunk)
-                    f.flush()
+            f.write(page)
 
     def perform_search_queries(self, queryline):
         page_no = 1
@@ -532,9 +535,13 @@ class GC(object):
         size = None
         title = os.path.join(runtime.current().config.CACHE_DIR, "html_cache", "getcomics-" + id)
 
-        if not os.path.exists(title):
-            logger.fdebug("Unable to locate local cached html file - attempting to retrieve page results again..")
+        try:
             self.loadsite(id, mainlink)
+        except requests.RequestException as e:
+            # The page saved when the release was grabbed lists the same mirrors.
+            if not os.path.exists(title + ".html"):
+                raise
+            logger.warn("[DDL] Could not reload the page of id=%s (%s); using the saved one" % (id, type(e).__name__))
 
         soup = BeautifulSoup(open(title + ".html", encoding="utf-8"), "html.parser")
 
@@ -639,7 +646,7 @@ class GC(object):
                             True
                             for tst in link_type_failure
                             if t_site[:4].lower() in tst.lower()
-                            or all(["main" in tst.lower(), "download" in t_site.lower()])
+                            or all(["main" in tst.lower(), "download now" in t_site.lower()])
                             or all(["mirror" in tst.lower(), "mirror" in t_site.lower()])
                         ]:
                             logger.fdebug(
@@ -1035,7 +1042,7 @@ class GC(object):
             logger.warn("Unable to retrieve any valid immediate download links. They might not exist.")
             return {"success": False, "links_exhausted": link_type_failure}
         if all([link is not None, len(links) == 0]):
-            logger.info("Only one item discovered, changing queue length to accomodate: %s [%s]" % (link, type(link)))
+            logger.info("[DDL] Only one item discovered, changing queue length to accomodate: %s" % link["series"])
             links = [link]
         elif len(links) > 0:
             if link is not None:
@@ -1047,6 +1054,9 @@ class GC(object):
                     " queueing each in sequence for your enjoyment." % len(links)
                 )
         return self._queue_download_batch(id, mainlink, links, tmp_filename, comicinfo, packinfo)
+
+    # The DDL worker turns this off to get the validated commands back instead of having them queued.
+    queue_commands = True
 
     def _queue_download_batch(self, item_id, mainlink, links, tmp_filename, comicinfo, packinfo):
         """Validate a GetComics batch completely before its first mutation."""
@@ -1109,6 +1119,9 @@ class GC(object):
                 }
             commands.append(command.to_queue_item())
             last_link_type = link_type
+
+        if not self.queue_commands:
+            return {"success": True, "commands": commands}
 
         from comicarr.app.downloads.service import queue_ddl_download
 
