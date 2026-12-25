@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import insert, select
 
 import comicarr
 from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController, ensure_acquisition_schema
@@ -24,6 +24,7 @@ from comicarr.app.acquisition.runs import MAX_RECOVERY_ATTEMPTS, RunLedger
 from comicarr.app.core import lifecycle, runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import annuals, comics, issues, metadata
+from comicarr.app.manga import volumes
 from comicarr.app.search import service
 from comicarr.app.search.commands import (
     SearchCommand,
@@ -678,9 +679,8 @@ def test_bulk_candidate_state_avoids_per_issue_eligibility_query(monkeypatch):
     lookup.assert_not_called()
 
 
-def test_manual_wanted_scan_queues_eligible_backlog_outside_automatic_tier(acquisition_ledger, monkeypatch):
-    from comicarr.app.search import engine as legacy_search
-
+@pytest.fixture
+def wanted_scan_queue(acquisition_ledger, monkeypatch):
     monkeypatch.setattr(
         runtime.current(),
         "config",
@@ -704,6 +704,12 @@ def test_manual_wanted_scan_queues_eligible_backlog_outside_automatic_tier(acqui
     monkeypatch.setattr(runtime.current(), "search_lock", threading.Lock())
     work = queue.Queue()
     monkeypatch.setattr(runtime.current(), "search_queue", work)
+    return work
+
+
+def test_manual_wanted_scan_queues_eligible_backlog_outside_automatic_tier(acquisition_ledger, wanted_scan_queue):
+    from comicarr.app.search import engine as legacy_search
+
     with get_engine().begin() as conn:
         conn.execute(
             comics.insert().values(
@@ -740,8 +746,57 @@ def test_manual_wanted_scan_queues_eligible_backlog_outside_automatic_tier(acqui
         "error_count": 0,
         "run_id": "manual-backlog",
     }
-    assert work.get_nowait()["run_id"] == "manual-backlog"
+    assert wanted_scan_queue.get_nowait()["run_id"] == "manual-backlog"
     assert acquisition_ledger.get_run("manual-backlog")["accepted_count"] == 1
+
+
+@pytest.mark.parametrize("manual", [False, True], ids=["scheduled", "manual"])
+def test_wanted_scan_skips_chapters_covered_by_owned_volumes(wanted_scan_queue, manual):
+    from comicarr.app.search import engine as legacy_search
+
+    comic_id = "md-test-manga"
+    with get_engine().begin() as conn:
+        conn.execute(
+            comics.insert().values(
+                ComicID=comic_id,
+                ComicName="Test Manga",
+                ComicYear="2020",
+                Status="Active",
+                ContentType="manga",
+            )
+        )
+        conn.execute(
+            issues.insert(),
+            [
+                {
+                    "IssueID": f"{comic_id}-ch{number}",
+                    "ComicID": comic_id,
+                    "ComicName": "Test Manga",
+                    "Issue_Number": str(number),
+                    "ChapterNumber": str(number),
+                    "VolumeNumber": volume,
+                    "Status": status,
+                    "ReleaseDate": "2020-01-01",
+                    "DateAdded": "2026-01-02",
+                }
+                for number, volume, status in (
+                    (1, None, "Wanted"),
+                    (2, "1", "Skipped"),
+                    (3, "2", "Wanted"),
+                )
+            ],
+        )
+    volumes.record_volume(comic_id, 1, volumes.DOWNLOADED, location="Test Manga v01.cbz")
+    volumes.record_volume(comic_id, 2, volumes.SNATCHED)
+
+    options = {"acquisition_run_id": "manual-manga", "acquisition_trigger": "manual_wanted_scan"} if manual else {}
+    result = legacy_search.searchforissue(**options)
+
+    assert result["queued_count"] == 1
+    assert wanted_scan_queue.get_nowait()["issueid"] == f"{comic_id}-ch3"
+    assert wanted_scan_queue.empty()
+    with get_engine().connect() as conn:
+        assert conn.scalar(select(issues.c.Status).where(issues.c.IssueID == f"{comic_id}-ch1")) == "Wanted"
 
 
 @pytest.mark.parametrize(("deleted", "found"), [(None, True), (0, True), (1, False)])
