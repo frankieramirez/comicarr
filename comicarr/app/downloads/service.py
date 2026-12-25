@@ -27,7 +27,7 @@ from comicarr.app.attention import Failure, ManualReview, record
 from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
 from comicarr.app.common.redaction import redacted_traceback
 from comicarr.app.core import db, logger, runtime
-from comicarr.app.core.tables import annuals, comics, ddl_info, issues, storyarcs, weekly
+from comicarr.app.core.tables import annuals, comics, ddl_info, issues, nzblog, storyarcs, weekly
 from comicarr.app.downloads import getcomics, nzbget, postprocessing, sabnzbd
 from comicarr.app.downloads import queries as dl_queries
 from comicarr.app.downloads.completed_path import resolve_completed_download_file
@@ -2130,6 +2130,27 @@ def _cdh_terminalize_no_auto_handling(item, nzstat, known_nzb_id):
         return False
 
 
+def _grabbed_release(item):
+    """The indexer and release id that the download history has for this item's journal row, or {}."""
+    from sqlalchemy import select
+
+    from comicarr.app.downloads import journal
+
+    # The row's own provider is cleared when post-processing claims it; the payload keeps it.
+    row = journal.read_one(item.get("journal_release_key")) or {}
+    payload = journal.load_payload(row.get("payload_json")) or {}
+    provider = journal.normalize_provider(payload.get("provider"))
+    grabs = [
+        grab
+        for grab in db.select_all(select(nzblog).where(nzblog.c.IssueID == str(payload.get("issueid"))))
+        if provider and journal.normalize_provider(grab["PROVIDER"]) == provider
+    ]
+    # Two history rows for one indexer cannot be told apart, so neither is used.
+    if len(grabs) != 1 or not grabs[0]["ID"]:
+        return {}
+    return {"provider": grabs[0]["PROVIDER"], "id": grabs[0]["ID"]}
+
+
 def run_failed_processor(item):
     """Hand a failed download to ``FailedProcessor`` and return its message, or None."""
     import queue
@@ -2137,6 +2158,12 @@ def run_failed_processor(item):
     from comicarr.app.downloads import failed as failed_mod
 
     info = item["download_info"]
+    if "id" not in info:
+        # The SABnzbd sweep, startup recovery and "Retry post-processing" queue a
+        # journal row, which has no indexer id; the download history has it. Without
+        # exactly one history row for that indexer, the lookup below fails as before
+        # and the download goes to review.
+        info = _grabbed_release(item)
     messages = queue.Queue()
     failed_mod.FailedProcessor(
         nzb_name=item["nzb_name"],
