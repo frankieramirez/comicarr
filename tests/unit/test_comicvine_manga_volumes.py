@@ -333,6 +333,37 @@ def test_a_hyphen_after_the_publisher_and_one_in_the_title_are_told_apart(indexe
     assert _review() == dict.fromkeys(indexer.titles, "accepted.issue")
 
 
+@pytest.mark.parametrize(
+    "series, publisher, accepted, rejected",
+    [
+        (
+            "Media-Example",
+            "Viz",
+            ["VIZ.Media-Example.Vol.05.2025.HYBRID.MANGA", "VIZ.Media.Media-Example.Vol.05.2025.MANGA"],
+            ["VIZ.Media.-.Example.Vol.05.2025.MANGA", "VIZ.Media-Super.Example.Vol.05.2025.MANGA"],
+        ),
+        (
+            "Media Example",
+            "Viz",
+            ["VIZ.Media-Example.Vol.05.2025.HYBRID.MANGA", "VIZ Media Example v05"],
+            ["VIZ Media - Example v05", "VIZ Example v05"],
+        ),
+        ("Press Example", "Viz", ["VIZ.Press.Example.Vol.05.2025.MANGA"], ["VIZ.Example.Vol.05.2025.MANGA"]),
+        ("Manga Example", "Dark Horse Comics", ["Dark Horse Manga Example v05"], ["Dark Horse Example v05"]),
+        ("Example", "Viz", ["VIZ.Media-Example.Vol.05.2025.MANGA"], ["VIZ Media Media Example v05"]),
+    ],
+)
+def test_a_word_publishers_use_may_start_the_title(indexer, series, publisher, accepted, rejected):
+    _set(comics, ComicName=series, ComicName_Filesafe=series, ComicPublisher=publisher)
+    _set(issues, ComicName=series)
+    indexer.titles = accepted + rejected
+
+    assert _review() == {
+        **dict.fromkeys(accepted, "accepted.issue"),
+        **dict.fromkeys(rejected, "rejected.series_mismatch"),
+    }
+
+
 def test_a_series_named_like_its_publisher_is_still_found(indexer):
     _set(comics, ComicName="Vertical Example", ComicName_Filesafe="Vertical Example", ComicPublisher="Vertical")
     accepted = ["Vertical Example v05 (2004)", "Vertical.-.Vertical.Example.Vol.05.2026.MANGA"]
@@ -687,6 +718,8 @@ def test_digits_in_an_obfuscated_name_mean_nothing(tmp_path, name, volume, nzb_n
         (["daace6q1.pdf"], {"nzb_name": "021"}),
         (["daace6q1.pdf"], {"nzb_name": "Sample.v21.2026.Digital.Sample"}),
         (["#12.pdf"], {"nzb_name": "Sample v21 (2026) (Digital)"}),
+        (["abc#12.pdf"], {}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample.v21.2026.Digital#12"}),
         (["daace6q1.pdf"], {"nzb_name": "Sample #12 v21"}),
     ],
 )

@@ -139,19 +139,25 @@ _PUBLISHER_GENERIC = "Media|Comics|Manga|Press|Entertainment"
 
 
 def _without_publisher(title, publisher):
-    """``title`` without the series' own publisher in front ("VIZ Media - ", "VIZ Media-").
+    """``title`` without the series' own publisher in front ("VIZ Media - ", "VIZ Media-"), each way it reads.
 
     The words before the publisher's first generic one are required: "Seven
-    Seas" for "Seven Seas Entertainment". The rest is optional.
+    Seas" for "Seven Seas Entertainment". The rest is optional, and a generic
+    word may be the title's own unless " - " ends it: "VIZ Media-Example" is
+    "Example", then "Media-Example".
     """
     words = str(publisher or "").split()
     if not words:
-        return title
+        return [title]
     generic = re.compile(_PUBLISHER_GENERIC, re.IGNORECASE)
     end = next((n for n, word in enumerate(words) if n and generic.fullmatch(word)), len(words))
     name, rest = (r"\s+".join(map(re.escape, part)) for part in (words[:end], words[end:]))
     optional = "%s|%s" % (rest, _PUBLISHER_GENERIC) if rest else _PUBLISHER_GENERIC
-    return re.sub(r"^%s(?:\s+(?:%s))?(?:\s*-\s*|\s+)(?=\S)" % (name, optional), "", title, count=1, flags=re.IGNORECASE)
+    prefixes = (r"%s(?:\s+(?:%s))?" % (name, optional), r"%s(?!\s+(?:%s)\s+-\s)" % (name, optional))
+    titles = [
+        re.sub(r"^%s(?:\s*-\s*|\s+)(?=\S)" % prefix, "", title, count=1, flags=re.IGNORECASE) for prefix in prefixes
+    ]
+    return list(dict.fromkeys(titles))
 
 
 # Books that number their volumes differently from the ordinary edition.
@@ -847,10 +853,12 @@ class EvaluationSession:
                 fcomic = filechecker.FileChecker(watchcomic=match_name)
                 filecomic = fcomic.matchIT(parsed_comic)
                 if manga_volume_pass and filecomic["process_status"] == "fail":
-                    title = _without_publisher(parsed_comic["series_name"], is_info.get("Publisher"))
-                    filecomic = fcomic.matchIT(
-                        dict(parsed_comic, series_name=title, series_name_decoded=title, alt_series=None)
-                    )
+                    for title in _without_publisher(parsed_comic["series_name"], is_info.get("Publisher")):
+                        filecomic = fcomic.matchIT(
+                            dict(parsed_comic, series_name=title, series_name_decoded=title, alt_series=None)
+                        )
+                        if filecomic["process_status"] != "fail":
+                            break
             except Exception as e:
                 logger.error("[PARSE-ERROR]: %s" % e)
                 self._reject("error.matcher_exception", cause=e)

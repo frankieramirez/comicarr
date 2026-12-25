@@ -1874,7 +1874,7 @@ def tidy_manga_folder(run, nzb_dir):
 
 # A file name that says what it is: a volume, a chapter, an issue or a sample.
 _NAMES_ITSELF = re.compile(
-    r"(?<![a-z0-9])(?:sample|#\s*\d+|(v(?:ol(?:ume)?)?|c(?:h(?:apter)?)?)[\W_]*(\d+))(?![a-z0-9])", re.IGNORECASE
+    r"(?:#\s*\d+|(?<![a-z0-9])(?:sample|(v(?:ol(?:ume)?)?|c(?:h(?:apter)?)?)[\W_]*(\d+)))(?![a-z0-9])", re.IGNORECASE
 )
 
 
