@@ -660,20 +660,26 @@ def _set_recheck(release_key, stage, flag):
     neither queue, so without the flag nothing looks at it until the next
     restart. The journal merges payloads and never drops a key, so the flag is
     cleared by value.
+
+    Written only while the row is still at ``stage``: on a row that has since
+    failed, the write would count as a new submission and reopen it.
     """
     try:
+        current = journal.read_one(release_key)
+        if current is None or current.get("stage") != stage:
+            return
         journal.record_transition(release_key, stage, payload={RECHECK_FLAG: flag})
     except Exception as e:
         logger.warn("[RECOVERY] could not flag %s for a later re-check: %s" % (release_key, type(e).__name__))
 
 
-def recheck(row):
+def recheck(row, probes=None):
     """Probe one flagged row again, with the startup replay's rules."""
     # Cleared before the probe because the probe can hand the row to a worker.
     # An UNKNOWN verdict sets the flag again; so does a probe that raised.
     _set_recheck(row["release_key"], row["stage"], False)
     try:
-        return _resolve_row(row)
+        return _resolve_row(row, probes=probes)
     except Exception:
         _set_recheck(row["release_key"], row["stage"], True)
         raise
@@ -961,7 +967,10 @@ def replay_pipeline(probes=None):
     for snapshot_row in snapshot:
         rkey = snapshot_row.get("release_key")
         try:
-            action = _resolve_row(snapshot_row, probes=probes)
+            # A row flagged by an earlier start is resolved as the sweep would,
+            # or the sweep would resolve it a second time.
+            flagged = (journal.load_payload(snapshot_row.get("payload_json")) or {}).get(RECHECK_FLAG)
+            action = (recheck if flagged else _resolve_row)(snapshot_row, probes=probes)
         except Exception as e:
             logger.error(
                 "[RECOVERY] row %s raised during replay — SKIPPED (resumable "

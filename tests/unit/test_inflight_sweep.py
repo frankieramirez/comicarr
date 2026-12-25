@@ -229,6 +229,49 @@ def test_unreachable_torrent_at_boot_is_flagged_then_resumed_by_the_sweep(monkey
     assert inflight_sweep.sweep()["rechecked"] == 0
 
 
+def test_a_flagged_row_resumed_at_startup_is_not_queued_again_by_the_sweep(monkeypatch):
+    key = "flagged-torrent"
+    _insert(
+        key,
+        journal.SNATCHED,
+        {"issueid": "I1", "comicid": "C1", "hash": "abc123", recovery.RECHECK_FLAG: True},
+        downloader_type="qbittorrent",
+        hash="abc123",
+    )
+    monkeypatch.setattr(recovery_classify, "has_done_signal", lambda row: False)
+    monkeypatch.setattr(
+        recovery_classify,
+        "classify_details",
+        lambda row, **kw: {"verdict": recovery_classify.STILL, "raw_state": "still"},
+    )
+    queued = []
+    monkeypatch.setattr(runtime.current(), "snatched_queue", types.SimpleNamespace(put=queued.append), raising=False)
+
+    assert recovery.replay_pipeline()["actions"] == {"still-reenqueued": 1}
+    assert _payload(key)[recovery.RECHECK_FLAG] is False
+
+    assert inflight_sweep.sweep()["rechecked"] == 0
+    assert len(queued) == 1
+
+
+def test_a_recheck_that_fails_the_row_and_then_raises_leaves_it_failed(monkeypatch):
+    key = "failed-then-raised"
+    payload = {"issueid": "I1", "comicid": "C1", "hash": "abc123", recovery.RECHECK_FLAG: True}
+    _insert(key, journal.SNATCHED, payload, downloader_type="torrent", hash="abc123")
+
+    def fail_the_row_then_raise(row, probes=None):
+        journal.mark_failed(key, "download_gone")
+        raise RuntimeError("reconciliation broke")
+
+    monkeypatch.setattr(recovery, "_resolve_row", fail_the_row_then_raise)
+
+    assert recovery.replay_pipeline()["actions"] == {"error": 1}
+
+    assert _row(key)["stage"] == journal.FAILED
+    assert _row(key)["fail_reason"] == "download_gone"
+    assert _payload(key)["hash"] == "abc123"
+
+
 def test_a_recheck_that_raises_is_tried_again_on_the_next_pass(monkeypatch):
     key = "probe-raises"
     _insert(key, journal.SNATCHED, {"issueid": "I1", recovery.RECHECK_FLAG: True}, downloader_type="torrent")
