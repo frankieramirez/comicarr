@@ -673,10 +673,49 @@ def LoadAlternateSearchNames(seriesname_alt, comicid):
         return Alternate_Names
 
 
+def _copy_for_post_processing(torrent_path):
+    """Copy a finished one-file torrent into a folder of its own; return the folder.
+
+    Post-processing only picks up files with a comic extension, so the copy
+    keeps its file name. A folder is not copied: it raises, and the caller
+    falls back to the torrent's own path.
+
+    The copy is written under a ``.part`` name and then renamed. A hardlink or
+    softlink import leaves the earlier copy tied to the library file, so a
+    later pass must not write into it, and a copy that was cut short must not
+    look like a comic.
+    """
+    import contextlib
+    import os
+    import shutil
+
+    if os.path.isdir(torrent_path):
+        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), torrent_path)
+    copy_dir = torrent_path + ".copy"
+    if os.path.isfile(copy_dir):
+        # A copy made under the old "<file>.copy" name.
+        os.remove(copy_dir)
+    created = not os.path.isdir(copy_dir)
+    if created:
+        os.mkdir(copy_dir)
+    target = os.path.join(copy_dir, os.path.basename(torrent_path))
+    partial = target + ".part"
+    try:
+        shutil.copy(torrent_path, partial)
+        os.replace(partial, target)
+    except Exception:
+        with contextlib.suppress(OSError):
+            os.remove(partial)
+        if created:
+            with contextlib.suppress(OSError):
+                os.rmdir(copy_dir)
+        raise
+    return copy_dir
+
+
 def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False):
     import os
     import shlex
-    import shutil
     import subprocess
     import sys
     from base64 import b16encode, b32decode
@@ -824,9 +863,8 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False):
                         torrent_path = torrent_folder
                         try:
                             torrent_path = resolve_torrent_path()
-                            new_filepath = torrent_path + ".copy"
+                            new_filepath = _copy_for_post_processing(torrent_path)
                             logger.fdebug("New_Filepath: %s" % new_filepath)
-                            shutil.copy(torrent_path, new_filepath)
                             torrent_info["copied_filepath"] = new_filepath
                         except Exception:
                             logger.warn("Unexpected Error: %s" % sys.exc_info()[0])
@@ -848,9 +886,8 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False):
                         )
                         try:
                             torrent_path = resolve_torrent_path()
-                            new_filepath = torrent_path + ".copy"
+                            new_filepath = _copy_for_post_processing(torrent_path)
                             logger.fdebug("New_Filepath: %s" % new_filepath)
-                            shutil.copy(torrent_path, new_filepath)
                             torrent_info["copied_filepath"] = new_filepath
                         except Exception:
                             logger.warn("Unexpected Error: %s" % sys.exc_info()[0])

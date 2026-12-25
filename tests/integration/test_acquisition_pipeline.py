@@ -37,7 +37,9 @@ from comicarr.app.core.tables import (
 )
 from comicarr.app.downloads import handoff, journal, nzbget, postprocessing, recovery
 from comicarr.app.downloads import service as downloads_service
+from comicarr.app.downloads.torrent import monitor as torrent_monitor
 from comicarr.app.manga import add as manga_add
+from comicarr.app.search import service as search_service
 from comicarr.app.series import service as series_service
 from tests.fakes import manga as manga_fake
 from tests.fakes import pipeline
@@ -709,6 +711,60 @@ def test_sab_unreachable_host_is_a_connection_failure(sab):
     pipeline.monitor_sab(item)
     assert pipeline.post_process_next().status == "processed"
     _assert_in_library(sab)
+
+
+# ---------------------------------------------------------------------------
+# A torrent client with local post-processing. Only the client's answer to
+# "where is this torrent?" is faked.
+# ---------------------------------------------------------------------------
+
+TORRENT_HASH = "0123456789abcdef0123456789abcdef01234567"
+
+
+def test_finished_one_file_torrent_is_imported_and_keeps_seeding(tmp_path, monkeypatch):
+    save_path = tmp_path / "torrents"
+    series_root = tmp_path / "library" / "Absolute Batman (2024)"
+    series_root.mkdir(parents=True)
+    monkeypatch.setattr(
+        runtime.current(),
+        "config",
+        pipeline.default_config(
+            LOCAL_TORRENT_PP=True,
+            QBITTORRENT_FOLDER=str(save_path),
+            MANUAL_PP_FOLDER=str(tmp_path / "downloads"),
+        ),
+        raising=False,
+    )
+    monkeypatch.setattr(runtime.current(), "use_qbittorrent", True, raising=False)
+    for other in ("use_rtorrent", "use_deluge", "use_transmission", "use_utorrent"):
+        monkeypatch.setattr(runtime.current(), other, False, raising=False)
+    monkeypatch.setattr(
+        "comicarr.app.downloads.postprocess_match.time",
+        SimpleNamespace(time=lambda: time.time() + 60, sleep=lambda _seconds: None),
+    )
+    with db.get_engine().begin() as conn:
+        conn.execute(comics.insert().values(**pipeline.comic_series_row(series_root)))
+        conn.execute(issues.insert().values(**pipeline.comic_issue_row()))
+    seeding = pipeline.write_download(save_path / pipeline.FILENAME)
+    monkeypatch.setitem(
+        torrent_monitor._PROBES,
+        "qbittorrent",
+        lambda torrent_hash: torrent_monitor._found(
+            torrent_hash, name=pipeline.FILENAME, folder=str(save_path), completed=True, files=[str(seeding)]
+        ),
+    )
+    _response, item = pipeline._hand_off(
+        "qbittorrent", lambda: {"status": True, "hash": TORRENT_HASH}, pipeline.RELEASE
+    )
+    item.update(hash=TORRENT_HASH, provider=pipeline.INDEXER, nzbname=pipeline.RELEASE)
+
+    snapshot = search_service.torrentinfo(torrent_hash=TORRENT_HASH, download=True)
+    downloads_service._handle_torrent_monitor_result(item, snapshot)
+
+    assert pipeline.post_process_next().status == "processed"
+    assert (series_root / pipeline.FILENAME).is_file()
+    assert journal.read_one(pipeline.release_key())["stage"] == journal.POST_PROCESSED
+    assert sorted(path.name for path in save_path.iterdir()) == [pipeline.FILENAME]
 
 
 @pytest.fixture
