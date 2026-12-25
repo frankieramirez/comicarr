@@ -581,6 +581,49 @@ def test_a_journal_row_without_an_indexer_matches_no_history_row(grab):
     assert service._grabbed_release({"journal_release_key": "16|"}) == {}
 
 
+@pytest.fixture
+def pack(grab):
+    """Issues 13 and 14 came from one release; 14 is the one that failed."""
+    grab.key = grab.make(history=[("13", "Beta", "Beta-id"), ("14", "Beta", "Beta-id")])
+    with get_engine().begin() as conn:
+        conn.execute(nzblog.update().values(NZBName="Absolute.Superman.014"))
+        name = {"ComicID": "C14", "ComicName": "Absolute Superman"}
+        conn.execute(issues.insert().values(IssueID="13", Issue_Number="13", Status="Snatched", **name))
+    return grab
+
+
+def _issue_statuses():
+    with get_engine().connect() as conn:
+        rows = dict(conn.execute(select(issues.c.IssueID, issues.c.Status)).all())
+        return rows, [row["IssueID"] for row in conn.execute(select(failed)).mappings()]
+
+
+def test_a_failed_pack_job_marks_the_issue_it_was_grabbed_for(pack, pp_queue):
+    _run_sweep(pack.key, pp_queue)
+
+    assert _issue_statuses() == ({"13": "Snatched", "14": "Failed"}, ["14"])
+    assert [retry["issueid"] for retry in pack.retries] == ["14"]
+    assert journal.read_one(pack.key)["stage"] == journal.FAILED
+
+
+@pytest.mark.parametrize("issueid, marked", [("14", "14"), (None, "13")])
+def test_failed_handling_finds_the_history_row_of_a_known_issue(pack, issueid, marked):
+    """Without an issue, the release name alone still finds a row."""
+    from comicarr.app.downloads.failed import FailedProcessor
+
+    FailedProcessor(
+        nzb_name="Absolute.Superman.014",
+        nzb_folder="/x",
+        id="Beta-id",
+        issueid=issueid,
+        comicid="C14",
+        prov="Beta",
+        queue=queue_module.Queue(),
+    ).Process()
+
+    assert _issue_statuses()[1] == [marked]
+
+
 def test_a_failed_job_that_names_its_indexer_needs_no_history(monkeypatch):
     seen = {}
 

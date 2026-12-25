@@ -204,6 +204,14 @@ class FailedProcessor(object):
         """
         self.log += message + "\n"
 
+    def _history_row(self, nzbname):
+        """The download history row with this release name; this issue's own when the issue is known."""
+        stmt = select(nzblog).where(nzblog.c.NZBName == nzbname)
+        if self.issueid:
+            # One release can be in the history for several issues, such as a pack.
+            stmt = stmt.where(nzblog.c.IssueID == str(self.issueid))
+        return db.select_one(stmt)
+
     def Process(self):
         module = "[FAILED-DOWNLOAD]"
 
@@ -226,9 +234,7 @@ class FailedProcessor(object):
             logger.fdebug(module + " After conversions, nzbname is : " + str(nzbname))
             self._log("nzbname: " + str(nzbname))
 
-            with db.get_engine().connect() as conn:
-                stmt = select(nzblog).where(nzblog.c.NZBName == nzbname)
-                nzbiss = next((dict(row._mapping) for row in conn.execute(stmt)), None)
+            nzbiss = self._history_row(nzbname)
 
             if nzbiss is None:
                 self._log("Failure - could not initially locate nzbfile in my database to rename.")
@@ -236,9 +242,7 @@ class FailedProcessor(object):
                 nzbname = re.sub("_", ".", str(nzbname))
                 self._log("trying again with this nzbname: " + str(nzbname))
                 logger.fdebug(module + " Trying to locate nzbfile again with nzbname of : " + str(nzbname))
-                with db.get_engine().connect() as conn:
-                    stmt = select(nzblog).where(nzblog.c.NZBName == nzbname)
-                    nzbiss = next((dict(row._mapping) for row in conn.execute(stmt)), None)
+                nzbiss = self._history_row(nzbname)
                 if nzbiss is None:
                     logger.error(module + " Unable to locate downloaded file to rename. PostProcessing aborted.")
                     self._log("Unable to locate downloaded file to rename. PostProcessing aborted.")
