@@ -1873,10 +1873,11 @@ def tidy_manga_folder(run, nzb_dir):
 
 
 # A file name that says what it is: a volume, a chapter, an issue or a sample.
-# The last group is what continues the number, as in "v05.5" and "v05-06"; a year or ".0" does not.
+# The last group is what continues the number, as in "v05.5", "v05-06" and "v05 -06"; a year, ".0" or
+# a number in brackets set apart from it, as in "v05 (2 of 3)", does not.
 _NAMES_ITSELF = re.compile(
     r"(?:#\s*\d+|(?<![a-z0-9])(?:sample|(v(?:ol(?:ume)?)?|c(?:h(?:apter)?)?)[\W_]*(\d+)"
-    r"((?:[\W_](?!(?:19|20)\d{2}(?!\d)|0+(?!\d))\d+)*)))(?![a-z0-9])",
+    r"((?:[\W_](?:_|[^\w(\[{])*(?!(?:19|20)\d{2}(?!\d)|0+(?!\d))\d+)*)))(?![a-z0-9])",
     re.IGNORECASE,
 )
 
