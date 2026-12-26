@@ -1881,24 +1881,37 @@ _NAMES_ITSELF = re.compile(
 )
 
 
+# A number that stands alone, as in "01-05" and "(2004)"; the digits of "abc6q1" do not.
+_NUMBER_ALONE = re.compile(r"(?<![^\W_])\d+(?![^\W_])")
+
+
 def _grabbed_volume(run, series, series_issues, filename):
     """The volume an obfuscated file ("abc6q1.pdf") was grabbed for, or None.
 
-    None when the file name or the release name states something else.
+    None unless the file name says nothing and the release name says that volume or nothing.
     """
     from comicarr.app.manga.manga_parser import outside_series_name, parse_manga_filename
 
+    series_name = series["ComicName"]
+
+    def says_nothing(name):
+        # With the series in it or a number of its own, a name says something, read or not: "Example 01-05".
+        return outside_series_name(name, series_name) == name and not _NUMBER_ALONE.search(name)
+
     grabbed = next((row for row in series_issues if row["IssueID"] == run.context.issue_id), None)
     volume = comicvine_volume_number(series, grabbed)
-    if volume is None or _NAMES_ITSELF.search(filename):
+    if volume is None or _NAMES_ITSELF.search(filename) or not says_nothing(os.path.splitext(filename)[0]):
         return None
     # The parser reads nothing from "Title.c012.2025.Digital", so look for every
     # volume, chapter, issue or sample the release name states first.
-    series_name = series["ComicName"]
-    for marker, number, more in _NAMES_ITSELF.findall(outside_series_name(str(run.nzb_name), series_name)):
+    release_name = str(run.nzb_name)
+    stated = _NAMES_ITSELF.findall(outside_series_name(release_name, series_name))
+    for marker, number, more in stated:
         if marker[:1].lower() != "v" or more or normalize_volume_number(number) != volume:
             return None
-    release = parse_manga_filename("%s.cbz" % run.nzb_name, series_name=series_name, release_names=True)
+    if not stated and not says_nothing(release_name):
+        return None
+    release = parse_manga_filename("%s.cbz" % release_name, series_name=series_name, release_names=True)
     if release is not None and (
         release["chapter_number"] is not None or normalize_volume_number(release["volume_number"]) != volume
     ):

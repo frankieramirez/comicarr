@@ -45,14 +45,14 @@ def comicvine_volume_number(series, issue):
 
     ComicVine lists a licensed manga's English volumes as the series' issues:
     the volume is in Issue_Number, and VolumeNumber and ChapterNumber are
-    empty.
+    empty. A row numbered "5.5" is not one: it stays an issue.
     """
     if not issue or not comicvine_volume_series(series):
         return None
     if any(normalize_volume_number(issue.get(column)) is not None for column in ("ChapterNumber", "VolumeNumber")):
         return None
     number = str(issue.get("Issue_Number") or "").strip()
-    return normalize_volume_number(number) if re.fullmatch(r"[0-9]+(\.[0-9]+)?", number) else None
+    return normalize_volume_number(number) if re.fullmatch(r"[0-9]+", number) else None
 
 
 def blended_search_targets(

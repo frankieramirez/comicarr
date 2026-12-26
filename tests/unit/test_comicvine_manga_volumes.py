@@ -146,7 +146,7 @@ def _rows(table):
 @pytest.fixture
 def indexer(monkeypatch):
     """An indexer that answers with ``titles``, or those ``answers(query, title)`` picks; records the queries."""
-    state = types.SimpleNamespace(titles=[VOLUME_FIVE], queries=[], answers=None)
+    state = types.SimpleNamespace(titles=[VOLUME_FIVE], queries=[], answers=None, posted=POSTED)
 
     def get(url, **_kwargs):
         state.queries.append(parse_qs(urlparse(url).query)["q"][0])
@@ -154,7 +154,7 @@ def indexer(monkeypatch):
             "<item><title>%s</title><guid>https://indexer.example/details/%d</guid>"
             "<link>https://indexer.example/get/%d</link><pubDate>%s</pubDate>"
             '<enclosure url="https://indexer.example/get/%d" length="1000" type="application/x-nzb"/></item>'
-            % (title, n, n, POSTED, n)
+            % (title, n, n, state.posted, n)
             for n, title in enumerate(state.titles)
             if state.answers is None or state.answers(state.queries[-1], title)
         )
@@ -647,6 +647,12 @@ def test_a_pdf_is_imported_untagged_and_found_again(tmp_path, name, placed):
         ["Example 012.pdf"],
         ["sample.pdf"],
         ["Sample_006.pdf"],
+        ["Example Vols 05-06 (2004).cbz"],
+        ["Example 01-05 (2004).cbz"],
+        ["Example v05a.cbz"],
+        ["Example.cbz"],
+        ["Vols 05-06.cbz"],
+        ["abc6q1 (2004).pdf"],
     ],
 )
 def test_a_file_that_may_be_something_else_is_not_the_volume(tmp_path, names):
@@ -691,7 +697,9 @@ ALL_WANTED = dict.fromkeys(["i1", "i6", "i20", "i21"], WANTED)
         ("daace6q1.pdf", "21", "a0b1c2"),
         ("daace6q1.pdf", "21", SAMPLE_RELEASE + ".1"),
         ("daace6q1.pdf", "21", "Sample v21.0 (2026)"),
+        ("daace6q1.pdf", "21", "Sample v21.00 (2026)"),
         ("daace6q1.pdf", "21", "Sample.v21.5th.Anniversary"),
+        ("daace6q1.pdf", "21", "Other Title v21 (2026)"),
     ],
 )
 def test_digits_in_an_obfuscated_name_mean_nothing(tmp_path, name, volume, nzb_name):
@@ -727,6 +735,16 @@ def test_digits_in_an_obfuscated_name_mean_nothing(tmp_path, name, volume, nzb_n
         (["daace6q1.pdf"], {"nzb_name": "Sample.v21.5.2026.Digital"}),
         (["daace6q1.pdf"], {"nzb_name": "Sample v21-22 (2026)"}),
         (["daace6q1.pdf"], {"nzb_name": "Sample v21_5"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample.v21.20265"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample v21.1899"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample Vols 21-22 (2026)"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample v21v22 (2026)"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample T21.5 (2026)"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample v21a"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample 01-21 (2026)"}),
+        (["daace6q1.pdf"], {"nzb_name": "Sample"}),
+        (["daace6q1.pdf"], {"nzb_name": "Vols 21-22"}),
+        (["daace6q1.pdf"], {"nzb_name": "a0b1c2 (2026)"}),
     ],
 )
 def test_an_obfuscated_file_is_not_guessed(tmp_path, names, options):
@@ -746,10 +764,12 @@ def test_a_number_sign_in_the_series_name_is_no_issue_number(tmp_path):
     assert _rows(issues)[0]["Status"] == "Downloaded"
 
 
-def test_an_obfuscated_file_of_a_chapters_series_is_left_unmatched(tmp_path):
-    _set(comics, MonitorMode="chapters")
+@pytest.mark.parametrize("mode, number", [("chapters", "5"), ("volumes", "5.5")])
+def test_an_obfuscated_file_of_a_chapter_or_half_volume_is_left_unmatched(tmp_path, mode, number):
+    _set(comics, MonitorMode=mode)
+    _set(issues, Issue_Number=number)
 
-    _import(_download(tmp_path, "abc123.pdf"), tmp_path)
+    _import(_download(tmp_path, "abc123.pdf"), tmp_path, nzb_name="a0b1c2")
 
     assert _rows(issues)[0]["Status"] == "Wanted"
 
@@ -967,6 +987,22 @@ def test_a_series_not_monitored_by_volumes_is_searched_as_before(indexer, client
     assert client == []
 
 
+def test_a_half_volume_is_still_searched_by_issue(indexer, client):
+    _set(issues, Issue_Number="5.5", Int_IssueNumber=5500)
+    indexer.posted = "Tue, 02 Nov 2004 00:00:00 +0000"
+    issue = ["Example 005.5 (2004)", "Example 5.5 (2004) (Digital)"]
+    volume = ["Example v05.5 (2004) (Digital)", "Example.v05.5.2004.Digital.Group"]
+    indexer.titles = issue + volume
+    _cache(*indexer.titles)
+
+    verdicts = _review()
+    rss_feeds.mangaCheck()
+
+    assert indexer.queries == ["example 005.5"]
+    assert verdicts == {**dict.fromkeys(issue, "accepted.issue"), **dict.fromkeys(volume, "rejected.issue_mismatch")}
+    assert client == []
+
+
 def test_a_mangadex_chapter_is_still_searched_as_a_chapter(indexer):
     _set(comics, ComicID="md-900", Type="Manga")
     _set(issues, ComicID="md-900", ChapterNumber="5", VolumeNumber="1")
@@ -1010,7 +1046,7 @@ SERIES = {"ComicID": "900", "ContentType": "manga", "Type": "Print", "MonitorMod
         ({}, {"Issue_Number": "05"}, "5"),
         ({"MonitorMode": None}, {}, None),
         ({"MonitorMode": "blended"}, {}, None),
-        ({}, {"Issue_Number": "1.5"}, "1.5"),
+        ({}, {"Issue_Number": "1.5"}, None),
         ({"MonitorMode": "chapters"}, {}, None),
         ({"ContentType": "comic"}, {}, None),
         ({"ComicID": "md-900"}, {}, None),
