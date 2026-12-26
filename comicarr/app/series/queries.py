@@ -537,18 +537,23 @@ def resolve_obligation_target(issue_id, entity_type=None, *, conn=None):
     return None
 
 
-def update_obligation_intent(issue_id, audit_identity, *, intent, entity_type=None, conn=None):
+def update_obligation_intent(issue_id, audit_identity, *, intent, entity_type=None, only_from_status=None, conn=None):
     """Guarded UPDATE of Status (and AcquisitionIntent when the column exists).
 
     Never inserts. Story-arc rows have no AcquisitionIntent column yet (#984),
-    so they receive Status only. Returns ``{"ok", "entity_type", "table"}``.
+    so they receive Status only. Returns
+    ``{"ok", "entity_type", "table", "status_kept"}``.
+
+    ``only_from_status`` restricts the write to a row whose current Status is
+    one of the given values. A row that exists with any other Status is left
+    untouched and reported as ``ok`` False with ``status_kept`` True.
     """
     from comicarr.app.acquisition.models import AcquisitionIntent
     from comicarr.app.acquisition.policy import explicit_intent_values
 
     target = resolve_obligation_target(issue_id, entity_type, conn=conn)
     if target is None:
-        return {"ok": False, "entity_type": None, "table": None}
+        return {"ok": False, "entity_type": None, "table": None, "status_kept": False}
     table_name, resolved_type = target
     table = {"issues": t_issues, "annuals": t_annuals, "storyarcs": t_storyarcs}[table_name]
     values = explicit_intent_values(AcquisitionIntent(str(intent).lower()), audit_identity)
@@ -558,6 +563,8 @@ def update_obligation_intent(issue_id, audit_identity, *, intent, entity_type=No
     stmt = update(table).where(pk == str(issue_id)).values(**values)
     if table_name == "annuals":
         stmt = stmt.where(or_(table.c.Deleted.is_(None), table.c.Deleted != 1))
+    if only_from_status is not None:
+        stmt = stmt.where(table.c.Status.in_(tuple(only_from_status)))
 
     def _run(connection):
         return connection.execute(stmt).rowcount
@@ -572,6 +579,7 @@ def update_obligation_intent(issue_id, audit_identity, *, intent, entity_type=No
         "ok": ok,
         "entity_type": resolved_type if ok else None,
         "table": table_name if ok else None,
+        "status_kept": only_from_status is not None and not ok,
     }
 
 
