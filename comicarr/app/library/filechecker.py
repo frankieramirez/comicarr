@@ -387,8 +387,9 @@ class FileChecker(object):
         manga_chapter = None
         manga_volume = None
 
+        # "c2c" (scanned cover to cover) is not chapter 2.
         manga_chapter_match = re.search(
-            r"(?<![a-z])(?:ch(?:apter)?\.?\s*|c)(\d+(?:\.\d+)?)", modfilename, re.IGNORECASE
+            r"(?<![a-z])(?!c2c(?![a-z0-9]))(?:ch(?:apter)?\.?\s*|c)(\d+(?:\.\d+)?)", modfilename, re.IGNORECASE
         )
         if manga_chapter_match:
             manga_chapter = manga_chapter_match.group(1)

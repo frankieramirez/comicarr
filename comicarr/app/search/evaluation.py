@@ -29,7 +29,7 @@ from comicarr.app.common import configured as configured
 from comicarr.app.common import numbers as common_numbers
 from comicarr.app.core import logger, runtime
 from comicarr.app.library import filechecker
-from comicarr.app.search import _pack_membership
+from comicarr.app.search import _pack_membership, _release_title
 from comicarr.app.search._release_identity import generate_id
 from comicarr.app.search.diagnostics import log_evaluation, safe_provider_name
 
@@ -39,6 +39,7 @@ _REASON_DEFINITIONS = {
     "accepted.issue": ("Accepted issue match", False, "accepted"),
     "accepted.pack": ("Accepted pack match", False, "accepted"),
     "ignored.search_word": ("Contains a configured ignored word", True, "rejected"),
+    "ignored.video_release": ("Looks like a video release", True, "rejected"),
     "rejected.size_below_min": ("Below the configured minimum size", True, "rejected"),
     "rejected.size_above_max": ("Above the configured maximum size", True, "rejected"),
     "rejected.cover_only": ("Looks like a cover-only release", True, "rejected"),
@@ -469,6 +470,12 @@ class EvaluationSession:
             )
             self._reject("ignored.search_word")
 
+        if _release_title.is_video_release(ComicTitle, match_name):
+            logger.fdebug("Video release detected. Ignoring this result: %s" % ComicTitle)
+            self._reject("ignored.video_release")
+
+        ComicTitle = _release_title.normalize_title(ComicTitle, match_name, SeriesYear)
+
         comsize_m = 0
         if nzbprov != "dognzb":
             if RSS == "yes":
@@ -757,6 +764,8 @@ class EvaluationSession:
                 post_year = str(entry.get("year") or "")
                 if parsed_comic["issue_year"] is None and re.fullmatch(r"(19|20)\d{2}", post_year):
                     parsed_comic["issue_year"] = post_year
+                if parsed_comic["issue_year"] is None:
+                    parsed_comic["issue_year"] = _release_title.bracketed_year(ComicTitle)
 
         logger.fdebug("parsed_info: %s" % parsed_comic)
         logger.fdebug(
@@ -881,8 +890,26 @@ class EvaluationSession:
                 else:
                     logger.fdebug("error - unknown length for : %s" % parsed_comic["series_volume"])
 
+        # Every first run is "v1", so against a series with no later volume a
+        # stated v1 does not say which run this is. A year in the name does,
+        # and either the issue's year or the run's start year is fine. A
+        # collected edition's or a manga's v1 is the book number instead.
+        ambiguous_v1 = (
+            ComVersChk == 0
+            and vers4vol != "no"
+            and int(re.sub("[^0-9]", "", vers4vol)) == 1
+            and parsed_comic["booktype"] == "issue"
+            and booktype in (None, "Print")
+            and parsed_comic["issue_year"] is not None
+            and manga_volume_pass is False
+            and "annual" not in ComicName.lower()
+        )
+
         yearmatch = False
-        if vers4vol != "no" or vers4year != "no":
+        if ambiguous_v1 and parsed_comic["issue_year"] == str(SeriesYear):
+            logger.fdebug("The year is the start year of the series. Bypassing Year Match.")
+            yearmatch = True
+        elif (vers4vol != "no" or vers4year != "no") and not ambiguous_v1:
             logger.fdebug(
                 "Series Year not provided but Series Volume detected of %s. Bypassing Year Match." % fndcomicversion
             )
@@ -1217,6 +1244,10 @@ class EvaluationSession:
                         comintIss = 1000
                     else:
                         comintIss = configured.issuedigits(filecomic["justthedigits"])
+                    # Marvel numbered some issues "8.NOW"; that is still issue 8.
+                    now_issue = re.fullmatch(r"(\d+)[\s.]*now", filecomic["justthedigits"].strip(), re.IGNORECASE)
+                    if now_issue and comintIss != intIss:
+                        comintIss = configured.issuedigits(now_issue.group(1))
                     logger.fdebug("integer value of issue we have found : %s" % comintIss)
                 else:
                     comintIss = 11111111111
