@@ -103,7 +103,7 @@ class TestBuildMangaSearchTermsCombined:
     def test_volume_only_when_chapter_absent(self):
         build = _build()
         terms = build("Naruto", None, "2")
-        assert terms == ["Naruto v02"]
+        assert terms == ["Naruto v02", "Naruto vol 02"]
 
 
 class TestBuildMangaSearchTermsEdgeCases:
