@@ -46,8 +46,11 @@ The live predicate is one portable clause inside `comicarr.app.attention.read`.
 It is not exposed as a second public helper that callers can omit.
 
 No schema column, no migration: the band is computed live; changing admission
-drops rows on deploy. A one-shot re-want/blocklist pass at recovery boot
-handles issues stranded before this ADR shipped.
+drops rows on deploy. A re-want/blocklist pass at every recovery boot
+handles issues stranded before this ADR shipped. It returns an issue to Wanted
+only from Snatched or Reserved, and only while no other grab of it is open in
+the journal. If recovery cannot check that grab (for example in qBittorrent),
+the issue stays Snatched while its journal row is open.
 
 ## Consequences
 

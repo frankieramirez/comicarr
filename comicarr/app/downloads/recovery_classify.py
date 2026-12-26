@@ -809,7 +809,8 @@ def apply_verdict(row, verdict, conn=None):
     if outcome.transition_won:
         logger.warn(
             "[RECOVERY-CLASSIFY] %s marked failed (reason=%s) — release blocklisted and "
-            "issue re-wanted when resolvable (#541); replay will NOT re-queue it." % (rkey, FAIL_REASON_GONE)
+            "issue re-wanted if still Snatched or Reserved (#541); replay will NOT re-queue it."
+            % (rkey, FAIL_REASON_GONE)
         )
     else:
         logger.fdebug(
