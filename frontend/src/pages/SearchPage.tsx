@@ -19,7 +19,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useSearchComics, useSearchManga } from "@/hooks/useSearch";
+import {
+  DEFAULT_SEARCH_PAGE_SIZE,
+  SEARCH_PAGE_SIZES,
+  useSearchComics,
+  useSearchManga,
+} from "@/hooks/useSearch";
 import { useContentSources } from "@/hooks/useContentSources";
 import SearchResultsTable from "@/components/search/SearchResultsTable";
 import SearchResultsGrid from "@/components/search/SearchResultsGrid";
@@ -100,6 +105,10 @@ export default function SearchPage() {
   const urlQuery = searchParams.get("q") || "";
   const urlPage = parseInt(searchParams.get("page") || "1") || 1;
   const urlSort = searchParams.get("sort") || "relevance";
+  const urlSize =
+    SEARCH_PAGE_SIZES.find(
+      (size) => String(size) === searchParams.get("size"),
+    ) ?? DEFAULT_SEARCH_PAGE_SIZE;
   const rawView = searchParams.get("view");
   const view: SearchView =
     rawView === "grid" || rawView === "list" ? rawView : readSavedView();
@@ -133,11 +142,13 @@ export default function SearchPage() {
     searchMode === "comic" ? urlQuery : "",
     urlPage,
     comicApiSort,
+    urlSize,
   );
   const mangaSearch = useSearchManga(
     searchMode === "manga" ? urlQuery : "",
     urlPage,
     mangaApiSort,
+    urlSize,
   );
   const activeSearch = searchMode === "manga" ? mangaSearch : comicSearch;
   const { data, isLoading, error } = activeSearch;
@@ -152,6 +163,7 @@ export default function SearchPage() {
         q: searchQuery.trim(),
         page: "1",
         sort: urlSort,
+        size: String(urlSize),
         type: searchMode,
         view,
       });
@@ -164,6 +176,7 @@ export default function SearchPage() {
     const params: Record<string, string> = {
       type: newMode,
       sort: newSort,
+      size: String(urlSize),
       page: "1",
       view,
     };
@@ -185,6 +198,13 @@ export default function SearchPage() {
     setSearchParams(params);
   };
 
+  const handlePageSizeChange = (size: number) => {
+    const params: Record<string, string> = Object.fromEntries(searchParams);
+    params.size = String(size);
+    params.page = "1";
+    setSearchParams(params);
+  };
+
   const handleViewChange = (newView: SearchView) => {
     try {
       localStorage.setItem(SEARCH_VIEW_KEY, newView);
@@ -199,10 +219,13 @@ export default function SearchPage() {
   const totalPages = pagination
     ? Math.ceil(pagination.total / pagination.limit)
     : 0;
-  const startIndex = pagination ? pagination.offset + 1 : 0;
-  const endIndex = pagination
-    ? pagination.offset + (pagination.returned ?? 0)
-    : 0;
+  // Also counts the page we're on: it can lie past the end the provider reports.
+  const pageCount = Math.max(totalPages, urlPage);
+  // A page can come back empty when everything on it was filtered out.
+  const hasRows = searchResults.length > 0;
+  const startIndex = pagination && hasRows ? pagination.offset + 1 : 0;
+  const endIndex =
+    pagination && hasRows ? pagination.offset + (pagination.returned ?? 0) : 0;
 
   const showBothTabs = comicsEnabled && mangaEnabled;
 
@@ -479,15 +502,20 @@ export default function SearchPage() {
       </div>
 
       {/* Pager — sibling of the scroll region, so it rides the viewport edge. */}
-      {!isLoading && !error && searchResults.length > 0 && pagination && (
+      {!isLoading && !error && (hasRows || pageCount > 1) && pagination && (
         <DataTableFooter
           start={startIndex}
           end={endIndex}
           total={pagination.total}
           page={urlPage}
-          pageCount={totalPages}
-          onPrevPage={() => handlePageChange(urlPage - 1)}
+          pageCount={pageCount}
+          onPrevPage={() =>
+            handlePageChange(Math.min(urlPage - 1, Math.max(totalPages, 1)))
+          }
           onNextPage={() => handlePageChange(urlPage + 1)}
+          pageSize={urlSize}
+          pageSizeOptions={SEARCH_PAGE_SIZES}
+          onPageSizeChange={handlePageSizeChange}
         />
       )}
     </PageShell>

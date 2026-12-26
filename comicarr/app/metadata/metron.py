@@ -36,6 +36,10 @@ _IMAGE_CACHE = OrderedDict()
 _IMAGE_CACHE_MAXSIZE = 1000
 _IMAGE_CACHE_LOCK = threading.Lock()
 
+# Metron allows 30 requests a minute and a cover takes at least one, so one search looks up
+# no more covers than a page of 20 always did. Covers already in the cache don't count.
+_BACKFILL_MAX_LOOKUPS = 20
+
 METRON_ID_PREFIX = "metron-"
 
 
@@ -145,21 +149,12 @@ def search_series(name, mode="series", issue=None, limityear=None, limit=None, o
     page_offset = offset if offset else 0
 
     try:
-        page_size = 30
-        page_number = (page_offset // page_size) + 1
-
-        results = api.series_list(
-            {
-                "name": name,
-                "page": page_number,
-            }
-        )
-
-        results_list = list(results)
+        # mokkari follows Metron's own pages, so this is every match; take our page out of it.
+        results_list = list(api.series_list({"name": name}))
         total_results = len(results_list)
         comiclist = []
 
-        for series in results_list:
+        for series in results_list[page_offset : page_offset + limit if limit else None]:
             metron_id = str(series.id) if hasattr(series, "id") else None
 
             if metron_id is None:
@@ -222,14 +217,6 @@ def search_series(name, mode="series", issue=None, limityear=None, limit=None, o
                 }
             )
 
-            if limit and len(comiclist) >= limit:
-                break
-
-        _backfill_images(comiclist)
-
-        search_duration = time.time() - search_start_time
-        logger.info("[METRON] Search completed in %.2f seconds (%d results)" % (search_duration, len(comiclist)))
-
         if sort:
             if sort in ["year_desc", "date_last_updated:desc"]:
                 comiclist.sort(key=lambda x: (x["comicyear"] or "0000", x["issues"] or "0"), reverse=True)
@@ -247,6 +234,12 @@ def search_series(name, mode="series", issue=None, limityear=None, limit=None, o
                 comiclist.sort(key=lambda x: x["name"].lower() if x["name"] else "", reverse=False)
             elif sort == "name_desc":
                 comiclist.sort(key=lambda x: x["name"].lower() if x["name"] else "", reverse=True)
+
+        # After sorting, so that the covers go to the first rows of the page.
+        _backfill_images(comiclist)
+
+        search_duration = time.time() - search_start_time
+        logger.info("[METRON] Search completed in %.2f seconds (%d results)" % (search_duration, len(comiclist)))
 
         if limit is not None:
             result = {
@@ -279,10 +272,17 @@ def search_series(name, mode="series", issue=None, limityear=None, limit=None, o
 
 
 def _backfill_images(comiclist):
-    """Fetch cover images for all results in parallel, updating comiclist in-place."""
+    """Fetch cover images in parallel, for at most _BACKFILL_MAX_LOOKUPS uncached results, updating in-place."""
     needs_image = [(i, strip_metron_prefix(c["comicid"])) for i, c in enumerate(comiclist) if not c.get("comicimage")]
     if not needs_image:
         return
+
+    with _IMAGE_CACHE_LOCK:
+        uncached = [sid for _idx, sid in needs_image if sid not in _IMAGE_CACHE]
+    skipped = set(uncached[_BACKFILL_MAX_LOOKUPS:])
+    if skipped:
+        logger.fdebug("[METRON] Leaving %d covers for a later search" % len(skipped))
+        needs_image = [(idx, sid) for idx, sid in needs_image if sid not in skipped]
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = {pool.submit(get_series_image, sid): idx for idx, sid in needs_image}

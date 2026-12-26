@@ -7783,6 +7783,10 @@ msgstr "route readiness"
 msgid "Route readiness"
 msgstr "Route readiness"
 
+#: src/components/data-table/DataTableFooter.tsx
+msgid "Rows per page"
+msgstr "Rows per page"
+
 #: src/components/settings/AiTab.tsx
 msgid "RPM Limit"
 msgstr "RPM Limit"
