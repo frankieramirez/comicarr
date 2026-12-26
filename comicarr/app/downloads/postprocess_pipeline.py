@@ -18,6 +18,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -1856,6 +1857,54 @@ def metatag_manga_file(run, deps, filepath, issueid):
     return pcheck
 
 
+def _zip_reads_clean(path):
+    """True when ``zipfile`` opens ``path``, finds at least one entry and every entry passes its test."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            return bool(archive.namelist()) and archive.testzip() is None
+    except Exception as e:
+        logger.fdebug("[POST-PROCESSING] [MANGA] zipfile cannot read %s: %s" % (path, e))
+        return False
+
+
+def _failed_zip_check(path):
+    """Why ``path`` is a damaged ZIP, or None when it is good or can't be judged.
+
+    A RAR is not judged: a compressed one is tested with an external tool, and
+    with none a good one fails too. Neither is a file that can't be opened now.
+    """
+    try:
+        with open(path, "rb") as file:
+            start = file.read(len(downloads_service.magic_numbers["RAR"]))
+    except OSError:
+        return None
+    if start == downloads_service.magic_numbers["RAR"]:
+        return None
+    condition = downloads_service.check_file_condition(path)
+    if condition["status"] is not False:
+        return None
+    # A .cbz that starts as none of the known formats (zeroed or missing start,
+    # empty, a web page) fails as well, unless zipfile still reads it, as it
+    # does a ZIP with other bytes in front.
+    if condition["type"] == "ZIP" or (
+        condition["type"] == "unknown" and path.lower().endswith(".cbz") and not _zip_reads_clean(path)
+    ):
+        return condition["quality"]
+    return None
+
+
+def _manga_target_in_library(comic_id, issue_id):
+    """True when the volume or chapter ``issue_id`` names is recorded as placed."""
+    from comicarr.app.downloads._postprocess_completion import obligation_already_fulfilled
+    from comicarr.app.manga import volumes as manga_volumes
+    from comicarr.app.manga.ledger import volume_number_from_id
+
+    number = volume_number_from_id(comic_id, issue_id)
+    if number is not None:
+        return manga_volumes.volume_states(comic_id).get(number) in manga_volumes.COVERING
+    return obligation_already_fulfilled({"issueid": issue_id})
+
+
 def tidy_manga_folder(run, nzb_dir):
     """Remove a download folder that ``move`` has emptied.
 
@@ -1953,6 +2002,7 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
     run.journal(journal.POST_PROCESSING)
 
     processed = 0
+    skipped = 0
     last_matched_issueid = None
     matched_issueids = []
     from comicarr.app.manga.parse import parse_in_series_context
@@ -1973,6 +2023,13 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
 
         if not os.path.realpath(filepath).startswith(os.path.realpath(nzb_dir)):
             logger.warning("%s Skipping file outside download directory: %s" % (module, filepath))
+            continue
+
+        failure = _failed_zip_check(filepath)
+        if failure is not None:
+            logger.warn("%s [MANGA] %s failed the ZIP check (%s) - not importing it." % (module, filename, failure))
+            run.narrate("ZIP check failed, not imported: %s" % filename)
+            skipped += 1
             continue
 
         # A volume file is owned as a volume, never as one of its chapter
@@ -2084,11 +2141,42 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
         run.narrate("Manga post-processing complete: 0 files matched to chapters")
     logger.info("%s Manga post-processing complete for %s: %d files" % (module, series_name, processed))
 
-    if processed > 0:
+    # A file that failed the check fails it on every retry, so a run that skipped
+    # one settles what it was grabbed for now: closed under that id if it is in
+    # the library, sent to Needs you if not. An import that names no volume or
+    # chapter has nothing to settle and ends as before.
+    finished = processed > 0
+    closing_issueid = last_matched_issueid
+    grabbed_issueid = run.context.issue_id
+    if skipped and grabbed_issueid is not None:
+        closing_issueid = grabbed_issueid
+        if grabbed_issueid in matched_issueids:
+            finished = True
+        elif _manga_target_in_library(comic_id, grabbed_issueid):
+            finished = True
+            # Its snatch anchor goes with the close.
+            matched_issueids.append(grabbed_issueid)
+        else:
+            finished = False
+            from comicarr.app.attention import ManualReview, record
+
+            logger.warn(
+                "%s [MANGA] %s is not in the library and %d file(s) failed the ZIP check - download sent to Needs you."
+                % (module, grabbed_issueid, skipped)
+            )
+            record(
+                ManualReview(
+                    release_key=_JOURNAL.release_key(run.context),
+                    reason="done_signal_without_library_placement",
+                    issue_id=grabbed_issueid,
+                )
+            )
+
+    if finished:
         from comicarr.app.downloads._postprocess_completion import complete
 
-        run.journal(journal.MOVED, issue_id=last_matched_issueid)
-        complete(run.context, issue_id=last_matched_issueid, anchor_ids=tuple(matched_issueids), database=db)
+        run.journal(journal.MOVED, issue_id=closing_issueid)
+        complete(run.context, issue_id=closing_issueid, anchor_ids=tuple(matched_issueids), database=db)
         tidy_manga_folder(run, nzb_dir)
 
     extra = {"comicid": comic_id}

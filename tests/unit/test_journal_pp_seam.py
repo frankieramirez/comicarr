@@ -43,6 +43,7 @@ from comicarr.app.downloads import postprocess_match as postprocessor
 from comicarr.app.downloads.postprocess_pipeline import _JOURNAL, PostProcessRun, process_manga_download
 from tests.conftest import placement_result
 from tests.fakes import folder_request
+from tests.fakes.pipeline import comic_archive
 
 
 @pytest.fixture(autouse=True)
@@ -503,7 +504,7 @@ def test_manga_pp_writes_processing_moved_processed_in_order(tmp_path, monkeypat
     order, on one row."""
     _seed_manga()
     cbz = tmp_path / "Chainsaw Man 165.cbz"
-    cbz.write_bytes(b"fake cbz")
+    cbz.write_bytes(comic_archive())
     dest = tmp_path / "manga" / "Chainsaw Man"
     dest.mkdir(parents=True)
 
@@ -549,7 +550,7 @@ def test_manga_pp_failure_path_does_not_write_post_processed(tmp_path, monkeypat
     IssueID (it stays at post_processing for replay re-drive)."""
     _seed_manga()
     cbz = tmp_path / "Chainsaw Man 165.cbz"
-    cbz.write_bytes(b"fake cbz")
+    cbz.write_bytes(comic_archive())
     dest = tmp_path / "manga" / "Chainsaw Man"
     dest.mkdir(parents=True)
 
@@ -600,8 +601,8 @@ def test_manga_multichapter_shared_key_not_terminalized_midloop(tmp_path, monkey
 
     src = tmp_path / "dl"
     src.mkdir()
-    (src / "Chainsaw Man 165.cbz").write_bytes(b"c1")
-    (src / "Chainsaw Man 166.cbz").write_bytes(b"c2")
+    (src / "Chainsaw Man 165.cbz").write_bytes(comic_archive())
+    (src / "Chainsaw Man 166.cbz").write_bytes(comic_archive())
     (tmp_path / "manga" / "Chainsaw Man").mkdir(parents=True)
 
     pp = folder_request.folder_run(
@@ -680,7 +681,7 @@ def test_manga_multichapter_per_file_marker_is_post_processing_not_moved(tmp_pat
     src = tmp_path / "dl"
     src.mkdir()
     for ch in ("1", "2", "3"):
-        (src / ("Vinland %s.cbz" % ch)).write_bytes(b"c")
+        (src / ("Vinland %s.cbz" % ch)).write_bytes(comic_archive())
     (tmp_path / "manga" / "Vinland").mkdir(parents=True)
 
     pp = folder_request.folder_run(
@@ -754,8 +755,8 @@ def test_manga_multichapter_replay_redrives_in_full_after_midloop_crash(tmp_path
 
     src = tmp_path / "dl"
     src.mkdir()
-    (src / "Gantz 1.cbz").write_bytes(b"c1")
-    (src / "Gantz 2.cbz").write_bytes(b"c2")
+    (src / "Gantz 1.cbz").write_bytes(comic_archive())
+    (src / "Gantz 2.cbz").write_bytes(comic_archive())
     (tmp_path / "manga" / "Gantz").mkdir(parents=True)
 
     def _build_pp():
@@ -840,8 +841,8 @@ def test_manga_multichapter_terminalizes_once_after_full_loop(tmp_path, monkeypa
 
     src = tmp_path / "dl"
     src.mkdir()
-    (src / "Berserk 1.cbz").write_bytes(b"c1")
-    (src / "Berserk 2.cbz").write_bytes(b"c2")
+    (src / "Berserk 1.cbz").write_bytes(comic_archive())
+    (src / "Berserk 2.cbz").write_bytes(comic_archive())
     (tmp_path / "manga" / "Berserk").mkdir(parents=True)
 
     pp = folder_request.folder_run(

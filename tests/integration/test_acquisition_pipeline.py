@@ -9,9 +9,12 @@
 
 """End-to-end acquisition stage contracts with fake external boundaries."""
 
+import datetime
+import io
 import os
 import queue
 import time
+import zipfile
 from types import SimpleNamespace
 
 import pytest
@@ -33,6 +36,7 @@ from comicarr.app.core.tables import (
     snatched,
 )
 from comicarr.app.downloads import handoff, journal, nzbget, postprocessing, recovery
+from comicarr.app.downloads import service as downloads_service
 from comicarr.app.manga import add as manga_add
 from comicarr.app.series import service as series_service
 from tests.fakes import manga as manga_fake
@@ -1006,6 +1010,361 @@ def test_manga_downloaded_volume_leaves_the_blended_frontier(manga):
     _grab_manga(manga, {"kind": "volume", "number": "1"}, "Sakamoto Days v01 (2021) (Digital).cbz")
 
     assert ("volume", "1") not in [(target["kind"], target["number"]) for target in _manga_plan()]
+
+
+def _volume_file(number):
+    return "%s v%02d (2021) (Digital).cbz" % (pipeline.MANGA_SERIES, number)
+
+
+def _import_folder(manga, files, issueid=None):
+    """Post-process a finished download folder for the series, as a torrent or an API import asks for it."""
+    folder = manga.local_complete / manga.category / "Example.Release"
+    for name, data in files.items():
+        pipeline.write_download(folder / name).write_bytes(data)
+    result = postprocessing.run(
+        {
+            "nzb_name": folder.name,
+            "nzb_folder": str(folder),
+            "failed": False,
+            "issueid": issueid,
+            "comicid": pipeline.MANGA_ID,
+            "apicall": True,
+            "ddl": False,
+            "journal_release_key": "example|indexer",
+        }
+    )
+    return folder, result
+
+
+def _cut_short(data):
+    return data[: len(data) // 2]
+
+
+def _bad_crc(data):
+    return data.replace(b"page", b"pagf", 1)
+
+
+@pytest.mark.parametrize("damage", [_cut_short, _bad_crc])
+def test_manga_zip_that_fails_the_check_is_not_imported(manga, damage):
+    folder, result = _import_folder(manga, {_volume_file(1): damage(pipeline.comic_archive())})
+
+    assert result.status == "processed"
+    assert list(manga.manga_root.iterdir()) == []
+    assert _owned_volumes() == {}
+    assert (folder / _volume_file(1)).is_file()
+    # The import names no volume or chapter, so its claim stays open like any import that placed nothing.
+    assert journal.read_one("example|indexer")["stage"] == journal.POST_PROCESSING
+
+
+@pytest.mark.parametrize("damage", [_cut_short, _bad_crc])
+def test_manga_good_files_beside_a_failed_zip_are_still_imported(manga, damage):
+    folder, _result = _import_folder(
+        manga, {_volume_file(1): damage(pipeline.comic_archive()), _volume_file(2): pipeline.comic_archive()}
+    )
+
+    assert [path.name for path in manga.manga_root.iterdir()] == [_volume_file(2)]
+    assert _owned_volumes() == {"2": "Downloaded"}
+    assert [path.name for path in folder.iterdir()] == [_volume_file(1)]
+    assert journal.read_one("example|indexer")["stage"] == journal.POST_PROCESSED
+
+
+def test_manga_zip_check_covers_every_file_of_a_usenet_job(manga, monkeypatch):
+    """The client monitor tests the largest archive of a job only."""
+    write_download = pipeline.write_download
+
+    def job_lands(path):
+        smaller = write_download(path.parent / _volume_file(2))
+        smaller.write_bytes(_cut_short(smaller.read_bytes()))
+        return write_download(path)
+
+    monkeypatch.setattr(pipeline, "write_download", job_lands)
+    _term, _issueid, result = _grab_manga(manga, {"kind": "volume", "number": "1"}, _volume_file(1))
+
+    assert result.status == "processed"
+    assert [path.name for path in manga.manga_root.iterdir()] == [_volume_file(1)]
+    assert _owned_volumes() == {"1": "Downloaded"}
+    job = manga.local_complete / manga.category
+    assert [path.name for path in job.rglob("*.cbz")] == [_volume_file(2)]
+
+
+def test_manga_rar_is_imported_without_a_test(manga, monkeypatch):
+    """A compressed RAR is tested with an external tool, and with none a good one fails too."""
+
+    def not_for_a_rar(path):
+        raise AssertionError("a RAR was tested")
+
+    monkeypatch.setattr(downloads_service, "check_file_condition", not_for_a_rar)
+    name = _volume_file(1).replace(".cbz", ".cbr")
+    _import_folder(manga, {name: downloads_service.magic_numbers["RAR"] + b"not a real archive"})
+
+    assert [path.name for path in manga.manga_root.iterdir()] == [name]
+    assert _owned_volumes() == {"1": "Downloaded"}
+
+
+def test_manga_file_that_cannot_be_opened_now_is_not_called_damaged(manga, monkeypatch):
+    """Without an answer the import goes on as it did before the check."""
+
+    def refuse(path, *args, **kwargs):
+        raise PermissionError(path)
+
+    monkeypatch.setattr("comicarr.app.downloads.postprocess_pipeline.open", refuse, raising=False)
+    _import_folder(manga, {_volume_file(1): pipeline.comic_archive()})
+
+    assert _owned_volumes() == {"1": "Downloaded"}
+
+
+def _chapter_file(number):
+    return "%s c%03d (2021) (Digital).cbz" % (pipeline.MANGA_SERIES, number)
+
+
+def _job_lands(monkeypatch, files, reported):
+    """The next grab lands ``files`` in its job folder, and SABnzbd reports the ``reported`` one."""
+    write_download = pipeline.write_download
+
+    def lands(path):
+        for name, data in files.items():
+            write_download(path.parent / name).write_bytes(data)
+        return path.parent / reported
+
+    monkeypatch.setattr(pipeline, "write_download", lands)
+
+
+def _job_files(manga):
+    return sorted(path.name for path in (manga.local_complete / manga.category).rglob("*.cbz"))
+
+
+def _library_files(manga):
+    return sorted(path.name for path in manga.manga_root.iterdir())
+
+
+def _grab_row():
+    """The journal row of the one grab the test made."""
+    [row] = db.select_all(select(pipeline_journal))
+    return row
+
+
+def _needs_you():
+    from comicarr.app import attention
+
+    return [(group.base_reason, member.issue_id) for group in attention.read().groups for member in group.members]
+
+
+def _redrive(times):
+    """What the periodic check does with a download whose import stopped."""
+    from comicarr.app.downloads import inflight_sweep
+
+    now = datetime.datetime.now()
+    for _ in range(times):
+        now += datetime.timedelta(hours=3)
+        inflight_sweep.sweep(now=now)
+
+
+def _zeroed_start(data):
+    return bytes(512) + data[512:]
+
+
+def _missing_start(data):
+    return data[16:]
+
+
+def _empty_file(_data):
+    return b""
+
+
+def _empty_zip(_data):
+    buffer = io.BytesIO()
+    zipfile.ZipFile(buffer, "w").close()
+    return buffer.getvalue()
+
+
+def _web_page(_data):
+    return b"<!DOCTYPE html><html><body>File not found</body></html>"
+
+
+@pytest.mark.parametrize("content", [_zeroed_start, _missing_start, _empty_file, _empty_zip, _web_page])
+def test_manga_cbz_that_zipfile_cannot_read_is_not_imported(manga, monkeypatch, content):
+    """In the same job, a ZIP behind other bytes, a RAR named .cbz and the same content named .cbr are imported."""
+    good = pipeline.comic_archive()
+    _job_lands(
+        monkeypatch,
+        {
+            _chapter_file(9): content(good),
+            _volume_file(1): b"other bytes in front" + good,
+            _volume_file(2): good,
+            _volume_file(3): b"Rar!\x1a\x07\x00 not a real archive",
+            _volume_file(4).replace(".cbz", ".cbr"): content(good),
+        },
+        reported=_volume_file(2),
+    )
+    _term, _issueid, result = _grab_manga(manga, {"kind": "volume", "number": "2"}, _volume_file(2))
+
+    assert result.status == "processed"
+    assert _library_files(manga) == [
+        _volume_file(1),
+        _volume_file(2),
+        _volume_file(3),
+        _volume_file(4).replace(".cbz", ".cbr"),
+    ]
+    assert _job_files(manga) == [_chapter_file(9)]
+    assert _downloaded() == []
+
+
+NEEDS_YOU = "done_signal_without_library_placement"
+
+
+@pytest.mark.parametrize("file_opts", ["move", "copy"])
+def test_manga_download_goes_to_needs_you_when_the_grabbed_volume_failed_the_check(manga, monkeypatch, file_opts):
+    monkeypatch.setattr(runtime.current().config, "FILE_OPTS", file_opts)
+    _job_lands(
+        monkeypatch,
+        {_volume_file(1): _cut_short(pipeline.comic_archive()), _volume_file(2): pipeline.comic_archive()},
+        reported=_volume_file(2),
+    )
+    _term, issueid, _result = _grab_manga(manga, {"kind": "volume", "number": "1"}, _volume_file(1))
+    row = _grab_row()
+    placed = (manga.manga_root / _volume_file(2)).stat()
+    history = len(db.select_all(select(snatched)))
+
+    # The good file is imported, and the download is not closed under its id.
+    assert _library_files(manga) == [_volume_file(2)]
+    assert _owned_volumes() == {"1": "Snatched", "2": "Downloaded"}
+    assert (row["stage"], row["issueid"]) == (journal.MANUAL_REVIEW, issueid)
+    assert _needs_you() == [(NEEDS_YOU, issueid)]
+
+    _redrive(4)
+    recovery.replay_pipeline()
+
+    # Nothing is tried again, so the good file is not placed a second time.
+    again = (manga.manga_root / _volume_file(2)).stat()
+    assert (again.st_ino, again.st_mtime_ns) == (placed.st_ino, placed.st_mtime_ns)
+    assert len(db.select_all(select(snatched))) == history
+    assert _owned_volumes() == {"1": "Snatched", "2": "Downloaded"}
+    assert _volume_file(1) in _job_files(manga)
+    assert _needs_you() == [(NEEDS_YOU, issueid)]
+
+
+def test_manga_download_goes_to_needs_you_when_the_grabbed_chapter_failed_the_check(manga, monkeypatch):
+    _job_lands(
+        monkeypatch,
+        {_chapter_file(9): _cut_short(pipeline.comic_archive()), _chapter_file(10): pipeline.comic_archive()},
+        reported=_chapter_file(10),
+    )
+    target = {"kind": "chapter", "id": pipeline.manga_chapter_id("9"), "number": "9"}
+    _term, issueid, _result = _grab_manga(manga, target, _chapter_file(9))
+    row = _grab_row()
+
+    assert _downloaded() == ["10"]
+    assert (row["stage"], row["issueid"]) == (journal.MANUAL_REVIEW, issueid)
+    assert _needs_you() == [(NEEDS_YOU, issueid)]
+
+
+def test_manga_download_goes_to_needs_you_when_its_only_file_failed_the_check(manga):
+    from comicarr.app.manga.ledger import volume_id
+
+    issueid = volume_id(pipeline.MANGA_ID, "1")
+    folder, _result = _import_folder(manga, {_volume_file(1): _cut_short(pipeline.comic_archive())}, issueid=issueid)
+
+    assert _library_files(manga) == []
+    assert [path.name for path in folder.iterdir()] == [_volume_file(1)]
+    assert journal.read_one("example|indexer")["stage"] == journal.MANUAL_REVIEW
+    assert _needs_you() == [(NEEDS_YOU, issueid)]
+
+
+def test_manga_download_without_a_failed_file_stays_open_when_nothing_matched(manga):
+    """Only a file that failed the check sends a download to Needs you."""
+    from comicarr.app.manga.ledger import volume_id
+
+    issueid = volume_id(pipeline.MANGA_ID, "1")
+    _import_folder(manga, {"Bonus Artbook.cbz": pipeline.comic_archive()}, issueid=issueid)
+
+    assert _owned_volumes() == {}
+    assert journal.read_one("example|indexer")["stage"] == journal.POST_PROCESSING
+    assert _needs_you() == []
+
+
+def test_manga_download_closes_under_the_grabbed_volume_when_a_later_file_is_good_too(manga, monkeypatch):
+    _job_lands(
+        monkeypatch,
+        {
+            _volume_file(1): pipeline.comic_archive(),
+            _volume_file(2): _cut_short(pipeline.comic_archive()),
+            _volume_file(3): pipeline.comic_archive(),
+        },
+        reported=_volume_file(1),
+    )
+    _term, issueid, _result = _grab_manga(manga, {"kind": "volume", "number": "1"}, _volume_file(1))
+    row = _grab_row()
+
+    assert (row["stage"], row["issueid"]) == (journal.POST_PROCESSED, issueid)
+    assert _owned_volumes() == {"1": "Downloaded", "3": "Downloaded"}
+    assert _job_files(manga) == [_volume_file(2)]
+    assert _needs_you() == []
+
+
+def test_manga_download_closes_when_the_grabbed_volume_was_placed_before_a_stop(manga, monkeypatch):
+    """The process stops after the grabbed volume is placed; a file that fails the check and a good one are left."""
+    _job_lands(
+        monkeypatch,
+        {
+            _volume_file(1): pipeline.comic_archive(),
+            _volume_file(2): _cut_short(pipeline.comic_archive()),
+            _volume_file(3): pipeline.comic_archive(),
+        },
+        reported=_volume_file(1),
+    )
+    check = downloads_service.check_file_condition
+
+    def stop_at_the_second_file(path):
+        if os.path.basename(path) == _volume_file(2) and _owned_volumes() == {"1": "Downloaded"}:
+            raise KeyboardInterrupt
+        return check(path)
+
+    monkeypatch.setattr(downloads_service, "check_file_condition", stop_at_the_second_file)
+    with pytest.raises(KeyboardInterrupt):
+        _grab_manga(manga, {"kind": "volume", "number": "1"}, _volume_file(1))
+    monkeypatch.setattr(downloads_service, "check_file_condition", check)
+    open_row = _grab_row()
+    assert open_row["stage"] == journal.POST_PROCESSING
+
+    for _ in range(5):
+        recovery.replay_pipeline()
+    row = _grab_row()
+
+    # Closed under the grabbed volume's id, not under the id of the file imported last.
+    assert (row["stage"], row["issueid"]) == (journal.POST_PROCESSED, open_row["issueid"])
+    assert _needs_you() == []
+    assert _owned_volumes() == {"1": "Downloaded", "3": "Downloaded"}
+    assert _job_files(manga) == [_volume_file(2)]
+    assert db.select_all(select(nzblog)) == []
+
+
+@pytest.mark.parametrize("beside", [[], [10]], ids=["alone", "beside_a_good_file"])
+def test_manga_import_closes_when_the_chapter_is_in_the_library_and_the_file_fails_the_check(manga, beside):
+    target = {"kind": "chapter", "id": pipeline.manga_chapter_id("9"), "number": "9"}
+    _grab_manga(manga, target, _chapter_file(9))
+    assert _downloaded() == ["9"]
+
+    folder, _result = _import_folder(
+        manga,
+        {_chapter_file(9): _cut_short(pipeline.comic_archive())}
+        | {_chapter_file(number): pipeline.comic_archive() for number in beside},
+        issueid=target["id"],
+    )
+
+    # Closed under the chapter's own id: closing it under chapter 10's would set it back to Wanted.
+    row = journal.read_one("example|indexer")
+    assert (row["stage"], row["issueid"]) == (journal.POST_PROCESSED, target["id"])
+    assert _downloaded() == ["9", *map(str, beside)]
+    assert [path.name for path in folder.iterdir()] == [_chapter_file(9)]
+
+
+def test_manga_cbz_check_ignores_the_case_of_the_extension(manga):
+    name = _volume_file(1).replace(".cbz", ".CBZ")
+    folder, _result = _import_folder(manga, {name: _web_page(b"")})
+
+    assert _library_files(manga) == []
+    assert _owned_volumes() == {}
+    assert [path.name for path in folder.iterdir()] == [name]
 
 
 def _manga_detail():
