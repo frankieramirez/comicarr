@@ -1044,13 +1044,8 @@ def test_worker_handles_links_exhausted_on_the_first_attempt(monkeypatch):
     assert "ddl-1" not in runtime.current().ddl_stuck_notified
 
 
-def test_worker_releases_queue_ownership_before_retrying_remaining_links(monkeypatch):
-    """The retry re-queues the same id, so ownership must be released first (#784).
-
-    getcomics._queue_download_batch reuses item_id when a result has a single
-    link, so if ddl_queued still held the id here _enqueue_ddl_queue_item would
-    dedupe the retry away and the item would sit in Queued forever.
-    """
+def test_worker_owns_the_download_while_it_looks_for_another_mirror(monkeypatch):
+    """The next mirror runs in the same handoff, so nothing else may enqueue the id (#784)."""
     owned_during_retry = {}
 
     def _record():
@@ -1062,7 +1057,8 @@ def test_worker_releases_queue_ownership_before_retrying_remaining_links(monkeyp
         on_parse=_record,
     )
 
-    assert owned_during_retry["value"] is False
+    assert owned_during_retry["value"] is True
+    assert "ddl-1" not in runtime.current().ddl_queued
 
 
 class _TrackingLock:

@@ -41,7 +41,7 @@ SCHEDULER_SETTINGS = {
 
 def _persist_scheduler_health_event(event):
     """Late import avoids a package-initialization cycle while keeping every event durable."""
-    from comicarr.app.system.service import persist_scheduler_event
+    from comicarr.app.core.job_history import persist_scheduler_event
 
     return persist_scheduler_event(event)
 

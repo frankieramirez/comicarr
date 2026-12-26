@@ -104,8 +104,9 @@ def test_an_imprint_fills_its_token_or_disappears(config):
     assert _folder(_series())["comlocation"] == "/comics/Image/Saga (2012)"
 
 
-def test_unsafe_names_and_replaced_spaces(config):
-    config(REPLACE_SPACES=True, REPLACE_CHAR="_")
+@pytest.mark.parametrize("character", ["_", None])
+def test_unsafe_names_and_replaced_spaces(config, character):
+    config(REPLACE_SPACES=True, REPLACE_CHAR=character)
 
     result = _folder(_series(ComicName="Batman: Year One...", ComicPublisher="DC Comics."))
 

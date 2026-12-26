@@ -52,6 +52,14 @@ GC_URL = "https://getcomics.org"
 
 
 class GC(object):
+    # Which link labels on a GetComics post belong to each DDL_PRIORITY_ORDER mirror.
+    MIRROR_SITES = {
+        "mega": ("mega",),
+        "mediafire": ("mediafire",),
+        "pixeldrain": ("pixeldrain",),
+        "main": ("download now", "mirror download"),
+    }
+
     def cookie_receipt(self, main_url=None):
 
         flare_test = False
@@ -277,11 +285,14 @@ class GC(object):
         self.cookie_receipt()
         t = self.session.get(link, verify=True, headers=self.headers, stream=True, timeout=(30, 30))
 
+        if t.status_code >= 400 and os.path.exists(title + ".html"):
+            logger.warn("[DDL] GetComics answered %s for id=%s; using the saved page" % (t.status_code, id))
+            t.close()
+            return
+        # Read all of it first: a page that breaks off must not replace a saved one.
+        page = t.content
         with open(title + ".html", "wb") as f:
-            for chunk in t.iter_content(chunk_size=1024):
-                if chunk:
-                    f.write(chunk)
-                    f.flush()
+            f.write(page)
 
     def perform_search_queries(self, queryline):
         page_no = 1
@@ -532,9 +543,13 @@ class GC(object):
         size = None
         title = os.path.join(runtime.current().config.CACHE_DIR, "html_cache", "getcomics-" + id)
 
-        if not os.path.exists(title):
-            logger.fdebug("Unable to locate local cached html file - attempting to retrieve page results again..")
+        try:
             self.loadsite(id, mainlink)
+        except requests.RequestException as e:
+            # The page saved when the release was grabbed lists the same mirrors.
+            if not os.path.exists(title + ".html"):
+                raise
+            logger.warn("[DDL] Could not reload the page of id=%s (%s); using the saved one" % (id, type(e).__name__))
 
         soup = BeautifulSoup(open(title + ".html", encoding="utf-8"), "html.parser")
 
@@ -639,7 +654,7 @@ class GC(object):
                             True
                             for tst in link_type_failure
                             if t_site[:4].lower() in tst.lower()
-                            or all(["main" in tst.lower(), "download" in t_site.lower()])
+                            or all(["main" in tst.lower(), "download now" in t_site.lower()])
                             or all(["mirror" in tst.lower(), "mirror" in t_site.lower()])
                         ]:
                             logger.fdebug(
@@ -813,9 +828,10 @@ class GC(object):
                                 logger.info("[MEGA] SD-Digital preference detected...attempting %s" % kk["series"])
                                 link_matched = True
                             except KeyError:
-                                kk = tmp_links[site_position["normal:mega"]]
-                                logger.info("[MEGA] mega preference detected...attempting %s" % kk["series"])
-                                link_matched = True
+                                if "normal:mega" in site_position:
+                                    kk = tmp_links[site_position["normal:mega"]]
+                                    logger.info("[MEGA] mega preference detected...attempting %s" % kk["series"])
+                                    link_matched = True
 
                     elif not link_matched and site_lp == "pixeldrain":
                         sub_site_chk = [y for y in tmp_sites if "pixel" in y]
@@ -827,11 +843,12 @@ class GC(object):
                                 )
                                 link_matched = True
                             except KeyError:
-                                kk = tmp_links[site_position["normal:pixeldrain"]]
-                                logger.info(
-                                    "[PixelDrain] PixelDrain preference detected...attempting %s" % kk["series"]
-                                )
-                                link_matched = True
+                                if "normal:pixeldrain" in site_position:
+                                    kk = tmp_links[site_position["normal:pixeldrain"]]
+                                    logger.info(
+                                        "[PixelDrain] PixelDrain preference detected...attempting %s" % kk["series"]
+                                    )
+                                    link_matched = True
 
                     elif not link_matched and site_lp == "mediafire":
                         sub_site_chk = [y for y in tmp_sites if "mediafire" in y]
@@ -841,9 +858,12 @@ class GC(object):
                                 logger.info("[mediafire] SD-Digital preference detected...attempting %s" % kk["series"])
                                 link_matched = True
                             except KeyError:
-                                kk = tmp_links[site_position["normal:mediafire"]]
-                                logger.info("[mediafire] mediafire preference detected...attempting %s" % kk["series"])
-                                link_matched = True
+                                if "normal:mediafire" in site_position:
+                                    kk = tmp_links[site_position["normal:mediafire"]]
+                                    logger.info(
+                                        "[mediafire] mediafire preference detected...attempting %s" % kk["series"]
+                                    )
+                                    link_matched = True
 
                     elif not link_matched and site_lp == "main":
                         try:
@@ -918,6 +938,24 @@ class GC(object):
                             if force_title:
                                 series = link["series"]
                             link_matched = True
+
+            if not link_matched:
+                # No mirror in the order had a preferred link: use the first one that has an HD link.
+                if runtime.current().config.DDL_PREFER_UPSCALED:
+                    qualities = ("HD-Upscaled", "HD-Digital")
+                else:
+                    qualities = ("HD-Digital", "HD-Upscaled")
+                fallbacks = [
+                    "%s:%s" % (quality, site)
+                    for mirror in runtime.current().config.DDL_PRIORITY_ORDER
+                    for quality in qualities
+                    for site in self.MIRROR_SITES.get(mirror, ())
+                ]
+                fallback = next((key for key in fallbacks if key in site_position), None)
+                if fallback is not None:
+                    link = tmp_links[site_position[fallback]]
+                    series = link["series"]
+                    logger.info("[DDL] No preferred link available, attempting %s for %s" % (fallback, series))
 
         else:
             logger.info("No valid items available that I am able to download from. Not downloading...")
@@ -1035,7 +1073,7 @@ class GC(object):
             logger.warn("Unable to retrieve any valid immediate download links. They might not exist.")
             return {"success": False, "links_exhausted": link_type_failure}
         if all([link is not None, len(links) == 0]):
-            logger.info("Only one item discovered, changing queue length to accomodate: %s [%s]" % (link, type(link)))
+            logger.info("[DDL] Only one item discovered, changing queue length to accomodate: %s" % link["series"])
             links = [link]
         elif len(links) > 0:
             if link is not None:
@@ -1047,6 +1085,9 @@ class GC(object):
                     " queueing each in sequence for your enjoyment." % len(links)
                 )
         return self._queue_download_batch(id, mainlink, links, tmp_filename, comicinfo, packinfo)
+
+    # The DDL worker turns this off to get the validated commands back instead of having them queued.
+    queue_commands = True
 
     def _queue_download_batch(self, item_id, mainlink, links, tmp_filename, comicinfo, packinfo):
         """Validate a GetComics batch completely before its first mutation."""
@@ -1109,6 +1150,9 @@ class GC(object):
                 }
             commands.append(command.to_queue_item())
             last_link_type = link_type
+
+        if not self.queue_commands:
+            return {"success": True, "commands": commands}
 
         from comicarr.app.downloads.service import queue_ddl_download
 

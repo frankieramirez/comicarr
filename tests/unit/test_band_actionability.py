@@ -204,6 +204,190 @@ def test_reconcile_rewant_only(activity_db):
     assert db.select_one(select(failed)) is None
 
 
+def test_rewant_statuses_are_the_in_flight_fulfillment_states():
+    from comicarr.app.acquisition.models import Fulfillment
+
+    assert {status.lower() for status in band_reconcile.REWANT_FROM_STATUSES} == {
+        state.value for state in Fulfillment if state.is_in_flight
+    }
+
+
+@pytest.mark.parametrize("status", ["Skipped", "Ignored", "Archived", "Downloaded", "Failed", "Wanted"])
+def test_reconcile_keeps_a_status_that_is_not_in_flight_and_still_blocklists(activity_db, status):
+    with activity_db.begin() as conn:
+        conn.execute(
+            insert(issues),
+            [{"IssueID": "iss-9", "ComicID": "c1", "ComicName": "Saga", "Status": status}],
+        )
+
+    result = band_reconcile.reconcile_excluded(
+        "download_gone",
+        issueid="iss-9",
+        provider="DDL",
+        nzbname="Saga.cbz",
+        release_id="ddl-42",
+    )
+
+    assert result == "blocklisted_status_kept"
+    issue = db.select_one(select(issues).where(issues.c.IssueID == "iss-9"))
+    assert issue["Status"] == status
+    assert issue["AcquisitionIntent"] is None
+    assert db.select_one(select(failed).where(failed.c.ID == "ddl-42"))["Status"] == "Failed"
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        ("torrent_hash_not_in_client", "status_kept"),
+        ("legacy_downloading_without_correlation", "status_kept"),
+        ("immutable_payload_conflict:hash", "logged_status_kept"),
+    ],
+)
+def test_reconcile_reports_a_kept_status_for_every_rewant_obligation(activity_db, reason, expected):
+    with activity_db.begin() as conn:
+        conn.execute(
+            insert(issues),
+            [{"IssueID": "iss-7", "ComicID": "c1", "ComicName": "Saga", "Status": "Skipped"}],
+        )
+
+    assert band_reconcile.reconcile_excluded(reason, issueid="iss-7") == expected
+    assert db.select_one(select(issues).where(issues.c.IssueID == "iss-7"))["Status"] == "Skipped"
+
+
+def test_reconcile_rewants_a_reserved_issue(activity_db):
+    with activity_db.begin() as conn:
+        conn.execute(
+            insert(issues),
+            [{"IssueID": "iss-7", "ComicID": "c1", "ComicName": "Saga", "Status": "Reserved"}],
+        )
+
+    assert band_reconcile.reconcile_excluded("ddl_stalled", issueid="iss-7") == "rewanted"
+    assert db.select_one(select(issues).where(issues.c.IssueID == "iss-7"))["Status"] == "Wanted"
+
+
+def test_reconcile_reports_a_missing_library_row_as_rewant_failed(activity_db):
+    assert band_reconcile.reconcile_excluded("ddl_stalled", issueid="iss-none") == "rewant_failed"
+
+
+def test_startup_pass_does_not_undo_a_status_set_after_the_first_pass(activity_db):
+    with activity_db.begin() as conn:
+        conn.execute(
+            insert(issues),
+            [{"IssueID": "iss-a", "ComicID": "c1", "ComicName": "A", "Status": "Snatched"}],
+        )
+        conn.execute(
+            insert(pipeline_journal),
+            [
+                _journal(
+                    release_key="gone-1",
+                    issueid="iss-a",
+                    fail_reason="download_gone",
+                    nzbname="a.cbz",
+                    provider="DDL",
+                    payload_json='{"ddl_id":"d1","filename":"a.cbz","provider":"DDL"}',
+                )
+            ],
+        )
+
+    first = band_reconcile.reconcile_existing_excluded_rows()
+    assert first["results"] == {"blocklisted_and_rewanted": 1}
+    assert db.select_one(select(issues).where(issues.c.IssueID == "iss-a"))["Status"] == "Wanted"
+
+    for chosen in ("Skipped", "Ignored", "Archived"):
+        with activity_db.begin() as conn:
+            conn.execute(issues.update().where(issues.c.IssueID == "iss-a").values(Status=chosen))
+        again = band_reconcile.reconcile_existing_excluded_rows()
+        assert again["results"] == {"blocklisted_status_kept": 1}
+        assert db.select_one(select(issues).where(issues.c.IssueID == "iss-a"))["Status"] == chosen
+    assert db.select_one(select(failed).where(failed.c.ID == "d1")) is not None
+
+
+def _seed_grabs(engine, stage):
+    """One issue at Snatched with a failed grab and another grab at ``stage``."""
+    from comicarr.app.downloads import journal
+
+    with engine.begin() as conn:
+        conn.execute(insert(issues), [{"IssueID": "iss-a", "ComicID": "c1", "ComicName": "A", "Status": "Snatched"}])
+        for row in (
+            _journal(
+                release_key="iss-a|torrents",
+                issueid="iss-a",
+                provider="torrents",
+                fail_reason="torrent_hash_not_in_client",
+            ),
+            _journal(
+                release_key="iss-a|nzbgeek",
+                issueid="iss-a",
+                provider="nzbgeek",
+                fail_reason=None,
+                stage=stage,
+                stage_rank=journal.stage_rank(stage),
+            ),
+        ):
+            conn.execute(insert(pipeline_journal), [row])
+
+
+def _status_a():
+    return db.select_one(select(issues).where(issues.c.IssueID == "iss-a"))["Status"]
+
+
+@pytest.mark.parametrize("stage", ["reserved", "snatched", "downloaded", "post_processing", "moved"])
+def test_startup_pass_keeps_snatched_while_another_grab_is_open(activity_db, stage):
+    _seed_grabs(activity_db, stage)
+
+    assert band_reconcile.reconcile_existing_excluded_rows()["results"] == {"status_kept": 1}
+    assert _status_a() == "Snatched"
+
+
+@pytest.mark.parametrize("stage", ["failed", "manual_review", "post_processed", "cancelled"])
+def test_startup_pass_rewants_when_the_other_grab_is_closed(activity_db, stage):
+    _seed_grabs(activity_db, stage)
+
+    assert band_reconcile.reconcile_existing_excluded_rows()["results"] == {"rewanted": 1}
+    assert _status_a() == "Wanted"
+
+
+@pytest.mark.parametrize(
+    ("table", "id_column", "mode"), [(annuals, "IssueID", "want_ann"), (storyarcs, "IssueArcID", "story_arc")]
+)
+def test_startup_pass_keeps_an_annual_or_arc_with_another_open_grab(activity_db, table, id_column, mode):
+    with activity_db.begin() as conn:
+        conn.execute(insert(table), [{id_column: "x-1", "ComicID": "c1", "Status": "Snatched"}])
+        conn.execute(
+            insert(pipeline_journal),
+            [
+                _journal(
+                    release_key="x-1|torrents",
+                    issueid="x-1",
+                    fail_reason="torrent_invalid_hash",
+                    payload_json='{"mode": "%s"}' % mode,
+                )
+            ],
+        )
+        conn.execute(
+            insert(pipeline_journal),
+            [_journal(release_key="x-1|nzbgeek", issueid="x-1", stage="snatched", stage_rank=10, fail_reason=None)],
+        )
+
+    assert band_reconcile.reconcile_existing_excluded_rows()["results"] == {"status_kept": 1}
+    assert db.select_one(select(table).where(table.c[id_column] == "x-1"))["Status"] == "Snatched"
+
+
+@pytest.mark.parametrize("id_only_in_payload", ["failed", "open"])
+def test_startup_pass_matches_grabs_by_the_issue_id_in_the_payload(activity_db, id_only_in_payload):
+    _seed_grabs(activity_db, "snatched")
+    key = {"failed": "iss-a|torrents", "open": "iss-a|nzbgeek"}[id_only_in_payload]
+    with activity_db.begin() as conn:
+        conn.execute(
+            pipeline_journal.update()
+            .where(pipeline_journal.c.release_key == key)
+            .values(issueid=None, payload_json='{"issueid": "iss-a"}')
+        )
+
+    assert band_reconcile.reconcile_existing_excluded_rows()["results"] == {"status_kept": 1}
+    assert _status_a() == "Snatched"
+
+
 def test_reconcile_noop_for_admitted_and_already_done():
     assert band_reconcile.reconcile_excluded("postprocess_error:X") == "noop"
     assert band_reconcile.reconcile_excluded("download_failed_researching") == "none"

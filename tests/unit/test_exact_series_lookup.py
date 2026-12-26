@@ -108,7 +108,11 @@ def test_metron_url_preserves_provider_identity(providers, query):
         "https://evil.test/title/4050-12345/",
         "https://metron.cloud.evil.test/series/99/",
         "https://metron.cloud/issue/99/",
-        "https://comicvine.gamespot.com/title/4000-12345/",
+        "4000-12345 extra",
+        "4000-012345",
+        "https://user@comicvine.gamespot.com/title/4000-12345/",
+        "https://comicvine.gamespot.com/title/4005-12345/",
+        "https://evil.test/title/4000-12345/",
         "https://evil.test@metron.cloud/series/99/",
         "https://metron.cloud:9999/series/99/",
         "file://metron.cloud/series/99/",
@@ -248,3 +252,66 @@ def test_exact_lookup_rejects_negative_pagination_before_provider_calls(provider
     assert find_comic(providers, "4050-12345", **parameters) == {"error": "Invalid pagination parameters"}
     providers.session.get.assert_not_called()
     providers.metron.series.assert_not_called()
+
+
+def _answer(results, status_code=1):
+    response = MagicMock(status_code=200)
+    response.json.return_value = {"status_code": status_code, "results": results}
+    return response
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "4000-777",
+        " 4000-777 ",
+        "https://comicvine.gamespot.com/x-men-97-1/4000-777/",
+        "https://comicvine.gamespot.com/4000-777",
+    ],
+)
+def test_comicvine_issue_finds_its_series(providers, query):
+    volume = providers.session.get.return_value
+    providers.session.get.side_effect = [_answer({"id": 777, "volume": {"id": 12345, "name": "X-Men '97"}}), volume]
+
+    result = find_comic(providers, query)
+
+    assert [row["comicid"] for row in result["results"]] == ["12345"]
+    assert result["results"][0]["count_of_issues"] == 4
+    assert [call.args[0] for call in providers.session.get.call_args_list] == [
+        "https://comicvine.gamespot.com/api/issue/4000-777/",
+        "https://comicvine.gamespot.com/api/volume/4050-12345/",
+    ]
+    first = providers.session.get.call_args_list[0].kwargs["params"]
+    assert first == {"api_key": "mock-key", "format": "json", "field_list": "id,volume"}
+    assert runtime.current().cv_rate_limiter.acquire.call_count == 2
+    providers.name_search.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "answer, expected",
+    [
+        (MagicMock(status_code=404), {"results": []}),
+        (_answer([], status_code=101), {"results": []}),
+        (_answer({"id": 777, "volume": None}), {"results": []}),
+        (_answer({"id": 778, "volume": {"id": 12345}}), {"error": "ComicVine returned a different issue"}),
+        (
+            _answer([], status_code=100),
+            {"error": "ComicVine could not look up this issue. Check the API key and try again."},
+        ),
+        (_answer([]), {"results": []}),
+        (_answer({"id": 777, "volume": {"id": "../../search/?query=x#"}}), {"results": []}),
+        (
+            RuntimeError("secret"),
+            {"error": "ComicVine could not look up this issue. Check the connection and try again."},
+        ),
+    ],
+    ids=["http-404", "not-found", "no-volume", "different-issue", "refused", "empty", "odd-volume-id", "no-connection"],
+)
+def test_comicvine_issue_without_a_series_stops_there(providers, answer, expected):
+    providers.session.get.side_effect = [answer]
+
+    result = find_comic(providers, "4000-777")
+
+    assert {key: result[key] for key in expected} == expected
+    assert providers.session.get.call_count == 1
+    providers.name_search.assert_not_called()

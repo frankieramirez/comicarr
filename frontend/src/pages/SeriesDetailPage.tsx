@@ -100,10 +100,7 @@ import type {
 import { isNotFoundError } from "@/lib/api";
 import { displayComicDate, pickComicDate } from "@/lib/format";
 import { seriesCoverSrc, seriesSyncLabel } from "@/lib/series-utils";
-import {
-  DESKTOP_COL,
-  GRID_LIST_HEADER,
-} from "@/components/data-table/gridColumns";
+import { GRID_LIST_HEADER } from "@/components/data-table/gridColumns";
 
 type IssueFilter =
   "all" | "have" | "in_volume" | "wanted" | "not_wanted" | "not_on_shelf";
@@ -314,8 +311,13 @@ function issueFallbackLabel(issue: Issue, number?: string | null): string {
   return issue.annual ? t`Annual ${number}` : t`Issue ${number}`;
 }
 
+// The list's own width picks the columns, not the viewport's: the sidebar and
+// browser zoom both narrow it. All eight need 952px with their gutters. From
+// 640px the type and arc columns go, and below that only the phone columns stay.
 const ISSUE_GRID_COLS =
-  "grid-cols-[42px_minmax(0,1fr)_auto_36px] md:grid-cols-[28px_72px_42px_minmax(220px,1fr)_130px_110px_190px_36px]";
+  "grid-cols-[42px_minmax(0,1fr)_auto_36px] @[640px]:grid-cols-[28px_42px_minmax(0,1fr)_80px_190px_36px] @[952px]:grid-cols-[28px_72px_42px_minmax(0,1fr)_130px_110px_190px_36px]";
+const MID_COL = "@max-[640px]:hidden";
+const WIDE_COL = "@max-[952px]:hidden";
 
 /** The volume a manga chapter is in; "~" marks an estimate. */
 function MangaHoldingVolume({ issue }: { issue: Issue }) {
@@ -1379,13 +1381,12 @@ export default function SeriesDetailPage() {
             )}
 
             <div
-              className={`min-w-0 md:overflow-x-auto ${headerFits ? "split:min-h-0 split:flex-1 split:overflow-auto" : ""}`}
+              className={`@container min-w-0 md:overflow-x-auto ${headerFits ? "split:min-h-0 split:flex-1 split:overflow-auto" : ""}`}
               data-testid="series-issue-list"
             >
               <div
                 role="table"
                 aria-label={mangaView ? t`Chapters` : t`Issues`}
-                className="md:min-w-[920px]"
               >
                 <div
                   role="row"
@@ -1393,7 +1394,7 @@ export default function SeriesDetailPage() {
                 >
                   <div
                     role="columnheader"
-                    className={`${DESKTOP_COL} flex items-center`}
+                    className={`${MID_COL} flex items-center`}
                   >
                     <Checkbox
                       checked={
@@ -1408,17 +1409,17 @@ export default function SeriesDetailPage() {
                       disabled={bulkSetIssueStatus.isPending}
                     />
                   </div>
-                  <div role="columnheader" className={DESKTOP_COL}>
+                  <div role="columnheader" className={WIDE_COL}>
                     <Trans>type</Trans>
                   </div>
                   <div role="columnheader">#</div>
                   <div role="columnheader">
                     <Trans>title</Trans>
                   </div>
-                  <div role="columnheader" className={DESKTOP_COL}>
+                  <div role="columnheader" className={WIDE_COL}>
                     {mangaView ? <Trans>vol</Trans> : <Trans>arc</Trans>}
                   </div>
-                  <div role="columnheader" className={DESKTOP_COL}>
+                  <div role="columnheader" className={MID_COL}>
                     <Trans>date</Trans>
                   </div>
                   <div role="columnheader">
@@ -1464,7 +1465,7 @@ export default function SeriesDetailPage() {
                       >
                         <div
                           role="cell"
-                          className={`${DESKTOP_COL} flex items-center`}
+                          className={`${MID_COL} flex items-center`}
                         >
                           <Checkbox
                             checked={selectedRows.has(rowKey)}
@@ -1473,7 +1474,7 @@ export default function SeriesDetailPage() {
                             disabled={!issueId || bulkSetIssueStatus.isPending}
                           />
                         </div>
-                        <div role="cell" className={DESKTOP_COL}>
+                        <div role="cell" className={WIDE_COL}>
                           {ledgerKind && (
                             <Badge>{LEDGER_KIND_LABEL()[ledgerKind]}</Badge>
                           )}
@@ -1492,7 +1493,7 @@ export default function SeriesDetailPage() {
                           {ledgerKind ? (
                             <Badge
                               data-testid="phone-row-id"
-                              className="me-1.5 md:hidden"
+                              className="me-1.5 @[952px]:hidden"
                             >
                               {LEDGER_KIND_LABEL()[ledgerKind]}
                             </Badge>
@@ -1507,7 +1508,7 @@ export default function SeriesDetailPage() {
                         </div>
                         <div
                           role="cell"
-                          className={`text-muted-foreground ${DESKTOP_COL} truncate text-[11px]`}
+                          className={`text-muted-foreground ${WIDE_COL} truncate text-[11px]`}
                         >
                           {mangaView ? (
                             <MangaHoldingVolume issue={issue} />
@@ -1517,7 +1518,7 @@ export default function SeriesDetailPage() {
                         </div>
                         <div
                           role="cell"
-                          className={`text-muted-foreground ${DESKTOP_COL} font-mono text-[10px]`}
+                          className={`text-muted-foreground ${MID_COL} font-mono text-[10px]`}
                         >
                           {displayComicDate(issueDate)}
                         </div>

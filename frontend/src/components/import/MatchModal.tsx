@@ -148,8 +148,9 @@ function MatchModalContent({
             className="mt-2 text-sm text-muted-foreground"
           >
             <Trans>
-              Search by name, or paste a ComicVine volume ID (4050-12345),
-              ComicVine volume URL, or Metron series URL.
+              Search by name, or paste a ComicVine volume or issue ID
+              (4050-12345 or 4000-12345), a link to either, or a Metron series
+              URL.
             </Trans>
           </p>
         )}
