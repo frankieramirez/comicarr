@@ -100,6 +100,7 @@ from comicarr.app.downloads import postprocess_match as postprocessor
 from comicarr.app.downloads.postprocess_pipeline import _JOURNAL, process_manga_download
 from tests.conftest import placement_result
 from tests.fakes import folder_request
+from tests.fakes.pipeline import comic_archive
 
 
 @pytest.fixture(autouse=True)
@@ -219,7 +220,7 @@ def test_characterization_manga_marker_ordering_around_destructive_move(tmp_path
     atomicity changes)."""
     _seed_manga()
     cbz = tmp_path / "Chainsaw Man 165.cbz"
-    cbz.write_bytes(b"fake cbz")
+    cbz.write_bytes(comic_archive())
     (tmp_path / "manga" / "Chainsaw Man").mkdir(parents=True)
 
     pp = _make_pp(nzb_name="Chainsaw Man 165.cbz", nzb_folder=str(tmp_path), comicid="md-csm", issueid=None)
@@ -256,7 +257,7 @@ def test_characterization_manga_failed_move_stays_at_post_processing(tmp_path, m
     in full, source intact)."""
     _seed_manga()
     cbz = tmp_path / "Chainsaw Man 165.cbz"
-    cbz.write_bytes(b"fake cbz")
+    cbz.write_bytes(comic_archive())
     (tmp_path / "manga" / "Chainsaw Man").mkdir(parents=True)
 
     pp = _make_pp(nzb_name="Chainsaw Man 165.cbz", nzb_folder=str(tmp_path), comicid="md-csm", issueid=None)

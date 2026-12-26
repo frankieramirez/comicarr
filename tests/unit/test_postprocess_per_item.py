@@ -40,6 +40,7 @@ from comicarr.app.downloads.postprocess_pipeline import (
     process_comic_issue,
     process_manga_download,
 )
+from tests.fakes.pipeline import comic_archive
 
 
 class Config:
@@ -557,7 +558,8 @@ def _payload(key):
 def test_a_manga_chapter_is_placed_and_marked_downloaded(tmp_path):
     download = tmp_path / "download"
     download.mkdir()
-    (download / "Chainsaw Man 165.cbz").write_bytes(b"chapter")
+    chapter = comic_archive()
+    (download / "Chainsaw Man 165.cbz").write_bytes(chapter)
     manga_root = tmp_path / "manga"
     with get_engine().begin() as conn:
         conn.execute(
@@ -591,7 +593,7 @@ def test_a_manga_chapter_is_placed_and_marked_downloaded(tmp_path):
     placed = manga_root / "Chainsaw Man" / "Chainsaw Man 165.cbz"
     assert result.outcome == COMPLETED
     assert result.issue_id == "md-csm-ch165"
-    assert placed.read_bytes() == b"chapter"
+    assert placed.read_bytes() == chapter
     assert _row(issues, IssueID="md-csm-ch165")["Status"] == "Downloaded"
     assert fakes.found == [], "manga reconciles through the series queries, not foundsearch"
     assert _stage("rk-manga") == journal.POST_PROCESSED
@@ -606,7 +608,7 @@ def test_a_manga_chapter_is_placed_and_marked_downloaded(tmp_path):
 def test_a_manga_download_with_no_destination_stops(tmp_path):
     download = tmp_path / "download"
     download.mkdir()
-    (download / "Chainsaw Man 165.cbz").write_bytes(b"chapter")
+    (download / "Chainsaw Man 165.cbz").write_bytes(comic_archive())
     with get_engine().begin() as conn:
         conn.execute(insert(comics).values(ComicID="md-csm", ComicName="Chainsaw Man"))
     run = _run(download, comic_id="md-csm", issue_id=None, release_key="rk-manga")

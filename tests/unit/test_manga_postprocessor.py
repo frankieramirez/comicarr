@@ -36,6 +36,10 @@ from comicarr.app.downloads import postprocess_match as postprocessor
 from comicarr.app.downloads import postprocess_pipeline
 from tests.conftest import placement_result
 from tests.fakes import folder_request
+from tests.fakes.pipeline import comic_archive
+
+# Built once: an archive records when it was written, so two builds can differ.
+FRESH_GRAB = comic_archive()
 
 
 @contextmanager
@@ -134,7 +138,7 @@ class TestMangaPlacementHonoursFileOpts:
 
     def _run(self, tmp_path, file_opts):
         cbz = tmp_path / "Chainsaw Man 165.cbz"
-        cbz.write_bytes(b"fake cbz")
+        cbz.write_bytes(comic_archive())
         dest_dir = tmp_path / "manga" / "Chainsaw Man"
         dest_dir.mkdir(parents=True)
 
@@ -307,7 +311,7 @@ class TestProcessMangaNoDestination:
     def test_no_manga_destination_returns_stop(self, tmp_path):
         """When get_manga_destination() returns None, should return stop."""
         cbz = tmp_path / "Bleach v1.cbz"
-        cbz.write_bytes(b"fake cbz")
+        cbz.write_bytes(comic_archive())
 
         pp, messages = _make_pp(
             nzb_name="Bleach v1.cbz",
@@ -337,7 +341,7 @@ class TestProcessMangaHealsMisplacedLocation:
 
     def test_repoints_comics_location_then_places(self, tmp_path):
         cbz = tmp_path / "Berserk v1.cbz"
-        cbz.write_bytes(b"fake cbz")
+        cbz.write_bytes(comic_archive())
         comics_dir = tmp_path / "comics" / "Berserk (2003)"
         comics_dir.mkdir(parents=True)
         manga_dest = tmp_path / "manga"
@@ -373,7 +377,7 @@ class TestProcessMangaHealsMisplacedLocation:
 
     def test_still_refuses_when_name_cannot_build_a_folder(self, tmp_path):
         cbz = tmp_path / "chapter.cbz"
-        cbz.write_bytes(b"fake cbz")
+        cbz.write_bytes(comic_archive())
         comics_dir = tmp_path / "comics" / "unknown"
         comics_dir.mkdir(parents=True)
         manga_dest = tmp_path / "manga"
@@ -409,7 +413,7 @@ class TestProcessMangaHealsMisplacedLocation:
 class TestProcessMangaHonorsChosenFolder:
     def _run(self, tmp_path, chosen, roots):
         cbz = tmp_path / "Berserk v1.cbz"
-        cbz.write_bytes(b"fake cbz")
+        cbz.write_bytes(comic_archive())
         pp, messages = _make_pp(nzb_name="Berserk v1.cbz", nzb_folder=str(tmp_path), comicid="160294")
         comic_row = {
             "ComicID": "160294",
@@ -467,7 +471,7 @@ class TestProcessMangaFileMove:
     def test_moves_files_to_series_folder(self, tmp_path):
         """Should move manga files to the series folder."""
         cbz = tmp_path / "Bleach v1.cbz"
-        cbz.write_bytes(b"fake cbz")
+        cbz.write_bytes(comic_archive())
 
         dest_dir = tmp_path / "manga" / "Bleach"
         dest_dir.mkdir(parents=True)
@@ -512,7 +516,7 @@ class TestProcessMangaFileMove:
     def test_move_failure_continues(self, tmp_path, placement_kwargs):
         """When placement fails, should log error and continue."""
         cbz = tmp_path / "Bleach v1.cbz"
-        cbz.write_bytes(b"fake cbz")
+        cbz.write_bytes(comic_archive())
 
         dest_dir = tmp_path / "manga" / "Bleach"
         dest_dir.mkdir(parents=True)
@@ -546,7 +550,7 @@ class TestProcessMangaFileMove:
         then never re-drive. This used to be pinned against a falsy return; the
         stage raises instead now, and the guarantee is identical."""
         cbz = tmp_path / "Bleach v1.cbz"
-        cbz.write_bytes(b"fake cbz")
+        cbz.write_bytes(comic_archive())
 
         dest_dir = tmp_path / "manga" / "Bleach"
         dest_dir.mkdir(parents=True)
@@ -582,7 +586,7 @@ class TestProcessMangaExistingDestination:
     # The download folder and the manga destination are separate trees here: a
     # destination nested inside the download folder would be picked up by the
     # loop's own file walk as a second manga file.
-    def _run(self, tmp_path, file_opts, seed_dest=None, source_bytes=b"fresh grab", placement=None):
+    def _run(self, tmp_path, file_opts, seed_dest=None, source_bytes=FRESH_GRAB, placement=None):
         download_dir = tmp_path / "download"
         download_dir.mkdir(exist_ok=True)
         cbz = download_dir / "Chainsaw Man 165.cbz"
@@ -646,7 +650,7 @@ class TestProcessMangaExistingDestination:
         never picked up by a later library scan."""
         _source, placed, _pp = self._run(tmp_path, "copy", seed_dest=b"stale copy")
 
-        assert placed.read_bytes() == b"fresh grab"
+        assert placed.read_bytes() == FRESH_GRAB
         leftovers = sorted(p.name for p in placed.parent.iterdir())
         assert leftovers == ["Chainsaw Man 165.cbz"], leftovers
 
@@ -658,7 +662,7 @@ class TestProcessMangaExistingDestination:
         source, placed, pp = self._run(tmp_path, file_opts, seed_dest=b"stale copy")
 
         assert placed.exists()
-        assert placed.read_bytes() == b"fresh grab", "%s must overwrite the stale library file" % file_opts
+        assert placed.read_bytes() == FRESH_GRAB, "%s must overwrite the stale library file" % file_opts
         assert "Failed to move/copy manga file" not in pp.log
         if file_opts != "move":
             # replacing an existing chapter must not cost the download: under
@@ -683,7 +687,7 @@ class TestProcessMangaExistingDestination:
         assert source_again.exists(), "the re-drive must not consume the download"
         assert placed_again.exists(), "the re-drive must not lose the library file"
         assert source_again.stat().st_ino == placed_again.stat().st_ino
-        assert placed_again.read_bytes() == b"fresh grab"
+        assert placed_again.read_bytes() == FRESH_GRAB
 
 
 class TestProcessMangaChapterMatch:
@@ -692,7 +696,7 @@ class TestProcessMangaChapterMatch:
     def test_matches_chapter_and_updates_status(self, tmp_path):
         """Should match file to chapter via db.select_one and update status."""
         cbz = tmp_path / "Chainsaw Man 165.cbz"
-        cbz.write_bytes(b"fake cbz")
+        cbz.write_bytes(comic_archive())
 
         dest_dir = tmp_path / "manga" / "Chainsaw Man"
         dest_dir.mkdir(parents=True)
@@ -752,7 +756,7 @@ class TestProcessMangaChapterMatch:
     def test_unmatched_file_logs_warning(self, tmp_path):
         """When no chapter matches, should log warning but not crash."""
         cbz = tmp_path / "Chainsaw Man 999.cbz"
-        cbz.write_bytes(b"fake cbz")
+        cbz.write_bytes(comic_archive())
 
         dest_dir = tmp_path / "manga" / "Chainsaw Man"
         dest_dir.mkdir(parents=True)
@@ -808,7 +812,7 @@ class TestMangaTidiesTheEmptiedDownloadFolder:
     def _run(self, tmp_path, file_opts="move", nzb_name="Chainsaw Man 165.cbz", extra_file=None, matched=True):
         release_dir = tmp_path / "completed" / "Chainsaw.Man.165"
         release_dir.mkdir(parents=True)
-        (release_dir / "Chainsaw Man 165.cbz").write_bytes(b"fake cbz")
+        (release_dir / "Chainsaw Man 165.cbz").write_bytes(comic_archive())
         if extra_file is not None:
             (release_dir / extra_file).write_bytes(b"leftover")
 
@@ -914,7 +918,7 @@ class TestMangaMetatagOnImport:
         cache = tmp_path / "cache"
         cache.mkdir()
         tagged = cache / "Chainsaw Man 165.cbz"
-        tagged.write_bytes(b"fake cbz")
+        tagged.write_bytes(comic_archive())
 
         dest_dir = tmp_path / "manga" / "Chainsaw Man"
         dest_dir.mkdir(parents=True)
@@ -1568,7 +1572,7 @@ class TestMangaKeepsTheFileWhenTheDownloadFolderIsTheSeriesFolder:
         series_dir = tmp_path / "manga" / "Chainsaw Man"
         series_dir.mkdir(parents=True)
         src = series_dir / "Chainsaw Man 165.cbz"
-        src.write_bytes(b"the volume")
+        src.write_bytes(comic_archive())
 
         cache = tmp_path / "cache"
         cache.mkdir()

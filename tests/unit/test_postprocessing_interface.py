@@ -21,6 +21,7 @@ from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import comics, issues, metadata, nzblog, pipeline_journal
 from comicarr.app.downloads import journal, postprocess_pipeline, postprocessing
+from tests.fakes.pipeline import comic_archive
 
 
 @pytest.fixture(autouse=True)
@@ -266,7 +267,7 @@ def test_run_executes_real_legacy_manga_adapter_and_completes(tmp_path, monkeypa
             conn.execute(insert(nzblog).values(IssueID=issue_id, PROVIDER="manga-test"))
     incoming = tmp_path / "incoming"
     incoming.mkdir()
-    (incoming / "Real Manga 1.cbz").write_bytes(b"comic")
+    (incoming / "Real Manga 1.cbz").write_bytes(comic_archive())
     destination = series_root
     destination.parent.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(runtime.current().config, "IGNORE_SEARCH_WORDS", [], raising=False)
