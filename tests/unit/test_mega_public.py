@@ -10,6 +10,7 @@
 """Mega public-link downloads against recorded API and storage responses (#1230)."""
 
 import base64
+import io
 import json
 import struct
 
@@ -282,3 +283,149 @@ def test_meganz_failures_return_the_link_type_failure(meganz, monkeypatch, sessi
     assert result["path"] is None
     assert result["link_type_failure"] == "GC-Mega"
     assert list(folder.iterdir()) == []
+
+
+GETCOMICS_LINK = "https://getcomics.org/dls/example-token"
+
+
+@pytest.fixture
+def getcomics(monkeypatch):
+    """Answers GetComics requests from ``routes`` with real requests responses."""
+    from types import SimpleNamespace
+
+    site = SimpleNamespace(routes={}, asked=[], sent=[])
+
+    class _UnreadBody(io.BytesIO):
+        def read(self, *_args, **_kwargs):
+            raise AssertionError("the body of a GetComics answer was read")
+
+    class _Adapter(requests.adapters.BaseAdapter):
+        def send(self, request, timeout=None, proxies=None, **_kwargs):
+            site.asked.append(request.url)
+            site.sent.append((request.headers, timeout, proxies))
+            answer = site.routes[request.url]
+            response = requests.Response()
+            response.status_code = 200 if answer is None else 302
+            if answer is not None:
+                response.headers["Location"] = answer
+            response.url = request.url
+            response.request = request
+            response.raw = _UnreadBody()
+            return response
+
+        def close(self):
+            pass
+
+    real_session = requests.Session
+
+    def _session():
+        session = real_session()
+        session.mount("https://", _Adapter())
+        session.mount("http://", _Adapter())
+        return session
+
+    from comicarr.app.downloads.ddl import mega
+
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    monkeypatch.setattr(mega, "requests", SimpleNamespace(Session=_session, Request=requests.Request), raising=False)
+    return site
+
+
+def _proxy(enabled):
+    config = runtime.current().config
+    config.ENABLE_PROXY = enabled
+    config.HTTP_PROXY = "http://proxy.example:3128"
+    config.HTTPS_PROXY = "http://proxy.example:3128"
+
+
+@pytest.mark.parametrize("proxied", [False, True])
+def test_getcomics_redirect_reaches_the_mega_file(meganz, getcomics, monkeypatch, proxied):
+    downloader, _writes, folder = meganz
+    _proxy(proxied)
+    if proxied:
+        # Comicarr's own setting wins over the environment.
+        monkeypatch.setenv("HTTPS_PROXY", "http://environment.example:3128")
+    # Five redirects, the most that are followed.
+    hops = [GETCOMICS_LINK] + ["https://www.getcomics.org/dls/%d" % hop for hop in range(4)]
+    # The second answer is a relative address.
+    getcomics.routes = dict(zip(hops, [hops[1], "/dls/1", *hops[3:], LINK], strict=True))
+    monkeypatch.setattr(mega_public.requests, "Session", lambda: _Session())
+
+    result = downloader.ddl_download(GETCOMICS_LINK, None, 7, issueid="42", site="GC-Mega")
+
+    assert result["success"] is True
+    assert (folder / "Saga 001 (2012)[__42__].cbz").read_bytes() == PLAINTEXT
+    # Mega's own page is never requested.
+    assert getcomics.asked == hops
+    headers, timeout, proxies = getcomics.sent[0]
+    assert headers["User-Agent"].startswith("Mozilla/5.0")
+    assert timeout == mega_public.TIMEOUT_SECONDS
+    assert proxies.get("https") == ("http://proxy.example:3128" if proxied else None)
+
+
+@pytest.mark.parametrize(
+    "answer, requests_made",
+    [
+        (None, 1),
+        ("https://files.example/book.cbz", 1),
+        ("https://files.example/?from=mega.nz/file/%s" % LINK.partition("/file/")[2], 1),
+        ("http://getcomics.org/dls/example-token", 1),
+        ("https://getcomics.org:8443/dls/example-token", 1),
+        (GETCOMICS_LINK, 5),
+        ("https://mega.nz/folder/AbCdEfGh#secretkey", 1),
+        ("https://mega.nz:99999/file/AbCdEfGh#secretkey", 1),
+    ],
+    ids=["no-redirect", "other-site", "mega-lookalike", "plain-http", "other-port", "loop", "mega-folder", "malformed"],
+)
+def test_getcomics_link_without_a_mega_file_is_a_link_type_failure(
+    meganz, getcomics, monkeypatch, answer, requests_made
+):
+    downloader, _writes, _folder = meganz
+    _proxy(False)
+    getcomics.routes = {GETCOMICS_LINK: answer}
+    mega_session, warnings = _Session(), []
+    monkeypatch.setattr(mega_public.requests, "Session", lambda: mega_session)
+    monkeypatch.setattr("comicarr.app.downloads.ddl.mega.logger.warn", warnings.append)
+
+    result = downloader.ddl_download(GETCOMICS_LINK, None, 7, issueid="42", site="GC-Mega")
+
+    assert result == {"success": False, "filename": None, "path": None, "link_type_failure": "GC-Mega"}
+    assert getcomics.asked == [GETCOMICS_LINK] * requests_made
+    assert mega_session.posts == []
+    assert len(warnings) == 1 and "bad_link" in warnings[0]
+    assert "secretkey" not in warnings[0]
+
+
+def test_direct_mega_link_does_not_ask_getcomics(meganz, getcomics, monkeypatch):
+    downloader, _writes, _folder = meganz
+    logged = []
+    monkeypatch.setattr(mega_public.requests, "Session", lambda: _Session())
+    monkeypatch.setattr("comicarr.app.downloads.ddl.mega.logger.info", logged.append)
+
+    assert downloader.ddl_download(LINK, None, 7, issueid="42", site="GC-Mega")["success"] is True
+    assert getcomics.asked == []
+    address, _, key = LINK.partition("#")
+    assert logged[0] == "trying link: %s" % address
+    assert key not in "".join(logged)
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        # requests would connect to files.example here, while urlsplit reads getcomics.org.
+        "https://files.example\\@getcomics.org/book.cbz",
+        "http://getcomics.org/dls/example-token",
+        "https://getcomics.org:8443/dls/example-token",
+    ],
+    ids=["disguised", "plain-http", "other-port"],
+)
+def test_first_link_that_is_not_https_getcomics_is_not_requested(meganz, getcomics, link):
+    downloader, _writes, _folder = meganz
+    _proxy(False)
+
+    result = downloader.ddl_download(link, None, 7, issueid="42", site="GC-Mega")
+
+    assert result["link_type_failure"] == "GC-Mega"
+    assert getcomics.asked == []

@@ -143,7 +143,7 @@ function DetailLine({ story }: { story: Story }) {
     return actor ? <div className="mono-meta truncate">{actor}</div> : null;
   }
   return (
-    <div className="truncate text-[12px] text-foreground-2">
+    <div className="line-clamp-6 text-[12px] lg:line-clamp-3 wrap-anywhere text-foreground-2">
       {line.phrase}
       {line.rawCode && <span className="mono-meta ms-2">{line.rawCode}</span>}
       {line.detail && <span className="mono-meta ms-2">{line.detail}</span>}

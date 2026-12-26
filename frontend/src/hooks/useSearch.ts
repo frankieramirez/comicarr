@@ -27,6 +27,10 @@ type RawSearchResponse =
       pagination?: PaginationMeta;
     };
 
+/** Page sizes the Search page offers. The server caps a page at 100. */
+export const SEARCH_PAGE_SIZES = [20, 50, 100] as const;
+export const DEFAULT_SEARCH_PAGE_SIZE = 20;
+
 /**
  * Search for comics with server-side pagination
  */
@@ -34,15 +38,15 @@ export function useSearchComics(
   query: string,
   page = 1,
   sortBy: string | null = null,
+  limit: number = DEFAULT_SEARCH_PAGE_SIZE,
   options: Partial<
     UseQueryOptions<RawSearchResponse, Error, SearchResponse>
   > = {},
 ): UseQueryResult<SearchResponse> {
-  const limit = 20; // Results per page
   const offset = (page - 1) * limit;
 
   return useQuery({
-    queryKey: ["search", query, page, sortBy],
+    queryKey: ["search", query, page, sortBy, limit],
     queryFn: ({ signal }) =>
       apiRequest<RawSearchResponse>(
         "POST",
@@ -91,15 +95,15 @@ export function useSearchManga(
   query: string,
   page = 1,
   sortBy = "relevance",
+  limit: number = DEFAULT_SEARCH_PAGE_SIZE,
   options: Partial<
     UseQueryOptions<RawSearchResponse, Error, SearchResponse>
   > = {},
 ): UseQueryResult<SearchResponse> {
-  const limit = 20;
   const offset = (page - 1) * limit;
 
   return useQuery({
-    queryKey: ["search", "manga", query, page, sortBy],
+    queryKey: ["search", "manga", query, page, sortBy, limit],
     queryFn: ({ signal }) =>
       apiRequest<RawSearchResponse>(
         "POST",

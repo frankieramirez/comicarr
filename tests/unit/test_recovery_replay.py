@@ -2055,3 +2055,110 @@ def test_stop_rows_rotate_then_quarantine_after_recovery_bound(queues, monkeypat
         row = _journal_row(key)
         assert row["stage"] == journal.MANUAL_REVIEW
         assert str(row.get("fail_reason") or "").startswith("recovery_attempts_exhausted")
+
+
+def _seed_gone_getcomics_grab(issue_status):
+    with get_engine().begin() as conn:
+        conn.execute(issues.insert().values(IssueID="77", ComicID="1", Status=issue_status))
+        conn.execute(
+            snatched.insert().values(
+                IssueID="77",
+                ComicID="1",
+                ComicName="Example",
+                Issue_Number="3",
+                Status="Snatched",
+                Provider="DDL(GetComics)",
+            )
+        )
+        conn.execute(nzblog.insert().values(IssueID="77", PROVIDER="DDL(GetComics)", NZBName="Example.3.(2015)"))
+
+
+def _issue_status(issueid):
+    with get_engine().connect() as conn:
+        return conn.execute(select(issues.c.Status).where(issues.c.IssueID == issueid)).scalar_one()
+
+
+@pytest.mark.parametrize("chosen", ["Skipped", "Ignored", "Archived"])
+def test_replay_keeps_a_status_the_operator_set_after_a_gone_download(queues, chosen):
+    _seed_gone_getcomics_grab(chosen)
+
+    summary = recovery.replay_pipeline()
+
+    assert summary["reconstructed"] == 1
+    assert summary["actions"] == {"gone-failed": 1}
+    assert _issue_status("77") == chosen
+
+    again = recovery.replay_pipeline()
+
+    assert again["band_reconcile"]["results"] == {"blocklisted_status_kept": 1}
+    assert _issue_status("77") == chosen
+
+
+def test_replay_still_rewants_an_issue_stranded_at_snatched(queues):
+    _seed_gone_getcomics_grab("Snatched")
+
+    summary = recovery.replay_pipeline()
+
+    assert summary["actions"] == {"gone-failed": 1}
+    assert _issue_status("77") == "Wanted"
+
+
+def test_restart_rewants_a_stranded_issue_once_then_keeps_the_operators_status(queues):
+    _seed_gone_getcomics_grab("Snatched")
+    recovery.replay_pipeline()
+    assert _issue_status("77") == "Wanted"
+
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == "77").values(Status="Skipped"))
+    again = recovery.replay_pipeline()
+
+    assert again["band_reconcile"]["results"] == {"blocklisted_status_kept": 1}
+    assert _issue_status("77") == "Skipped"
+
+
+@pytest.mark.parametrize(
+    ("answer", "action", "expected"), [("still", "still-reenqueued", "Snatched"), ("absent", "gone-failed", "Wanted")]
+)
+def test_replay_leaves_the_status_to_a_newer_grab(queues, answer, action, expected):
+    """An old failed row must not re-want an issue that a newer grab is
+    downloading; when this same start finds that grab gone, it is re-wanted."""
+    with get_engine().begin() as conn:
+        conn.execute(issues.insert().values(IssueID="77", ComicID="1", Status="Snatched"))
+        conn.execute(nzblog.insert().values(IssueID="77", PROVIDER="nzbgeek", NZBName="Example.3"))
+    _insert_journal("77|ddl|ddl:1", journal.FAILED, issueid="77", provider="DDL", fail_reason="download_gone")
+    _insert_journal(
+        "77|nzbgeek",
+        journal.SNATCHED,
+        payload={"issueid": "77", "provider": "nzbgeek", "nzo_id": "SABnzbd_nzo_1"},
+        issueid="77",
+        provider="nzbgeek",
+        downloader_type="nzb",
+        nzbname="Example.3",
+    )
+
+    summary = recovery.replay_pipeline(probes=_probe(answer))
+
+    assert summary["band_reconcile"]["results"] == {"blocklisted_status_kept": 1}
+    assert summary["actions"] == {action: 1}
+    assert _issue_status("77") == expected
+
+
+def test_replay_rewants_when_the_grab_and_its_rebuilt_getcomics_record_are_both_gone(queues):
+    _seed_gone_getcomics_grab("Snatched")
+    _insert_journal(
+        "77|ddl|ddl:1",
+        journal.SNATCHED,
+        payload={"issueid": "77", "provider": "DDL", "ddl_id": "1", "ddl": True},
+        issueid="77",
+        provider="DDL",
+        downloader_type="ddl",
+        nzbname="Example.3.(2015)",
+    )
+    with get_engine().begin() as conn:
+        conn.execute(nzblog.insert().values(IssueID="77", PROVIDER="DDL", NZBName="Example.3.(2015)"))
+
+    summary = recovery.replay_pipeline()
+
+    assert summary["reconstructed"] == 1
+    assert summary["actions"] == {"gone-failed": 2}
+    assert _issue_status("77") == "Wanted"

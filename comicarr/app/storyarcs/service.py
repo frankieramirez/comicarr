@@ -1301,7 +1301,7 @@ def arcformat(arc, spanyears, publisher, config=None):
         arcpath = replace_all(tmp_folderformat, values)
 
     if config.REPLACE_SPACES:
-        arcpath = arcpath.replace(" ", config.REPLACE_CHAR)
+        arcpath = arcpath.replace(" ", config.REPLACE_CHAR or "_")
 
     if arcpath.startswith("/"):
         arcpath = arcpath[1:]

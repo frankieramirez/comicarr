@@ -1648,6 +1648,7 @@ class TestConfigService:
         assert values["last_failure_timestamp"] == 300.0
         assert values["last_error"] == "Previous Auto-Search run was interrupted by restart."
 
+    @pytest.mark.parametrize("stored", ["Paused", "Waiting", "accepted", "error", "missed", "max_instances"])
     @pytest.mark.parametrize(
         "job_name, job, setting, on",
         [
@@ -1656,11 +1657,9 @@ class TestConfigService:
             ("Folder Monitor", "monitor", "CHECK_FOLDER", "/downloads"),
         ],
     )
-    def test_startup_resumes_a_job_left_paused_from_a_start_with_its_setting_off(
-        self, monkeypatch, job_name, job, setting, on
-    ):
-        """Every start stores the paused job as Paused, so the status must not
-        outlive the setting that paused it."""
+    def test_startup_pauses_a_job_only_while_its_setting_is_off(self, monkeypatch, job_name, job, setting, on, stored):
+        """The last run may have left any status behind, and a stored Paused must
+        not outlive the setting that paused it."""
         config = SimpleNamespace(ENABLE_RSS=False, CHECK_GITHUB=False, CHECK_FOLDER=None)
         monkeypatch.setattr(runtime.current(), "config", config)
         monkeypatch.setattr(runtime.current(), "%s_status" % job, "Waiting")
@@ -1669,7 +1668,7 @@ class TestConfigService:
             system_service.db,
             "select_all",
             lambda statement: [
-                {"JobName": job_name, "status": "Paused", "prev_run_timestamp": 200.0, "last_success_timestamp": 100.0}
+                {"JobName": job_name, "status": stored, "prev_run_timestamp": 200.0, "last_success_timestamp": 100.0}
             ],
         )
 
@@ -1679,7 +1678,7 @@ class TestConfigService:
         setattr(config, setting, on)
 
         job_history.restore_at_startup()
-        assert getattr(runtime.current(), "%s_status" % job) == "Waiting"
+        assert getattr(runtime.current(), "%s_status" % job) == ("Waiting" if stored == "Paused" else stored)
 
     def test_a_blocked_start_never_reads_the_stored_job_statuses(self, monkeypatch):
         """Acquisition blocked: start() returns before restore_at_startup(),

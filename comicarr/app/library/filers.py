@@ -265,7 +265,7 @@ class FileHandlers(object):
             if enforce_format is True:
                 first = common_strings.replace_all(chunk_folder_format, values)
                 if runtime.current().config.REPLACE_SPACES:
-                    first = first.replace(" ", runtime.current().config.REPLACE_CHAR)
+                    first = first.replace(" ", runtime.current().config.REPLACE_CHAR or "_")
                 comlocation = str(p_path.joinpath(first))
             else:
                 comlocation = str(p_path.joinpath(com_base))
@@ -298,7 +298,7 @@ class FileHandlers(object):
             first = common_strings.replace_all(chunk_folder_format, values)
 
             if runtime.current().config.REPLACE_SPACES:
-                first = first.replace(" ", runtime.current().config.REPLACE_CHAR)
+                first = first.replace(" ", runtime.current().config.REPLACE_CHAR or "_")
             comlocation = str(p_path.joinpath(first))
             com_parentdir = str(p_path.joinpath(first).parent)
 

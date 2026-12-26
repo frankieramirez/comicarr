@@ -875,7 +875,7 @@ def _resolve_row(snapshot_row, probes=None):
                 dl_queries.update_ddl_status(ddl_id, "Manual Review")
             logger.warn(
                 "[RECOVERY] %s -> MANUAL REVIEW (ambiguous DDL acceptance after restart); "
-                "no duplicate sender call; issue re-wanted when resolvable (#541)." % rkey
+                "no duplicate sender call; issue re-wanted if still Snatched or Reserved (#541)." % rkey
             )
         else:
             runtime.current().nzb_queue.put(item)
@@ -933,7 +933,7 @@ def replay_pipeline(probes=None):
 
         summary["band_reconcile"] = reconcile_existing_excluded_rows()
     except Exception as e:
-        logger.error("[RECOVERY] band actionability one-shot failed; continuing: %s" % type(e).__name__)
+        logger.error("[RECOVERY] band actionability startup pass failed; continuing: %s" % type(e).__name__)
 
     try:
         summary["reopened_false_terminal"] = _reclassify_false_terminal_imports()

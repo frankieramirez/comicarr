@@ -440,13 +440,18 @@ describe("SeriesDetailPage", () => {
     );
     expect(issues.className.split(/\s+/)).not.toContain("overflow-x-auto");
     expect(issues.className.split(/\s+/)).not.toContain("flex-1");
-    expect(issues.querySelector(".md\\:min-w-\\[920px\\]")).toBeTruthy();
+    // Its own width picks the columns, so nothing may force it wider.
+    expect(issues.classList.contains("@container")).toBe(true);
+    expect(issues.innerHTML).not.toMatch(/(?:^|[\s":])min-w-\[/);
     const issueRow = issues.querySelector(".grid.items-center");
     expect(issueRow?.className).toMatch(
       /grid-cols-\[42px_minmax\(0,1fr\)_auto_36px\]/,
     );
     expect(issueRow?.className).toMatch(
-      /md:grid-cols-\[28px_72px_42px_minmax\(220px,1fr\)_/,
+      /@\[640px\]:grid-cols-\[28px_42px_minmax\(0,1fr\)_/,
+    );
+    expect(issueRow?.className).toMatch(
+      /@\[952px\]:grid-cols-\[28px_72px_42px_minmax\(0,1fr\)_/,
     );
 
     expect(body.contains(screen.getByTestId("series-description"))).toBe(true);
@@ -747,7 +752,7 @@ describe("SeriesDetailPage", () => {
     expect(screen.getAllByText("Annual").length).toBeGreaterThan(0);
     const phoneAnnual = screen.getByTestId("phone-row-id");
     expect(phoneAnnual.textContent).toContain("Annual");
-    expect(phoneAnnual.className).toMatch(/md:hidden/);
+    expect(phoneAnnual.className).toMatch(/@\[952px\]:hidden/);
 
     for (const state of [
       "Unknown",

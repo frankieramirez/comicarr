@@ -11,6 +11,7 @@ import ast
 import datetime
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -24,12 +25,15 @@ from apscheduler.events import (
 )
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
+from sqlalchemy import select
 
 import comicarr
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common.dates import normalize_utc_datetime, utc_date_to_local
-from comicarr.app.core import job_history, lifecycle, runtime
+from comicarr.app.core import db, job_history, lifecycle, runtime
 from comicarr.app.core.jobs import JOBS
+from comicarr.app.core.scheduler import build_scheduler
+from comicarr.app.core.tables import jobhistory, metadata
 from comicarr.app.search import service as search_service
 from comicarr.app.system import service as system_service
 
@@ -157,6 +161,33 @@ def test_scheduler_events_persist_distinct_terminal_dispatch_states(monkeypatch)
     error_values = upsert.call_args_list[1].args[1]
     assert error_values["last_error"] == "token=[redacted] upstream failed"
     assert "secret" not in str(upsert.call_args_list)
+
+
+@pytest.mark.parametrize(
+    "error, status, last_error", [(None, "accepted", None), (RuntimeError("feed is down"), "error", "feed is down")]
+)
+def test_a_job_run_by_the_real_scheduler_leaves_a_history_row(tmp_path, monkeypatch, error, status, last_error):
+    """APScheduler swallows a listener's exception, so only the missing row shows that one failed."""
+    monkeypatch.setattr(runtime.current(), "data_dir", str(tmp_path))
+    monkeypatch.setattr(runtime.current(), "config", None, raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    db.shutdown_engine()
+    metadata.create_all(db.get_engine())
+    scheduler = build_scheduler()
+    finished = threading.Event()
+    # Listeners run in the order they were added, so the history row is due by now.
+    scheduler.add_listener(lambda _event: finished.set(), EVENT_JOB_EXECUTED | EVENT_JOB_ERROR)
+    scheduler.add_job(MagicMock(side_effect=error), id="search", name=JOBS["search"].name)
+    try:
+        scheduler.start()
+        assert finished.wait(10)
+        with db.get_engine().connect() as conn:
+            rows = conn.execute(select(jobhistory.c.JobName, jobhistory.c.status, jobhistory.c.last_error)).all()
+    finally:
+        scheduler.shutdown()
+        db.shutdown_engine()
+
+    assert [tuple(row) for row in rows] == [("Auto-Search", status, last_error)]
 
 
 def test_scheduled_search_failure_is_supervised_and_propagated(monkeypatch):

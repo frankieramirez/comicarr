@@ -130,7 +130,9 @@ function CheckboxSetting({
     <label
       htmlFor={fieldId}
       className={cn(
-        "flex items-start gap-3 py-2.5 px-3 rounded-lg border-[0.5px] border-border bg-card select-none",
+        // relative keeps the hidden input in its row. Without it the input makes
+        // the whole page taller, and focusing it scrolls there.
+        "relative flex items-start gap-3 py-2.5 px-3 rounded-lg border-[0.5px] border-border bg-card select-none",
         disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
       )}
     >

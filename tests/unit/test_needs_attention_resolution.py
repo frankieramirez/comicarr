@@ -1478,3 +1478,52 @@ def test_reconcile_excluded_rewants_annual_and_story_arc_without_phantoms():
     arc = db.select_one(select(storyarcs).where(storyarcs.c.IssueArcID == "SA1"))
     assert arc["Status"] == "Wanted"
     assert db.select_one(select(issues).where(issues.c.IssueID.in_(("A1", "SA1")))) is None
+
+
+def test_reconcile_excluded_keeps_a_skipped_annual_and_story_arc():
+    from comicarr.app.attention import _reconciliation as band_reconcile
+
+    _seed_comic()
+    _seed_annual_row(issueid="A1", status="Skipped")
+    _seed_story_arc_row(arcid="SA1", status="Skipped")
+
+    annual_result = band_reconcile.reconcile_excluded(
+        "ddl-worker-rejected",
+        issueid="A1",
+        payload={"mode": "want_ann"},
+        strict=True,
+    )
+    arc_result = band_reconcile.reconcile_excluded(
+        "ddl-worker-rejected",
+        issueid="SA1",
+        payload={"mode": "story_arc"},
+        strict=True,
+    )
+
+    assert annual_result == "status_kept"
+    assert arc_result == "status_kept"
+    annual = db.select_one(select(annuals).where(annuals.c.IssueID == "A1"))
+    assert annual["Status"] == "Skipped"
+    assert annual["AcquisitionIntent"] is None
+    assert db.select_one(select(storyarcs).where(storyarcs.c.IssueArcID == "SA1"))["Status"] == "Skipped"
+    assert db.select_one(select(issues).where(issues.c.IssueID.in_(("A1", "SA1")))) is None
+
+
+def test_retry_still_rewants_an_annual_the_operator_skipped(monkeypatch):
+    _seed_comic()
+    _seed_annual_row(status="Skipped")
+    key = _seed_failed_row(
+        key="A1|nzbgeek",
+        issueid="A1",
+        payload={"issueid": "A1", "provider": "nzbgeek", "nzbname": "Saga.Annual.001", "mode": "want_ann"},
+    )
+    ctx = AppContext(config=runtime.current().config, provider_blocklist={})
+    _ready_search(monkeypatch)
+    with patch(
+        "comicarr.app.search.commands.enqueue_search_command",
+        return_value=SimpleNamespace(run_id="ann-1", issueid="A1"),
+    ):
+        result = _resolve_one(ctx, key, "retry")
+
+    assert result.ok is True
+    assert db.select_one(select(annuals).where(annuals.c.IssueID == "A1"))["Status"] == "Wanted"

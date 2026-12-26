@@ -95,7 +95,7 @@ def parse_link(link):
             raw_key = _b64url(match.group(2))
             if len(raw_key) == 32:
                 return match.group(1), raw_key
-    raise MegaDownloadError("bad_link", "not a Mega public file link: %s" % link)
+    raise MegaDownloadError("bad_link", "not a Mega public file link: %s" % (link or "").partition("#")[0])
 
 
 def _api_error(code):
