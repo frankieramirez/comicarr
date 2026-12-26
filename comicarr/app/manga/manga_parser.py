@@ -28,6 +28,7 @@ Handles common naming conventions found in manga libraries:
     Title Vol.01 Ch.001.cbz
     Title 001.cbz              (bare number; volumes/chapters/auto)
     Title v01.cbz              (volume only)
+    Title Vol.01.2025.cbz      (release_names only; also Title.v01.2025.Digital)
     chapter 001.cbz            (when series_name is supplied)
 """
 
@@ -108,6 +109,40 @@ _PATTERNS = [
     _PAT_BARE_NUMBER,
 ]
 
+# How release names write a volume. Used only for series whose files are
+# volumes: elsewhere "Title Vol 19" keeps its bare-number reading.
+_PAT_RELEASE_VOLUME = re.compile(
+    r"^(?P<series>.+?)[\s.]+"
+    r"v(?:ol(?:ume)?[\s.]*)?(?P<volume>\d+)"
+    r"\s*$",
+    re.IGNORECASE,
+)
+
+# The year straight after the volume, with dots for spaces:
+# "Title.v01.2025.Digital.Group".
+_PAT_VOLUME_YEAR = re.compile(
+    r"^(?P<series>.+?)[\s.]+"
+    r"v(?:ol(?:ume)?[\s.]*)?(?P<volume>\d+)"
+    r"(?:[\s.]+manga)?[\s.]+[(\[]?(?:19|20)\d{2}[)\]]?(?:[\s.]+\D.*)?$",
+    re.IGNORECASE,
+)
+
+_RELEASE_PATTERNS = [*_PATTERNS[:-1], _PAT_RELEASE_VOLUME, _PAT_VOLUME_YEAR, _PAT_BARE_NUMBER]
+
+# "c012", "Ch.12", "Chapter 12" or "#12", but not the scan tag "c2c".
+_CHAPTER_OR_ISSUE = re.compile(r"(?:(?<![a-z0-9])c(?:h(?:apter)?)?[\W_]*|#\s*)\d+(?![a-z0-9])", re.IGNORECASE)
+
+
+def outside_series_name(text, series_name):
+    """``text`` without the series name, whose own numbers ("Area C 5") state no chapter or volume."""
+    # Punctuation inside a word may be missing from the text: "Areas" for "Area's".
+    words = [r"[\W_]*".join(re.findall(r"[^\W_]+", word)) for word in str(series_name or "").split()]
+    words = [word for word in words if word]
+    if not words:
+        return text
+    name = r"(?<![^\W_])%s(?![^\W_])" % r"[\W_]+".join(words)
+    return re.sub(name, " ", text, count=1, flags=re.IGNORECASE)
+
 
 # Every pattern above anchors its number at the end of the stem, but scene
 # releases append metadata groups after it -- "Series v20 (2020) (Digital)
@@ -124,21 +159,21 @@ def strip_trailing_tags(stem):
     return _PAT_TRAILING_TAGS.sub("", stem).strip()
 
 
-def _match_patterns(stem):
-    """Match ``stem`` against ``_PATTERNS``, returning ``(match, pattern)``.
+def _match_patterns(stem, patterns=_PATTERNS):
+    """Match ``stem`` against ``patterns``, returning ``(match, pattern)``.
 
     The full stem is tried first, so any filename that already parsed keeps
     its existing result.  Only when nothing matches is the stem retried with
     trailing release tags removed.
     """
-    for pattern in _PATTERNS:
+    for pattern in patterns:
         m = pattern.match(stem)
         if m:
             return m, pattern
 
     stripped = strip_trailing_tags(stem)
     if stripped and stripped != stem:
-        for pattern in _PATTERNS:
+        for pattern in patterns:
             m = pattern.match(stripped)
             if m:
                 return m, pattern
@@ -153,6 +188,7 @@ def parse_manga_filename(
     bare_numbers=None,
     volume_count=None,
     chapter_count=None,
+    release_names=False,
 ):
     """Parse a manga filename and return extracted metadata.
 
@@ -165,6 +201,8 @@ def parse_manga_filename(
         bare_numbers: Folder-level bare numbers used by auto.
         volume_count: Known volume-ledger size for auto.
         chapter_count: Known chapter-ledger size for auto.
+        release_names: Also read volumes the way release names write them,
+            and read no volume from a name that has a chapter or issue too.
 
     Returns:
         A dict with keys ``series_name``, ``chapter_number`` (float or None),
@@ -204,9 +242,16 @@ def parse_manga_filename(
         volume_count=volume_count,
         chapter_count=chapter_count,
     )
-    m, pattern = _match_patterns(stem)
+    m, pattern = _match_patterns(stem, _RELEASE_PATTERNS if release_names else _PATTERNS)
     if m:
         result = _build_result(m)
+        if (
+            release_names
+            and result is not None
+            and result["chapter_number"] is None
+            and _CHAPTER_OR_ISSUE.search(outside_series_name(stem, series_name))
+        ):
+            return None
         if result is not None and pattern is _PAT_BARE_NUMBER:
             return apply_bare_number(result, resolved_mode)
         return result

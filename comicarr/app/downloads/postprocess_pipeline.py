@@ -38,6 +38,7 @@ from comicarr.app.core.tables import annuals, comics, issues, snatched, storyarc
 from comicarr.app.downloads import journal
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.pp_commands import safe_walk
+from comicarr.app.manga.acquisition import comicvine_volume_number
 from comicarr.app.manga.ledger import is_volume_target, normalize_volume_number
 from comicarr.app.storyarcs import service as storyarcs_service
 
@@ -1871,6 +1872,54 @@ def tidy_manga_folder(run, nzb_dir):
     run.tidy(nzb_dir, True)
 
 
+# A file name that says what it is: a volume, a chapter, an issue or a sample.
+# The last group is what continues the number, as in "v05.5", "v05-06" and "v05 -06"; a year, ".0" or
+# a number in brackets set apart from it, as in "v05 (2 of 3)", does not.
+_NAMES_ITSELF = re.compile(
+    r"(?:#\s*\d+|(?<![a-z0-9])(?:sample|(v(?:ol(?:ume)?)?|c(?:h(?:apter)?)?)[\W_]*(\d+)"
+    r"((?:[\W_](?:_|[^\w(\[{])*(?!(?:19|20)\d{2}(?!\d)|0+(?!\d))\d+)*)))(?![a-z0-9])",
+    re.IGNORECASE,
+)
+
+
+# A number that stands alone, as in "01-05" and "(2004)"; the digits of "abc6q1" do not.
+_NUMBER_ALONE = re.compile(r"(?<![^\W_])\d+(?![^\W_])")
+
+
+def _grabbed_volume(run, series, series_issues, filename):
+    """The volume an obfuscated file ("abc6q1.pdf") was grabbed for, or None.
+
+    None unless the file name says nothing and the release name says that volume or nothing.
+    """
+    from comicarr.app.manga.manga_parser import outside_series_name, parse_manga_filename
+
+    series_name = series["ComicName"]
+
+    def says_nothing(name):
+        # With the series in it or a number of its own, a name says something, read or not: "Example 01-05".
+        return outside_series_name(name, series_name) == name and not _NUMBER_ALONE.search(name)
+
+    grabbed = next((row for row in series_issues if row["IssueID"] == run.context.issue_id), None)
+    volume = comicvine_volume_number(series, grabbed)
+    if volume is None or _NAMES_ITSELF.search(filename) or not says_nothing(os.path.splitext(filename)[0]):
+        return None
+    # The parser reads nothing from "Title.c012.2025.Digital", so look for every
+    # volume, chapter, issue or sample the release name states first.
+    release_name = str(run.nzb_name)
+    stated = _NAMES_ITSELF.findall(outside_series_name(release_name, series_name))
+    for marker, number, more in stated:
+        if marker[:1].lower() != "v" or more or normalize_volume_number(number) != volume:
+            return None
+    if not stated and not says_nothing(release_name):
+        return None
+    release = parse_manga_filename("%s.cbz" % release_name, series_name=series_name, release_names=True)
+    if release is not None and (
+        release["chapter_number"] is not None or normalize_volume_number(release["volume_number"]) != volume
+    ):
+        return None
+    return volume
+
+
 def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
     """Post-process a downloaded manga release for ``run.context.comic_id``.
 
@@ -1976,15 +2025,25 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
             continue
 
         # A volume file is owned as a volume, never as one of its chapter
-        # rows (ADR-0004, #1278); it has no issue row to tag from.
+        # rows (ADR-0004, #1278); it has no issue row to tag from. ComicVine
+        # is the exception: there the issue row is the volume, so it is
+        # tagged from and marked too.
         volume_number = None
+        volume_issue = None
         if parsed is not None and is_volume_target(parsed.get("chapter_number"), parsed.get("volume_number")):
             volume_number = normalize_volume_number(parsed.get("volume_number"))
+        obfuscated = parsed is None and len(manga_files) == 1
+        if obfuscated:
+            volume_number = _grabbed_volume(run, comicnzb, series_issues, filename)
+        if volume_number is not None:
+            volume_issue = next(
+                (row for row in series_issues if comicvine_volume_number(comicnzb, row) == volume_number), None
+            )
 
         # Resolve the ledger row first: the tagger needs the IssueID, and
         # tagging happens here, at the download location, because it can
         # rename the file -- so the name that gets placed is the tagged one.
-        matching = None if volume_number is not None else match_manga_issue(comic_id, parsed)
+        matching = volume_issue if volume_number is not None else match_manga_issue(comic_id, parsed)
 
         # Kept so the download original can be tidied after placement: the
         # tagger copies into CACHE_DIR and returns the CACHE path, so what
@@ -2001,6 +2060,14 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
             if tag_issueid is not None:
                 filepath = metatag_manga_file(run, deps, filepath, tag_issueid)
                 filename = os.path.basename(filepath)
+
+        if obfuscated and volume_number is not None:
+            # A folder rescan has only the name to go by.
+            filename = "%s v%s%s" % (
+                common_strings.filesafe(series_name),
+                volume_number.zfill(2),
+                os.path.splitext(filename)[1],
+            )
 
         dst = os.path.join(series_folder, filename)
 
@@ -2042,12 +2109,14 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
         run.journal(journal.POST_PROCESSING)
 
         if volume_number is not None:
-            from comicarr.app.downloads import queries as downloads_queries
             from comicarr.app.manga import volumes as manga_volumes
 
             issueid = manga_volumes.record_volume(
                 comic_id, volume_number, manga_volumes.DOWNLOADED, location=os.path.basename(dst)
             )
+        if volume_number is not None and matching is None:
+            from comicarr.app.downloads import queries as downloads_queries
+
             downloads_queries.mark_snatched_post_processed(issueid)
             logger.info("%s Volume %s is in the library: %s" % (module, volume_number, filename))
             run.narrate("Matched to volume %s" % volume_number)
