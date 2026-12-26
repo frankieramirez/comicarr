@@ -138,12 +138,15 @@ def normalize_provider(provider):
     (search.py's `tmpprov` carries it, the raw `nzbprov` does not — #745),
     surrounding whitespace, or case. Stripping the `[RSS]` marker and the
     trailing type label, collapsing whitespace and lowercasing makes the four
-    seams converge on one token. None/empty normalizes to "" (stable)."""
+    seams converge on one token. The search also cuts a `[local]` or
+    `[nzbhydra]` ending off a Newznab name before it builds `tmpprov` (#1699),
+    so those go too. None/empty normalizes to "" (stable)."""
     if provider is None:
         return ""
     p = str(provider)
     p = re.sub(r"\[RSS\]", "", p, flags=re.IGNORECASE)
     p = re.sub(r"(\s*\((?:newznab|torznab)\))+\s*$", "", p, flags=re.IGNORECASE)
+    p = re.sub(r"\s*\[(?:local|nzbhydra)\]\s*$", "", p, flags=re.IGNORECASE)
     p = re.sub(r"\s+", " ", p).strip()
     return p.lower()
 

@@ -613,6 +613,32 @@ def test_provider_normalization_strips_type_label_suffix():
     assert journal.normalize_provider("newznab mirror") == "newznab mirror"
 
 
+@pytest.mark.parametrize("ending", ["[nzbhydra]", "[local]"])
+def test_newznab_name_ending_does_not_quarantine_the_finished_download(ending):
+    # #1699: search cuts the ending off the name before it labels it, while the
+    # download monitor reports the configured name.
+    key = journal.release_key("1699", "Indexer (newznab)")
+    assert journal.release_key("1699", "Indexer %s" % ending) == key
+    journal.record_transition(
+        key,
+        journal.SNATCHED,
+        payload={"issueid": "1699", "provider": "Indexer (newznab)"},
+        issueid="1699",
+        provider="Indexer (newznab)",
+    )
+    won = journal.record_transition(
+        key,
+        journal.DOWNLOADED,
+        payload={"issueid": "1699", "provider": "Indexer %s" % ending},
+        issueid="1699",
+        provider="Indexer %s" % ending,
+    )
+    assert won is True
+    row = _row(key)
+    assert row["stage"] == journal.DOWNLOADED
+    assert row["fail_reason"] is None
+
+
 def test_labelled_snatch_then_bare_downloaded_does_not_quarantine():
     # #745 regression: snatch-time provider carries the "(newznab)" label,
     # completion-time provider is the bare name; the row must ADVANCE, not

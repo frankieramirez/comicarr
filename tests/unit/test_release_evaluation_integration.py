@@ -424,3 +424,107 @@ def test_parser_marks_a_default_volume_as_implied():
     assert (implied["series_volume"], implied["series_volume_implied"]) == ("v1", True)
     assert (stated["series_volume"], stated["series_volume_implied"]) == ("v1", False)
     assert (plain["series_volume"], plain["series_volume_implied"], plain["booktype"]) == (None, False, "issue")
+
+
+def _reason(title, name, number, year, series_year, version):
+    values = {
+        "ComicName": name,
+        "ComicVersion": version,
+        "UseFuzzy": None,
+        "IssueNumber": number,
+        "findcomiciss": number,
+        "intIss": int(number) * 1000,
+        "ComicYear": year,
+        "SeriesYear": series_year,
+        "manual": False,
+    }
+    candidate = entry(title=title, filename=title, pubdate="Wed, 10 Jan 2026 12:00:00 +0000")
+    return EvaluationSession().evaluate([candidate], info(**values)).evaluations[0].verdict["reason_code"]
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Marvel-Scarlet.Witch.2024.No.08.2025.HYBRID.COMIC",
+        "Scarlet Witch 008 (c2c) (2025)",
+        "Scarlet Witch 008 (2025) (c2c)",
+        "Scarlet Witch 008 (2025) - c2c",
+        "059 - Scarlet Witch 008 (2025)",
+        "199603 Scarlet Witch 008 (2025)",
+        "Scarlet Witch 008.NOW (2025)",
+        "Scarlet Witch 008 [2025]",
+    ],
+)
+def test_common_release_name_shapes_match_the_plain_form(title):
+    """#1691"""
+    assert _reason(title, "Scarlet Witch", "8", "2025", "2024", "v4") == "accepted.issue"
+
+
+def test_html_entity_in_a_release_name_is_decoded():
+    title = "Deadpool &amp; Wolverine 001 (2024)"
+    assert _reason(title, "Deadpool & Wolverine", "1", "2024", "2024", None) == "accepted.issue"
+
+
+@pytest.mark.parametrize(
+    "title,name,expected",
+    [
+        ("1602 Witch Hunter Angela 008 (2025)", "Witch Hunter Angela", "rejected.series_mismatch"),
+        ("Marvel Two-in-One 008 (2025)", "Two-in-One", "rejected.series_mismatch"),
+        ("Marvel-Scarlet.Witch.2016.No.08.2025.COMIC", "Scarlet Witch", "rejected.series_mismatch"),
+        ("059 - Scarlet Witch 009 (2025)", "Scarlet Witch", "rejected.issue_mismatch"),
+        ("Scarlet Witch 009.NOW (2025)", "Scarlet Witch", "rejected.issue_mismatch"),
+        ("Scarlet Witch 008 [1999]", "Scarlet Witch", "rejected.year_mismatch"),
+    ],
+)
+def test_reading_more_name_shapes_does_not_match_the_wrong_release(title, name, expected):
+    assert _reason(title, name, "8", "2025", "2024", None) == expected
+
+
+@pytest.mark.parametrize(
+    "title,expected",
+    [
+        ("Daredevil v1 012 (1965)", "rejected.year_mismatch"),
+        ("Daredevil v01 012 (1965)", "rejected.year_mismatch"),
+        ("Daredevil v1 012 (2024)", "accepted.issue"),
+        # Some releases carry the year the run started.
+        ("Daredevil v1 012 (2023)", "accepted.issue"),
+        ("Daredevil v1 012", "accepted.issue"),
+        ("Daredevil v2023 012 (2023)", "accepted.issue"),
+    ],
+)
+@pytest.mark.parametrize("version", [None, "v1"])
+def test_a_stated_v1_does_not_skip_the_year_check(title, expected, version):
+    """#1692"""
+    assert _reason(title, "Daredevil", "12", "2024", "2023", version) == expected
+
+
+def test_a_collected_edition_v1_is_a_book_number_and_keeps_its_year_free():
+    values = {
+        "booktype": "TPB",
+        "UseFuzzy": None,
+        "chktpb": 2,
+        "cmloopit": 1,
+        "SeriesYear": "2020",
+        "ComicYear": "2020",
+    }
+    title = "Example Series v01 (2022) (Digital) (TPB)"
+    verdict = EvaluationSession().evaluate([entry(title=title, filename=title)], info(**values)).evaluations[0].verdict
+    assert verdict["reason_code"] != "rejected.year_mismatch"
+
+
+@pytest.mark.parametrize(
+    "title,expected",
+    [
+        ("X-Men 035 (2024 SD Webrip)", "ignored.video_release"),
+        ("X-Men 035 2024 1080p WEB-DL x264", "ignored.video_release"),
+        ("X-Men.035.2024.BluRay.H.265", "ignored.video_release"),
+        ("X-Men 035 2024 HDTV", "ignored.video_release"),
+        # Comic scans are labelled "(Webrip)" too.
+        ("X-Men 035 (2024) (Webrip)", "accepted.issue"),
+        ("X-Men 035 (2024) (webrip) (Example-DCP)", "accepted.issue"),
+        ("X-Men 035 (2024) (Digital-HD)", "accepted.issue"),
+    ],
+)
+def test_video_releases_are_ignored(title, expected):
+    """#1693"""
+    assert _reason(title, "X-Men", "35", "2024", "2024", None) == expected
