@@ -45,6 +45,7 @@ REASON_LABELS = {
     "rejected.year_mismatch": "wrong year",
     "rejected.volume_mismatch": "wrong volume",
     "ignored.search_word": "ignored word",
+    "ignored.video_release": "video release",
     "blocked.duplicate": "duplicates",
     "invalid.pubdate_missing": "no date",
     "invalid.pubdate_unparseable": "bad date",
