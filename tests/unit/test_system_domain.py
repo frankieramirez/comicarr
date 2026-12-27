@@ -469,6 +469,12 @@ class TestInitialSetup:
 
 
 class TestConfigService:
+    @pytest.fixture(autouse=True)
+    def _restore_runtime_config(self, monkeypatch):
+        # Successful writes publish the mock config to the process. Restore it
+        # before another test on this worker opens a database from that config.
+        monkeypatch.setattr(runtime.current(), "config", runtime.current().config)
+
     def test_get_safe_config_returns_lowercase_keys(self):
         """get_safe_config returns all keys in lowercase."""
         ctx = _make_test_ctx()
