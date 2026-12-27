@@ -17,7 +17,7 @@ or attention numbers — only ordered time slices of that table are allowed.
 import datetime
 import json
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, literal, or_, select, union_all
 
 from comicarr.app.acquisition.models import ItemOutcome
 from comicarr.app.attention import read
@@ -117,46 +117,6 @@ def list_timeline_events(limit=None, offset=None, scope_type=None, scope_id=None
         activity_events.c.event_id.desc(),
     )
     return paginated_query(stmt, limit=page_limit, offset=page_offset)
-
-
-def count_in_flight_run_items():
-    """Count accepted|running acquisition_run_items."""
-    stmt = (
-        select(func.count().label("item_count"))
-        .select_from(acquisition_run_items)
-        .where(acquisition_run_items.c.state.in_(IN_FLIGHT_ITEM_STATES))
-    )
-    row = db.select_one(stmt)
-    return int((row or {}).get("item_count", 0) or 0)
-
-
-def count_recovery_pending_run_items():
-    """Non-terminal run items that have already survived at least one restart.
-
-    Reported alongside ``in_flight`` rather than folded into it so the health
-    number can read "N in flight (K recovered from a restart)". One opaque
-    number could not distinguish live work from obligations that keep coming
-    back, which is what made the old count untrustworthy (#555).
-    """
-    stmt = (
-        select(func.count().label("item_count"))
-        .select_from(acquisition_run_items)
-        .where(acquisition_run_items.c.state.in_(IN_FLIGHT_ITEM_STATES))
-        .where(acquisition_run_items.c.recovery_count > 0)
-    )
-    row = db.select_one(stmt)
-    return int((row or {}).get("item_count", 0) or 0)
-
-
-def count_open_journal_stages():
-    """Count pipeline_journal rows still in OPEN_STAGES."""
-    stmt = (
-        select(func.count().label("journal_count"))
-        .select_from(pipeline_journal)
-        .where(pipeline_journal.c.stage.in_(OPEN_STAGES))
-    )
-    row = db.select_one(stmt)
-    return int((row or {}).get("journal_count", 0) or 0)
 
 
 def _text(value):
@@ -321,12 +281,22 @@ def get_open_work_counts():
     Never reads ``activity_events``.
     """
     attention = read()
-    in_flight = count_in_flight_run_items() + count_open_journal_stages()
-    stuck = sum(1 for item in list_in_flight_items() if item["stuck"])
+    # Count from one snapshot without loading or decoding the list's payloads.
+    # Keep duplicate timestamps and use the same local/UTC handling as the list.
+    runs = select(
+        acquisition_run_items.c.updated_at,
+        case((acquisition_run_items.c.recovery_count > 0, 1), else_=0).label("recovered"),
+    ).where(acquisition_run_items.c.state.in_(IN_FLIGHT_ITEM_STATES))
+    journal = select(
+        pipeline_journal.c.updated_date.label("updated_at"),
+        literal(0).label("recovered"),
+    ).where(pipeline_journal.c.stage.in_(OPEN_STAGES))
+    items = db.select_all(union_all(runs, journal))
+    current = datetime.datetime.now(datetime.timezone.utc)
     return {
-        "in_flight": in_flight,
-        "in_flight_stuck": min(stuck, in_flight),
-        "recovery_pending": count_recovery_pending_run_items(),
+        "in_flight": len(items),
+        "in_flight_stuck": sum(is_stuck(item, now=current) for item in items),
+        "recovery_pending": sum(item["recovered"] for item in items),
         "attention": attention.total,
         "attention_members": attention.member_total,
     }
