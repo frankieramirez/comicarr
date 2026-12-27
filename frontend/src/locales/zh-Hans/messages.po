@@ -9394,7 +9394,7 @@ msgstr "文件没有可用的元数据"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "the file is a RAR archive named .cbz — rename it to .cbr to tag it"
-msgstr ""
+msgstr "该文件是扩展名为 .cbz 的 RAR 压缩包 — 请将其重命名为 .cbr 后再添加标签"
 
 #: src/lib/importPick.ts
 msgid "The files name {years}, but {series} started in {year}. Files often carry the issue's cover year, so check it's the right volume."

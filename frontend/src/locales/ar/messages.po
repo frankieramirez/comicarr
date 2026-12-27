@@ -9394,7 +9394,7 @@ msgstr "لا يحمل الملف بيانات وصفية قابلة للاستخ
 
 #: src/components/activity/timeline/sentences.ts
 msgid "the file is a RAR archive named .cbz — rename it to .cbr to tag it"
-msgstr ""
+msgstr "الملف أرشيف RAR يحمل الامتداد .cbz — أعد تسميته إلى .cbr لإضافة الوسوم"
 
 #: src/lib/importPick.ts
 msgid "The files name {years}, but {series} started in {year}. Files often carry the issue's cover year, so check it's the right volume."

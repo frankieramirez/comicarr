@@ -9394,7 +9394,7 @@ msgstr "o arquivo não tem metadados utilizáveis"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "the file is a RAR archive named .cbz — rename it to .cbr to tag it"
-msgstr ""
+msgstr "o arquivo é um RAR com extensão .cbz — renomeie para .cbr para aplicar as tags"
 
 #: src/lib/importPick.ts
 msgid "The files name {years}, but {series} started in {year}. Files often carry the issue's cover year, so check it's the right volume."
