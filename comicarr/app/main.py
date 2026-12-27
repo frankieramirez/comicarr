@@ -12,6 +12,7 @@ FastAPI application — lifespan, router composition, static file serving.
 """
 
 import asyncio
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, nullcontext
@@ -29,9 +30,11 @@ from comicarr.app.core import access_log, runtime
 from comicarr.app.core.events import EventBus
 from comicarr.app.core.exceptions import register_exception_handlers
 from comicarr.app.core.middleware import (
+    CompressionMiddleware,
     CSRFMiddleware,
     SecurityHeadersMiddleware,
     SetupGateMiddleware,
+    accepts_encoding,
 )
 from comicarr.app.core.runtime import (
     POOL_FIELDS,
@@ -357,7 +360,29 @@ class CachedStaticFiles(StaticFiles):
     Paths under ``/api`` never fall back. An API route that does not exist must
     answer a JSON 404, not 200 HTML, or a removed route looks like it still
     works to a script calling it (ADR-0002, ADR-0003).
+
+    The frontend build writes ``.br`` and ``.gz`` copies beside each text file.
+    A copy is served when the client accepts it; without one, the plain file is.
+    A range is cut from the same copy, so a resumed download never joins two
+    encodings.
     """
+
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        for coding, suffix in (("br", ".br"), ("gzip", ".gz")):
+            if not accepts_encoding(scope, coding):
+                continue
+            try:
+                copy_stat = os.stat(full_path + suffix)
+            except OSError:
+                continue
+            response = super().file_response(full_path + suffix, copy_stat, scope, status_code)
+            if response.status_code != 304:
+                response.headers["Content-Encoding"] = coding
+            break
+        else:
+            response = super().file_response(full_path, stat_result, scope, status_code)
+        response.headers.add_vary_header("Accept-Encoding")
+        return response
 
     async def get_response(self, path, scope):
         try:
@@ -383,6 +408,7 @@ def create_app():
         lifespan=lifespan,
     )
 
+    app.add_middleware(CompressionMiddleware)
     app.add_middleware(SetupGateMiddleware)
     app.add_middleware(CSRFMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
