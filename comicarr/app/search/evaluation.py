@@ -1165,6 +1165,27 @@ class EvaluationSession:
             issueid_info = None
             try:
                 if not entry["title"].startswith("0-Day Comics Pack"):
+                    # Collected editions are left alone: their years are often those of the reprint.
+                    if (
+                        self._override_reason is None
+                        and UseFuzzy not in ("1", "2")
+                        and booktype not in ("TPB", "HC", "GN", "One-Shot")
+                        and parsed_comic["booktype"] == "issue"
+                        and _pack_membership.is_other_run(
+                            parsed_comic["comicfilename"],
+                            entry.get("year"),
+                            ComicID,
+                            SeriesYear,
+                            StoreDate,
+                            IssueDate,
+                            digitaldate,
+                        )
+                    ):
+                        logger.fdebug(
+                            "[PACK-YEARS] %s is a pack of another run than %s (%s)."
+                            % (parsed_comic["comicfilename"], ComicName, SeriesYear)
+                        )
+                        self._reject("rejected.year_mismatch")
                     pack_issuelist = entry["issues"]
                     pack_kind = detected_pack["kind"] if detected_pack is not None else "issue"
                     pack_ref = entry["id"] if "id" in entry else entry["link"]
@@ -1179,7 +1200,7 @@ class EvaluationSession:
                     )
                     if issueid_info["valid"] is True:
                         logger.info("Issue Number %s exists within pack. Continuing." % IssueNumber)
-                    else:
+                    elif self._override_reason != "rejected.year_mismatch":
                         logger.fdebug("Issue Number %s does NOT exist within this pack. Skipping" % IssueNumber)
                         self._reject("rejected.pack_issue_absent")
             except _EntryRejected:

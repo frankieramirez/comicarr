@@ -35,7 +35,9 @@ remain server-side and are allowlisted and hashed by session persistence.
 Only `evaluation_handoff.py` translates private accepted data into the legacy
 dictionary used by acquisition. Revalidation still queries again, requires a
 unique identity match and accepted handoff data, and permits only the explicitly
-requested overrideable rejection to be bypassed.
+requested overrideable rejection to be bypassed. Pack years are the exception: any
+requested bypass skips that check, and bypassing it also accepts a pack without the
+wanted issue, because the years are checked first and hide that rejection.
 
 ## Preserved behavior
 
@@ -54,6 +56,9 @@ Pack membership currently registers queue-suppression claims during evaluation,
 before handoff. The private adapter preserves that timing. Moving claims to
 handoff, changing duplicate scope, freezing a configuration snapshot, or changing
 matching rules would be separate behavior changes.
+
+A pack of single issues whose years belong to another run is rejected as
+`rejected.year_mismatch` before membership is looked up, so it registers no claims.
 
 Provider progress callbacks remain in `progress.py`; they carry only completion
 and failure updates. They do not carry evaluations or determine review mode.
