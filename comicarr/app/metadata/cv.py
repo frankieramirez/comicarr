@@ -509,13 +509,14 @@ def GetComicInfo(comicid, dom, safechk=None, series=False):
     comic = {}
     cntit = int(cntit)
     try:
-        names = len(dom.getElementsByTagName("name"))
+        name_nodes = dom.getElementsByTagName("name")
+        names = len(name_nodes)
         n = 0
         comic["ComicPublisher"] = "Unknown"
         while n < names:
-            if dom.getElementsByTagName("name")[n].parentNode.nodeName == "results":
+            if name_nodes[n].parentNode.nodeName == "results":
                 try:
-                    comic["ComicName"] = dom.getElementsByTagName("name")[n].firstChild.wholeText
+                    comic["ComicName"] = name_nodes[n].firstChild.wholeText
                     comic["ComicName"] = comic["ComicName"].strip()
                 except (AttributeError, IndexError) as e:
                     logger.error(
@@ -524,9 +525,9 @@ def GetComicInfo(comicid, dom, safechk=None, series=False):
                     )
                     return
 
-            elif dom.getElementsByTagName("name")[n].parentNode.nodeName == "publisher":
+            elif name_nodes[n].parentNode.nodeName == "publisher":
                 try:
-                    comic["ComicPublisher"] = dom.getElementsByTagName("name")[n].firstChild.wholeText
+                    comic["ComicPublisher"] = name_nodes[n].firstChild.wholeText
                 except Exception as e:
                     logger.error("error encountered: %s" % e)
                     comic["ComicPublisher"] = "Unknown"

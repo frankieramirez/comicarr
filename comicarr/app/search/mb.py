@@ -652,13 +652,14 @@ def storyarcinfo(xmlid):
     try:
         firstid = None
         arcyear = None
-        fid = len(arcdom.getElementsByTagName("id"))
+        id_nodes = arcdom.getElementsByTagName("id")
+        fid = len(id_nodes)
         fi = 0
         while fi < fid:
-            if arcdom.getElementsByTagName("id")[fi].parentNode.nodeName == "first_appeared_in_issue":
-                if not arcdom.getElementsByTagName("id")[fi].firstChild.wholeText == xmlid:
+            if id_nodes[fi].parentNode.nodeName == "first_appeared_in_issue":
+                if not id_nodes[fi].firstChild.wholeText == xmlid:
                     logger.fdebug("hit it.")
-                    firstid = arcdom.getElementsByTagName("id")[fi].firstChild.wholeText
+                    firstid = id_nodes[fi].firstChild.wholeText
                     break
             fi += 1
         logger.fdebug("firstid: " + str(firstid))
