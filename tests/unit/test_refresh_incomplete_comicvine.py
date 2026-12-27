@@ -1,0 +1,323 @@
+#  Copyright (C) 2026 Comicarr contributors
+#
+#  This file is part of Comicarr.
+#
+#  Comicarr is free software: you can redistribute it and/or modify
+#  it under the terms of the GNU General Public License as published by
+#  the Free Software Foundation, either version 3 of the License, or
+#  (at your option) any later version.
+
+"""A series refresh must not lose issues when ComicVine stops answering partway.
+
+The refresh deletes a series' stored issues and writes ComicVine's list in
+their place, so a list that is missing a page used to delete issues along with
+their statuses. Only the HTTP session and the file rescan are faked here; the
+client, the add and the refresh are the real ones.
+"""
+
+import re
+from collections import defaultdict
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from sqlalchemy import create_engine, select
+
+from comicarr.app.core import db, runtime
+from comicarr.app.core.tables import annuals, comics, issues, metadata
+from comicarr.app.metadata import service as metadata_service
+from comicarr.app.series import comic_add, folder_rescan, watchlist_refresh
+from comicarr.app.series import service as series_service
+
+SERIES, ANNUAL = "7001", "7002"
+RATE_LIMITED = (
+    "<response><error>Rate limit exceeded. Slow down cowboy.</error><limit>0</limit><offset>0</offset>"
+    "<number_of_page_results>0</number_of_page_results><number_of_total_results>0</number_of_total_results>"
+    "<status_code>107</status_code><results></results></response>"
+)
+
+
+class _Config(SimpleNamespace):
+    """Settings the test does not name read as switched off."""
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return None
+
+
+class _ComicVine:
+    """Serves volumes by id; ``fail`` maps a request to the answer it gets instead.
+
+    A request is named ``volume:<id>``, ``issues:<id>:<offset>`` or ``search``.
+    """
+
+    def __init__(self):
+        self.volumes = {SERIES: ("Harbor Lights", 250), ANNUAL: ("Harbor Lights Special", 2)}
+        self.fail = {}
+        self.requests = []
+
+    def get(self, url, **_kwargs):
+        if "/volume/" in url:
+            volume_id = re.search(r"/volume/(?:4050-)?(\d+)/", url).group(1)
+            name, body = "volume:%s" % volume_id, self._volume(volume_id)
+        elif "/issues/" in url:
+            volume_id = re.search(r"filter=volume:(\d+)", url).group(1)
+            offset = int(re.search(r"&offset=(\d+)", url).group(1))
+            name, body = "issues:%s:%s" % (volume_id, offset), self._issues(volume_id, offset)
+        else:
+            name, body = "search", self._answer(0, "")
+        self.requests.append(name)
+        body = self.fail.get(name, body)
+        if isinstance(body, Exception):
+            raise body
+        return SimpleNamespace(status_code=200, content=body.encode(), text=body)
+
+    @staticmethod
+    def _answer(total, results):
+        return (
+            "<response><error>OK</error><number_of_total_results>%d</number_of_total_results>"
+            "<status_code>1</status_code><results>%s</results></response>" % (total, results)
+        )
+
+    def _volume(self, volume_id):
+        name, count = self.volumes[volume_id]
+        listed = "".join(
+            "<issue><id>%s%03d</id><name>N</name><issue_number>%d</issue_number><site_detail_url>u</site_detail_url></issue>"
+            % (volume_id, n, n)
+            for n in range(1, count + 1)
+        )
+        return self._answer(
+            1,
+            "<aliases></aliases><count_of_issues>%d</count_of_issues><deck></deck><description>x</description>"
+            "<first_issue><id>%s001</id><name>N</name><issue_number>1</issue_number></first_issue>"
+            "<image><super_url>i</super_url><small_url>i</small_url><thumb_url>i</thumb_url></image>"
+            "<issues>%s</issues><name>%s</name><publisher><id>1</id><name>Harbor</name></publisher>"
+            "<site_detail_url>https://cv.example/%s</site_detail_url><start_year>2004</start_year>"
+            % (count, volume_id, listed, name, volume_id),
+        )
+
+    def _issues(self, volume_id, offset):
+        count = self.volumes[volume_id][1]
+        page = "".join(
+            "<issue><cover_date>2004-01-01</cover_date><store_date>2004-01-01</store_date><id>%s%03d</id>"
+            "<issue_number>%d</issue_number><name>N</name></issue>" % (volume_id, n, n)
+            for n in range(offset + 1, min(offset + 100, count) + 1)
+        )
+        return self._answer(count, page)
+
+
+@pytest.fixture
+def library(monkeypatch, tmp_path):
+    engine = create_engine("sqlite:///%s" % (tmp_path / "comicarr.db"))
+    metadata.create_all(engine)
+    comicvine = _ComicVine()
+    emit = MagicMock(return_value={"event_id": 1})
+    context = runtime.current()
+    config = _Config(
+        COMICVINE_API="key",
+        CV_ONLY=True,
+        CV_ONETIMER=1,
+        CV_VERIFY=True,
+        ANNUALS_ON=True,
+        AUTOWANT_ALL=False,
+        AUTOWANT_UPCOMING=False,
+        BIGGIE_PUB=55,
+        INDIE_PUB=75,
+        CREATE_FOLDERS=True,
+        ALTERNATE_LATEST_SERIES_COVERS=False,
+        SETDEFAULTVOLUME=False,
+        CACHE_DIR=str(tmp_path / "cache"),
+        PROBLEM_DATES=[],
+    )
+    monkeypatch.setattr(context, "config", config)
+    monkeypatch.setattr(context, "import_lock", False)
+    monkeypatch.setattr(context, "cv_url", "https://cv.example/api/")
+    monkeypatch.setattr(context, "cv_session", comicvine)
+    monkeypatch.setattr(context, "cv_rate_limiter", MagicMock())
+    monkeypatch.setattr(context, "cv_cache", None)
+    monkeypatch.setattr(context, "backend_status_cv", "up")
+    monkeypatch.setattr(context, "publisher_imprints", {"publishers": []}, raising=False)
+    monkeypatch.setattr(db, "get_engine", lambda: engine)
+    monkeypatch.setattr(series_service, "ComicSort", lambda *_a, **_k: None)
+    monkeypatch.setattr(metadata_service, "getImage", lambda *_a, **_k: {"coversize": 0, "status": "success"})
+    monkeypatch.setattr(folder_rescan, "force_rescan", MagicMock())
+    monkeypatch.setattr("comicarr.app.activity.producers.emit_series_activity", emit)
+    monkeypatch.setattr(comic_add, "emit_add_activity", emit)
+
+    folder = tmp_path / "Harbor Lights (2004)"
+    folder.mkdir()
+    series = {
+        "ComicID": SERIES,
+        "ComicName": "Harbor Lights",
+        "ComicYear": "2004",
+        "ComicLocation": str(folder),
+        "ContentType": "comic",
+        "Status": "Active",
+        "DetailURL": "https://cv.example/%s" % SERIES,
+        "LastUpdated": "2024-01-01 00:00:00",
+        "Have": 250,
+        "Total": 250,
+    }
+    stored = {"ComicID": SERIES, "ComicName": "Harbor Lights", "IssueDate": "2004-01-01", "ReleaseDate": "2004-01-01"}
+    with engine.begin() as conn:
+        conn.execute(comics.insert(), series)
+        conn.execute(
+            issues.insert(),
+            [
+                {**stored, "IssueID": "%s%03d" % (SERIES, n), "Issue_Number": str(n), "Status": "Archived"}
+                for n in range(1, 251)
+            ],
+        )
+
+    def statuses(table=issues):
+        counts = defaultdict(int)
+        with engine.connect() as conn:
+            for (status,) in conn.execute(select(table.c.Status).where(table.c.ComicID == SERIES)):
+                counts[status] += 1
+        return dict(counts)
+
+    def set_series(**values):
+        with engine.begin() as conn:
+            conn.execute(comics.update().where(comics.c.ComicID == SERIES).values(**values))
+
+    def series_row():
+        with engine.connect() as conn:
+            return dict(conn.execute(select(comics).where(comics.c.ComicID == SERIES)).mappings().one())
+
+    def add_annuals():
+        with engine.begin() as conn:
+            conn.execute(
+                annuals.insert(),
+                [
+                    {
+                        **stored,
+                        "IssueID": "%s%03d" % (ANNUAL, n),
+                        "Issue_Number": str(n),
+                        "Int_IssueNumber": n * 1000,
+                        "Status": "Archived",
+                        "ReleaseComicID": ANNUAL,
+                        "ReleaseComicName": "Harbor Lights Special",
+                        "Deleted": 0,
+                    }
+                    for n in (1, 2)
+                ],
+            )
+
+    return SimpleNamespace(
+        comicvine=comicvine,
+        config=config,
+        emit=emit,
+        engine=engine,
+        statuses=statuses,
+        set_series=set_series,
+        series_row=series_row,
+        add_annuals=add_annuals,
+        refresh=lambda: watchlist_refresh.refresh_series_list([SERIES], calledfrom="refresh"),
+    )
+
+
+def test_a_complete_refresh_keeps_every_status(library):
+    library.add_annuals()
+
+    library.refresh()
+
+    assert library.statuses() == {"Archived": 250}
+    assert library.statuses(annuals) == {"Archived": 2}, "an annual ComicVine's search does not list is still known"
+    assert library.emit.call_args.args[:2] == ("refresh", "succeeded")
+
+
+@pytest.mark.parametrize(
+    "request_name, answer",
+    [
+        ("issues:%s:0" % SERIES, ConnectionError("dropped")),
+        ("issues:%s:100" % SERIES, ConnectionError("dropped")),
+        ("issues:%s:200" % SERIES, ConnectionError("dropped")),
+        ("issues:%s:0" % SERIES, RATE_LIMITED),
+        ("issues:%s:200" % SERIES, RATE_LIMITED),
+        ("issues:%s:200" % SERIES, "<html>gateway timeout"),
+        ("issues:%s:200" % SERIES, _ComicVine._answer(250, "")),
+        ("issues:%s:0" % SERIES, _ComicVine._answer(0, "")),
+        ("volume:%s" % SERIES, RATE_LIMITED),
+        ("volume:%s" % ANNUAL, ConnectionError("dropped")),
+        ("issues:%s:0" % ANNUAL, RATE_LIMITED),
+    ],
+    ids=[
+        "first-page-dropped",
+        "second-page-dropped",
+        "last-page-dropped",
+        "first-page-rate-limited",
+        "last-page-rate-limited",
+        "last-page-unreadable",
+        "last-page-empty",
+        "issue-list-empty",
+        "series-rate-limited",
+        "annual-dropped",
+        "annual-issues-rate-limited",
+    ],
+)
+@pytest.mark.parametrize("status", ["Active", "Paused"])
+def test_a_refresh_comicvine_cuts_short_changes_no_issue(library, request_name, answer, status):
+    library.add_annuals()
+    library.set_series(Status=status)
+    library.comicvine.fail = {request_name: answer}
+
+    library.refresh()
+
+    assert request_name in library.comicvine.requests
+    assert library.statuses() == {"Archived": 250}
+    assert library.statuses(annuals) == {"Archived": 2}
+    assert library.series_row()["Status"] == status
+    assert library.series_row()["LastUpdated"] == "2024-01-01 00:00:00", "the series is still due a refresh"
+    assert library.emit.call_args.args[:2] == ("refresh", "failed")
+
+    library.comicvine.fail = {}
+    library.refresh()
+
+    assert library.statuses() == {"Archived": 250}
+    assert library.statuses(annuals) == {"Archived": 2}
+    assert library.series_row()["Status"] == status
+
+
+def test_a_failed_annual_search_keeps_the_known_annuals(library):
+    library.add_annuals()
+    library.comicvine.fail = {"search": ConnectionError("dropped")}
+
+    library.refresh()
+
+    assert library.statuses(annuals) == {"Archived": 2}
+    assert library.statuses() == {"Archived": 250}
+
+
+def test_an_issue_comicvine_removed_is_still_removed(library):
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 249)
+
+    library.refresh()
+
+    assert library.statuses() == {"Archived": 249}
+
+
+def test_an_out_of_step_series_reports_a_refresh_that_was_cut_short(library):
+    library.set_series(Have=300)
+    library.comicvine.fail = {"issues:%s:100" % SERIES: ConnectionError("dropped")}
+
+    library.refresh()
+
+    assert library.statuses() == {"Archived": 250}
+    assert library.emit.call_args.args[:2] == ("refresh", "failed")
+
+
+def test_a_new_series_cut_short_can_be_added_again(library):
+    with library.engine.begin() as conn:
+        conn.execute(issues.delete())
+        conn.execute(comics.delete())
+    library.config.DESTINATION_DIR = library.config.CACHE_DIR
+    library.comicvine.fail = {"issues:%s:200" % SERIES: ConnectionError("dropped")}
+
+    result = comic_add.add_comic(SERIES)
+
+    assert result == {"status": "incomplete"}
+    assert library.statuses() == {}
+    assert library.series_row()["Status"] == "Active", "Add missing series waits for Loading to clear"
+    assert library.series_row()["ComicName"].startswith("Fetch failed"), "the marker that lets it be added again"
+    assert library.emit.call_args.args[:2] == ("failed", SERIES)
