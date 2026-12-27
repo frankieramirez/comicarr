@@ -1421,33 +1421,69 @@ class TestConfigService:
         assert "acquisition" not in diagnostics
         acquisition_health.assert_not_called()
 
-    def test_get_job_info_includes_durable_weekly_outcomes(self):
-        """The weekly scheduler reports its durable outcome fields for refresh polling."""
+    def test_get_job_info_reads_history_once_in_scheduler_order(self, monkeypatch):
+        from sqlalchemy import create_engine
+
+        from comicarr.app.core.tables import jobhistory
+        from tests.query_count import count_statements
+
+        engine = create_engine("sqlite://")
+        monkeypatch.setattr(system_service.db, "get_engine", lambda: engine)
+        jobhistory.create(engine)
+        with engine.begin() as conn:
+            conn.execute(
+                jobhistory.insert().values(
+                    JobName="Weekly Pullist",
+                    status="Error",
+                    last_success_timestamp=100.0,
+                    last_failure_timestamp=200.0,
+                    last_error="upstream unavailable token=secret",
+                )
+            )
+            conn.execute(jobhistory.insert().values(JobName="Auto-Search", status="Running"))
+
         ctx = _make_test_ctx()
-        mock_job = MagicMock()
-        mock_job.id = "weekly"
-        mock_job.name = "Weekly Pullist"
-        mock_job.next_run_time = "2026-07-12T00:00:00Z"
-        mock_job.trigger = "interval"
-        ctx.scheduler.get_jobs.return_value = [mock_job]
 
-        with patch.object(
-            job_history,
-            "read",
-            return_value={
-                "status": "Error",
-                "last_success_timestamp": 100.0,
-                "last_failure_timestamp": 200.0,
-                "last_error": "upstream unavailable",
-            },
-        ):
-            result = system_service.get_job_info(ctx)
+        def job(job_id, name, next_run="2026-07-12T00:00:00Z"):
+            return SimpleNamespace(id=job_id, name=name, next_run_time=next_run, trigger="interval")
 
-        weekly = result["jobs"][0]
+        ctx.scheduler.get_jobs.return_value = [
+            job("search", "Auto-Search"),
+            job("rss", "RSS Feeds"),
+            job("weekly", "Weekly Pullist"),
+            job("paused", "Auto-Search", None),
+        ]
+        # No previous attempts, so job summaries don't need any additional reads.
+        with count_statements(engine) as sql:
+            jobs = system_service.get_job_info(ctx, include_acquisition=False)["jobs"]
+        assert sql.count == 1
+        assert [(j["id"], j["status"]) for j in jobs] == [
+            ("search", "Running"),
+            ("rss", "Waiting"),
+            ("weekly", "Error"),
+            ("paused", "Paused"),
+        ]
+        weekly = jobs[2]
         assert weekly["state"] == "error"
         assert weekly["last_success_timestamp"] == 100.0
         assert weekly["last_failure_timestamp"] == 200.0
-        assert weekly["last_error"] == "upstream unavailable"
+        assert weekly["last_error"] == weekly["dispatch"]["last_error"] == "upstream unavailable token=[redacted]"
+
+        ctx.scheduler.get_jobs.return_value = []
+        with count_statements(engine) as sql:
+            assert system_service.get_job_info(ctx, include_acquisition=False) == {"jobs": []}
+        assert sql.count == 0
+
+    def test_get_job_info_falls_back_to_runtime_when_history_unavailable(self, monkeypatch):
+        ctx = _make_test_ctx()
+        ctx.scheduler.get_jobs.return_value = [
+            SimpleNamespace(id="weekly", name="Weekly Pullist", next_run_time="soon", trigger="interval")
+        ]
+        monkeypatch.setattr(runtime.current(), "weekly_status", "Queued")
+        with patch.object(system_service.db, "select_all", side_effect=RuntimeError("unavailable")):
+            [weekly] = system_service.get_job_info(ctx, include_acquisition=False)["jobs"]
+        assert weekly["status"] == "Queued"
+        assert weekly["dispatch"]["state"] == "queued"
 
     def test_weekly_refresh_queues_the_existing_scheduler_job(self, monkeypatch):
         """Manual refresh modifies the existing weekly job instead of creating work."""

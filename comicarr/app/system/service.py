@@ -1212,9 +1212,11 @@ def get_job_info(ctx, include_acquisition=True):
             result["acquisition"] = acquisition
         return result
 
+    scheduled = list(ctx.scheduler.get_jobs())
+    histories = job_history.read_many(job.name for job in scheduled)
     jobs = []
-    for job in ctx.scheduler.get_jobs():
-        history = job_history.read(job.name)
+    for job in scheduled:
+        history = histories.get(str(job.name), {})
         status = history.get("status") or "Waiting"
         if job.next_run_time is None:
             status = "Paused"
