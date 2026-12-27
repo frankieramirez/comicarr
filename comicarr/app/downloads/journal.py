@@ -568,13 +568,15 @@ def _is_supersedable_terminal(mapping, *, conn=None):
     return False
 
 
-def _apply_transition(conn, key, stage, new_rank, fields, payload, when):
+def _apply_transition(conn, key, stage, new_rank, fields, payload, when, only_at_stage=False):
     """Run the UPDATE-then-conditional-INSERT pair on an open connection.
 
     Returns True iff this call advanced (won) the row. Atomicity vs concurrent
     writers comes from the caller running this inside a single transaction.
     """
     existing_row = conn.execute(select(pipeline_journal).where(pipeline_journal.c.release_key == key)).fetchone()
+    if only_at_stage and (existing_row is None or existing_row._mapping["stage"] != stage):
+        return False
     existing_payload = (
         sanitize_payload(load_payload(existing_row._mapping.get("payload_json"))) if existing_row is not None else None
     )
@@ -795,7 +797,7 @@ def _emit_activity_for_won_transition(
         return None
 
 
-def record_transition(release_key, stage, payload=None, conn=None, _activity_sink=None, **fields):
+def record_transition(release_key, stage, payload=None, conn=None, _activity_sink=None, only_at_stage=False, **fields):
     """Forward-only conditional advance for one release_key.
 
     Implemented as a monotonic conditional update plus insert-if-absent, the
@@ -819,6 +821,9 @@ def record_transition(release_key, stage, payload=None, conn=None, _activity_sin
     -then-RAISES discipline as db.upsert (a write exhausting the retry cap
     surfaces; it is never silently swallowed).
 
+    `only_at_stage`: add `payload` to a row that is still at `stage`, and do
+    nothing otherwise. Such a write never creates, advances or reopens a row.
+
     Optional `fields` (e.g. issueid, provider, downloader_type, nzbname, hash,
     fail_reason) are written alongside the stage so a row is reconstructable.
     """
@@ -831,7 +836,7 @@ def record_transition(release_key, stage, payload=None, conn=None, _activity_sin
 
     if conn is not None:
         prior_rank, prior_issueid, prior_provider = _prior_context(conn, release_key)
-        won = _apply_transition(conn, release_key, stage, new_rank, fields, payload, when)
+        won = _apply_transition(conn, release_key, stage, new_rank, fields, payload, when, only_at_stage)
         if won:
             logger.fdebug("[JOURNAL] advanced release_key=%s -> stage=%s (caller txn)" % (release_key, stage))
             activity_payload = _emit_activity_for_won_transition(
@@ -854,7 +859,7 @@ def record_transition(release_key, stage, payload=None, conn=None, _activity_sin
             activity_payload = None
             with db.get_engine().begin() as own_conn:
                 prior_rank, prior_issueid, prior_provider = _prior_context(own_conn, release_key)
-                won = _apply_transition(own_conn, release_key, stage, new_rank, fields, payload, when)
+                won = _apply_transition(own_conn, release_key, stage, new_rank, fields, payload, when, only_at_stage)
                 if won:
                     activity_payload = _emit_activity_for_won_transition(
                         stage,

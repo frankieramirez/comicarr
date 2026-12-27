@@ -665,10 +665,7 @@ def _set_recheck(release_key, stage, flag):
     failed, the write would count as a new submission and reopen it.
     """
     try:
-        current = journal.read_one(release_key)
-        if current is None or current.get("stage") != stage:
-            return
-        journal.record_transition(release_key, stage, payload={RECHECK_FLAG: flag})
+        journal.record_transition(release_key, stage, payload={RECHECK_FLAG: flag}, only_at_stage=True)
     except Exception as e:
         logger.warn("[RECOVERY] could not flag %s for a later re-check: %s" % (release_key, type(e).__name__))
 
