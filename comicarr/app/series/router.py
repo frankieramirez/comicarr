@@ -43,6 +43,12 @@ def list_series(
     return LargeJSONResponse(series_service.list_comics(ctx, limit=limit, offset=offset))
 
 
+@router.get("/series/names", dependencies=[Depends(require_session)])
+def list_series_names(ctx: AppContext = Depends(get_context)):
+    """List every series as id, name and counts: a small part of ``GET /series``, for finding one by name."""
+    return series_service.list_comic_names(ctx)
+
+
 @router.get("/series/{comic_id}", dependencies=[Depends(require_session)])
 def get_series(comic_id: str, ctx: AppContext = Depends(get_context)):
     """Get a single series with its issues and annuals."""
@@ -408,6 +414,32 @@ def set_issue_status(
             status_code=int(result.get("status_code") or 400),
             content={"detail": result.get("error")},
         )
+    return result
+
+
+@router.post("/series/issues/bulk-status")
+def bulk_set_issue_status(
+    request_body: dict = None,
+    username: str = Depends(require_session),
+    ctx: AppContext = Depends(get_context),
+):
+    """Set the same status on multiple issues or annuals at once."""
+    ids, error = _validate_bulk_ids(request_body)
+    if error:
+        return error
+    status = request_body.get("status")
+    if not status or not isinstance(status, str):
+        return JSONResponse(status_code=400, content={"detail": "Missing status"})
+    result = series_service.bulk_set_issue_status(
+        ctx,
+        ids,
+        status,
+        audit_identity=username,
+        entity_type=request_body.get("entity_type"),
+    )
+    # Only a rejected request has a status_code. Ids that failed are in results.
+    if "status_code" in result:
+        return _write_response(result)
     return result
 
 

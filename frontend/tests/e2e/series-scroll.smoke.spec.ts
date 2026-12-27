@@ -2,25 +2,30 @@ import { expect, test, type Page } from "@playwright/test";
 
 const ISSUE_COUNT = 30;
 
-const issues = Array.from({ length: ISSUE_COUNT }, (_, index) => {
-  const number = index + 1;
-  return {
-    IssueID: `scroll-${number}`,
-    ComicID: "991",
-    Issue_Number: String(number),
-    IssueName: `Scroll issue ${number}`,
-    IssueDate: "2025-01-01",
-    Status: "Wanted",
-    displayState: "Wanted",
-    acquisitionIntent: "policy",
-    fulfillment: "missing",
-    missing: true,
-    monitored: true,
-    eligible: true,
-  };
-});
+const makeIssues = (count: number) =>
+  Array.from({ length: count }, (_, index) => {
+    const number = index + 1;
+    return {
+      IssueID: `scroll-${number}`,
+      ComicID: "991",
+      Issue_Number: String(number),
+      IssueName: `Scroll issue ${number}`,
+      IssueDate: "2025-01-01",
+      Status: "Wanted",
+      displayState: "Wanted",
+      acquisitionIntent: "policy",
+      fulfillment: "missing",
+      missing: true,
+      monitored: true,
+      eligible: true,
+    };
+  });
 
-async function openSeries(page: Page, tallHeader = false) {
+async function openSeries(
+  page: Page,
+  tallHeader = false,
+  issueCount = ISSUE_COUNT,
+) {
   await page.route("**/api/series/991", async (route, request) => {
     if (request.method() !== "GET") {
       await route.fallback();
@@ -50,9 +55,9 @@ async function openSeries(page: Page, tallHeader = false) {
               },
             }
           : undefined,
-        issues,
+        issues: makeIssues(issueCount),
         annuals: [],
-        summary: { total: ISSUE_COUNT, owned: 0, missing: ISSUE_COUNT },
+        summary: { total: issueCount, owned: 0, missing: issueCount },
       },
     });
   });
@@ -252,4 +257,27 @@ test("selection toolbar rechecks issue space when it appears and disappears", as
   await expect
     .poll(() => body.evaluate((node) => getComputedStyle(node).overflowY))
     .toBe("hidden");
+});
+
+// Rows past the first screen are added in the background. None may depend on
+// scrolling, or find-in-page and screen readers would miss it.
+test("every row of a long series is in the page without scrolling", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 1024 });
+  await openSeries(page, false, 1000);
+  const list = page.getByTestId("series-issue-list");
+  await expect(list.getByRole("row")).toHaveCount(1001);
+
+  // The browser's own find.
+  const found = await page.evaluate(() => {
+    const { find } = window as unknown as { find(text: string): boolean };
+    return find("Scroll issue 750") && String(window.getSelection());
+  });
+  expect(found).toBe("Scroll issue 750");
+
+  await list.evaluate((node) => node.scrollTo(0, node.scrollHeight));
+  await expect(
+    page.getByText("Scroll issue 1000", { exact: true }),
+  ).toBeInViewport();
 });
