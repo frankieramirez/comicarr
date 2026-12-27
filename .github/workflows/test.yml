@@ -196,18 +196,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Frontend Lint & Build in ci.yml covers pushes and pull requests.
       - name: Run linting
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: npm run lint
 
       - name: Run type checking
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: npm run typecheck
 
-      - name: Run unit and component tests
-        run: npm run test:run
-
-      - name: Run tests with coverage
+      - name: Run unit and component tests with coverage
         run: npm run test:coverage
-        continue-on-error: true # Coverage may fail if no tests exist yet
 
       - name: Upload coverage report
         uses: codecov/codecov-action@v7
