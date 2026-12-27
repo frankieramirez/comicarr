@@ -313,10 +313,14 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
     # FileChecker cannot parse, without counting the ones it finds twice.
     forced_by_path = {}
     forced_by_name = {}
+    forced_without_path = []
     reissues = []
     for row in db.select_all(select(issues).where(issues.c.ComicID == ComicID)):
         if not row["forced_file"]:
             reissues.append(row)
+            continue
+        if not row["Location"]:
+            forced_without_path.append(row)
             continue
         forced = {
             "IssueID": row["IssueID"],
@@ -325,12 +329,14 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
             "Status": "Archived" if archive else "Downloaded",
         }
         d_issues.append(forced)
-        if row["Location"]:
-            path = os.path.join(rescan["ComicLocation"], row["Location"])
-            forced_by_path[os.path.normcase(os.path.realpath(path))] = forced
-            if not archive and not os.path.dirname(row["Location"]):
-                name = os.path.normcase(row["Location"])
-                forced_by_name[name] = forced if name not in forced_by_name else None
+        path = os.path.join(rescan["ComicLocation"], row["Location"])
+        forced_by_path[os.path.normcase(os.path.realpath(path))] = forced
+        if not archive and not os.path.dirname(row["Location"]):
+            name = os.path.normcase(row["Location"])
+            forced_by_name[name] = forced if name not in forced_by_name else None
+    # A forced issue without a saved path wins a tie on its number, but
+    # cannot claim an unrelated file or count as a holding on its own.
+    reissues[:0] = forced_without_path
     forced_count = len(d_issues)
     # A legacy bare name may refer to a secondary folder or subdirectory.
     # Only fall back when one assignment and one scanned file share that name.
@@ -461,6 +467,8 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                                             module + " IssueID already within dupe. Checking next if available."
                                         )
                                         multiplechk = True
+                                        break
+                                    if reiss["forced_file"]:
                                         break
                                     if (
                                         mi["IssueYear"]

@@ -159,6 +159,24 @@ def test_duplicate_numbers_match_by_year_unless_missing_or_forced(
     assert rows["old" if matched == "new" else "new"]["Status"] == "Wanted"
 
 
+def test_forced_issue_without_a_path_cannot_claim_another_number(engine, tmp_path):
+    folder = tmp_path / "Wizard (1991)"
+    folder.mkdir()
+    filename = "Wizard 002 (1991).cbz"
+    (folder / filename).write_bytes(b"issue two")
+    _seed_comic(engine, folder, issue_rows=[("one", "1", "Wanted", None), ("two", "2", "Wanted", None)])
+    with engine.begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == "one").values(forced_file=1))
+
+    rescan.rescan_series("4050")
+
+    rows = _issue_rows(engine)
+    assert rows["one"]["Location"] is None
+    assert rows["one"]["Status"] == "Wanted"
+    assert rows["two"]["Location"] == filename
+    assert _have(engine) == 1
+
+
 @pytest.mark.parametrize("copies", [1, 2])
 def test_rescan_reads_the_issue_roster_once_before_matching(engine, tmp_path, copies):
     folder = tmp_path / "Wizard (1991)"
