@@ -992,6 +992,8 @@ def pullitcheck(comic1off_name=None, comic1off_id=None, forcecheck=None, futurep
 
 
 def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, forcecheck=None, issue=None):
+    # Use the same setting to collect annual IDs, match releases and update their status.
+    annuals_on = runtime.current().config.ANNUALS_ON
     watchlist = []
     weeklylist = []
     pullist = series_service.listPull(weeknumber, pullyear)
@@ -1051,13 +1053,10 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
                         for alt in Altload["AlternateName"]:
                             altnames.append(alt["AlternateName"])
 
-                    stmt = select(annuals).where((annuals.c.ComicID == watch["ComicID"]) & (annuals.c.Deleted != 1))
-                    annualist = db.select_all(stmt)
                     annual_ids = []
-                    if annualist is None:
-                        pass
-                    else:
-                        for an in annualist:
+                    if annuals_on is True:
+                        stmt = select(annuals).where((annuals.c.ComicID == watch["ComicID"]) & (annuals.c.Deleted != 1))
+                        for an in db.select_all(stmt) or ():
                             if not any(x for x in annual_ids if x["ComicID"] == an["ReleaseComicID"]):
                                 annual_ids.append(
                                     {"ComicID": an["ReleaseComicID"], "ComicName": an["ReleaseComicName"]}
@@ -1096,8 +1095,6 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
             )
             weekly_rows = [dict(row._mapping) for row in result]
 
-        if runtime.current().config.ANNUALS_ON is True:
-            pass
         for week in weekly_rows:
             try:
                 idmatch = None
@@ -1109,7 +1106,7 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
                 idmatch = [
                     x for x in weeklylist if week["comicid"] is not None and int(x["ComicID"]) == int(week["comicid"])
                 ]
-                if runtime.current().config.ANNUALS_ON is True:
+                if annuals_on is True:
                     annualidmatch = [
                         x
                         for x in weeklylist
@@ -1163,7 +1160,7 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
                             comicid = annualidmatch[0]["ComicID"]
                             logger.fdebug("[%s] setting comicid to: %s" % (comicname, comicid))
                         else:
-                            if runtime.current().config.ANNUALS_ON:
+                            if annuals_on:
                                 t_comicid = None
                                 for x in annualidmatch[0]["AnnualIDs"]:
                                     if week["comicid"] == x["ComicID"] and week["annuallink"] is not None:
@@ -1301,7 +1298,7 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
                     try:
                         if statusupdate is not None:
                             if statusupdate["Status"] != "incorrect_match":
-                                if runtime.current().config.ANNUALS_ON:
+                                if annuals_on:
                                     watchlist_match.latest_update(
                                         ComicID=statusupdate["ComicID"],
                                         LatestIssue=week["issue"],
@@ -1405,7 +1402,7 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
 
                     if mismatched is False and issueid:
                         logger.fdebug("issue id check passed.")
-                        if annualidmatch and runtime.current().config.ANNUALS_ON:
+                        if annualidmatch and annuals_on:
                             isschk = db.select_one(
                                 select(annuals).where((annuals.c.IssueID == issueid) & (annuals.c.Deleted != 1))
                             )
@@ -1432,12 +1429,12 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
                                     logger.fdebug("week[comicid]: %s" % annualidmatch[0]["AnnualIDs"][0]["ComicID"])
                                     if all(
                                         [
-                                            runtime.current().config.ANNUALS_ON is True,
+                                            annuals_on is True,
                                             len(annualidmatch[0]["AnnualIDs"]) == 0,
                                         ]
                                     ) or all(
                                         [
-                                            runtime.current().config.ANNUALS_ON is True,
+                                            annuals_on is True,
                                             annualidmatch[0]["AnnualIDs"][0]["ComicID"] != week["comicid"],
                                         ]
                                     ):
@@ -1501,7 +1498,7 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
                                 ):
                                     newStat = {"Status": "Wanted"}
                                     ctrlStat = {"IssueID": issueid}
-                                    if all([annualidmatch, runtime.current().config.ANNUALS_ON]):
+                                    if all([annualidmatch, annuals_on]):
                                         db.upsert("annuals", newStat, ctrlStat)
                                     else:
                                         db.upsert("issues", newStat, ctrlStat)
