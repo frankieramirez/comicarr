@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.67.3
+
+### Patch Changes
+
+- 45026c9: Pages load much faster over a slow connection, such as a phone away from home: Comicarr now compresses its scripts and library data before sending them.
+- b1fd7b0: You can now keep more than five Comicarr tabs open in one browser. Before, the sixth tab never loaded and the others stopped responding. A tab you are not looking at now closes its live connection after five seconds, and catches up when you return to it. If something started to need your attention in the meantime, you see one message about it then. Six or more Comicarr windows visible at the same time still need a reverse proxy with HTTP/2.
+- b1fd7b0: Settings, Wanted, Activity, series pages and other pages that do not list your library no longer download all of it when they open. The command palette loads only the series names, the first time you open it, and shows a short loading message while it does. Refreshing one series no longer reloads another series page you have open, and a run of series updates refreshes the Library list at most every two seconds.
+- 0503def: Refreshing a series no longer loses issues when ComicVine stops answering partway or reports a rate limit. Comicarr used to save the part of the issue list it had received, which removed the other issues and their statuses. The refresh now fails and leaves the series as it was, including a paused one, so you can refresh again later.
+  
+  Annuals that ComicVine's annual search does not list also keep their place and status after a refresh.
+
 ## 0.67.2
 
 ### Patch Changes
