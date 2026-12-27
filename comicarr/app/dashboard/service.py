@@ -91,8 +91,8 @@ def get_activity_panel():
 
 def get_upcoming_panel():
     """Return this week's releases for series already in the library."""
-    releases = storyarcs_service.get_upcoming(include_downloaded=True) or []
-    return {"releases": releases[:UPCOMING_PREVIEW_LIMIT]}
+    releases = storyarcs_service.get_upcoming(include_downloaded=True, preview_limit=UPCOMING_PREVIEW_LIMIT)
+    return {"releases": releases}
 
 
 def _is_configured_path(value):

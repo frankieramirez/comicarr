@@ -131,14 +131,8 @@ class TestUpcomingPanel:
 
         panel = service.get_upcoming_panel()
 
-        get_upcoming.assert_called_once_with(include_downloaded=True)
+        get_upcoming.assert_called_once_with(include_downloaded=True, preview_limit=6)
         assert panel == {"releases": upcoming}
-
-    def test_bounds_the_preview_so_the_count_matches_the_rows(self, monkeypatch):
-        releases = [{"ComicName": f"Series {n}"} for n in range(10)]
-        monkeypatch.setattr(service.storyarcs_service, "get_upcoming", lambda include_downloaded: releases)
-
-        assert service.get_upcoming_panel()["releases"] == releases[:6]
 
 
 class TestScanTargets:

@@ -983,7 +983,7 @@ def get_current_week(today=None):
     return today.strftime("%U"), today.strftime("%Y")
 
 
-def get_upcoming(include_downloaded=False, week=None, year=None):
+def get_upcoming(include_downloaded=False, week=None, year=None, *, preview_limit=None):
     """Get upcoming issues for one Sunday-based week, the current one by default.
 
     Each row carries ``attention``: the Needs attention reason for that issue,
@@ -994,14 +994,20 @@ def get_upcoming(include_downloaded=False, week=None, year=None):
         week, year = get_current_week()
 
     rows = [dict(row) for row in arc_queries.get_upcoming(week, year, include_downloaded=include_downloaded)]
-    rows.extend(_library_releases(rows, week, year, include_downloaded))
+    # Library rows only append. If a visible download needs progress, keep
+    # the full week's ID set to share the queue cache with Releases.
+    if preview_limit is None or len(rows) < preview_limit or _snatched_ids(rows[:preview_limit]):
+        rows.extend(_library_releases(rows, week, year, include_downloaded))
+    if preview_limit is not None and not _snatched_ids(rows[:preview_limit]):
+        rows = rows[:preview_limit]
+
     reasons = _attention_reasons() if rows else {}
     for row in rows:
         reason = reasons.get(str(row.get("IssueID") or ""))
         row["attention"] = reason[0] if reason else None
         row["attention_reason"] = reason[1] if reason else None
     _attach_progress(rows)
-    return rows
+    return rows if preview_limit is None else rows[:preview_limit]
 
 
 def _library_releases(pull_rows, week, year, include_downloaded):
@@ -1033,6 +1039,10 @@ def _library_releases(pull_rows, week, year, include_downloaded):
     return extra
 
 
+def _snatched_ids(rows):
+    return [row.get("IssueID") for row in rows if str(row.get("Status") or "").lower() == "snatched"]
+
+
 def _attach_progress(rows):
     """Stamp in-flight rows with download progress and finished rows with when.
 
@@ -1042,7 +1052,7 @@ def _attach_progress(rows):
     """
     from comicarr.app.downloads.progress import progress_by_issue
 
-    in_flight = [row.get("IssueID") for row in rows if str(row.get("Status") or "").lower() == "snatched"]
+    in_flight = _snatched_ids(rows)
     progress = progress_by_issue(in_flight) if in_flight else {}
     done = [
         str(row.get("IssueID")) for row in rows if str(row.get("Status") or "").lower() in ("downloaded", "archived")
