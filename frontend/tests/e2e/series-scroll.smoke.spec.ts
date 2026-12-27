@@ -2,25 +2,31 @@ import { expect, test, type Page } from "@playwright/test";
 
 const ISSUE_COUNT = 30;
 
-const issues = Array.from({ length: ISSUE_COUNT }, (_, index) => {
-  const number = index + 1;
-  return {
-    IssueID: `scroll-${number}`,
-    ComicID: "991",
-    Issue_Number: String(number),
-    IssueName: `Scroll issue ${number}`,
-    IssueDate: "2025-01-01",
-    Status: "Wanted",
-    displayState: "Wanted",
-    acquisitionIntent: "policy",
-    fulfillment: "missing",
-    missing: true,
-    monitored: true,
-    eligible: true,
-  };
-});
+const makeIssues = (count: number) =>
+  Array.from({ length: count }, (_, index) => {
+    const number = index + 1;
+    return {
+      IssueID: `scroll-${number}`,
+      ComicID: "991",
+      Issue_Number: String(number),
+      IssueName: `Scroll issue ${number}`,
+      IssueDate: "2025-01-01",
+      Status: "Wanted",
+      displayState: "Wanted",
+      acquisitionIntent: "policy",
+      fulfillment: "missing",
+      missing: true,
+      monitored: true,
+      eligible: true,
+    };
+  });
 
-async function openSeries(page: Page, tallHeader = false) {
+async function openSeries(
+  page: Page,
+  tallHeader = false,
+  issueCount = ISSUE_COUNT,
+  extra: Record<string, unknown> = {},
+) {
   await page.route("**/api/series/991", async (route, request) => {
     if (request.method() !== "GET") {
       await route.fallback();
@@ -50,9 +56,9 @@ async function openSeries(page: Page, tallHeader = false) {
               },
             }
           : undefined,
-        issues,
+        issues: makeIssues(issueCount).map((issue) => ({ ...issue, ...extra })),
         annuals: [],
-        summary: { total: ISSUE_COUNT, owned: 0, missing: ISSUE_COUNT },
+        summary: { total: issueCount, owned: 0, missing: issueCount },
       },
     });
   });
@@ -253,3 +259,93 @@ test("selection toolbar rechecks issue space when it appears and disappears", as
     .poll(() => body.evaluate((node) => getComputedStyle(node).overflowY))
     .toBe("hidden");
 });
+
+// Only the rows near the view are in the page, whichever element scrolls.
+for (const { name, scroller, ...viewport } of [
+  { name: "phone", scroller: "series-body-scroll", width: 390, height: 844 },
+  {
+    name: "desktop",
+    scroller: "series-issue-list",
+    width: 1280,
+    height: 1024,
+  },
+]) {
+  test(`long series renders the rows in view as it scrolls (${name})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await openSeries(page, false, 1000);
+    const rows = page.getByTestId("series-issue-list").getByRole("row");
+    const middle = page.getByText("Scroll issue 500", { exact: true });
+    await expect(middle).toHaveCount(0);
+    expect(await rows.count()).toBeLessThan(120);
+
+    await page
+      .getByTestId(scroller)
+      .evaluate((node) => node.scrollTo(0, node.scrollHeight / 2));
+    await expect(middle).toBeAttached();
+    expect(await rows.count()).toBeLessThan(120);
+
+    await page
+      .getByTestId(scroller)
+      .evaluate((node) => node.scrollTo(0, node.scrollHeight));
+    await expect(
+      page.getByText("Scroll issue 1000", { exact: true }),
+    ).toBeInViewport();
+    await expect(
+      page.getByText("Scroll issue 990", { exact: true }),
+    ).toBeInViewport();
+  });
+}
+
+// Rows that wrap are taller than the space held for them until they render.
+for (const anchoring of [true, false]) {
+  test(`scrolling up into rows not seen yet does not jump (${anchoring ? "browser" : "no"} scroll anchoring)`, async ({
+    page,
+  }) => {
+    if (!anchoring) {
+      await page.addInitScript(() => {
+        const supports = CSS.supports.bind(CSS) as (
+          ...args: string[]
+        ) => boolean;
+        CSS.supports = (...args: string[]) =>
+          args[0] !== "overflow-anchor" && supports(...args);
+      });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openSeries(page, false, 1000, {
+      covered: true,
+      holdingVolume: "12",
+      acquisitionIntent: "skipped",
+      intentExplicit: true,
+    });
+    const furthest = await page.getByTestId("series-body-scroll").evaluate(
+      async (scroller, anchor) => {
+        scroller.style.overflowAnchor = anchor;
+        const settle = () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => setTimeout(resolve, 0)),
+            ),
+          );
+        scroller.scrollTop = scroller.scrollHeight / 2;
+        await settle();
+        await settle();
+        let worst = 0;
+        for (let step = 0; step < 30; step += 1) {
+          const row = [
+            ...scroller.querySelectorAll('[role="row"][aria-rowindex]'),
+          ].find((node) => node.getBoundingClientRect().top > 300)!;
+          const before = row.getBoundingClientRect().top;
+          scroller.scrollTop -= 150;
+          await settle();
+          const moved = row.getBoundingClientRect().top - before;
+          worst = Math.max(worst, Math.abs(moved - 150));
+        }
+        return worst;
+      },
+      anchoring ? "auto" : "none",
+    );
+    expect(furthest).toBeLessThanOrEqual(2);
+  });
+}
