@@ -84,9 +84,6 @@ describe("LoginPage", () => {
 
   it("announces failed sign-in as an alert", async () => {
     server.use(
-      http.get("/api/auth/check-setup", () => {
-        return HttpResponse.json({ success: true, needs_setup: false });
-      }),
       http.get("/api/auth/check-session", () => {
         return HttpResponse.json({ success: true, authenticated: false });
       }),
@@ -115,9 +112,6 @@ describe("LoginPage", () => {
   it("sends Keep me signed in with the sign-in, ticked by default", async () => {
     const bodies: unknown[] = [];
     server.use(
-      http.get("/api/auth/check-setup", () =>
-        HttpResponse.json({ success: true, needs_setup: false }),
-      ),
       http.get("/api/auth/check-session", () =>
         HttpResponse.json({ success: true, authenticated: false }),
       ),
@@ -155,9 +149,6 @@ describe("LoginPage", () => {
 describe("LoginPage cover wall", () => {
   it("draws the server's cover tiles when the wall is on", async () => {
     server.use(
-      http.get("/api/auth/check-setup", () =>
-        HttpResponse.json({ success: true, needs_setup: false }),
-      ),
       http.get("/api/auth/cover-wall", () =>
         HttpResponse.json({ enabled: true, tiles: 2 }),
       ),
@@ -177,11 +168,6 @@ describe("LoginPage cover wall", () => {
   });
 
   it("keeps the grid backdrop when the wall is off", async () => {
-    server.use(
-      http.get("/api/auth/check-setup", () =>
-        HttpResponse.json({ success: true, needs_setup: false }),
-      ),
-    );
     render(<LoginPage />);
     await screen.findByText("COMICARR · READY");
     expect(screen.queryByTestId("cover-wall")).toBeNull();

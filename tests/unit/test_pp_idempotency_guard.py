@@ -15,16 +15,10 @@ Covers the U4 contract:
     single conditional monotonic advance `downloaded -> post_processing`
     (a compare-and-set, NOT a read-then-process). Exactly one of N concurrent
     callers wins; every loser drops the item with no second `postprocessing._post_process`.
-  * The release_key is computed ONCE from ONLY the field intersection
-    guaranteed on BOTH the 8-arg and 2-arg `postprocessing._post_process` paths
-    ({nzb_name, nzb_folder, failed, issueid, comicid, apicall}) — never
-    `download_info`/`ddl`/provider/hash. It is identical on both paths.
   * That exact canonical key is threaded through `postprocessing._post_process` ->
     the post-processing run so U3's `moved`/`post_processed` markers advance the SAME
     journal row this claim advanced (single-derivation invariant), not an
     orphan row.
-  * A journal read/write failure inside the guard does NOT crash the worker —
-    it falls through to PP (the existing Status guard is the fallback).
   * A genuinely new release (no journal row) wins the insert-if-absent claim
     and is NOT skipped.
 """
@@ -96,12 +90,6 @@ def _stage_of(key):
 
 
 def _pp_item(issueid="I1", comicid="C1", nzb_name="Saga.001.cbz", **extra):
-    """A pp_queue item with NO `journal_release_key` stamped — i.e. the
-    UNJOURNALED shape (manual/API force_process:107). For these the
-    guard derives from the guaranteed intersection {nzb_name, nzb_folder,
-    failed, issueid, comicid, apicall} and the advance is insert-if-absent /
-    monotonic no-op. Journaled producers instead stamp the propagated key —
-    see _stamped_pp_item / the producer/consumer contract tests below."""
     item = {
         "nzb_name": nzb_name,
         "nzb_folder": str(Path(runtime.current().data_dir) / "dl"),
@@ -425,18 +413,6 @@ def _stamped_pp_item(snatch_key, issueid="I1", comicid="C1", nzb_name="Saga.001.
 
 
 def test_snatch_downloaded_claim_advance_same_row_no_orphan():
-    """THE regression test for the orphan-row defect.
-
-    Simulates the real seam: U2 snatch writes K1 (issueid|provider|nzbname),
-    U3 `downloaded` writes the SAME K1, the producer stamps K1 onto the PP
-    item. postprocess_main MUST consume the stamped K1 and advance THAT row
-    `downloaded -> post_processing` — exactly ONE row, the snatch/downloaded
-    row, advanced. It must NOT re-derive issueid|None|nzb_name and create a
-    DIFFERENT orphan row (which would leave K1 stuck at `downloaded` forever
-    and let U6 replay re-drive an already-PP'd item)."""
-    # K1 is the canonical key the snatch seam (U2) and downloaded write (U3)
-    # use: issueid|provider|nzbname-or-hash. It is NOT the PP-item-derived
-    # issueid|None|nzb_name (which is what a buggy re-derivation produces).
     k1 = journal.release_key("I1", "NZB.su", nzbname="Saga.001.nzb", hash="deadbeef", discriminant="deadbeef")
     buggy_rederived = journal.derive_release_key({"issueid": "I1", "comicid": "C1", "nzbname": "Saga.001.cbz"})
     assert k1 != buggy_rederived  # the divergence the defect exploited

@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, renderMinimal, screen } from "../test-utils";
 import ImportTable from "@/components/import/ImportTable";
@@ -30,7 +31,6 @@ vi.mock("@/hooks/useStoryArcs", () => ({
 function assertEveryHasAccessibleName(role: "checkbox" | "button") {
   const all = screen.getAllByRole(role);
   const named = screen.getAllByRole(role, { name: /\S/ });
-  expect(all.length).toBeGreaterThan(0);
   expect(named).toHaveLength(all.length);
 }
 
@@ -116,7 +116,6 @@ function UpcomingHarness({ rows }: { rows: Issue[] }) {
     columns,
     getRowId: (row) => row.IssueID,
     selection: { scope: "filtered" },
-    initialSorting: [{ id: "IssueDate", desc: false }],
   });
   return <DataTable table={table} />;
 }
@@ -169,6 +168,43 @@ describe("accessible names for unlabeled controls", () => {
     render(<UpcomingHarness rows={issues(1)} />);
     assertEveryHasAccessibleName("checkbox");
     assertEveryHasAccessibleName("button");
+  });
+
+  it("toggles a scan match once per checkbox, keyboard or row action", async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    renderMinimal(
+      <LibraryScanResults
+        results={[
+          ...scanResults,
+          {
+            ...scanResults[0],
+            series_name: "Other",
+            match: {
+              ...scanResults[0].match!,
+              comicid: "4050-2",
+              name: "Other",
+            },
+          },
+        ]}
+        scanId="scan-1"
+        onConfirm={onConfirm}
+        isConfirming={false}
+        type="comic"
+      />,
+    );
+    const checkbox = screen.getByRole("checkbox", { name: "Select Saga" });
+    await user.click(checkbox);
+    expect(checkbox.getAttribute("aria-checked")).toBe("false");
+    checkbox.focus();
+    await user.keyboard(" ");
+    expect(checkbox.getAttribute("aria-checked")).toBe("true");
+    await user.click(screen.getByText("Saga"));
+    expect(checkbox.getAttribute("aria-checked")).toBe("false");
+    await user.click(
+      screen.getByRole("button", { name: "Import Selected (1)" }),
+    );
+    expect(onConfirm).toHaveBeenCalledWith("scan-1", ["4050-2"]);
   });
 
   it("names LibraryScanResults checkboxes and buttons", () => {

@@ -39,6 +39,7 @@ from comicarr.app.downloads.postprocess_pipeline import (
     place_arc_only_matches,
     process_comic_issue,
     process_manga_download,
+    tidy_manga_folder,
 )
 from tests.fakes.pipeline import comic_archive
 
@@ -219,6 +220,38 @@ def test_a_comic_issue_is_placed_reconciled_and_completed(library):
     assert run.messages[-1]["mode"] == "stop"
     assert run.messages[-1]["issueid"] == "I1"
     assert "Post Processing SUCCESSFUL!" in run.log
+
+
+@pytest.mark.parametrize("manual", [False, True])
+@pytest.mark.parametrize("tagged", [False, True])
+def test_a_move_keeps_the_library_file_when_the_download_is_already_in_place(library, manual, tagged):
+    placed = library.series_folder / "Saga 001.cbz"
+    placed.write_bytes(b"issue one")
+    # The same folder can be configured under two different paths.
+    library.download.rmdir()
+    library.download.symlink_to(library.series_folder, target_is_directory=True)
+    source = library.download / placed.name
+    match = {"ComicLocation": str(source), "ForcedMatch": False} if manual else None
+    run = _run(library.download, nzb_name="Manual Run" if manual else placed.name)
+    _claim("rk-I1", "I1")
+    deps = Fakes().deps()
+    if tagged:
+        cache = library.root / "comicarr_tagged"
+        cache.mkdir()
+        tagged_file = cache / placed.name
+        tagged_file.write_bytes(b"tagged")
+        deps.tag_file.side_effect = None
+        deps.tag_file.return_value = str(tagged_file)
+
+    config = Config(ENABLE_META=tagged, CACHE_DIR=str(library.root))
+    with patch.object(runtime.current(), "config", config):
+        result = process_comic_issue(PostProcessComicMatch("C1", "I1", "1", manual=match), run, deps)
+
+    assert result.outcome == COMPLETED
+    assert placed.read_bytes() == (b"tagged" if tagged else b"issue one")
+    assert _row(issues, IssueID="I1")["Status"] == "Downloaded"
+    if tagged:
+        assert not cache.exists()
 
 
 def test_a_failed_placement_stops_with_the_release_still_owed(library):
@@ -491,6 +524,18 @@ def _arc_only_key():
     return PostProcessJournalStage().release_key(_run(None, issue_id=None).context, issue_arc_id="A1")
 
 
+def test_an_arc_only_move_keeps_the_file_already_in_the_arc_folder(library, arc):
+    library.download = arc / "The Chosen"
+    library.download.mkdir()
+    ml = _arc_only_match(library)
+    run = _run(library.download, issue_id=None)
+    with patch.object(runtime.current(), "config", _arc_config(arc, ARC_FILEOPS="move")):
+        place_arc_only_matches(run, Fakes().deps(), [ml])
+
+    assert (library.download / ml["Filename"]).read_bytes() == b"arc only"
+    assert _row(storyarcs, IssueArcID="A1")["Status"] == "Downloaded"
+
+
 def test_an_arc_only_move_interrupted_after_placement_finishes_on_recover(library, arc, monkeypatch):
     """``move`` consumes the source, then the process dies before the arc row is written (#1296).
 
@@ -603,6 +648,17 @@ def test_a_manga_chapter_is_placed_and_marked_downloaded(tmp_path):
         "comicid": "md-csm",
         "issueid": "md-csm-ch165",
     }
+
+
+def test_manga_cleanup_does_not_treat_an_overlapping_series_folder_as_a_tagging_cache(tmp_path):
+    folder = tmp_path / "comicarr_series"
+    folder.mkdir()
+    placed = folder / "Chainsaw Man 165.cbz"
+    placed.write_bytes(b"chapter")
+    with patch.object(runtime.current(), "config", Config(ENABLE_META=True, CACHE_DIR=str(tmp_path))):
+        tidy_manga_folder(_run(folder))
+
+    assert placed.read_bytes() == b"chapter"
 
 
 def test_a_manga_download_with_no_destination_stops(tmp_path):

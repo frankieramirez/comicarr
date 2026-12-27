@@ -347,26 +347,24 @@ export default function SeriesTable({
           />
         </div>
 
-        <div className="contents">
-          <SeriesFilters
-            hasMagazines={hasMagazines}
-            typeFilter={typeFilter}
-            progressFilter={progressFilter}
-            statusFilter={statusFilter}
-            typeCounts={typeCounts}
-            onTypeChange={(value) =>
-              setParams({ type: value === "all" ? null : value })
-            }
-            onProgressChange={(value) =>
-              setParams({ progress: value === "all" ? null : value })
-            }
-            onStatusChange={(value) =>
-              setParams({ status: value === "all" ? null : value })
-            }
-            resultCount={totalFiltered}
-            sortLabel={sortLabel}
-          />
-        </div>
+        <SeriesFilters
+          hasMagazines={hasMagazines}
+          typeFilter={typeFilter}
+          progressFilter={progressFilter}
+          statusFilter={statusFilter}
+          typeCounts={typeCounts}
+          onTypeChange={(value) =>
+            setParams({ type: value === "all" ? null : value })
+          }
+          onProgressChange={(value) =>
+            setParams({ progress: value === "all" ? null : value })
+          }
+          onStatusChange={(value) =>
+            setParams({ status: value === "all" ? null : value })
+          }
+          resultCount={totalFiltered}
+          sortLabel={sortLabel}
+        />
 
         <div
           role="group"

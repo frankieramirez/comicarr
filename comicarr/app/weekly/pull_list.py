@@ -174,7 +174,6 @@ def pullit(forcecheck=None, weeknumber=None, year=None):
         logger.info("[PULL-LIST] Populating & Loading pull-list data directly from alternate website")
         weekly_info = configured.weekly_info()
         current_weeknumber = weekly_info["weeknumber"]
-        weekly_info["year"]
         retry_hint = None
         origin_error = False
         cause = None
@@ -1011,9 +1010,7 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
                 {
                     "ComicName": weekly_item["ComicName"],
                     "ComicID": weekly_item["ComicID"],
-                    "ComicName_Filesafe": weekly_item["ComicName_Filesafe"],
                     "ComicYear": weekly_item["ComicYear"],
-                    "ComicPublisher": weekly_item["ComicPublisher"],
                     "ComicPublished": weekly_item["ComicPublished"],
                     "LatestDate": weekly_item["LatestDate"],
                     "LatestIssue": weekly_item["LatestIssue"],
@@ -1062,25 +1059,19 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
                                     {"ComicID": an["ReleaseComicID"], "ComicName": an["ReleaseComicName"]}
                                 )
 
-                    annDyn = re.sub("2021 annual", "", (watch["DynamicName"] or "").lower()).strip()
-                    annDyn = re.sub("annual", "", annDyn.lower()).strip()
                     weeklylist.append(
                         {
                             "ComicName": watch["ComicName"],
                             "SeriesYear": watch["ComicYear"],
                             "ComicID": watch["ComicID"],
-                            "Pubdate": watch["ComicPublished"],
                             "Booktype": watch["BookType"],
                             "latestIssue": watch["LatestIssue"],
                             "DynamicName": watch["DynamicName"],
                             "LastUpdated": watch["LastUpdated"],
-                            "AnnDynamicName": annDyn,
                             "AlternateNames": altnames,
                             "AnnualIDs": annual_ids,
                         }
                     )
-                else:
-                    pass
 
     if len(weeklylist) >= 1:
         if not comic1off_id:
@@ -1097,12 +1088,8 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
 
         for week in weekly_rows:
             try:
-                idmatch = None
                 annualidmatch = None
-                namematch = None
                 incomp_cv = False
-                if week is None:
-                    break
                 idmatch = [
                     x for x in weeklylist if week["comicid"] is not None and int(x["ComicID"]) == int(week["comicid"])
                 ]
@@ -1322,7 +1309,6 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
                                 issueid = statusupdate["IssueID"]
                                 comicid = statusupdate["ComicID"]
                             else:
-                                cstatusid = []
                                 cstatus = statusupdate["Status"]
                                 cstatusid = {"ComicID": statusupdate["ComicID"], "IssueID": statusupdate["IssueID"]}
                         else:
@@ -1334,14 +1320,7 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
 
                     logger.fdebug("date_downloaded: " + str(date_downloaded))
                     controlValue = {"rowid": int(week["rowid"])}
-                    if mismatched is False and any(
-                        [
-                            (idmatch and not namematch),
-                            (idmatch and annualidmatch and namematch),
-                            (annualidmatch and not namematch),
-                            (annualidmatch or idmatch and not namematch),
-                        ]
-                    ):
+                    if mismatched is False and (annualidmatch or (idmatch and not namematch)):
                         if annualidmatch:
                             newValue = {"ComicID": annualidmatch[0]["ComicID"]}
                         else:
@@ -1368,8 +1347,6 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
                         try:
                             if cstatusid["IssueID"]:
                                 newValue["IssueID"] = cstatusid["IssueID"]
-                            else:
-                                pass
                         except Exception:
                             pass
 
@@ -1478,7 +1455,6 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
 
                             else:
                                 logger.fdebug("annual issue exists in db already: " + str(issueid))
-                                pass
 
                         else:
                             logger.fdebug("issue exists in db already: " + str(issueid))

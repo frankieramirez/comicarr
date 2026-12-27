@@ -151,8 +151,3 @@ class PixelDrain(object):
             return ggc.zip_zip(self.id, str(filepath), filename)
         else:
             return {"success": True, "filename": filename, "path": str(filepath)}
-
-
-if __name__ == "__main__":
-    test = PixelDrain()
-    test.ddl_down()

@@ -1879,8 +1879,6 @@ def havetotals(refreshit=None):
             else:
                 if comic["Corrected_Type"] is not None:
                     comictype = comic["Corrected_Type"]
-                else:
-                    comictype = comictype
         except Exception:
             comictype = None
 
@@ -2095,9 +2093,6 @@ def latestdate_fix():
     datefix = []
     cnupdate = []
     comiclist = db.select_all(select(comics))
-    if comiclist is None:
-        logger.fdebug("No Series in watchlist to correct latest date")
-        return
     for cl in comiclist:
         if cl["ComicName_Filesafe"] is None:
             cnupdate.append({"comicid": cl["ComicID"], "comicname_filesafe": filesafe(cl["ComicName"])})

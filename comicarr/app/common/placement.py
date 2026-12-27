@@ -225,11 +225,7 @@ def _apply(path, dst, *, purpose, mode, arc, softlink_type):
         return "copy", True, False
 
     if mode == "move":
-        try:
-            shutil.move(path, dst)
-        except Exception as e:
-            log.error("[MOVE] error : %s" % e)
-            _fail("move failed: %s" % e, purpose=purpose, mode=mode, source=path, destination=dst, cause=e)
+        _move(path, dst, purpose=purpose, mode=mode)
         return "move", False, False
 
     if mode == "hardlink":
@@ -239,6 +235,14 @@ def _apply(path, dst, *, purpose, mode, arc, softlink_type):
         return _apply_softlink(path, dst, purpose=purpose, mode=mode, arc=arc, softlink_type=softlink_type)
 
     _fail("unsupported file operation: %r" % (mode,), purpose=purpose, mode=mode, source=path, destination=dst)
+
+
+def _move(path, dst, *, purpose, mode):
+    try:
+        shutil.move(path, dst)
+    except Exception as e:
+        log.error("[MOVE] error : %s" % e)
+        _fail("move failed: %s" % e, purpose=purpose, mode=mode, source=path, destination=dst, cause=e)
 
 
 def _apply_hardlink(path, dst, *, purpose, mode):
@@ -280,9 +284,12 @@ def _apply_hardlink(path, dst, *, purpose, mode):
 
 
 def _apply_softlink(path, dst, *, purpose, mode, arc, softlink_type):
+    if not arc:
+        # Only a successful move makes dst a safe source for link recovery.
+        _move(path, dst, purpose=purpose, mode=mode)
+
     try:
         if not arc:
-            shutil.move(path, dst)
             if os.path.lexists(path):
                 os.remove(path)
             if softlink_type == "absolute":

@@ -29,6 +29,7 @@ def tagged(monkeypatch):
         calls["tagged"].append(issueid)
         if issueid == "2":
             raise ValueError("corrupt archive")
+        return True
 
     monkeypatch.setattr(metadata_service, "_do_manual_metatag", fake_tag)
     monkeypatch.setattr(metadata_service.series_rescan, "rescan_series", calls["rescanned"].append)

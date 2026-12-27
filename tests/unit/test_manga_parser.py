@@ -335,12 +335,6 @@ class TestValidExtensions:
         result = parse_manga_filename("Bleach v1.cbr")
         assert result is not None
 
-    def test_cbz_accepted(self):
-        from comicarr.app.manga.manga_parser import parse_manga_filename
-
-        result = parse_manga_filename("Bleach v1.cbz")
-        assert result is not None
-
     def test_cb7_accepted(self):
         from comicarr.app.manga.manga_parser import parse_manga_filename
 

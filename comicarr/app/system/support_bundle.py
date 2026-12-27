@@ -260,16 +260,11 @@ def _capture_runtime_snapshot(ctx) -> dict[str, Any]:
 
 def _snapshot_from_config(config, ctx) -> dict[str, Any]:
     def flag(name: str) -> Any:
-        if config is None:
-            return None
         return getattr(config, name, None)
 
     return {
         "release_version": (getattr(ctx, "current_version_name", None) or getattr(ctx, "current_release_name", None)),
         "install_type": getattr(ctx, "install_type", None),
-        "build_id": None,
-        "build_verified": False,
-        "build_declared_id": None,
         "POST_PROCESSING": flag("POST_PROCESSING"),
         "ENABLE_RSS": flag("ENABLE_RSS"),
         "CHECK_GITHUB": flag("CHECK_GITHUB"),
@@ -301,23 +296,6 @@ def _snapshot_from_config(config, ctx) -> dict[str, Any]:
         "ENABLE_TORRENT_SEARCH": flag("ENABLE_TORRENT_SEARCH"),
         "ENABLE_TORRENTS": flag("ENABLE_TORRENTS"),
         "TORRENT_DOWNLOADER": flag("TORRENT_DOWNLOADER"),
-        "SAB_HOST": bool(flag("SAB_HOST")),
-        "SAB_APIKEY": bool(flag("SAB_APIKEY")),
-        "SAB_DIRECTORY": bool(flag("SAB_DIRECTORY")),
-        "NZBGET_HOST": bool(flag("NZBGET_HOST")),
-        "NZBGET_DIRECTORY": bool(flag("NZBGET_DIRECTORY")),
-        "BLACKHOLE_DIR": bool(flag("BLACKHOLE_DIR")),
-        "DDL_LOCATION": bool(flag("DDL_LOCATION")),
-        "LOCAL_WATCHDIR": bool(flag("LOCAL_WATCHDIR")),
-        "UTORRENT_HOST": bool(flag("UTORRENT_HOST")),
-        "RTORRENT_HOST": bool(flag("RTORRENT_HOST")),
-        "RTORRENT_DIRECTORY": bool(flag("RTORRENT_DIRECTORY")),
-        "TRANSMISSION_HOST": bool(flag("TRANSMISSION_HOST")),
-        "TRANSMISSION_DIRECTORY": bool(flag("TRANSMISSION_DIRECTORY")),
-        "DELUGE_HOST": bool(flag("DELUGE_HOST")),
-        "DELUGE_DOWNLOAD_DIRECTORY": bool(flag("DELUGE_DOWNLOAD_DIRECTORY")),
-        "QBITTORRENT_HOST": bool(flag("QBITTORRENT_HOST")),
-        "QBITTORRENT_FOLDER": bool(flag("QBITTORRENT_FOLDER")),
     }
 
 
@@ -343,15 +321,7 @@ def _collect_diagnostics(
 
     try:
         build = _collect_build(ctx, snapshot)
-    except Exception as e:
-        raise SupportBundleUnavailable() from e
-
-    try:
         runtime = _collect_runtime(ctx)
-    except Exception as e:
-        raise SupportBundleUnavailable() from e
-
-    try:
         configuration = _collect_configuration(snapshot)
     except Exception as e:
         raise SupportBundleUnavailable() from e
@@ -457,8 +427,6 @@ def _collect_runtime(ctx) -> dict[str, Any]:
             dialect = "mysql"
         elif name.startswith("sqlite"):
             dialect = "sqlite"
-        elif name:
-            dialect = "unknown"
     except Exception:
         dialect = "unknown"
 
@@ -533,11 +501,6 @@ def _integration_mal(snapshot: Mapping[str, Any]) -> str:
 def _integration_ai(snapshot: Mapping[str, Any]) -> str:
     if snapshot.get("AI_BASE_URL") and snapshot.get("AI_API_KEY") and snapshot.get("AI_MODEL"):
         return "configured"
-    if (
-        all(snapshot.get(key) is None for key in ("AI_BASE_URL", "AI_API_KEY", "AI_MODEL"))
-        and snapshot.get("POST_PROCESSING") is None
-    ):
-        return "unknown"
     return "not_configured"
 
 
@@ -601,8 +564,6 @@ def _acquisition_torrent(snapshot: Mapping[str, Any]) -> dict[str, str]:
         raw = -1
     if not bool(snapshot.get("ENABLE_TORRENTS")) and snapshot.get("ENABLE_TORRENTS") is not None:
         client = _TORRENT_CLIENTS.get(raw, "disabled")
-        if raw not in _TORRENT_CLIENTS:
-            client = "disabled"
     else:
         client = _TORRENT_CLIENTS.get(raw, "unknown")
     return {"enabled": "enabled" if enabled else "disabled", "client": client}
@@ -754,10 +715,6 @@ def _project_route(route: Mapping[str, Any], generated_ts: float) -> dict[str, s
         state = "maintenance_blocked"
     elif not route.get("enabled", True) and reason in {"", "disabled"}:
         state = "disabled"
-    elif reason:
-        state = "unknown"
-    elif not route.get("enabled", True):
-        state = "disabled"
     else:
         state = "unknown"
 
@@ -883,11 +840,9 @@ def _project_overall(
         if projected.get("state") != "ready":
             nonready_enabled = True
             break
-    if maintenance == "clear" and viable and search_worker == "healthy" and not nonready_enabled:
+    if maintenance == "clear" and search_worker == "healthy" and not nonready_enabled:
         return "healthy"
-    if viable:
-        return "degraded"
-    return "unknown"
+    return "degraded"
 
 
 def _normalize_version(value: Any) -> str:
@@ -903,8 +858,6 @@ def _normalize_version(value: Any) -> str:
         if base != text_value:
             return "unknown"
     parts = text_value.split(".")
-    if len(parts) < 1:
-        return "unknown"
     nums: list[int] = []
     for part in parts[:3]:
         if not part.isdigit():
@@ -1136,26 +1089,6 @@ def _validate_cross_document(manifest: Mapping[str, Any], diagnostics: Mapping[s
         raise SupportBundleValidationFailed()
     if health_available != ("health" in diagnostics):
         raise SupportBundleValidationFailed()
-    if not db_available:
-        reason = manifest["sources"]["database"].get("reason")
-        if reason not in {
-            "access_denied",
-            "query_failed",
-            "schema_unavailable",
-            "dependency_unavailable",
-            "unsupported",
-        }:
-            raise SupportBundleValidationFailed()
-    if not health_available:
-        reason = manifest["sources"]["health"].get("reason")
-        if reason not in {
-            "access_denied",
-            "query_failed",
-            "schema_unavailable",
-            "dependency_unavailable",
-            "unsupported",
-        }:
-            raise SupportBundleValidationFailed()
     if manifest["product_version"] != diagnostics["build"]["release_version"]:
         raise SupportBundleValidationFailed()
     if diagnostics.get("database", {}).get("acquisition_schema_state") == "ready":

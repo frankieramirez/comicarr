@@ -30,14 +30,6 @@ const results = [
     issues: 12,
     publisher: "Pub",
   },
-  {
-    id: "2",
-    comicid: "2",
-    name: "Beta",
-    comicyear: "2021",
-    issues: 8,
-    publisher: "Pub",
-  },
 ] as SearchResult[];
 
 describe("SearchResultsTable", () => {

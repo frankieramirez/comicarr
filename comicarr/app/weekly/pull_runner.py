@@ -141,9 +141,6 @@ def _honor_upstream_retry(retry_after):
 
 
 class Weekly:
-    def __init__(self):
-        pass
-
     def run(self):
         with job_history.weekly_refresh_lock():
             logger.info("[WEEKLY] Checking Weekly Pull-list for new releases/updates")

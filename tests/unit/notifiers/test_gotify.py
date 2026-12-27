@@ -130,10 +130,7 @@ class TestGotifyNotify:
 
         assert result is True
         request_body = json.loads(responses.calls[0].request.body)
-        # Should have markdown image
         assert "data:image/jpeg;base64" in request_body["message"]
-        # Should have extras for markdown display
-        assert "extras" in request_body
         assert request_body["extras"]["client::display"]["contentType"] == "text/markdown"
 
     @responses.activate
@@ -158,7 +155,6 @@ class TestGotifyNotify:
 
         assert result is True
         request_body = json.loads(responses.calls[0].request.body)
-        # Should have click URL to ComicVine
         click_url = request_body["extras"]["client::notification"]["click"]["url"]
         assert "comicvine.gamespot.com" in click_url
         assert gotify_metadata["issueid"] in click_url

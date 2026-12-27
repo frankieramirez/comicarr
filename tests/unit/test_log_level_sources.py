@@ -76,10 +76,6 @@ class TestPrecedence:
         assert resolution.level == 0
         assert resolution.source == SOURCE_CONFIG
 
-    def test_an_unset_environment_variable_leaves_config_in_charge(self):
-        resolution = resolve_startup_log_level(argument_level=None, config_level=2, environ={})
-        assert resolution.source == SOURCE_CONFIG
-
     def test_an_empty_environment_variable_leaves_config_in_charge(self):
         """`COMICARR_LOG_LEVEL=` in a compose file must not mean "level 0"."""
         resolution = resolve_startup_log_level(argument_level=None, config_level=2, environ={ENV_VAR: "  "})

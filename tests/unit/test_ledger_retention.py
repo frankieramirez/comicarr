@@ -203,8 +203,6 @@ def test_never_deletes_incomplete_runs_or_runs_with_remaining_items(monkeypatch)
     _insert_run("pending-old", RunState.PENDING.value, completed_at=None, updated_at=_iso(400))
     _insert_run("running-old", RunState.RUNNING.value, completed_at=None, updated_at=_iso(400))
 
-    # Completed but still has a terminal item kept only because we leave it
-    # after lowering keep floor to 0… actually with floor 0 the item ages out.
     # Keep an accepted item so the completed run cannot empty itself.
     _insert_run("done-with-live", RunState.COMPLETED.value, completed_at=_iso(400), updated_at=_iso(400))
     _insert_item(
@@ -214,8 +212,6 @@ def test_never_deletes_incomplete_runs_or_runs_with_remaining_items(monkeypatch)
         updated_at=_iso(400),
         entity_id="still-live",
     )
-    # Completed with only an old terminal item: item is eligible and will purge,
-    # then the empty completed run may purge — separate test covers that path.
     _insert_run("done-with-terminal", RunState.COMPLETED.value, completed_at=_iso(10), updated_at=_iso(10))
     _insert_item(
         "done-with-terminal",

@@ -29,7 +29,6 @@ from comicarr.app.core import logger, runtime
 class CDH_MAP(object):
     def __init__(self, filepath, sab=False, nzbget=False, nzbget_server=None):
         self.sab = sab
-        self.nzbget = nzbget
         if self.sab is True:
             self.sab_url = runtime.current().config.SAB_HOST + "/api"
             self.apikey = runtime.current().config.SAB_APIKEY

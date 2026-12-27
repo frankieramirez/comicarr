@@ -84,10 +84,7 @@ export function useUpcomingColumns(
         header: "",
         cell: ({ row }) => (
           <div className="[&>div]:h-9 [&>div]:w-[26px] [&>div]:rounded-[3px]">
-            <CoverCell
-              comicId={row.original.ComicID}
-              isManga={row.original.ContentType === "manga"}
-            />
+            <CoverCell comicId={row.original.ComicID} />
           </div>
         ),
         size: 44,

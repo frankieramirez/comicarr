@@ -259,7 +259,6 @@ class TestGetArtwork:
 
         result = metadata_service.get_artwork(ctx, comic_id)
         assert result == str(cache_file)
-        assert str(result).startswith(str(tmp_path))
 
     def test_md_comic_id_cache_hit(self, tmp_path):
         """MangaDex-style md-* ids are accepted for cache paths."""
@@ -497,7 +496,6 @@ class TestImageProxy:
 
         response = image_proxy(url="https://evil.example/cover.jpg")
         assert response.status_code == 403
-        assert response.body  # JSONResponse
         assert b"Domain not allowed" in response.body
 
     @patch("comicarr.app.metadata.router.fetch_allowed_image")

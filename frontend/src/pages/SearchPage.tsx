@@ -117,7 +117,6 @@ export default function SearchPage() {
   const rawType = searchParams.get("type");
   const urlType: ContentType | null =
     rawType === "manga" ? "manga" : rawType === "comic" ? "comic" : null;
-  // Until settings load, every source reads as off, so trust the URL then.
   // Falling back early flipped a reloaded ?type=manga page to Comics (#1497).
   const searchMode: ContentType = urlType
     ? !isLoaded

@@ -325,7 +325,6 @@ export function SupportBundleSection() {
                   type="button"
                   variant="outline"
                   onClick={() => closeDialog(phase === "creating")}
-                  disabled={false}
                 >
                   <Trans>Cancel</Trans>
                 </Button>

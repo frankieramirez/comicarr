@@ -29,10 +29,6 @@ def _mock_globals():
         patch("comicarr.app.imports.queries.get_issue_id", return_value="issue-1") as get_issue_id,
         patch("comicarr.app.imports.queries.get_import_rows", return_value=[]),
     ):
-        mock_log.fdebug = lambda *a, **kw: None
-        mock_log.info = lambda *a, **kw: None
-        mock_log.warning = lambda *a, **kw: None
-        mock_log.error = lambda *a, **kw: None
         yield {"config": mock_config, "logger": mock_log, "db": mock_db, "get_issue_id": get_issue_id}
 
 
@@ -169,10 +165,7 @@ class TestMatchGroup:
         ]
         files = ["/import/Batman/001.cbz", "/import/Batman/002.cbz"]
 
-        _mock_globals["db"].upsert = MagicMock()
-
         with (
-            patch("comicarr.app.imports.queries.get_import_rows", return_value=[]),
             patch("comicarr.app.imports.finalization.finalize_manual_match") as finalize,
         ):
             result = importinbox._match_group(
@@ -202,7 +195,6 @@ class TestMatchGroup:
     )
     def test_auto_import_records_issue_number_with_or_without_hash(self, importinbox, _mock_globals, filename):
         series = {"ComicID": "cv-200", "ComicName": "Midnight X-Men", "DynamicName": "midnightxmen"}
-        _mock_globals["db"].upsert = MagicMock()
 
         with patch("comicarr.app.imports.finalization.finalize_manual_match"):
             result = importinbox._match_group(
@@ -223,10 +215,7 @@ class TestMatchGroup:
         ]
         files = ["/import/Batman/001.cbz", "/import/Batman/002.cbz"]
 
-        _mock_globals["db"].upsert = MagicMock()
-
         with (
-            patch("comicarr.app.imports.queries.get_import_rows", return_value=[]),
             patch(
                 "comicarr.app.imports.finalization.finalize_manual_match",
                 side_effect=ImportFinalizationError("destination exists", phase="preflight"),
@@ -248,8 +237,6 @@ class TestMatchGroup:
         ]
         files = ["/import/Batman/001.cbz", "/import/Batman/002.cbz"]
         imported_row = {"impID": importinbox._filepath_to_impid(files[0]), "Status": "Imported"}
-
-        _mock_globals["db"].upsert = MagicMock()
 
         with (
             patch("comicarr.app.imports.queries.get_import_rows", return_value=[imported_row]),
@@ -274,8 +261,6 @@ class TestMatchGroup:
         files = ["/import/Batman/001.cbz"]
         imported_row = {"impID": importinbox._filepath_to_impid(files[0]), "Status": "Imported"}
 
-        _mock_globals["db"].upsert = MagicMock()
-
         with (
             patch("comicarr.app.imports.queries.get_import_rows", return_value=[imported_row]),
             patch("comicarr.app.imports.finalization.finalize_manual_match") as finalize,
@@ -299,7 +284,6 @@ class TestMatchGroup:
         imported_row = {"impID": importinbox._filepath_to_impid(files[0]), "Status": "Imported"}
 
         _mock_globals["config"].AUTO_IMPORT_CONFIDENCE = 101
-        _mock_globals["db"].upsert = MagicMock()
 
         with (
             patch("comicarr.app.imports.queries.get_import_rows", return_value=[imported_row]),
@@ -325,8 +309,6 @@ class TestMatchGroup:
             {"ComicID": "cv-100", "ComicName": "Batman", "ComicSortName": "Batman", "DynamicName": "batman"},
         ]
 
-        _mock_globals["db"].upsert = MagicMock()
-
         result = importinbox._match_group(
             "folder:unknown",
             {"group_name": "Completely Unknown Series", "files": ["/import/Unknown/001.cbz"]},
@@ -337,7 +319,6 @@ class TestMatchGroup:
         assert result["queued_for_review"] == 1
 
     def test_no_series_in_library(self, importinbox, _mock_globals):
-        _mock_globals["db"].upsert = MagicMock()
 
         result = importinbox._match_group(
             "folder:batman",
@@ -364,11 +345,8 @@ class TestMatchGroup:
             },
         ]
 
-        _mock_globals["db"].upsert = MagicMock()
-
         # Exact match to "Batman" should win
         with (
-            patch("comicarr.app.imports.queries.get_import_rows", return_value=[]),
             patch.object(importinbox, "_finalize_auto_import_group", return_value=True),
         ):
             result = importinbox._match_group(
@@ -384,11 +362,9 @@ class TestMatchGroup:
             {"ComicID": "cv-mad", "ComicName": "MAD Magazine", "ComicSortName": "MAD Magazine", "DynamicName": "mad"},
         ]
         filepath = "/import/MAD Magazine 090.cbz"
-        _mock_globals["db"].upsert = MagicMock()
         _mock_globals["get_issue_id"].return_value = None
 
         with (
-            patch("comicarr.app.imports.queries.get_import_rows", return_value=[]),
             patch("comicarr.app.imports.finalization.finalize_manual_match") as finalize,
         ):
             result = importinbox._match_group(
@@ -417,11 +393,9 @@ class TestMatchGroup:
             },
         ]
         filepath = "/import/Wizard Magazine 090.cbz"
-        _mock_globals["db"].upsert = MagicMock()
         _mock_globals["get_issue_id"].return_value = "issue-90"
 
         with (
-            patch("comicarr.app.imports.queries.get_import_rows", return_value=[]),
             patch("comicarr.app.imports.finalization.finalize_manual_match") as finalize,
         ):
             result = importinbox._match_group(
@@ -440,11 +414,9 @@ class TestMatchGroup:
             {"ComicID": "cv-100", "ComicName": "Batman", "ComicSortName": "Batman", "DynamicName": "batman"},
         ]
         files = ["/import/Batman/001.cbz", "/import/Batman/002.cbz"]
-        _mock_globals["db"].upsert = MagicMock()
         _mock_globals["get_issue_id"].side_effect = lambda _series_id, number: "issue-1" if number == "1" else None
 
         with (
-            patch("comicarr.app.imports.queries.get_import_rows", return_value=[]),
             patch("comicarr.app.imports.finalization.finalize_manual_match") as finalize,
         ):
             result = importinbox._match_group(
@@ -462,11 +434,9 @@ class TestMatchGroup:
         series_list = [
             {"ComicID": "cv-100", "ComicName": "Batman", "ComicSortName": "Batman", "DynamicName": "batman"},
         ]
-        _mock_globals["db"].upsert = MagicMock()
         _mock_globals["get_issue_id"].return_value = None
 
         with (
-            patch("comicarr.app.imports.queries.get_import_rows", return_value=[]),
             patch("comicarr.app.imports.finalization.finalize_manual_match") as finalize,
         ):
             result = importinbox._match_group(
@@ -488,10 +458,8 @@ class TestMatchGroup:
         ]
         confidence = int(name_similarity("Batman Beyond", "Batman") * 100)
         _mock_globals["config"].AUTO_IMPORT_CONFIDENCE = confidence + offset
-        _mock_globals["db"].upsert = MagicMock()
 
         with (
-            patch("comicarr.app.imports.queries.get_import_rows", return_value=[]),
             patch("comicarr.app.imports.finalization.finalize_manual_match"),
         ):
             result = importinbox._match_group(
@@ -545,7 +513,6 @@ class TestInboxScan:
         mock_engine.connect.return_value.__enter__ = lambda s: mock_conn
         mock_engine.connect.return_value.__exit__ = MagicMock(return_value=False)
         _mock_globals["db"].get_engine.return_value = mock_engine
-        _mock_globals["db"].upsert = MagicMock()
 
         with (
             patch("os.path.isdir", return_value=True),
@@ -736,7 +703,6 @@ class TestAutoImportWritesMetadata:
 
         assert ok is True
         mock_cmtag.assert_called_once()
-        assert destination.exists()
         assert destination.read_bytes() == b"untagged"
 
 

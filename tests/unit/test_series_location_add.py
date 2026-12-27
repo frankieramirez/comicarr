@@ -120,7 +120,6 @@ def test_a_failed_queue_keeps_the_reason_out_of_the_response(empty_library):
 
     assert result["success"] is False
     assert result["error"] == "Could not queue this series. The log has the reason."
-    assert "secret /srv/path failure" not in result["error"]
 
 
 def _mal_details():

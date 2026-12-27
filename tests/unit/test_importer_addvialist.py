@@ -66,7 +66,6 @@ class TestAddvialistSeriesyear:
 
 class TestAddComicPayloads:
     def test_search_service_includes_seriesyear(self):
-        from unittest.mock import MagicMock, patch
 
         from comicarr.app.search.service import add_comic
 
@@ -78,7 +77,6 @@ class TestAddComicPayloads:
         mock_thread.assert_called_once_with([{"comicid": "4050-99999", "comicname": None, "seriesyear": None}])
 
     def test_series_service_includes_seriesyear(self):
-        from unittest.mock import MagicMock, patch
 
         from comicarr.app.series.service import add_comic
 
@@ -95,13 +93,11 @@ def test_importer_thread_projects_mass_add_pool_to_canonical_runtime(monkeypatch
     ctx = AppContext()
     pool = MagicMock(name="mass_add_pool")
     monkeypatch.setattr(runtime, "_runtime", ctx)
-    monkeypatch.setattr(runtime.current(), "mass_add_pool", None)
     monkeypatch.setattr(add_workers.threading, "Thread", MagicMock(return_value=pool))
 
     add_workers.queue_series_adds([{"comicid": "12345", "comicname": None}])
 
     assert ctx.mass_add_pool is pool
-    assert runtime.current().mass_add_pool is pool
     assert ctx.add_list.get_nowait() == {"comicid": "12345", "comicname": None}
     pool.start.assert_called_once()
 
@@ -112,13 +108,11 @@ def test_refresh_worker_projects_pool_to_canonical_runtime(monkeypatch):
     pool = MagicMock(name="mass_refresh_pool")
     thread = MagicMock(return_value=pool)
     monkeypatch.setattr(runtime, "_runtime", ctx)
-    monkeypatch.setattr(runtime.current(), "mass_refresh_pool", None)
     monkeypatch.setattr(add_workers.threading, "Thread", thread)
 
     assert add_workers._start_refresh_worker() is True
 
     assert ctx.mass_refresh_pool is pool
-    assert runtime.current().mass_refresh_pool is pool
     thread.assert_called_once_with(
         target=add_workers.watchlist_refresh.run_refresh_queue, args=(ctx.refresh_queue,), name="mass-refresh"
     )
@@ -127,7 +121,6 @@ def test_refresh_worker_projects_pool_to_canonical_runtime(monkeypatch):
     monkeypatch.setattr(add_workers.threading, "current_thread", lambda: pool)
     assert add_workers.refresh_worker_should_retire(ctx.refresh_queue) is True
     assert ctx.mass_refresh_pool is None
-    assert runtime.current().mass_refresh_pool is None
 
 
 def test_add_queued_while_mass_add_worker_retires_still_runs(monkeypatch):
@@ -136,8 +129,6 @@ def test_add_queued_while_mass_add_worker_retires_still_runs(monkeypatch):
 
     ctx = AppContext()
     monkeypatch.setattr(runtime, "_runtime", ctx)
-    # set_runtime_field mirrors the pool onto the legacy global; restore it.
-    monkeypatch.setattr(runtime.current(), "mass_add_pool", None)
     monkeypatch.setattr(add_workers.time, "sleep", lambda *_: None)
     added = []
     done = threading.Event()
@@ -182,7 +173,6 @@ def test_add_queued_while_mass_add_worker_retires_still_runs(monkeypatch):
 def test_mass_add_worker_does_not_retire_while_work_is_queued(monkeypatch):
     ctx = AppContext()
     monkeypatch.setattr(runtime, "_runtime", ctx)
-    monkeypatch.setattr(runtime.current(), "mass_add_pool", None)
     sentinel = MagicMock(name="other_worker")
     add_workers._set_mass_add_pool(ctx, sentinel)
 

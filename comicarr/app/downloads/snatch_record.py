@@ -173,7 +173,6 @@ def foundsearch(
         else:
             issue = db.select_one(select(storyarcs).where(storyarcs.c.IssueArcID == IssueArcID))
             ComicName = issue["ComicName"]
-            issue["IssueYEAR"]
             IssueNum = issue["IssueNumber"]
     else:
         oneinfo = db.select_one(select(weekly).where(weekly.c.IssueID == IssueID))
@@ -192,7 +191,6 @@ def foundsearch(
         newValue = {"Status": "Snatched"}
         if mode == "story_arc":
             cValue = {"IssueArcID": IssueArcID}
-            snatchedupdate = {"IssueArcID": IssueArcID}
             db.upsert("storyarcs", newValue, cValue)
             snatchedupdate = {"IssueID": IssueArcID, "Status": "Snatched", "Provider": provider}
 
@@ -210,7 +208,6 @@ def foundsearch(
             snatchedupdate = {"IssueID": IssueID, "Status": "Snatched", "Provider": provider}
 
         if mode == "story_arc":
-            IssueNum = issue["IssueNumber"]
             newsnatchValues = {
                 "ComicName": ComicName,
                 "ComicID": ComicID,
@@ -278,7 +275,6 @@ def foundsearch(
 
             newValue["IssueNumber"] = issue
             newValue["ComicName"] = comicname
-            newValue["Status"] = "Snatched"
             if pullinfo is not None:
                 newValue["weeknumber"] = pullinfo["weeknumber"]
                 newValue["year"] = pullinfo["year"]
@@ -388,7 +384,6 @@ def foundsearch(
 
             newVal["IssueNumber"] = issue
             newVal["ComicName"] = comicname
-            newVal["Status"] = "Downloaded"
             if pullinfo is not None:
                 newVal["weeknumber"] = pullinfo["weeknumber"]
                 newVal["year"] = pullinfo["year"]

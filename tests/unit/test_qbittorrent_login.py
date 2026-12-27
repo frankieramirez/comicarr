@@ -68,8 +68,6 @@ def _handler(state):
                 return self._send(200, json.dumps([{"name": "Absolute Wonder Woman 001.cbz"}]), "application/json")
             return self._send(404, "")
 
-        do_POST_body = None
-
         def do_POST(self):
             path = urlparse(self.path).path
             length = int(self.headers.get("Content-Length") or 0)

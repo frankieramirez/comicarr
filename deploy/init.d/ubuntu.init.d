@@ -62,7 +62,6 @@ NAME=comicarr
 # App name
 DESC=comicarr
 
-SETTINGS_LOADED=FALSE
 
 . /lib/lsb/init-functions
 
@@ -84,7 +83,6 @@ check_retval() {
 }
 
 load_settings() {
-    if [ $SETTINGS_LOADED != "TRUE" ]; then
         . $SETTINGS
 
         ## The defaults
@@ -116,8 +114,6 @@ load_settings() {
 
         DAEMON_OPTS=" Comicarr.py --log-level warning --daemon --nolaunch --pidfile=${PID_FILE} --datadir=${DATA_DIR} ${PORT_OPTS}${EXTRA_DAEMON_OPTS}"
 
-        SETTINGS_LOADED=TRUE
-    fi
 
     [ -x $DAEMON ] || {
         log_warning_msg "$DESC: Can't execute daemon, aborting. See $DAEMON";
@@ -129,7 +125,6 @@ load_settings() {
 load_settings || exit 0
 
 is_running () {
-    # returns 1 when running, else 0.
     if [ -e $PID_FILE ]; then
       PID=`cat $PID_FILE`
 

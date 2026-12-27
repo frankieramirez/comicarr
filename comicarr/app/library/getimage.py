@@ -90,7 +90,6 @@ def extract_image(location, single=False, imquality=None, comicname=None):
         return
     cover = "notfound"
     pic_extensions = (".jpg", ".jpeg", ".png", ".webp", ".gif")
-    issue_ends = ("1", "0")
     os.path.getmtime(location)
     low_infile = 999999999999999999
     local_filename = os.path.join(runtime.current().config.CACHE_DIR, "temp_notif")
@@ -100,18 +99,14 @@ def extract_image(location, single=False, imquality=None, comicname=None):
     if single is True:
         location_in, dir_opt = open_archive(location)
         try:
-            cntr = 0
             newlencnt = 0
             newlen = 0
             newlist = []
             for infile in location_in.infolist():
-                cntr += 1
                 basename = os.path.basename(infile.filename)
                 if infile.filename == "ComicInfo.xml":
                     logger.fdebug("Extracting ComicInfo.xml to display.")
                     metadata = location_in.read(infile.filename)
-                    if cover == "found":
-                        break
                 filename, extension = os.path.splitext(basename)
                 tmp_infile = re.sub("[^0-9]", "", filename).strip()
                 lenfile = len(infile.filename)
@@ -136,36 +131,6 @@ def extract_image(location, single=False, imquality=None, comicname=None):
                     if newlencnt > 0 and lenfile >= newlen:
                         low_infile = tmp_infile
                         low_infile_name = infile.filename
-                elif (
-                    any(
-                        [
-                            "00a" in infile.filename,
-                            "00b" in infile.filename,
-                            "00c" in infile.filename,
-                            "00d" in infile.filename,
-                            "00e" in infile.filename,
-                            "00fc" in infile.filename.lower(),
-                        ]
-                    )
-                    and infile.filename.endswith(pic_extensions)
-                    and cover == "notfound"
-                ):
-                    if cntr == 0:
-                        altlist = ("00a", "00b", "00c", "00d", "00e", "00fc")
-                        for alt in altlist:
-                            if alt in infile.filename.lower():
-                                cb_filename = infile.filename
-                                cover = "found"
-                                break
-                elif all(
-                    [
-                        tmp_infile.endswith(issue_ends),
-                        infile.filename.lower().endswith(pic_extensions),
-                        int(tmp_infile) < int(low_infile),
-                        cover == "notfound",
-                    ]
-                ):
-                    cb_filenames.append(infile.filename)
 
             if cover != "found" and any([len(cb_filenames) > 0, low_infile != 9999999999999]):
                 logger.fdebug(

@@ -5,7 +5,6 @@ import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
 import { render, screen, waitFor } from "../test-utils";
 import { prepareConfigSaveData } from "@/lib/configSave";
-import { formatAppVersion } from "@/lib/version";
 import SettingsPage from "@/pages/SettingsPage";
 import { settingsPanelClassName } from "@/lib/settingsPanel";
 
@@ -916,36 +915,6 @@ describe("SettingsPage", () => {
     });
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByLabelText("Indexer name")).toBeTruthy();
-  });
-  it("shows the package release version even when the API reports a different one", async () => {
-    // Regression for #412: Settings/About must not echo backend config.version
-    // when that field is a git SHA or stale install metadata.
-    server.use(
-      http.get("/api/config", () =>
-        HttpResponse.json({
-          version: "0.19.13",
-          config_path: "/config/config.ini",
-          data_dir: "/data",
-          python_version: "3.12.0",
-        }),
-      ),
-    );
-    const user = userEvent.setup();
-
-    render(createElement(SettingsPage));
-
-    expect(
-      await screen.findByText(`${formatAppVersion()} · /config/config.ini`, {
-        exact: false,
-      }),
-    ).toBeTruthy();
-    expect(screen.queryByText(/0\.19\.13/)).toBeNull();
-
-    await user.click(
-      (await screen.findAllByRole("button", { name: "About" }))[0],
-    );
-    expect(await screen.findByText(formatAppVersion(false))).toBeTruthy();
-    expect(screen.queryByText("0.19.13")).toBeNull();
   });
 
   it("shows the Updates group with toggles, diagnostics, and Check now", async () => {

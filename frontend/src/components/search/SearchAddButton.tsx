@@ -45,10 +45,8 @@ export default function SearchAddButton({
 
   useEffect(() => {
     if (!isProcessing || !comicIdRef.current) return;
-    let cancelled = false;
 
     const handleAddById = (event: CustomEvent<string>) => {
-      if (cancelled) return;
       try {
         const data: ComicAddedDetail = JSON.parse(event.detail);
         if (data.comicid === comicIdRef.current) {
@@ -75,7 +73,6 @@ export default function SearchAddButton({
 
     window.addEventListener("comic-added", handleAddById as EventListener);
     return () => {
-      cancelled = true;
       window.removeEventListener("comic-added", handleAddById as EventListener);
     };
   }, [isProcessing, navigate, addToast]);

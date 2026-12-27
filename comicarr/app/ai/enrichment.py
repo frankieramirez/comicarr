@@ -189,19 +189,20 @@ def _write_comicinfo(cbz_path, enriched_fields):
 
         updated_xml = ET.tostring(root, encoding="unicode", xml_declaration=True)
 
-        tmp_fd, tmp_path = tempfile.mkstemp(suffix=".cbz")
+        tmp_fd, tmp_path = tempfile.mkstemp(suffix=".cbz", dir=os.path.dirname(os.path.abspath(cbz_path)))
         os.close(tmp_fd)
 
         try:
             with zipfile.ZipFile(cbz_path, "r") as zf_in:
                 with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zf_out:
-                    for item in zf_in.namelist():
-                        if item == "ComicInfo.xml":
-                            zf_out.writestr("ComicInfo.xml", updated_xml)
-                        else:
-                            zf_out.writestr(item, zf_in.read(item))
+                    zf_out.comment = zf_in.comment
+                    metadata = zf_in.getinfo("ComicInfo.xml")
+                    # Names need not be unique. Read the exact central-directory entry.
+                    for item in zf_in.infolist():
+                        zf_out.writestr(item, updated_xml if item is metadata else zf_in.read(item))
 
-            shutil.move(tmp_path, cbz_path)
+            shutil.copymode(cbz_path, tmp_path)
+            os.replace(tmp_path, cbz_path)
         except Exception:
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)

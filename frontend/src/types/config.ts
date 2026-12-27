@@ -1,7 +1,3 @@
-/**
- * Configuration type definitions
- */
-
 import type { ReadableConfig } from "./config.generated";
 
 export type SearchProviderKind = "newznab" | "torznab";

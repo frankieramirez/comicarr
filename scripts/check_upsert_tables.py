@@ -73,16 +73,12 @@ def _table_map_keys() -> set[str]:
 
 
 def _iter_source_files():
-    seen = set()
     for glob in SCAN_GLOBS:
         for path in sorted(ROOT.glob(glob)):
             if not path.is_file() or path.suffix != ".py":
                 continue
             if SKIP_DIR_NAMES.intersection(path.parts):
                 continue
-            if path in seen:
-                continue
-            seen.add(path)
             yield path
 
 

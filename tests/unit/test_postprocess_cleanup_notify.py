@@ -150,6 +150,23 @@ def test_metadata_cache_folder_goes_when_tagging_made_one(tmp_path):
     assert not cache.exists()
 
 
+def test_cleanup_keeps_a_placed_file_in_a_tagger_folder_but_removes_the_distinct_download(tmp_path):
+    cache = tmp_path / "comicarr_tagged"
+    cache.mkdir()
+    placed = cache / "Saga 001.cbz"
+    placed.write_bytes(b"tagged")
+    download = tmp_path / "download"
+    download.mkdir()
+    (download / placed.name).write_bytes(b"original")
+    stage, _ = _stage()
+
+    context = _cleanup_context(download, enable_meta=True, cache_dir=str(tmp_path), placed_path=str(placed))
+    stage.tidy(context, odir=str(cache), del_nzbdir=True, filename=placed.name)
+
+    assert placed.read_bytes() == b"tagged"
+    assert not download.exists()
+
+
 def test_a_folder_not_named_as_a_cache_is_never_emptied(tmp_path):
     library = tmp_path / "Saga (2012)"
     library.mkdir()

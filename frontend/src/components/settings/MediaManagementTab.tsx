@@ -38,7 +38,6 @@ interface MediaManagementTabProps {
 }
 
 export function MediaManagementTab({
-  config: _config,
   formData,
   onChange,
   errors,
@@ -92,7 +91,6 @@ export function MediaManagementTab({
         />
       </SettingGroup>
 
-      {/* File Naming */}
       <SettingGroup
         title={t`File Naming`}
         description={t`Control how files and folders are named in your library`}
@@ -154,7 +152,6 @@ export function MediaManagementTab({
         />
       </SettingGroup>
 
-      {/* Import Behavior */}
       <SettingGroup
         title={t`Import Behavior`}
         description={t`How files are handled during import and post-processing`}
@@ -216,7 +213,6 @@ export function MediaManagementTab({
         />
       </SettingGroup>
 
-      {/* Scheduling */}
       <SettingGroup
         title={t`Scheduling`}
         description={t`Intervals for automated background tasks (in minutes)`}
@@ -250,7 +246,6 @@ export function MediaManagementTab({
         />
       </SettingGroup>
 
-      {/* Quality & Organization */}
       <SettingGroup
         title={t`Quality & Organization`}
         description={t`Additional library management preferences`}

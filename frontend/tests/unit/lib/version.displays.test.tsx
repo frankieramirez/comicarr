@@ -29,11 +29,6 @@ describe("version display consumers", () => {
   });
 
   it("AppSidebar badge uses formatAppVersion(false)", async () => {
-    server.use(
-      http.get("/api/ai/chat/threads", () =>
-        HttpResponse.json({ threads: [], next_cursor: null }),
-      ),
-    );
     render(createElement(SidebarProvider, null, createElement(AppSidebar)));
     expect(await screen.findByText(formatAppVersion(false))).toBeTruthy();
   });

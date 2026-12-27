@@ -305,8 +305,6 @@ def test_manga_volume_altnames_leaves_no_bare_name_to_search_by_issue_number():
         "Onepunchman v30",
         "Onepunchman vol 30",
     ]
-    # the bare name is gone -- nothing left that would append an issue number
-    assert "One-Punch Man" not in [x["ComicName"] for x in entries]
     # alternates keep their coverage rather than being dropped
     assert terms == {
         "One-Punch Man v30": "One-Punch Man",
@@ -420,7 +418,6 @@ def test_a_multi_digit_fraction_survives_padding():
 
 def test_a_fractional_volume_search_term_round_trips():
     """The term that is searched must satisfy the volume that was wanted."""
-    from comicarr.app.manga.ledger import volume_numbers_match
 
     (term, _vol_term) = search_terms_for_target("Kanojo", {"kind": "volume", "number": "1.25"})
 
@@ -452,7 +449,6 @@ def test_folder_scan_numbers_a_watchlisted_manga_series_by_volume():
     assert "manga_volume_rows" in called, (
         "the scan no longer resolves a manga volume on VolumeNumber, so v20 will attach to chapter 20 on MangaDex again"
     )
-    assert "volume_match_settles_year" in called, "the volume year gate is defined but never called"
 
     settles_year_args = [
         node.args

@@ -256,17 +256,6 @@ def parse_manga_filename(
             return apply_bare_number(result, resolved_mode)
         return result
 
-    if series_name:
-        chapter = parse_manga_chapter_number(filename)
-        if chapter is not None:
-            return {
-                "series_name": str(series_name).strip(),
-                "chapter_number": chapter,
-                "volume_number": None,
-                "group": None,
-                "quality": None,
-            }
-
     return None
 
 

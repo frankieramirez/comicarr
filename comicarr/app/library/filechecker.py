@@ -101,8 +101,6 @@ class FileChecker(object):
             self.watchcomic = re.sub(r"\?", "", watchcomic).strip()
             self.watchcomic = re.sub(r"[\u2014|\u2013|\u2e3a|\u2e3b]", " - ", self.watchcomic).strip()
             self.watchcomic = re.sub(r"\u2019", " ' ", self.watchcomic).strip()
-            if type(self.watchcomic) != str:
-                self.watchcomic = unicodedata.normalize("NFKD", self.watchcomic).encode("ASCII", "ignore")
         else:
             self.watchcomic = None
 
@@ -181,7 +179,6 @@ class FileChecker(object):
             for files in filelist:
                 filedir = files["directory"]
                 filename = files["filename"]
-                files["comicsize"]
                 if filename.startswith("."):
                     if self.watchcomic is None:
                         continue
@@ -271,10 +268,7 @@ class FileChecker(object):
 
     def parseit(self, path, filename, subpath=None):
 
-        path_list = None
         if subpath is None:
-            subpath = path
-            tmppath = None
             path_list = None
         else:
             logger.fdebug("[CORRECTION] Sub-directory found. Altering path configuration.")
@@ -421,7 +415,6 @@ class FileChecker(object):
                 if i != "":
                     tmpfilename = tmpfilename.replace(i, "XCV")
 
-        tmpfilename = "".join(tmpfilename)
         modfilename = tmpfilename
 
         sf3 = re.compile(r"[^,\s_]+", re.UNICODE)
@@ -709,7 +702,6 @@ class FileChecker(object):
 
             match2 = re.search(r"(\d+[\s])covers", sf, re.IGNORECASE)
             if match2:
-                re.sub("[^0-9]", "", match2.group()).strip()
                 continue
 
             if all(
@@ -1038,7 +1030,6 @@ class FileChecker(object):
 
                         volumeprior = False
                         sep_volume = False
-                        pass
 
             file_length += len(sf) + 1
             if file_length > len(modfilename):
@@ -1087,7 +1078,6 @@ class FileChecker(object):
                     logger.fdebug("date verified as: %s" % issue_year)
 
             if len(possible_years) == 1:
-                possible_years[0]["year"]
                 yearposition = possible_years[0]["yearposition"]
                 yearmodposition = possible_years[0]["yearmodposition"]
             else:
@@ -1202,11 +1192,6 @@ class FileChecker(object):
                         if highest_series_pos > pis["position"] and issue2year is False:
                             highest_series_pos = pis["position"]
                     p += 1
-            else:
-                issue_number = possible_issuenumbers[0]["number"]
-                issue_number_position = possible_issuenumbers[0]["position"]
-                if highest_series_pos > possible_issuenumbers[0]["position"]:
-                    highest_series_pos = possible_issuenumbers[0]["position"]
 
         if issue_number:
             issue_number = re.sub("#", "", issue_number).strip()
@@ -1318,14 +1303,6 @@ class FileChecker(object):
                     issue_year = x["year"]
                     highest_series_pos = x["yearposition"]
                     break
-        else:
-            try:
-                if possible_years[0]["yearposition"] <= highest_series_pos and possible_years[0]["year_position"] != 0:
-                    highest_series_pos = possible_years[0]["yearposition"]
-                elif possible_years[0]["year_position"] == 0:
-                    yearposition = 1
-            except Exception:
-                pass
 
         splitvalue = None
         alt_series = None
@@ -1357,9 +1334,7 @@ class FileChecker(object):
                         booktype = "TPB/GN/HC/One-Shot"
                     issue_number = None
                 else:
-                    " ".join(split_file[issue_number_position:yearposition])
                     if split_file[issue_number_position + 1] == "-":
-                        " ".join(split_file[issue_number_position + 2 : yearposition])
                         splitv = split_file[issue_number_position + 2 : yearposition]
                     else:
                         splitv = split_file[issue_number_position:yearposition]
@@ -1613,7 +1588,6 @@ class FileChecker(object):
         if manga_chapter is not None and (issue_number is None or booktype == "manga"):
             final_issue_number = manga_chapter
 
-        series_info = {}
         series_info = {
             "sub": path_list,
             "type": re.sub(r"\.", "", filetype).strip(),
@@ -1645,12 +1619,9 @@ class FileChecker(object):
         mod_seriesname = mod_dynamicinfo["mod_seriesname"]
         mod_watchcomic = mod_dynamicinfo["mod_watchcomic"]
         mod_altseriesname = None
-        mod_altseriesname_decoded = None
         if series_info["alt_series"] is not None:
             mod_dynamicalt = self.dynamic_replace(alt_series)
             mod_altseriesname = mod_dynamicalt["mod_seriesname"]
-            mod_alt_decoded = self.dynamic_replace(alt_series)
-            mod_altseriesname_decoded = mod_alt_decoded["mod_seriesname"]
         mod_series_decoded = self.dynamic_replace(series_info["series_name_decoded"])
         mod_seriesname_decoded = mod_series_decoded["mod_seriesname"]
         mod_watch_decoded = self.dynamic_replace(self.og_watchcomic)
@@ -1661,14 +1632,8 @@ class FileChecker(object):
         nspace_altseriesname = None
         if mod_altseriesname is not None:
             nspace_altseriesname = re.sub(" ", "", mod_altseriesname)
-            nspace_altseriesname_decoded = re.sub(" ", "", mod_altseriesname_decoded)
         nspace_seriesname_decoded = re.sub(" ", "", mod_seriesname_decoded)
         nspace_watchname_decoded = re.sub(" ", "", mod_watchname_decoded)
-        try:
-            if self.AS_ALT[0] != "127372873872871091383 abdkhjhskjhkjdhakajhf":
-                logger.fdebug("Possible Alternate Names to match against (if necessary): %s" % self.AS_Alt)
-        except Exception:
-            pass
         justthedigits = series_info["issue_number"]
 
         annualisation = False
@@ -1695,9 +1660,7 @@ class FileChecker(object):
                 if ann_year_check:
                     n_name = "%s%s" % (ann_year_check[0], "annual")
                     nspace_altseriesname = re.sub(n_name, "", nspace_altseriesname.lower()).strip()
-                    nspace_altseriesname_decoded = re.sub(n_name, "", nspace_altseriesname_decoded.lower()).strip()
                 nspace_altseriesname = re.sub("annual", "", nspace_altseriesname.lower()).strip()
-                nspace_altseriesname_decoded = re.sub("annual", "", nspace_altseriesname_decoded.lower()).strip()
         if runtime.current().config.ANNUALS_ON and "special" not in nspace_watchcomic.lower():
             if "special" in series_name.lower():
                 justthedigits = "Special"
@@ -1707,7 +1670,6 @@ class FileChecker(object):
                 nspace_seriesname_decoded = re.sub("special", "", nspace_seriesname_decoded.lower()).strip()
             if alt_series is not None and "special" in alt_series.lower():
                 nspace_altseriesname = re.sub("special", "", nspace_altseriesname.lower()).strip()
-                nspace_altseriesname_decoded = re.sub("special", "", nspace_altseriesname_decoded.lower()).strip()
 
         seriesalt = False
         if nspace_altseriesname is not None:
@@ -1759,15 +1721,11 @@ class FileChecker(object):
                     if any(["annual" in series_name.lower(), "special" in series_name.lower()]):
                         enable_annual = True
 
-                else:
-                    loopchk = []
-
                 if (
                     re.sub(r"\|", "", nspace_watchcomic.lower()).strip()
                     == re.sub(r"\|", "", nspace_seriesname.lower()).strip()
                     and enable_annual is False
                 ):
-                    loopchk.append(nspace_watchcomic)
                     if any(["annual" in nspace_seriesname.lower(), "special" in nspace_seriesname.lower()]):
                         if "biannual" in nspace_seriesname.lower():
                             nspace_seriesname = re.sub("biannual", "", nspace_seriesname).strip()

@@ -18,80 +18,105 @@
 #  You should have received a copy of the GNU General Public License
 #  along with Comicarr.  If not, see <http://www.gnu.org/licenses/>.
 
-import glob
 import json
 import os
 import re
 import shutil
 import sqlite3
 import time
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 from comicarr.app.common import dates as common_dates
-from comicarr.app.core import logger, runtime
+from comicarr.app.core import db, logger, runtime
 from comicarr.app.library import filechecker
 from comicarr.app.series.add import add_series
 
 
+def active_sqlite_path():
+    """Use the engine's database, which DATABASE_URL can redirect away from the data directory."""
+    if db.get_dialect() != "sqlite":
+        return None
+    engine = db.get_engine()
+    # Connecting just to inspect the path could create a missing database
+    # and rotate its last good backup away in favour of an empty one.
+    args, options = engine.dialect.create_connect_args(engine.url)
+    path = args[0]
+    if options.get("uri") and path.startswith("file:"):
+        uri = urlsplit(path)
+        if uri.netloc not in ("", "localhost") or engine.url.query.get("mode") == "memory":
+            return None
+        path = url2pathname(uri.path)
+    return path if path and path != ":memory:" else None
+
+
+def _sqlite_snapshot(source, target):
+    """Include committed WAL pages, then check the standalone copy before publishing it."""
+    with closing(sqlite3.connect(source.absolute().as_uri() + "?mode=ro", uri=True)) as reader:
+        with closing(sqlite3.connect(target)) as writer:
+            reader.backup(writer, pages=256, sleep=0.01)
+
+    with closing(sqlite3.connect(target.absolute().as_uri() + "?mode=ro&immutable=1", uri=True)) as copy:
+        if not target.stat().st_size or copy.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+            raise sqlite3.DatabaseError("SQLite backup failed verification")
+
+
+def _write_backup(source_path, destination, *, database, rotate=None):
+    """Finish the new copy before rotating any known-good backups."""
+    if not source_path or not os.path.isfile(source_path):
+        raise FileNotFoundError("Backup source not found: %s" % source_path)
+    source = Path(source_path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists() and destination.samefile(source):
+        raise ValueError("Backup path is the source file")
+
+    with TemporaryDirectory(dir=destination.parent, prefix=".comicarr-backup-") as staging:
+        pending = Path(staging) / destination.name
+        if database:
+            _sqlite_snapshot(source, pending)
+            # A permissive umask must not expose a private database in a shared backup folder.
+            pending.chmod(pending.stat().st_mode & source.stat().st_mode & 0o666)
+        else:
+            shutil.copy2(source, pending)
+
+        if rotate is not None and destination.exists():
+            older_copies = sorted(destination.parent.glob(destination.name + ".[0-9][0-9][0-9]"), reverse=True)
+            if any(older.samefile(source) for older in older_copies):
+                raise ValueError("Cannot rotate the live source file")
+            for older in older_copies:
+                number = int(older.suffix[1:])
+                if number < rotate:
+                    older.replace(older.with_suffix(".%03d" % (number + 1)))
+            destination.replace(str(destination) + ".000")
+        pending.replace(destination)
+
+
 def auto_backup_db(source_path, dest_dir, retention=4):
-    """WAL-safe automatic database backup using SQLite Online Backup API.
-
-    Uses connection.backup() which handles WAL atomically without
-    requiring exclusive access. This is the only safe backup method
-    for WAL-mode databases (shutil.copy2 can produce corrupt backups
-    when WAL contains uncommitted pages).
-
-    Args:
-        source_path: path to the source database file
-        dest_dir: directory to store backups
-        retention: number of backups to keep (default: 4)
-    """
-    from comicarr.app.core.db import get_dialect
-
-    if get_dialect() != "sqlite":
+    """Make a verified timestamped SQLite backup and keep the most recent copies."""
+    if db.get_dialect() != "sqlite":
         logger.warn(
             "Database backup is only supported for SQLite. PostgreSQL/MySQL users should use pg_dump/mysqldump."
         )
         return False
 
-    if not os.path.isfile(source_path):
-        logger.warn("[AUTO-BACKUP] Source database not found: %s" % source_path)
-        return False
-
-    try:
-        os.makedirs(dest_dir, exist_ok=True)
-    except OSError as e:
-        logger.error("[AUTO-BACKUP] Cannot create backup directory %s: %s" % (dest_dir, e))
-        return False
-
     retention = max(int(retention), 1)
     timestamp = time.strftime("%Y%m%d_%H%M%S")
-    dest_path = os.path.join(dest_dir, "comicarr.db.%s.bak" % timestamp)
+    dest_path = Path(dest_dir) / ("comicarr.db.%s.bak" % timestamp)
 
-    src_conn = None
-    dst_conn = None
     try:
-        src_conn = sqlite3.connect(source_path)
-        dst_conn = sqlite3.connect(dest_path)
-        src_conn.backup(dst_conn, pages=256, sleep=0.01)
+        _write_backup(source_path, dest_path, database=True)
     except Exception as e:
         logger.error("[AUTO-BACKUP] Backup failed: %s" % e)
-        if os.path.exists(dest_path):
-            try:
-                os.remove(dest_path)
-            except OSError:
-                pass
         return False
-    finally:
-        if dst_conn:
-            dst_conn.close()
-        if src_conn:
-            src_conn.close()
 
     timestamped_backup = re.compile(r"^comicarr\.db\.\d{8}_\d{6}\.bak$")
     existing = sorted(
         path
-        for path in glob.glob(os.path.join(dest_dir, "comicarr.db.*.bak"))
-        if timestamped_backup.match(os.path.basename(path))
+        for path in Path(dest_dir).glob("comicarr.db.*.bak")
+        if timestamped_backup.match(path.name) and path.is_file() and not path.samefile(source_path)
     )
     while len(existing) > retention:
         oldest = existing.pop(0)
@@ -154,8 +179,6 @@ class Maintenance(object):
         self.db.close()
 
     def db_version_check(self, display=True):
-        self.db_version = 0
-        tmp_version = 0
 
         self.sql_attach_db()
         self.db_cursor.execute("SELECT DatabaseVersion from mylar_info")
@@ -490,13 +513,6 @@ class Maintenance(object):
         logger.configure_log_level(level)
 
     def backup_files(self, cfg=False, dbs=False, backupinfo=None):
-        cfgloop = []
-        if cfg is True:
-            cfgloop.append("config.ini")
-        if dbs is True:
-            cfgloop.append("comicarr database")
-        rtn_message = []
-
         if backupinfo is None:
             location = runtime.current().config.BACKUP_LOCATION
             config_version = runtime.current().config.CONFIG_VERSION
@@ -506,66 +522,31 @@ class Maintenance(object):
             config_version = backupinfo["config_version"]
             backup_retention = backupinfo["backup_retention"]
 
-        if not os.path.exists(location):
+        directory = Path(location or runtime.current().data_dir)
+        requests = []
+        if cfg:
+            requests.append(("config.ini", "config.ini-v%s.backup" % config_version, False))
+        if dbs:
+            requests.append(("comicarr database", "comicarr.db.backup", True))
+
+        results = []
+        for label, filename, database in requests:
+            destination = directory / filename
             try:
-                os.makedirs(location)
-            except OSError:
-                logger.error(
-                    "[Backup Location Check] Could not create backup directory. Check permissions for creation of : %s"
-                    % location
-                )
-
-        for cf in cfgloop:
-            logger.info("Attempting to backup %s..." % cf)
-            if cf == "comicarr database":
-                if location is None:
-                    cback_path = os.path.join(runtime.current().data_dir, "comicarr.db.backup")
-                    root_path = runtime.current().data_dir
+                if database:
+                    source = active_sqlite_path()
+                    if not source:
+                        raise ValueError("Database backup requires a file-backed SQLite database")
                 else:
-                    cback_path = os.path.join(location, "comicarr.db.backup")
-                    root_path = location
-                cf_val = "comicarr.db.backup.???"
-                source_file = self.dbfile
-            else:
-                if location is None:
-                    cback_path = os.path.join(runtime.current().data_dir, "config.ini-v%s.backup" % (config_version))
-                    root_path = runtime.current().data_dir
-                else:
-                    cback_path = os.path.join(location, "config.ini-v%s.backup" % (config_version))
-                    root_path = location
-                cf_val = "config.ini-v%s.backup.???" % config_version
-                source_file = runtime.current().config_file
-            try:
-                if os.path.exists(cback_path):
-                    for f in sorted(glob.glob(os.path.join(root_path, cf_val)), reverse=True):
-                        backup_num = f[-3:]
-                        if backup_num.isdigit():
-                            if backup_retention > int(backup_num):
-                                bpath = cback_path + ".{:03d}".format(int(backup_num) + 1)
-                                shutil.copy2(f, bpath)
-
-                    shutil.copy2(cback_path, cback_path + ".000")
-
-                    shutil.copy2(source_file, cback_path)
-                    db_backed = cback_path
-                else:
-                    shutil.copy2(source_file, cback_path)
-                    db_backed = cback_path
+                    source = runtime.current().config_file
+                _write_backup(source, destination, database=database, rotate=backup_retention)
             except Exception as e:
-                logger.warn("[%s] Unable to make proper backup of %s in %s" % (e, cf, source_file))
-                rtn_message.append({"status": "failure", "file": cf})
+                logger.warn("Unable to back up %s: %s" % (label, e))
+                results.append({"status": "failure", "file": label})
             else:
-                if os.path.exists(db_backed):
-                    logger.info("Successfully backed up %s to %s." % (cf, db_backed))
-                    rtn_message.append({"status": "success", "file": cf})
-                else:
-                    logger.warn(
-                        "Unable to verify backup location of %s - backup of %s might not have been successful."
-                        % (db_backed, cf)
-                    )
-                    rtn_message.append({"status": "failure", "file": cf})
-
-        return rtn_message
+                logger.info("Successfully backed up %s to %s." % (label, destination))
+                results.append({"status": "success", "file": label})
+        return results
 
     def update_db(self):
 
@@ -602,10 +583,6 @@ class Maintenance(object):
                     xlist = xt.fetchall()
 
                     runtime.current().maintenance_db_count = 0
-
-                    if xlist is None:
-                        print("Nothing in the rssdb to update. Ignoring.")
-                        return True
 
                     try:
                         if dmode["resume"] > 0 and xlist is not None:
@@ -686,7 +663,6 @@ class Maintenance(object):
                                         if seriesname[ck1 + 1 : ck2 - 1].strip().isdigit():
                                             issuenumber = "%s %s" % (seriesname[ck1:].strip(), issuenumber)
                                             seriesname = seriesname[: ck1 - 1].strip()
-                                            issuenumber.strip()
                                     resultlist.append((issuenumber, seriesname.strip(), x[0]))
 
                                 if len(resultlist) > 500:
@@ -780,8 +756,6 @@ class Maintenance(object):
         """
         Call in a loop to create terminal progress bar
         @params:
-            iteration   - Required  : current iteration (Int)
-            total       - Required  : total iterations (Int)
             prefix      - Optional  : prefix string (Str)
             suffix      - Optional  : suffix string (Str)
             decimals    - Optional  : positive number of decimals in percent complete (Int)

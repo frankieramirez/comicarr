@@ -21,9 +21,7 @@
 import decimal
 import http.client
 import math
-import platform
 import re
-import threading
 import time
 from xml.dom.minidom import parseString
 from xml.parsers.expat import ExpatError
@@ -33,8 +31,6 @@ from comicarr.app.metadata import cv
 from comicarr.app.search.service import ignored_publisher_check
 from comicarr.app.series.service import haveit_for_series_id, listLibrary
 from comicarr.app.storyarcs.service import listStoryArcs
-
-mb_lock = threading.Lock()
 
 
 def patch_http_response_read(func):
@@ -48,10 +44,6 @@ def patch_http_response_read(func):
 
 
 http.client.HTTPResponse.read = patch_http_response_read(http.client.HTTPResponse.read)
-
-if platform.python_version() == "2.7.6":
-    http.client.HTTPConnection._http_vsn = 10
-    http.client.HTTPConnection._http_vsn_str = "HTTP/1.0"
 
 
 def pullsearch(comicapi, comicquery, offset, search_type, sort=None, limit=None):
@@ -160,27 +152,8 @@ def findComic(
             name, mode=mode, issue=issue, limityear=limityear, limit=limit, offset=offset, sort=sort
         )
 
-    comicResults = None
     comicLibrary = listLibrary()
     comiclist = []
-    arcinfolist = []
-
-    commons = ["and", "the", "&", "-"]
-    for x in commons:
-        cnt = 0
-        for m in re.finditer(x, name.lower()):
-            cnt += 1
-            tehstart = m.start()
-            tehend = m.end()
-            if any([x == "the", x == "and"]):
-                if len(name) == tehend:
-                    tehend = -1
-                if not all([tehstart == 0, name[tehend] == " "]) or not all(
-                    [tehstart != 0, name[tehstart - 1] == " ", name[tehend] == " "]
-                ):
-                    continue
-            else:
-                name = name.replace(x, " ", cnt)
 
     originalname = name
     if "+" in name:
@@ -304,7 +277,6 @@ def findComic(
 
     for offset, searched in all_pages:
         comicResults = searched.getElementsByTagName(search_type)
-        n = 0
         if not comicResults:
             break
         for result in comicResults:
@@ -462,8 +434,6 @@ def findComic(
                     if tmpYr.isdigit():
                         yearRange.append(tmpYr)
                         tmpyearRange = int(xmlcnt) / 12
-                        if float(tmpyearRange):
-                            tmpyearRange + 1
                         possible_years = int(tmpYr) + tmpyearRange
 
                         for i in range(int(tmpYr), int(possible_years), 1):
@@ -589,9 +559,6 @@ def findComic(
                                 "metadata_source": "comicvine",
                             }
                         )
-                    else:
-                        pass
-            n += 1
 
     search_duration = time.time() - search_start_time
     logger.info(
@@ -615,8 +582,6 @@ def findComic(
 def storyarcinfo(xmlid):
 
     comicLibrary = listStoryArcs()
-
-    arcinfo = {}
 
     if runtime.current().config.COMICVINE_API == "None" or runtime.current().config.COMICVINE_API is None:
         logger.warn(

@@ -313,22 +313,6 @@ export const handlers = [
     return HttpResponse.json(mockComics);
   }),
 
-  http.get("/api/series/wanted", () => {
-    return HttpResponse.json({
-      issues: [
-        {
-          IssueID: "102",
-          ComicID: "1",
-          ComicName: "Spider-Man",
-          Issue_Number: "2",
-          IssueDate: "2020-02-01",
-          Status: "Wanted",
-        },
-      ],
-      pagination: { total: 1, limit: 50, offset: 0, returned: 1 },
-    });
-  }),
-
   http.get("/api/wanted/series", () =>
     HttpResponse.json({
       series: [],
@@ -697,14 +681,6 @@ export const handlers = [
   // Metadata endpoints
   // -------------------------------------------------------------------------
 
-  http.post("/api/metadata/metatag/bulk", () => {
-    return HttpResponse.json({ success: true });
-  }),
-
-  http.get("/api/metadata/series-image/:seriesId", () => {
-    return HttpResponse.json({ image: null });
-  }),
-
   // happy-dom fetches <img src>. Without a handler those requests fall through
   // to localhost after the test ends and race vitest 5's console RPC.
   http.get(
@@ -767,33 +743,3 @@ export const handlers = [
     });
   }),
 ];
-
-// =============================================================================
-// Handler utilities for tests
-// =============================================================================
-
-/**
- * Create a handler that returns an error response for a specific endpoint.
- */
-export function createErrorHandler(
-  method: "get" | "post" | "put" | "delete",
-  path: string,
-  errorMessage: string,
-) {
-  return http[method](path, () => {
-    return HttpResponse.json({ error: errorMessage }, { status: 500 });
-  });
-}
-
-/**
- * Create a handler that returns a custom response for a specific endpoint.
- */
-export function createCustomHandler<T>(
-  method: "get" | "post" | "put" | "delete",
-  path: string,
-  data: T,
-) {
-  return http[method](path, () => {
-    return HttpResponse.json(data);
-  });
-}

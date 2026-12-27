@@ -310,10 +310,7 @@ def _reconcile_existing_series(existing_series, files):
 
 
 def _match_series(series_name, files, existing_series):
-    """Match a series folder against ComicVine and return structured result.
-
-    Does NOT import — just returns match information for user selection.
-    """
+    """Match a series folder against ComicVine and return structured result."""
     from comicarr.app.search import mb
 
     result = {

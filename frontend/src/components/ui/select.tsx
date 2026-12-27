@@ -1,5 +1,3 @@
-"use client";
-
 import * as React from "react";
 import { Select as SelectPrimitive } from "@base-ui/react/select";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
@@ -10,22 +8,15 @@ type LegacySelectProps = Omit<
   SelectPrimitive.Root.Props<string>,
   "onValueChange"
 > & {
-  type?: string;
   onValueChange?: (value: string) => void;
 };
 
-const Select = ({
-  type: _type,
-  onValueChange,
-  ...props
-}: LegacySelectProps) => (
+const Select = ({ onValueChange, ...props }: LegacySelectProps) => (
   <SelectPrimitive.Root
     {...props}
     onValueChange={(value) => onValueChange?.(value ?? "")}
   />
 );
-
-const SelectGroup = SelectPrimitive.Group;
 
 const SelectValue = SelectPrimitive.Value;
 
@@ -143,18 +134,6 @@ const SelectContent = React.forwardRef<
 );
 SelectContent.displayName = "SelectContent";
 
-const SelectLabel = React.forwardRef<
-  HTMLDivElement,
-  SelectPrimitive.GroupLabel.Props
->(({ className, ...props }, ref) => (
-  <SelectPrimitive.GroupLabel
-    ref={ref}
-    className={cn("px-2 py-1.5 text-sm font-semibold", className)}
-    {...props}
-  />
-));
-SelectLabel.displayName = "SelectLabel";
-
 const SelectItem = React.forwardRef<HTMLDivElement, SelectPrimitive.Item.Props>(
   ({ className, children, ...props }, ref) => (
     <SelectPrimitive.Item
@@ -176,27 +155,4 @@ const SelectItem = React.forwardRef<HTMLDivElement, SelectPrimitive.Item.Props>(
 );
 SelectItem.displayName = "SelectItem";
 
-const SelectSeparator = React.forwardRef<
-  HTMLDivElement,
-  SelectPrimitive.Separator.Props
->(({ className, ...props }, ref) => (
-  <SelectPrimitive.Separator
-    ref={ref}
-    className={cn("-mx-1 my-1 h-px bg-muted", className)}
-    {...props}
-  />
-));
-SelectSeparator.displayName = "SelectSeparator";
-
-export {
-  Select,
-  SelectGroup,
-  SelectValue,
-  SelectTrigger,
-  SelectContent,
-  SelectLabel,
-  SelectItem,
-  SelectSeparator,
-  SelectScrollUpButton,
-  SelectScrollDownButton,
-};
+export { Select, SelectValue, SelectTrigger, SelectContent, SelectItem };

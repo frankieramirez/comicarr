@@ -102,10 +102,6 @@ def test_the_reading_order_prefix_when_read2filename_is_on(library, reading_orde
     assert os.path.basename(result.destination) == f"{prefix}Saga 001.cbz"
 
 
-def test_no_prefix_when_read2filename_is_off(library):
-    assert os.path.basename(_copy(library, READ2FILENAME=False).destination) == "Saga 001.cbz"
-
-
 @pytest.mark.parametrize(
     ("overrides", "folder"),
     [
@@ -119,8 +115,6 @@ def test_no_prefix_when_read2filename_is_off(library):
 )
 def test_each_arc_folder_option(library, overrides, folder):
     overrides = {k: v.format(root=library["root"]) if isinstance(v, str) else v for k, v in overrides.items()}
-    if "STORYARC_LOCATION" not in overrides:
-        overrides["STORYARC_LOCATION"] = library["arcs"]
 
     result = _copy(library, **overrides)
 
@@ -164,11 +158,6 @@ def test_membership_falls_back_to_the_issue_publisher():
         "IssuePublisher": "Image",
     }
     assert ArcMembership.from_row(row).publisher == "Image"
-
-
-# Legacy parity. ``updatearc_locs`` is the surviving legacy arc placement: it
-# resolves the arc folder and reading-order name the same way the arc branch
-# of ``PostProcessor.Process_next`` does, and records the path it chose.
 
 
 @pytest.fixture

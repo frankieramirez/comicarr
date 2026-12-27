@@ -494,7 +494,6 @@ def test_canary_values_never_enter_archive(tmp_path, monkeypatch):
 
     artifact = sb.generate_support_bundle(ctx, clock=lambda: FIXED_CLOCK)
     assert artifact.filename == "comicarr-support-bundle-v1.zip"
-    assert "canary" not in artifact.filename.lower()
 
     with _open_bundle(artifact) as zf:
         blob = artifact.content + b"".join(zf.read(n) for n in zf.namelist())

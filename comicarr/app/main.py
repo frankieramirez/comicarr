@@ -252,8 +252,6 @@ async def lifespan(app: FastAPI):
     async with mcp.run() if mcp is not None else nullcontext():
         yield
 
-    from comicarr.app.core import logger
-
     logger.info("[SHUTDOWN] FastAPI lifespan shutdown starting...")
 
     drain_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="shutdown-drain")

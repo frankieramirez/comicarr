@@ -24,13 +24,12 @@ from sqlalchemy import bindparam, func, select, update
 from comicarr.app.common import configured as configured
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common import series_kind
-from comicarr.app.common import utilities as common_utilities
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues
 from comicarr.app.library import directories, filechecker, filers
 
 
-def _bulk_update_issue_rows(table, rows, fields):
+def _bulk_update_issue_rows(table, rows, fields, *, comic_id=None):
     """Persist issue updates without colliding with SQLAlchemy's SET bind names."""
     if not rows:
         return
@@ -47,6 +46,10 @@ def _bulk_update_issue_rows(table, rows, fields):
         .where(table.c.IssueID == bindparam("_issue_id"))
         .values(**{field: bindparam(f"_value_{field}") for field in fields})
     )
+    if comic_id is not None:
+        stmt = stmt.where(table.c.ComicID == comic_id)
+    if table is annuals:
+        stmt = stmt.where(table.c.Deleted != 1)
     with db.get_engine().begin() as conn:
         conn.execute(stmt, params)
 
@@ -79,9 +82,6 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
     from comicarr.app.series.location import retained_locations
 
     retained = retained_locations(rescan)
-
-    def left_behind(row):
-        return bool(retained) and has_verified_library_file(None, row["Location"], retained)
 
     if rescan["AlternateSearch"] is not None:
         altnames = rescan["AlternateSearch"] + "##"
@@ -241,6 +241,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                     {
                         "ComicFilename": cla["ComicFilename"],
                         "ComicLocation": cla["ComicLocation"],
+                        "sub": cla.get("sub"),
                         "ComicSize": cla["ComicSize"],
                         "JusttheDigits": just_the_digits,
                         "AnnualComicID": cla["AnnualComicID"],
@@ -305,15 +306,43 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                         }
                     )
 
-    issID_to_ignore = []
-    issID_to_ignore.append(str(ComicID))
-    annID_to_ignore = []
-    annID_to_ignore.append(str(ComicID))
-    ANNComicID = None
     d_annuals = []
     d_issues = []
-
-    reissues = db.select_all(select(issues).where(issues.c.ComicID == ComicID))
+    # A manual assignment overrides filename parsing, including when the
+    # filename would match an earlier issue number. Keep assignments that
+    # FileChecker cannot parse, without counting the ones it finds twice.
+    forced_by_path = {}
+    forced_by_name = {}
+    reissues = []
+    for row in db.select_all(select(issues).where(issues.c.ComicID == ComicID)):
+        if not row["forced_file"]:
+            reissues.append(row)
+            continue
+        forced = {
+            "IssueID": row["IssueID"],
+            "Location": row["Location"],
+            "ComicSize": row["ComicSize"],
+            "Status": "Archived" if archive else "Downloaded",
+        }
+        d_issues.append(forced)
+        if row["Location"]:
+            path = os.path.join(rescan["ComicLocation"], row["Location"])
+            forced_by_path[os.path.normcase(os.path.realpath(path))] = forced
+            if not archive and not os.path.dirname(row["Location"]):
+                name = os.path.normcase(row["Location"])
+                forced_by_name[name] = forced if name not in forced_by_name else None
+    forced_count = len(d_issues)
+    # A legacy bare name may refer to a secondary folder or subdirectory.
+    # Only fall back when one assignment and one scanned file share that name.
+    if forced_by_name:
+        counts = Counter(os.path.normcase(item["ComicFilename"]) for item in fcb)
+        forced_by_name = {
+            name: match
+            for name, match in forced_by_name.items()
+            if match
+            and counts[name] == 1
+            and not os.path.lexists(os.path.join(rescan["ComicLocation"], match["Location"]))
+        }
 
     mc_issue = _duplicate_issue_rows(reissues)
     if mc_issue:
@@ -323,6 +352,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
 
     a_start = datetime.datetime.now()
     while fn < fccnt:
+        ANNComicID = None
         haveissue = "no"
         issuedupe = "no"
         annualdupe = "no"
@@ -335,6 +365,16 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                 return
             else:
                 break
+
+        if forced_by_path:
+            path = os.path.join(tmpfc["ComicLocation"], tmpfc["sub"] or "", tmpfc["ComicFilename"])
+            forced = forced_by_path.get(os.path.normcase(os.path.realpath(path)))
+            if forced is None:
+                forced = forced_by_name.get(os.path.normcase(tmpfc["ComicFilename"]))
+            if forced is not None:
+                forced["ComicSize"] = str(tmpfc["ComicSize"])
+                fn += 1
+                continue
 
         if tmpfc["JusttheDigits"] is not None:
             temploc = tmpfc["JusttheDigits"].replace("_", " ")
@@ -353,7 +393,8 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                 fn += 1
                 continue
 
-        if all(["annual" not in temploc.lower(), "special" not in temploc.lower()]):
+        is_annual = "annual" in temploc.lower() or "special" in temploc.lower()
+        if not is_annual:
             extensions = (".cbr", ".cbz", ".cb7")
             if temploc.lower().endswith(extensions):
                 logger.fdebug(module + " Removed extension for issue: " + temploc)
@@ -372,43 +413,9 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                     break
                 int_iss = configured.issuedigits(reiss["Issue_Number"])
                 issyear = (reiss["IssueDate"] or "")[:4]
-                old_status = reiss["Status"]
-                reiss["IssueName"]
-
-                if reiss["forced_file"] is not None and bool(reiss["forced_file"]) is True:
-                    logger.fdebug(
-                        module
-                        + "[FORCED-MATCH] Matched...issue: "
-                        + rescan["ComicName"]
-                        + "#"
-                        + reiss["Issue_Number"]
-                        + " --- "
-                        + str(int_iss)
-                    )
-                    havefiles += 1
-                    haveissue = "yes"
-                    isslocation = tmpfc["ComicFilename"]
-                    issSize = str(tmpfc["ComicSize"])
-                    logger.fdebug(module + " .......filename: " + isslocation)
-                    logger.fdebug(module + " .......filesize: " + str(tmpfc["ComicSize"]))
-                    issuedupechk.append(
-                        {
-                            "fcdigit": int_iss,
-                            "filename": tmpfc["ComicFilename"],
-                            "filesize": tmpfc["ComicSize"],
-                            "issueyear": issyear,
-                            "issueid": reiss["IssueID"],
-                        }
-                    )
-                    break
 
                 if temploc is not None:
                     fcdigit = configured.issuedigits(temploc)
-                elif (
-                    any([booktype == "TPB", booktype == "GN", booktype == "HC", booktype == "One-Shot"])
-                    and temploc is None
-                ):
-                    fcdigit = configured.issuedigits("1")
 
                 if int(fcdigit) == int_iss:
                     logger.fdebug(
@@ -591,8 +598,6 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                     logger.fdebug(module + " I should break out here because of a dupe.")
                     break
 
-                if haveissue == "yes" or issuedupe == "yes":
-                    break
                 n += 1
         else:
             if tmpfc["AnnualComicID"]:
@@ -631,7 +636,6 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                     break
                 int_iss = configured.issuedigits(reann["Issue_Number"])
                 issyear = (reann["IssueDate"] or "")[:4]
-                old_status = reann["Status"]
 
                 year_check = re.findall(r"(\d{4})(?=[\s]|annual\b|$)", temploc, flags=re.I)
                 if year_check:
@@ -685,7 +689,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                                         else:
                                             logger.fdebug(module + " Matched to year within filename : " + str(issyear))
                                             multiplechk = False
-                                            ANNComicID = ack["ReleaseComicID"]
+                                            ANNComicID = ma["ReleaseComicID"]
                                             break
                                     else:
                                         logger.fdebug(
@@ -816,173 +820,52 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                     logger.fdebug(module + " I should break out here because of a dupe.")
                     break
 
-                if haveissue == "yes" or annualdupe == "yes":
-                    break
                 n += 1
 
-        if issuedupe == "yes" or annualdupe == "yes":
-            pass
-        else:
-            writeit = True
-            try:
-                if runtime.current().config.ANNUALS_ON:
-                    if any(["annual" in temploc.lower(), "special" in temploc.lower()]):
-                        if reann is None:
-                            logger.fdebug(
-                                module
-                                + " Annual/Special present in location, but series does not have any annuals attached to it - Ignoring"
-                            )
-                            writeit = False
-                        else:
-                            iss_id = reann["IssueID"]
-                    else:
-                        iss_id = reiss["IssueID"]
-                else:
-                    if any(["annual" in temploc.lower(), "special" in temploc.lower()]):
-                        logger.fdebug(
-                            module
-                            + " Annual support not enabled, but annual/special issue present within directory. Ignoring issue."
-                        )
-                        writeit = False
-                    else:
-                        iss_id = reiss["IssueID"]
-            except Exception:
-                logger.warn(
-                    module
-                    + " An error occured trying to get the relevant issue data. This is probably due to the series not having proper issue data."
-                )
-                logger.warn(
-                    module
-                    + " you should either Refresh the series, and/or submit an issue on github in regards to the series and the error."
-                )
-                return
-
-            if writeit and haveissue == "yes":
-                if archive:
-                    issStatus = "Archived"
-                else:
-                    issStatus = "Downloaded"
-
-                if ANNComicID:
-                    d_annuals.append(
-                        {"Status": issStatus, "ComicSize": issSize, "Location": isslocation, "IssueID": iss_id}
-                    )
-                    annID_to_ignore.append(str(iss_id))
-                    ANNComicID = None
-                else:
-                    d_issues.append(
-                        {"Status": issStatus, "ComicSize": issSize, "Location": isslocation, "IssueID": iss_id}
-                    )
-                    issID_to_ignore.append(str(iss_id))
-            else:
-                ANNComicID = None
+        if haveissue == "yes" and (not is_annual or runtime.current().config.ANNUALS_ON):
+            matched = reann if is_annual else reiss
+            updates = d_annuals if is_annual else d_issues
+            updates.append(
+                {
+                    "Status": "Archived" if archive else "Downloaded",
+                    "ComicSize": issSize,
+                    "Location": isslocation,
+                    "IssueID": matched["IssueID"],
+                }
+            )
         fn += 1
     logger.fdebug("[haves] issue_status_generation took %s" % (datetime.datetime.now() - a_start))
 
     b_start = datetime.datetime.now()
-    _bulk_update_issue_rows(issues, d_issues, ("Status", "ComicSize", "Location"))
-    _bulk_update_issue_rows(annuals, d_annuals, ("Status", "ComicSize", "Location"))
+    _bulk_update_issue_rows(issues, d_issues, ("Status", "ComicSize", "Location"), comic_id=ComicID)
+    _bulk_update_issue_rows(annuals, d_annuals, ("Status", "ComicSize", "Location"), comic_id=ComicID)
     logger.fdebug("[haves] issue_status_writing took %s" % (datetime.datetime.now() - b_start))
 
-    reforce = db.select_all(select(issues).where((issues.c.ComicID == ComicID) & (issues.c.forced_file == 1)))
-    if reforce is not None:
-        for rfc in reforce:
-            logger.fdebug(
-                "%s [FORCED-MATCH] Matched...issue: %s #%s --- %s"
-                % (module, rfc["ComicName"], rfc["Issue_Number"], rfc["Int_IssueNumber"])
-            )
-            havefiles += 1
-            logger.fdebug("%s .......filename: %s" % (module, rfc["Location"]))
-            logger.fdebug("%s .......filesize: %s" % (module, rfc["ComicSize"]))
-
-            controlValueDict = {"IssueID": rfc["IssueID"]}
-
-            if archive:
-                issStatus = "Archived"
-            else:
-                issStatus = "Downloaded"
-
-            issID_to_ignore.append(rfc["IssueID"])
-
-            newValueDict = {"Location": rfc["Location"], "ComicSize": rfc["ComicSize"], "Status": issStatus}
-
-            db.upsert("issues", newValueDict, controlValueDict)
-
-    update_iss = []
-    update_ann = []
+    # Reconcile each table once. The series ID is independent of the number
+    # of matches, and a file matched anywhere in this scan is never missing.
     retainedfiles = 0
-    cnt = 0
-    u_start = datetime.datetime.now()
-    for genlist in common_utilities.chunker(issID_to_ignore, 200):
-        stmt = select(issues).where((issues.c.ComicID == genlist[0]) & (issues.c.IssueID.notin_(genlist[1:])))
-        chkthis = db.select_all(stmt)
-        if chkthis is None:
-            pass
-        else:
-            for chk in chkthis:
-                if chk["IssueID"] in issID_to_ignore:
+    if not pause_status:
+        for table, matches in ((issues, d_issues), (annuals, d_annuals)):
+            matched_ids = {row["IssueID"] for row in matches}
+            stmt = select(table.c.IssueID, table.c.Location).where(
+                table.c.ComicID == ComicID, table.c.Status == "Downloaded"
+            )
+            if table is annuals:
+                stmt = stmt.where(table.c.Deleted != 1)
+            missing = []
+            for row in db.select_all(stmt):
+                if row["IssueID"] in matched_ids:
                     continue
-
-                old_status = chk["Status"]
-
-                if pause_status:
-                    issStatus = old_status
-                    logger.fdebug(
-                        "[PAUSE_ISSUE_CHECK_STATUS_CHECK] series is paused, keeping status of %s for issue #%s"
-                        % (issStatus, chk["Issue_Number"])
-                    )
-                else:
-                    if old_status == "Downloaded" and left_behind(chk):
-                        retainedfiles += 1
-                        continue
-                    if old_status == "Downloaded":
-                        issStatus = "Archived"
-                    else:
-                        continue
-                update_iss.append({"Status": issStatus, "IssueID": chk["IssueID"]})
-
-    for genlist in common_utilities.chunker(annID_to_ignore, 200):
-        stmt = select(annuals).where(
-            (annuals.c.ComicID == genlist[0]) & (annuals.c.Deleted != 1) & (annuals.c.IssueID.notin_(genlist[1:]))
-        )
-        chkthis = db.select_all(stmt)
-        if chkthis is None:
-            pass
-        else:
-            for chk in chkthis:
-                if chk["IssueID"] in annID_to_ignore:
+                if retained and has_verified_library_file(None, row["Location"], retained):
+                    retainedfiles += 1
                     continue
-
-                old_status = chk["Status"]
-
-                if pause_status:
-                    issStatus = old_status
-                    logger.fdebug(
-                        "[PAUSE_ANNUAL_CHECK_STATUS_CHECK] series is paused, keeping status of %s for issue #%s"
-                        % (issStatus, chk["Issue_Number"])
-                    )
-                else:
-                    if old_status == "Downloaded" and left_behind(chk):
-                        retainedfiles += 1
-                        continue
-                    if old_status == "Downloaded":
-                        issStatus = "Archived"
-                    else:
-                        continue
-                update_ann.append({"Status": issStatus, "IssueID": chk["IssueID"]})
-
-    logger.fdebug("[nothaves] issue_status_generation_time_taken: %s" % (datetime.datetime.now() - u_start))
-
-    if any([len(update_iss) > 0, len(update_ann) > 0]):
-        r_start = datetime.datetime.now()
-        _bulk_update_issue_rows(issues, update_iss, ("Status",))
-        _bulk_update_issue_rows(annuals, update_ann, ("Status",))
-        logger.fdebug("[nothaves] issue_status_writing took %s" % (datetime.datetime.now() - r_start))
-        logger.info(
-            "%s Updated the status of %s issues for %s (%s) that were not found."
-            % (module, len(update_iss), rescan["ComicName"], rescan["ComicYear"])
-        )
-    havefiles += retainedfiles
+                missing.append({"IssueID": row["IssueID"], "Status": "Archived"})
+            if missing:
+                _bulk_update_issue_rows(table, missing, ("Status",), comic_id=ComicID)
+                logger.info(
+                    "%s Archived %s missing %s for %s" % (module, len(missing), table.name, rescan["ComicName"])
+                )
+    havefiles += forced_count + retainedfiles
     logger.info("%s Total files located: %s" % (module, havefiles))
 
     foundcount = havefiles
@@ -1055,85 +938,6 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                 "%s Adjusting have total to %s because of %s Snatched files." % (module, havefiles, snatchedcount)
             )
 
-    cnt = 0
-    downchk = None
-    for genlist in common_utilities.chunker(issID_to_ignore, 200):
-        stmt = select(issues).where(
-            (issues.c.Status == "Downloaded")
-            & (issues.c.ComicID == genlist[0])
-            & (issues.c.IssueID.notin_(genlist[1:]))
-        )
-        rows = db.select_all(stmt)
-        for r in rows:
-            r["type"] = 0
-        if cnt == 0:
-            downchk = rows
-        else:
-            downchk += rows
-        cnt += 1
-    cnt = 0
-    for genlist in common_utilities.chunker(annID_to_ignore, 200):
-        stmt = select(annuals).where(
-            (annuals.c.Status == "Downloaded")
-            & (annuals.c.ComicID == genlist[0])
-            & (annuals.c.Deleted != 1)
-            & (annuals.c.IssueID.notin_(genlist[1:]))
-        )
-        rows = db.select_all(stmt)
-        for r in rows:
-            r["type"] = 1
-        if any([cnt == 0, downchk is None]):
-            downchk = rows
-        else:
-            downchk += rows
-        cnt += 1
-
-    if downchk is None:
-        pass
-    else:
-        archivedissues = 0
-        dvalues = []
-
-        for down in downchk:
-            if left_behind(down):
-                continue
-            if down["type"] == 1:
-                dtable = "annuals"
-            else:
-                dtable = "issues"
-
-            if down["Location"] is None:
-                logger.fdebug(
-                    "%s Location does not exist which means file was not downloaded"
-                    " successfully, or was moved." % (module)
-                )
-                controlValue = {"IssueID": down["IssueID"]}
-                newValue = {"Status": "Archived"}
-                db.upsert(dtable, newValue, controlValue)
-                archivedissues += 1
-            else:
-                tmp_location = [x["ComicLocation"] for x in fc["comiclist"] if x["ComicFilename"] == down["Location"]]
-                if not tmp_location:
-                    logger.info(
-                        "[%s] Changing status of #%s from Downloaded to Archived -"
-                        " cannot locate file %s" % (down["Issue_Number"], down["IssueID"], down["Location"])
-                    )
-                    try:
-                        controlValue = {"IssueID": down["IssueID"]}
-                        newValue = {"Status": "Archived"}
-                        logger.info("[%s] %s : %s" % (dtable, newValue, controlValue))
-                        db.upsert(dtable, newValue, controlValue)
-                    except Exception as e:
-                        logger.error("error: %s" % e)
-                    archivedissues += 1
-
-        if archivedissues > 0:
-            logger.fdebug(
-                "%s I have changed the status of %s issues to a status of Archived,"
-                " as I now cannot locate them in the series directory." % (module, len(dvalues))
-            )
-        havefiles = havefiles + archivedissues
-
     combined_total = iscnt + anncnt
     if runtime.current().config.IGNORE_TOTAL:
         ignoresa_row = db.select_one(
@@ -1165,7 +969,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
         havefiles = havefiles - arcfiles
 
     totals(ComicID, havefiles, combined_total, module, recheck=recheck)
-    totalarc = arcfiles + archivedissues
+    totalarc = arcissues_cnt + arcannuals_cnt
 
     if runtime.current().config.ENFORCE_PERMS:
         logger.fdebug(module + " Ensuring permissions/ownership enforced for series: " + rescan["ComicName"])

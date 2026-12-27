@@ -14,7 +14,11 @@ const pages = [
   { path: "/releases", ready: "Releases" },
   { path: "/activity", ready: "Activity" },
   { path: "/settings", ready: "Settings" },
-  { path: "/settings?section=downloads", ready: "Settings" },
+  {
+    path: "/settings?section=clients",
+    ready: "Settings",
+    section: "Download clients",
+  },
   { path: "/series/a11y", ready: "Accessible Adventures", heading: true },
 ];
 
@@ -82,6 +86,15 @@ for (const layout of layouts) {
           ? page.getByRole("heading", { name: target.ready })
           : page.getByText(target.ready).first();
       await expect(ready).toBeVisible();
+      if (target.section) {
+        await expect(
+          page
+            .locator(
+              'button[aria-current="page"]:visible, button[aria-pressed="true"]:visible',
+            )
+            .filter({ hasText: target.section }),
+        ).toBeVisible();
+      }
       await page.waitForLoadState("networkidle");
 
       const results = await new AxeBuilder({ page }).withTags(TAGS).analyze();

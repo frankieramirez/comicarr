@@ -34,7 +34,6 @@ export function useKeyboardShortcuts(): void {
 
         if (searchInput) {
           searchInput.focus();
-          console.log("[Keyboard] Focused search input");
         }
         return;
       }
@@ -42,28 +41,8 @@ export function useKeyboardShortcuts(): void {
       if (e.key === "Escape") {
         if (isTyping && activeElement) {
           activeElement.blur();
-          console.log("[Keyboard] Blurred active input");
           return;
         }
-
-        const openDialog = document.querySelector(
-          '[role="dialog"][data-state="open"]',
-        );
-        if (openDialog) {
-          const closeButton =
-            openDialog.querySelector<HTMLButtonElement>(
-              'button[aria-label*="Close"]',
-            ) ||
-            openDialog.querySelector<HTMLButtonElement>(
-              "button[data-dismiss]",
-            ) ||
-            openDialog.querySelector<HTMLButtonElement>("button.close");
-          if (closeButton) {
-            closeButton.click();
-            console.log("[Keyboard] Closed dialog");
-          }
-        }
-        return;
       }
 
       if (
@@ -79,13 +58,8 @@ export function useKeyboardShortcuts(): void {
 
     window.addEventListener("keydown", handleKeyDown);
 
-    console.log(
-      '[Keyboard] Shortcuts enabled: "/" to focus search, "Esc" to close dialogs',
-    );
-
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
-      console.log("[Keyboard] Shortcuts disabled");
     };
   }, []);
 }

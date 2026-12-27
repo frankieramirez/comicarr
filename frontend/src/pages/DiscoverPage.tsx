@@ -204,7 +204,6 @@ export default function DiscoverPage() {
               onClick={() =>
                 void (refresh.isError ? handleRefresh() : refetch())
               }
-              disabled={refresh.isPending}
               className="mt-3"
             >
               <Trans>Retry</Trans>

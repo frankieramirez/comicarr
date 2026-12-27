@@ -114,3 +114,13 @@ def test_moving_the_library_onto_the_import_folder_is_refused(tmp_path):
 
     assert result["success"] is False
     assert "Import folder cannot be inside" in result["error"]
+
+
+def test_an_import_folder_at_the_filesystem_root_is_refused(tmp_path):
+    ctx = _ctx(destination=str(tmp_path))
+    ctx.config.IMPORT_DIR = None
+
+    result = system_service.update_config(ctx, {"import_dir": tmp_path.anchor})
+
+    assert result == {"success": False, "error": "Import folder cannot be inside, or contain, %s" % tmp_path}
+    ctx.config.apply_transaction.assert_not_called()

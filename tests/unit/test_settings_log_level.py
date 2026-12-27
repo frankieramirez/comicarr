@@ -81,7 +81,6 @@ def _make_save(tmp_path, monkeypatch):
         return system_service.update_config(ctx, key_values)
 
     save.config = config
-    save.ctx = ctx
     return save
 
 

@@ -14,27 +14,6 @@ import { http, HttpResponse } from "msw";
 import { createTestQueryClient, render, screen, within } from "../test-utils";
 import DashboardPage from "@/pages/DashboardPage";
 
-/** Enough of `GET /api/search/health` for the band to resolve to "healthy". */
-const HEALTHY_HEALTH = {
-  viable_route: true,
-  routes: {
-    nzb: {
-      ready: true,
-      reason: "ready",
-      downstream: "sabnzbd",
-      providers: [
-        { name: "nzbgeek", kind: "newznab", blocked: false, attempted: true },
-      ],
-    },
-  },
-  workers: { search: { state: "idle", alive: true, healthy: true } },
-  maintenance: { blocked: false },
-  blocked_producer_count: 0,
-  providers: [
-    { provider: "nzbgeek", lastrun: Math.floor(Date.now() / 1000) - 720 },
-  ],
-};
-
 function LocationProbe() {
   return <div data-testid="location">{useLocation().pathname}</div>;
 }
@@ -132,7 +111,6 @@ describe("DashboardPage", () => {
 
     // Failure and success share the timeline; failure uses the "Couldn't" voice.
     expect(await screen.findByText(/Couldn't grab/)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Saga #12" })).toBeTruthy();
     expect(screen.getByText(/Imported/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Spider-Man #1" })).toBeTruthy();
 
@@ -492,7 +470,6 @@ describe("DashboardPage", () => {
 
   it("orders the page by the priority of questions", async () => {
     server.use(
-      http.get("/api/search/health", () => HttpResponse.json(HEALTHY_HEALTH)),
       http.get("/api/ai/status", () =>
         HttpResponse.json({ configured: true, circuit_state: "closed" }),
       ),

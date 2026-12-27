@@ -120,13 +120,6 @@ class carePackage(object):
         vers_vals = versioncheck.versionload(cli_values=self.pass_thru_vals, carepackage_call=True)
         self.filename = os.path.join(self.log_dir, "ComicarrRunningEnvironment.txt")
         logger.info("vers_vals: %s" % (vers_vals,))
-        if not vers_vals:
-            vers_vals = {
-                "current_branch": runtime.current().config.GIT_BRANCH,
-                "current_version": runtime.current().current_version,
-                "current_version_name": runtime.current().current_version_name,
-                "current_release_name": runtime.current().current_release_name,
-            }
 
         if vers_vals["current_branch"] == "master" and vers_vals["current_version_name"] is not None:
             panic_name = "carepackage_%s.zip" % (vers_vals["current_version_name"])

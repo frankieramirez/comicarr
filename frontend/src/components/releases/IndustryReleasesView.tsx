@@ -616,7 +616,6 @@ function WeeklyTable({
     try {
       await queueIssue.mutateAsync(issue.library_issue_id);
       queryClient.invalidateQueries({ queryKey: ["weekly"] });
-      queryClient.invalidateQueries({ queryKey: ["upcoming"] });
       addToast({
         type: "success",
         message: t`${ph({ series: issue.COMIC })} ${ph({ release: releaseLabel(issue) })} is Wanted.`,

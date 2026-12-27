@@ -30,9 +30,6 @@ rss_lock = threading.Lock()
 
 
 class tehMain:
-    def __init__(self):
-        pass
-
     def run(self, forcerss=None):
         with rss_lock:
             firstrun = "no"

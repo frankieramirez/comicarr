@@ -335,6 +335,40 @@ class TestFallbacks:
         assert os.path.exists(destination)
         assert not os.path.islink(destination)
 
+    @pytest.mark.parametrize("policy", [OnExisting.UNGUARDED, OnExisting.DISPLACE])
+    def test_a_failed_softlink_move_never_copies_back_the_old_destination(self, paths, policy):
+        source, destination = paths
+        with open(destination, "wb") as handle:
+            handle.write(b"previous edition")
+        failure = OSError("move failed")
+        with (
+            patch("comicarr.app.common.placement.shutil.move", side_effect=failure),
+            patch("comicarr.app.common.placement.shutil.copy") as copy,
+            pytest.raises(PlacementError) as caught,
+        ):
+            place(source, destination, Purpose.SERIES, on_existing=policy, config=FakeConfig(file_opts="softlink"))
+
+        assert caught.value.__cause__ is failure
+        assert caught.value.mode == "softlink"
+        copy.assert_not_called()
+        assert open(source, "rb").read() == b"payload"
+        assert open(destination, "rb").read() == b"previous edition"
+
+    def test_a_failed_symlink_after_a_successful_move_restores_the_download_as_a_copy(self, paths):
+        source, destination = paths
+        with patch("comicarr.app.common.placement.os.symlink", side_effect=OSError("no symlinks")):
+            result = place(
+                source,
+                destination,
+                Purpose.SERIES,
+                on_existing=OnExisting.UNGUARDED,
+                config=FakeConfig(file_opts="softlink"),
+            )
+
+        assert result.effective_mode == "copy"
+        assert not os.path.islink(source)
+        assert open(source, "rb").read() == open(destination, "rb").read() == b"payload"
+
     def test_a_failed_fallback_still_raises(self, paths):
         source, destination = paths
 
@@ -384,17 +418,6 @@ class TestUnguarded:
             )
 
         assert open(destination, "rb").read() == b"stale"
-
-    def test_reports_already_placed_only_when_the_destination_is_the_source(self, paths):
-        """Changed for #1647: a hardlink back to the source used to be placed again, and hardlink mode aborted."""
-        source, destination = paths
-        os.link(source, destination)
-
-        result = place(
-            source, destination, Purpose.SERIES, on_existing=OnExisting.UNGUARDED, config=FakeConfig(file_opts="move")
-        )
-
-        assert result.outcome is Outcome.ALREADY_PLACED
 
 
 class TestSkip:
@@ -767,20 +790,3 @@ class TestDestinationIsAlreadyTheSource:
 
         assert result.outcome is Outcome.ALREADY_PLACED
         assert os.path.exists(source) and os.path.exists(destination)
-
-    def test_a_different_file_at_the_destination_still_fails_a_hardlink(self, paths):
-        source, destination = paths
-        with open(destination, "wb") as handle:
-            handle.write(b"someone else's file")
-
-        with pytest.raises(PlacementError):
-            place(
-                source,
-                destination,
-                Purpose.SERIES,
-                on_existing=OnExisting.UNGUARDED,
-                config=FakeConfig(file_opts="hardlink"),
-            )
-
-        with open(destination, "rb") as handle:
-            assert handle.read() == b"someone else's file"

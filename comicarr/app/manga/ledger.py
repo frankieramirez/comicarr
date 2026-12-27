@@ -59,8 +59,6 @@ def volume_numbers_match(left, right):
 
     The same volume is written differently everywhere it appears: a release
     says ``v01``, the ledger stores ``1``, a pack range yields the integer 1.
-    Both sides are stripped of a leading volume marker and canonicalised
-    through :func:`normalize_volume_number` before comparison.
 
     Returns False whenever either side has no usable volume, so a parse
     failure can never be read as a match and claim an arbitrary volume.

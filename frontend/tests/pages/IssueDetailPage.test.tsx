@@ -101,7 +101,6 @@ describe("IssueDetailPage", () => {
     const seriesLinks = screen.getAllByRole("link", {
       name: "Absolute Batman",
     });
-    expect(seriesLinks.length).toBeGreaterThan(0);
     expect(
       seriesLinks.every(
         (link) => link.getAttribute("href") === "/library/series-9",

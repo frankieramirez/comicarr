@@ -87,9 +87,6 @@ describe("SeriesTable", () => {
     expect(
       screen.getByRole("img", { name: "Naruto" }).getAttribute("src"),
     ).toBe("/api/metadata/art/mal-13");
-    expect(
-      screen.getByRole("img", { name: "One Piece" }).getAttribute("src"),
-    ).not.toContain("uploads.mangadex.org");
   });
 
   it("opens the chapter and volume breakdown from the Have count", async () => {

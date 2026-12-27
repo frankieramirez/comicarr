@@ -21,7 +21,6 @@
 import os
 import re
 
-import feedparser as feedparser
 from sqlalchemy import select
 
 from comicarr.app.common import dates as common_dates
@@ -256,7 +255,6 @@ class FailedProcessor(object):
             else:
                 issueid = nzbiss["IssueID"]
                 logger.fdebug(module + " Issueid: " + str(issueid))
-                nzbiss["SARC"]
 
         else:
             issueid = self.issueid
@@ -332,7 +330,6 @@ class FailedProcessor(object):
             return self.queue.put(self.valreturn)
 
         comicid = issuenzb["ComicID"]
-        issuenzb["Issue_Number"]
         logger.info(
             module
             + " Successfully detected as : "
