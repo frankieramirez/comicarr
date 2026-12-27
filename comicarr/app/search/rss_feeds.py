@@ -546,6 +546,9 @@ def nzbdbsearch(
             seriesname_alt = snm["AlternateSearch"]
 
     if rsslist is not None:
+        if not rsslist:
+            return {"entries": []}
+
         _tmp_metadata = MetaData()
         variable_table = Table(
             "VariableTable",
