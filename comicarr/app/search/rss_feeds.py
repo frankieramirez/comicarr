@@ -172,12 +172,10 @@ def ddl(forcerss=False):
 
         results.append({"Title": title, "Size": tsize, "Link": id, "Site": "DDL(GetComics)", "Pubdate": updated})
 
-    logger.info("[DDL][RSS-RESULTS] %s" % (results,))
-    if len(results) > 0:
-        logger.info(
-            "[RSS][DDL] %s entries have been indexed and are now going to be stored for caching." % len(results)
-        )
-        rssdbupdate(results, len(results), "ddl")
+    count = len(results)
+    logger.info("[RSS][DDL] indexed=%d" % count)
+    if results:
+        rssdbupdate(results, count, "ddl")
 
     return
 
