@@ -15,12 +15,10 @@ and AFTER credential decryption, and BEFORE ``uvicorn.run()``. Re-drives every
 open pipeline_journal obligation through its remaining stages, exactly once,
 with no operator action. Idempotent and re-runnable.
 
-With ``background=True``, `snatched` rows that need an answer from a torrent or
-usenet client are resolved on a worker thread after the rest, so an unreachable
-client cannot delay the web server. Everything that would misread work started
-by a new request stays before ``uvicorn.run()``: the anchor scans, the snapshot,
-and `reserved`, post-processing and direct-download rows (see
-``_asks_download_client``).
+The web server starts only when the replay returns, so the replay can limit how
+long it waits for torrent and usenet clients in total (``client_seconds``). A
+row without an answer by then is treated like one whose client was unreachable:
+it stays open and ``inflight_sweep`` asks again.
 
 Module boundary: orchestration ONLY. journal.py owns the monotonic stage
 lattice / release_key derivation / terminal predicate; recovery_classify.py
@@ -39,12 +37,11 @@ never aborting the loop.
 """
 
 import time
-from contextlib import ExitStack
 
 from sqlalchemy import and_, or_, select
 
 from comicarr.app.attention import ManualReview, record
-from comicarr.app.core import db, logger, runtime, workers
+from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import ddl_info, nzblog, pipeline_journal, snatched, storyarcs
 from comicarr.app.downloads import journal, postprocessing, recovery_classify
 from comicarr.app.downloads.ddl_commands import DDLCommand, DDLCommandError
@@ -52,7 +49,9 @@ from comicarr.app.downloads.pp_commands import PostProcessCommandError, configur
 
 _ENQUEUE_THROTTLE_SECONDS = 0.05
 
-_MAINTENANCE_RETRY_SECONDS = 5
+# How long a start waits for all torrent and usenet clients together. A healthy
+# client answers in milliseconds; one that is down can hold each question for 30 s.
+STARTUP_CLIENT_SECONDS = 5
 
 _MAX_INLINE_PP_REDRIVE_PER_PASS = postprocessing._MAX_INLINE_PP_REDRIVE_PER_PASS
 
@@ -732,8 +731,8 @@ def _resolve_row(snapshot_row, probes=None, classify=None):
     cheap point lookup before acting (workers are live; skip if it advanced
     past the snapshot). Returns a short action string for logging/tests.
 
-    ``classify`` stands in for ``classify_details`` and may return None to
-    leave the row for the next start.
+    ``classify`` stands in for ``classify_details`` and may return None when
+    the client did not answer in time.
 
     Post-processing owns its recovery budget and checks fulfillment before
     charging expensive re-drives to that budget.
@@ -820,7 +819,9 @@ def _resolve_row(snapshot_row, probes=None, classify=None):
     classify = classify or recovery_classify.classify_details
     details = classify(row, probes=probes, payload=payload, keep_history=True)
     if details is None:
-        return "left-open"
+        _set_recheck(rkey, cur_stage, True)
+        logger.warn("[RECOVERY] %s: no answer from its download client yet; the in-flight sweep asks again." % rkey)
+        return "client-not-answered"
     verdict = details.get("verdict")
 
     # The client can take a minute to answer. A request, a sweep or a monitor
@@ -953,138 +954,37 @@ def _resolve_row(snapshot_row, probes=None, classify=None):
     return "unknown-unchanged"
 
 
-def _asks_download_client(row):
-    """Whether resolving this open row waits on a torrent or usenet client.
+def _classify_within(seconds):
+    """``classify_details`` that waits ``seconds`` in total for download clients.
 
-    Those rows are safe to resolve while requests are served: the row holds its
-    release key, so the same release cannot be grabbed again, and the in-flight
-    sweep already applies the same rules at any time. Direct downloads are not:
-    their verdict comes from the ``ddl_info`` status, which an operator's
-    requeue changes, so a late verdict could close the new attempt.
+    Asking changes nothing in Comicarr, so a question that takes too long is
+    left behind on its thread and its answer is dropped.
     """
-    if row.get("stage") != journal.SNATCHED:
-        return False
-    return recovery_classify.asks_download_client(row)
-
-
-def _classify_until(registry):
-    """``classify_details`` that gives up as soon as Comicarr is stopping.
-
-    A dead client can hold one question for 30 seconds or more, longer than
-    Docker waits before it kills a container. Asking changes nothing, so a stop
-    can leave the question behind; the row is asked about at the next start.
-    """
+    left = seconds
 
     def classify(row, **kwargs):
+        nonlocal left
+        if not recovery_classify.asks_download_client(row):
+            return recovery_classify.classify_details(row, **kwargs)
+        if left <= 0:
+            return None
         answer = []
-        asking = registry.start(
+        started = time.monotonic()
+        asking = runtime.current().background_workers.start(
             lambda: answer.append(recovery_classify.classify_details(row, **kwargs)),
             name="RECOVERY-ASK",
             daemon=True,
             drain=False,
         )
-        while asking.is_alive():
-            if registry.closing.is_set():
-                return None
-            asking.join(0.2)
-        return answer[0]
+        asking.join(left)
+        left -= time.monotonic() - started
+        return answer[0] if answer else None
 
     return classify
 
 
-def _replay_row(row, summary, probes, classify=None):
-    from comicarr.app.acquisition.maintenance import MaintenanceBlocked
-
-    rkey = row.get("release_key")
-    try:
-        action = _resolve_row(row, probes=probes, classify=classify)
-    except Exception as e:
-        if classify is not None and isinstance(e, MaintenanceBlocked):
-            raise  # The background worker tries the row again.
-        logger.error(
-            "[RECOVERY] row %s raised during replay — SKIPPED (resumable next start), loop continues: %s" % (rkey, e)
-        )
-        action = "error"
-    summary["actions"][action] = summary["actions"].get(action, 0) + 1
-    if action in (
-        "complete-pp-enqueued",
-        "downloaded-pp-enqueued",
-        "still-reenqueued",
-        "post_processing-redrive",
-    ):
-        time.sleep(_ENQUEUE_THROTTLE_SECONDS)
-
-
-def _grabbed_again(row, known):
-    """Whether this issue has an open download that began after the replay did."""
-    open_keys = db.select_all(
-        select(pipeline_journal.c.release_key)
-        .where(pipeline_journal.c.issueid == str(row.get("issueid")))
-        .where(pipeline_journal.c.stage.in_(journal.OPEN_STAGES))
-    )
-    return any(other["release_key"] not in known for other in open_keys)
-
-
-def _replay_client_rows(rows, known, summary, probes, registry):
-    """Resolve the rows left for the background, until done or shutting down.
-
-    A row is written under a maintenance lease, as in the live monitors,
-    because an operator can start maintenance now that requests are served. The
-    lease is given back while the client is asked: a dead client would hold up
-    maintenance, and a process killed while it waits would leave the lease open.
-    """
-    from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController
-
-    controller = MaintenanceController()
-    ask = _classify_until(registry)
-    closing = registry.closing
-
-    def replay(row, held):
-        def take_lease():
-            held.enter_context(
-                controller.lease(
-                    "startup-recovery", "download-monitor", entity_type="release", entity_id=row.get("release_key")
-                )
-            )
-
-        def classify(journal_row, **kwargs):
-            held.close()
-            details = ask(journal_row, **kwargs)
-            if details is None:
-                return None
-            take_lease()
-            if details["verdict"] == recovery_classify.GONE and _grabbed_again(journal_row, known):
-                # Failing this row would put the issue back on the wanted list
-                # while its new download is still running.
-                logger.info("[RECOVERY] %s was replaced by a newer download — left open." % row.get("release_key"))
-                return None
-            return details
-
-        take_lease()
-        _replay_row(row, summary, probes, classify)
-
-    for row in rows:
-        while not closing.is_set():
-            try:
-                with ExitStack() as held:
-                    replay(row, held)
-                break
-            except MaintenanceBlocked:
-                closing.wait(_MAINTENANCE_RETRY_SECONDS)
-            except Exception as e:
-                logger.error(
-                    "[RECOVERY] no maintenance lease for %s — SKIPPED (resumable next start): %s"
-                    % (row.get("release_key"), type(e).__name__)
-                )
-                break
-        if closing.is_set():
-            logger.info("[RECOVERY] Shutting down; unresolved rows are replayed at the next start.")
-            return
-    logger.info("[RECOVERY] Startup recovery replay complete: %s" % summary)
-
-
 @postprocessing._recovery_pass
-def replay_pipeline(probes=None, background=False):
+def replay_pipeline(probes=None, client_seconds=None):
     """Idempotent, re-runnable startup recovery replay. Invoked from
     Comicarr.py AFTER lifecycle.start() returns (init_lock released) and AFTER
     credential decryption, BEFORE uvicorn.run(). Does NOT acquire init_lock
@@ -1093,8 +993,9 @@ def replay_pipeline(probes=None, background=False):
     `probes` (test seam): forwarded verbatim to recovery_classify.classify so
     integration tests can inject fake downloader clients without network.
 
-    `background`: resolve the rows that ask a download client on a worker
-    thread instead of before returning. Needs the runtime factory to have run.
+    `client_seconds`: the longest this waits for torrent and usenet clients in
+    total. None waits for every answer, which a caller needs while
+    post-processing is off: ``inflight_sweep`` does not run then.
 
     Returns a small summary dict (counts) for logging/tests.
     """
@@ -1155,24 +1056,26 @@ def replay_pipeline(probes=None, background=False):
     summary["open"] = len(snapshot)
     logger.info("[RECOVERY] %d open obligation(s) to resolve." % len(snapshot))
 
-    client_rows = []
+    classify = None if client_seconds is None else _classify_within(client_seconds)
     for snapshot_row in snapshot:
-        if background and _asks_download_client(snapshot_row):
-            client_rows.append(snapshot_row)
-        else:
-            _replay_row(snapshot_row, summary, probes)
-
-    if client_rows:
-        registry = runtime.current().background_workers
-        logger.info("[RECOVERY] Asking download clients about %d download(s) in the background." % len(client_rows))
-        workers.start_background_thread(
-            _replay_client_rows,
-            args=(client_rows, {row["release_key"] for row in snapshot}, summary, probes, registry),
-            name="RECOVERY",
-            daemon=True,
-            registry=registry,
-        )
-        return summary
+        rkey = snapshot_row.get("release_key")
+        try:
+            action = _resolve_row(snapshot_row, probes=probes, classify=classify)
+        except Exception as e:
+            logger.error(
+                "[RECOVERY] row %s raised during replay — SKIPPED (resumable "
+                "next start), loop continues: %s" % (rkey, e)
+            )
+            summary["actions"]["error"] = summary["actions"].get("error", 0) + 1
+            continue
+        summary["actions"][action] = summary["actions"].get(action, 0) + 1
+        if action in (
+            "complete-pp-enqueued",
+            "downloaded-pp-enqueued",
+            "still-reenqueued",
+            "post_processing-redrive",
+        ):
+            time.sleep(_ENQUEUE_THROTTLE_SECONDS)
 
     logger.info("[RECOVERY] Startup recovery replay complete: %s" % summary)
     return summary

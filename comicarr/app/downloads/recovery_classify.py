@@ -653,8 +653,8 @@ def _resolve_downloader(row, payload=None):
 
 
 def asks_download_client(row):
-    """Whether this row's built-in probe talks to a torrent or usenet client."""
-    return _DEFAULT_PROBES.get(_resolve_downloader(row)) not in (None, _probe_ddl)
+    """Whether classifying this row asks a torrent or usenet client."""
+    return str(_resolve_downloader(row)).lower() != "ddl"
 
 
 def classify_details(row, probes=None, payload=None, keep_history=False):

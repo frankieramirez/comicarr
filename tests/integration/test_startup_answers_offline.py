@@ -9,6 +9,7 @@
 
 """The real process answers HTTP while every outside service accepts and never replies."""
 
+import json
 import os
 import socket
 import subprocess
@@ -18,6 +19,11 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+from sqlalchemy import create_engine, insert
+
+from comicarr.app.core.schema import upgrade_database
+from comicarr.app.core.tables import pipeline_journal
+from comicarr.app.downloads import journal
 
 ROOT = Path(__file__).resolve().parents[2]
 BOOT_LIMIT_SECONDS = 90
@@ -38,9 +44,31 @@ def _free_port():
         return probe.getsockname()[1]
 
 
+def _seed_open_downloads(database, count):
+    """Unfinished SABnzbd downloads; each one unanswered holds a start for 30 seconds."""
+    engine = create_engine("sqlite:///%s" % database)
+    upgrade_database(engine)
+    with engine.begin() as conn:
+        for number in range(count):
+            conn.execute(
+                insert(pipeline_journal).values(
+                    release_key="%s|prov" % number,
+                    stage=journal.SNATCHED,
+                    stage_rank=journal.stage_rank(journal.SNATCHED),
+                    issueid=str(number),
+                    provider="prov",
+                    downloader_type="sabnzbd",
+                    payload_json=json.dumps({"nzo_id": "SABnzbd_nzo_%s" % number, "route": "sabnzbd"}),
+                    updated_date="2026-01-01 00:00:00",
+                )
+            )
+    engine.dispose()
+
+
 def test_the_web_server_starts_while_outside_services_hang(silent_service, tmp_path):
     silent, listener = silent_service
     port = _free_port()
+    _seed_open_downloads(tmp_path / "comicarr.db", 4)
     (tmp_path / "config.ini").write_text(
         "[Client]\nnzb_downloader = 0\n\n[SABnzbd]\nsab_host = %s\nsab_apikey = %s\n" % (silent, "k" * 32),
         encoding="utf-8",
@@ -76,6 +104,8 @@ def test_the_web_server_starts_while_outside_services_hang(silent_service, tmp_p
             except OSError:
                 time.sleep(0.1)
         assert status == 200, log.read_text(encoding="utf-8", errors="replace")[-3000:]
+
+        assert log.read_text(encoding="utf-8", errors="replace").count("no answer from its download client yet") == 4
 
         # Both start-up requests were sent and are still waiting.
         asked = set()

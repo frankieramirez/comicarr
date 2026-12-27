@@ -107,7 +107,7 @@ def test_remote_checks_do_not_block_and_do_not_hold_up_a_stop(ctx, monkeypatch):
     lifecycle.start_remote_checks()
     try:
         assert asked["imprints"].wait(10) and asked["sab"].wait(10)
-        # Still waiting for both answers, and the shutdown drain has nothing to join.
+        # Still waiting for both answers, and a stop has nothing to join.
         assert ctx.config.SAB_VERSION is None
         assert ctx.background_workers.close() == ()
     finally:

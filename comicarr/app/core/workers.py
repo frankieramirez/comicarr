@@ -39,8 +39,7 @@ class BackgroundWorkerRegistry:
     def __init__(self):
         self._lock = threading.RLock()
         self._workers = set()
-        # Set once the registry stops taking work; a long worker checks it between items.
-        self.closing = threading.Event()
+        self._accepting = True
 
     def start(self, target: Callable, *, args=(), kwargs=None, name=None, daemon=None, drain=True):
         """Register a thread before starting it and retire it on completion.
@@ -64,7 +63,7 @@ class BackgroundWorkerRegistry:
 
         worker = threading.Thread(target=run, name=name, daemon=daemon)
         with self._lock:
-            if self.closing.is_set():
+            if not self._accepting:
                 raise RuntimeError("background worker registry is closed for shutdown")
             if drain:
                 self._workers.add(worker)
@@ -79,7 +78,7 @@ class BackgroundWorkerRegistry:
         """Atomically reject new work and return the workers to drain."""
 
         with self._lock:
-            self.closing.set()
+            self._accepting = False
             return self.snapshot()
 
     def submit(self, executor, target: Callable, *, args=(), kwargs=None, name=None):
@@ -97,7 +96,7 @@ class BackgroundWorkerRegistry:
                 raise
 
         with self._lock:
-            if self.closing.is_set():
+            if not self._accepting:
                 raise RuntimeError("background worker registry is closed for shutdown")
             future = executor.submit(run)
             worker = _FutureWorker(future, worker_name)
