@@ -1556,6 +1556,10 @@ msgstr "Added story arc {label}"
 msgid "Added unmonitored. No downloads will start. Files stay pending until metadata and every issue are matched."
 msgstr "Added unmonitored. No downloads will start. Files stay pending until metadata and every issue are matched."
 
+#: src/pages/ActivityPage.tsx
+msgid "Adding"
+msgstr "Adding"
+
 #: src/components/releases/IndustryReleasesView.tsx
 msgid "Adding {COMIC}"
 msgstr "Adding {COMIC}"
@@ -4761,18 +4765,6 @@ msgstr "Import my library and settings."
 msgid "Import Selected ({count})"
 msgstr "Import Selected ({count})"
 
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} {type} series. The library has been refreshed."
-msgstr "Imported {imported} {type} series. The library has been refreshed."
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} comic series"
-msgstr "Imported {imported} comic series"
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} manga series"
-msgstr "Imported {imported} manga series"
-
 #: src/components/activity/timeline/sentences.ts
 msgid "Imported {label}"
 msgstr "Imported {label}"
@@ -7222,6 +7214,18 @@ msgstr "Queue handoff retry completed"
 #: src/lib/wantedAnnotation.ts
 msgid "Queued"
 msgstr "Queued"
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} {type} series. They are being added in the background, and you can leave this page. Progress and failures are in <0>Activity</0>."
+msgstr "Queued {queued} {type} series. They are being added in the background, and you can leave this page. Progress and failures are in <0>Activity</0>."
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} comic series to import"
+msgstr "Queued {queued} comic series to import"
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} manga series to import"
+msgstr "Queued {queued} manga series to import"
 
 #: src/pages/ActivityPage.tsx
 msgid "Queued and downloading direct downloads will appear here; failures stay visible for review."

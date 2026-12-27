@@ -266,7 +266,7 @@ function refetchWhileScanning(query: {
   return query.state.data?.status === "scanning" ? 2000 : false;
 }
 
-function clearImportedScanResults(
+function clearQueuedScanResults(
   queryClient: QueryClient,
   queryKey: readonly ["comicScanProgress" | "mangaScanProgress"],
 ) {
@@ -274,7 +274,6 @@ function clearImportedScanResults(
     current ? { ...current, results: null, scan_id: null } : current,
   );
   queryClient.invalidateQueries({ queryKey });
-  queryClient.invalidateQueries({ queryKey: ["series"] });
 }
 
 export function useMangaScanProgress(): UseQueryResult<MangaScanProgress> {
@@ -288,8 +287,7 @@ export function useMangaScanProgress(): UseQueryResult<MangaScanProgress> {
 
 interface ScanConfirmResponse {
   success: boolean;
-  imported: number;
-  errors: { comicid: string; error: string }[];
+  queued: number;
 }
 
 export function useMangaScanConfirm(): UseMutationResult<
@@ -305,7 +303,7 @@ export function useMangaScanConfirm(): UseMutationResult<
         selected_ids: selectedIds,
       }),
     onSuccess: () => {
-      clearImportedScanResults(queryClient, ["mangaScanProgress"]);
+      clearQueuedScanResults(queryClient, ["mangaScanProgress"]);
     },
   });
 }
@@ -355,7 +353,7 @@ export function useComicScanConfirm(): UseMutationResult<
         selected_ids: selectedIds,
       }),
     onSuccess: () => {
-      clearImportedScanResults(queryClient, ["comicScanProgress"]);
+      clearQueuedScanResults(queryClient, ["comicScanProgress"]);
     },
   });
 }

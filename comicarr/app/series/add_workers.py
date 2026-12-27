@@ -85,9 +85,56 @@ def run_mass_add_queue(seriesQueue, issueWantQueue):
             time.sleep(1)
             issueItem = issueWantQueue.get(True)
             comic_add.mark_issue_wanted(issueItem)
+        elif (imported := _next_library_import()) is not None:
+            _add_library_import(imported)
         elif mass_add_worker_should_retire(seriesQueue, issueWantQueue):
             break
     return False
+
+
+def _next_library_import():
+    """The next series a library import is waiting to add, or ``None``."""
+    from comicarr.app.acquisition.runs import RunLedger
+
+    try:
+        return RunLedger().next_accepted_item("add")
+    except Exception as e:
+        logger.error("[MASS-ADD] Unable to read the waiting library imports: %s" % e)
+        return None
+
+
+def _add_library_import(item):
+    """Add one series a library import picked, and record how it went."""
+    from comicarr.app.acquisition.models import ItemOutcome
+    from comicarr.app.acquisition.runs import RunLedger
+    from comicarr.app.series.queries import is_failed_add_placeholder
+
+    comicid, name = item["entity_id"], item["payload"]["comicname"]
+    try:
+        ledger = RunLedger()
+        if not ledger.claim_item(item["run_id"], "series", comicid):
+            return
+        logger.info("[MASS-ADD] Now adding %s [%s] from a library import" % (name, comicid))
+        failure = None
+        try:
+            result = comic_add.add_comic(comicid)
+            status = result.get("status") if isinstance(result, dict) else None
+            if status != "complete":
+                failure = (status and result.get("error")) or "The add did not finish. See the server log for details."
+                # A failed metadata fetch and a refused duplicate already told the operator.
+                if status != "duplicate" and not is_failed_add_placeholder(comicid):
+                    emit_add_activity("failed", comicid, comicname=name, reason_detail=failure)
+        except Exception as e:
+            failure = str(e) or type(e).__name__
+            emit_add_activity("failed", comicid, comicname=name, reason_detail=failure)
+        if failure:
+            logger.error("[MASS-ADD] Failed adding %s [%s]: %s" % (name, comicid, failure))
+        outcome = ItemOutcome.FAILED if failure else ItemOutcome.SUCCEEDED
+        ledger.record_outcome(item["run_id"], "series", comicid, outcome, reason=failure)
+    except Exception as e:
+        logger.error("[MASS-ADD] Unable to record the library import of %s [%s]: %s" % (name, comicid, e))
+        # An unclaimed series is picked again at once, so do not spin on a failing database.
+        time.sleep(3)
 
 
 _MASS_ADD_WORKER_LOCK = threading.RLock()
@@ -101,13 +148,19 @@ def mass_add_worker_should_retire(series_queue, issue_queue):
     then sit on the queue with no worker to run it (#1322).
     """
     with _MASS_ADD_WORKER_LOCK:
-        if not series_queue.empty() or not issue_queue.empty():
+        if not series_queue.empty() or not issue_queue.empty() or _next_library_import() is not None:
             return False
         ctx = _mass_add_runtime_context()
         worker = ctx.mass_add_pool if ctx is not None else runtime.current().mass_add_pool
         if worker is threading.current_thread():
             _set_mass_add_pool(ctx, None)
         return True
+
+
+def _mass_add_worker_alive():
+    ctx = _mass_add_runtime_context()
+    pool = ctx.mass_add_pool if ctx is not None else runtime.current().mass_add_pool
+    return pool is not None and getattr(pool, "is_alive", lambda: False)()
 
 
 def queue_series_adds(serieslist):
@@ -123,8 +176,7 @@ def queue_series_adds(serieslist):
         for series in serieslist:
             add_list.put(series)
 
-        pool = ctx.mass_add_pool if ctx is not None else runtime.current().mass_add_pool
-        if pool is not None and getattr(pool, "is_alive", lambda: False)():
+        if _mass_add_worker_alive():
             logger.info(
                 "[MASS-ADD] Mass-add thread already running. Adding an additional %s items to existing queue"
                 % len(serieslist)
@@ -135,6 +187,56 @@ def queue_series_adds(serieslist):
         pool = threading.Thread(target=run_mass_add_queue, args=(add_list, issue_watch_list), name="mass-add")
         _set_mass_add_pool(ctx, pool)
         pool.start()
+
+
+def queue_library_import(serieslist):
+    """Record the series a library import picked and let the mass-add worker add them.
+
+    They wait in the run ledger instead of ``add_list``, so a restart does not
+    lose them and a single add made meanwhile does not wait behind them.
+    """
+    from comicarr.app.acquisition.models import DispatchState
+    from comicarr.app.acquisition.runs import RunLedger
+
+    ledger = RunLedger()
+    with _MASS_ADD_WORKER_LOCK:
+        waiting = {item["entity_id"] for item in ledger.list_recoverable_items("add")}
+        payloads = [series for series in serieslist if series["comicid"] not in waiting]
+        if payloads:
+            run_id = str(uuid.uuid4())
+            ledger.create_run(run_id, command_kind="add", trigger="library_import", scope_type="series_batch")
+            ledger.accept_series(run_id, payloads)
+            ledger.record_dispatch(run_id, DispatchState.ACCEPTED)
+        # Adds nothing to add_list; starts the worker when none is running.
+        queue_series_adds([])
+
+
+def resume_library_imports():
+    """After a restart, carry on with the library imports that had not finished."""
+    from comicarr.app.acquisition.models import ItemOutcome
+    from comicarr.app.acquisition.runs import RunLedger
+
+    ledger = RunLedger()
+    with _MASS_ADD_WORKER_LOCK:
+        if _mass_add_worker_alive():
+            return 0
+        resumed = 0
+        for item in ledger.list_recoverable_items("add"):
+            if item["state"] == ItemOutcome.RUNNING.value:
+                # Only the series being added can be what keeps stopping the process.
+                if not ledger.claim_recovery(item):
+                    emit_add_activity(
+                        "failed",
+                        item["entity_id"],
+                        comicname=item["payload"]["comicname"],
+                        reason_detail="Comicarr stopped several times while adding this series.",
+                    )
+                    continue
+                ledger.record_requeue(item["run_id"], "series", item["entity_id"], reason="worker restart", replay=True)
+            resumed += 1
+        if resumed:
+            queue_series_adds([])
+    return resumed
 
 
 def queue_issue_wants(issuelist):

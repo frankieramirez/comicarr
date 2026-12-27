@@ -1557,6 +1557,10 @@ msgstr "已添加故事线 {label}"
 msgid "Added unmonitored. No downloads will start. Files stay pending until metadata and every issue are matched."
 msgstr "已添加但不监控。不会开始下载。在元数据和每一期都匹配之前，文件保持待处理。"
 
+#: src/pages/ActivityPage.tsx
+msgid "Adding"
+msgstr "添加中"
+
 #: src/components/releases/IndustryReleasesView.tsx
 msgid "Adding {COMIC}"
 msgstr "正在添加{COMIC}"
@@ -4762,18 +4766,6 @@ msgstr "导入我的书库和设置。"
 msgid "Import Selected ({count})"
 msgstr "导入所选（{count}）"
 
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} {type} series. The library has been refreshed."
-msgstr "已导入 {imported} 个{type}系列。书库已刷新。"
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} comic series"
-msgstr "已导入 {imported} 个漫画系列"
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} manga series"
-msgstr "已导入 {imported} 个日漫系列"
-
 #: src/components/activity/timeline/sentences.ts
 msgid "Imported {label}"
 msgstr "已导入 {label}"
@@ -7223,6 +7215,18 @@ msgstr "队列交接重试已完成"
 #: src/lib/wantedAnnotation.ts
 msgid "Queued"
 msgstr "已加入队列"
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} {type} series. They are being added in the background, and you can leave this page. Progress and failures are in <0>Activity</0>."
+msgstr "已将 {queued} 个{type}系列加入队列。系列正在后台添加，你可以离开此页面。进度和失败情况见<0>活动</0>。"
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} comic series to import"
+msgstr "已将 {queued} 个漫画系列加入导入队列"
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} manga series to import"
+msgstr "已将 {queued} 个日漫系列加入导入队列"
 
 #: src/pages/ActivityPage.tsx
 msgid "Queued and downloading direct downloads will appear here; failures stay visible for review."

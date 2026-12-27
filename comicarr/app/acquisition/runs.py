@@ -50,6 +50,7 @@ PAYLOAD_FIELDS = {
             "manual_comicid",
         }
     ),
+    "add": frozenset({"comicid", "comicname", "seriesyear"}),
 }
 
 
@@ -358,6 +359,46 @@ class RunLedger:
         run = self.get_run(run_id)
         _emit_run_completion_safe(run)
         return run
+
+    def accept_series(self, run_id, payloads):
+        """Accept one series item per payload in one transaction, all or none."""
+        run = self._require_run(run_id)
+        now = _utcnow()
+        rows = [
+            {
+                "run_id": run["run_id"],
+                "command_kind": run["command_kind"],
+                "entity_type": "series",
+                "entity_id": payload["comicid"],
+                "state": ItemOutcome.ACCEPTED.value,
+                "dispatch_state": DispatchState.ACCEPTED.value,
+                "queue_priority": "routine",
+                "attempt_count": 0,
+                "recovery_count": 0,
+                "payload_json": _payload_json(run["command_kind"], payload),
+                "created_at": now,
+                "updated_at": now,
+            }
+            for payload in payloads
+        ]
+        with self.engine.begin() as conn:
+            conn.execute(insert(acquisition_run_items), rows)
+        return self.reconcile(run_id)
+
+    def next_accepted_item(self, command_kind):
+        """The oldest item of a command kind that no worker has claimed, or ``None``."""
+        stmt = (
+            select(acquisition_run_items)
+            .where(acquisition_run_items.c.command_kind == command_kind)
+            .where(acquisition_run_items.c.state == ItemOutcome.ACCEPTED.value)
+            .order_by(acquisition_run_items.c.item_id)
+            .limit(1)
+        )
+        with self.engine.connect() as conn:
+            item = _row_dict(conn.execute(stmt).first())
+        if item is not None:
+            item["payload"] = _decode_payload(item["payload_json"])
+        return item
 
     def claim_item(self, run_id, entity_type, entity_id):
         item = self.get_item(run_id, entity_type, entity_id)

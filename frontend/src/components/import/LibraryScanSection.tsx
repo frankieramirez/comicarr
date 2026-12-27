@@ -44,19 +44,19 @@ export default function LibraryScanSection() {
   const comicScanMutation = useComicScan();
   const { data: comicProgress } = useComicScanProgress();
   const comicConfirmMutation = useComicScanConfirm();
-  const [comicImported, setComicImported] = useState<number | null>(null);
+  const [comicQueued, setComicQueued] = useState<number | null>(null);
 
   const mangaScanMutation = useMangaScan();
   const { data: mangaProgress } = useMangaScanProgress();
   const mangaConfirmMutation = useMangaScanConfirm();
-  const [mangaImported, setMangaImported] = useState<number | null>(null);
+  const [mangaQueued, setMangaQueued] = useState<number | null>(null);
   const comicScanning = comicProgress?.status === "scanning";
   const mangaScanning = mangaProgress?.status === "scanning";
 
   const handleComicScan = async () => {
     try {
       await comicScanMutation.mutateAsync();
-      setComicImported(null);
+      setComicQueued(null);
       addToast({ type: "info", message: t`Comic library scan started.` });
     } catch (err) {
       addToast({
@@ -69,7 +69,7 @@ export default function LibraryScanSection() {
   const handleMangaScan = async () => {
     try {
       await mangaScanMutation.mutateAsync();
-      setMangaImported(null);
+      setMangaQueued(null);
       addToast({ type: "info", message: t`Manga library scan started.` });
     } catch (err) {
       addToast({
@@ -85,10 +85,10 @@ export default function LibraryScanSection() {
         scanId,
         selectedIds,
       });
-      setComicImported(result.imported);
+      setComicQueued(result.queued);
       addToast({
         type: "success",
-        message: t`Imported ${ph({ imported: result.imported })} comic series`,
+        message: t`Queued ${ph({ queued: result.queued })} comic series to import`,
       });
     } catch (err) {
       addToast({
@@ -104,10 +104,10 @@ export default function LibraryScanSection() {
         scanId,
         selectedIds,
       });
-      setMangaImported(result.imported);
+      setMangaQueued(result.queued);
       addToast({
         type: "success",
-        message: t`Imported ${ph({ imported: result.imported })} manga series`,
+        message: t`Queued ${ph({ queued: result.queued })} manga series to import`,
       });
     } catch (err) {
       addToast({
@@ -163,10 +163,10 @@ export default function LibraryScanSection() {
 
       <ScanFailure type="comic" progress={comicProgress} />
       <ScanFailure type="manga" progress={mangaProgress} />
-      <ImportSummary type="comic" imported={comicImported} />
-      <ImportSummary type="manga" imported={mangaImported} />
+      <ImportQueued type="comic" queued={comicQueued} />
+      <ImportQueued type="manga" queued={mangaQueued} />
 
-      {comicImported === null &&
+      {comicQueued === null &&
         comicResults &&
         comicResults.length > 0 &&
         comicScanId && (
@@ -179,7 +179,7 @@ export default function LibraryScanSection() {
           />
         )}
 
-      {mangaImported === null &&
+      {mangaQueued === null &&
         mangaResults &&
         mangaResults.length > 0 &&
         mangaScanId && (
@@ -221,14 +221,14 @@ function ScanFailure({
   );
 }
 
-function ImportSummary({
+function ImportQueued({
   type,
-  imported,
+  queued,
 }: {
   type: "comic" | "manga";
-  imported: number | null;
+  queued: number | null;
 }) {
-  if (imported === null) return null;
+  if (queued === null) return null;
 
   return (
     <div
@@ -236,7 +236,12 @@ function ImportSummary({
       role="status"
     >
       <Trans>
-        Imported {imported} {type} series. The library has been refreshed.
+        Queued {queued} {type} series. They are being added in the background,
+        and you can leave this page. Progress and failures are in{" "}
+        <Link to="/activity" className="underline underline-offset-2">
+          Activity
+        </Link>
+        .
       </Trans>
     </div>
   );

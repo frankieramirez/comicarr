@@ -1557,6 +1557,10 @@ msgstr "تمت إضافة القوس القصصي {label}"
 msgid "Added unmonitored. No downloads will start. Files stay pending until metadata and every issue are matched."
 msgstr "أُضيفت دون مراقبة. لن يبدأ أي تنزيل. تبقى الملفات معلّقة حتى تتطابق البيانات الوصفية وكل الأعداد."
 
+#: src/pages/ActivityPage.tsx
+msgid "Adding"
+msgstr "جارٍ الإضافة"
+
 #: src/components/releases/IndustryReleasesView.tsx
 msgid "Adding {COMIC}"
 msgstr "جارٍ إضافة {COMIC}"
@@ -4762,18 +4766,6 @@ msgstr "استيراد مكتبتي وإعداداتي."
 msgid "Import Selected ({count})"
 msgstr "استيراد المحدد ({count})"
 
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} {type} series. The library has been refreshed."
-msgstr "تم استيراد {imported} سلسلة {type}. تم تحديث المكتبة."
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} comic series"
-msgstr "تم استيراد {imported} سلسلة قصص مصورة"
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} manga series"
-msgstr "تم استيراد {imported} سلسلة مانغا"
-
 #: src/components/activity/timeline/sentences.ts
 msgid "Imported {label}"
 msgstr "تم استيراد {label}"
@@ -7223,6 +7215,18 @@ msgstr "اكتملت إعادة محاولة تسليم قائمة الانتظ�
 #: src/lib/wantedAnnotation.ts
 msgid "Queued"
 msgstr "في قائمة الانتظار"
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} {type} series. They are being added in the background, and you can leave this page. Progress and failures are in <0>Activity</0>."
+msgstr "تمت إضافة {queued} سلسلة {type} إلى قائمة الانتظار. تجري إضافتها في الخلفية ويمكنك مغادرة هذه الصفحة. يظهر التقدم وحالات الفشل في <0>النشاط</0>."
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} comic series to import"
+msgstr "تمت إضافة {queued} سلسلة قصص مصورة إلى قائمة انتظار الاستيراد"
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} manga series to import"
+msgstr "تمت إضافة {queued} سلسلة مانغا إلى قائمة انتظار الاستيراد"
 
 #: src/pages/ActivityPage.tsx
 msgid "Queued and downloading direct downloads will appear here; failures stay visible for review."

@@ -185,7 +185,7 @@ describe("ImportPage", () => {
     ).toBeTruthy();
   });
 
-  it("clears imported manga results and keeps a durable success summary", async () => {
+  it("clears queued manga results and says the import runs in the background", async () => {
     let scanStarted = false;
     let confirmed = false;
     server.use(
@@ -219,7 +219,7 @@ describe("ImportPage", () => {
       }),
       http.post("/api/import/manga/confirm", () => {
         confirmed = true;
-        return HttpResponse.json({ success: true, imported: 1, errors: [] });
+        return HttpResponse.json({ success: true, queued: 1 });
       }),
     );
 
@@ -233,14 +233,14 @@ describe("ImportPage", () => {
     );
 
     expect((await screen.findByRole("status")).textContent).toContain(
-      "Imported 1 manga series",
+      "Queued 1 manga series. They are being added in the background",
     );
     expect(
       screen.queryByRole("button", { name: "Import Selected (1)" }),
     ).toBeNull();
   });
 
-  it("clears imported comic results with the comic progress key", async () => {
+  it("clears queued comic results with the comic progress key", async () => {
     let confirmed = false;
     server.use(
       http.get("/api/import/comic/progress", () =>
@@ -268,7 +268,7 @@ describe("ImportPage", () => {
       ),
       http.post("/api/import/comic/confirm", () => {
         confirmed = true;
-        return HttpResponse.json({ success: true, imported: 1, errors: [] });
+        return HttpResponse.json({ success: true, queued: 1 });
       }),
     );
 
@@ -280,7 +280,7 @@ describe("ImportPage", () => {
     );
 
     expect((await screen.findByRole("status")).textContent).toContain(
-      "Imported 1 comic series",
+      "Queued 1 comic series. They are being added in the background",
     );
     expect(
       screen.queryByRole("button", { name: "Import Selected (1)" }),

@@ -1557,6 +1557,10 @@ msgstr "Arco de história {label} adicionado"
 msgid "Added unmonitored. No downloads will start. Files stay pending until metadata and every issue are matched."
 msgstr "Adicionado sem monitoramento. Nenhum download vai começar. Os arquivos ficam pendentes até os metadados e todas as edições serem associados."
 
+#: src/pages/ActivityPage.tsx
+msgid "Adding"
+msgstr "Adicionando"
+
 #: src/components/releases/IndustryReleasesView.tsx
 msgid "Adding {COMIC}"
 msgstr "Adicionando {COMIC}"
@@ -4762,18 +4766,6 @@ msgstr "Importar minha biblioteca e configurações."
 msgid "Import Selected ({count})"
 msgstr "Importar selecionados ({count})"
 
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} {type} series. The library has been refreshed."
-msgstr "{imported} séries do tipo {type} importadas. A biblioteca foi atualizada."
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} comic series"
-msgstr "{imported} séries de HQ importadas"
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} manga series"
-msgstr "{imported} séries de mangá importadas"
-
 #: src/components/activity/timeline/sentences.ts
 msgid "Imported {label}"
 msgstr "{label} importado"
@@ -7223,6 +7215,18 @@ msgstr "Nova tentativa de entrega à fila concluída"
 #: src/lib/wantedAnnotation.ts
 msgid "Queued"
 msgstr "Na fila"
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} {type} series. They are being added in the background, and you can leave this page. Progress and failures are in <0>Activity</0>."
+msgstr "{queued} séries do tipo {type} na fila. Elas estão sendo adicionadas em segundo plano e você pode sair desta página. O progresso e as falhas estão em <0>Atividade</0>."
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} comic series to import"
+msgstr "{queued} séries de HQ na fila para importar"
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} manga series to import"
+msgstr "{queued} séries de mangá na fila para importar"
 
 #: src/pages/ActivityPage.tsx
 msgid "Queued and downloading direct downloads will appear here; failures stay visible for review."

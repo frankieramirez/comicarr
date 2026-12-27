@@ -1557,6 +1557,10 @@ msgstr "Story-Arc {label} hinzugefügt"
 msgid "Added unmonitored. No downloads will start. Files stay pending until metadata and every issue are matched."
 msgstr "Ohne Überwachung hinzugefügt. Es starten keine Downloads. Dateien bleiben ausstehend, bis die Metadaten und jede Ausgabe zugeordnet sind."
 
+#: src/pages/ActivityPage.tsx
+msgid "Adding"
+msgstr "Wird hinzugefügt"
+
 #: src/components/releases/IndustryReleasesView.tsx
 msgid "Adding {COMIC}"
 msgstr "{COMIC} wird hinzugefügt"
@@ -4762,18 +4766,6 @@ msgstr "Meine Bibliothek und Einstellungen importieren."
 msgid "Import Selected ({count})"
 msgstr "Auswahl importieren ({count})"
 
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} {type} series. The library has been refreshed."
-msgstr "{imported} Serien vom Typ {type} importiert. Die Bibliothek wurde aktualisiert."
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} comic series"
-msgstr "{imported} Comic-Serien importiert"
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} manga series"
-msgstr "{imported} Manga-Serien importiert"
-
 #: src/components/activity/timeline/sentences.ts
 msgid "Imported {label}"
 msgstr "{label} importiert"
@@ -7223,6 +7215,18 @@ msgstr "Erneute Übergabe an die Warteschlange abgeschlossen"
 #: src/lib/wantedAnnotation.ts
 msgid "Queued"
 msgstr "Eingereiht"
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} {type} series. They are being added in the background, and you can leave this page. Progress and failures are in <0>Activity</0>."
+msgstr "{queued} Serien vom Typ {type} eingereiht. Sie werden im Hintergrund hinzugefügt, und du kannst diese Seite verlassen. Fortschritt und Fehler stehen unter <0>Aktivität</0>."
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} comic series to import"
+msgstr "{queued} Comic-Serien zum Import eingereiht"
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} manga series to import"
+msgstr "{queued} Manga-Serien zum Import eingereiht"
 
 #: src/pages/ActivityPage.tsx
 msgid "Queued and downloading direct downloads will appear here; failures stay visible for review."
