@@ -17,6 +17,7 @@ import datetime
 import os
 import re
 import shlex
+from collections import Counter
 
 from sqlalchemy import bindparam, func, select, update
 
@@ -48,6 +49,20 @@ def _bulk_update_issue_rows(table, rows, fields):
     )
     with db.get_engine().begin() as conn:
         conn.execute(stmt, params)
+
+
+def _duplicate_issue_rows(rows):
+    """Return the year and ID for repeated issue numbers, excluding NULL as COUNT(column) does."""
+    counts = Counter(row["Int_IssueNumber"] for row in rows if row["Int_IssueNumber"] is not None)
+    return [
+        {
+            "Int_IssueNumber": row["Int_IssueNumber"],
+            "IssueYear": (row["IssueDate"] or "")[:4],
+            "IssueID": row["IssueID"],
+        }
+        for row in rows
+        if counts[row["Int_IssueNumber"]] > 1
+    ]
 
 
 def force_rescan(ComicID, archive=None, module=None, recheck=False):
@@ -248,39 +263,6 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
     fn = 0
     issuedupechk = []
     annualdupechk = []
-    mc_issue = []
-    mc_issuenumber = []
-    multiple_check = db.select_all(
-        select(issues)
-        .where(issues.c.ComicID == ComicID)
-        .group_by(issues.c.Int_IssueNumber)
-        .having(func.count(issues.c.Int_IssueNumber) > 1)
-    )
-
-    if len(multiple_check) == 0:
-        logger.fdebug("No issues with identical issue numbering were detected for this series")
-        mc_issuenumber = None
-    else:
-        logger.fdebug("Multiple issues with identical numbering were detected. Attempting to accomodate.")
-        for mc in multiple_check:
-            mc_issuenumber.append({"Int_IssueNumber": mc["Int_IssueNumber"]})
-
-    if mc_issuenumber is not None:
-        for mciss in mc_issuenumber:
-            mchk = db.select_all(
-                select(issues).where(
-                    (issues.c.ComicID == ComicID) & (issues.c.Int_IssueNumber == mciss["Int_IssueNumber"])
-                )
-            )
-            for mck in mchk:
-                mc_issue.append(
-                    {
-                        "Int_IssueNumber": mck["Int_IssueNumber"],
-                        "IssueYear": (mck["IssueDate"] or "")[:4],
-                        "IssueID": mck["IssueID"],
-                    }
-                )
-
     mc_annual = []
     mc_annualnumber = []
 
@@ -332,6 +314,12 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
     d_issues = []
 
     reissues = db.select_all(select(issues).where(issues.c.ComicID == ComicID))
+
+    mc_issue = _duplicate_issue_rows(reissues)
+    if mc_issue:
+        logger.fdebug("Multiple issues with identical numbering were detected. Attempting to accomodate.")
+    else:
+        logger.fdebug("No issues with identical issue numbering were detected for this series")
 
     a_start = datetime.datetime.now()
     while fn < fccnt:
