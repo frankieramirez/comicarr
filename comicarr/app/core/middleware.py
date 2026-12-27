@@ -127,7 +127,10 @@ def accepts_encoding(scope, coding):
 
 
 class CompressionMiddleware:
-    """Gzip complete text responses for clients that accept it.
+    """Gzip complete JSON responses for clients that accept it.
+
+    JSON is what the web UI loads. OPDS feeds stay as they are, because reading
+    apps vary in what they can decode and a feed page is small.
 
     Only a response that declares its Content-Length up front is considered.
     That leaves every stream alone: Server-Sent Events, AI chat, and MCP
@@ -138,14 +141,14 @@ class CompressionMiddleware:
 
     BREACH needs a response that repeats an attacker's input beside a secret,
     fetched with the victim's credentials. The session cookie is
-    SameSite=Strict, settings and logs are masked, and the one listing that
-    holds indexer keys (``/api?cmd=listProviders``) needs the API key itself.
+    SameSite=Strict and settings and logs are masked. The one listing that
+    holds indexer keys (``/api?cmd=listProviders``) is ``no-store``, which is
+    never compressed.
     """
 
     MINIMUM_SIZE = 1000
     # Level 5 doubles the CPU time of level 3 to save about 10% more bytes.
     LEVEL = 3
-    CONTENT_TYPES = ("application/json", "application/atom+xml", "text/")
 
     def __init__(self, app):
         self.app = app
@@ -153,7 +156,8 @@ class CompressionMiddleware:
     def _compressible(self, headers):
         return (
             int(headers.get("content-length", 0)) >= self.MINIMUM_SIZE
-            and headers.get("content-type", "").startswith(self.CONTENT_TYPES)
+            and headers.get("content-type", "").startswith("application/json")
+            and "no-store" not in headers.get("cache-control", "")
             and "content-encoding" not in headers
             and "etag" not in headers
         )

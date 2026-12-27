@@ -7,16 +7,17 @@
 #  the Free Software Foundation, either version 3 of the License, or
 #  (at your option) any later version.
 
-"""Text responses are gzipped, and everything else reaches the client untouched."""
+"""JSON is gzipped, scripts use their built copies, and everything else reaches the client untouched."""
 
 import asyncio
 import gzip
 import json
+import os
 import threading
 
 import pytest
 from fastapi import FastAPI
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.testclient import TestClient
 from sse_starlette.sse import EventSourceResponse
 from starlette.middleware.gzip import GZipMiddleware
@@ -35,7 +36,6 @@ def app(tmp_path):
     dist = tmp_path / "dist"
     (dist / "assets").mkdir(parents=True)
     (dist / "index.html").write_bytes(INDEX)
-    (dist / "index.html.gz").write_bytes(gzip.compress(INDEX))
     (dist / "assets" / "app.js").write_bytes(SCRIPT)
     (dist / "assets" / "app.js.gz").write_bytes(gzip.compress(SCRIPT))
     (dist / "assets" / "app.js.br").write_bytes(BR)
@@ -53,6 +53,14 @@ def app(tmp_path):
     @app.get("/api/feed")
     def feed():
         return Response(b"<feed>" + b"<entry/>" * 500, media_type="application/atom+xml; profile=opds-catalog")
+
+    @app.get("/api/keys")
+    def keys():
+        return JSONResponse(ROWS, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/export")
+    def export():
+        return Response(b"title,issue\n" * 500, media_type="text/csv")
 
     @app.get("/api/small")
     def small():
@@ -96,11 +104,10 @@ def raw(client, path, accept=None, method="GET", **headers):
         return response.status_code, response.headers, b"".join(response.iter_raw())
 
 
-@pytest.mark.parametrize("path", ["/api/rows", "/api/feed"])
 @pytest.mark.parametrize("accept", ["gzip", "gzip, deflate, br, zstd", "br;q=1.0, GZIP;q=0.5"])
-def test_text_is_gzipped_with_the_same_content(client, path, accept):
-    _, plain_headers, plain = raw(client, path)
-    status, headers, body = raw(client, path, accept)
+def test_json_is_gzipped_with_the_same_content(client, accept):
+    _, plain_headers, plain = raw(client, "/api/rows")
+    status, headers, body = raw(client, "/api/rows", accept)
 
     assert status == 200
     assert headers["content-encoding"] == "gzip"
@@ -122,7 +129,19 @@ def test_a_client_that_does_not_accept_gzip_gets_plain_bytes(client, accept):
 
 
 @pytest.mark.parametrize(
-    "path", ["/api/small", "/api/image", "/api/archive", "/api/encoded", "/api/file", "/api/log", "/api/nope"]
+    "path",
+    [
+        "/api/feed",
+        "/api/keys",
+        "/api/export",
+        "/api/small",
+        "/api/image",
+        "/api/archive",
+        "/api/encoded",
+        "/api/file",
+        "/api/log",
+        "/api/nope",
+    ],
 )
 def test_other_responses_are_untouched(client, path):
     plain_status, plain_headers, plain = raw(client, path)
@@ -218,12 +237,24 @@ def test_static_file_without_a_copy_is_served_plain(client):
     assert "content-encoding" not in headers
 
 
+def test_a_script_changed_after_the_build_is_served_plain(app, client, tmp_path):
+    script = tmp_path / "dist" / "assets" / "app.js"
+    script.write_bytes(b"patched")
+    built = script.with_name("app.js.gz").stat().st_mtime
+    os.utime(script, (built + 1, built + 1))
+
+    for accept in ("gzip", "br"):
+        _, headers, body = raw(client, "/assets/app.js", accept)
+        assert body == b"patched"
+        assert "content-encoding" not in headers
+
+
 @pytest.mark.parametrize("path", ["/", "/index.html", "/series/42"])
-def test_index_is_compressed_on_every_client_route(client, path):
-    _, headers, body = raw(client, path, "gzip")
-    assert headers["content-encoding"] == "gzip"
+def test_the_page_itself_stays_plain_for_a_proxy_that_edits_it(client, path):
+    _, headers, body = raw(client, path, "gzip, br")
+    assert "content-encoding" not in headers
     assert headers["cache-control"] == "no-cache"
-    assert gzip.decompress(body) == INDEX
+    assert body == INDEX
 
 
 @pytest.mark.parametrize("accept", [None, "gzip", "br"])

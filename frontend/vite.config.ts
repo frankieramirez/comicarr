@@ -17,12 +17,15 @@ const finishDist: Plugin = {
   apply: 'build',
   writeBundle: async ({ dir }) => {
     await rm(path.join(dir!, 'mock-sw.js'), { force: true })
-    const files = await readdir(dir!, { recursive: true })
+    // Only assets/, where a changed file gets a new name: a leftover copy from
+    // an older build can never belong to a newer index.html.
+    const assets = path.join(dir!, 'assets')
+    const files = await readdir(assets)
     await Promise.all(
       files
-        .filter((file) => /\.(js|css|html|svg)$/.test(file))
+        .filter((file) => /\.(js|css)$/.test(file))
         .map(async (file) => {
-          const target = path.join(dir!, file)
+          const target = path.join(assets, file)
           const source = await readFile(target)
           if (source.length < 1000) return
           await writeFile(`${target}.br`, await promisify(brotliCompress)(source))

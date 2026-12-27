@@ -361,8 +361,9 @@ class CachedStaticFiles(StaticFiles):
     answer a JSON 404, not 200 HTML, or a removed route looks like it still
     works to a script calling it (ADR-0002, ADR-0003).
 
-    The frontend build writes ``.br`` and ``.gz`` copies beside each text file.
-    A copy is served when the client accepts it; without one, the plain file is.
+    The frontend build writes ``.br`` and ``.gz`` copies beside each script and
+    style. A copy is served when the client accepts it. Without one, or when the
+    file was changed after its copy was made, the plain file is.
     A range is cut from the same copy, so a resumed download never joins two
     encodings.
     """
@@ -374,6 +375,8 @@ class CachedStaticFiles(StaticFiles):
             try:
                 copy_stat = os.stat(full_path + suffix)
             except OSError:
+                continue
+            if copy_stat.st_mtime < stat_result.st_mtime:
                 continue
             response = super().file_response(full_path + suffix, copy_stat, scope, status_code)
             if response.status_code != 304:
