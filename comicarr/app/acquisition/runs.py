@@ -12,7 +12,7 @@
 import datetime
 import json
 
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import and_, bindparam, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from comicarr.app.acquisition.models import DispatchState, ItemOutcome, RunState
@@ -51,6 +51,26 @@ PAYLOAD_FIELDS = {
         }
     ),
 }
+
+
+# Filter both tables by the caller's run ID. Keep item conditions in the
+# join so a known run without a matching item still returns one row.
+_ITEM_RUN_ID = bindparam("run_id")
+_ITEM_FOR_RUN = (
+    select(acquisition_run_items)
+    .select_from(
+        acquisition_runs.outerjoin(
+            acquisition_run_items,
+            and_(
+                acquisition_run_items.c.run_id == _ITEM_RUN_ID,
+                acquisition_run_items.c.command_kind == acquisition_runs.c.command_kind,
+                acquisition_run_items.c.entity_type == bindparam("entity_type"),
+                acquisition_run_items.c.entity_id == bindparam("entity_id"),
+            ),
+        )
+    )
+    .where(acquisition_runs.c.run_id == _ITEM_RUN_ID)
+)
 
 
 def _utcnow():
@@ -235,16 +255,12 @@ class RunLedger:
         return self.get_item(run_id, entity_type, entity_id)
 
     def get_item(self, run_id, entity_type, entity_id):
-        run = self._require_run(run_id)
-        stmt = select(acquisition_run_items).where(
-            acquisition_run_items.c.run_id == str(run_id),
-            acquisition_run_items.c.command_kind == run["command_kind"],
-            acquisition_run_items.c.entity_type == str(entity_type),
-            acquisition_run_items.c.entity_id == str(entity_id),
-        )
+        keys = {"run_id": str(run_id), "entity_type": str(entity_type), "entity_id": str(entity_id)}
         with self.engine.connect() as conn:
-            row = conn.execute(stmt).first()
-        return _row_dict(row)
+            row = conn.execute(_ITEM_FOR_RUN, keys).first()
+        if row is None:
+            raise KeyError("unknown acquisition run %s" % run_id)
+        return _row_dict(row) if row.item_id is not None else None
 
     def record_dispatch(self, run_id, state):
         self._require_run(run_id)
