@@ -1740,7 +1740,7 @@ msgid "Announce releases to notifiers"
 msgstr "向通知器发布版本通告"
 
 #: src/components/ai/ChatActionCard.tsx
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Annual"
 msgstr "年刊"
 
@@ -1748,7 +1748,7 @@ msgstr "年刊"
 msgid "Annual · {issueStatus}"
 msgstr "年刊 · {issueStatus}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Annual {number}"
 msgstr "年刊 {number}"
 
@@ -2306,7 +2306,7 @@ msgstr "更改提供方"
 msgid "Change status"
 msgstr "更改状态"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Change status for {rowLabel}"
 msgstr "更改 {rowLabel} 的状态"
 
@@ -2327,7 +2327,7 @@ msgid "Channel Tag"
 msgstr "频道标签"
 
 #: src/lib/importUtils.ts
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Chapter"
 msgstr "章"
 
@@ -3844,7 +3844,7 @@ msgstr "仅错误"
 msgid "estimated"
 msgstr "估算"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Estimated: MangaDex doesn't list this volume's chapters"
 msgstr "估算：MangaDex 未列出本卷包含的话"
 
@@ -4843,7 +4843,7 @@ msgstr "在书库中"
 msgid "In progress"
 msgstr "进行中"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "in vol {holdingVolume}"
 msgstr "在第 {holdingVolume} 卷"
 
@@ -4939,16 +4939,16 @@ msgstr "在你已有的卷中"
 msgid "Install identity and paths for this instance."
 msgstr "此实例的安装标识和路径。"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "intent: {separateIntent}"
 msgstr "意图：{separateIntent}"
 
+#: src/components/series/IssueRow.tsx
 #: src/components/storyarcs/ArcIssueTable.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Interactive Search"
 msgstr "交互式搜索"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Interactive Search for {name}"
 msgstr "{name} 的交互式搜索"
 
@@ -4981,9 +4981,9 @@ msgstr "服务器监听的 IP 地址"
 #: src/components/releases/IndustryReleasesView.tsx
 #: src/components/storyarcs/ArcIssueTable.tsx
 #: src/lib/importUtils.ts
+#: src/lib/issueLedger.ts
 #: src/pages/ActivityPage.tsx
 #: src/pages/IssueDetailPage.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Issue"
 msgstr "期刊"
 
@@ -4995,7 +4995,7 @@ msgstr "期刊 · {issueStatus}"
 msgid "Issue {first}"
 msgstr "第 {first} 期"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Issue {number}"
 msgstr "第 {number} 期"
 
@@ -5339,6 +5339,10 @@ msgstr "正在加载更新状态…"
 #: src/components/releases/WeekBar.tsx
 msgid "Loading week…"
 msgstr "正在加载本周…"
+
+#: src/components/layout/CommandPalette.tsx
+msgid "Loading your library…"
+msgstr "正在加载你的书库…"
 
 #: src/components/layout/AppStatusBar.tsx
 #: src/hooks/useLibrarySummary.ts
@@ -8542,7 +8546,7 @@ msgstr "选择 {ComicName}"
 msgid "Select {issue_label}"
 msgstr "选择 {issue_label}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Select {rowLabel}"
 msgstr "选择 {rowLabel}"
 
@@ -10006,10 +10010,10 @@ msgstr "未知"
 
 #: src/components/import/ConfidenceBadge.tsx
 #: src/components/import/ImportFileRow.tsx
+#: src/lib/issueLedger.ts
 #: src/lib/releaseState.ts
 #: src/lib/statusTone.ts
 #: src/pages/IssueDetailPage.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Unknown"
 msgstr "未知"
 
@@ -10327,7 +10331,7 @@ msgstr "第 {number} 卷"
 msgid "Vol. {volume}"
 msgstr "第 {volume} 卷"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Volume"
 msgstr "卷"
 
@@ -10367,7 +10371,7 @@ msgstr "正在等待你的决定。"
 
 #: src/components/queue/upcomingColumns.tsx
 #: src/components/releases/IndustryReleasesView.tsx
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Want"
 msgstr "待获取"
 
@@ -10375,7 +10379,7 @@ msgstr "待获取"
 msgid "Want {COMIC} {label}"
 msgstr "待获取{COMIC} {label}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Want {rowLabel}"
 msgstr "待获取 {rowLabel}"
 
@@ -10395,6 +10399,7 @@ msgstr "待获取"
 #: src/components/series/MangaVolumes.tsx
 #: src/components/series/SeriesRowPopovers.tsx
 #: src/components/storyarcs/ArcIssueRow.tsx
+#: src/lib/issueLedger.ts
 #: src/lib/statusTone.ts
 #: src/pages/SeriesDetailPage.tsx
 #: src/pages/WantedPage.tsx

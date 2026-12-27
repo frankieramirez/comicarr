@@ -193,7 +193,8 @@ def test_activity_routes_preserve_unpaginated_compatibility(monkeypatch):
     monkeypatch.setattr(router.dl_service, "get_history", history)
     monkeypatch.setattr(router.dl_service, "get_ddl_queue", queue)
 
-    assert router.get_history(limit=None, offset=0, q=None, status=None, sort="date", order="desc") == []
+    response = router.get_history(limit=None, offset=0, q=None, status=None, sort="date", order="desc")
+    assert response.body == b"[]"
     assert router.get_ddl_queue(limit=None, offset=0, q=None, status=None, sort="updated", order="desc") == []
     assert history.call_args.kwargs["limit"] is None
     assert queue.call_args.kwargs["limit"] is None

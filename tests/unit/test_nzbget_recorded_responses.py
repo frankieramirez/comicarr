@@ -271,7 +271,11 @@ def _stuck_processor(status):
 def test_an_unfinished_job_is_checked_once_and_handed_back(status):
     client = _stuck_processor(status)
 
-    assert client.processor(_monitor_item(7)) == {"status": nzbget.STILL_DOWNLOADING, "failed": False}
+    assert client.processor(_monitor_item(7)) == {
+        "status": nzbget.STILL_DOWNLOADING,
+        "failed": False,
+        "unfinished": {"7"},
+    }
     assert client.server.polls == 1
 
 

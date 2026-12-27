@@ -144,6 +144,12 @@ def list_comics():
     return db.select_all(stmt)
 
 
+def list_comic_names():
+    """List every series as what a name lookup shows, in :func:`list_comics` order."""
+    names = [column for column in COMICS_COLUMNS if column.name in ("ComicID", "ComicName", "Have", "Total")]
+    return db.select_all(select(*names).order_by(t_comics.c.ComicSortName))
+
+
 def list_comics_paginated(limit, offset=0, name=None, kind=None, status=None):
     """List comics with pagination, optionally filtered by name, kind and status.
 
@@ -668,6 +674,36 @@ def set_issue_status(issue_id, status, audit_identity, *, table, conn=None):
     if table == "annuals":
         stmt = stmt.where(or_(target.c.Deleted.is_(None), target.c.Deleted != 1))
     return _update_one(stmt.values(**values), conn=conn)
+
+
+def find_issue_status_targets(issue_ids, entity_type=None):
+    """Resolve many issue ids as ``find_issue_status_target`` does, as ``{id: table}``."""
+    normalized = str(entity_type or "").strip().lower()
+    ids = [str(issue_id) for issue_id in issue_ids]
+    targets = {}
+    if normalized in ("", "annual"):
+        rows = db.select_all(
+            select(t_annuals.c.IssueID).where(
+                t_annuals.c.IssueID.in_(ids),
+                or_(t_annuals.c.Deleted.is_(None), t_annuals.c.Deleted != 1),
+            )
+        )
+        targets.update((row["IssueID"], "annuals") for row in rows)
+    if normalized in ("", "issue"):
+        rows = db.select_all(select(t_issues.c.IssueID).where(t_issues.c.IssueID.in_(ids)))
+        targets.update((row["IssueID"], "issues") for row in rows)
+    return targets
+
+
+def set_issue_statuses(targets, status, audit_identity):
+    """Apply one operator status to ``{id: table}`` in one transaction; return the ids written."""
+    with db.get_engine().begin() as conn:
+        # Sorted, so that two overlapping requests lock rows in the same order.
+        return {
+            issue_id
+            for issue_id, table in sorted(targets.items())
+            if set_issue_status(issue_id, status, audit_identity, table=table, conn=conn)
+        }
 
 
 def mark_issue_failed(issue_id):
