@@ -11,8 +11,11 @@
 
 import asyncio
 import io
+import threading
+import time
 from types import SimpleNamespace
 
+import anyio
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -99,6 +102,60 @@ async def test_images_are_verified_resized_and_reencoded_without_metadata(chat_d
         assert stored.format == "WEBP"
         assert stored.getexif() == {}
         assert getattr(stored, "n_frames", 1) == 1
+
+
+def _on_each_photo(monkeypatch, hook):
+    transpose = chat_images.ImageOps.exif_transpose
+
+    def hooked(image):
+        hook()
+        return transpose(image)
+
+    monkeypatch.setattr(chat_images.ImageOps, "exif_transpose", hooked)
+
+
+@pytest.mark.asyncio
+async def test_other_requests_run_while_a_photo_is_converted(chat_db, monkeypatch):
+    loop = asyncio.get_running_loop()
+    answered = []
+
+    def convert():
+        other_request = threading.Event()
+        loop.call_soon_threadsafe(other_request.set)
+        answered.append(other_request.wait(5))
+
+    _on_each_photo(monkeypatch, convert)
+    assert len(await chat_images.save_uploads("thread-a", [_image_upload()])) == 1
+    assert answered == [True]
+
+
+@pytest.mark.asyncio
+async def test_photos_of_two_messages_are_converted_one_at_a_time(chat_db, monkeypatch):
+    running = []
+    most = []
+
+    def convert():
+        running.append(1)
+        most.append(len(running))
+        time.sleep(0.05)
+        running.pop()
+
+    _on_each_photo(monkeypatch, convert)
+    await asyncio.gather(
+        *(chat_images.save_uploads(thread, [_image_upload(), _image_upload()]) for thread in ("thread-a", "thread-b"))
+    )
+    assert most == [1] * 4
+
+
+@pytest.mark.asyncio
+async def test_photos_of_a_message_whose_client_left_are_removed(chat_db, monkeypatch):
+    loop = asyncio.get_running_loop()
+    with anyio.CancelScope() as request:
+        _on_each_photo(monkeypatch, lambda: loop.call_soon_threadsafe(request.cancel))
+        await chat_images.save_uploads("thread-a", [_image_upload(), _image_upload()])
+
+    assert request.cancelled_caught
+    assert not any(chat_images.attachment_root().rglob("*.webp"))
 
 
 @pytest.mark.asyncio
