@@ -12,7 +12,7 @@
 import datetime
 import json
 
-from sqlalchemy import and_, bindparam, func, insert, select, update
+from sqlalchemy import and_, bindparam, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from comicarr.app.acquisition.models import DispatchState, ItemOutcome, RunState
@@ -475,6 +475,46 @@ class RunLedger:
         if item is not None:
             item["payload"] = _decode_payload(item["payload_json"])
         return item
+
+    def list_recent_items(self, command_kind, since):
+        """Items of the runs of a command kind that are open or finished after ``since``."""
+        recent = (
+            select(acquisition_runs.c.run_id)
+            .where(acquisition_runs.c.command_kind == command_kind)
+            .where(or_(acquisition_runs.c.completed_at.is_(None), acquisition_runs.c.completed_at >= since))
+        )
+        stmt = (
+            select(acquisition_run_items)
+            .where(acquisition_run_items.c.run_id.in_(recent))
+            .order_by(acquisition_run_items.c.item_id)
+        )
+        with self.engine.connect() as conn:
+            rows = [dict(row._mapping) for row in conn.execute(stmt)]
+        for row in rows:
+            row["payload"] = _decode_payload(row["payload_json"])
+        return rows
+
+    def cancel_accepted_items(self, command_kind):
+        """Cancel every item of a command kind that no worker has claimed; returns how many."""
+        waiting = (acquisition_run_items.c.command_kind == command_kind) & (
+            acquisition_run_items.c.state == ItemOutcome.ACCEPTED.value
+        )
+        now = _utcnow()
+        with self.engine.begin() as conn:
+            run_ids = conn.execute(select(acquisition_run_items.c.run_id).where(waiting).distinct()).scalars().all()
+            cancelled = conn.execute(
+                update(acquisition_run_items)
+                .where(waiting)
+                .values(
+                    state=ItemOutcome.CANCELLED.value,
+                    reason="cancelled_by_operator",
+                    updated_at=now,
+                    completed_at=now,
+                )
+            ).rowcount
+        for run_id in run_ids:
+            self.reconcile(run_id)
+        return cancelled
 
     def claim_item(self, run_id, entity_type, entity_id):
         item = self.get_item(run_id, entity_type, entity_id)

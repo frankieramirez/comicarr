@@ -1,7 +1,6 @@
 import { ph, t } from "@lingui/core/macro";
 import { errorText } from "@/lib/api";
 import { Trans } from "@lingui/react/macro";
-import { useState } from "react";
 import {
   RefreshCw,
   Library,
@@ -24,6 +23,7 @@ import { libraryScanFolders, SETTINGS_FOLDERS } from "@/lib/libraryFolders";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { useToast } from "@/components/ui/toast";
+import LibraryImportStatus from "./LibraryImportStatus";
 import LibraryScanResults from "./LibraryScanResults";
 
 /** "found 12 · matched 9", with the numbers emphasised. */
@@ -44,19 +44,16 @@ export default function LibraryScanSection() {
   const comicScanMutation = useComicScan();
   const { data: comicProgress } = useComicScanProgress();
   const comicConfirmMutation = useComicScanConfirm();
-  const [comicQueued, setComicQueued] = useState<number | null>(null);
 
   const mangaScanMutation = useMangaScan();
   const { data: mangaProgress } = useMangaScanProgress();
   const mangaConfirmMutation = useMangaScanConfirm();
-  const [mangaQueued, setMangaQueued] = useState<number | null>(null);
   const comicScanning = comicProgress?.status === "scanning";
   const mangaScanning = mangaProgress?.status === "scanning";
 
   const handleComicScan = async () => {
     try {
       await comicScanMutation.mutateAsync();
-      setComicQueued(null);
       addToast({ type: "info", message: t`Comic library scan started.` });
     } catch (err) {
       addToast({
@@ -69,7 +66,6 @@ export default function LibraryScanSection() {
   const handleMangaScan = async () => {
     try {
       await mangaScanMutation.mutateAsync();
-      setMangaQueued(null);
       addToast({ type: "info", message: t`Manga library scan started.` });
     } catch (err) {
       addToast({
@@ -85,7 +81,6 @@ export default function LibraryScanSection() {
         scanId,
         selectedIds,
       });
-      setComicQueued(result.queued);
       addToast({
         type: "success",
         message: t`Queued ${ph({ queued: result.queued })} comic series to import`,
@@ -104,7 +99,6 @@ export default function LibraryScanSection() {
         scanId,
         selectedIds,
       });
-      setMangaQueued(result.queued);
       addToast({
         type: "success",
         message: t`Queued ${ph({ queued: result.queued })} manga series to import`,
@@ -163,34 +157,27 @@ export default function LibraryScanSection() {
 
       <ScanFailure type="comic" progress={comicProgress} />
       <ScanFailure type="manga" progress={mangaProgress} />
-      <ImportQueued type="comic" queued={comicQueued} />
-      <ImportQueued type="manga" queued={mangaQueued} />
+      <LibraryImportStatus />
 
-      {comicQueued === null &&
-        comicResults &&
-        comicResults.length > 0 &&
-        comicScanId && (
-          <LibraryScanResults
-            results={comicResults}
-            scanId={comicScanId}
-            onConfirm={handleComicConfirm}
-            isConfirming={comicConfirmMutation.isPending}
-            type="comic"
-          />
-        )}
+      {comicResults && comicResults.length > 0 && comicScanId && (
+        <LibraryScanResults
+          results={comicResults}
+          scanId={comicScanId}
+          onConfirm={handleComicConfirm}
+          isConfirming={comicConfirmMutation.isPending}
+          type="comic"
+        />
+      )}
 
-      {mangaQueued === null &&
-        mangaResults &&
-        mangaResults.length > 0 &&
-        mangaScanId && (
-          <LibraryScanResults
-            results={mangaResults}
-            scanId={mangaScanId}
-            onConfirm={handleMangaConfirm}
-            isConfirming={mangaConfirmMutation.isPending}
-            type="manga"
-          />
-        )}
+      {mangaResults && mangaResults.length > 0 && mangaScanId && (
+        <LibraryScanResults
+          results={mangaResults}
+          scanId={mangaScanId}
+          onConfirm={handleMangaConfirm}
+          isConfirming={mangaConfirmMutation.isPending}
+          type="manga"
+        />
+      )}
     </div>
   );
 }
@@ -218,32 +205,6 @@ function ScanFailure({
           ? t`Manga library scan failed: ${detail}`
           : t`Manga library scan failed.`}
     </Callout>
-  );
-}
-
-function ImportQueued({
-  type,
-  queued,
-}: {
-  type: "comic" | "manga";
-  queued: number | null;
-}) {
-  if (queued === null) return null;
-
-  return (
-    <div
-      className="rounded-lg border border-status-active/40 bg-status-active/10 px-3.5 py-3 text-[12px] text-foreground"
-      role="status"
-    >
-      <Trans>
-        Queued {queued} {type} series. They are being added in the background,
-        and you can leave this page. Progress and failures are in{" "}
-        <Link to="/activity" className="underline underline-offset-2">
-          Activity
-        </Link>
-        .
-      </Trans>
-    </div>
   );
 }
 

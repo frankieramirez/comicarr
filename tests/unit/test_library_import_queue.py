@@ -12,7 +12,7 @@
 import threading
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from comicarr.app.acquisition import runs
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
@@ -21,7 +21,7 @@ from comicarr.app.activity.service import cancel_in_flight
 from comicarr.app.core import db, runtime
 from comicarr.app.core.context import AppContext
 from comicarr.app.core.db import get_engine, shutdown_engine
-from comicarr.app.core.tables import acquisition_run_items, activity_events, metadata
+from comicarr.app.core.tables import acquisition_run_items, acquisition_runs, activity_events, metadata
 from comicarr.app.series import add as series_add
 from comicarr.app.series import add_workers, comic_add, comicsync, service
 
@@ -72,6 +72,7 @@ def _record(*ids, run_id="run"):
     ledger = RunLedger()
     ledger.create_run(run_id, command_kind="add", trigger="library_import")
     ledger.accept_series(run_id, _series(*ids))
+    runtime.current().library_import_open = True
     return ledger
 
 
@@ -215,15 +216,139 @@ def test_an_import_that_cannot_be_recorded_queues_nothing(ctx, adds):
     assert ctx.mass_add_pool is None
 
 
-def test_a_ledger_that_cannot_be_read_does_not_stop_single_adds(ctx, adds, monkeypatch):
-    def unreadable(*_args):
-        raise RuntimeError("no database")
-
-    monkeypatch.setattr(RunLedger, "next_accepted_item", unreadable)
+def test_a_single_add_never_reads_the_ledger(ctx, adds, monkeypatch):
+    monkeypatch.setattr(RunLedger, "next_accepted_item", lambda *_args: pytest.fail("read the ledger"))
     series_add.queue_series_adds([{"comicid": "single", "comicname": None}])
     _drain(ctx)
 
     assert adds.ran == ["single"]
+
+
+@pytest.mark.parametrize("broken", ["next_accepted_item", "claim_item", "record_outcome"])
+def test_an_import_carries_on_by_itself_after_a_database_outage(ctx, adds, monkeypatch, broken):
+    real = getattr(RunLedger, broken)
+    outage = iter([True, True])
+
+    def unreachable(*args, **kwargs):
+        if next(outage, False):
+            raise RuntimeError("database is gone")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(RunLedger, broken, unreachable)
+    series_add.queue_library_import(_series("1", "2", "3"))
+    _drain(ctx)
+
+    assert set(adds.ran) == {"1", "2", "3"}
+    assert _states() == [("1", "succeeded"), ("2", "succeeded"), ("3", "succeeded")]
+
+
+def test_a_worker_waiting_for_the_database_still_adds_and_stops(ctx, adds, monkeypatch):
+    naps = []
+
+    def nap(seconds):
+        naps.append(seconds)
+        if len(naps) == 2:
+            ctx.add_list.put({"comicid": "single", "comicname": None})
+            ctx.add_list.put("exit")
+
+    def unreachable(*_args):
+        raise RuntimeError("database is gone")
+
+    _record("1")
+    monkeypatch.setattr(add_workers.time, "sleep", nap)
+    monkeypatch.setattr(RunLedger, "next_accepted_item", unreachable)
+
+    add_workers.run_mass_add_queue(ctx.add_list, ctx.issue_watch_list)
+
+    assert adds.ran == ["single"]
+    assert len(naps) == 4
+    assert _states() == [("1", "accepted")]
+
+
+def test_an_add_whose_outcome_can_never_be_recorded_is_not_repeated_forever(ctx, adds, monkeypatch):
+    real = RunLedger.record_outcome
+
+    def refuses_success(self, run_id, entity_type, entity_id, outcome, reason=None):
+        if entity_id == "1" and outcome == "succeeded":
+            raise RuntimeError("refused")
+        return real(self, run_id, entity_type, entity_id, outcome, reason=reason)
+
+    monkeypatch.setattr(RunLedger, "record_outcome", refuses_success)
+    series_add.queue_library_import(_series("1", "2"))
+    _drain(ctx)
+
+    assert adds.ran == ["1", "2"] + ["1"] * runs.MAX_RECOVERY_ATTEMPTS
+    assert _states() == [("1", "quarantined"), ("2", "succeeded")]
+
+
+def test_status_counts_each_series_once_and_names_the_failures(ctx, adds):
+    def fetch_failed():
+        db.upsert("comics", {"ComicName": "Fetch failed, try refreshing. (2)"}, {"ComicID": "2"})
+        return {"status": "incomplete"}
+
+    adds.answers.update({"1": RuntimeError("boom"), "2": fetch_failed, "3": None})
+    series_add.queue_library_import(_series("1", "2", "3", "4"))
+    _drain(ctx)
+
+    assert add_workers.library_import_status() == {
+        "waiting": 0,
+        "added": 1,
+        "stopped": 0,
+        "failed": 3,
+        "failures": [
+            {"comicid": "1", "name": "Series 1", "reason": "boom"},
+            {"comicid": "2", "name": "Series 2", "reason": "metadata_fetch_failed"},
+            {"comicid": "3", "name": "Series 3", "reason": "add_unfinished"},
+        ],
+    }
+
+    adds.answers.clear()
+    assert add_workers.retry_library_import() == {"queued": 3}
+    _drain(ctx)
+
+    status = add_workers.library_import_status()
+    assert (status["added"], status["failed"], status["failures"]) == (4, 0, [])
+    assert add_workers.retry_library_import() == {"queued": 0}
+    assert adds.ran == ["1", "2", "3", "4", "1", "2", "3"]
+
+
+def test_status_forgets_an_import_after_a_day_but_not_an_open_one(ctx, adds):
+    done = _record("1", run_id="old")
+    done.record_outcome("old", "series", "1", "failed", reason="boom")
+    _record("2", run_id="open")
+    long_ago = "2020-01-01T00:00:00+00:00"
+    with get_engine().begin() as conn:
+        conn.execute(update(acquisition_runs).values(created_at=long_ago))
+        conn.execute(update(acquisition_runs).where(acquisition_runs.c.run_id == "old").values(completed_at=long_ago))
+
+    status = add_workers.library_import_status()
+
+    assert (status["waiting"], status["failed"]) == (1, 0)
+
+
+def test_stop_drops_the_waiting_series_and_lets_the_current_one_finish(ctx, adds):
+    ledger = _record("1", "2", "3")
+    adds.answers["1"] = lambda: add_workers.stop_library_import() and {"status": "complete"}
+
+    add_workers.run_mass_add_queue(ctx.add_list, ctx.issue_watch_list)
+
+    assert adds.ran == ["1"]
+    assert _states() == [("1", "succeeded"), ("2", "cancelled"), ("3", "cancelled")]
+    assert ledger.get_run("run")["completed_at"]
+    assert add_workers.library_import_status()["stopped"] == 2
+    assert add_workers.stop_library_import() == {"stopped": 0}
+
+
+def test_stopping_the_series_being_added_does_not_hold_up_the_rest(ctx, adds, monkeypatch):
+    ledger = _record("1", "2")
+    monkeypatch.setattr(add_workers.time, "sleep", lambda _seconds: pytest.fail("waited"))
+    item_id = ledger.get_item("run", "series", "1")["item_id"]
+    adds.answers["1"] = lambda: cancel_in_flight("run", item_id=item_id) and {"status": "complete"}
+
+    add_workers.run_mass_add_queue(ctx.add_list, ctx.issue_watch_list)
+
+    assert _states() == [("1", "cancelled"), ("2", "succeeded")]
+    assert db.select_all(select(activity_events)) == []
 
 
 def test_an_import_queued_while_the_worker_retires_still_runs(ctx, adds, monkeypatch):

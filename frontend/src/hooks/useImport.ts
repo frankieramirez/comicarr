@@ -273,7 +273,6 @@ function clearQueuedScanResults(
   queryClient.setQueryData<ScanProgress>(queryKey, (current) =>
     current ? { ...current, results: null, scan_id: null } : current,
   );
-  queryClient.invalidateQueries({ queryKey });
 }
 
 export function useMangaScanProgress(): UseQueryResult<MangaScanProgress> {
@@ -282,6 +281,37 @@ export function useMangaScanProgress(): UseQueryResult<MangaScanProgress> {
     queryFn: () =>
       apiRequest<MangaScanProgress>("GET", "/api/import/manga/progress"),
     refetchInterval: refetchWhileScanning,
+  });
+}
+
+const LIBRARY_IMPORT_KEY = ["libraryImport"];
+
+interface LibraryImport {
+  waiting: number;
+  added: number;
+  stopped: number;
+  failed: number;
+  /** The first failures only; `failed` counts them all. */
+  failures: { comicid: string; name: string | null; reason: string | null }[];
+}
+
+/** The scanned series being added in the background, or added in the last day. */
+export function useLibraryImport(): UseQueryResult<LibraryImport> {
+  return useQuery({
+    queryKey: LIBRARY_IMPORT_KEY,
+    queryFn: () => apiRequest<LibraryImport>("GET", "/api/import/library"),
+    refetchInterval: (query) => (query.state.data?.waiting ? 5000 : false),
+  });
+}
+
+export function useLibraryImportAction(
+  action: "stop" | "retry",
+): UseMutationResult<unknown, Error, void> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiRequest("POST", `/api/import/library/${action}`),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: LIBRARY_IMPORT_KEY }),
   });
 }
 
@@ -304,6 +334,11 @@ export function useMangaScanConfirm(): UseMutationResult<
       }),
     onSuccess: () => {
       clearQueuedScanResults(queryClient, ["mangaScanProgress"]);
+    },
+    // Also after an error: another tab or a lost answer may have queued them.
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["mangaScanProgress"] });
+      queryClient.invalidateQueries({ queryKey: LIBRARY_IMPORT_KEY });
     },
   });
 }
@@ -354,6 +389,11 @@ export function useComicScanConfirm(): UseMutationResult<
       }),
     onSuccess: () => {
       clearQueuedScanResults(queryClient, ["comicScanProgress"]);
+    },
+    // Also after an error: another tab or a lost answer may have queued them.
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["comicScanProgress"] });
+      queryClient.invalidateQueries({ queryKey: LIBRARY_IMPORT_KEY });
     },
   });
 }
