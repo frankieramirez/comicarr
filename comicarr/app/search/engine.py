@@ -1930,6 +1930,7 @@ def searchforissue(
 
                 stloop = 2
                 results = []
+                accepted_issue_ids = set()
                 search_skip = {}
                 rss_ineligible_ids = []
                 queued_count = 0
@@ -1977,7 +1978,8 @@ def searchforissue(
                                 },
                             )
                             if _eligible_for_scan(checkit, iss["IssueID"]):
-                                if not any(r["IssueID"] == iss["IssueID"] for r in results):
+                                if iss["IssueID"] not in accepted_issue_ids:
+                                    accepted_issue_ids.add(iss["IssueID"])
                                     results.append(
                                         {
                                             "ComicID": iss["ComicID"],
@@ -2040,7 +2042,8 @@ def searchforissue(
                                     },
                                 )
                                 if _eligible_for_scan(checkit, iss["IssueID"] or iss.get("IssueArcID")):
-                                    if not any(r["IssueID"] == iss["IssueID"] for r in results):
+                                    if iss["IssueID"] not in accepted_issue_ids:
+                                        accepted_issue_ids.add(iss["IssueID"])
                                         results.append(
                                             {
                                                 "ComicID": iss["ComicID"],
@@ -2115,7 +2118,8 @@ def searchforissue(
                                 },
                             )
                             if _eligible_for_scan(checkit, iss["IssueID"]):
-                                if not any(r["IssueID"] == iss["IssueID"] for r in results):
+                                if iss["IssueID"] not in accepted_issue_ids:
+                                    accepted_issue_ids.add(iss["IssueID"])
                                     results.append(
                                         {
                                             "ComicID": iss["ComicID"],
@@ -2150,6 +2154,7 @@ def searchforissue(
 
                     stloop -= 1
 
+                accepted_issue_ids.clear()
                 rss_queue = []
                 if len(search_skip) > 0:
                     logger.info(
