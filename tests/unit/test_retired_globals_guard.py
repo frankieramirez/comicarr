@@ -58,7 +58,7 @@ def test_the_tree_is_clean():
 def test_every_retired_name_is_registered_with_a_reason():
     assert GUARD.RETIRED_GLOBALS, "the registry parsed empty"
     assert all(reason.strip() for reason in GUARD.RETIRED_GLOBALS.values())
-    assert set(GUARD.RETIRED_PATTERNS) == set(GUARD.RETIRED_GLOBALS)
+    assert all(GUARD.IDENTIFIER.fullmatch(name) for name in RETIRED)
 
 
 @pytest.mark.parametrize("name", RETIRED)
@@ -99,6 +99,19 @@ def test_a_historical_release_driver_is_still_checked_for_other_names(tmp_path, 
     other = sorted(set(GUARD.RETIRED_GLOBALS) - GUARD._RUNTIME_FIELD_NAMES)[0]
     relative = sorted(GUARD.HISTORICAL_FILES)[0]
     assert _scan_file(tmp_path, monkeypatch, relative, "comicarr.%s = []" % other) == 1
+
+
+def test_a_historical_exemption_does_not_hide_another_name_on_the_same_line(tmp_path, monkeypatch):
+    exempt = sorted(GUARD._RUNTIME_FIELD_NAMES)[0]
+    banned = sorted(set(RETIRED) - GUARD._RUNTIME_FIELD_NAMES)[0]
+    relative = sorted(GUARD.HISTORICAL_FILES)[0]
+    assert _scan_file(tmp_path, monkeypatch, relative, "values = (%s, %s)" % (exempt, banned)) == 1
+
+
+def test_a_line_is_reported_once_per_distinct_retired_name(scan, capsys):
+    source = "values = (%s, %s, %s)" % (RETIRED[0], RETIRED[1], RETIRED[0])
+    assert scan(source) == 1
+    assert capsys.readouterr().err.count(source) == 2
 
 
 def test_the_runtime_field_exemption_is_limited_to_historical_files(tmp_path, monkeypatch):

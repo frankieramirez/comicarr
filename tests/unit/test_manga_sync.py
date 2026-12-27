@@ -85,14 +85,21 @@ def test_empty_ledger_series_are_those_with_zero_issues(query_db):
             [
                 {"ComicID": "md-empty", "ComicName": "Empty", "Status": "Active", "ContentType": "manga"},
                 {"ComicID": "md-full", "ComicName": "Full", "Status": "Active", "ContentType": "manga"},
+                {"ComicID": "md-paused", "ComicName": "Paused", "Status": "Paused", "ContentType": "manga"},
+                {"ComicID": "4050-1", "ComicName": "Comic", "Status": "Active", "ContentType": "comic"},
+                {"ComicID": None, "ComicName": "Legacy", "Status": "Active", "ContentType": "manga"},
             ],
         )
         conn.execute(
             insert(issues),
-            [{"IssueID": "md-full-ch1", "ComicID": "md-full", "Issue_Number": "1"}],
+            [
+                {"IssueID": "md-full-ch1", "ComicID": "md-full", "Issue_Number": "1"},
+                {"IssueID": "md-full-ch2", "ComicID": "md-full", "Issue_Number": "2"},
+                {"IssueID": "orphan", "ComicID": None, "Issue_Number": "1"},
+            ],
         )
     ids = {row["ComicID"] for row in empty_ledger_series()}
-    assert ids == {"md-empty"}
+    assert ids == {"md-empty", None}
 
 
 def test_heal_empty_ledgers_reruns_add_for_md_and_mal():
