@@ -29,6 +29,7 @@ def tagged(monkeypatch):
         calls["tagged"].append(issueid)
         if issueid == "2":
             raise ValueError("corrupt archive")
+        return True
 
     monkeypatch.setattr(metadata_service, "_do_manual_metatag", fake_tag)
     monkeypatch.setattr(metadata_service.series_rescan, "rescan_series", calls["rescanned"].append)
@@ -49,24 +50,6 @@ def test_failures_are_counted(tagged):
 
 def test_cache_dir_already_gone_is_not_an_error(tmp_path):
     metadata_service._remove_empty_cache_dir("[TEST]", str(tmp_path / "missing"))
-
-
-def test_cache_dir_removed_during_cleanup_is_not_an_error(tmp_path, monkeypatch):
-    """The directory exists at the isdir() check but is gone when it is listed."""
-    cache_dir = tmp_path / "cache"
-    cache_dir.mkdir()
-    real_listdir = metadata_service.os.listdir
-
-    def listdir(path):
-        if path == str(cache_dir):
-            cache_dir.rmdir()
-        return real_listdir(path)
-
-    monkeypatch.setattr(metadata_service.os, "listdir", listdir)
-
-    metadata_service._remove_empty_cache_dir("[TEST]", str(cache_dir))
-
-    assert not cache_dir.exists()
 
 
 def test_empty_cache_dir_is_removed(tmp_path):

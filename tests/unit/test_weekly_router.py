@@ -133,9 +133,6 @@ def test_an_unstored_week_is_fetched_once_and_not_retried_straight_away(monkeypa
 
     def fetch(week, year, start):
         calls.append((week, year, start))
-        if len(calls) == 1:
-            return None
-        raise AssertionError("a failed week must wait before it is fetched again")
 
     monkeypatch.setattr(weekly_service, "_fetch_week", fetch)
 

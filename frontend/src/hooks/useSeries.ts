@@ -147,9 +147,6 @@ export function useRetrySearchRun(): UseMutationResult<
   });
 }
 
-/**
- * Pause a series
- */
 export function usePauseSeries(): UseMutationResult<unknown, Error, string> {
   const queryClient = useQueryClient();
 
@@ -163,9 +160,6 @@ export function usePauseSeries(): UseMutationResult<unknown, Error, string> {
   });
 }
 
-/**
- * Resume a series
- */
 export function useResumeSeries(): UseMutationResult<unknown, Error, string> {
   const queryClient = useQueryClient();
 
@@ -286,9 +280,6 @@ export function useUpdateSeriesProviderOverride(): UseMutationResult<
   });
 }
 
-/**
- * Update per-series search flags (pack matching / booktype override)
- */
 /** Set the chapter a manga volume ends at; null goes back to MangaDex or the estimate. */
 export function useSetMangaVolumeEnd(): UseMutationResult<
   unknown,
@@ -340,9 +331,6 @@ export function useUpdateSeriesSearchSettings(): UseMutationResult<
   });
 }
 
-/**
- * Refresh series metadata
- */
 export function useRefreshSeries(): UseMutationResult<unknown, Error, string> {
   const queryClient = useQueryClient();
 
@@ -356,9 +344,6 @@ export function useRefreshSeries(): UseMutationResult<unknown, Error, string> {
   });
 }
 
-/**
- * Delete a series
- */
 export function useDeleteSeries(): UseMutationResult<unknown, Error, string> {
   const queryClient = useQueryClient();
 
@@ -371,9 +356,6 @@ export function useDeleteSeries(): UseMutationResult<unknown, Error, string> {
   });
 }
 
-/**
- * Bulk delete multiple series
- */
 export function useBulkDeleteSeries(): UseMutationResult<
   unknown,
   Error,
@@ -390,9 +372,6 @@ export function useBulkDeleteSeries(): UseMutationResult<
   });
 }
 
-/**
- * Bulk pause multiple series
- */
 export function useBulkPauseSeries(): UseMutationResult<
   unknown,
   Error,
@@ -409,9 +388,6 @@ export function useBulkPauseSeries(): UseMutationResult<
   });
 }
 
-/**
- * Bulk resume multiple series
- */
 export function useBulkResumeSeries(): UseMutationResult<
   unknown,
   Error,

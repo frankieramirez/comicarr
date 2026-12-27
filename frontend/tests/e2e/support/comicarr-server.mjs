@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { once } from "node:events";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const ADMIN_USERNAME = process.env.COMICARR_E2E_USERNAME ?? "e2e-admin";
@@ -20,12 +22,6 @@ function keepData() {
   );
 }
 
-function delay(ms) {
-  return new Promise((resolveDelay) => {
-    setTimeout(resolveDelay, ms);
-  });
-}
-
 function quoteIniValue(value) {
   return String(value).replaceAll("\\", "/");
 }
@@ -38,27 +34,6 @@ function envDataDirForMode(mode) {
     return process.env.COMICARR_E2E_FULL_DATADIR;
   }
   return undefined;
-}
-
-async function prepareDataDir({ dataDir, mode, port }) {
-  const resolvedDataDir =
-    dataDir ??
-    envDataDirForMode(mode) ??
-    join(tmpdir(), `comicarr-e2e-${mode}-${port}`);
-
-  const absoluteDataDir = resolve(resolvedDataDir);
-  if (!keepData()) {
-    await rm(absoluteDataDir, { recursive: true, force: true });
-  }
-
-  await mkdir(absoluteDataDir, { recursive: true });
-  await Promise.all(
-    ["cache", "comics", "downloads", "import", "logs", "manga"].map((name) =>
-      mkdir(join(absoluteDataDir, name), { recursive: true }),
-    ),
-  );
-
-  return absoluteDataDir;
 }
 
 async function writeSeededConfig(dataDir, port) {
@@ -148,7 +123,10 @@ function extractSetupToken(output) {
 }
 
 export class ComicarrServer {
-  constructor({ dataDir, mode, port, streamOutput = false }) {
+  #cleanupData;
+
+  constructor({ dataDir, mode, port, streamOutput = false, cleanupData }) {
+    this.#cleanupData = cleanupData;
     this.child = null;
     this.dataDir = dataDir;
     this.exitPromise = null;
@@ -172,12 +150,12 @@ export class ComicarrServer {
     ];
 
     this.output = [];
+    const env = { ...process.env, PYTHONUNBUFFERED: "1" };
+    delete env.DATABASE_URL;
+    delete env.COMICARR_TEST_DATABASE_URL;
     this.child = spawn(python, args, {
       cwd: repoRoot,
-      env: {
-        ...process.env,
-        PYTHONUNBUFFERED: "1",
-      },
+      env,
       stdio: ["ignore", "pipe", "pipe"],
     });
 
@@ -196,11 +174,12 @@ export class ComicarrServer {
       }
     });
     this.exitPromise = new Promise((resolveExit) => {
-      this.child.once("exit", (code, signal) => {
+      this.child.once("close", (code, signal) => {
         resolveExit({ code, signal });
       });
     });
 
+    await once(this.child, "spawn");
     return this;
   }
 
@@ -246,9 +225,9 @@ export class ComicarrServer {
     const child = this.child;
     this.child = null;
 
-    if (child.exitCode === null && child.signalCode === null) {
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
       child.kill("SIGTERM");
-      const timeout = delay(8_000).then(() => "timeout");
+      const timeout = delay(8_000, "timeout", { ref: false });
       const result = await Promise.race([this.exitPromise, timeout]);
       if (result === "timeout" && child.exitCode === null) {
         child.kill("SIGKILL");
@@ -259,9 +238,8 @@ export class ComicarrServer {
 
   async cleanup() {
     await this.stop();
-    if (!keepData()) {
-      await rm(this.dataDir, { recursive: true, force: true });
-    }
+    await this.#cleanupData?.();
+    this.#cleanupData = undefined;
   }
 
   async restart({ downtimeMs = 2_500, timeout = 120_000 } = {}) {
@@ -275,43 +253,57 @@ export class ComicarrServer {
 export async function startComicarr(options = {}) {
   const mode = options.mode ?? "seeded";
   const port = Number(options.port ?? process.env.COMICARR_E2E_PORT ?? "18090");
-  const dataDir = await prepareDataDir({
-    dataDir: options.dataDir,
-    mode,
-    port,
-  });
-
-  if (mode === "seeded") {
-    await writeSeededConfig(dataDir, port);
+  const parent = options.dataDir ?? envDataDirForMode(mode) ?? tmpdir();
+  if (!parent.trim()) {
+    throw new Error("Comicarr E2E data directory cannot be blank");
   }
-
+  await mkdir(parent, { recursive: true });
+  const dataDir = await mkdtemp(join(await realpath(parent), "comicarr-e2e-"));
   const server = new ComicarrServer({
     dataDir,
     mode,
     port,
     streamOutput: options.streamOutput ?? false,
+    cleanupData: keepData()
+      ? undefined
+      : () => rm(dataDir, { recursive: true, force: true }),
   });
-  await server.start();
-  return server;
+  try {
+    for (const name of [
+      "cache",
+      "comics",
+      "downloads",
+      "import",
+      "logs",
+      "manga",
+    ]) {
+      await mkdir(join(dataDir, name));
+    }
+    if (mode === "seeded") {
+      await writeSeededConfig(dataDir, port);
+    }
+    await server.start();
+    return server;
+  } catch (error) {
+    await server.cleanup();
+    throw error;
+  }
 }
 
 async function runAsWebServer() {
   const mode = process.argv[2] ?? "seeded";
   const server = await startComicarr({ mode, streamOutput: true });
-  await server.waitForReady();
-
-  const shutdown = async () => {
-    await server.stop();
-    if (!keepData()) {
-      await rm(server.dataDir, { recursive: true, force: true });
-    }
-    process.exit(0);
-  };
+  const shutdown = () => server.stop();
 
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
 
-  await new Promise(() => {});
+  try {
+    await server.waitForReady();
+    await server.exitPromise;
+  } finally {
+    await server.cleanup();
+  }
 }
 
 if (

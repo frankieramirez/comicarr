@@ -18,6 +18,7 @@ the pipeline, so they pin the inherited rules rather than describe new ones.
 import logging
 import pathlib
 import time
+import zipfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -80,13 +81,15 @@ def _download(tmp_path, name):
 def _scan(folder):
     """The matches a manual scan of ``folder`` hands on, by kind."""
     from comicarr.app.downloads import postprocess_match as postprocessor
+    from comicarr.app.downloads import postprocess_pipeline
 
+    deps = postprocessor.pipeline_deps()
     refreshed = []
     matches = postprocessor.match_folder(
         "Manual Run",
         str(folder),
         refresh_series=refreshed.extend,
-        rename=lambda src, dst: pathlib.Path(src).replace(dst),
+        rename=lambda src, dst: postprocess_pipeline._rename(deps, src, dst),
     )
     assert matches.exit is None
     if matches.find_snatched is not None:
@@ -109,6 +112,91 @@ def test_a_library_issue_matches_its_series_and_issue(tmp_path, library):
         "arc_only": [],
         "one_off": [],
     }
+
+
+def test_forced_tag_does_not_replace_an_existing_download(tmp_path, library):
+    original = _download(tmp_path, "Absolute Batman 001 (2024).cbz")
+    tagged = _download(tmp_path, "Absolute Batman 001 (2024) [__523814__].cbz")
+    with zipfile.ZipFile(tagged, "a") as archive:
+        archive.writestr("other.jpg", b"different edition")
+    before = {path: path.read_bytes() for path in (original, tagged)}
+
+    found = _scan(original.parent)
+
+    assert {path: path.read_bytes() for path in before} == before
+    assert found["library"] == [(pipeline.COMIC_ID, pipeline.ISSUE_ID, "1", str(original))]
+
+
+def test_forced_tag_is_removed_when_the_destination_is_free(tmp_path, library):
+    tagged = _download(tmp_path, "Absolute Batman 001 (2024) [__523814__].cbz")
+    original = tagged.read_bytes()
+    target = tagged.with_name("Absolute Batman 001 (2024).cbz")
+
+    found = _scan(tagged.parent)
+
+    assert found["library"] == [(pipeline.COMIC_ID, pipeline.ISSUE_ID, "1", str(target))]
+    assert not tagged.exists()
+    assert target.read_bytes() == original
+
+
+@pytest.mark.parametrize("collision", [True, False])
+def test_direct_folder_preserves_its_directory_when_stripping_a_tag(tmp_path, library, collision):
+    from comicarr.app.downloads import postprocess_match, postprocess_pipeline
+
+    tagged = _download(tmp_path, "Absolute Batman 001 (2024) [__523814__].cbz")
+    original = tagged.read_bytes()
+    target = tagged.with_name("Absolute Batman 001 (2024).cbz")
+    if collision:
+        target.write_bytes(b"different edition")
+    deps = postprocess_match.pipeline_deps()
+    found = postprocess_match.match_folder(
+        tagged.name,
+        str(tagged.parent),
+        issueid=pipeline.ISSUE_ID,
+        apicall=True,
+        refresh_series=list().extend,
+        rename=lambda src, dst: postprocess_pipeline._rename(deps, src, dst),
+    )
+
+    assert found.nzb_folder == str(tagged.parent)
+    if collision:
+        assert not found.library
+        assert target.read_bytes() == b"different edition"
+        assert tagged.read_bytes() == original
+    else:
+        assert [(m.issue_id, m.location) for m in found.library] == [(pipeline.ISSUE_ID, str(target))]
+        assert target.read_bytes() == original
+        assert not tagged.exists()
+
+
+def test_forced_rename_refuses_a_destination_created_after_the_check(tmp_path):
+    from comicarr.app.downloads.postprocess_match import pipeline_deps
+    from comicarr.app.downloads.postprocess_pipeline import _rename
+
+    source = tmp_path / "source.cbz"
+    target = tmp_path / "target.cbz"
+    source.write_bytes(b"incoming")
+    target.write_bytes(b"original")
+    with pytest.raises(OSError):
+        _rename(pipeline_deps(), source, target)
+    assert source.read_bytes() == b"incoming"
+    assert target.read_bytes() == b"original"
+
+
+def test_manga_chapter_cannot_fall_back_to_another_chapter_in_its_volume():
+    from comicarr.app.downloads.postprocess_pipeline import match_manga_issue
+    from comicarr.app.manga.manga_parser import parse_manga_filename
+
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            issues.insert().values(
+                IssueID="six", ComicID="series", Issue_Number="6", ChapterNumber="6", VolumeNumber="1", Status="Wanted"
+            )
+        )
+
+    assert match_manga_issue("series", parse_manga_filename("Series v1 c7.cbz")) is None
+    assert match_manga_issue("series", parse_manga_filename("Series v1 c6.cbz"))["IssueID"] == "six"
+    assert match_manga_issue("series", {"volume_number": 1})["IssueID"] == "six"
 
 
 def test_an_annual_matches_the_annual_row(tmp_path, library):

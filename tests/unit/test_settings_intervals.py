@@ -352,9 +352,6 @@ class TestReconfigureSchedulers:
         assert system_service._reconfigure_schedulers(_ctx(scheduler, SEARCH_INTERVAL=720)) == ("search",)
 
     def test_an_unusable_interval_is_skipped_and_logged(self, monkeypatch):
-        """A non-digit string survives Config.process_kwargs unchanged, so this is
-        reachable from the API. Skipping is right; skipping in silence is not --
-        every other failure in this loop says why."""
         errors = []
         monkeypatch.setattr(
             system_service,

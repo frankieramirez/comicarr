@@ -43,15 +43,6 @@ describe("ChatPage", () => {
   });
 
   it("directs unconfigured users to AI settings", async () => {
-    server.use(
-      http.get("/api/ai/status", () =>
-        HttpResponse.json({ configured: false, circuit_state: "closed" }),
-      ),
-      http.get("/api/ai/chat/threads", () =>
-        HttpResponse.json({ threads: [], next_cursor: null }),
-      ),
-    );
-
     renderChat();
 
     expect(await screen.findByText("Connect an AI provider")).toBeTruthy();
@@ -64,9 +55,6 @@ describe("ChatPage", () => {
     server.use(
       http.get("/api/ai/status", () =>
         HttpResponse.json({ configured: true, circuit_state: "closed" }),
-      ),
-      http.get("/api/ai/chat/threads", () =>
-        HttpResponse.json({ threads: [], next_cursor: null }),
       ),
     );
 
@@ -115,9 +103,6 @@ describe("ChatPage", () => {
       http.get("/api/ai/status", () =>
         HttpResponse.json({ configured: true, circuit_state: "closed" }),
       ),
-      http.get("/api/ai/chat/threads", () =>
-        HttpResponse.json({ threads: [], next_cursor: null }),
-      ),
       http.get("/api/ai/chat/threads/:threadId", () =>
         HttpResponse.json({
           ...thread,
@@ -163,9 +148,6 @@ describe("ChatPage", () => {
       http.get("/api/ai/status", () =>
         HttpResponse.json({ configured: true, circuit_state: "closed" }),
       ),
-      http.get("/api/ai/chat/threads", () =>
-        HttpResponse.json({ threads: [], next_cursor: null }),
-      ),
       http.post("/api/ai/chat/turns/stream", async ({ request }) => {
         const form = await request.formData();
         submittedText = String(form.get("content") || "");
@@ -189,9 +171,6 @@ describe("ChatPage", () => {
     server.use(
       http.get("/api/ai/status", () =>
         HttpResponse.json({ configured: true, circuit_state: "closed" }),
-      ),
-      http.get("/api/ai/chat/threads", () =>
-        HttpResponse.json({ threads: [], next_cursor: null }),
       ),
       http.post(
         "/api/ai/chat/turns/stream",
@@ -248,9 +227,6 @@ describe("ChatPage", () => {
     server.use(
       http.get("/api/ai/status", () =>
         HttpResponse.json({ configured: true, circuit_state: "closed" }),
-      ),
-      http.get("/api/ai/chat/threads", () =>
-        HttpResponse.json({ threads: [], next_cursor: null }),
       ),
       http.get("/api/ai/chat/threads/:threadId", () =>
         HttpResponse.json({ ...thread, messages: [userMessage] }),

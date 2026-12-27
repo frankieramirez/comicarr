@@ -51,13 +51,17 @@ Useful environment variables:
 - `COMICARR_E2E_PORT`: port for the seeded smoke server, default `18090`.
 - `COMICARR_E2E_BASE_URL`: use an already-running Comicarr instance instead
   of letting Playwright start one.
-- `COMICARR_E2E_DATADIR`: data directory for the managed smoke server.
+- `COMICARR_E2E_DATADIR`: parent directory for the managed smoke server.
 - `COMICARR_E2E_PYTHON`: Python executable used to start `Comicarr.py`.
 - `COMICARR_E2E_KEEP_DATA`: set to `1` to preserve generated data for
   debugging.
 - `COMICARR_E2E_FULL_PORT`: alternate port for the first-run full suite,
   default `COMICARR_E2E_PORT + 1`.
-- `COMICARR_E2E_FULL_DATADIR`: data directory for the first-run full suite.
+- `COMICARR_E2E_FULL_DATADIR`: parent directory for the first-run full suite.
+
+Each run creates a new temporary subdirectory under the selected parent
+(or the system temporary directory). Blank paths are rejected. Cleanup only
+removes the run’s subdirectory. Managed servers ignore `DATABASE_URL`.
 
 When debugging failures, inspect `playwright-report/` and `test-results/e2e/`.
 Both directories are ignored locally and uploaded by CI on failure.

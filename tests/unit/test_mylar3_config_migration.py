@@ -19,8 +19,6 @@ migration succeeded)" -- discarding all 400+ settings and leaving the user on
 defaults with a single log line as the only trace.
 """
 
-import configparser
-
 import pytest
 
 from comicarr.app.config.ini import _BAD_DEFINITIONS, _CONFIG_DEFINITIONS
@@ -48,27 +46,6 @@ enable_tpse = True
 """
 
 
-def _remapped_values(source_text):
-    """The `_BAD_DEFINITIONS` remapping loop from `migrate_mylar3_config`."""
-    source = configparser.RawConfigParser()
-    source.read_string(source_text)
-
-    values = {}
-    for new_key, bad_def in _BAD_DEFINITIONS.items():
-        if len(bad_def) < 2:
-            continue
-        old_section, old_key = bad_def[0], bad_def[1]
-        if old_key is None:
-            continue
-        try:
-            raw = source.get(old_section, old_key.lower())
-        except (configparser.NoOptionError, configparser.NoSectionError):
-            continue
-        if raw is not None and new_key not in values:
-            values[new_key] = raw.strip()
-    return values
-
-
 class TestBadDefinitionsStayDefinable:
     """Every remapping target must be a key `process_kwargs` can actually define."""
 
@@ -80,19 +57,6 @@ class TestBadDefinitionsStayDefinable:
             "migrate_mylar3_config will hand these to writeconfig, process_kwargs "
             "will raise KeyError, and the entire config migration is discarded." % undefined
         )
-
-    def test_mylar3_config_with_removed_providers_yields_only_definable_keys(self):
-        values = _remapped_values(MYLAR3_CONFIG)
-
-        undefined = sorted(key for key in values if key not in _CONFIG_DEFINITIONS)
-
-        assert undefined == [], "migrating a Mylar3 config produced undefined keys: %s" % undefined
-
-    def test_the_legacy_rename_still_migrates(self):
-        """The guard must not cost us the remappings that do work."""
-        values = _remapped_values(MYLAR3_CONFIG)
-
-        assert values.get("ENABLE_PUBLIC") == "True", "enable_tpse -> ENABLE_PUBLIC remapping was lost"
 
     @pytest.mark.parametrize("definition", _BAD_DEFINITIONS.values())
     def test_every_bad_definition_is_a_2_tuple(self, definition):

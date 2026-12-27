@@ -34,6 +34,16 @@ from comicarr.app.common.placement import OnExisting, PlacementError, Purpose
 from comicarr.app.core import runtime
 from comicarr.app.downloads import postprocess_match as postprocessor
 from comicarr.app.downloads import postprocess_pipeline
+from comicarr.app.downloads.postprocess_match import (
+    chapter_named_file,
+    log_scan_summary,
+    manga_volume_rows,
+    numbered_by_volume,
+    summarize_scan_matches,
+    volume_identifies_file,
+    volume_match_settles_year,
+    volume_settles_year_for_match,
+)
 from tests.conftest import placement_result
 from tests.fakes import folder_request
 from tests.fakes.pipeline import comic_archive
@@ -54,22 +64,6 @@ def _mock_db():
         patch("comicarr.app.manga.volumes.db", mock_db),
     ):
         yield mock_db
-
-
-# Ensure LOG_LEVEL is set for tests
-if runtime.current().log_level is None:
-    runtime.current().log_level = 0
-
-from comicarr.app.downloads.postprocess_match import (
-    chapter_named_file,
-    log_scan_summary,
-    manga_volume_rows,
-    numbered_by_volume,
-    summarize_scan_matches,
-    volume_identifies_file,
-    volume_match_settles_year,
-    volume_settles_year_for_match,
-)
 
 
 def test_scan_summary_emits_one_bounded_line_without_candidate_chatter():
@@ -503,11 +497,6 @@ class TestProcessMangaFileMove:
         assert args[2] is Purpose.SERIES
         assert placer.call_args[1]["on_existing"] is OnExisting.DISPLACE
 
-    # The stage always raises on failure -- there is no falsy return to bridge
-    # any more, which is the whole point of PlacementError. The `returns_false`
-    # half of this parametrization is therefore gone: it pinned a shape the
-    # interface no longer has. What it actually guarded -- a failed placement
-    # never advancing the chapter -- is unchanged and still pinned below.
     @pytest.mark.parametrize(
         "placement_kwargs",
         ({"side_effect": PlacementError("Permission denied")},),
@@ -570,7 +559,6 @@ class TestProcessMangaFileMove:
             ),
             _mock_db() as mock_db,
         ):
-            # a chapter match IS available -- only the falsy placement stops it
             mock_db.select_one.side_effect = [comic_row, issue_row, None, None]
             with patch("comicarr.app.downloads.postprocess_match.place", side_effect=PlacementError("no space")):
                 _process_manga(pp)

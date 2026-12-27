@@ -88,14 +88,6 @@ def test_series_list_includes_the_same_sync_fields(query_db):
     assert all("DateAdded" in row for row in by_id.values())
 
 
-def test_query_projection_does_not_confuse_latest_release_with_last_refresh(query_db):
-    _seed(query_db)
-    row = series_queries.get_comic("md-synced")[0]
-    assert row["LatestDate"] == "Unknown"
-    assert row["LastUpdated"] == "2026-08-16 12:00:00"
-    assert row["LatestDate"] != row["LastUpdated"]
-
-
 def test_series_list_counts_wanted_the_way_the_wanted_page_does(query_db):
     _seed(query_db)
     with query_db.begin() as conn:

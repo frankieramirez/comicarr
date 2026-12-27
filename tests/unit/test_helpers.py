@@ -1,20 +1,8 @@
-"""
-Unit tests for comicarr/helpers.py utility functions.
-
-These tests cover pure utility functions that don't require external dependencies.
-"""
-
 from hypothesis import assume, given
 from hypothesis import strategies as st
 
-# Import the module under test
-# Note: Some imports may need comicarr to be initialized, so we import inside tests
-# when necessary to avoid import-time errors
-
 
 class TestLatinToAscii:
-    """Tests for the latinToAscii() function."""
-
     def test_plain_ascii_unchanged(self):
         from comicarr.app.common.strings import latinToAscii
 
@@ -70,8 +58,6 @@ class TestLatinToAscii:
 
 
 class TestConvertMilliseconds:
-    """Tests for the convert_milliseconds() function."""
-
     def test_under_one_minute(self):
         from comicarr.app.common.dates import convert_milliseconds
 
@@ -97,9 +83,15 @@ class TestConvertMilliseconds:
         assert result == "01:01:01"
 
 
-class TestConvertSeconds:
-    """Tests for the convert_seconds() function."""
+def test_durations_keep_elapsed_hours():
+    from comicarr.app.common.dates import convert_milliseconds, convert_seconds
 
+    for seconds, expected in [(3599, "59:59"), (3600, "01:00:00"), (86401, "24:00:01")]:
+        assert convert_seconds(seconds) == expected
+        assert convert_milliseconds(seconds * 1000) == expected
+
+
+class TestConvertSeconds:
     def test_under_one_minute(self):
         from comicarr.app.common.dates import convert_seconds
 
@@ -126,23 +118,6 @@ class TestConvertSeconds:
 
 
 class TestToday:
-    """Tests for the today() function."""
-
-    def test_returns_iso_format(self):
-        from comicarr.app.common.dates import today
-
-        result = today()
-        # Should be in YYYY-MM-DD format
-        assert len(result) == 10
-        assert result[4] == "-"
-        assert result[7] == "-"
-
-    def test_returns_string(self):
-        from comicarr.app.common.dates import today
-
-        result = today()
-        assert isinstance(result, str)
-
     def test_with_frozen_time(self, frozen_time):
         from comicarr.app.common.dates import today
 
@@ -151,18 +126,6 @@ class TestToday:
 
 
 class TestNow:
-    """Tests for the now() function."""
-
-    def test_default_format(self):
-        from comicarr.app.common.dates import now
-
-        result = now()
-        # Default format: YYYY-MM-DD HH:MM:SS
-        assert len(result) == 19
-        assert result[4] == "-"
-        assert result[10] == " "
-        assert result[13] == ":"
-
     def test_custom_format(self):
         from comicarr.app.common.dates import now
 
@@ -177,8 +140,6 @@ class TestNow:
 
 
 class TestBytesToMb:
-    """Tests for the bytes_to_mb() function."""
-
     def test_one_megabyte(self):
         from comicarr.app.common.numbers import bytes_to_mb
 
@@ -205,8 +166,6 @@ class TestBytesToMb:
 
 
 class TestHumanSize:
-    """Tests for the human_size() function."""
-
     def test_single_byte(self):
         from comicarr.app.common.numbers import human_size
 
@@ -268,8 +227,6 @@ class TestHumanSize:
 
 
 class TestHuman2Bytes:
-    """Tests for the human2bytes() function."""
-
     def test_megabytes(self):
         from comicarr.app.common.numbers import human2bytes
 
@@ -303,8 +260,6 @@ class TestHuman2Bytes:
 
 
 class TestReplaceAll:
-    """Tests for the replace_all() function."""
-
     def test_single_replacement(self):
         from comicarr.app.common.strings import replace_all
 
@@ -337,8 +292,6 @@ class TestReplaceAll:
 
 
 class TestCleanName:
-    """Tests for the cleanName() function."""
-
     def test_removes_special_characters(self):
         from comicarr.app.common.strings import cleanName
 
@@ -359,8 +312,6 @@ class TestCleanName:
 
 
 class TestCleanTitle:
-    """Tests for the cleanTitle() function."""
-
     def test_replaces_separators_with_space(self):
         from comicarr.app.common.strings import cleanTitle
 
@@ -383,8 +334,6 @@ class TestCleanTitle:
 
 
 class TestIsNumber:
-    """Tests for the is_number() function."""
-
     def test_integer(self):
         from comicarr.app.common.numbers import is_number
 
@@ -417,8 +366,6 @@ class TestIsNumber:
 
 
 class TestDecimalIssue:
-    """Tests for the decimal_issue() function."""
-
     def test_whole_number(self):
         from comicarr.app.common.numbers import decimal_issue
 
@@ -454,8 +401,6 @@ class TestDecimalIssue:
 
 
 class TestExtractLogline:
-    """Tests for the extract_logline() function."""
-
     def test_valid_log_line(self):
         from comicarr.app.common.utilities import extract_logline
 
@@ -487,8 +432,6 @@ class TestExtractLogline:
 
 
 class TestUtcTimestamp:
-    """Tests for the utctimestamp() function."""
-
     def test_returns_float(self):
         from comicarr.app.common.dates import utctimestamp
 
@@ -501,11 +444,6 @@ class TestUtcTimestamp:
         result = utctimestamp()
         # Should be after year 2020 (timestamp > 1577836800)
         assert result > 1577836800
-
-
-# =============================================================================
-# Property-Based Tests
-# =============================================================================
 
 
 class TestPropertyBased:

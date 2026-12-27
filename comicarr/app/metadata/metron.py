@@ -21,7 +21,6 @@
 Metron API integration for comic search functionality.
 
 Uses mokkari library to interface with Metron's API.
-Provides server-side sorting which solves the CV sorting bug.
 """
 
 import threading
@@ -127,7 +126,6 @@ def search_series(name, mode="series", issue=None, limityear=None, limit=None, o
         name: Series name to search for
         mode: Search mode (series, pullseries, want)
         issue: Issue number (not used for series search)
-        limityear: Year filter (not currently implemented for Metron)
         limit: Number of results per page
         offset: Offset for pagination
         sort: Sort order (year_desc, year_asc, issues_desc, issues_asc, name_asc, name_desc)

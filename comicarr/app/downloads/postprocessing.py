@@ -144,10 +144,6 @@ def _handle_failed_download(item):
 def _post_process(item):
     """Process a download: the folder, then failed handling or the outside retry."""
     failed = item.get("failed", False)
-    if failed == "0":
-        failed = False
-    elif failed == "1":
-        failed = True
 
     execution = _Execution(NOTHING)
     outside = False

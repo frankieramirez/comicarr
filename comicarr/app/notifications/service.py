@@ -43,14 +43,10 @@ from comicarr.app.core import logger, runtime
 
 
 class PROWL:
-    keys = []
-    priority = []
-
     def __init__(self):
         self.enabled = runtime.current().config.PROWL_ENABLED
         self.keys = runtime.current().config.PROWL_KEYS
         self.priority = runtime.current().config.PROWL_PRIORITY
-        pass
 
     def notify(self, message: str, event: str, module: str | None = None) -> bool | None:
         if not runtime.current().config.PROWL_ENABLED:
@@ -143,8 +139,6 @@ class PUSHOVER:
         module += "[NOTIFIER]"
 
         if snatched_nzb:
-            if snatched_nzb[-1] == r"\.":
-                snatched_nzb = snatched_nzb[:-1]
             message = "Comicarr has snatched: " + snatched_nzb + " from " + prov + " and " + sent_to
 
         data = {
@@ -238,9 +232,6 @@ class BOXCAR:
             else:
                 logger.error(module + " Boxcar2 notification failed. Error code: " + str(e.code))
             return False
-
-        logger.fdebug(module + " Boxcar2 notification successful.")
-        return True
 
     def notify(
         self,
@@ -511,12 +502,9 @@ class SLACK:
             elif sent_to is None:
                 snatched_text += " from %s" % prov
             attachment_text = snatched_text
-        else:
-            pass
 
         payload = {"text": attachment_text}
 
-        response = None
         try:
             response = requests.post(self.webhook_url, json=payload, verify=True)
         except Exception as e:
@@ -569,8 +557,6 @@ class MATTERMOST:
             elif sent_to is None:
                 snatched_text += " from %s" % prov
             attachment_text = snatched_text
-        else:
-            pass
 
         if not self.test_hook:
             attachments = [
@@ -594,7 +580,6 @@ class MATTERMOST:
             "footer_icon": "https://github.com/frankieramirez/comicarr/raw/master/data/images/comicarrlogo.png",
             "attachments": attachments,
         }
-        response = None
         try:
             response = requests.post(self.webhook_url, json=payload, verify=True)
         except Exception as e:
@@ -640,7 +625,6 @@ class DISCORD:
             module = ""
         module += "[NOTIFIER]"
 
-        payload = {}
         timestamp = str(datetime.utcnow())
 
         payload = {
@@ -798,8 +782,6 @@ class GOTIFY:
             elif sent_to is None:
                 snatched_text += " from %s" % prov
             attachment_text = snatched_text
-        else:
-            pass
 
         if imageFile is None:
             payload = {"title": text, "message": attachment_text}
@@ -816,7 +798,6 @@ class GOTIFY:
                 },
             }
 
-        response = None
         try:
             response = requests.post(self.webhook_url, json=payload, verify=True)
         except Exception as e:

@@ -113,11 +113,6 @@ describe("page headings", () => {
   );
 
   it("exposes exactly one h1 on Chat", async () => {
-    server.use(
-      http.get("/api/ai/status", () =>
-        HttpResponse.json({ configured: false, circuit_state: "closed" }),
-      ),
-    );
     const view = render(
       <Routes>
         <Route path="/chat" element={<ChatPage />} />

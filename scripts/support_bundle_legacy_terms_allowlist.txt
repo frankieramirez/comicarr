@@ -4,13 +4,6 @@
 # New user-facing CarePackage language must not be added; only historical
 # implementation identifiers and tests belong here.
 
-comicarr/app/system/carepackage.py|carePackage
-comicarr/app/system/carepackage.py|CarePackage
-tests/unit/test_carepackage_security.py|carePackage
-tests/unit/test_carepackage_security.py|CarePackage
-tests/unit/test_carepackage_security.py|carepackage
-tests/unit/test_support_bundle.py|carepackage
-tests/unit/test_support_bundle.py|carePackage
 CONTEXT.md|CarePackage
 docs/architecture/support-bundle-spec.md|CarePackage
 scripts/check_support_bundle_terms.py|CarePackage

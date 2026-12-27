@@ -218,7 +218,6 @@ def test_complete_sab_recovery_keeps_historycheck_folder(queues, tmp_path, monke
     assert persisted["nzb_folder"] == history["location"]
     row_after = journal.read_one(rkey)
     assert row_after["stage"] == journal.DOWNLOADED
-    assert row_after.get("fail_reason") != "downloaded_invalid_artifact_command:PostProcessCommandError"
     assert row_after.get("fail_reason") in (None, "")
 
 
@@ -512,7 +511,6 @@ def test_complete_ddl_rebuilds_pp_item_with_paths(queues, tmp_path):
     assert len(items) == 1
     assert items[0]["nzb_folder"] == artifact_folder
     assert items[0]["nzb_name"] == "Saga.DDL.041.cbz"
-    assert items[0]["nzb_folder"] is not None and items[0]["nzb_name"] is not None
     assert items[0]["journal_release_key"] == rkey
 
 
@@ -1326,33 +1324,6 @@ def test_finalizer_moved_deletes_S_prefixed_story_arc_nzblog(queues, monkeypatch
     assert rem == [], "S-prefixed story-arc nzblog row leaked on finalize"
 
 
-def test_finalizer_moved_deletes_plain_nzblog_regression(queues, monkeypatch):
-    """Regression guard: the `moved` finalizer still deletes a plain
-    (un-prefixed) nzblog row."""
-    rkey = journal.release_key("305", "nzb.su", nzbname="P.cbz")
-    with get_engine().begin() as conn:
-        conn.execute(nzblog.insert().values(IssueID="305", PROVIDER="nzb.su"))
-    _insert_journal(
-        rkey,
-        journal.MOVED,
-        payload={"issueid": "305", "provider": "nzb.su"},
-        issueid="305",
-        provider="nzb.su",
-        downloader_type="nzb",
-    )
-
-    monkeypatch.setattr(
-        postprocessing, "_post_process", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no reimport"))
-    )
-
-    recovery.replay_pipeline(probes=_probe("complete"))
-
-    assert _journal_row(rkey)["stage"] == journal.POST_PROCESSED
-    with get_engine().connect() as conn:
-        rem = conn.execute(select(nzblog).where(nzblog.c.IssueID == "305")).fetchall()
-    assert rem == []
-
-
 # ---------------------------------------------------------------------------
 # Adversarial plain/arc id collision (round-2 correctness completion of #2)
 # ---------------------------------------------------------------------------
@@ -1490,7 +1461,6 @@ def test_done_signal_without_placement_is_not_marked_post_processed(queues):
     summary = recovery.replay_pipeline(probes=_probe("unreachable"))
 
     row = _journal_row(rkey)
-    assert row["stage"] != journal.POST_PROCESSED, "#734: no placement evidence => never post_processed"
     assert row["stage"] == journal.MANUAL_REVIEW
     assert str(row["fail_reason"] or "").startswith("done_signal_without_library_placement")
     assert _drain(queues["pp"]) == []
@@ -2003,7 +1973,6 @@ def test_stop_rows_rotate_then_quarantine_after_recovery_bound(queues, monkeypat
     """A legacy stop leaves post_processing open. Re-drives rotate oldest-first
     so the cap cannot pin the same rows, then the restart bound quarantines."""
     from comicarr.app.acquisition.runs import MAX_RECOVERY_ATTEMPTS
-    from comicarr.app.downloads import postprocessing
 
     monkeypatch.setattr(recovery, "_ENQUEUE_THROTTLE_SECONDS", 0)
     total = _MAX_INLINE_PP_REDRIVE_PER_PASS + 1

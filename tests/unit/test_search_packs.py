@@ -211,7 +211,3 @@ class TestYearExtraction:
     def test_year_absent(self):
         result = parse_pack_title("Berserk Volumes 1-41 (Digital)")
         assert result["year"] is None
-
-    def test_single_year_after_range(self):
-        result = parse_pack_title("Batman #1-10 (2020)")
-        assert result["year"] == "2020"

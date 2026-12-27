@@ -84,7 +84,6 @@ def test_with_library_cover_src_drops_provider_cdn():
         }
     )
     assert row["ComicImage"] == "/api/metadata/art/md-onepiece"
-    assert "uploads.mangadex.org" not in row["ComicImage"]
     assert row["ComicImageURL"] == MANGADEX_COVER
 
 
@@ -94,7 +93,6 @@ def test_query_projection_keeps_cached_path_and_external_url(query_db):
     md = series_queries.get_comic("md-onepiece")[0]
     assert md["ComicImage"] == "cache/md-onepiece.jpg"
     assert md["ComicImageURL"] == MANGADEX_COVER
-    assert md["ComicImage"] != md["ComicImageURL"]
 
     mal = series_queries.get_comic("mal-13")[0]
     assert mal["ComicImage"] == "cache/mal-13.jpg"
@@ -119,7 +117,6 @@ def test_series_api_comicimage_is_art_proxy_not_mangadex(query_db):
     detail = series_service.get_comic_detail(ctx, "md-onepiece")
     comic = detail["comic"][0]
     assert comic["ComicImage"] == "/api/metadata/art/md-onepiece"
-    assert "uploads.mangadex.org" not in comic["ComicImage"]
     assert comic["ComicImageURL"] == MANGADEX_COVER
 
     mal_detail = series_service.get_comic_detail(ctx, "mal-13")

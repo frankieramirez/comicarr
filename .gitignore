@@ -10,7 +10,6 @@ custom_exceptions.csv
 Thumbs.db
 *.torrent
 ehtumbs.db
-Thumbs.db
 lib/comictaggerlib/ct_settings/
 settings.json
 .DS_Store
@@ -36,8 +35,6 @@ cv_cache.db
 # React frontend build
 data/react-build/
 node_modules/
-frontend/node_modules/
-frontend/dist/
 
 # Test coverage
 .coverage
@@ -48,10 +45,6 @@ frontend/coverage/
 frontend/.vitest/
 
 # Playwright e2e artifacts
-frontend/playwright-report/
-frontend/test-results/
-frontend/tests/e2e/.auth/
-frontend/.e2e/
 .comicarr-e2e/
 
 # Hypothesis testing cache

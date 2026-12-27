@@ -545,8 +545,6 @@ def resolve_obligation_target(issue_id, entity_type=None, *, conn=None):
         return ("annuals", "annual") if _annuals() else None
     if normalized == "story_arc":
         return ("storyarcs", "story_arc") if _storyarcs() else None
-    if normalized is not None:
-        return None
 
     if _issues(require_comic_id=True):
         return "issues", "issue"

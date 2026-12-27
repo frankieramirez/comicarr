@@ -58,19 +58,16 @@ def utc_date_to_local(run_time):
 
 def convert_milliseconds(ms):
     """Convert milliseconds to HH:MM:SS or MM:SS string."""
-    seconds = ms / 1000
-    gmtime = time.gmtime(seconds)
-    if seconds > 3600:
-        return time.strftime("%H:%M:%S", gmtime)
-    return time.strftime("%M:%S", gmtime)
+    return convert_seconds(ms / 1000)
 
 
 def convert_seconds(s):
-    """Convert seconds to HH:MM:SS or MM:SS string."""
-    gmtime = time.gmtime(s)
-    if s > 3600:
-        return time.strftime("%H:%M:%S", gmtime)
-    return time.strftime("%M:%S", gmtime)
+    """Format elapsed time without wrapping at midnight."""
+    minutes, seconds = divmod(int(abs(s)), 60)
+    hours, minutes = divmod(minutes, 60)
+    sign = "-" if s < 0 else ""
+    clock = f"{minutes:02}:{seconds:02}"
+    return f"{sign}{hours:02}:{clock}" if hours else sign + clock
 
 
 def fullmonth(monthno):
@@ -240,9 +237,6 @@ def weekly_info(
     if all([weeknumber == 1, year == 2021]):
         prev_week = 52
         prev_year = 2020
-    elif all([weeknumber == 0, year == 2022]):
-        prev_week = 52
-        prev_year = 2021
     elif all([weeknumber == 0, year == 2025]):
         prev_week = 51
         prev_year = 2024
@@ -260,8 +254,6 @@ def weekly_info(
         if all([weeknumber == 52, year == 2020]):
             next_week = "1"
         elif all([weeknumber == 52, year == 2021]):
-            next_week = "1"
-        elif all([weeknumber == 51, year == 2024]):
             next_week = "1"
         else:
             next_week = datetime.date(int(next_year), 1, 1).strftime("%U")

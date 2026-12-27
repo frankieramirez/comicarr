@@ -22,9 +22,6 @@ import { encodeRowId } from "@/components/data-table/rowId";
  * resurrecting cleared ids, and dropping ids whose rows left. Per #365 no pin
  * retired before its replacement landed, and the two per-site decode pins
  * (Wanted and Upcoming decode to `IssueID`) stayed behind.
- *
- * `renderHook` appears nowhere else in this repo — a new idiom adopted
- * deliberately, because six-way duplication of generic behaviour is worse.
  */
 
 type Row = { id: string; name: string; group: string };
@@ -478,9 +475,6 @@ describe("encodeRowId (#383)", () => {
     // bare `-` join it replaced was ambiguous.
     expect(encodeRowId(["1", "Post-Processed", "nzb"])).not.toEqual(
       encodeRowId(["1", "Post", "Processed|nzb"]),
-    );
-    expect(encodeRowId(["1", "Post-Processed", "nzb"])).toEqual(
-      encodeRowId(["1", "Post-Processed", "nzb"]),
     );
   });
 

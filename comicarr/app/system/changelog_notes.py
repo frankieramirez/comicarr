@@ -169,8 +169,6 @@ def parse_changelog_text(text):
             flush_bullet()
 
     flush_bullet()
-    for section in sections:
-        section["bullets"] = [b for b in (x.strip() for x in section["bullets"]) if b]
     return sections
 
 

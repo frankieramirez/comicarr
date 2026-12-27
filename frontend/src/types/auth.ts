@@ -1,15 +1,9 @@
-/**
- * Authentication-related type definitions
- */
-
 import type { LogoutResponse } from "./api";
 
-/** User object */
 export interface User {
   username: string;
 }
 
-/** Auth context value */
 export interface AuthContextValue {
   user: User | null;
   isAuthenticated: boolean;

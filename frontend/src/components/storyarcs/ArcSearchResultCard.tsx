@@ -56,7 +56,6 @@ export default function ArcSearchResultCard({
 
   return (
     <div className="rounded-lg border border-border bg-card overflow-hidden">
-      {/* Image */}
       <div className="h-24 bg-muted overflow-hidden">
         {result.image ? (
           <img
@@ -71,7 +70,6 @@ export default function ArcSearchResultCard({
         )}
       </div>
 
-      {/* Content */}
       <div className="p-3">
         <h4 className="text-sm font-semibold text-foreground line-clamp-1">
           {result.name}

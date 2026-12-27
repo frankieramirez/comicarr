@@ -103,7 +103,6 @@ def _insert_downloading(age_minutes=45, **overrides):
     values = command.to_persisted_values(status="Downloading")
     values["updated_date"] = _ago(age_minutes)
     db.upsert("ddl_info", values, {"ID": command.id})
-    return command.id
 
 
 def _release_key(ddl_id="ddl-1"):
@@ -182,7 +181,6 @@ def test_anchored_orphan_with_dead_link_fails_as_download_gone(health_db, link):
 
 
 def test_anchored_orphan_with_live_link_fails_as_stalled_and_is_rewanted(health_db, link):
-    link.alive = True
     _insert_issue()
     _insert_downloading()
     _insert_journal(journal.SNATCHED)
@@ -290,7 +288,6 @@ def test_notify_off_still_reconciles_orphans(health_db, link, monkeypatch):
 
 
 def test_restart_does_not_renotify_a_reconciled_row(health_db, link):
-    link.alive = True
     _insert_issue()
     _insert_downloading()
     _insert_journal(journal.SNATCHED)
@@ -304,7 +301,6 @@ def test_restart_does_not_renotify_a_reconciled_row(health_db, link):
 
 
 def test_attention_write_failure_leaves_row_downloading_for_retry(health_db, link, monkeypatch):
-    link.alive = True
     _insert_issue()
     _insert_downloading()
     _insert_journal(journal.SNATCHED)

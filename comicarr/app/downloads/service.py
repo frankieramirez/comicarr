@@ -73,7 +73,6 @@ def _monitor_item_id(item):
 
 def _is_transient_monitor_error(exc):
     """True when the next pass might succeed without changing the item."""
-    import requests
 
     if isinstance(exc, (requests.RequestException, TimeoutError, ConnectionError)):
         return True
@@ -804,7 +803,6 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
                 if "$Annual" not in chunk_file_format:
                     prettycomiss = "Annual %s" % prettycomiss
 
-    seriesfilename = seriesfilename
     filebad = [":", ",", "/", "?", "!", "'", '"', r"\*"]
     for dbd in filebad:
         if dbd in seriesfilename:
@@ -967,7 +965,6 @@ def _finalize_ddl_download(item, ddzstat, release_key):
     one owned side-effect window. It never re-runs the external download.
     """
     from comicarr.app.downloads import journal
-    from comicarr.app.downloads.service import check_file_condition
 
     if ddzstat.get("success") and ddzstat.get("filename") is not None:
         filecondition = check_file_condition(ddzstat.get("path"))
@@ -1235,8 +1232,6 @@ def _next_getcomics_mirror(item, failed_types):
 
 def _ddl_downloader_loop(queue, link_type_failure, active_item):
     from sqlalchemy import delete
-
-    from comicarr.app.downloads.service import check_file_condition
 
     while True:
         # Every path out of the previous item comes back here.
@@ -2430,7 +2425,6 @@ def _cdh_record_terminal_outcome(item, nzstat, readd=False):
 
 
 def _cdh_monitor_owned(queue, item, nzstat, readd=False):
-    from comicarr.app.downloads.service import check_file_condition
 
     known_nzb_id = item.get("nzo_id") or item.get("NZBID")
     if _cdh_record_terminal_outcome(item, nzstat, readd=readd):
@@ -2581,10 +2575,8 @@ def lookupthebitches(
                 matchlist.append(
                     {
                         "comicname": check["COMIC"],
-                        "issue": check["ISSUE"],
                         "comicid": check["ComicID"],
                         "issueid": check["IssueID"],
-                        "dynamicname": check["DynamicName"],
                     }
                 )
 

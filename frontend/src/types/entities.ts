@@ -1,7 +1,3 @@
-/**
- * Core entity type definitions
- */
-
 import type {
   AcquisitionIntent,
   FulfillmentState,
@@ -74,7 +70,6 @@ export interface Comic {
   RetainedLocations?: string | null;
 }
 
-/** Issue entity */
 export interface Issue {
   IssueID: string;
   ComicID: string;
@@ -578,7 +573,6 @@ export interface ComicOrManga extends Comic {
   ExternalID?: string | null;
 }
 
-/** Import file entity */
 export interface ImportFile {
   impID: string;
   ComicFilename: string;

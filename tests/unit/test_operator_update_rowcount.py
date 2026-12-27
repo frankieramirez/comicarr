@@ -26,7 +26,6 @@ def _engine(monkeypatch, *tables):
     for table in tables:
         table.create(engine)
     monkeypatch.setattr(series_queries.db, "get_engine", lambda: engine)
-    monkeypatch.setattr(arc_queries.db, "get_engine", lambda: engine)
     return engine
 
 

@@ -20,10 +20,14 @@ takes about a minute and exits non-zero when an operation misses its
 ceiling. Pass `--only <key>` (repeatable) to time a single operation, for
 example `--only rescan`.
 
-`run` works on a copy of the library's `data` folder, so you can run it
-again on the same library. Generate a new library in each week you run it: the
-pull list is stamped with the week it was generated in, and the dashboard and
-the weekly pull match read the current week.
+`generate` stores its rows in the new library's SQLite file. `run` and each
+startup process use separate temporary copies of the library's `data` folder,
+so you can run the benchmark again on the same library. All of them ignore
+any inherited `DATABASE_URL`.
+
+Generate a new library each week you run the benchmark. The generator dates
+the pull list for that week, and the dashboard and weekly pull match read
+the current week.
 
 ## The library
 

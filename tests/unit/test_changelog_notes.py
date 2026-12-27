@@ -79,7 +79,6 @@ class TestParseChangelogText:
         assert "0.21.0" in by_version
         bullets = by_version["0.21.0"]["bullets"]
         assert bullets[0].startswith("Update checks now compare")
-        assert not bullets[0].startswith("fca4d33")
         # Bucket headings must not appear as bullets.
         assert all("Patch Changes" not in b and "Minor Changes" not in b for b in bullets)
         assert any(b.startswith("Default GIT_USER") for b in bullets)
@@ -177,7 +176,6 @@ class TestCheckGithubCachesReleaseBody:
     def test_behind_check_caches_body_for_notes(self, monkeypatch):
         from comicarr.app.system import versioncheck
 
-        changelog_notes.clear_cached_release_body()
         config = MagicMock(GIT_TOKEN=None, CHECK_GITHUB=True, ANNOUNCE_RELEASES=False)
         monkeypatch.setattr(runtime.current(), "config", config, raising=False)
         monkeypatch.setattr(runtime.current(), "install_type", "git", raising=False)
@@ -201,7 +199,6 @@ class TestCheckGithubCachesReleaseBody:
         assert cached is not None
         assert cached["version"] == "0.22.0"
         assert "Remote note from GitHub body" in cached["body"]
-        changelog_notes.clear_cached_release_body()
 
     def test_current_check_clears_stale_cache(self, monkeypatch):
         from comicarr.app.system import versioncheck

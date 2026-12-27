@@ -1469,7 +1469,6 @@ class RepairService:
                         "expires_at": existing["expires_at"],
                         "maintenance_epoch": fence.epoch,
                     }
-                promoted = False
                 with self.engine.begin() as conn:
                     result = conn.execute(
                         update(acquisition_canary_permits)

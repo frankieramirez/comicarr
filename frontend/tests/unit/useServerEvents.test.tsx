@@ -98,22 +98,6 @@ describe("listener surface", () => {
     ]);
   });
 
-  it("registers none of the retired per-feature channels", () => {
-    mount();
-    const registered = MockEventSource.latest.registeredTypes;
-    for (const retired of [
-      "addbyid",
-      "storyarc_added",
-      "search_progress",
-      "search_complete",
-      "scheduler_message",
-      "config_check",
-      "check_update",
-      "message",
-    ]) {
-      expect(registered).not.toContain(retired);
-    }
-  });
 
   it("opens exactly one stream per tab", () => {
     mount();

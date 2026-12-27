@@ -110,8 +110,6 @@ def _emit_run_completion_safe(run):
 
         emit_run_completion(run)
     except Exception as e:
-        from comicarr.app.core import logger
-
         logger.fdebug("[ACTIVITY] run completion emit skipped: %s" % e)
 
 

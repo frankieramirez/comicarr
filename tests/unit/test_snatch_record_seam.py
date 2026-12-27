@@ -119,8 +119,6 @@ def test_annual_snatch_marks_the_annual_row():
     assert _rows(issues) == []
     assert [(r["IssueID"], r["NZBName"]) for r in _rows(nzblog)] == [("A1", "Saga.Annual.001.cbz")]
     [snat] = _rows(snatched)
-    # ReleaseComicName differs from "<series> Annual", so the history row takes
-    # the release name and the bare number, without an "Annual " prefix.
     assert (snat["IssueID"], snat["ComicName"], snat["Issue_Number"]) == ("A1", "Saga Annual", "1")
     assert (snat["Status"], snat["Provider"]) == ("Snatched", "nzbprov")
     assert _journal_stages() == {("A1", "nzbprov"): journal.SNATCHED}

@@ -456,7 +456,6 @@ export default function SettingsPage() {
           ))}
         </nav>
 
-        {/* Content panel */}
         <div className="overflow-auto min-w-0">
           <div className={settingsPanelClassName(section)}>
             {section === "general" && <GeneralTab {...tabProps} />}

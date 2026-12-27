@@ -93,7 +93,6 @@ ALLOWLIST = {
 }
 
 def _iter_source_files():
-    seen = set()
     for glob in SCAN_GLOBS:
         for path in sorted(ROOT.glob(glob)):
             if not path.is_file() or path.suffix != ".py":
@@ -103,9 +102,6 @@ def _iter_source_files():
             # entire tree.
             if SKIP_DIR_NAMES.intersection(path.relative_to(ROOT).parts):
                 continue
-            if path in seen:
-                continue
-            seen.add(path)
             yield path
 
 

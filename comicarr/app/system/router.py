@@ -10,8 +10,6 @@
 """
 System domain router — auth, SSE, config, admin endpoints.
 
-Auth and SSE are prerequisites for every other domain, so they
-migrate first (Phase 1).
 """
 
 import asyncio
@@ -817,16 +815,6 @@ def create_support_bundle(ctx: AppContext = Depends(get_context)):
             status_code=409,
             content=body,
             headers={"Retry-After": "2"},
-        )
-    except support_bundle_module.SupportBundleUnavailable:
-        return JSONResponse(
-            status_code=503,
-            content=support_bundle_module.error_body("support_bundle_unavailable"),
-        )
-    except support_bundle_module.SupportBundleValidationFailed:
-        return JSONResponse(
-            status_code=500,
-            content=support_bundle_module.error_body("support_bundle_validation_failed"),
         )
     except support_bundle_module.SupportBundleError as exc:
         status = 503 if exc.code == "support_bundle_unavailable" else 500

@@ -49,12 +49,6 @@ export function getSelectedImportFileIds(
   );
 }
 
-/**
- * Columns for the pending-imports table. The table instance itself lives in
- * `ImportPage`, which owns selection because it renders `ImportBulkActions` as
- * a sibling; the columns live here so the page and the selection tests drive
- * the same select column (#396, same shape as #395).
- */
 /** "BLAME! (2016)" splits into a name and a year; names without one pass through. */
 export function splitSeriesYear(name: string): [string, string | null] {
   const match = name.match(/^(.*?)\s*\((\d{4})\)\s*$/);

@@ -18,7 +18,6 @@
 #  along with Comicarr.  If not, see <http://www.gnu.org/licenses/>.
 
 import os
-import sys
 import urllib.parse
 
 import requests
@@ -143,8 +142,3 @@ class MegaNZ(object):
             logger.info("[MEGA] writing to db: %s [%s]" % (partial_path, total))
             db.upsert("ddl_info", {"tmp_filename": str(partial_path)}, {"ID": self.id})
             self.wrote_tmp = True
-
-
-if __name__ == "__main__":
-    test = MegaNZ(sys.argv[1])
-    test.ddl_search()

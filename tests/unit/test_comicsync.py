@@ -26,10 +26,6 @@ def _mock_globals():
         patch("comicarr.app.series.comicsync.logger") as mock_log,
         patch("comicarr.app.series.comicsync.db") as mock_db,
     ):
-        mock_log.fdebug = lambda *a, **kw: None
-        mock_log.info = lambda *a, **kw: None
-        mock_log.warning = lambda *a, **kw: None
-        mock_log.error = lambda *a, **kw: None
         yield {"config": mock_config, "logger": mock_log, "db": mock_db}
 
 

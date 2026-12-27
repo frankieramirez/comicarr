@@ -104,9 +104,6 @@ def is_manga(series: str | Mapping | None) -> bool:
             return _is_manga_content_type(series.get("ContentType"))
         if _is_manga_content_type(series.get("ContentType")):
             return True
-        if provider_of(series) in MANGA_PROVIDERS:
-            return True
-        return False
     return provider_of(series) in MANGA_PROVIDERS
 
 

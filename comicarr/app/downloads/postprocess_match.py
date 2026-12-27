@@ -428,7 +428,6 @@ def match_folder(
     path.
     """
     scan = _Scan(nzb_name, nzb_folder, issueid, comicid, apicall is True, module, extensions, log)
-    module = scan.module
     manual_list = []
     manual_arclist = []
     oneoff_issuelist = []
@@ -506,14 +505,10 @@ def match_folder(
                 alt_list.append(
                     {
                         "AS_Alt": as_dinfo["AS_Alt"],
-                        "AS_Tuple": as_dinfo["AS_Tuple"],
                         "AS_DyComicName": aldb["DynamicComicName"],
                     }
                 )
 
-        manual_arclist = []
-        oneoff_issuelist = []
-        manual_list = []
         for fl in filelist["comiclist"]:
             manual_list_start = len(manual_list)
             manual_arclist_start = len(manual_arclist)
@@ -700,163 +695,31 @@ def match_folder(
                             scan.oneoffinlist = True
 
                     if any([csi is not None, ssi is not None, osi is not None]):
-                        if scan.nzb_name == "Manual Run":
-                            tname = str(pathlib.Path(fl["comicfilename"]))
-                        else:
-                            if os.path.isfile(fl["comiclocation"]):
-                                t_mp = pathlib.Path(fl["comiclocation"])
-                                tpath = str(t_mp.parents[0])
-                                tname = str(pathlib.Path(fl["comiclocation"]).name)
-                            else:
-                                tname = str(pathlib.Path(fl["comiclocation"]).name)
-                                tpath = fl["comiclocation"]
+                        source = pathlib.Path(full_filename)
+                        tname = source.name
                         xyb = tname.find("[__")
                         if xyb != -1:
                             yyb = tname.find("__]", xyb)
-                            if yyb != -1:
-                                rem_issueid = tname[xyb + 3 : yyb]
-                                two_add = re.sub(r"\s+", "", tname[yyb + 3 :]).strip()
-                                if any([two_add == "", two_add == " "]):
-                                    nfilename = "%s" % tname[:xyb].strip()
-                                else:
-                                    nfilename = "%s%s" % (tname[:xyb].strip(), two_add)
-                                logger.fdebug(
-                                    "issueid information [%s] removed successfully: %s" % (rem_issueid, nfilename)
-                                )
-
-                            path_failure = False
-                            if scan.nzb_name == "Manual Run":
-                                if fl["sub"] is None:
-                                    tpath = os.path.join(scan.nzb_folder, fl["comicfilename"])
-                                else:
-                                    tpath = os.path.join(scan.nzb_folder, fl["sub"], fl["comicfilename"])
-                                if pathlib.Path(tpath).is_file():
-                                    try:
-                                        cloct = pathlib.Path(tpath).with_name(nfilename)
-                                        clocation = str(rename(pathlib.Path(tpath), cloct))
-                                        if any([clocation is None, clocation == "None"]):
-                                            raise ValueError("clocation returned None value")
-                                    except (ValueError, Exception):
-                                        try:
-                                            tt = str(pathlib.Path(tpath))
-                                            clocation = str(pathlib.Path(tpath).with_name(nfilename))
-                                            if any([clocation is None, clocation == "None"]):
-                                                raise ValueError("clocation returned None value")
-                                        except (ValueError, Exception) as e:
-                                            logger.warn(
-                                                "[%s] Skipping this file due to path conversion error [path: %s]/[name: %s]"
-                                                % (e, tpath, tname)
-                                            )
-                                            path_failure = True
-                                        else:
-                                            rename(tt, clocation)
-                                else:
-                                    logger.warn(
-                                        "Skipping this file due to path conversion error [path: %s]/[name: %s]"
-                                        % (tpath, tname)
-                                    )
-                                    path_failure = True
-                            else:
-                                logger.fdebug("tpath: %s" % (tpath))
-                                logger.fdebug("tname: %s" % (tname))
-                                if pathlib.Path(tpath).joinpath(tname).is_file():
-                                    try:
-                                        cloct = pathlib.Path(tpath).joinpath(tname).with_name(nfilename)
-                                        logger.fdebug("cloct: %s" % (str(cloct)))
-                                        clocation = str(rename(pathlib.Path(tpath).joinpath(tname), cloct))
-                                        logger.fdebug("clocation: %s" % (clocation))
-                                        if any([clocation is None, clocation == "None"]):
-                                            raise ValueError("clocation returned None value")
-                                    except (ValueError, Exception) as err:
-                                        logger.fdebug(
-                                            "[%s]error converting/copying path via pathlib - reverting to old method"
-                                            % (err,)
-                                        )
-                                        try:
-                                            tt = str(pathlib.Path(tpath).joinpath(tname))
-                                            logger.fdebug("tt: %s" % (tt))
-                                            clocation = str(pathlib.Path(tpath).joinpath(tname).with_name(nfilename))
-                                            logger.fdebug("clocation: %s" % (clocation))
-                                            if any([clocation is None, clocation == "None"]):
-                                                raise ValueError("clocation returned None value")
-                                        except (ValueError, Exception) as e:
-                                            logger.warn(
-                                                "[%s] Skipping this file due to path conversion error [path: %s]/[name: %s]"
-                                                % (e, tpath, tname)
-                                            )
-                                            path_failure = True
-                                        else:
-                                            rename(tt, clocation)
-                                            scan.nzb_folder = clocation
-                                    else:
-                                        scan.nzb_folder = clocation
-                                else:
-                                    try:
-                                        if all(
-                                            [
-                                                pathlib.Path(tpath) != pathlib.Path(runtime.current().config.CACHE_DIR),
-                                                pathlib.Path(tpath)
-                                                != pathlib.Path(runtime.current().config.DDL_LOCATION),
-                                                pathlib.Path(tpath)
-                                                != pathlib.Path(runtime.current().config.DDL_LOCATION).joinpath("mega"),
-                                            ]
-                                        ):
-                                            if pathlib.Path(tpath).is_file():
-                                                try:
-                                                    cloct = pathlib.Path(tpath).with_name(nfilename)
-                                                    logger.fdebug("cloct: %s" % (str(cloct)))
-                                                    clocation = str(rename(pathlib.Path(tpath), cloct))
-                                                    logger.fdebug("clocation: %s" % (clocation))
-                                                    if any([clocation is None, clocation == "None"]):
-                                                        raise ValueError("clocation returned None value")
-                                                except (ValueError, Exception) as err:
-                                                    logger.fdebug(
-                                                        "[%s]error converting/copying path via pathlib - reverting to old method"
-                                                        % (err,)
-                                                    )
-                                                    try:
-                                                        tt = str(pathlib.Path(tpath).joinpath(tname))
-                                                        logger.fdebug("tt: %s" % (tt))
-                                                        clocation = str(
-                                                            pathlib.Path(tpath).joinpath(tname).with_name(nfilename)
-                                                        )
-                                                        logger.fdebug("clocation: %s" % (clocation))
-                                                        if any([clocation is None, clocation == "None"]):
-                                                            raise ValueError("clocation returned None value")
-                                                    except Exception as e:
-                                                        logger.warn(
-                                                            "[%s] Skipping this file due to path conversion error [path: %s]/[name: %s]"
-                                                            % (e, tpath, tname)
-                                                        )
-                                                        path_failure = True
-                                                    else:
-                                                        rename(tt, clocation)
-                                                        scan.nzb_folder = clocation
-                                                else:
-                                                    scan.nzb_folder = clocation
-                                            else:
-                                                logger.warn(
-                                                    "Skipping this file due to path conversion error [path: %s]/[name: %s]"
-                                                    % (tpath, tname)
-                                                )
-                                                path_failure = True
-                                        else:
-                                            logger.warn(
-                                                "Skipping this file due to path conversion error [path: %s]/[name: %s]"
-                                                % (tpath, tname)
-                                            )
-                                            path_failure = True
-                                    except Exception as e:
-                                        logger.warn(
-                                            "[%s] Skipping this file due to path conversion error [path: %s]/[name: %s]"
-                                            % (e, tpath, tname)
-                                        )
-                                        path_failure = True
-
-                            if path_failure is True:
+                            if yyb == -1 or not source.is_file():
+                                logger.warn("Skipping invalid forced issue path: %s" % source)
                                 continue
-
-                            logger.fdebug("path with the issueid removed: %s" % clocation)
+                            suffix = re.sub(r"\s+", "", tname[yyb + 3 :])
+                            nfilename = tname[:xyb].strip() + suffix
+                            try:
+                                target = source.with_name(nfilename)
+                                if os.path.lexists(target):
+                                    logger.warn("Keeping forced issue tag because %s already exists" % target)
+                                    continue
+                                # The callback also refuses a race with a new destination.
+                                renamed = rename(source, target)
+                                if renamed is None:
+                                    raise ValueError("rename did not return a path")
+                            except (OSError, ValueError) as e:
+                                logger.warn("Skipping forced issue rename for %s: %s" % (source, e))
+                                continue
+                            clocation = str(renamed)
+                            if pathlib.Path(scan.nzb_folder) == source:
+                                scan.nzb_folder = clocation
 
                             if csi is not None:
                                 annualtype = None
@@ -1112,7 +975,6 @@ def match_folder(
                     }
                 )
 
-            nm = 0
             for cs in watchvals:
                 wm = filechecker.FileChecker(
                     watchcomic=cs["ComicName"],
@@ -1122,7 +984,6 @@ def match_folder(
                 )
                 watchmatch = wm.matchIT(fl)
                 if watchmatch["process_status"] == "fail":
-                    nm += 1
                     continue
                 else:
                     try:
@@ -1141,7 +1002,6 @@ def match_folder(
                             "[Exception: %s] Unable to properly match up/retrieve issue number (or volume) for this [CS: %s] [WATCHMATCH: %s]"
                             % (e, cs, watchmatch)
                         )
-                        nm += 1
                         continue
 
                     if just_the_digits is not None:
@@ -1520,8 +1380,6 @@ def match_folder(
                                                     )
                                                     if len(w_results) == 0:
                                                         second_check = True
-                                else:
-                                    pass
                             else:
                                 logger.fdebug("not a match")
 
@@ -1756,11 +1614,6 @@ def match_folder(
                         % (module, cs["ComicName"], cs["ComicID"], fl["comicfilename"])
                     )
                     break
-                elif scan.matched is True:
-                    logger.warn(
-                        "%s[MATCH: %s - %s] We matched by name for this series, but cannot find a corresponding issue number in the series list."
-                        % (module, cs["ComicName"], cs["ComicID"])
-                    )
 
             if scan.issuearcid is None:
                 arc_series = db.select_all(
@@ -1861,7 +1714,6 @@ def match_folder(
                                     "[Exception: %s] Unable to properly match up/retrieve issue number (or volume) for this [CS: %s] [WATCHMATCH: %s]"
                                     % (e, v[i]["ArcValues"], v[i]["WatchValues"])
                                 )
-                                nm += 1
                                 continue
 
                             if just_the_digits is not None:
@@ -1910,7 +1762,6 @@ def match_folder(
                                             "%s %s detected [%s]. ComicID assigned as %s"
                                             % (module, annualtype, fcdigit, v[i]["WatchValues"]["ComicID"])
                                         )
-                                    annchk = "yes"
                                     issuechk_row = db.select_one(
                                         select(storyarcs).where(
                                             and_(
@@ -1921,7 +1772,6 @@ def match_folder(
                                     )
                                     issuechk = [issuechk_row] if issuechk_row else []
                                 else:
-                                    annchk = "no"
                                     if temploc is not None:
                                         fcdigit = configured.issuedigits(temploc)
                                         issuechk = db.select_all(
@@ -2268,7 +2118,6 @@ def match_folder(
                         "[STORY-ARC VERIFICATION] %s matches to storyarcs - probably due to invalid name matching above. Let's try to correct this."
                         % len(tmp_arclist)
                     )
-                    keep_match = []
                     drop_match = []
                     for x in tmp_arclist:
                         xmld = filechecker.FileChecker()
@@ -2281,7 +2130,6 @@ def match_folder(
                                 "%s[DEFINITIVE-NAME MATCH] Definitive name match exactly to : %s [%s]"
                                 % (module, arcmatch["series_name"], x["ComicID"])
                             )
-                            keep_match.append(x["IssueID"])
                             scan.matched = True
                         else:
                             logger.fdebug("INVALID MATCH DETECTED: %s" % x["ComicName"])
@@ -2355,7 +2203,6 @@ def match_folder(
                             )
                             watchmatch = wm.matchIT(fl)
                             if watchmatch["process_status"] == "fail":
-                                nm += 1
                                 continue
                             else:
                                 try:
@@ -2376,7 +2223,6 @@ def match_folder(
                                         "[Exception: %s] Unable to properly match up/retrieve issue number (or volume) for this [CS: %s] [WATCHMATCH: %s]"
                                         % (e, cs, watchmatch)
                                     )
-                                    nm += 1
                                     continue
 
                                 if just_the_digits is not None:
@@ -2407,7 +2253,6 @@ def match_folder(
                                             "%s Annual detected [%s]. ComicID assigned as %s"
                                             % (module, fcdigit, ofv["ComicID"])
                                         )
-                                    annchk = "yes"
                                 else:
                                     fcdigit = configured.issuedigits(temploc)
 
@@ -2458,7 +2303,6 @@ def match_folder(
                                 "%s[SUCCESSFUL MATCH: %s-%s] Match Verified for %s"
                                 % (module, ofv["ComicName"], ofv["ComicID"], fl["comicfilename"])
                             )
-                            scan.matched = True
                             break
 
             selected_items, annual_count, story_arc_matched = summarize_scan_matches(
@@ -2498,9 +2342,7 @@ def _find_snatched(scan, module, oneoff_issuelist, log):
         all([scan.nzb_name != "Manual Run", scan.apicall is False])
         or (scan.oneoffinlist is True or all([scan.issuearcid is not None, scan.issueid is None]))
     ) and not scan.nzb_name.startswith("0-Day"):
-        ppinfo = []
         if scan.oneoffinlist is False:
-            scan.oneoff = False
             if any([scan.issueid is not None, scan.issuearcid is not None]):
                 if scan.issuearcid is not None:
                     s_id = scan.issuearcid
@@ -2659,7 +2501,6 @@ def _find_snatched(scan, module, oneoff_issuelist, log):
                     }
                 )
 
-                scan.oneoff = True
         else:
             for x in oneoff_issuelist:
                 if x["One-Off"] is True:
@@ -2679,7 +2520,6 @@ def _find_snatched(scan, module, oneoff_issuelist, log):
                                 "oneoff": x["One-Off"],
                             }
                         )
-                        scan.oneoff = True
     return scan.result(None, ppinfo)
 
 

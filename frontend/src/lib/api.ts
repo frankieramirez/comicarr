@@ -452,8 +452,8 @@ export async function apiRequest<T = unknown>(
       throw new ApiError(response.status, detail, body);
     }
 
-    const data = await response.json();
-    return data as T;
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
   } catch (error) {
     console.error("API request failed:", { method, path, error });
     throw error;

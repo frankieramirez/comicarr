@@ -11,7 +11,6 @@
 
 The volume is in Issue_Number and VolumeNumber/ChapterNumber are empty, so
 these rows have to be searched, matched, imported and rescanned as volumes.
-Only the indexer's answer and the download client are faked.
 """
 
 import re

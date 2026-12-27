@@ -129,7 +129,6 @@ def ddl(forcerss=False):
             # watchlist check ever ran.
             logger.fdebug("[RSS][DDL] Skipping %s: no release details in the post." % entry.get("title"))
             continue
-        i = 0
         option_find = orig_find
         size = None
         while True:
@@ -141,14 +140,12 @@ def ddl(forcerss=False):
                 year = option_find.findNext(text=True)
                 if year is None:
                     break
-                year = re.sub(r"\|", "", year).strip()
             else:
                 if "Size" in prev_option:
                     size = option_find
                     if "- MB" in size:
                         size = "0 MB"
                     break
-        i += 1
         if size is None:
             logger.fdebug("[RSS][DDL] Skipping %s: no size in the post." % entry.get("title"))
             continue
@@ -410,7 +407,6 @@ def rssdbupdate(feeddata, i, type):
                 if seriesname[ck1 + 1 : ck2 - 1].strip().isdigit():
                     issuenumber = "%s %s" % (seriesname[ck1:].strip(), issuenumber)
                     seriesname = seriesname[: ck1 - 1].strip()
-                    issuenumber.strip()
 
         newVal["ComicName"] = seriesname
         newVal["Issue_Number"] = issuenumber
@@ -645,7 +641,6 @@ def nzbdbsearch(
 
             cnt_stmt = select(func.count()).select_from(rssdb)
             totalcnt = conn.execute(cnt_stmt).scalar() or 0
-            cnt = 0
 
             r = rssdb
             v = variable_table
@@ -673,7 +668,6 @@ def nzbdbsearch(
             )
 
             for nzb in [dict(row) for row in conn.execute(join_stmt).mappings()]:
-                cnt += 1
                 nzbTITLE = re.sub("&amp;", "&", nzb["Title"]).strip()
                 nzbTITLE = re.sub("&#39;", "'", nzbTITLE).strip()
                 if runtime.current().config.PREFERRED_QUALITY == 1:
@@ -697,14 +691,6 @@ def nzbdbsearch(
                 formatrem_seriesname = fmod.dynamic_replace(nzb["ComicName"])["mod_seriesname"]
                 formatrem_nzbsplit = fmod.dynamic_replace(nzbTITLE)["mod_seriesname"]
                 if formatrem_seriesname.lower() in formatrem_nzbsplit.lower():
-                    titleend = formatrem_nzbsplit[len(formatrem_seriesname) :]
-                    titleend = re.sub(r"\-", "", titleend)
-                    titleend = re.sub("cbr", "", titleend)
-                    titleend = re.sub("cbz", "", titleend)
-                    titleend = re.sub("none", "", titleend)
-
-                    titleend.split()
-
                     issues = None
                     pack = False
                     if nzb["Site"] == "DDL(GetComics)":
@@ -766,8 +752,6 @@ def nzbdbsearch(
             logger.fdebug("[RSS-CACHE] hit for %s / %s" % (cache_key[1], nzbprov))
             return cached
 
-        formatrem_seriesname = re.sub("['\\!\\@\\#\\$\\%\\:\\;\\/\\=\\?\\.]", "", seriesname)
-
         nsearch = _nzb_name_pattern(seriesname)
 
         with db.get_engine().connect() as conn:
@@ -797,9 +781,6 @@ def nzbdbsearch(
                     logger.fdebug("nzb alternate name search returned no results.")
                     put_rss_provider_lookup(cache_key, "no results")
                     return "no results"
-
-        nzbtheinfo = []
-        nzbinfo = {}
 
         if nzbprov == "experimental":
             except_list = ["releases", "gold line", "distribution", "0-day", "0 day"]
@@ -1050,7 +1031,6 @@ def torsend2client(seriesname, issue, seriesyear, linkit, site, pubhash=None, co
                 return torrent_info
             else:
                 return "fail"
-                logger.info("Unable to connect to Deluge!")
         except Exception as e:
             logger.error(e)
             return "fail"

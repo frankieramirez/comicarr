@@ -711,7 +711,6 @@ def classify_details(row, probes=None, payload=None, keep_history=False):
             "[RECOVERY-CLASSIFY] %s -> UNKNOWN (downloader API unreachable / "
             "transient) — journal stage left unchanged." % rkey
         )
-        details["verdict"] = UNKNOWN
         return details
     if raw_state == "failed_no_auto_handling":
         logger.warn("[RECOVERY-CLASSIFY] %s -> failed_no_auto_handling (SAB failed, auto-handling off)" % rkey)
@@ -722,7 +721,6 @@ def classify_details(row, probes=None, payload=None, keep_history=False):
             "[RECOVERY-CLASSIFY] %s -> UNKNOWN (downloader finished but the "
             "completed folder is unresolvable); recovery will quarantine for Import." % rkey
         )
-        details["verdict"] = UNKNOWN
         return details
 
     if has_done_signal(row):
@@ -740,7 +738,6 @@ def classify_details(row, probes=None, payload=None, keep_history=False):
         logger.warn(
             "[RECOVERY-CLASSIFY] %s -> UNKNOWN (row has no client id to probe) — journal stage left unchanged." % rkey
         )
-        details["verdict"] = UNKNOWN
         return details
 
     logger.warn(

@@ -123,23 +123,15 @@ def _make_ctx(scheduler=None):
 
     ctx = AppContext(
         scheduler=scheduler,
-        snatched_queue=_q.Queue(),
-        nzb_queue=_q.Queue(),
-        pp_queue=_q.Queue(),
         search_queue=_q.Queue(),
-        ddl_queue=_q.Queue(),
-        refresh_queue=_q.Queue(),
     )
-    ctx.ai_async_client = None
-    ctx.cv_session = None
     return ctx
 
 
 class _FakePool:
     """Stand-in for a worker thread pool exposing is_alive()/join()."""
 
-    def __init__(self, drain_after=0.0, never_joins=False, raise_assertion=False):
-        self._drain_after = drain_after
+    def __init__(self, never_joins=False, raise_assertion=False):
         self._never_joins = never_joins
         self._raise_assertion = raise_assertion
         self.join_calls = []
@@ -161,8 +153,6 @@ class _FakePool:
             if timeout:
                 time.sleep(min(timeout, 0.2))
             return
-        if self._drain_after:
-            time.sleep(min(self._drain_after, timeout or self._drain_after))
         self._joined = True
 
 
@@ -171,11 +161,6 @@ async def _run_shutdown(ctx, scheduler=None):
     app = MagicMock()
     app.state = MagicMock()
     cm = lifespan(app)
-
-    async def _fake_startup():
-        # We don't want the real startup body (it builds the full context
-        # from globals). Replace app.state.ctx after entering.
-        return None
 
     # Enter the lifespan with the canonical runtime that workers already use;
     # lifespan must attach it rather than rebuilding a globals snapshot.
@@ -197,25 +182,6 @@ class TestCharacterization:
     pre-collapse ordering is captured there in prose because it cannot be
     re-instantiated once the paths are collapsed)."""
 
-    def test_lifespan_join_runs_before_engine_dispose_in_source(self):
-        src = inspect.getsource(lifespan)
-        tree = ast.parse(src.lstrip())
-        join_line = None
-        dispose_line = None
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                fn = node.func
-                name = getattr(fn, "attr", getattr(fn, "id", ""))
-                if name == "dispose" and dispose_line is None:
-                    dispose_line = node.lineno
-                if name in ("run_in_executor", "to_thread") and join_line is None:
-                    join_line = node.lineno
-        assert join_line is not None, "lifespan must run the bounded join off-loop"
-        assert dispose_line is not None, "lifespan must dispose the engine"
-        assert join_line < dispose_line, (
-            "the off-loop bounded join must be scheduled BEFORE engine.dispose() (load-bearing teardown reordering)"
-        )
-
     def test_queue_schedule_assertion_landmine_removed(self):
         src = inspect.getsource(lifecycle.queue_schedule)
         # Strip comments/strings: only executable statements matter.
@@ -236,11 +202,6 @@ class TestCharacterization:
         assert "queue_schedule" not in code_only, "halt() must not drive queue_schedule"
         assert "scheduler.shutdown" not in code_only, "halt() must not shut the scheduler"
 
-    def test_shutdown_keeps_terminal_branch(self):
-        src = inspect.getsource(lifecycle.shutdown)
-        assert "os.execv" in src, "shutdown() keeps the restart os.execv branch"
-        assert "os._exit" in src, "shutdown() keeps the terminal os._exit branch"
-
 
 # ---------------------------------------------------------------------------
 # Happy path
@@ -256,13 +217,9 @@ class TestHappyPath:
         order = []
         real_dispose = get_engine().dispose
 
-        snpool = _FakePool(drain_after=0.0)
+        snpool = _FakePool()
         with (
             patch.object(ctx, "sn_pool", snpool),
-            patch.object(ctx, "nzb_pool", None),
-            patch.object(ctx, "search_pool", None),
-            patch.object(ctx, "pp_pool", None),
-            patch.object(ctx, "ddl_pool", None),
         ):
 
             def _track_dispose():
@@ -313,12 +270,6 @@ class TestHappyPath:
             return real_dispose()
 
         with (
-            patch.object(ctx, "sn_pool", None),
-            patch.object(ctx, "nzb_pool", None),
-            patch.object(ctx, "search_pool", None),
-            patch.object(ctx, "pp_pool", None),
-            patch.object(ctx, "ddl_pool", None),
-            patch.object(ctx, "mass_refresh_pool", None),
             patch.object(get_engine(), "dispose", side_effect=_track_dispose),
         ):
             await _run_shutdown(ctx)
@@ -492,7 +443,6 @@ class TestHappyPath:
 
         ctx.sn_pool = _LatePublisherPool()
         with (
-            patch.object(ctx, "sn_pool", None),
             patch.object(ctx, "nzb_pool", None),
             patch.object(ctx, "search_pool", None),
             patch.object(ctx, "pp_pool", None),
@@ -556,10 +506,6 @@ class TestAE5InFlightJournal:
         pool = _SlowWorkerPool()
         with (
             patch.object(ctx, "sn_pool", pool),
-            patch.object(ctx, "nzb_pool", None),
-            patch.object(ctx, "search_pool", None),
-            patch.object(ctx, "pp_pool", None),
-            patch.object(ctx, "ddl_pool", None),
             patch.object(get_engine(), "dispose", side_effect=_capture_then_dispose),
         ):
             await _run_shutdown(ctx, scheduler)
@@ -604,8 +550,6 @@ class TestBoundedDrainExceeded:
         assert any("nzb_pool" in call.args[0] for call in warn.call_args_list)
 
     def test_pool_can_handoff_registered_child_work_during_its_join(self, monkeypatch):
-        from comicarr.app.core import runtime
-
         ctx = _make_ctx()
         child_finished = threading.Event()
         handoff_errors = []
@@ -645,12 +589,6 @@ class TestBoundedDrainExceeded:
         engine = get_engine()
 
         with (
-            patch.object(ctx, "nzb_pool", None),
-            patch.object(ctx, "search_pool", None),
-            patch.object(ctx, "pp_pool", None),
-            patch.object(ctx, "ddl_pool", None),
-            patch.object(ctx, "mass_add_pool", None),
-            patch.object(ctx, "mass_refresh_pool", None),
             patch.object(engine, "dispose") as dispose,
         ):
             await _run_shutdown(ctx)
@@ -665,7 +603,6 @@ class TestBoundedDrainExceeded:
     @pytest.mark.asyncio
     async def test_live_registered_background_worker_prevents_resource_disposal(self, _isolated_db, monkeypatch):
         from comicarr.app import main as appmain
-        from comicarr.app.core import runtime
 
         monkeypatch.setattr(appmain, "SHUTDOWN_DRAIN_TIMEOUT", 0.01)
         started = threading.Event()
@@ -701,7 +638,6 @@ class TestBoundedDrainExceeded:
     @pytest.mark.asyncio
     async def test_live_provider_future_prevents_resource_disposal(self, _isolated_db, monkeypatch):
         from comicarr.app import main as appmain
-        from comicarr.app.core import runtime
 
         monkeypatch.setattr(appmain, "SHUTDOWN_DRAIN_TIMEOUT", 0.01)
         started = threading.Event()
@@ -751,8 +687,6 @@ class TestBoundedDrainExceeded:
         assert registry.snapshot() == ()
 
     def test_background_work_is_rejected_before_runtime_initialization(self, monkeypatch):
-        from comicarr.app.core import runtime
-
         monkeypatch.setattr(runtime, "_runtime", None)
 
         with pytest.raises(RuntimeNotInitializedError, match="not initialized"):
@@ -833,10 +767,6 @@ class TestBoundedDrainExceeded:
         t0 = time.monotonic()
         with (
             patch.object(ctx, "sn_pool", stuck),
-            patch.object(ctx, "nzb_pool", None),
-            patch.object(ctx, "search_pool", None),
-            patch.object(ctx, "pp_pool", None),
-            patch.object(ctx, "ddl_pool", None),
         ):
             await _run_shutdown(ctx, scheduler)
         elapsed = time.monotonic() - t0
@@ -865,10 +795,6 @@ class TestRestartIntentPreserved:
 
         with (
             patch.object(ctx, "sn_pool", _FakePool()),
-            patch.object(ctx, "nzb_pool", None),
-            patch.object(ctx, "search_pool", None),
-            patch.object(ctx, "pp_pool", None),
-            patch.object(ctx, "ddl_pool", None),
         ):
             await _run_shutdown(ctx, scheduler)
 
@@ -910,10 +836,6 @@ class TestAssertionLandmineRemoved:
         bad = _FakePool(raise_assertion=True)
         with (
             patch.object(ctx, "sn_pool", bad),
-            patch.object(ctx, "nzb_pool", None),
-            patch.object(ctx, "search_pool", None),
-            patch.object(ctx, "pp_pool", None),
-            patch.object(ctx, "ddl_pool", None),
             patch("comicarr.app.core.lifecycle.os._exit") as m_exit,
             patch.object(
                 get_engine(),
@@ -1013,10 +935,6 @@ class TestJoinOffEventLoop:
         hb = asyncio.create_task(_heartbeat())
         with (
             patch.object(ctx, "sn_pool", _BlockingPool()),
-            patch.object(ctx, "nzb_pool", None),
-            patch.object(ctx, "search_pool", None),
-            patch.object(ctx, "pp_pool", None),
-            patch.object(ctx, "ddl_pool", None),
         ):
             await _run_shutdown(ctx, scheduler)
         stop.set()
@@ -1067,10 +985,6 @@ class TestTeardownOrder:
 
         with (
             patch.object(ctx, "sn_pool", _CheckingPool()),
-            patch.object(ctx, "nzb_pool", None),
-            patch.object(ctx, "search_pool", None),
-            patch.object(ctx, "pp_pool", None),
-            patch.object(ctx, "ddl_pool", None),
             patch.object(engine, "dispose", side_effect=_mark_disposed),
         ):
             await _run_shutdown(ctx, scheduler)

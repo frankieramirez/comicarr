@@ -7,7 +7,6 @@ const WARP_STRENGTH = 10;
 const GLOW_RADIUS = 220;
 
 function readCssColor(varName: string, fallback: string): string {
-  if (typeof window === "undefined") return fallback;
   const v = getComputedStyle(document.documentElement)
     .getPropertyValue(varName)
     .trim();
@@ -44,9 +43,9 @@ export default function GridShader() {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const reduce =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const reduce = window.matchMedia?.(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;

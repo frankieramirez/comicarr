@@ -405,7 +405,6 @@ export default function LoginPage() {
           otherwise the interactive grid. */}
       {showWall ? <CoverWall tiles={coverTiles} /> : <GridShader />}
 
-      {/* Card */}
       <div
         className="relative z-10 w-full max-w-[400px] p-8 rounded-xl border bg-card"
         style={{
@@ -413,7 +412,6 @@ export default function LoginPage() {
           boxShadow: "0 30px 80px rgba(0,0,0,0.4)",
         }}
       >
-        {/* Brand row */}
         <div className="mb-5 flex items-center gap-2">
           <Logo className="h-6 w-auto text-foreground" />
         </div>
@@ -441,7 +439,6 @@ export default function LoginPage() {
           </span>
         </div>
       ) : (
-        /* Bottom status strip */
         <div className="absolute start-5 end-5 bottom-5 flex justify-between font-mono text-[10px] text-muted-foreground z-10 pointer-events-none">
           <span className="flex items-center gap-1.5">
             <StatusDot tone="active" />
