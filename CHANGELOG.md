@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.67.4
+
+### Patch Changes
+
+- 3286ee3: Issues from direct downloads now reach your library as soon as the download finishes. Each one used to wait 10 to 20 seconds, one after another, so a batch could sit for minutes. Files from a download client or a monitored folder still wait until they are ten seconds old, where they could wait up to twenty before.
+- 3a5aab3: Reading a comic page by page in an OPDS app is much faster when the app signs in with your Comicarr login. Comicarr used to repeat its slow password check for every page and every list; now it does that check once every five minutes per login. Changing your password, changing your username or turning OPDS off still takes effect at once, and wrong passwords still lock the address out.
+- f8d8f18: Library, Wanted, Releases and dashboard pages load much faster on slow connections, because Comicarr now sends small copies of covers instead of full-size ones. The copies are kept in the cache folder and are renewed when a cover changes. A cover site that is down no longer slows the rest of Comicarr.
+
 ## 0.67.3
 
 ### Patch Changes
