@@ -48,6 +48,7 @@ import {
 import { DataTableFooter } from "@/components/data-table/DataTableFooter";
 import { useTableUrlStore } from "@/components/data-table/tableUrlStore";
 import {
+  COVER_WIDTH,
   getProgressPercentage,
   getProgressCategory,
   seriesCoverSrc,
@@ -764,7 +765,7 @@ interface CoverThumbProps {
 }
 
 function CoverThumb({ comicId, alt }: CoverThumbProps) {
-  const src = seriesCoverSrc(comicId);
+  const src = seriesCoverSrc(comicId, COVER_WIDTH.ROW);
   const [erroredSrc, setErroredSrc] = useState<string | null>(null);
   const errored = erroredSrc !== null && erroredSrc === src;
 
