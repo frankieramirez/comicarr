@@ -30,6 +30,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from sqlalchemy import select
 
+from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import comics
 from comicarr.app.imports.scanutil import COMIC_EXTENSIONS, name_similarity, normalize_title
@@ -155,7 +156,8 @@ def _collect_file_groups(import_dir):
     """
     file_groups = {}
 
-    for root, _dirs, files in os.walk(import_dir):
+    for root, dirs, files in os.walk(import_dir):
+        dirs[:] = without_torrent_copies(dirs)
         for filename in files:
             if not any(filename.lower().endswith(ext) for ext in COMIC_EXTENSIONS):
                 continue

@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from comicarr.app.common import placement
+from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.core import logger, runtime
 from comicarr.app.core.context import AppContext
 from comicarr.app.imports import queries as import_queries
@@ -533,7 +534,8 @@ def _finalize_locked(
             selected_paths = {os.path.abspath(row["ComicLocation"]) for row in rows}
             directories = {os.path.dirname(path) for path in selected_paths}
             for directory in directories:
-                for root, _directories, filenames in os.walk(directory):
+                for root, subfolders, filenames in os.walk(directory):
+                    subfolders[:] = without_torrent_copies(subfolders)
                     for filename in filenames:
                         path = os.path.abspath(os.path.join(root, filename))
                         if filename.lower().endswith(COMIC_EXTENSIONS) and path not in selected_paths:

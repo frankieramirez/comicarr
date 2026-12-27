@@ -13,6 +13,7 @@ import os
 import re
 from pathlib import Path, PurePath
 
+from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.common.library_roots import absolute_folder_lines
 from comicarr.app.core import runtime
 
@@ -203,7 +204,7 @@ def safe_walk(root):
             continue
         dirnames[:] = [
             name
-            for name in dirnames
+            for name in without_torrent_copies(dirnames)
             if not (Path(current) / name).is_symlink()
             and _contains(canonical_root, (Path(current) / name).resolve(strict=False))
         ]

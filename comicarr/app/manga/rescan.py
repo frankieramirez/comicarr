@@ -17,6 +17,7 @@ import os
 
 from sqlalchemy import select
 
+from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.core import db, logger
 from comicarr.app.core.tables import comics as t_comics
 from comicarr.app.core.tables import issues as t_issues
@@ -32,7 +33,8 @@ def list_manga_files(directory):
     found = []
     if not directory or not os.path.isdir(directory):
         return found
-    for root, _dirs, names in os.walk(directory):
+    for root, dirs, names in os.walk(directory):
+        dirs[:] = without_torrent_copies(dirs)
         for name in names:
             if os.path.splitext(name)[1].lower() in MANGA_EXTENSIONS:
                 found.append(os.path.join(root, name))

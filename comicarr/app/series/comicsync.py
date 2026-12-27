@@ -33,6 +33,7 @@ import traceback
 from sqlalchemy import select
 
 from comicarr.app.common import series_kind
+from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.common.library_roots import library_scan_dir
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import comics
@@ -197,7 +198,8 @@ def _collect_series_files(comic_dir):
     series_map = {}
     depth = _series_folder_depth()
 
-    for root, _dirs, files in os.walk(comic_dir):
+    for root, dirs, files in os.walk(comic_dir):
+        dirs[:] = without_torrent_copies(dirs)
         for filename in files:
             if not any(filename.lower().endswith(ext) for ext in COMIC_EXTENSIONS):
                 continue
