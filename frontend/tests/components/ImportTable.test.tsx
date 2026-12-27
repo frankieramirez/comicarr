@@ -339,10 +339,6 @@ describe("ImportTable", () => {
     expect(onIssueNumberChange).not.toHaveBeenCalled();
   });
 
-
-  // INVARIANT (pin 2 of 2): a data refresh recomputes the selected file ids
-  // from the *fresh* groups — the selection keys on group identity, so new
-  // impIDs under the same group must flow through without reselection.
   it("recomputes selected import file IDs when imports refresh", async () => {
     const onSelectionChange = vi.fn();
     const { rerender } = renderMinimal(

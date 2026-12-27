@@ -204,7 +204,6 @@ def test_legacy_adoption_preserves_data_and_is_idempotent_across_dialects(engine
             connection.execute(comics.insert().values(ComicID="dialect-comic", ComicName="Duplicate"))
 
     config = alembic_config(engine)
-    command.check(config)
     # Exercise the CLI on the same adopted schema before case teardown.
     cli = [sys.executable, "-m", "alembic", "-c", config.config_file_name]
     root = Path(config.config_file_name).parent

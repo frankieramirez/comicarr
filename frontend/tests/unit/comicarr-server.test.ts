@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -21,7 +21,7 @@ it.each(["seeded", "fresh"])(
       vi.stubEnv("COMICARR_E2E_KEEP_DATA", "0");
       vi.spyOn(ComicarrServer.prototype, "start").mockResolvedValue(undefined);
       const server = await startComicarr({ mode, dataDir: parent });
-      expect(dirname(server.dataDir)).toBe(parent);
+      expect(dirname(server.dataDir)).toBe(await realpath(parent));
       server.dataDir = parent;
       await server.cleanup();
       expect(await readdir(parent)).toEqual(["keep"]);

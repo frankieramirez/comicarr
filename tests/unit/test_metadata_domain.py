@@ -52,46 +52,32 @@ class TestSearchComics:
         result = search_service.find_comic(ctx, name="")
         assert "error" in result
 
-    @patch("comicarr.app.search.mb")
-    def test_comic_search_delegates_to_mb(self, mock_mb):
-        """Comic search delegates to mb.findComic."""
-        ctx = _make_test_ctx()
-        mock_mb.findComic.return_value = [
-            {"comicyear": "2020", "issues": 10, "haveit": "No"},
-        ]
-
-        result = search_service.find_comic(ctx, name="Batman")
-        mock_mb.findComic.assert_called_once()
-        assert "results" in result
-        assert result["results"][0]["in_library"] is False
-
-    @patch("comicarr.app.search.mb")
-    def test_search_adds_in_library_flag(self, mock_mb):
-        """Search adds in_library boolean based on haveit field."""
-        ctx = _make_test_ctx()
-        mock_mb.findComic.return_value = [
+    @patch("comicarr.app.search.mb.findComic")
+    def test_comic_search_sorts_results_and_marks_library_membership(self, find_comic):
+        find_comic.return_value = [
             {"comicyear": "2020", "issues": 5, "haveit": {"id": "123"}},
             {"comicyear": "2021", "issues": 3, "haveit": "No"},
         ]
 
-        result = search_service.find_comic(ctx, name="Spider-Man")
-        # Results are sorted by (comicyear, issues) descending — 2021 before 2020
-        in_lib_flags = [r["in_library"] for r in result["results"]]
-        assert True in in_lib_flags
-        assert False in in_lib_flags
+        result = search_service.find_comic(_make_test_ctx(), name="Spider-Man")
 
-    @patch("comicarr.app.search.mb")
-    def test_paginated_results_preserved(self, mock_mb):
-        """Paginated results (dict with 'results' key) are preserved."""
-        ctx = _make_test_ctx()
-        mock_mb.findComic.return_value = {
+        find_comic.assert_called_once()
+        assert [(book["comicyear"], book["in_library"]) for book in result["results"]] == [
+            ("2021", False),
+            ("2020", True),
+        ]
+
+    @patch("comicarr.app.search.mb.findComic")
+    def test_paginated_results_preserved(self, find_comic):
+        pagination = {"total": 100, "limit": 10, "offset": 0}
+        find_comic.return_value = {
             "results": [{"comicyear": "2020", "issues": 5, "haveit": "No"}],
-            "pagination": {"total": 100, "limit": 10, "offset": 0},
+            "pagination": pagination.copy(),
         }
 
-        result = search_service.find_comic(ctx, name="X-Men", limit=10, offset=0)
-        assert "pagination" in result
-        assert result["pagination"]["total"] == 100
+        result = search_service.find_comic(_make_test_ctx(), name="X-Men", limit=10, offset=0)
+
+        assert result["pagination"] == pagination
 
     def test_invalid_pagination_returns_error(self):
         """Invalid pagination params return error."""
