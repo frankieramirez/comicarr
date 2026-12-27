@@ -10,6 +10,7 @@ import {
 import type { LiveConnectionState } from "@/lib/activityStatus";
 import {
   ACTIVITY_COALESCE_MS,
+  LIBRARY_REFRESH_MS,
   NO_TROUBLE,
   collateralKeys,
   comicAddedDetail,
@@ -59,6 +60,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
   );
   const lossTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const coalesceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const libraryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectDelayRef = useRef(1000); // Start with 1 second
   const hasConnectedRef = useRef(false); // Track if we've connected before
   const latchRef = useRef<TroubleLatch>(NO_TROUBLE);
@@ -87,6 +89,30 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
     let isMounted = true;
 
     const pendingCollateral = new Map<string, string[]>();
+    let libraryPending = false;
+
+    /** Refetch the library list alone: `exact` spares open series pages. */
+    const invalidateLibrary = () => {
+      if (libraryTimeoutRef.current) {
+        libraryPending = true;
+        return;
+      }
+      queryClient.invalidateQueries({ queryKey: ["series"], exact: true });
+      libraryTimeoutRef.current = setTimeout(() => {
+        libraryTimeoutRef.current = null;
+        if (!libraryPending) return;
+        libraryPending = false;
+        invalidateLibrary();
+      }, LIBRARY_REFRESH_MS);
+    };
+
+    const flushCollateral = () => {
+      for (const [key, queryKey] of pendingCollateral) {
+        if (key === "series") invalidateLibrary();
+        else queryClient.invalidateQueries({ queryKey });
+      }
+      pendingCollateral.clear();
+    };
 
     /**
      * Refetch the narrative feed and every projection derived beside it, as
@@ -101,10 +127,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       for (const queryKey of ACTIVITY_INVALIDATION_KEYS) {
         queryClient.invalidateQueries({ queryKey });
       }
-      for (const queryKey of pendingCollateral.values()) {
-        queryClient.invalidateQueries({ queryKey });
-      }
-      pendingCollateral.clear();
+      flushCollateral();
     };
 
     /**
@@ -293,6 +316,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         reconnectTimeoutRef,
         lossTimeoutRef,
         coalesceTimeoutRef,
+        libraryTimeoutRef,
       ]) {
         if (timer.current) {
           clearTimeout(timer.current);

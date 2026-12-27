@@ -42,11 +42,14 @@ function invalidateSeriesAcquisitionQueries(
 /**
  * Fetch all series from the library
  */
-export function useSeries(): UseQueryResult<Comic[]> {
+export function useSeries(
+  options: { enabled?: boolean } = {},
+): UseQueryResult<Comic[]> {
   return useQuery({
     queryKey: ["series"],
     queryFn: () => apiRequest<Comic[]>("GET", "/api/series"),
     staleTime: 5 * 60 * 1000, // 5 minutes
+    enabled: options.enabled ?? true,
   });
 }
 

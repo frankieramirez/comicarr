@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "../test-utils";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  QueryObserver,
+} from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { MockEventSource } from "../mocks/eventSource";
 import { ACTIVITY_STATUS_QUERY_KEY } from "@/lib/activityKeys";
-import { ACTIVITY_COALESCE_MS } from "@/lib/activityLive";
+import { ACTIVITY_COALESCE_MS, LIBRARY_REFRESH_MS } from "@/lib/activityLive";
 import type { TimelineEvent } from "@/components/activity/timeline/types";
 
 const { addToast } = vi.hoisted(() => ({ addToast: vi.fn() }));
@@ -69,6 +73,14 @@ function invalidatedKeys(): string[] {
   });
 }
 
+const seriesEvent = (event_id: number, subject_id: string) =>
+  narrative({
+    event_id,
+    activity: "refresh",
+    subject_type: "series",
+    subject_id,
+  });
+
 beforeEach(() => {
   vi.useFakeTimers();
   MockEventSource.reset();
@@ -97,7 +109,6 @@ describe("listener surface", () => {
       "shutdown",
     ]);
   });
-
 
   it("opens exactly one stream per tab", () => {
     mount();
@@ -400,5 +411,52 @@ describe("connection health", () => {
     act(() => MockEventSource.latest.open());
     expect(result.current.live).toBe("connected");
     expect(result.current.connectionLost).toBe(false);
+  });
+});
+
+describe("library list", () => {
+  function watch(queryKey: string[]) {
+    const queryFn = vi.fn(() => Promise.resolve([]));
+    const observer = new QueryObserver(queryClient, {
+      queryKey,
+      queryFn,
+      staleTime: Infinity,
+    });
+    observer.subscribe(() => {});
+    return queryFn;
+  }
+
+  it("leaves an unrelated series page alone", async () => {
+    const list = watch(["series"]);
+    const same = watch(["series", "42"]);
+    const other = watch(["series", "7"]);
+    mount();
+    act(() => MockEventSource.latest.open());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+
+    act(() => MockEventSource.latest.emit("activity", seriesEvent(1, "42")));
+    await act(() => vi.advanceTimersByTimeAsync(ACTIVITY_COALESCE_MS));
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(same).toHaveBeenCalledTimes(2);
+    expect(other).toHaveBeenCalledTimes(1);
+  });
+
+  it("refetches at once, then once more for the rest of a run", async () => {
+    const list = watch(["series"]);
+    mount();
+    act(() => MockEventSource.latest.open());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    list.mockClear();
+
+    for (let i = 0; i < 8; i += 1) {
+      act(() =>
+        MockEventSource.latest.emit("activity", seriesEvent(i, String(i))),
+      );
+      await act(() => vi.advanceTimersByTimeAsync(500));
+    }
+    expect(list).toHaveBeenCalledTimes(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(LIBRARY_REFRESH_MS * 3));
+    expect(list).toHaveBeenCalledTimes(2);
   });
 });

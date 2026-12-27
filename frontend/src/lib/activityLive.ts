@@ -18,6 +18,9 @@ import type { ComicAddedDetail } from "@/types/events";
 /** Trailing window that collapses an event burst into one invalidation pass. */
 export const ACTIVITY_COALESCE_MS = 250;
 
+/** The library list is the largest payload, so a run of series events refetches it this often at most. */
+export const LIBRARY_REFRESH_MS = 5_000;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

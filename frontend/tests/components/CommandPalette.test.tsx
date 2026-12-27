@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { act } from "react";
 import userEvent from "@testing-library/user-event";
@@ -73,5 +73,63 @@ describe("CommandPalette", () => {
     ).toBeTruthy();
     await user.click(screen.getByRole("option", { name: /^Wanted/ }));
     expect(screen.getByTestId("where").textContent).toBe("/wanted");
+  });
+
+  it("downloads the library only once opened, and only the first time", async () => {
+    let requests = 0;
+    server.use(
+      http.get("/api/series", () => {
+        requests += 1;
+        return HttpResponse.json([
+          { ComicID: "1", ComicName: "Magi", Status: "Active" },
+        ]);
+      }),
+    );
+    const user = userEvent.setup();
+    renderPalette();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(requests).toBe(0);
+
+    for (let i = 0; i < 2; i += 1) {
+      act(() => openCommandPalette());
+      await user.type(await screen.findByRole("combobox"), "mag");
+      await screen.findByRole("option", { name: /Magi/ });
+      await user.keyboard("{Escape}");
+    }
+    expect(requests).toBe(1);
+  });
+
+  it("holds Enter while the library loads instead of adding a series", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get("/api/series", async () => {
+        await held;
+        await delay(1);
+        return HttpResponse.json([
+          { ComicID: "1", ComicName: "Magi", Status: "Active" },
+        ]);
+      }),
+    );
+    const user = userEvent.setup();
+    renderPalette();
+    act(() => openCommandPalette());
+    await user.type(await screen.findByRole("combobox"), "mag");
+    expect(screen.getByRole("status").textContent).toBe(
+      "Loading your library…",
+    );
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("where").textContent).toBe("/");
+
+    // A row picked while loading stays picked when series arrive above it.
+    await user.keyboard("{ArrowDown}");
+    release();
+    await screen.findByRole("option", { name: /Magi/ });
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(
+      screen
+        .getByRole("option", { name: /Add a series/ })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
   });
 });
