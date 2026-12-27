@@ -2395,7 +2395,7 @@ def searchforissue(
 
                 if rsschecker:
                     provider_list = provider_order()
-                    # Prowlarr has no RSS feed, so a Prowlarr-only setup has no
+                    # Torznab and Prowlarr have no RSS feed, so such a setup has no
                     # RSS entries to match: skip the lookup instead of iterating
                     # the issue list as if it were lookup results (#1442).
                     results = {"entries": []}
@@ -2417,13 +2417,6 @@ def searchforissue(
                                 runtime.current().use_sabnzbd is True,
                                 runtime.current().use_nzbget is True,
                                 runtime.current().use_blackhole is True,
-                            ]
-                        )
-                        or all([runtime.current().config.TORZNAB is True, len(ens) > 0])
-                        and any(
-                            [
-                                runtime.current().config.ENABLE_TORRENTS is True,
-                                runtime.current().config.ENABLE_TORRENT_SEARCH is True,
                             ]
                         )
                     ):

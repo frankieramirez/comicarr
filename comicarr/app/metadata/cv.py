@@ -539,7 +539,8 @@ def GetComicInfo(comicid, dom, safechk=None, series=False):
         )
         return
 
-    comic["FirstIssueID"] = dom.getElementsByTagName("id")[0].firstChild.wholeText
+    # A volume with no issues and no publisher holds no id at all.
+    comic["FirstIssueID"] = _first_text(dom, "id")
 
     try:
         comic["ComicYear"] = dom.getElementsByTagName("start_year")[0].firstChild.wholeText
