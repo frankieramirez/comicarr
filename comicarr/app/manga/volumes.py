@@ -23,6 +23,7 @@ from sqlalchemy import and_, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from comicarr.app.common.utilities import chunker
 from comicarr.app.core import db
 from comicarr.app.core.tables import issues, manga_volumes
 from comicarr.app.manga.ledger import normalize_volume_number, volume_id
@@ -112,11 +113,39 @@ def volume_rows(comic_id):
     return [dict(row) for row in rows or ()]
 
 
-def covered_chapter_ids(comic_id):
+def covered_chapter_ids_for_series(comic_ids):
+    """Batch volume metadata for Wanted scans, keeping one chapter roster in memory at a time."""
+    ids = list(dict.fromkeys(str(comic_id) for comic_id in comic_ids if comic_id))
+    covered = set()
+    # MySQL can match different spellings of a series ID under its collation.
+    # Keep its per-series lookups so Python grouping never splits those rows.
+    if len(ids) <= 1 or db.get_dialect() == "mysql":
+        for comic_id in ids:
+            covered.update(covered_chapter_ids(comic_id))
+        return covered
+
+    volumes = select(
+        manga_volumes.c.ComicID,
+        manga_volumes.c.VolumeNumber,
+        manga_volumes.c.Status,
+        manga_volumes.c.LastChapter,
+    )
+    for batch in chunker(ids, 32):
+        by_series = {}
+        # Even unowned volumes can set a boundary for an owned volume.
+        for row in db.select_all(volumes.where(manga_volumes.c.ComicID.in_(batch))):
+            by_series.setdefault(row["ComicID"], []).append(row)
+        for comic_id, rows in by_series.items():
+            covered.update(covered_chapter_ids(comic_id, rows=rows))
+    return covered
+
+
+def covered_chapter_ids(comic_id, *, rows=None):
     """Find chapters in owned volumes using the series' full chapter roster."""
     from comicarr.app.manga.coverage import volume_ranges
 
-    rows = volume_rows(comic_id)
+    if rows is None:
+        rows = volume_rows(comic_id)
     owned = covering_volumes({row["VolumeNumber"]: row["Status"] for row in rows})
     if not owned:
         return set()

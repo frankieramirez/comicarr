@@ -15,6 +15,7 @@ from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import metadata
 from comicarr.app.manga import volumes
+from tests.query_count import count_statements
 
 
 @pytest.fixture(autouse=True)
@@ -98,6 +99,27 @@ def _seed_chapters(comic_id, chapters, *, have=0):
                     Status=status,
                 )
             )
+
+
+@pytest.mark.parametrize(("dialect", "volume_reads"), [("sqlite", 2), ("mysql", 33)])
+def test_wanted_coverage_batches_metadata_and_only_reads_rosters_for_owners(monkeypatch, dialect, volume_reads):
+    comic_ids = [f"md-{i}" for i in range(33)]
+    for comic_id in (comic_ids[0], comic_ids[1], comic_ids[-1]):
+        _seed_chapters(comic_id, [(8, None, "Wanted"), (10, "2", "Skipped")])
+        volumes.set_volume_end(comic_id, "1", 5)
+    volumes.record_volume(comic_ids[0], "2", volumes.DOWNLOADED)
+    volumes.record_volume(comic_ids[1], "2", volumes.SNATCHED)
+    volumes.record_volume(comic_ids[-1], "2", "Archived")
+
+    # Exercise the MySQL fallback on the same SQLite fixture.
+    monkeypatch.setattr(volumes.db, "get_dialect", lambda: dialect)
+    with count_statements(get_engine()) as sql:
+        covered = volumes.covered_chapter_ids_for_series([*comic_ids, *comic_ids, None, ""])
+
+    # Both the unowned volume's operator boundary and the skipped chapter
+    # are needed to place untagged chapter 8 inside volume 2.
+    assert covered == {"md-0-ch8", "md-0-ch10", "md-32-ch8", "md-32-ch10"}
+    assert sql.count == volume_reads + 2  # Only the two owners need a full roster.
 
 
 def _stored_have(comic_id):
