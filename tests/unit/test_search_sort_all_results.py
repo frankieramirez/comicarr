@@ -283,6 +283,86 @@ def test_a_total_that_changes_starts_over(comicvine, clock):
     assert ask(sort="start_year:asc")["sorting"] == {"read": 20, "total": 251}
 
 
+def test_rows_stay_when_starting_over_fails_too(comicvine, clock):
+    rows = ask()["results"]
+    comicvine.total = 251
+    ask()
+    for _ in range(2):
+        clock[0] += 61
+        with pytest.MonkeyPatch.context() as broken:
+            no_answer(comicvine, broken)
+            answer = ask()
+        assert answer["results"] == rows
+        assert "Comic Vine did not answer" in answer["sorting"]["error"]
+        assert answer["sorting"]["read"] == 20
+    clock[0] += 61
+    assert ask_until_whole()["pagination"]["total"] == 226
+
+
+def test_starting_over_shows_the_new_details_of_checked_rows(comicvine, clock, monkeypatch):
+    unchanged = {"Type": "None", "ComicDescription": "None", "ComicVersion": "None", "PublisherImprint": "None"}
+    monkeypatch.setattr(
+        mb.cv, "get_imprint_volume_and_booktype", lambda *args, **_kwargs: dict(unchanged, ComicPublisher=args[2])
+    )
+    monkeypatch.setattr(runtime.current().config, "CV_SKIP_IMPRINT_VALIDATION", False)
+    ask()
+    comicvine.total = 251
+    ask()
+    monkeypatch.setattr(FakeComicVine, "year", staticmethod(lambda _number: "2026"))
+    clock[0] += 61
+    assert {row["comicyear"] for row in ask()["results"]} == {"2026"}
+
+
+def test_two_tabs_check_an_imprint_once(comicvine, monkeypatch):
+    checked = []
+    both = threading.Barrier(2)
+
+    def check(*_args, series_name, **_kwargs):
+        checked.append(series_name)
+        try:
+            # The other tab gets here too, unless it waits for this check.
+            both.wait(0.2)
+        except threading.BrokenBarrierError:
+            pass
+        return dict.fromkeys(["Type", "ComicDescription", "ComicVersion", "ComicPublisher", "PublisherImprint"], "None")
+
+    monkeypatch.setattr(mb.cv, "get_imprint_volume_and_booktype", check)
+    comicvine.total = 20
+    ask()
+    monkeypatch.setattr(runtime.current().config, "CV_SKIP_IMPRINT_VALIDATION", False)
+    tabs = [threading.Thread(target=ask) for _ in range(2)]
+    for tab in tabs:
+        tab.start()
+    for tab in tabs:
+        tab.join()
+    assert len(checked) == len(set(checked)) > 3
+
+
+def test_a_slow_imprint_check_holds_up_only_its_own_row(comicvine, monkeypatch):
+    comicvine.total = 20
+    monkeypatch.setattr(runtime.current().config, "CV_SKIP_IMPRINT_VALIDATION", False)
+    go_on, waiting = threading.Event(), threading.Event()
+    slow, gave_up = "Example 3", []
+
+    def check(*_args, series_name, **_kwargs):
+        if series_name == slow:
+            waiting.set()
+            gave_up.append(not go_on.wait(2))
+        return dict.fromkeys(["Type", "ComicDescription", "ComicVersion", "ComicPublisher", "PublisherImprint"], "None")
+
+    monkeypatch.setattr(mb.cv, "get_imprint_volume_and_booktype", check)
+    first = threading.Thread(target=ask)
+    first.start()
+    assert waiting.wait(5)
+    try:
+        # Example 15 is checked now; the slow row is not among these.
+        assert slow not in [row["name"] for row in ask(sort="start_year:asc", limit=5)["results"]]
+    finally:
+        go_on.set()
+        first.join()
+    assert gave_up == [False]
+
+
 def test_too_many_results_show_the_first_page_and_cost_one_request(comicvine, clock):
     comicvine.total = 5001
     assert len(ask()["results"]) == 18

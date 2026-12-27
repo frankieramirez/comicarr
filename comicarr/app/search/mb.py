@@ -677,10 +677,14 @@ class _Listing:
         self.started = time.monotonic()
         self.error = None
         self.error_at = 0
-        # Sorts that were answered, and imprint checks that were made, for this list.
-        self.answered = set()
-        self.imprints = {}
-        self.clear()
+        self.answered = set()  # sorts that this list was shown in
+        self.changed = False
+        self.ids = set()
+        # The rows, how many ComicVine results they come from, how many there are,
+        # and the rows whose imprint was checked. Replaced as one, so it can be used
+        # while a page is being read.
+        self.seen = ([], 0, None, {})
+        self.imprint_locks = {}  # one for each checked row
 
     def __enter__(self):
         self.lock.acquire()
@@ -689,16 +693,9 @@ class _Listing:
         self.used = time.monotonic()
         self.lock.release()
 
-    def clear(self):
-        self.changed = False
-        self.ids = set()
-        # The rows, how many ComicVine results they come from, and how many there
-        # are. Replaced as one, so it can be used while a page is being read.
-        self.seen = ([], 0, None)
-
     @property
     def complete(self):
-        _rows, read, total = self.seen
+        _rows, read, total, _imprints = self.seen
         return total is not None and read >= total
 
     @property
@@ -737,9 +734,12 @@ def _first_text(dom, tag):
 
 def _read_more(listing, limit, name, mode, issue, limityear, comicapi, comicquery):
     """Read more results into the listing. Returns an error text, or None."""
+    seen_ids = listing.ids
+    rows, read, expected, imprints = listing.seen
     if listing.changed:
-        listing.clear()
-    rows, read, expected = listing.seen
+        # Start again. What was read before stays until the new first page is here.
+        seen_ids = set()
+        rows, read, expected, imprints = [], 0, None, {}
     if read and expected > _LISTING_MAX_RESULTS:
         return _TOO_MANY % (expected, _LISTING_MAX_RESULTS)
     # The first read is the page any other sort would ask for, so it takes as long.
@@ -762,8 +762,7 @@ def _read_more(listing, limit, name, mode, issue, limityear, comicapi, comicquer
         for child in volume.childNodes
         if child.nodeName == "id" and child.firstChild
     ]
-    if expected not in (None, total) or len(set(ids)) != len(ids) or not listing.ids.isdisjoint(ids):
-        # What was read stays on the page; the next read starts again.
+    if expected not in (None, total) or len(set(ids)) != len(ids) or not seen_ids.isdisjoint(ids):
         listing.changed = True
         return (
             "Comic Vine's results changed while they were being read. Reload this page in a minute to read them again."
@@ -771,8 +770,9 @@ def _read_more(listing, limit, name, mode, issue, limityear, comicapi, comicquer
     if len(ids) != min(size, total - read):
         return _PAGE_MISSING
     found = findComic(name, mode, issue, limityear=limityear, limit=size, offset=read, page=dom)
-    listing.ids.update(ids)
-    listing.seen = (rows + found["results"], read + len(ids), total)
+    listing.changed = False
+    listing.ids = seen_ids.union(ids)
+    listing.seen = (rows + found["results"], read + len(ids), total, imprints)
     return None
 
 
@@ -789,15 +789,21 @@ def _checks_imprint(publisher):
     return not runtime.current().config.CV_SKIP_IMPRINT_VALIDATION and publisher in _IMPRINT_PUBLISHERS
 
 
-def _with_imprint(row, checked_rows):
+def _with_imprint(row, checked_rows, locks):
     """The row with the publisher's imprint, volume and book type, as findComic fills them in.
 
     A check can cost a ComicVine request, so each row is checked once and kept in ``checked_rows``.
     """
     if not _checks_imprint(row["publisher"]):
         return row
-    if row["comicid"] in checked_rows:
-        return checked_rows[row["comicid"]]
+    comicid = row["comicid"]
+    with locks.setdefault(comicid, threading.Lock()):
+        if comicid not in checked_rows:
+            checked_rows[comicid] = _check_imprint(row)
+        return checked_rows[comicid]
+
+
+def _check_imprint(row):
     givb = cv.get_imprint_volume_and_booktype(
         True,
         row["comicyear"],
@@ -818,8 +824,7 @@ def _with_imprint(row, checked_rows):
     checked = {field: None if value == "None" else value for field, value in checked.items()}
     if givb["ComicDescription"] != "None":
         checked["description"] = givb["ComicDescription"]
-    checked_rows[row["comicid"]] = dict(row, **checked)
-    return checked_rows[row["comicid"]]
+    return dict(row, **checked)
 
 
 def _sorted_search(name, mode, issue, limityear, comicapi, comicquery, limit, offset, sort):
@@ -855,7 +860,7 @@ def _sorted_search(name, mode, issue, limityear, comicapi, comicquery, limit, of
                 if listing.error:
                     listing.error_at = time.monotonic()
                     logger.warn("[SEARCH] %s" % listing.error)
-    rows, read, total = listing.seen
+    rows, read, total, imprints = listing.seen
     if total is None:
         return {"error": listing.error or _PAGE_MISSING}
     listing.answered.add(sort)
@@ -874,7 +879,7 @@ def _sorted_search(name, mode, issue, limityear, comicapi, comicquery, limit, of
 
     library = listLibrary()
     results = [
-        dict(_with_imprint(row, listing.imprints), haveit=haveit_for_comicvine(row["comicid"], library))
+        dict(_with_imprint(row, imprints, listing.imprint_locks), haveit=haveit_for_comicvine(row["comicid"], library))
         for row in sorted(rows, key=order)[offset : offset + min(limit, _CV_PAGE_SIZE)]
     ]
     answer = {
