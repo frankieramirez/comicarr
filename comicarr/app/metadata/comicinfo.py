@@ -361,6 +361,14 @@ def _is_image(name):
     return name.lower().endswith(IMAGE_EXTENSIONS) and not os.path.basename(name).startswith(".")
 
 
+def _is_incompressible(member):
+    """True when its archive barely shrank ``member``, as with page images, so deflating it again is wasted work.
+
+    Storing such a member makes it at most about 5% larger.
+    """
+    return member.compress_size > 0.95 * member.file_size
+
+
 def page_count(path):
     with zipfile.ZipFile(path) as archive:
         return sum(1 for name in archive.namelist() if _is_image(name))
@@ -380,7 +388,8 @@ def rar_to_cbz(path):
             if not any(_is_image(m.filename) for m in members):
                 raise NotAComicArchive(path)
             for member in members:
-                dest.writestr(member.filename, source.read(member))
+                method = zipfile.ZIP_STORED if _is_incompressible(member) else zipfile.ZIP_DEFLATED
+                dest.writestr(member.filename, source.read(member), compress_type=method)
     except (rarfile.Error, OSError, zipfile.BadZipFile) as e:
         if os.path.exists(partial):
             os.remove(partial)
@@ -433,8 +442,12 @@ def write_tags(path, comicinfo=None, comment=None):
             for member in source.infolist():
                 if comicinfo is not None and member.filename.lower() == COMICINFO_MEMBER.lower():
                     continue
-                with source.open(member) as src, dest.open(member, "w") as out:
-                    shutil.copyfileobj(src, out)
+                with source.open(member) as src:
+                    # zipfile repeats a huge member's old zip64 sizes in its new header, so those must not change.
+                    if _is_incompressible(member) and member.file_size <= zipfile.ZIP64_LIMIT:
+                        member.compress_type = zipfile.ZIP_STORED
+                    with dest.open(member, "w") as out:
+                        shutil.copyfileobj(src, out)
             if comicinfo is not None:
                 dest.writestr(COMICINFO_MEMBER, comicinfo)
             dest.comment = source.comment if comment is None else comment

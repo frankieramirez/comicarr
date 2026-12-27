@@ -18,6 +18,7 @@
 """cmtag.run against real archives, with ComicVine faked (#1414)."""
 
 import json
+import os
 import xml.etree.ElementTree as ET
 import zipfile
 from types import SimpleNamespace
@@ -271,6 +272,7 @@ class _FakeRar:
     """A rarfile.RarFile stand-in: the test host has no rar tool to build one."""
 
     members = {"page01.jpg": b"one", "page02.jpg": b"two"}
+    packed = {}  # Sizes inside the rar, for the members it shrank.
     fail = False
 
     def __init__(self, path):
@@ -283,7 +285,15 @@ class _FakeRar:
         return False
 
     def infolist(self):
-        return [SimpleNamespace(filename=name, is_dir=lambda: False) for name in self.members]
+        return [
+            SimpleNamespace(
+                filename=name,
+                is_dir=lambda: False,
+                file_size=len(data),
+                compress_size=self.packed.get(name, len(data)),
+            )
+            for name, data in self.members.items()
+        ]
 
     def read(self, member):
         if self.fail:
@@ -322,6 +332,73 @@ def test_conversion_only_converts_and_writes_no_tags(tmp_path, rar):
     assert fetches == []
     with zipfile.ZipFile(result) as archive:
         assert archive.namelist() == ["page01.jpg", "page02.jpg"]
+
+
+def test_a_converted_cbr_stores_its_pages_and_deflates_the_rest(tmp_path, rar, monkeypatch):
+    page = os.urandom(5000)
+    text = b"scanned by someone " * 200
+    monkeypatch.setattr(rar, "members", {"page01.jpg": page, "scan.nfo": text})
+    monkeypatch.setattr(rar, "packed", {"page01.jpg": 4990, "scan.nfo": 90})
+    source = tmp_path / "library" / "Saga 001.cbr"
+    source.parent.mkdir()
+    source.write_bytes(b"rar")
+
+    result, _ = _run(tmp_path, source)
+
+    with zipfile.ZipFile(result) as archive:
+        assert archive.namelist() == ["page01.jpg", "scan.nfo", "ComicInfo.xml"]
+        assert archive.read("page01.jpg") == page and archive.read("scan.nfo") == text
+        assert archive.getinfo("page01.jpg").compress_type == zipfile.ZIP_STORED
+        assert archive.getinfo("scan.nfo").compress_type == zipfile.ZIP_DEFLATED
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2])
+def test_writing_tags_keeps_every_member_and_never_deflates_a_page_again(tmp_path, method):
+    path = tmp_path / "Saga 001.cbz"
+    drawn = b"\0" * 4000 + os.urandom(1000)
+    members = {
+        "Saga 001/": b"",
+        "Saga 001/page é 01.jpg": os.urandom(5000),
+        "Saga 001\\page02.jpg": os.urandom(70000),
+        "Saga 001/line art.png": drawn,
+        "empty.txt": b"",
+        "comicinfo.xml": CR_TAG.encode(),
+    }
+    with zipfile.ZipFile(path, "w", method) as archive:
+        for name, data in members.items():
+            member = zipfile.ZipInfo(name, (2012, 3, 1, 10, 20, 30))
+            member.compress_type = method
+            member.external_attr = 0o640 << 16
+            member.comment = b"kept"
+            archive.writestr(member, data)
+        archive.comment = b"scanned by someone"
+        before = [(m.filename, m.date_time, m.CRC, m.file_size, m.external_attr, m.comment) for m in archive.infolist()]
+
+    comicinfo.write_tags(str(path), comicinfo=b"<ComicInfo/>")
+
+    with zipfile.ZipFile(path) as archive:
+        assert archive.testzip() is None
+        assert archive.comment == b"scanned by someone"
+        *kept, tag = archive.infolist()
+        assert [(m.filename, m.date_time, m.CRC, m.file_size, m.external_attr, m.comment) for m in kept] == before[:-1]
+        assert all(archive.read(m) == members[m.filename] for m in kept)
+        assert (tag.filename, archive.read(tag)) == ("ComicInfo.xml", b"<ComicInfo/>")
+        assert archive.getinfo("Saga 001/page é 01.jpg").compress_type == zipfile.ZIP_STORED
+        assert archive.getinfo("Saga 001\\page02.jpg").compress_type == zipfile.ZIP_STORED
+        assert archive.getinfo("Saga 001/line art.png").compress_type == method, "it would grow if stored"
+
+
+def test_a_member_with_zip64_sizes_keeps_its_compression(tmp_path):
+    """Storing it would leave the old size in its header, which other zip readers reject."""
+    path = tmp_path / "Saga 001.cbz"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("page01.jpg", os.urandom(5000))
+
+    with patch.object(zipfile, "ZIP64_LIMIT", 4000):
+        comicinfo.write_tags(str(path), comicinfo=b"<ComicInfo/>")
+
+    with zipfile.ZipFile(path) as archive:
+        assert archive.getinfo("page01.jpg").compress_type == zipfile.ZIP_DEFLATED
 
 
 def test_an_unreadable_cbr_is_corrupt(tmp_path, rar):
