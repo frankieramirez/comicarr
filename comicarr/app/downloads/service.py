@@ -2648,47 +2648,46 @@ def check_file_condition(file_path):
         return {"status": False, "type": "unknown", "quality": "Unknown file type, unknown condition"}
 
 
-# A file changed this recently is checked again next time. FAT keeps times to
-# two seconds and a memory-mapped write can take 30 seconds to update them, so
-# another write could leave the same times behind.
-_UNTOUCHED_SECONDS = 60
 # Least recently scanned files are forgotten past this many.
 _MAX_REMEMBERED_FILES = 20_000
 
 
 def _file_identity(file_path):
-    """What changes when a file's bytes do, or None when it can't be opened."""
+    """What changes when a file's bytes do, as far as its metadata can tell."""
     try:
-        # Opening makes a network mount ask the server again; a plain stat can
-        # answer from the mount's cache.
-        with open(file_path, "rb") as file:
-            info = os.fstat(file.fileno())
+        info = os.stat(file_path)
     except OSError:
         return None
     return info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino
 
 
-def check_scanned_file_condition(file_path):
-    """``check_file_condition`` for a folder scan, which meets the same files again and again.
+def check_and_remember(file_path):
+    """``check_file_condition``, remembering a pass for ``unchanged_since_it_passed``.
 
-    The check reads the whole archive, so a file that passed is not read again
-    until it changes or the process restarts. Only a pass is remembered: a
-    failure can be a disk or mount that recovers, and is reported on every scan.
+    A failure is not remembered: it can be a disk or mount that recovers, and
+    is reported on every scan.
     """
     passed = runtime.current().passed_file_checks
-    started = time.time()
+    passed.pop(file_path, None)
+    # Taken before the read, so a write during it makes the file count as changed.
     identity = _file_identity(file_path)
-    remembered = passed.pop(file_path, None)
-    if remembered is not None and remembered[0] == identity:
-        passed[file_path] = remembered
-        logger.fdebug(f"{file_path} has not changed since it passed its file condition check")
-        return remembered[1]
-
     condition = check_file_condition(file_path)
-    if condition["status"] and identity is not None and identity == _file_identity(file_path):
-        _size, mtime_ns, ctime_ns, _inode = identity
-        if max(mtime_ns, ctime_ns) / 1e9 < started - _UNTOUCHED_SECONDS:
-            passed[file_path] = (identity, condition)
-            if len(passed) > _MAX_REMEMBERED_FILES:
-                passed.pop(next(iter(passed)), None)
+    if condition["status"] and identity is not None:
+        passed[file_path] = identity
+        if len(passed) > _MAX_REMEMBERED_FILES:
+            passed.pop(next(iter(passed)), None)
     return condition
+
+
+def unchanged_since_it_passed(file_path):
+    """True when a folder scan can leave out the full read this time.
+
+    Metadata does not show every damaged file, so what relies on this has to
+    check the file again before importing it.
+    """
+    passed = runtime.current().passed_file_checks
+    identity = passed.pop(file_path, None)
+    if identity is None or identity != _file_identity(file_path):
+        return False
+    passed[file_path] = identity
+    return True
