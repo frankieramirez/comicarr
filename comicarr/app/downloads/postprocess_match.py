@@ -530,7 +530,7 @@ def match_folder(
                     full_filename = os.path.join(fl["comiclocation"], fl["comicfilename"])
 
             if os.path.isfile(full_filename):
-                condition_check = downloads_service.check_file_condition(full_filename)
+                condition_check = downloads_service.check_scanned_file_condition(full_filename)
                 if condition_check["status"] is False:
                     logger.warn(
                         f"CRC Check: File {full_filename} failed condition check ({condition_check['quality']}).  Ignoring file."

@@ -254,6 +254,36 @@ def test_an_owned_issue_still_matches_so_the_duplicate_check_can_see_it(tmp_path
     }
 
 
+def test_a_second_scan_reads_only_what_changed_and_matches_the_same(tmp_path, library, monkeypatch):
+    from comicarr.app.core import logger
+    from comicarr.app.downloads import service
+
+    monkeypatch.setattr(runtime.current(), "passed_file_checks", {})
+    monkeypatch.setattr(service, "time", SimpleNamespace(time=lambda: time.time() + 120))
+    read = []
+    check = service.check_file_condition
+    monkeypatch.setattr(service, "check_file_condition", lambda path: read.append(path) or check(path))
+    warned = []
+    monkeypatch.setattr(logger, "warn", lambda message, *args: warned.append(message))
+    path = _download(tmp_path, pipeline.FILENAME)
+    unmatched = _download(tmp_path, "Saga 054 (2018).cbz")
+    damaged = _download(tmp_path, "Saga 055 (2018).cbz")
+    damaged.write_bytes(damaged.read_bytes()[:-30])
+
+    first = _scan(path.parent)
+    assert sorted(read) == sorted(map(str, (path, unmatched, damaged)))
+    read.clear()
+    second = _scan(path.parent)
+
+    assert first == second
+    assert first["library"] == [(pipeline.COMIC_ID, pipeline.ISSUE_ID, "1", str(path))]
+    assert read == [str(damaged)]
+    assert len(warned) == 2 and all(str(damaged) in message for message in warned)
+
+    path.write_bytes(path.read_bytes()[:-30])
+    assert _scan(path.parent)["library"] == []
+
+
 def test_a_file_in_a_watched_arc_and_no_watched_series_is_arc_only(tmp_path, library):
     with db.get_engine().begin() as conn:
         conn.execute(

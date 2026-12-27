@@ -155,6 +155,9 @@ class AppContext:
     # (script, client) pairs for retired client-side scripts seen on a download
     # since start (downloads/retired_scripts.py).
     retired_scripts_seen: set = field(default_factory=set)
+    # Path -> (file identity, verdict) of files a folder scan read and found good
+    # (downloads/service.py, check_scanned_file_condition).
+    passed_file_checks: dict = field(default_factory=dict)
     pack_issueids_dont_queue: dict = field(default_factory=dict)
     folder_cache: object = None
     check_folder_cache: object = None
