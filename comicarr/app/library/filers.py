@@ -409,7 +409,6 @@ class FileHandlers(object):
                 booktype = self.arc["Type"]
                 publisher = self.arc["Publisher"]
                 issuenumber = self.arc["IssueNumber"]
-                issuedate = self.arc["IssueDate"]
             elif self.comic is not None:
                 comicname = self.comic["ComicName"]
                 booktype = self.comic["Type"]
@@ -417,7 +416,6 @@ class FileHandlers(object):
                 alternatesearch = self.comic["AlternateSearch"]
                 publisher = self.comic["ComicPublisher"]
                 issuenumber = self.issue["Issue_Number"]
-                issuedate = self.issue["IssueDate"]
             else:
                 comicname = self.weekly["COMIC"]
                 booktype = self.weekly["format"]
@@ -425,7 +423,6 @@ class FileHandlers(object):
                 alternatesearch = None
                 publisher = self.weekly["PUBLISHER"]
                 issuenumber = self.weekly["ISSUE"]
-                issuedate = self.weekly["SHIPDATE"]
 
             if booktype is not None:
                 if (
@@ -461,10 +458,7 @@ class FileHandlers(object):
                     continue
 
             int_iss = configured.issuedigits(issuenumber)
-            issuedate[:4]
-
-            if temploc is not None:
-                fcdigit = configured.issuedigits(temploc)
+            fcdigit = configured.issuedigits(temploc)
 
             if int(fcdigit) == int_iss:
                 logger.fdebug("[%s] Issue match - #%s" % (self.issueid, self.issue["Issue_Number"]))

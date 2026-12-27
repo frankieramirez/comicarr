@@ -1,28 +1,14 @@
-import os
 import zipfile
 from pathlib import Path
-from zipfile import BadZipFile
 
-results = Path().cwd().glob("**/*.cbz")
-file1 = open("notags.txt", "a")
-file2 = open("badzip.txt", "a")
-
-
-for target_zip in results:
-    tagged = 0
-    try:
-        with zipfile.ZipFile(target_zip) as zip_file:
-            for member in zip_file.namelist():
-                if "ComicInfo.xml" in member:
-                    tagged = 1
-            if tagged == 0:
-                print("Filename %s is not metatagged" % target_zip)
-                stuff = f"Filename {target_zip} is not metatagged" + os.linesep
-                file1.write(stuff)
-    except BadZipFile:
-        print("%s is a bad zipfile!" % target_zip)
-        badstuff = f"{target_zip} is a bad zipfile" + os.linesep
-        file2.write(badstuff)
-
-file1.close()
-file2.close()
+with open("notags.txt", "a") as untagged, open("badzip.txt", "a") as invalid:
+    for path in Path.cwd().rglob("*.cbz"):
+        try:
+            with zipfile.ZipFile(path) as archive:
+                if not any("ComicInfo.xml" in name for name in archive.namelist()):
+                    message = f"Filename {path} is not metatagged"
+                    print(message)
+                    print(message, file=untagged)
+        except zipfile.BadZipFile:
+            print(f"{path} is a bad zipfile!")
+            print(f"{path} is a bad zipfile", file=invalid)

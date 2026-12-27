@@ -159,19 +159,37 @@ def test_duplicate_numbers_match_by_year_unless_missing_or_forced(
     assert rows["old" if matched == "new" else "new"]["Status"] == "Wanted"
 
 
-def test_forced_issue_without_a_path_cannot_claim_another_number(engine, tmp_path):
+def test_forced_path_preserves_year_matching_for_other_issues_with_the_same_number(engine, tmp_path):
+    folder = tmp_path / "Wizard (1991)"
+    folder.mkdir()
+    manual = "Wizard 009 (1991).cbz"
+    (folder / manual).write_bytes(b"forced")
+    (folder / "Wizard 001 (1991).cbz").write_bytes(b"another copy")
+    _seed_comic(engine, folder, issue_rows=[("old", "1", "Downloaded", manual), ("new", "1", "Wanted", None)])
+    with engine.begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == "old").values(forced_file=1))
+        conn.execute(issues.update().where(issues.c.IssueID == "new").values(IssueDate="1992-01-01"))
+
+    rescan.rescan_series("4050")
+
+    assert _issue_rows(engine)["new"]["Status"] == "Wanted"
+    assert _have(engine) == 1
+
+
+@pytest.mark.parametrize("location", [None, "missing.cbz"])
+def test_forced_issue_without_a_file_cannot_claim_another_number(engine, tmp_path, location):
     folder = tmp_path / "Wizard (1991)"
     folder.mkdir()
     filename = "Wizard 002 (1991).cbz"
     (folder / filename).write_bytes(b"issue two")
-    _seed_comic(engine, folder, issue_rows=[("one", "1", "Wanted", None), ("two", "2", "Wanted", None)])
+    _seed_comic(engine, folder, issue_rows=[("one", "1", "Wanted", location), ("two", "2", "Wanted", None)])
     with engine.begin() as conn:
         conn.execute(issues.update().where(issues.c.IssueID == "one").values(forced_file=1))
 
     rescan.rescan_series("4050")
 
     rows = _issue_rows(engine)
-    assert rows["one"]["Location"] is None
+    assert rows["one"]["Location"] == location
     assert rows["one"]["Status"] == "Wanted"
     assert rows["two"]["Location"] == filename
     assert _have(engine) == 1
@@ -188,9 +206,9 @@ def test_rescan_reads_the_issue_roster_once_before_matching(engine, tmp_path, co
     with count_statements(engine) as counter:
         rescan.rescan_series("4050")
 
-    # Count for filename normalization, then the roster. Later reads follow writes.
+    # Filename normalization and matching share the same roster.
     first_update = next(i for i, sql in enumerate(counter.statements) if sql.startswith("UPDATE issues"))
-    assert sum("FROM issues" in sql for sql in counter.statements[:first_update]) == 2
+    assert sum("FROM issues" in sql for sql in counter.statements[:first_update]) == 1
 
 
 def test_a_file_found_in_an_archive_folder_is_marked_archived(engine, tmp_path):
@@ -300,6 +318,23 @@ def test_a_forced_file_claims_only_its_recorded_location_and_counts_once(engine,
     assert _have(engine) == 2
 
 
+def test_exact_assignment_beats_a_bare_name_for_the_same_file(engine, tmp_path):
+    folder = tmp_path / "Wizard (1991)"
+    book = folder / "2024" / "Wizard 003 (1991).cbz"
+    book.parent.mkdir(parents=True)
+    book.write_bytes(b"issue")
+    _seed_comic(engine, folder, issue_rows=[("one", "1", "Wanted", book.name), ("two", "2", "Wanted", str(book))])
+    with engine.begin() as conn:
+        conn.execute(issues.update().values(forced_file=1))
+
+    rescan.rescan_series("4050")
+
+    rows = _issue_rows(engine)
+    assert rows["one"]["Status"] == "Wanted"
+    assert rows["two"]["Status"] == "Downloaded"
+    assert _have(engine) == 1
+
+
 @pytest.mark.parametrize("primary_exists", [False, True])
 def test_forced_basename_prefers_primary_and_does_not_guess_between_subfolders(engine, tmp_path, primary_exists):
     folder = tmp_path / "Wizard (1991)"
@@ -340,6 +375,8 @@ def test_rescan_never_uses_a_matched_id_as_the_series_id(engine, tmp_path, monke
         )
         for i in range(1, count + 1)
     ]
+    for row in batch:
+        (tmp_path / row["Location"]).touch()
     with engine.begin() as conn:
         conn.execute(comics.insert().values(ComicID="10200", ComicLocation=str(other), ComicName="Other"))
         conn.execute(issues.insert(), [dict(row, forced_file=1) for row in batch])

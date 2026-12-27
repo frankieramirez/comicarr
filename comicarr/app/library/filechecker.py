@@ -1128,70 +1128,65 @@ class FileChecker(object):
         issue_number_position = len(split_file)
         if len(possible_issuenumbers) > 0:
             logger.fdebug("possible_issuenumbers: %s" % possible_issuenumbers)
-            if len(possible_issuenumbers) >= 1:
-                p = 1
-                if "-" not in split_file[0]:
-                    finddash = modfilename.find("-")
-                    if finddash != -1:
-                        logger.fdebug("hyphen located at position: %s" % finddash)
-                        if yearposition:
-                            logger.fdebug("yearposition: %s" % yearposition)
-                else:
-                    finddash = -1
-                    logger.fdebug("dash is in first word, not considering for determing issue number.")
+            p = 1
+            if "-" not in split_file[0]:
+                finddash = modfilename.find("-")
+                if finddash != -1:
+                    logger.fdebug("hyphen located at position: %s" % finddash)
+                    if yearposition:
+                        logger.fdebug("yearposition: %s" % yearposition)
+            else:
+                finddash = -1
+                logger.fdebug("dash is in first word, not considering for determing issue number.")
 
-                for pis in sorted(possible_issuenumbers, key=operator.itemgetter("position"), reverse=True):
-                    a = " ".join(split_file)
-                    lenn = pis["mod_position"] + len(pis["number"])
-                    if lenn == len(a) and finddash != -1:
-                        logger.fdebug(
-                            "Numeric detected as the last digit after a hyphen. Typically this is the issue number."
-                        )
-                        if pis["position"] != yearposition:
-                            issue_number = pis["number"]
-                            issue_number_position = pis["position"]
-                            if highest_series_pos > pis["position"]:
-                                highest_series_pos = pis["position"]
-                    elif pis["validcountchk"]:
+            for pis in sorted(possible_issuenumbers, key=operator.itemgetter("position"), reverse=True):
+                a = " ".join(split_file)
+                lenn = pis["mod_position"] + len(pis["number"])
+                if lenn == len(a) and finddash != -1:
+                    logger.fdebug(
+                        "Numeric detected as the last digit after a hyphen. Typically this is the issue number."
+                    )
+                    if pis["position"] != yearposition:
                         issue_number = pis["number"]
                         issue_number_position = pis["position"]
-                        logger.fdebug(
-                            "Issue verified and detected as part of a numeric count sequnce: %s" % issue_number
-                        )
                         if highest_series_pos > pis["position"]:
                             highest_series_pos = pis["position"]
-                        break
-                    elif pis["mod_position"] > finddash and finddash != -1:
-                        if yearmodposition is not None:
-                            if finddash < yearmodposition and finddash > (
-                                yearmodposition + len(split_file[yearposition])
-                            ):
-                                logger.fdebug(
-                                    "issue number is positioned after a dash - probably not an issue number, but part of an issue title"
-                                )
-                                dash_numbers.append(
-                                    {
-                                        "mod_position": pis["mod_position"],
-                                        "number": pis["number"],
-                                        "position": pis["position"],
-                                    }
-                                )
-                                continue
-                            elif yearposition == pis["position"]:
-                                logger.fdebug(
-                                    "Already validated year, ignoring as possible issue number: %s" % pis["number"]
-                                )
-                                continue
-                    elif yearposition == pis["position"]:
-                        logger.fdebug("Already validated year, ignoring as possible issue number: %s" % pis["number"])
-                        continue
-                    if p == 1:
-                        issue_number = pis["number"]
-                        issue_number_position = pis["position"]
-                        logger.fdebug("issue number :%s" % issue_number)
-                        if highest_series_pos > pis["position"] and issue2year is False:
-                            highest_series_pos = pis["position"]
-                    p += 1
+                elif pis["validcountchk"]:
+                    issue_number = pis["number"]
+                    issue_number_position = pis["position"]
+                    logger.fdebug("Issue verified and detected as part of a numeric count sequnce: %s" % issue_number)
+                    if highest_series_pos > pis["position"]:
+                        highest_series_pos = pis["position"]
+                    break
+                elif pis["mod_position"] > finddash and finddash != -1:
+                    if yearmodposition is not None:
+                        if finddash < yearmodposition and finddash > (yearmodposition + len(split_file[yearposition])):
+                            logger.fdebug(
+                                "issue number is positioned after a dash - probably not an issue number, but part of an issue title"
+                            )
+                            dash_numbers.append(
+                                {
+                                    "mod_position": pis["mod_position"],
+                                    "number": pis["number"],
+                                    "position": pis["position"],
+                                }
+                            )
+                            continue
+                        elif yearposition == pis["position"]:
+                            logger.fdebug(
+                                "Already validated year, ignoring as possible issue number: %s" % pis["number"]
+                            )
+                            continue
+                elif yearposition == pis["position"]:
+                    logger.fdebug("Already validated year, ignoring as possible issue number: %s" % pis["number"])
+                    continue
+                if p == 1:
+                    issue_number = pis["number"]
+                    issue_number_position = pis["position"]
+                    logger.fdebug("issue number :%s" % issue_number)
+                    if highest_series_pos > pis["position"] and issue2year is False:
+                        highest_series_pos = pis["position"]
+                p += 1
 
         if issue_number:
             issue_number = re.sub("#", "", issue_number).strip()

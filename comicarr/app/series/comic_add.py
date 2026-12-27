@@ -1587,26 +1587,15 @@ def update_issue_data(
     if calledfrom == "weeklycheck":
         return weeklyissue_check
 
-    elif len(issuedata) >= 1 and not calledfrom == "dbupdate":
+    if issuedata or calledfrom == "dbupdate":
         return {
             "issuedata": issuedata,
             "annualchk": annualchk,
             "importantdates": importantdates,
             "json_updated": True,
-            "nostatus": False,
+            "nostatus": calledfrom == "dbupdate",
         }
-
-    elif calledfrom == "dbupdate":
-        return {
-            "issuedata": issuedata,
-            "annualchk": annualchk,
-            "importantdates": importantdates,
-            "json_updated": True,
-            "nostatus": True,
-        }
-
-    else:
-        return importantdates
+    return importantdates
 
 
 def check_annuals(ComicName, SeriesYear, comicid, issuetype, issuechk, annualslist, series_status):
