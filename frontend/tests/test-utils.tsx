@@ -133,15 +133,6 @@ function createMinimalProviders(
 /**
  * Custom render function that wraps the component with all providers.
  *
- * @example
- * ```tsx
- * import { render, screen } from '../test-utils';
- *
- * test('renders component', () => {
- *   render(<MyComponent />);
- *   expect(screen.getByText('Hello')).toBeInTheDocument();
- * });
- * ```
  */
 function customRender(
   ui: ReactElement,

@@ -38,8 +38,6 @@ disposed so no later request can use it. If scheduler quiescence times out,
 lifespan leaves runtime resources intact for Comicarr.py's terminal process
 exit instead of disposing them underneath a still-running job.
 
-Type annotations are an explicit exception to the project's "no type hints"
-rule — structured shared-state objects where types genuinely pay for themselves.
 """
 
 import platform

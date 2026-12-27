@@ -7,12 +7,7 @@
 #  the Free Software Foundation, either version 3 of the License, or
 #  (at your option) any later version.
 
-"""Common helpers bound to the running configuration.
-
-These wrap pure functions under ``comicarr/app/common/`` with the settings and
-globals they need. They moved here from the ``comicarr/helpers.py`` re-export
-shim (#1474); the globals they read move to ``AppContext`` in #1478.
-"""
+"""Common helpers bound to the running configuration."""
 
 import os
 from collections import deque

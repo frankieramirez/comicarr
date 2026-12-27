@@ -57,8 +57,6 @@ def get_cache_ttl_for_rtype(rtype):
         return runtime.current().config.CV_CACHE_TTL_METADATA
     elif rtype == "storyarc":
         return runtime.current().config.CV_CACHE_TTL_ARC
-    elif rtype in ["issue", "single_issue", "db_updater"]:
-        return runtime.current().config.CV_CACHE_TTL_SEARCH
     else:
         return runtime.current().config.CV_CACHE_TTL_SEARCH
 
@@ -267,7 +265,6 @@ def getComic(
     if rtype == "issue":
         issue = {}
         ndic = []
-        issuechoice = []
         firstdate = "2099-00-00"
         if comicid is None:
             id = arcid
@@ -391,7 +388,6 @@ def getComic(
 
         if not dateline_range:
             p_zone = pytz.timezone("US/Pacific")
-            dtchk1 = datetime.datetime.strptime(dateinfo, "%Y-%m-%d %H:%M:%S")
             p_aware = pytz.utc.localize(dtchk1)
             p_start = p_aware.astimezone(p_zone)
 
@@ -403,7 +399,6 @@ def getComic(
                 }
             )
 
-        resultlist = {}
         theResults = []
         innerbreak = False
         for dateline in dateline_range:
@@ -518,8 +513,6 @@ def GetComicInfo(comicid, dom, safechk=None, series=False):
 
     if any([comic["ComicYear"][-1:] == "-", comic["ComicYear"][-1:] == "?"]):
         comic["ComicYear"] = comic["ComicYear"][:-1]
-
-    comic["ComicPublisher"]
 
     desc_soup = None
     try:

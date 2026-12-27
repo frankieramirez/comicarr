@@ -191,7 +191,7 @@ class TestConflictsResolved:
         """One conflicting field is resolved and written back."""
         mock_ctx = _configure_available_ai(mock_get_ai_runtime)
 
-        cbz_path = _make_cbz(tmp_path, publisher="DC Comics")
+        cbz_path = _make_cbz(tmp_path, publisher="DC")
         pre = {"Publisher": "DC"}
         post = {"Publisher": "DC Comics"}
 
@@ -201,17 +201,13 @@ class TestConflictsResolved:
         result = reconcile_metadata(cbz_path, "12345", pre, post)
         assert result == 1
 
-        # Verify CBZ was updated
         updated = _read_comicinfo(cbz_path)
         assert updated["Publisher"] == "DC Comics"
 
-        # Verify history stored
         mock_store.assert_called_once()
 
-        # Verify circuit breaker success recorded
         mock_ctx.ai_circuit_breaker.record_success.assert_called_once()
 
-        # Verify activity logged
         mock_svc.log_activity.assert_called_once()
         assert mock_svc.log_activity.call_args[1]["success"] is True
         assert mock_svc.log_activity.call_args[1]["feature_type"] == "reconciliation"
@@ -224,7 +220,7 @@ class TestConflictsResolved:
         """Multiple conflicting fields are resolved."""
         _configure_available_ai(mock_get_ai_runtime)
 
-        cbz_path = _make_cbz(tmp_path, publisher="DC Comics", writer="Tom King")
+        cbz_path = _make_cbz(tmp_path, publisher="DC", writer="Scott Snyder", genre="Action")
         pre = {"Publisher": "DC", "Writer": "Tom King", "Genre": "Action"}
         post = {"Publisher": "DC Comics", "Writer": "Scott Snyder", "Genre": "Superhero"}
 
@@ -240,7 +236,6 @@ class TestConflictsResolved:
         result = reconcile_metadata(cbz_path, "12345", pre, post)
         assert result == 3
 
-        # Verify values written to CBZ
         updated = _read_comicinfo(cbz_path)
         assert updated["Publisher"] == "DC Comics"
         assert updated["Writer"] == "Tom King"
@@ -254,7 +249,7 @@ class TestConflictsResolved:
         """AI selects the ComicInfo.xml value over CV."""
         _configure_available_ai(mock_get_ai_runtime)
 
-        cbz_path = _make_cbz(tmp_path, writer="Scott Snyder")
+        cbz_path = _make_cbz(tmp_path, writer="Scott A. Snyder")
         pre = {"Writer": "Scott Snyder"}
         post = {"Writer": "Scott A. Snyder"}
 
@@ -281,7 +276,7 @@ class TestSynthesisRejection:
         """When AI returns a value not matching either source, CV wins."""
         _configure_available_ai(mock_get_ai_runtime)
 
-        cbz_path = _make_cbz(tmp_path, publisher="DC Comics")
+        cbz_path = _make_cbz(tmp_path, publisher="DC")
         pre = {"Publisher": "DC"}
         post = {"Publisher": "DC Comics"}
 
@@ -318,10 +313,8 @@ class TestLLMTimeout:
         result = reconcile_metadata(cbz_path, "12345", pre, post)
         assert result == 0
 
-        # Circuit breaker failure recorded
         mock_ctx.ai_circuit_breaker.record_failure.assert_called_once()
 
-        # Activity logged as failure
         mock_svc.log_activity.assert_called_once()
         assert mock_svc.log_activity.call_args[1]["success"] is False
 

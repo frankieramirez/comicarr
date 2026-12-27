@@ -59,7 +59,6 @@ class TestBoxcarNotify:
     def test_notify_module_appended(self, notifiers_module, mock_notifier_config, mock_urllib):
         """Module name should be appended for logging."""
         boxcar = notifiers_module.BOXCAR()
-        # Should not raise any errors
         result = boxcar.notify(prline="Test Event", prline2="Test message", module="[TEST]")
         assert result is True
 

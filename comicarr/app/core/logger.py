@@ -137,15 +137,6 @@ def initLogger(console=True, log_dir=False, init=False, loglevel=1, max_logsize=
         if max_logsize is None:
             max_logsize = 1000000
 
-    """
-    Setup logging for Comicarr. It uses the logger instance with the name
-    'comicarr'. Three log handlers are added:
-
-    * RotatingFileHandler: for the file comicarr.log
-    * LogListHandler: for Web UI
-    * StreamHandler: for console
-    """
-
     logging.getLogger("apscheduler.scheduler").setLevel(logging.WARN)
     logging.getLogger("apscheduler.threadpool").setLevel(logging.WARN)
     logging.getLogger("apscheduler.scheduler").propagate = False

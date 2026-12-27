@@ -30,14 +30,13 @@ def is_path_within_allowed_dirs(path, allowed_dirs, *, strict=False):
     the filesystem root are ignored in strict mode so they cannot authorize
     arbitrary absolute paths.
     """
-    real_path = os.path.realpath(path)
-    for root in allowed_dirs:
-        if not root:
-            continue
-        real_root = os.path.realpath(root)
-        if strict and real_root == os.sep:
-            continue
-        if strict and real_path == real_root:
+    real_path = os.path.normcase(os.path.realpath(path))
+    roots = {os.path.normcase(os.path.realpath(root)) for root in allowed_dirs if root}
+    # A nested root must never be authorized through its parent.
+    if strict and real_path in roots:
+        return False
+    for real_root in roots:
+        if strict and os.path.dirname(real_root) == real_root:
             continue
         try:
             if os.path.commonpath([real_root, real_path]) == real_root:

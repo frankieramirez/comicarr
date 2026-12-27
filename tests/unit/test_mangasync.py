@@ -26,10 +26,6 @@ def _mock_globals():
         patch("comicarr.app.manga.mangasync.logger") as mock_log,
         patch("comicarr.app.manga.mangasync.db") as mock_db,
     ):
-        mock_log.fdebug = lambda *a, **kw: None
-        mock_log.info = lambda *a, **kw: None
-        mock_log.warning = lambda *a, **kw: None
-        mock_log.error = lambda *a, **kw: None
         yield {"config": mock_config, "logger": mock_log, "db": mock_db}
 
 
@@ -72,7 +68,7 @@ class TestCheckExistingSeries:
     def test_existing_series_returns_result(self, mangasync, _mock_globals):
         mock_row = MagicMock()
         mock_row._mapping = {"ComicID": "md-123", "ComicName": "Bleach", "ContentType": "manga"}
-        mock_conn = _mock_db_engine(_mock_globals, rows=[mock_row])
+        _mock_db_engine(_mock_globals, rows=[mock_row])
 
         with patch.object(mangasync, "_mark_chapters_downloaded", return_value=5):
             result = mangasync._check_existing_series("Bleach", [])

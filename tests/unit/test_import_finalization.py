@@ -1138,7 +1138,6 @@ class TestWriteMetadataOnImport:
 
         assert result.matched == 1
         mark_imported.assert_called_once()
-        assert destination.exists()
         assert destination.read_bytes() == b"untagged"
         assert source.exists(), "copy mode must leave the inbox original"
         assert events == ["rescan", "commit", "tag"]

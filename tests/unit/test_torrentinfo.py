@@ -58,7 +58,6 @@ def _torrent_flags(monkeypatch):
 def _deluge_torrent(finished=False, save_path="/downloads"):
     return {
         "is_finished": finished,
-        "num_files": 1,
         "save_path": save_path,
         "total_size": 1000,
         "total_uploaded": 0,
@@ -82,7 +81,6 @@ def test_missing_issue_returns_monitor_error_dict(monkeypatch):
 def test_rtorrent_import_path_no_importerror_and_status(monkeypatch):
     """rTorrent path must import from comicarr (not relative under app.search)."""
     monkeypatch.setattr(runtime.current(), "use_rtorrent", True)
-    monkeypatch.setattr(runtime.current(), "use_deluge", False)
 
     def send_or_check(torrent_hash=None, check=False):
         return {"completed": False, "files": ["a.cbz"], "folder": "/dl"}
@@ -91,13 +89,11 @@ def test_rtorrent_import_path_no_importerror_and_status(monkeypatch):
         result = service.torrentinfo(torrent_hash=HASH40, download=True)
 
     assert isinstance(result, dict)
-    assert "snatch_status" in result
     assert result["snatch_status"] == "IN PROGRESS"
 
 
 def test_deluge_unfinished_download_true_is_in_progress(monkeypatch):
     monkeypatch.setattr(runtime.current(), "use_deluge", True)
-    monkeypatch.setattr(runtime.current(), "use_rtorrent", False)
 
     fake_client = MagicMock()
     fake_client.connect.return_value = True
@@ -114,14 +110,12 @@ def test_neither_client_returns_monitor_error_dict():
     result = service.torrentinfo(torrent_hash=HASH40, download=True)
 
     assert isinstance(result, dict)
-    assert result is not None
     assert result["snatch_status"] == "MONITOR ERROR"
     assert result.get("client_unreachable") is True
 
 
 def test_not_found_path_still_works(monkeypatch):
     monkeypatch.setattr(runtime.current(), "use_deluge", True)
-    monkeypatch.setattr(runtime.current(), "use_rtorrent", False)
 
     fake_client = MagicMock()
     fake_client.connect.return_value = True
@@ -138,7 +132,6 @@ def test_not_found_path_still_works(monkeypatch):
 def test_download_false_present_incomplete_is_in_progress(monkeypatch):
     """Recovery probes with download=False; present incomplete must not be absent."""
     monkeypatch.setattr(runtime.current(), "use_deluge", True)
-    monkeypatch.setattr(runtime.current(), "use_rtorrent", False)
 
     fake_client = MagicMock()
     fake_client.connect.return_value = True
@@ -167,7 +160,6 @@ def _assert_copied(result, source, copy_dir):
 def test_deluge_monitor_copies_the_resolved_incomplete_file(monkeypatch, tmp_path):
     """Monitoring an incomplete Deluge item copies its real file path."""
     monkeypatch.setattr(runtime.current(), "use_deluge", True)
-    monkeypatch.setattr(runtime.current(), "use_rtorrent", False)
     source, copy_dir = _downloaded(tmp_path)
 
     fake_client = MagicMock()
@@ -190,7 +182,6 @@ def test_a_failed_copy_still_resumes_the_paused_torrent(monkeypatch, tmp_path):
     the client with nothing to restart it, so the download stalled forever.
     """
     monkeypatch.setattr(runtime.current(), "use_deluge", True)
-    monkeypatch.setattr(runtime.current(), "use_rtorrent", False)
     source, copy_dir = _downloaded(tmp_path)
 
     fake_client = MagicMock()
@@ -212,8 +203,6 @@ def test_a_failed_copy_still_resumes_the_paused_torrent(monkeypatch, tmp_path):
 
 def test_a_non_pausable_client_is_monitored_without_being_paused(monkeypatch):
     """qBittorrent has no pause API; that must not block monitoring."""
-    monkeypatch.setattr(runtime.current(), "use_deluge", False)
-    monkeypatch.setattr(runtime.current(), "use_rtorrent", False)
     monkeypatch.setattr(runtime.current(), "use_qbittorrent", True, raising=False)
     runtime.current().config.QBITTORRENT_HOST = "qb"
     runtime.current().config.QBITTORRENT_USERNAME = "u"
@@ -238,7 +227,6 @@ def test_a_non_pausable_client_is_monitored_without_being_paused(monkeypatch):
 def test_deluge_connect_failure_dict_is_monitor_error_not_not_found(monkeypatch):
     """Deluge connect returns truthy {status: False}; must not fall through to NOT FOUND."""
     monkeypatch.setattr(runtime.current(), "use_deluge", True)
-    monkeypatch.setattr(runtime.current(), "use_rtorrent", False)
 
     fake_client = MagicMock()
     fake_client.connect.return_value = {"status": False, "error": "connection refused"}
@@ -255,7 +243,6 @@ def test_deluge_connect_failure_dict_is_monitor_error_not_not_found(monkeypatch)
 
 def test_deluge_connect_false_is_monitor_error(monkeypatch):
     monkeypatch.setattr(runtime.current(), "use_deluge", True)
-    monkeypatch.setattr(runtime.current(), "use_rtorrent", False)
 
     fake_client = MagicMock()
     fake_client.connect.return_value = False
@@ -304,7 +291,6 @@ def test_autosnatch_script_oserror_is_not_a_client_outage(monkeypatch, tmp_path)
 def test_rtorrent_none_missing_hash_is_not_found_dict(monkeypatch):
     """rTorrent check-miss bare-returns None; must not TypeError on len(None)."""
     monkeypatch.setattr(runtime.current(), "use_rtorrent", True)
-    monkeypatch.setattr(runtime.current(), "use_deluge", False)
 
     def send_or_check(torrent_hash=None, check=False):
         return None
@@ -319,7 +305,6 @@ def test_rtorrent_none_missing_hash_is_not_found_dict(monkeypatch):
 
 def test_completed_download_without_auto_snatch_does_not_open_script(monkeypatch):
     monkeypatch.setattr(runtime.current(), "use_deluge", True)
-    monkeypatch.setattr(runtime.current(), "use_rtorrent", False)
 
     fake_client = MagicMock()
     fake_client.connect.return_value = True
@@ -336,7 +321,6 @@ def test_completed_download_without_auto_snatch_does_not_open_script(monkeypatch
 
 def _completed_deluge_download(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime.current(), "use_deluge", True)
-    monkeypatch.setattr(runtime.current(), "use_rtorrent", False)
     runtime.current().config.LOCAL_TORRENT_PP = True
     fake_client = MagicMock()
     fake_client.connect.return_value = True
@@ -428,7 +412,6 @@ def test_local_torrent_pp_creates_nothing_under_a_missing_folder(monkeypatch, tm
     """A save path that is not there, such as a mount that is down."""
     missing = tmp_path / "not-mounted"
     monkeypatch.setattr(runtime.current(), "use_deluge", True)
-    monkeypatch.setattr(runtime.current(), "use_rtorrent", False)
     runtime.current().config.LOCAL_TORRENT_PP = True
     fake_client = MagicMock()
     fake_client.connect.return_value = True
@@ -442,8 +425,6 @@ def test_local_torrent_pp_creates_nothing_under_a_missing_folder(monkeypatch, tm
 
 
 def test_local_torrent_pp_copies_a_completed_qbittorrent_download(monkeypatch, tmp_path):
-    monkeypatch.setattr(runtime.current(), "use_deluge", False)
-    monkeypatch.setattr(runtime.current(), "use_rtorrent", False)
     monkeypatch.setattr(runtime.current(), "use_qbittorrent", True, raising=False)
     runtime.current().config.LOCAL_TORRENT_PP = True
     runtime.current().config.QBITTORRENT_HOST = "qb"

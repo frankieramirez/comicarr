@@ -159,12 +159,6 @@ function hasLedgerNumber(value?: string | number | null): boolean {
 /**
  * What a ledger row actually is, read off the row rather than the series.
  *
- * The row shape is not implied by the content kind: a ComicVine manga models
- * the English volumes as its issues, so every row carries a volume number and
- * no chapter number, while a MangaDex ledger is chapters. Labelling anything
- * manga "Chapters" therefore told a volume ledger it was something it is not,
- * and the type column stayed blank for exactly the series that needed it.
- *
  * Chapter wins over volume because a chapter number is the more specific
  * claim: a MangaDex chapter row also carries the volume that contains it,
  * while a volume row has no chapter number to offer.
@@ -636,8 +630,6 @@ export default function SeriesDetailPage() {
       });
     }
   };
-  // Boolean() because the optional chains make this boolean | undefined, and
-  // getLedgerKind takes it as a real argument rather than a truthiness test.
   const isManga = Boolean(
     comic.ContentType === "manga" ||
     comicId?.startsWith("md-") ||

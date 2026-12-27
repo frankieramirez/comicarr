@@ -50,12 +50,10 @@ def _issue_subject(issueid, conn=None):
     def _lookup(active_conn):
         row = active_conn.execute(
             select(
-                issues.c.IssueID,
                 issues.c.ComicID,
                 issues.c.ComicName,
                 issues.c.Issue_Number,
                 comics.c.ComicName.label("series_name"),
-                comics.c.ComicYear,
             )
             .select_from(issues.outerjoin(comics, comics.c.ComicID == issues.c.ComicID))
             .where(issues.c.IssueID == sid)
@@ -63,12 +61,10 @@ def _issue_subject(issueid, conn=None):
         if row is None:
             row = active_conn.execute(
                 select(
-                    annuals.c.IssueID,
                     annuals.c.ComicID,
                     annuals.c.ComicName,
                     annuals.c.Issue_Number,
                     comics.c.ComicName.label("series_name"),
-                    comics.c.ComicYear,
                 )
                 .select_from(annuals.outerjoin(comics, comics.c.ComicID == annuals.c.ComicID))
                 .where(annuals.c.IssueID == sid)

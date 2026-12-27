@@ -20,8 +20,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 from comicarr.app.core import db, runtime, security
-from comicarr.app.core.tables import comics, issues, metadata
+from comicarr.app.core.tables import comics, issues, metadata, storyarcs
 from comicarr.app.series import service as series_service
+from tests.query_count import count_statements
 
 ATOM = "{http://www.w3.org/2005/Atom}"
 AUTH = ("reader", "secret")
@@ -206,6 +207,37 @@ def test_reader_walks_root_to_issue_file_through_registered_routes(opds):
     assert page.headers["content-type"].startswith("image/")
 
 
+def test_root_counts_groups_including_null_and_all_read_list_rows(opds):
+    from comicarr.app.core.tables import readlist, storyarcs
+    from tests.query_count import count_statements
+
+    engine = db.get_engine()
+    with engine.begin() as conn:
+        conn.execute(
+            comics.insert(),
+            [
+                {"ComicID": str(n), "ComicName": "Extra", "ComicPublisher": publisher, "LatestDate": "2026-01-01"}
+                for n, publisher in enumerate(("Image", None, None))
+            ],
+        )
+        conn.execute(storyarcs.insert(), [{"CV_ArcID": key} for key in ("arc", "arc", None, None)])
+        conn.execute(readlist.insert(), [{"IssueID": "i1", "Status": "Read"}, {"IssueID": "i2", "Status": None}])
+
+    with count_statements(engine) as sql:
+        _, root = _feed(opds, "/opds/")
+
+    assert _entry_href(root, "Publishers (3)") == "/opds/publishers"
+    assert _entry_href(root, "Story Arcs (2)") == "/opds/storyarcs"
+    assert _entry_href(root, "Read List (2)") == "/opds/readlist"
+    assert sql.count == 3  # navigation counts, title totals, owned volumes
+
+
+def test_root_omits_empty_story_arc_and_read_list_sections(opds):
+    _, root = _feed(opds, "/opds/")
+    ids = {entry.findtext(ATOM + "id") for entry in root.findall(ATOM + "entry")}
+    assert {"StoryArcs", "ReadList"}.isdisjoint(ids)
+
+
 @pytest.mark.parametrize("entry_title", ["All Titles", "Recent Additions", "One-Offs"])
 def test_root_navigation_entries_resolve(opds, entry_title):
     _, root = _feed(opds, "/opds/")
@@ -223,6 +255,43 @@ def test_comic_feed_pages_with_next_and_previous_links(opds):
     assert len(second.findall(ATOM + "entry")) == 1
     assert _links(second, "next") == []
     assert _links(second, "previous") == ["/opds/comics/2914"]
+
+
+def test_storyarc_feed_batches_downloads_and_preserves_paging(opds):
+    def issue(arc, cv_id, name, date, status="Downloaded"):
+        return {"StoryArcID": arc, "CV_ArcID": cv_id, "StoryArc": name, "IssueDate": date, "Status": status}
+
+    engine = db.get_engine()
+    with engine.begin() as conn:
+        conn.execute(
+            storyarcs.insert(),
+            [
+                issue("b", "b", "Tie", "2025-07-01"),
+                issue("a", "a", "Old name", "2025-05-01"),
+                issue("a", "b", "Tie", "2025-02-01"),
+                issue("a", "a", "Other", "2026-01-01", "Wanted"),
+                issue("missing", "other", "No matching catalog ID", "2025-02-01"),
+                issue("c", "c", "Wrong case", "2025-01-01", "downloaded"),
+                issue(None, None, "Legacy", "2025-03-01"),
+            ],
+        )
+
+    with count_statements(engine) as sql:
+        _, first = _feed(opds, "/opds/storyarcs")
+    assert sql.count <= 2
+    assert _links(first, "next") == ["/opds/storyarcs?index=2"]
+    _, second = _feed(opds, _links(first, "next")[0])
+    assert _links(second, "previous") == ["/opds/storyarcs"]
+    assert _links(second, "next") == []
+    assert [
+        (entry.findtext(ATOM + "id"), entry.findtext(ATOM + "title"), entry.findtext(ATOM + "updated"))
+        for feed in (first, second)
+        for entry in feed.findall(ATOM + "entry")
+    ] == [
+        ("storyarc:None", "Legacy (1)", "2025-03-01"),
+        ("storyarc:a", "Tie (2)", "2025-05-01"),
+        ("storyarc:b", "Tie (1)", "2025-07-01"),
+    ]
 
 
 def test_all_titles_paging_links_resolve(opds, monkeypatch):

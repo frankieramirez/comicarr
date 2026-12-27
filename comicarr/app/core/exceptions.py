@@ -21,13 +21,9 @@ from fastapi.responses import JSONResponse
 class DomainError(Exception):
     """Base for all domain-specific errors."""
 
-    pass
-
 
 class NotFoundError(DomainError):
     """Requested resource does not exist."""
-
-    pass
 
 
 class ProviderTimeoutError(DomainError):

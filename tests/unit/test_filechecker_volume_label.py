@@ -78,8 +78,6 @@ def _parse(filename):
 
     from comicarr.app.library.filechecker import FileChecker
 
-    if runtime.current().log_level is None:
-        runtime.current().log_level = 0
     config = MagicMock()
     config.IGNORE_SEARCH_WORDS = []
     with pytest.MonkeyPatch.context() as mp:

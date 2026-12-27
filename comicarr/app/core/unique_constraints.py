@@ -273,8 +273,6 @@ def _mysql_dedup_valid_keys(conn, table_name, key_cols):
 
     for row in dup_rows:
         cnt = int(row["_comicarr_cnt"])
-        if cnt < 2:
-            continue
         predicates = []
         params = {}
         for index, column in enumerate(key_cols):

@@ -1,9 +1,3 @@
-/**
- * Global test setup for Vitest
- *
- * This file is loaded before each test file runs.
- * It configures the test environment, mocks, and global utilities.
- */
 
 import { afterAll, afterEach, beforeAll, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
@@ -13,7 +7,6 @@ import { server } from "./mocks/server";
 // MSW Server Setup
 // =============================================================================
 
-// Start MSW server before all tests
 beforeAll(() => {
   server.listen({
     // Unmocked fetches used to fall through to localhost, ECONNREFUSED after
@@ -23,7 +16,6 @@ beforeAll(() => {
   });
 });
 
-// Reset handlers after each test (remove any test-specific handlers)
 afterEach(async () => {
   cleanup();
   // happy-dom kicks off <img> fetches after render; give intercepted
@@ -32,7 +24,6 @@ afterEach(async () => {
   server.resetHandlers();
 });
 
-// Close MSW server after all tests
 afterAll(async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   server.close();
@@ -42,56 +33,8 @@ afterAll(async () => {
 // Browser API Mocks
 // =============================================================================
 
-// Mock sessionStorage
-const sessionStorageMock = (() => {
-  let store: Record<string, string> = {};
-  return {
-    getItem: vi.fn((key: string) => store[key] || null),
-    setItem: vi.fn((key: string, value: string) => {
-      store[key] = value;
-    }),
-    removeItem: vi.fn((key: string) => {
-      delete store[key];
-    }),
-    clear: vi.fn(() => {
-      store = {};
-    }),
-    get length() {
-      return Object.keys(store).length;
-    },
-    key: vi.fn((index: number) => Object.keys(store)[index] || null),
-  };
-})();
-
-vi.stubGlobal("sessionStorage", sessionStorageMock);
-
-// Mock localStorage
-const localStorageMock = (() => {
-  let store: Record<string, string> = {};
-  return {
-    getItem: vi.fn((key: string) => store[key] || null),
-    setItem: vi.fn((key: string, value: string) => {
-      store[key] = value;
-    }),
-    removeItem: vi.fn((key: string) => {
-      delete store[key];
-    }),
-    clear: vi.fn(() => {
-      store = {};
-    }),
-    get length() {
-      return Object.keys(store).length;
-    },
-    key: vi.fn((index: number) => Object.keys(store)[index] || null),
-  };
-})();
-
-vi.stubGlobal("localStorage", localStorageMock);
-
-// Mock window.scrollTo
 vi.stubGlobal("scrollTo", vi.fn());
 
-// Mock window.matchMedia
 vi.stubGlobal(
   "matchMedia",
   vi.fn().mockImplementation((query: string) => ({
@@ -106,7 +49,6 @@ vi.stubGlobal(
   })),
 );
 
-// Mock ResizeObserver
 vi.stubGlobal(
   "ResizeObserver",
   class ResizeObserver {
@@ -116,7 +58,6 @@ vi.stubGlobal(
   },
 );
 
-// Mock IntersectionObserver
 vi.stubGlobal(
   "IntersectionObserver",
   vi.fn().mockImplementation(() => ({
@@ -151,22 +92,8 @@ function isHappyDomTeardownAbortLog(args: unknown[]): boolean {
   );
 }
 
-// Suppress specific React warnings if needed
 const originalConsoleError = console.error;
 console.error = (...args: unknown[]) => {
-  // Suppress certain known warnings during tests
-  const suppressedWarnings = [
-    "Warning: ReactDOM.render is no longer supported",
-    "Warning: An update to",
-  ];
-
-  const message = args[0];
-  if (
-    typeof message === "string" &&
-    suppressedWarnings.some((w) => message.includes(w))
-  ) {
-    return;
-  }
 
   // happy-dom aborts AuthProvider session fetches during worker teardown.
   // Logging them races vitest's onUserConsoleLog RPC and fails the run with
@@ -183,20 +110,11 @@ console.error = (...args: unknown[]) => {
 // =============================================================================
 
 afterEach(() => {
-  // Clear all mocks
   vi.clearAllMocks();
 
-  // Clear storage mocks
-  sessionStorageMock.clear();
-  localStorageMock.clear();
+  window.sessionStorage.clear();
+  window.localStorage.clear();
 });
-
-// =============================================================================
-// Global test utilities
-// =============================================================================
-
-// Export storage mocks for direct manipulation in tests
-export { sessionStorageMock, localStorageMock };
 
 // =============================================================================
 // i18n: every render gets an I18nProvider with the English catalog

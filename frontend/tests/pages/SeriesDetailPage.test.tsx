@@ -236,7 +236,6 @@ describe("SeriesDetailPage", () => {
     const fixes = await screen.findAllByRole("link", {
       name: "Add an indexer to search",
     });
-    expect(fixes.length).toBeGreaterThan(0);
     for (const fix of fixes)
       expect(fix.getAttribute("href")).toBe("/settings?section=search");
     expect(
@@ -512,7 +511,6 @@ describe("SeriesDetailPage", () => {
     renderDetail();
     const cover = await screen.findByRole("img", { name: "One Piece" });
     expect(cover.getAttribute("src")).toBe("/api/metadata/art/md-onepiece");
-    expect(cover.getAttribute("src")).not.toContain("uploads.mangadex.org");
   });
 
   it("links out to the series page on its metadata provider", async () => {

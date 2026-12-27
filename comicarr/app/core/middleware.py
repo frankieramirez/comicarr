@@ -104,8 +104,6 @@ class SetupGateMiddleware(BaseHTTPMiddleware):
         if ctx and ctx.setup_token is not None:
             path = request.url.path
             allowed = any(path == prefix or path.startswith(prefix + "/") for prefix in self.ALLOWED_PREFIXES)
-            if path == "/":
-                allowed = True
             if not allowed:
                 return JSONResponse(
                     status_code=503,

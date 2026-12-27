@@ -91,11 +91,12 @@ def _seed_pull_row(engine, **row):
 def _patch_match(monkeypatch, *, autowant, listed):
     config = MagicMock()
     config.ANNUALS_ON = False
+    config.BIGGIE_PUB = 55
+    config.INDIE_PUB = 75
     config.AUTOWANT_UPCOMING = autowant
     config.AUTO_MASS_ADD = False
     monkeypatch.setattr(runtime.current(), "config", config)
     monkeypatch.setattr(series_service, "listPull", lambda week, year: listed)
-    monkeypatch.setattr(series_service, "checkthepub", lambda comicid: 60)
     monkeypatch.setattr(search_service, "LoadAlternateSearchNames", lambda *_args: None)
     upcoming_update = MagicMock(return_value=None)
     monkeypatch.setattr(weeklypull.watchlist_match, "upcoming_update", upcoming_update, raising=False)
@@ -268,3 +269,43 @@ def test_weekly_job_reraises_a_reported_pull_failure(monkeypatch):
 
     future_check.assert_not_called()
     assert runtime.current().weekly_status == "Error"
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_annual_lookups_and_matching_share_the_pull_setting(pull_db, monkeypatch, enabled):
+    from comicarr.app.core.tables import annuals
+    from tests.query_count import count_statements
+
+    _seed_library(pull_db)
+    with pull_db.begin() as conn:
+        conn.execute(
+            insert(annuals).values(
+                ComicID="160294",
+                IssueID="222",
+                ReleaseComicID="333",
+                ReleaseComicName="Absolute Batman Annual",
+                Status="Skipped",
+            )
+        )
+    _seed_pull_row(
+        pull_db, COMIC="Absolute Batman Annual", ISSUE="1", ComicID="333", IssueID="222", DynamicName="batmanannual"
+    )
+    upcoming, refresh, swallowed = _patch_match(monkeypatch, autowant=True, listed=[])
+    config = runtime.current().config
+    config.ANNUALS_ON = enabled
+
+    # A settings change during matching takes effect on the next pass.
+    def change_setting(**kwargs):
+        config.ANNUALS_ON = not enabled
+
+    upcoming.side_effect = change_setting
+    with count_statements(pull_db) as sql:
+        weeklypull.new_pullcheck(38, "2026")
+
+    assert not swallowed.called, swallowed.call_args
+    refresh.assert_not_called()
+    assert upcoming.call_count == int(enabled)
+    if not enabled:
+        assert not any("FROM annuals" in statement for statement in sql.statements)
+    row = db.select_one(select(annuals.c.Status).where(annuals.c.IssueID == "222"))
+    assert row["Status"] == ("Wanted" if enabled else "Skipped")

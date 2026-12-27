@@ -15,7 +15,8 @@ from comicarr.app.acquisition.models import DispatchState, ItemOutcome, RunState
 from comicarr.app.acquisition.runs import RunLedger
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
-from comicarr.app.core.tables import metadata
+from comicarr.app.core.tables import acquisition_run_items, metadata
+from tests.query_count import count_statements
 
 
 @pytest.fixture(autouse=True)
@@ -55,6 +56,36 @@ def test_command_kind_and_entity_identity_are_part_of_the_durable_contract():
     assert search_item["entity_type"] == "issue"
     assert refresh_item["command_kind"] == "refresh"
     assert refresh_item["entity_type"] == "series"
+
+
+def test_get_item_reads_the_run_and_exact_item_in_one_statement():
+    engine = get_engine()
+    ledger = RunLedger(engine)
+    ledger.create_run("r", command_kind="search", trigger="manual")
+    item = ledger.accept_item("r", "issue", "7", payload={"issueid": "7"})
+
+    with count_statements(engine) as sql:
+        assert ledger.get_item("r", "issue", 7) == item
+        assert ledger.get_item("r", "annual", 7) is None
+        assert ledger.get_item("r", "issue", 8) is None
+        with pytest.raises(KeyError, match="unknown acquisition run absent"):
+            ledger.get_item("absent", "issue", 7)
+    assert sql.count == 4
+
+
+def test_get_item_requires_the_run_command_and_preserves_a_zero_item_id():
+    engine = get_engine()
+    ledger = RunLedger(engine)
+    ledger.create_run("r", command_kind="search", trigger="manual")
+    item = ledger.accept_item("r", "issue", "1")
+    with engine.begin() as conn:
+        conn.execute(acquisition_run_items.insert(), {**item, "item_id": 0, "entity_id": "2"})
+        conn.execute(
+            acquisition_run_items.insert(), {**item, "item_id": 3, "entity_id": "3", "command_kind": "refresh"}
+        )
+
+    assert ledger.get_item("r", "issue", "2")["item_id"] == 0
+    assert ledger.get_item("r", "issue", "3") is None
 
 
 def test_conflicting_run_id_preserves_value_error_contract():

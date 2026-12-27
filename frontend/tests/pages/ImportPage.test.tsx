@@ -99,13 +99,6 @@ describe("ImportPage", () => {
 
   it("shows when an existing comic series was reconciled from disk", async () => {
     server.use(
-      http.get("/api/import", () =>
-        HttpResponse.json({
-          imports: [],
-          pagination: { total: 0, limit: 50, offset: 0, has_more: false },
-          summary: { group_count: 0, file_count: 0 },
-        }),
-      ),
       http.get("/api/import/comic/progress", () =>
         HttpResponse.json({
           status: "completed",
@@ -138,18 +131,6 @@ describe("ImportPage", () => {
 
   it("puts matched scan candidates first and sorts each group alphabetically", async () => {
     server.use(
-      http.get("/api/import", () =>
-        HttpResponse.json({
-          imports: [],
-          pagination: {
-            total: 0,
-            limit: 50,
-            offset: 0,
-            has_more: false,
-          },
-          summary: { group_count: 0, file_count: 0 },
-        }),
-      ),
       http.get("/api/import/comic/progress", () =>
         HttpResponse.json({
           status: "completed",
@@ -337,13 +318,6 @@ describe("ImportPage", () => {
 
   it("shows scan action in the empty pending state when inbox is configured", async () => {
     server.use(
-      http.get("/api/import", () =>
-        HttpResponse.json({
-          imports: [],
-          pagination: { total: 0, limit: 50, offset: 0, has_more: false },
-          summary: { group_count: 0, file_count: 0 },
-        }),
-      ),
       http.get("/api/config", () =>
         HttpResponse.json({
           comic_dir: "/comics",

@@ -16,7 +16,6 @@ Band predicate is UNCHANGED (#457):
 These tests pin:
   * terminal Process (FAILED_AUTO off) → band +1, not in read_open()
   * FAILED_AUTO after enqueue stamp → band unchanged (status=retried)
-  * handling-disabled process.py path → open stage leaves OPEN_STAGES
   * markFailed terminalizes when release_key is resolvable
 """
 
@@ -41,8 +40,6 @@ def _isolated_db(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime.current(), "data_dir", str(tmp_path))
     shutdown_engine()
     monkeypatch.delenv("DATABASE_URL", raising=False)
-    if not hasattr(runtime.current(), "log_level") or runtime.current().log_level is None:
-        monkeypatch.setattr(runtime.current(), "log_level", 0, raising=False)
     monkeypatch.setattr(
         runtime.current(),
         "config",
@@ -318,5 +315,3 @@ def test_fail_reason_tokens_are_token_only_not_exception_text():
     """Producer-contract codes must stay machine tokens (no str(e) concat)."""
     assert failed_mod.FAIL_REASON_RESEARCHING == "download_failed_researching"
     assert failed_mod.FAIL_REASON_NO_AUTO_HANDLING == "download_failed_no_auto_handling"
-    assert " " not in failed_mod.FAIL_REASON_RESEARCHING
-    assert ":" not in failed_mod.FAIL_REASON_NO_AUTO_HANDLING

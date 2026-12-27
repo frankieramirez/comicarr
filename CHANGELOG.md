@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.67.1
+
+### Patch Changes
+
+- b5947b7: GetComics RSS checks now log a single count of indexed posts, including empty feeds. The INFO log no longer lists every release title and link.
+
 ## 0.67.0
 
 ### Minor Changes

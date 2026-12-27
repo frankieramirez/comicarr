@@ -435,9 +435,7 @@ def add_arc(params):
             "storyarcname": name,
             "storyarcissues": issues,
             "arclist": arclist,
-            "storyarcyear": params.get("storyarcyear"),
             "storyarcpublisher": params.get("storyarcpublisher"),
-            "desc": params.get("description"),
             "image": params.get("image"),
         },
         name="StoryArcAdd",
@@ -664,10 +662,8 @@ def _add_story_arc(
     cvarcid=None,
     arclist=None,
     storyarcname=None,
-    storyarcyear=None,
     storyarcpublisher=None,
     storyarcissues=None,
-    desc=None,
     image=None,
 ):
     """Add or refresh a story arc from ComicVine.
@@ -1271,8 +1267,6 @@ def spantheyears(storyarcid):
         .where(func.coalesce(storyarcs.c.Manual, "") != "deleted")
     )
     row = db.select_one(stmt)
-    if row is None:
-        return None
 
     min_year = row["min_year"]
     max_year = row["max_year"]
@@ -1315,8 +1309,6 @@ def arcformat(arc, spanyears, publisher, config=None):
 
     if arcpath.startswith("/"):
         arcpath = arcpath[1:]
-    elif arcpath.startswith("//"):
-        arcpath = arcpath[2:]
 
     if config.STORYARCDIR is True:
         if config.STORYARC_LOCATION is None:

@@ -10,7 +10,6 @@
 """
 System domain service — auth verification, config management, admin ops.
 
-Module-level functions (not classes) — matches existing codebase style.
 """
 
 import datetime
@@ -25,6 +24,7 @@ from urllib.parse import urlsplit
 from apscheduler.triggers.interval import IntervalTrigger
 
 from comicarr.app.common import app_version
+from comicarr.app.common.library_roots import import_folder_overlap
 from comicarr.app.common.redaction import redact_sensitive_text
 from comicarr.app.config import ini as config_ini
 from comicarr.app.config.log_level import (
@@ -460,7 +460,6 @@ _OPTIONAL_FOLDER_LABELS = {
     "IMPORT_DIR": "Import folder",
     "CHECK_FOLDER": "Completed downloads folder",
 }
-_IMPORT_OVERLAP_KEYS = ("DESTINATION_DIR", "MANGA_DESTINATION_DIR", "COMIC_DIR", "MANGA_DIR", "CHECK_FOLDER")
 
 
 def _validate_optional_folder(ctx, key, value):
@@ -478,34 +477,6 @@ def _validate_optional_folder(ctx, key, value):
     if not os.path.isdir(path):
         return None, "%s %s does not exist on the server" % (label, path)
     return path, None
-
-
-def _import_folder_overlap(ctx, filtered):
-    """Name the folder a new import folder overlaps, or None.
-
-    The inbox moves what it finds, so it must never sit inside, or contain, a
-    library or download folder. Startup disables an overlapping one; a save
-    refuses it so the user sees why.
-    """
-    if "IMPORT_DIR" not in filtered and not any(key in filtered for key in _IMPORT_OVERLAP_KEYS):
-        return None
-    import_dir = filtered["IMPORT_DIR"] if "IMPORT_DIR" in filtered else getattr(ctx.config, "IMPORT_DIR", None)
-    if not isinstance(import_dir, str) or not import_dir.strip():
-        return None
-    import_dir = import_dir.strip()
-    real_import = os.path.realpath(import_dir)
-    for key in _IMPORT_OVERLAP_KEYS:
-        other = filtered[key] if key in filtered else getattr(ctx.config, key, None)
-        if not isinstance(other, str) or not other.strip():
-            continue
-        real_other = os.path.realpath(other.strip())
-        if (
-            real_import == real_other
-            or real_import.startswith(real_other + os.sep)
-            or real_other.startswith(real_import + os.sep)
-        ):
-            return other.strip()
-    return None
 
 
 def update_config(ctx, key_values):
@@ -588,7 +559,7 @@ def update_config(ctx, key_values):
             return {"success": False, "error": folder_error}
         filtered[folder_key] = folder
 
-    overlap = _import_folder_overlap(ctx, filtered)
+    overlap = import_folder_overlap(ctx.config, filtered)
     if overlap:
         return {
             "success": False,
@@ -667,10 +638,8 @@ def _apply_log_level_now(level):
     """
     try:
         logger.configure_log_level(level)
-        return True
     except Exception as e:
         logger.error("[CONFIG] Saved log level %s but could not apply it until restart: %s" % (level, e))
-        return False
 
 
 def regenerate_api_key(ctx, username, ip):
@@ -1343,7 +1312,6 @@ def get_startup_diagnostics(ctx, include_acquisition=True):
     """
     from sqlalchemy import func, select
 
-    db_empty = True
     try:
         with db.get_engine().connect() as conn:
             count = conn.execute(select(func.count()).select_from(comics)).scalar() or 0
@@ -1447,7 +1415,6 @@ def start_migration(ctx, path):
     set_reconciliation_state("migrating", "Mylar3 migration is waiting for acquisition quiescence", db.get_engine())
 
     def _run_fenced_migration():
-        success = False
         try:
             runtime.current().migration_status = "waiting_for_quiescence"
             deadline = time.monotonic() + 300
@@ -1806,7 +1773,6 @@ def release_acquisition_canary(ctx, permit_id, *, actor, session_id, reason):
 def notify_ddl_stuck(item, age_minutes):
     """
     Send notifications for a stuck DDL download.
-    Follows the same notifier pattern as notify_snatch() in search.py.
     """
     from comicarr.app.notifications import service as notifiers
 

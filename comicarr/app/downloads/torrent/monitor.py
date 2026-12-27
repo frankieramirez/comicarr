@@ -61,7 +61,6 @@ def _found(torrent_hash, **fields):
     result = {"reachable": True, "found": True, "hash": torrent_hash}
     for key in _TORRENT_FIELDS:
         result.setdefault(key, fields.get(key))
-    result["hash"] = torrent_hash
     return result
 
 

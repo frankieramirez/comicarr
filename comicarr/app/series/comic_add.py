@@ -391,8 +391,6 @@ def add_comic(
                 comicVol = None
     else:
         comicVol = oldcomversion
-        if all([runtime.current().config.SETDEFAULTVOLUME is True, comicVol is None]):
-            comicVol = "v1"
 
     comicIssues = comic["ComicIssues"]
 
@@ -432,15 +430,12 @@ def add_comic(
         dothedew = filers.FileHandlers(comic=comic_values)
         comvalues = dothedew.folder_create()
         comlocation = comvalues["comlocation"]
-        comvalues["subpath"]
 
         sck = filers.FileHandlers(comic=comic_values)
         scheck = sck.series_folder_collision_detection(comlocation, comicid, booktype, SeriesYear, comicVol)
         if scheck is not None:
             comlocation = scheck["comlocation"]
     else:
-        comlocation.replace(runtime.current().config.DESTINATION_DIR, "").strip()
-
         if comic["ComicYear"] == "2099" and SeriesYear and not (dbcomic or {}).get("dirlocked"):
             badyears = [i.start() for i in re.finditer("2099", comlocation)]
             num_bad = len(badyears)
@@ -593,8 +588,6 @@ def add_comic(
                         aliases += "##" + x
         else:
             aliases = comic["Aliases"]
-    else:
-        aliases = aliases
 
     Cdesc = comic["ComicDescription"]
     if Cdesc != "None":
@@ -603,7 +596,6 @@ def add_comic(
     else:
         cdes_removed = None
 
-    controlValueDict = {"ComicID": comicid}
     newValueDict = {
         "ComicName": comic["ComicName"],
         "ComicSortName": sortname,
@@ -667,14 +659,7 @@ def add_comic(
 
     issuedata = updateddata["issuedata"]
     anndata = updateddata["annualchk"]
-    updateddata["nostatus"]
-    json_updated = updateddata["json_updated"]
     importantdates = updateddata["importantdates"]
-    if issuedata is None:
-        logger.warn(
-            "Unable to complete Refreshing / Adding issue data - this WILL create future problems if not addressed."
-        )
-        return {"status": "incomplete"}
 
     if any([calledfrom is None, calledfrom == "maintenance"]):
         store_issue_rows(issuedata, nostatus="False", serieslast_updated=serieslast_updated)
@@ -740,7 +725,6 @@ def add_comic(
     logger.info("Updating complete for: " + comic["ComicName"])
 
     latestiss = importantdates["LatestIssue"]
-    importantdates["LatestDate"]
     lastpubdate = importantdates["LastPubDate"]
     series_status = importantdates["SeriesStatus"]
     if imported is None or imported == "None" or imported == "futurecheck":
@@ -763,10 +747,6 @@ def add_comic(
 
     logger.fdebug("issue: " + latestiss + " status before chk :" + str(statbefore["Status"]))
     rescan.rescan_series(comicid)
-
-    if not json_updated and runtime.current().config.SERIES_METADATA_LOCAL is True:
-        sm = series_metadata.metadata_Series(comicid, bulk=False, api=False)
-        sm.update_metadata()
 
     with db.get_engine().connect() as conn:
         stmt = (
@@ -948,22 +928,6 @@ def store_issue_rows(issuedata, nostatus, serieslast_updated=None, suppress_adda
     now_week = datetime.datetime.strftime(nowdate, "%Y%U")
 
     if issuedata:
-        with db.get_engine().connect() as conn:
-            stmt = (
-                select(issues.c.IssueDate, issues.c.ReleaseDate)
-                .where(issues.c.ComicID == issuedata[0]["ComicID"])
-                .order_by(issues.c.IssueDate.desc())
-                .limit(1)
-            )
-            isslastdate = next((dict(row._mapping) for row in conn.execute(stmt)), None)
-
-        if not isslastdate:
-            lastchkdate = "0000-00-00"
-        else:
-            lastchkdate = isslastdate["IssueDate"]
-            if any([lastchkdate is None, lastchkdate == "0000-00-00"]):
-                lastchkdate = isslastdate["ReleaseDate"]
-
         for issue in issuedata:
             controlValueDict = {"IssueID": issue["IssueID"]}
             newValueDict = {
@@ -980,13 +944,10 @@ def store_issue_rows(issuedata, nostatus, serieslast_updated=None, suppress_adda
                 "ImageURL_ALT": issue["ImageURL_ALT"],
             }
 
-            with db.get_engine().connect() as conn:
-                stmt = select(issues).where(issues.c.IssueID == issue["IssueID"])
-                iss_exists = next((dict(row._mapping) for row in conn.execute(stmt)), None)
-
             dbwrite = "issues"
 
             if nostatus == "False":
+                iss_exists = db.select_one(select(issues.c.Status).where(issues.c.IssueID == issue["IssueID"]))
                 if iss_exists is None:
                     newValueDict["DateAdded"] = common_dates.today()
                     if issue["ReleaseDate"] == "0000-00-00":
@@ -1032,9 +993,6 @@ def store_issue_rows(issuedata, nostatus, serieslast_updated=None, suppress_adda
                     else:
                         is_status = iss_exists["Status"]
                     newValueDict["Status"] = is_status
-
-            else:
-                pass
 
             try:
                 db.upsert(dbwrite, newValueDict, controlValueDict)
@@ -1250,10 +1208,6 @@ def update_issue_data(
 
     n = 0
     iscnt = int(comicIssues)
-    issid = []
-    issnum = []
-    issname = []
-    issdate = []
     issuedata = []
     latestiss = "-999999999"
     latestdate = "0000-00-00"
@@ -1444,22 +1398,6 @@ def update_issue_data(
                                     int_issnum = (first_num * 1000) + int(((last_num - first_num) * 0.5) * 1000)
                                 else:
                                     int_issnum = (first_num * 1000) + (0.5 * 1000)
-                            elif issnum == "9-5":
-                                issnum = "9\xbd"
-                                logger.fdebug("issue: 9-5 is an invalid entry. Correcting to : " + issnum)
-                                int_issnum = (9 * 1000) + (0.5 * 1000)
-                            elif issnum == "2 & 3":
-                                logger.fdebug("issue: 2 & 3 is an invalid entry. Ensuring things match up")
-                                int_issnum = (2 * 1000) + (0.5 * 1000)
-                            elif issnum == "4 & 5":
-                                logger.fdebug("issue: 4 & 5 is an invalid entry. Ensuring things match up")
-                                int_issnum = (4 * 1000) + (0.5 * 1000)
-                            elif issnum == "112/113":
-                                int_issnum = (112 * 1000) + (0.5 * 1000)
-                            elif issnum == "14-16":
-                                int_issnum = (15 * 1000) + (0.5 * 1000)
-                            elif issnum == "380/381":
-                                int_issnum = (380 * 1000) + (0.5 * 1000)
                             elif issnum.lower() == "preview":
                                 inu = 0
                                 ordtot = 0
@@ -1613,13 +1551,6 @@ def update_issue_data(
             else:
                 publishfigure = "%s %s - %s" % (stmonth, styear, lastpubdate)
 
-        if stmonth == "?" and styear == "?" and lastpubdate == "0000" and comicIssues == "0":
-            logger.info("No available issue data - I believe this is a NEW series.")
-            latestdate = latestissueinfo[0]["latestdate"]
-            latestiss = latestissueinfo[0]["latestiss"]
-            lastpubdate = "Present"
-            publishfigure = str(SeriesYear) + " - " + str(lastpubdate)
-
     if series_status == "Loading":
         series_status = "Active"
 
@@ -1656,26 +1587,15 @@ def update_issue_data(
     if calledfrom == "weeklycheck":
         return weeklyissue_check
 
-    elif len(issuedata) >= 1 and not calledfrom == "dbupdate":
+    if issuedata or calledfrom == "dbupdate":
         return {
             "issuedata": issuedata,
             "annualchk": annualchk,
             "importantdates": importantdates,
             "json_updated": True,
-            "nostatus": False,
+            "nostatus": calledfrom == "dbupdate",
         }
-
-    elif calledfrom == "dbupdate":
-        return {
-            "issuedata": issuedata,
-            "annualchk": annualchk,
-            "importantdates": importantdates,
-            "json_updated": True,
-            "nostatus": True,
-        }
-
-    else:
-        return importantdates
+    return importantdates
 
 
 def check_annuals(ComicName, SeriesYear, comicid, issuetype, issuechk, annualslist, series_status):
@@ -1860,26 +1780,6 @@ def check_annuals(ComicName, SeriesYear, comicid, issuetype, issuechk, annualsli
             num_res += 1
         add_manual_annual(annchk=annualslist, series_status=series_status)
         return annualslist
-
-    elif sresults is None or len(sresults) == 0:
-        logger.fdebug("[IMPORTER-ANNUAL] - No results, removing the year from the agenda and re-querying.")
-        sresults = mb.findComic(annComicName, mode, issue=None, annual_check=True)
-        if not sresults:
-            return
-        elif len(sresults) == 1:
-            sr = sresults[0]
-            logger.fdebug(
-                "[IMPORTER-ANNUAL] - " + str(comicid) + " found. Assuming it is part of the greater collection."
-            )
-        else:
-            pass
-    else:
-        logger.fdebug("[IMPORTER-ANNUAL] - Returning results to screen - more than one possibility")
-        for sr in sresults:
-            if annualyear < sr["comicyear"]:
-                logger.fdebug("[IMPORTER-ANNUAL] - " + str(annualyear) + " is less than " + str(sr["comicyear"]))
-            if int(sr["issues"]) > (2013 - int(sr["comicyear"])):
-                logger.fdebug("[IMPORTER-ANNUAL] - Issue count is wrong")
 
 
 def fetch_series_image(comicid, latestissueid, comlocation, ComicImage):

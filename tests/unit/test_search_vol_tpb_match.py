@@ -114,7 +114,6 @@ def test_getcomics_vol_1_matches_tpb_volume():
                 intIss=1000,
                 IssueNumber="1",
                 chktpb=1,
-                ComicVersion=None,
             ),
         )
         .evaluations[0]

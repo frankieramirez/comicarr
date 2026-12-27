@@ -10,8 +10,6 @@
 """
 Series domain router — comic CRUD, issue management, imports.
 
-The core domain. Largest route count but well-understood patterns
-established by Phases 1-3 (Phase 4).
 """
 
 import asyncio

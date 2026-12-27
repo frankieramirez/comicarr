@@ -60,14 +60,10 @@ def ctx(monkeypatch):
         scheduler=MagicMock(),
         current_version="aaaaaaa",
         latest_version=None,
-        update_state="unknown",
-        update_reason="never_checked",
     )
-    monkeypatch.setattr(runtime.current(), "config", config, raising=False)
     context.install_type = "git"
     monkeypatch.setattr(runtime, "_runtime", context)
     with (
-        patch("comicarr.app.core.runtime.get_runtime_if_initialized", return_value=context),
         patch.object(app_version, "get_release_version", return_value="0.20.0"),
     ):
         yield context
@@ -146,8 +142,6 @@ class TestSemverReleaseCheck:
 
         assert runtime.current().latest_version == "0.21.0"
         assert runtime.current().update_state == "behind"
-        assert ctx.latest_version == runtime.current().latest_version
-        assert ctx.update_state == runtime.current().update_state
 
 
 class TestUnknownReasons:
@@ -159,7 +153,6 @@ class TestUnknownReasons:
         assert result["update_state"] == "unknown"
         assert info["update_state"] == "unknown"
         assert info["update_reason"] == "unreachable"
-        assert info["update_state"] != "current"
 
     def test_rate_limited_is_not_up_to_date(self, ctx):
         with patch.object(
@@ -270,7 +263,6 @@ class TestDeadToastPathRetired:
             result = versioncheck.checkGithub()
 
         assert "event" not in result
-        assert result.get("event") != "check_update"
 
     def test_check_github_does_not_set_auto_update_signal(self, ctx):
         runtime.current().signal = None

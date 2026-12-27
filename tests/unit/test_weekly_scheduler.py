@@ -348,7 +348,6 @@ def test_manual_refresh_restores_a_real_interval_trigger_schedule(monkeypatch):
     ctx = AppContext(scheduler=scheduler, weekly_status="Waiting")
     monkeypatch.setattr(runtime, "_runtime", ctx)
     monkeypatch.setattr(system_service.db, "upsert", MagicMock())
-    monkeypatch.setattr(runtime.current(), "scheduler", scheduler)
 
     result = system_service.request_weekly_refresh(ctx)
     weeklypullit._restore_manual_next_run()

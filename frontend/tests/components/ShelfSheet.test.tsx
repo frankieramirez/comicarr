@@ -76,6 +76,25 @@ describe("ShelfSheet", () => {
     ).toBeTruthy();
   });
 
+  it("refreshes the list and clears the editor after a 204 deletion", async () => {
+    const user = userEvent.setup();
+    server.use(
+      copies([COPY]),
+      http.delete("/api/shelf/copies/c1", () => {
+        server.use(copies([]));
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    render(<ShelfSheet target={TARGET} onClose={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    expect(
+      await screen.findByRole("button", { name: "Add to shelf" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("1:25 virgin")).toBeNull();
+    expect((screen.getByLabelText("Grade") as HTMLInputElement).value).toBe("");
+  });
+
   it("opens straight on the form when there are no copies, and saves cents", async () => {
     const user = userEvent.setup();
     let body: Record<string, unknown> | null = null;

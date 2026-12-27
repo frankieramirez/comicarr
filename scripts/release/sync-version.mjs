@@ -77,7 +77,6 @@ if (frontendLock.packages?.['']) {
 }
 await writeJson('frontend/package-lock.json', frontendLock);
 
-const rootLockPath = resolve(repoRoot, 'package-lock.json');
 try {
   const rootLock = await readJson('package-lock.json');
   rootLock.version = version;

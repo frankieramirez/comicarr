@@ -275,7 +275,8 @@ def list_comics(ctx, limit=None, offset=None, name=None, kind=None, status=None)
 
 def get_comic_detail(ctx, comic_id):
     """Get a single comic with its issues and annuals."""
-    comic = [series_queries.with_library_cover_src(row) for row in series_queries.get_comic(comic_id)]
+    rows, raw_override = series_queries.get_comic_with_override(comic_id)
+    comic = [series_queries.with_library_cover_src(row) for row in rows]
     issue_rows = series_queries.get_issues(comic_id)
 
     annuals_on = getattr(ctx.config, "ANNUALS_ON", False) if ctx.config else False
@@ -306,7 +307,7 @@ def get_comic_detail(ctx, comic_id):
         projected_issues, manga_volumes, manga_progress = series_view(comic_id, projected_issues)
         manga = {"volumes": manga_volumes, "progress": manga_progress}
     summary = _issue_summary(projected_issues + projected_annuals)
-    override = parse_provider_override(series_queries.get_comic_provider_override(comic_id))
+    override = parse_provider_override(raw_override)
 
     return {
         "comic": comic,
@@ -1035,6 +1036,7 @@ def _search_missing_preview_state(ctx, comic_id):
         health = get_search_health(
             ctx.config,
             provider_blocklist=getattr(ctx, "provider_blocklist", None) or runtime.current().provider_blocklist,
+            routes_only=True,
         )
         routes = health.get("routes") or {}
         viable = bool(health.get("viable_route")) or any(
@@ -1704,22 +1706,24 @@ def updateComicLocation():
     return
 
 
+def publisher_recency_days(publisher):
+    """How long a series stays on the weekly watchlist after its latest issue."""
+    name = publisher.lower()
+    if any(major in name for major in ("marvel", "dc", "darkhorse")):
+        return runtime.current().config.BIGGIE_PUB
+    return runtime.current().config.INDIE_PUB
+
+
 def checkthepub(ComicID):
     from sqlalchemy import select
 
-    publishers = ["marvel", "dc", "darkhorse"]
     pubchk = db.select_one(select(comics).where(comics.c.ComicID == ComicID))
     if pubchk is None:
         logger.fdebug(
             "No publisher information found to aid in determining series..defaulting to base check of 55 days."
         )
         return runtime.current().config.BIGGIE_PUB
-    else:
-        for publish in publishers:
-            if publish in pubchk["ComicPublisher"].lower():
-                return runtime.current().config.BIGGIE_PUB
-
-        return runtime.current().config.INDIE_PUB
+    return publisher_recency_days(pubchk["ComicPublisher"])
 
 
 _havetotals_cache = None
@@ -1875,8 +1879,6 @@ def havetotals(refreshit=None):
             else:
                 if comic["Corrected_Type"] is not None:
                     comictype = comic["Corrected_Type"]
-                else:
-                    comictype = comictype
         except Exception:
             comictype = None
 
@@ -2091,9 +2093,6 @@ def latestdate_fix():
     datefix = []
     cnupdate = []
     comiclist = db.select_all(select(comics))
-    if comiclist is None:
-        logger.fdebug("No Series in watchlist to correct latest date")
-        return
     for cl in comiclist:
         if cl["ComicName_Filesafe"] is None:
             cnupdate.append({"comicid": cl["ComicID"], "comicname_filesafe": filesafe(cl["ComicName"])})

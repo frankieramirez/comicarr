@@ -316,11 +316,13 @@ def _merge_series_evaluation(collected, evaluation):
     if existing is None:
         collected[identity] = evaluation
         return
-    if _verdict_rank(evaluation) < _verdict_rank(existing):
-        _union_satisfies(evaluation, existing)
+    # Rejected targets can supply an override anchor, but do not prove pack coverage.
+    rank = _verdict_rank(evaluation)
+    existing_rank = _verdict_rank(existing)
+    if rank < existing_rank:
         collected[identity] = evaluation
-        return
-    _union_satisfies(existing, evaluation)
+    elif rank == existing_rank == 0:
+        _union_satisfies(existing, evaluation)
 
 
 def _order_series_evaluations(collected):

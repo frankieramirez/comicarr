@@ -407,6 +407,14 @@ def _drive_nzb_or_oneoff(library, monkeypatch, *, config=None, place=None, tinfo
 class TestOneOffAndGrabBagPlacement:
     """postprocess_pipeline.py -- process_snatched_match (once nzb_or_oneoff_pp), the one-off / grab-bag path."""
 
+    def test_a_move_keeps_a_book_already_in_the_grab_bag(self, library, monkeypatch):
+        config = Config(GRABBAG_DIR=str(library["download"]))
+
+        _pp, calls, _result = _drive_nzb_or_oneoff(library, monkeypatch, config=config)
+
+        assert calls[0][0][:2] == (str(library["grabbed"]), str(library["grabbed"]))
+        assert library["grabbed"].read_bytes() == b"grabbed"
+
     def test_places_with_series_intent(self, library, monkeypatch):
         _pp, calls, result = _drive_nzb_or_oneoff(library, monkeypatch)
 
@@ -502,10 +510,9 @@ class TestOneOffStoryArcPlacementCallShape:
         assert calls == [], "postprocessor.py places at line(s) %s" % [c.lineno for c in calls]
 
     def test_every_pipeline_placement_names_its_policy_explicitly(self):
-        """The two sites once in ``Process()`` joined the three per-item sites in the pipeline."""
         calls = self._placement_calls()
 
-        assert len(calls) == 5, "expected five placements in postprocess_pipeline.py, found %d" % len(calls)
+        assert len(calls) == 6, "expected five placements and one forced issue rename, found %d" % len(calls)
         for call in calls:
             keywords = {kw.arg for kw in call.keywords}
             assert "on_existing" in keywords, "a placement at line %d names no policy" % call.lineno
@@ -514,11 +521,7 @@ class TestOneOffStoryArcPlacementCallShape:
         one_off = [
             call
             for call in self._placement_calls()
-            if any(
-                isinstance(arg, ast.Attribute) and arg.attr == "ONE_OFF"
-                for arg in call.args
-                if isinstance(arg, ast.Attribute)
-            )
+            if any(isinstance(arg, ast.Attribute) and arg.attr == "ONE_OFF" for arg in call.args)
         ]
 
         assert len(one_off) == 1, "expected exactly one ONE_OFF placement"

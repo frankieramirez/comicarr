@@ -55,7 +55,6 @@ class TestEmailNotify:
 
     def test_notify_success_with_tls(self, notifiers_module, mock_notifier_config, mock_smtp):
         """Successful notification with TLS returns True."""
-        mock_notifier_config.EMAIL_ENC = 2  # TLS
 
         email = notifiers_module.EMAIL()
         result = email.notify("Test message body", "Test Subject")
@@ -69,7 +68,6 @@ class TestEmailNotify:
 
     def test_notify_success_with_ssl(self, notifiers_module, mock_notifier_config, mock_smtp):
         """Successful notification with SSL uses SMTP_SSL."""
-        mock_notifier_config.EMAIL_ENC = 1  # SSL
 
         email = notifiers_module.EMAIL(test_emailenc=1)
         result = email.notify("Test message body", "Test Subject")
@@ -82,7 +80,6 @@ class TestEmailNotify:
 
     def test_notify_success_without_encryption(self, notifiers_module, mock_notifier_config, mock_smtp):
         """Successful notification without encryption."""
-        mock_notifier_config.EMAIL_ENC = 0  # No encryption
 
         email = notifiers_module.EMAIL(test_emailenc=0)
         result = email.notify("Test message body", "Test Subject")
@@ -108,7 +105,6 @@ class TestEmailNotify:
         result = email.notify("Test message body", "Test Subject")
 
         assert result is True
-        # Get the message that was sent
         sendmail_call = mock_smtp["smtp_instance"].sendmail.call_args
         sent_from, sent_to, message = sendmail_call[0]
 
@@ -122,7 +118,6 @@ class TestEmailNotify:
     def test_notify_module_appended_to_logging(self, notifiers_module, mock_notifier_config, mock_smtp):
         """Module name should be appended for logging."""
         email = notifiers_module.EMAIL()
-        # The notify method should accept and use module parameter
         result = email.notify("Test message", "Test Subject", module="[TEST]")
         assert result is True
 

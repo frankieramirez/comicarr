@@ -10,8 +10,6 @@
 """
 Search domain service — provider search, RSS monitoring.
 
-Module-level functions wrapping existing search.py (~4300 lines) and
-rsscheck.py. Preserves ThreadPoolExecutor for parallel provider queries.
 """
 
 import errno
@@ -33,8 +31,6 @@ from comicarr.app.library import filers
 from comicarr.app.search import rss
 from comicarr.app.search.commands import SearchCommand, SearchCommandError
 from comicarr.app.search.routes import classify, route_health
-
-# Legacy torrent sites the RSS engine and the link resolver share.
 
 
 def find_comic(
@@ -365,7 +361,7 @@ def search_issue(ctx, issue_id, *, trigger="issue_retry", entity_type=None):
             "message": "Missing issue_id",
         }
 
-    precheck = route_health(ctx)
+    precheck = route_health(ctx, routes_only=True)
     if not precheck.get("success"):
         return {
             "success": False,
@@ -398,7 +394,7 @@ def force_search(ctx):
     from comicarr.app.acquisition.runs import RunLedger
     from comicarr.app.search import engine as search
 
-    precheck = route_health(ctx)
+    precheck = route_health(ctx, routes_only=True)
     if not precheck.get("success"):
         return {
             "success": False,
@@ -597,8 +593,6 @@ def get_run(ctx, run_id, include_items=True):
                 }
                 for item in items
             ]
-            if include_items
-            else []
         ),
     }
 
@@ -653,8 +647,6 @@ def LoadAlternateSearchNames(seriesname_alt, comicid):
         return "no results"
     else:
         chkthealt = seriesname_alt.split("##")
-        if chkthealt == 0:
-            AS_Alt.append(seriesname_alt)
         for calt in chkthealt:
             AS_Alter = re.sub("##", "", calt)
             u_altsearchcomic = AS_Alter
@@ -786,9 +778,6 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False):
         local_torrent_pp = bool(getattr(runtime.current().config, "LOCAL_TORRENT_PP", False))
 
         if all([torrent_status is True, download is True, auto_snatch_ready]):
-            if not issueid:
-                torrent_info["snatch_status"] = "MONITOR STARTING"
-
             logger.info("Torrent is completed and status is currently Snatched. Attempting to auto-retrieve.")
             with open(auto_snatch_script, "r") as f:
                 first_line = f.readline()

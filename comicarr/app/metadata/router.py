@@ -12,7 +12,6 @@ Metadata domain router — metadata lookup, artwork, metatag operations.
 
 Series search lives under ``/api/search``.
 
-Low cross-domain dependency, well-bounded. Validates the domain pattern.
 """
 
 from fastapi import APIRouter, Depends, Query

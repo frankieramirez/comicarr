@@ -182,7 +182,6 @@ def get_archive_notes(ctx) -> dict[str, Any]:
     )
 
     current = _strip_v(app_version.get_release_version())
-    last_seen = _strip_v(getattr(runtime.current().config, "LAST_SEEN_VERSION", None))
 
     pending = resolve_pending_whats_new(ctx)
     last_seen = _strip_v(getattr(runtime.current().config, "LAST_SEEN_VERSION", None))

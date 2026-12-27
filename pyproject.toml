@@ -1,6 +1,6 @@
 [project]
 name = "comicarr"
-version = "0.67.0"
+version = "0.67.1"
 description = "Automated Comic Book Manager"
 readme = "README.md"
 requires-python = ">=3.11.5"
@@ -92,9 +92,6 @@ filterwarnings = [
 [tool.coverage.run]
 branch = true
 source = ["comicarr"]
-omit = [
-    "comicarr/dependency_check.py",
-]
 
 [tool.coverage.report]
 exclude_lines = [
@@ -148,5 +145,3 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["B", "C4"]
 "comicarr/__init__.py" = ["F401"]  # re-exports used by other modules
-"comicarr/helpers.py" = ["E402"]   # conditional import at line 5189
-"comicarr/rsscheck.py" = ["F401"]  # urllib3 import for side effects

@@ -499,9 +499,16 @@ def dump_sql(connection):
 
 
 def _run_release(tag, python, script, args, tree):
+    env = os.environ.copy()
+    # The release receives its target explicitly. A developer's application
+    # database must never leak into an old release's startup code.
+    env.pop("DATABASE_URL", None)
+    env.pop("COMICARR_TEST_DATABASE_URL", None)
+    env["HOME"] = env["USERPROFILE"] = str(tree)
     result = subprocess.run(
         [python, "-I", "-W", "ignore", "-c", script, *args],
         cwd=tree,
+        env=env,
         capture_output=True,
         text=True,
     )
@@ -604,6 +611,12 @@ def build_row(name, mylar_python=None):
         finally:
             connection.close()
         config_ini = (data_dir / "config.ini").read_text(encoding="utf-8")
+        if name in MYLAR_ROWS:
+            # Mylar3 derives this default from HOME. Preserve the original
+            # fixture value only for that exact generated path.
+            config_ini = config_ini.replace(
+                f"\nct_settingspath = {tree / '.ComicTagger'}\n", "\nct_settingspath = /root/.ComicTagger\n"
+            )
     if str(scratch) in config_ini:
         raise SystemExit("%s: config.ini embeds a build path" % name)
     return sql, config_ini

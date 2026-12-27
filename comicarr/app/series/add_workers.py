@@ -138,8 +138,6 @@ def queue_series_adds(serieslist):
 
 
 def queue_issue_wants(issuelist):
-    if type(issuelist) != list:
-        issuelist = [issuelist]
 
     with _MASS_ADD_WORKER_LOCK:
         ctx = _mass_add_runtime_context()

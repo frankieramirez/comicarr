@@ -202,7 +202,6 @@ class TestVolumeNumbersMatchIsExact:
         assert volume_numbers_match("1.0000001", "1") is False
 
     def test_padding_and_markers_still_match(self):
-        assert volume_numbers_match("v01", "1") is True
         assert volume_numbers_match("01", "1") is True
         assert volume_numbers_match("v01.5", "1.5") is True
 

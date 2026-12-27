@@ -511,11 +511,6 @@ class EvaluationSession:
                             pass
                         else:
                             continue
-                        logger.fdebug(
-                            "Detected crap within header. Ignoring this portion"
-                            " of the result in order to see if it's a valid"
-                            " match."
-                        )
                     ComicTitle = subs
                     break
             except Exception:
@@ -621,8 +616,6 @@ class EvaluationSession:
                 )
             else:
                 logger.fdebug("Year has been fuzzied for this series, ignoring store date comparison entirely.")
-            postdate_int = None
-            issuedate_int = None
         else:
             if StoreDate is None or StoreDate == "0000-00-00":
                 if IssueDate is None or IssueDate == "0000-00-00":
@@ -958,11 +951,6 @@ class EvaluationSession:
                 elif len(parsed_comic["series_volume"]) == 1:
                     vers4vol = parsed_comic["series_volume"]
                     fndcomicversion = parsed_comic["series_volume"]
-                elif len(parsed_comic["series_volume"]) < 4:
-                    vers4vol = parsed_comic["series_volume"]
-                    fndcomicversion = parsed_comic["series_volume"]
-                else:
-                    logger.fdebug("error - unknown length for : %s" % parsed_comic["series_volume"])
 
         # Every first run is "v1", so against a series with no later volume a
         # stated v1 does not say which run this is. A year in the name does,
@@ -1156,24 +1144,6 @@ class EvaluationSession:
                     logger.fdebug(
                         "%s detected - reassigning volume %s to match as the"
                         " issue number based on Volume" % (booktype, fndcomicversion)
-                    )
-                elif all(
-                    [
-                        booktype == "TPB",
-                        booktype == "HC",
-                        booktype == "GN",
-                        booktype == "TPB/GN/HC/One-Shot",
-                    ]
-                ) and all(
-                    [
-                        int(F_ComicVersion) == int(findcomiciss),
-                        fndcomicversion is not None,
-                        booktype in filecomic["booktype"],
-                        filecomic["justthedigits"] is None,
-                    ]
-                ):
-                    logger.fdebug(
-                        "%s detected - reassigning volume %s to match as the issue number" % (booktype, fndcomicversion)
                     )
                 else:
                     logger.fdebug("Versions wrong. Ignoring possible match.")
@@ -1407,8 +1377,6 @@ class EvaluationSession:
                                 entry["id"] = entry["link"]
                                 entry["link"] = "https://getcomics.info/?p=" + str(entry["id"])
                                 entry["filename"] = entry["title"]
-                            else:
-                                nzbid = entry["id"]
                             if "/cat/" in entry["link"]:
                                 entry["link"] = "https://getcomics.info/?p=%s" % entry["id"]
                         entry["title"] = entry["filename"]
@@ -1513,8 +1481,6 @@ class EvaluationSession:
                             "standard",
                         )
                     self._reject("blocked.duplicate")
-                else:
-                    downloadit = False
         if alt_match:
             self._reject("rejected.alternate_series")
         self._reject("rejected.issue_mismatch")

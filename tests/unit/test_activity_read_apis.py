@@ -269,7 +269,6 @@ def test_band_uses_r9_unresolved_predicate(activity_db):
         )
 
     keys = _attention_release_keys()
-    assert set(keys) == {"open-failed", "open-review"}
     # Same updated_date → stable tie-break on release_key desc
     assert keys == ["open-review", "open-failed"]
 
@@ -805,7 +804,6 @@ def test_service_timeline_and_status_shapes(activity_db):
         )
 
     timeline = service.get_timeline(limit=10, offset=0)
-    assert "results" in timeline
     assert timeline["total"] == 1
     assert timeline["results"][0]["event_id"] is not None
 

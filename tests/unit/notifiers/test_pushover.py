@@ -73,9 +73,7 @@ class TestPushoverNotify:
         )
 
         assert result is True
-        # Verify the message was formatted with snatched info (URL encoded)
         request_body = responses.calls[0].request.body
-        # Decode URL encoding
         decoded_body = urllib.parse.unquote_plus(request_body)
         assert "Spider-Man 001" in decoded_body
         assert "NZBGeek" in decoded_body
@@ -114,7 +112,6 @@ class TestPushoverNotify:
         )
 
         pushover = notifiers_module.PUSHOVER()
-        pushover.device = "my-device"
         result = pushover.notify(event="Test Event", message="Test message")
 
         assert result is True
@@ -139,7 +136,6 @@ class TestPushoverNotify:
         )
 
         assert result is True
-        # Should be multipart with image
         assert "multipart/form-data" in responses.calls[0].request.headers.get("Content-Type", "")
 
     @responses.activate
@@ -246,6 +242,5 @@ class TestPushoverTestNotify:
 
         assert result is True
         request_body = responses.calls[0].request.body
-        # URL decode to check content
         decoded_body = urllib.parse.unquote_plus(request_body)
         assert "Release the Ninjas" in decoded_body

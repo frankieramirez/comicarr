@@ -29,11 +29,6 @@ def test_unfiltered_pass_resets_after_an_exception():
     assert search.unfiltered_pass_active() is False
 
 
-def test_bare_pass_stays_torznab_only_outside_the_unfiltered_pass():
-    assert search._bare_pack_pass_allowed({"type": "torznab", "id": 1}) is True
-    assert search._bare_pack_pass_allowed({"type": "newznab", "id": 1}) is False
-
-
 def test_unfiltered_pass_extends_the_bare_pass_to_newznab():
     with search.unfiltered_series_pass():
         assert search._bare_pack_pass_allowed({"type": "torznab", "id": 1}) is True

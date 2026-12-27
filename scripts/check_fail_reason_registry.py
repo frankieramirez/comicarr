@@ -43,7 +43,6 @@ TIMELINE_LEXICON = "frontend/src/components/activity/timeline/sentences.ts"
 # are out of scope for the gate.
 SCAN_GLOBS = (
     "comicarr/app/**/*.py",
-    "comicarr/app/downloads/failed.py",
 )
 
 SKIP_DIR_NAMES = {"_vendor", "__pycache__", ".venv", "node_modules"}
@@ -254,16 +253,11 @@ def _enclosing_function_names(tree: ast.AST) -> dict[int, str]:
     mapping: dict[int, str] = {}
 
     class Visitor(ast.NodeVisitor):
-        def __init__(self):
-            self.stack: list[str] = []
-
         def visit_FunctionDef(self, node: ast.FunctionDef):
-            self.stack.append(node.name)
             for child in ast.walk(node):
                 if child is not node and hasattr(child, "lineno"):
                     mapping[child.lineno] = node.name
             self.generic_visit(node)
-            self.stack.pop()
 
         visit_AsyncFunctionDef = visit_FunctionDef
 

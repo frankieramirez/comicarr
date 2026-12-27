@@ -10,7 +10,6 @@
 """
 General-purpose utilities extracted from helpers.py.
 
-Pure functions — no comicarr imports, no side effects.
 """
 
 import hashlib
@@ -81,7 +80,6 @@ def log_that_exception(except_info, db=None, now_func=None, log_dir=None, tail_f
     """Format and store exception info to db and log file.
 
     Takes dependencies as parameters to stay free of global state.
-    The wrapper in helpers.py passes in the comicarr globals.
     """
     import os
 
