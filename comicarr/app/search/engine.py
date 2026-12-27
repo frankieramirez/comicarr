@@ -1950,9 +1950,9 @@ def searchforissue(
                             issues_1 = _wanted_candidate_rows(issues, ["Wanted", "Failed"])
                         else:
                             issues_1 = _wanted_candidate_rows(issues, ["Wanted"])
-                        covered_chapters = set()
-                        for comic_id in {row["ComicID"] for row in issues_1 if row["SeriesIsManga"]}:
-                            covered_chapters.update(manga_volumes.covered_chapter_ids(comic_id))
+                        covered_chapters = manga_volumes.covered_chapter_ids_for_series(
+                            row["ComicID"] for row in issues_1 if row["SeriesIsManga"]
+                        )
 
                         for iss in issues_1:
                             if iss["IssueID"] in covered_chapters:
