@@ -17,8 +17,10 @@ from sqlalchemy import create_engine
 
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import comics, issues, metadata
+from comicarr.app.search import interactive
 from comicarr.app.search.evaluation import EvaluationSession
 from comicarr.app.search.evaluation_handoff import handoff_matches
+from comicarr.app.search.interactive_sessions import provider_item_digest
 
 
 @pytest.fixture(autouse=True)
@@ -807,6 +809,49 @@ def test_choosing_a_pack_despite_its_years_does_not_accept_a_missing_issue(libra
     verdict = _pack_verdict(dates, 5, "Example Series #1 - 52 (1972-1976)", override="rejected.year_mismatch")
 
     assert verdict == "rejected.pack_issue_absent"
+    assert not runtime.current().pack_issueids_dont_queue
+
+
+def test_an_override_does_not_accept_a_pack_of_another_run_in_place_of_the_chosen_release(library, monkeypatch):
+    # GetComics stops at the first release that passes, so the pack must not pass.
+    dates = _run_of(library, "2011-09", "2011-11")
+    runtime.current().config.IGNORE_SEARCH_WORDS = ["webrip"]
+    sale, cover = dates[5]
+    pubdate = "Wed, 19 Jun 2019 12:00:00 +0000"
+    wrong_pack = pack()
+    wrong_pack.update(id="pack", title="Example Series #1 - 52 (1972-1976)", issues="1-52", year=None, pubdate=pubdate)
+    wrong_pack["filename"] = wrong_pack["title"]
+    title = f"Example Series 005 ({sale[:4]}) (webrip)"
+    chosen = entry(id="chosen", title=title, filename=title, pubdate=pubdate)
+    wanted = info(
+        ComicID="run",
+        SeriesYear="2011",
+        StoreDate=sale,
+        IssueDate=cover,
+        ComicYear=sale[:4],
+        IssueID="run-5",
+        IssueNumber="5",
+        findcomiciss="5",
+        intIss=5000,
+        UseFuzzy="0",
+    )
+    selected = []
+
+    def search_again(*, evaluator, **_kwargs):
+        for page in ([wrong_pack], [chosen]):
+            selected.extend(evaluator.evaluate(page, wanted, prefer_pack=False).selected)
+            if selected:
+                break
+
+    monkeypatch.setattr(interactive.search, "searchforissue", search_again)
+
+    interactive._revalidate_candidate(
+        {"entity_type": "issue", "entity_id": "run-5"},
+        override_reason="ignored.search_word",
+        item_digest=provider_item_digest("chosen"),
+    )
+
+    assert [evaluation.candidate["title"] for evaluation in selected] == [title]
     assert not runtime.current().pack_issueids_dont_queue
 
 

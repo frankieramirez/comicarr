@@ -79,6 +79,10 @@ def _digest(value):
     return hashlib.sha256(str(value).encode("utf-8", "replace")).hexdigest()
 
 
+def provider_item_digest(raw_identity):
+    return _digest(raw_identity or "")
+
+
 def _slot_digest(actor, browser_session, entity_type, entity_id):
     return _digest("\0".join((str(actor), _digest(browser_session), entity_type, entity_id)))
 
@@ -149,7 +153,7 @@ def _candidate_reconstruction(evaluation, public):
         "provider_name": str(candidate.get("provider") or "Search provider")[:255],
         "source_kind": str(candidate.get("source_kind") or "unknown")[:32],
         "provider_item_id": _safe_identifier(raw_identity),
-        "provider_item_digest": _digest(raw_identity or ""),
+        "provider_item_digest": provider_item_digest(raw_identity),
         "match_kind": str(verdict.get("match_kind") or "none")[:32],
         "pack": bool(candidate.get("pack")),
     }

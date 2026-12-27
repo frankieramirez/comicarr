@@ -605,7 +605,7 @@ def test_grab_requires_and_revalidates_explicit_candidate_override(engine, monke
 
     reasons = []
 
-    def revalidate(_entity, *, override_reason=None, unfiltered=False):
+    def revalidate(_entity, *, override_reason=None, **_kwargs):
         reasons.append(override_reason)
         return [_handoff_evaluation("Candidate REPACK")], []
 
@@ -950,6 +950,19 @@ def test_series_grab_revalidates_against_the_pack_anchor_issue(engine, monkeypat
     assert ("series", "series-1") not in resolved
     assert searches[0].pop("evaluator").review is True
     assert searches == [{"issueid": "i1", "manual": True, "entity_type": "issue"}]
+
+
+def test_a_pack_accepted_for_an_annual_first_keeps_an_issue_that_accepted_it_too():
+    collected = {}
+    for searched_id in ("ann-1", "i2", "i3"):
+        pack = _pack_evaluation()
+        pack.satisfies = _missing_items()[:3]
+        pack.reconstruction_hint["searched_id"] = searched_id
+        interactive._merge_series_evaluation(collected, pack)
+
+    [merged] = collected.values()
+
+    assert interactive.evaluation_reconstruction(merged)["anchor_entity_id"] == "i2"
 
 
 def test_series_grab_revalidates_against_the_issue_whose_search_accepted_the_pack(engine, monkeypatch):

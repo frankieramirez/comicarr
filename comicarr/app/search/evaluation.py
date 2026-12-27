@@ -195,15 +195,19 @@ class EvaluationSession:
     Batch evaluation resets duplicate history. Preferred selection retains
     the preceding batch's history, as GetComics did, and only consumes as
     much of a provider iterator as its search mode requires.
+
+    ``override_reason`` lets a rejection pass. With ``overridden``, a function
+    of the provider's item id, it does so only for the releases it names.
     """
 
-    def __init__(self, *, review=False, override_reason=None, searched_item=None, eligible=None):
+    def __init__(self, *, review=False, override_reason=None, overridden=None, searched_item=None, eligible=None):
         if override_reason is not None:
             definition = _REASON_DEFINITIONS.get(str(override_reason))
             if definition is None or not definition[1]:
                 raise ValueError("release candidate rejection is not overrideable")
         self.review = review
-        self._override_reason = override_reason
+        self._override_reason = self._requested_override = override_reason
+        self._overridden = overridden
         self._accepted = []
         self.matches = []
         self.evaluations = []
@@ -408,6 +412,9 @@ class EvaluationSession:
 
         candidate = self._normalized_candidate(entry, is_info)
         reconstruction_hint = self._reconstruction_hint(entry, is_info)
+        if self._overridden is not None:
+            chosen = self._overridden(reconstruction_hint["provider_item_id"])
+            self._override_reason = self._requested_override if chosen else None
         try:
             accepted = self._match_entry(entry, is_info)
         except _EntryRejected as rejection:

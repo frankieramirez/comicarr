@@ -35,9 +35,10 @@ remain server-side and are allowlisted and hashed by session persistence.
 Only `evaluation_handoff.py` translates private accepted data into the legacy
 dictionary used by acquisition. Revalidation still queries again, requires a
 unique identity match and accepted handoff data, and permits only the explicitly
-requested overrideable rejection to be bypassed. Pack years are the exception: any
-requested bypass skips that check. It never skips another one: a pack without the
-wanted issue is still rejected unless that rejection is the one bypassed.
+requested overrideable rejection to be bypassed, and only for the chosen release.
+Pack years are the exception: for that release any requested bypass skips the check.
+A pack without the wanted issue is still rejected unless that rejection is the one
+bypassed.
 
 ## Preserved behavior
 
@@ -61,8 +62,9 @@ A pack of single issues whose years belong to another run is rejected as
 `rejected.year_mismatch` and registers no claims. A pack that also lacks the wanted
 issue is rejected as `rejected.pack_issue_absent`, as before.
 
-The grab of a series review evaluates a pack again for the item whose search accepted
-it, because the years can differ for the other items in `satisfies`.
+The grab of a series review evaluates a pack again for an issue whose search accepted
+it, because the years can differ for the other items in `satisfies`. If the pack was
+only accepted for an item it doesn't list, such as an annual, it uses the first one.
 
 Provider progress callbacks remain in `progress.py`; they carry only completion
 and failure updates. They do not carry evaluations or determine review mode.
