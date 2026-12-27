@@ -909,6 +909,16 @@ def opds_stream(
     return Response(content=data, media_type="image/%s" % iformat)
 
 
+# Match the catalog IDs to StoryArcID even when an issue's own CV_ArcID
+# differs. The old per-ID lookup included rows with NULL IDs.
+_CATALOG_ARCS = select(storyarcs.c.CV_ArcID).distinct().subquery()
+_ARC_DOWNLOADS = (
+    select(_CATALOG_ARCS.c.CV_ArcID, storyarcs.c.StoryArc, storyarcs.c.IssueDate, storyarcs.c.Status)
+    .select_from(_CATALOG_ARCS.join(storyarcs, storyarcs.c.StoryArcID.is_not_distinct_from(_CATALOG_ARCS.c.CV_ArcID)))
+    .where(storyarcs.c.Status == "Downloaded")
+)
+
+
 @router.get("/storyarcs", dependencies=[Depends(require_opds_auth)])
 def opds_storyarcs(
     index: int = Query(0),
@@ -921,36 +931,23 @@ def opds_storyarcs(
     page_size = _page_size()
     links = []
     entries = []
-    arcs = []
-
-    storyArcIds = storyarcs_service.listStoryArcs()
-    for arc in storyArcIds:
-        issuecount = 0
-        arcname = ""
-        updated = "0000-00-00"
+    # Keep the catalog ID order for ties when sorting by name.
+    arc_ids = storyarcs_service.listStoryArcs()
+    by_id = {}
+    if arc_ids:
         with db.get_engine().connect() as conn:
-            from sqlalchemy import select
+            for arc_id, name, date, status in conn.execute(_ARC_DOWNLOADS):
+                if status != "Downloaded":  # Some databases compare strings case-insensitively.
+                    continue
+                if arc_id not in by_id:
+                    by_id[arc_id] = {"StoryArcID": arc_id, "IssueCount": 0, "updated": "0000-00-00"}
+                arc = by_id[arc_id]
+                arc["StoryArcName"] = name
+                arc["IssueCount"] += 1
+                arc["updated"] = max(arc["updated"], date)
 
-            stmt = select(storyarcs).where(storyarcs.c.StoryArcID == arc)
-            arclist = [dict(row._mapping) for row in conn.execute(stmt)]
-        for issue in arclist:
-            if issue["Status"] == "Downloaded":
-                issuecount += 1
-                arcname = issue["StoryArc"]
-                if issue["IssueDate"] > updated:
-                    updated = issue["IssueDate"]
-        if issuecount > 0:
-            arcs.append(
-                {
-                    "StoryArcName": arcname,
-                    "StoryArcID": arc,
-                    "IssueCount": issuecount,
-                    "updated": updated,
-                }
-            )
-
-    newlist = sorted(arcs, key=itemgetter("StoryArcName"))
-    subset = newlist[index : (index + page_size)]
+    arcs = sorted((by_id[key] for key in arc_ids if key in by_id), key=itemgetter("StoryArcName"))
+    subset = arcs[index : (index + page_size)]
     for arc in subset:
         entries.append(
             {

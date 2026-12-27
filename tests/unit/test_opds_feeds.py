@@ -20,8 +20,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 from comicarr.app.core import db, runtime, security
-from comicarr.app.core.tables import comics, issues, metadata
+from comicarr.app.core.tables import comics, issues, metadata, storyarcs
 from comicarr.app.series import service as series_service
+from tests.query_count import count_statements
 
 ATOM = "{http://www.w3.org/2005/Atom}"
 AUTH = ("reader", "secret")
@@ -254,6 +255,43 @@ def test_comic_feed_pages_with_next_and_previous_links(opds):
     assert len(second.findall(ATOM + "entry")) == 1
     assert _links(second, "next") == []
     assert _links(second, "previous") == ["/opds/comics/2914"]
+
+
+def test_storyarc_feed_batches_downloads_and_preserves_paging(opds):
+    def issue(arc, cv_id, name, date, status="Downloaded"):
+        return {"StoryArcID": arc, "CV_ArcID": cv_id, "StoryArc": name, "IssueDate": date, "Status": status}
+
+    engine = db.get_engine()
+    with engine.begin() as conn:
+        conn.execute(
+            storyarcs.insert(),
+            [
+                issue("b", "b", "Tie", "2025-07-01"),
+                issue("a", "a", "Old name", "2025-05-01"),
+                issue("a", "b", "Tie", "2025-02-01"),
+                issue("a", "a", "Other", "2026-01-01", "Wanted"),
+                issue("missing", "other", "No matching catalog ID", "2025-02-01"),
+                issue("c", "c", "Wrong case", "2025-01-01", "downloaded"),
+                issue(None, None, "Legacy", "2025-03-01"),
+            ],
+        )
+
+    with count_statements(engine) as sql:
+        _, first = _feed(opds, "/opds/storyarcs")
+    assert sql.count <= 2
+    assert _links(first, "next") == ["/opds/storyarcs?index=2"]
+    _, second = _feed(opds, _links(first, "next")[0])
+    assert _links(second, "previous") == ["/opds/storyarcs"]
+    assert _links(second, "next") == []
+    assert [
+        (entry.findtext(ATOM + "id"), entry.findtext(ATOM + "title"), entry.findtext(ATOM + "updated"))
+        for feed in (first, second)
+        for entry in feed.findall(ATOM + "entry")
+    ] == [
+        ("storyarc:None", "Legacy (1)", "2025-03-01"),
+        ("storyarc:a", "Tie (2)", "2025-05-01"),
+        ("storyarc:b", "Tie (1)", "2025-07-01"),
+    ]
 
 
 def test_all_titles_paging_links_resolve(opds, monkeypatch):
