@@ -12,8 +12,16 @@ import pytest
 from PIL import Image
 
 from comicarr.app.core.context import AppContext
+from comicarr.app.metadata import image_fetch
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.search import service as search_service
+
+
+@pytest.fixture(autouse=True)
+def _no_remembered_image_failures():
+    image_fetch.forget_failures()
+    yield
+    image_fetch.forget_failures()
 
 
 def _make_test_ctx(**overrides):

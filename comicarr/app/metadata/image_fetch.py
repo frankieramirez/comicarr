@@ -13,6 +13,7 @@ Shared allowlists and fetch helpers used by get_artwork and /image-proxy
 to prevent SSRF and oversized downloads.
 """
 
+import time
 from urllib.parse import urlparse
 
 import requests
@@ -30,6 +31,31 @@ ALLOWED_IMAGE_CONTENT_TYPES = {
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 _CHUNK_SIZE = 64 * 1024
+
+# A page asks for the same missing covers on every visit, so a refused URL and
+# an unreachable host are remembered for a short while.
+REFUSED_URL_SECONDS = 300
+UNREACHABLE_HOST_SECONDS = 60
+_HOST_FAILURES_TO_SKIP = 3
+_MAX_REFUSED_URLS = 5000
+_refused_urls = {}
+_host_failures = {}
+
+
+def forget_failures():
+    """Try every image URL and host again."""
+    _refused_urls.clear()
+    _host_failures.clear()
+
+
+def _should_skip(url, host):
+    """Return whether this URL or its host failed too recently to try again."""
+    failures, failed_at = _host_failures.get(host, (0, 0))
+    now = time.monotonic()
+    if failures >= _HOST_FAILURES_TO_SKIP and now - failed_at < UNREACHABLE_HOST_SECONDS:
+        return True
+    refused_at = _refused_urls.get(url)
+    return refused_at is not None and now - refused_at < REFUSED_URL_SECONDS
 
 
 def normalize_allowed_image_url(url):
@@ -66,23 +92,42 @@ def fetch_allowed_image(url):
 
     Returns (content_bytes, content_type) or None on any failure.
     Streams the body and aborts once MAX_IMAGE_BYTES would be exceeded.
+    Failures are remembered briefly, and the same request is then not repeated.
     """
     request_url = normalize_allowed_image_url(url)
     if request_url is None:
         logger.fdebug("[METADATA-artwork] Rejected non-allowlisted image URL: %s" % url)
         return None
 
+    host = urlparse(request_url).hostname
+    if _should_skip(request_url, host):
+        logger.fdebug("[METADATA-artwork] Skipping recently failed image: %s" % url)
+        return None
+
     try:
-        resp = requests.get(
-            request_url,
-            timeout=(5, 10),
-            headers={"User-Agent": "Comicarr/1.0"},
-            allow_redirects=False,
-            stream=True,
-        )
+        image = _download(url, request_url)
     except Exception as e:
         logger.error("[METADATA-artwork] Failed to fetch image %s: %s" % (url, e))
+        _host_failures[host] = (_host_failures.get(host, (0, 0))[0] + 1, time.monotonic())
         return None
+
+    _host_failures.pop(host, None)
+    if image is None:
+        if len(_refused_urls) >= _MAX_REFUSED_URLS:
+            _refused_urls.clear()
+        _refused_urls[request_url] = time.monotonic()
+    return image
+
+
+def _download(url, request_url):
+    """Return (content_bytes, content_type), or None when the host's answer is unusable."""
+    resp = requests.get(
+        request_url,
+        timeout=(5, 10),
+        headers={"User-Agent": "Comicarr/1.0"},
+        allow_redirects=False,
+        stream=True,
+    )
 
     try:
         if resp.status_code != 200:

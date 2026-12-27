@@ -510,7 +510,9 @@ describe("SeriesDetailPage", () => {
     );
     renderDetail();
     const cover = await screen.findByRole("img", { name: "One Piece" });
-    expect(cover.getAttribute("src")).toBe("/api/metadata/art/md-onepiece");
+    expect(cover.getAttribute("src")).toBe(
+      "/api/metadata/art/md-onepiece?w=360",
+    );
   });
 
   it("links out to the series page on its metadata provider", async () => {

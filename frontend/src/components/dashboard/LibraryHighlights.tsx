@@ -10,7 +10,7 @@ import {
 } from "@/components/dashboard/DashboardPanel";
 import { useSeries } from "@/hooks/useSeries";
 import { panelState } from "@/lib/panelState";
-import { seriesCoverSrc } from "@/lib/series-utils";
+import { coverCardImage } from "@/lib/series-utils";
 import type { Comic } from "@/types";
 import { formatNumber } from "@/lib/intl";
 
@@ -31,12 +31,12 @@ function count(value: unknown): number {
 
 function Cover({ comic }: { comic: Comic }) {
   const [failed, setFailed] = useState(false);
-  const src = seriesCoverSrc(comic.ComicID);
+  const cover = coverCardImage(comic.ComicID);
   return (
     <div className="aspect-[2/3] overflow-hidden rounded-md bg-surface-2">
-      {src && !failed ? (
+      {cover && !failed ? (
         <img
-          src={src}
+          {...cover}
           alt=""
           loading="lazy"
           onError={() => setFailed(true)}

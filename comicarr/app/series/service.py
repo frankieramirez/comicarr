@@ -39,6 +39,7 @@ from comicarr.app.common.strings import filesafe
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues, storyarcs, weekly
 from comicarr.app.core.workers import start_background_thread
+from comicarr.app.metadata.cover_thumbs import remove_thumbs
 from comicarr.app.search.providers import effective_provider_plan, parse_provider_override
 from comicarr.app.series import location as series_locations
 from comicarr.app.series import queries as series_queries
@@ -458,6 +459,7 @@ def delete_comic(ctx, comic_id, delete_directory=False):
         logger.error("Unable to delete ComicID: %s. Error: %s" % (comic_id, e))
         return {"success": False, "error": "Unable to delete ComicID: %s" % comic_id}
 
+    remove_thumbs(getattr(ctx.config, "CACHE_DIR", None), comic_id)
     logger.fdebug(
         "[SERIES-DELETE] Successfully deleted %s (%s) [%s]" % (comic["ComicName"], comic["ComicYear"], comic_id)
     )

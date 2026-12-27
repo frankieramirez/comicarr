@@ -14,7 +14,10 @@ Series search lives under ``/api/search``.
 
 """
 
-from fastapi import APIRouter, Depends, Query
+import os
+
+from anyio import CapacityLimiter, to_thread
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from comicarr.app.core import logger
@@ -22,9 +25,18 @@ from comicarr.app.core.context import AppContext, get_context
 from comicarr.app.core.exceptions import NotFoundError
 from comicarr.app.core.security import require_session
 from comicarr.app.metadata import service as metadata_service
+from comicarr.app.metadata.cover_thumbs import CoverWidth, sized_cover
 from comicarr.app.metadata.image_fetch import fetch_allowed_image
 
 router = APIRouter(prefix="/api/metadata", tags=["metadata"])
+
+# A cover is fetched from its provider while the request waits. The waiters
+# hold no worker thread, so a slow image host cannot stop other requests.
+_provider_fetches = CapacityLimiter(10)
+
+# The browser shows its copy at once and checks for a new one behind it, so a
+# replaced cover appears on the next view and a visit never waits for covers.
+_COVER_CACHE = "private, max-age=60, stale-while-revalidate=604800"
 
 
 @router.get("/comic/{comic_id}", dependencies=[Depends(require_session)])
@@ -46,12 +58,31 @@ def get_issue_info(issue_id: str, ctx: AppContext = Depends(get_context)):
 
 
 @router.get("/art/{comic_id}", dependencies=[Depends(require_session)])
-def get_artwork(comic_id: str, ctx: AppContext = Depends(get_context)):
+async def get_artwork(
+    comic_id: str,
+    request: Request,
+    w: CoverWidth | None = Query(None, description="Slot width in device pixels; omit for the full cover"),
+    ctx: AppContext = Depends(get_context),
+):
     """Get or cache comic cover artwork. Returns the image file."""
-    image_path = metadata_service.get_artwork(ctx, comic_id)
+    image_path = await to_thread.run_sync(metadata_service.cached_artwork, ctx, comic_id)
+    if image_path is None:
+        image_path = await to_thread.run_sync(metadata_service.get_artwork, ctx, comic_id, limiter=_provider_fetches)
     if image_path is None:
         raise NotFoundError("No artwork found for comic: %s" % comic_id)
-    return FileResponse(image_path, media_type="image/jpeg")
+    if w is not None:
+        image_path = await sized_cover(image_path, w)
+
+    response = FileResponse(
+        image_path,
+        media_type="image/jpeg",
+        headers={"Cache-Control": _COVER_CACHE},
+        stat_result=await to_thread.run_sync(os.stat, image_path),
+    )
+    etag = response.headers["etag"]
+    if etag in [tag.strip().removeprefix("W/") for tag in request.headers.get("if-none-match", "").split(",")]:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": _COVER_CACHE})
+    return response
 
 
 @router.get("/image-proxy", dependencies=[Depends(require_session)])
