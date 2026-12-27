@@ -15,9 +15,13 @@ import re
 import shutil
 import stat
 import tempfile
+import time
 import unicodedata
 import zipfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
+
+import requests
+from urllib3.exceptions import ReadTimeoutError
 
 from comicarr.app.core import runtime
 
@@ -29,6 +33,8 @@ ZIP_DISK_RESERVE_BYTES = 256 * 1024 * 1024
 FILE_STAGING_PREFIX = ".comicarr-part-"
 ZIP_STAGING_PREFIX = ".comicarr-extract-"
 ZIP_BACKUP_PREFIX = ".comicarr-backup-"
+# How long to wait before each new request for one file; their number is the limit.
+RESUME_WAITS = (2, 4, 8)
 
 _INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _LOGGER = logging.getLogger(__name__)
@@ -224,6 +230,85 @@ def _replacement_file_metadata(destination):
         return stat.S_IMODE(existing_stat.st_mode), _stat_ownership(existing_stat)
     file_mode, _, ownership = _new_artifact_policy()
     return file_mode, ownership
+
+
+def resumable_chunks(session, response, chunk_size, headers=None, **request):
+    """Yield the body of ``response``; when its connection drops, ask only for the rest.
+
+    ``headers`` and ``request`` are what the first request was sent with. Bytes
+    are added only when the host confirms that they continue the same file.
+    Otherwise the error of the dropped connection is raised.
+    """
+    first = response
+    total = received = 0
+    dropped = None
+    waits = list(RESUME_WAITS)
+    while True:
+        try:
+            for chunk in response.iter_content(chunk_size):
+                received += len(chunk)
+                if dropped and received > total:
+                    break
+                yield chunk
+        except (requests.exceptions.ChunkedEncodingError, requests.exceptions.ConnectionError) as e:
+            dropped = e
+            response.close()
+            if any(isinstance(arg, ReadTimeoutError) for arg in e.args):
+                # A host that went silent can cost another timeout, so it gets one more request.
+                del waits[1:]
+            total = _resumable_size(first)
+            response = _request_rest(session, first, received, total, waits, headers, request) if total else None
+            if response is None:
+                raise
+        else:
+            if dropped is None or received == total:
+                return
+            # The host confirmed the rest of the file and then sent another number of bytes.
+            response.close()
+            raise dropped
+
+
+def _resumable_size(first):
+    """Return the size of the file, or 0 when its bytes cannot be counted from the first answer."""
+    size = first.headers.get("Content-Length") or ""
+    if first.status_code != 200 or first.headers.get("Content-Encoding") or not size.isdigit():
+        return 0
+    return int(size)
+
+
+def _request_rest(session, first, received, total, waits, headers, request):
+    etag = first.headers.get("ETag") or ""
+    # If-Range does not take a weak ETag.
+    unchanged = etag if etag and not etag.startswith("W/") else first.headers.get("Last-Modified")
+    headers = {**(headers or {}), "Range": "bytes=%d-" % received, "Accept-Encoding": "identity"}
+    if unchanged:
+        headers["If-Range"] = unchanged
+    while waits:
+        _LOGGER.info("[DDL] The connection dropped at %d of %d bytes; asking for the rest", received, total)
+        time.sleep(waits.pop(0))
+        try:
+            rest = session.get(first.url, headers=headers, stream=True, **request)
+        except requests.exceptions.Timeout:
+            return None
+        except requests.exceptions.ConnectionError:
+            continue
+        except requests.exceptions.RequestException:
+            return None
+        if _continues(first, rest, received, total):
+            return rest
+        _LOGGER.info("[DDL] The host did not continue the same file (HTTP %s)", rest.status_code)
+        rest.close()
+        return None
+    return None
+
+
+def _continues(first, rest, received, total):
+    return (
+        rest.status_code == 206
+        and rest.headers.get("Content-Range") == "bytes %d-%d/%d" % (received, total - 1, total)
+        and not rest.headers.get("Content-Encoding")
+        and all(rest.headers.get(name) in (None, first.headers.get(name)) for name in ("ETag", "Last-Modified"))
+    )
 
 
 def write_chunks_atomically(destination, chunks):
