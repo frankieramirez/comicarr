@@ -1894,6 +1894,25 @@ def test_post_processing_with_file_outside_series_root_still_redrives(queues, tm
     assert calls.get("ran") is True
 
 
+def test_post_processing_with_file_in_a_retained_folder_still_redrives(queues, tmp_path, monkeypatch):
+    """Only the damaged-manga check counts the folders a moved series kept."""
+    old_folder = _placed_issue(tmp_path, "905", "Series v05.cbz")
+    new_folder = tmp_path / "moved"
+    new_folder.mkdir()
+    with get_engine().begin() as conn:
+        conn.execute(
+            comics.update()
+            .where(comics.c.ComicID == "C905")
+            .values(ComicLocation=str(new_folder), RetainedLocations=json.dumps([str(old_folder)]))
+        )
+    _pp_obligation(tmp_path, "905", "Series.v05.cbz")
+    calls = _capture_reimport(monkeypatch)
+
+    recovery.replay_pipeline(probes=_probe("complete"))
+
+    assert calls.get("ran") is True
+
+
 def test_fulfilled_backlog_larger_than_the_cap_drains_in_one_pass(queues, tmp_path, monkeypatch):
     """The inline cap exists to bound expensive re-drives. A provably
     fulfilled row costs only the same DB facts as `moved`, so it must not be
