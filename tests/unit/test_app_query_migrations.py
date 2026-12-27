@@ -440,16 +440,15 @@ def test_dashboard_helpers_keep_inclusive_cutoff_order_and_content_type_totals(q
         "total_series": 3,
         "total_issues": 7,
         "total_expected": 14,
-    }
-    assert dashboard_queries.get_library_stats("manga") == {
         "manga_series": 1,
         "manga_have": 2,
         "manga_total": 4,
-    }
-    assert dashboard_queries.get_library_stats("comic") == {
         "comic_series": 2,
         "comic_have": 5,
         "comic_total": 10,
+        "magazine_series": 0,
+        "magazine_have": 0,
+        "magazine_total": 0,
     }
 
 

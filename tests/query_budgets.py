@@ -33,8 +33,8 @@ BUDGETS = {
     "wanted_by_series": 3,
     # GET /api/wanted?comic_id=...&limit=50: one series expanded on Wanted.
     "wanted_issues": 3,
-    # GET /api/dashboard/library: totals, then manga, comic and magazine totals.
-    "dashboard_library": 4,
+    # GET /api/dashboard/library: library totals grouped by content kind.
+    "dashboard_library": 1,
     # GET /api/dashboard/activity: recent activity events.
     "dashboard_activity": 1,
     # GET /api/dashboard/upcoming: this week's pull, library store dates,

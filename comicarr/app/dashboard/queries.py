@@ -9,7 +9,7 @@
 
 """SQLAlchemy Core projections owned by the dashboard domain."""
 
-from sqlalchemy import func, not_, or_, select
+from sqlalchemy import case, func, select
 
 from comicarr.app.common.series_kind import comic_sql_clause, magazine_sql_clause, manga_sql_clause
 from comicarr.app.core import db
@@ -37,46 +37,35 @@ def get_recent_activity(cutoff, limit=10):
     return db.select_all(stmt)
 
 
-def get_library_stats(content_type=None):
-    """Return combined, manga-only, comic-only or magazine-only library aggregates."""
-    if content_type == "manga":
-        columns = (
-            func.count().label("manga_series"),
-            func.coalesce(func.sum(t_comics.c.Have), 0).label("manga_have"),
-            func.coalesce(func.sum(t_comics.c.Total), 0).label("manga_total"),
+def get_library_stats():
+    """Read all active library counts from one snapshot, grouped by content kind."""
+    c = t_comics.c
+    manga = manga_sql_clause(c.ComicID, c.ContentType, c.ContentKindSetBy)
+    comic = comic_sql_clause(c.ComicID, c.ContentType, c.ContentKindSetBy)
+    # Magazines are a subset of comics. A NULL ContentType on a comic still
+    # counts as a comic. Rows matching neither clause contribute only to totals.
+    kind = case(
+        (manga, "manga"),
+        (comic, case((magazine_sql_clause(c.ContentType), "magazine"), else_="comic")),
+    ).label("kind")
+    rows = db.select_all(
+        select(
+            kind,
+            func.count().label("series"),
+            func.coalesce(func.sum(c.Have), 0).label("have"),
+            func.coalesce(func.sum(c.Total), 0).label("total"),
         )
-        conditions = (
-            t_comics.c.Status != "Paused",
-            manga_sql_clause(t_comics.c.ComicID, t_comics.c.ContentType, t_comics.c.ContentKindSetBy),
-        )
-    elif content_type == "comic":
-        columns = (
-            func.count().label("comic_series"),
-            func.coalesce(func.sum(t_comics.c.Have), 0).label("comic_have"),
-            func.coalesce(func.sum(t_comics.c.Total), 0).label("comic_total"),
-        )
-        conditions = (
-            t_comics.c.Status != "Paused",
-            comic_sql_clause(t_comics.c.ComicID, t_comics.c.ContentType, t_comics.c.ContentKindSetBy),
-            or_(t_comics.c.ContentType.is_(None), not_(magazine_sql_clause(t_comics.c.ContentType))),
-        )
-    elif content_type == "magazine":
-        columns = (
-            func.count().label("magazine_series"),
-            func.coalesce(func.sum(t_comics.c.Have), 0).label("magazine_have"),
-            func.coalesce(func.sum(t_comics.c.Total), 0).label("magazine_total"),
-        )
-        conditions = (
-            t_comics.c.Status != "Paused",
-            comic_sql_clause(t_comics.c.ComicID, t_comics.c.ContentType, t_comics.c.ContentKindSetBy),
-            magazine_sql_clause(t_comics.c.ContentType),
-        )
-    else:
-        columns = (
-            func.count().label("total_series"),
-            func.coalesce(func.sum(t_comics.c.Have), 0).label("total_issues"),
-            func.coalesce(func.sum(t_comics.c.Total), 0).label("total_expected"),
-        )
-        conditions = (t_comics.c.Status != "Paused",)
-
-    return db.select_one(select(*columns).select_from(t_comics).where(*conditions))
+        .where(c.Status != "Paused")
+        .group_by("kind")
+    )
+    stats = {
+        "total_series": sum(row["series"] for row in rows),
+        "total_issues": sum(row["have"] for row in rows),
+        "total_expected": sum(row["total"] for row in rows),
+    }
+    by_kind = {row["kind"]: row for row in rows}
+    for name in ("manga", "comic", "magazine"):
+        row = by_kind.get(name, {})
+        for field in ("series", "have", "total"):
+            stats[f"{name}_{field}"] = row.get(field, 0)
+    return stats
