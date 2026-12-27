@@ -14,7 +14,7 @@ operator-marked classification wins over the ComicID prefix, while unmarked
 legacy ``md-``/``mal-`` rows stay in sync. Does not invent live NAS counts.
 """
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import exists, select
 
 from comicarr.app.common.series_kind import manga_sql_clause
 from comicarr.app.core import db, logger, runtime
@@ -73,14 +73,12 @@ def list_active_manga_series():
 
 def empty_ledger_series():
     """Series with zero issue rows — added but never populated."""
-    counted = select(t_issues.c.ComicID, func.count().label("n")).group_by(t_issues.c.ComicID).subquery()
+    has_issues = exists(select(1).where(t_comics.c.ComicID == t_issues.c.ComicID))
     return db.select_all(
-        select(t_comics)
-        .select_from(t_comics.outerjoin(counted, t_comics.c.ComicID == counted.c.ComicID))
-        .where(
+        select(t_comics).where(
             active_manga_clause(),
             t_comics.c.Status != "Paused",
-            or_(counted.c.n.is_(None), counted.c.n == 0),
+            ~has_issues,
         )
     )
 
