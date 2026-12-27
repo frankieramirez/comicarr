@@ -130,10 +130,8 @@ def _fetch_week(week, year, start):
 
 
 def _ensure_week(window):
-    """Fetch an unstored week once per ``FETCH_RETRY_SECONDS``; return how rows were found."""
+    """Recheck an empty week under the lock and fetch it at most once per retry window."""
     week, year = window["week"], window["year"]
-    if weekly_queries.has_week(week, year):
-        return "stored"
     key = (week, year)
     with _FETCH_LOCK:
         if weekly_queries.has_week(week, year):
@@ -261,8 +259,13 @@ def get_week(week=None, year=None, today=None):
     manhwa and manhua from MangaUpdates.
     """
     window = week_window(week, year, today=today)
-    source = _ensure_week(window)
-    rows = weekly_queries.get_weekly_releases(window["week"], window["year"]) or []
+    rows = weekly_queries.get_weekly_releases(window["week"], window["year"])
+    if rows:
+        source = "stored"
+    else:
+        source = _ensure_week(window)
+        # Another caller may have filled the week, or a failed fetch stored some rows.
+        rows = weekly_queries.get_weekly_releases(window["week"], window["year"]) or []
     week = {**window, "source": source, "rows": _annotate(rows), "manga": _manga_week(window)}
     if source == "unavailable":
         week["pull_attempts"] = list(_WEEK_ATTEMPTS.get((window["week"], window["year"]), []))

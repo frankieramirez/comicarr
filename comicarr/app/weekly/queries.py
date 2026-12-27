@@ -16,25 +16,23 @@ from comicarr.app.core.tables import comics as t_comics
 from comicarr.app.core.tables import issues as t_issues
 from comicarr.app.core.tables import weekly as t_weekly
 
+_WEEKLY_RELEASES = select(
+    t_weekly.c.COMIC,
+    t_weekly.c.ISSUE,
+    t_weekly.c.PUBLISHER,
+    t_weekly.c.SHIPDATE,
+    t_weekly.c.STATUS,
+    t_weekly.c.ComicID,
+    t_weekly.c.IssueID,
+    t_weekly.c.format,
+    t_weekly.c.rowid,
+).order_by(t_weekly.c.COMIC.asc())
+
 
 def get_weekly_releases(week, year):
     """Return one week's industry releases using the legacy unpadded week key."""
     normalized_week = str(int(week))
-    stmt = (
-        select(
-            t_weekly.c.COMIC,
-            t_weekly.c.ISSUE,
-            t_weekly.c.PUBLISHER,
-            t_weekly.c.SHIPDATE,
-            t_weekly.c.STATUS,
-            t_weekly.c.ComicID,
-            t_weekly.c.IssueID,
-            t_weekly.c.format,
-            t_weekly.c.rowid,
-        )
-        .where(t_weekly.c.weeknumber == normalized_week, t_weekly.c.year == year)
-        .order_by(t_weekly.c.COMIC.asc())
-    )
+    stmt = _WEEKLY_RELEASES.where(t_weekly.c.weeknumber == normalized_week, t_weekly.c.year == year)
     return db.select_all(stmt)
 
 
