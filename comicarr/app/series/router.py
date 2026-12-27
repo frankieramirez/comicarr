@@ -42,6 +42,12 @@ def list_series(
     return series_service.list_comics(ctx, limit=limit, offset=offset)
 
 
+@router.get("/series/names", dependencies=[Depends(require_session)])
+def list_series_names(ctx: AppContext = Depends(get_context)):
+    """List every series as id, name and counts: a small part of ``GET /series``, for finding one by name."""
+    return series_service.list_comic_names(ctx)
+
+
 @router.get("/series/{comic_id}", dependencies=[Depends(require_session)])
 def get_series(comic_id: str, ctx: AppContext = Depends(get_context)):
     """Get a single series with its issues and annuals."""

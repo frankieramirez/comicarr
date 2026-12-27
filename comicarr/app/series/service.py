@@ -274,6 +274,11 @@ def list_comics(ctx, limit=None, offset=None, name=None, kind=None, status=None)
     return [series_queries.with_library_cover_src(row) for row in series_queries.list_comics()]
 
 
+def list_comic_names(ctx):
+    """Every series as id, name and owned/total counts."""
+    return series_queries.list_comic_names()
+
+
 def get_comic_detail(ctx, comic_id):
     """Get a single comic with its issues and annuals."""
     rows, raw_override = series_queries.get_comic_with_override(comic_id)

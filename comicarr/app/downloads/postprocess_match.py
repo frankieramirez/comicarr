@@ -2524,12 +2524,12 @@ def _find_snatched(scan, module, oneoff_issuelist, log):
 
 
 def wait_until_settled(path):
-    """Wait while a file was written in the last ten seconds."""
+    """Wait until ten seconds have passed since the file last changed."""
     while True:
         try:
             ctime = max(os.path.getctime(path), os.path.getmtime(path))
             if time.time() > ctime > time.time() - 10:
-                time.sleep(max(time.time() - ctime, 0))
+                time.sleep(max(ctime + 10 - time.time(), 0))
             else:
                 break
         except (OSError, IOError) as e:
