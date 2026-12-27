@@ -72,7 +72,7 @@ def test_add_recurring_job_sets_single_instance_options(monkeypatch):
     result = lifecycle._add_recurring_job(func=job_func, id="weekly", trigger=trigger)
 
     assert result is scheduler.calls[0]
-    assert scheduler.calls[0]["func"] is job_func
+    assert scheduler.calls[0]["func"].__wrapped__ is job_func
     assert scheduler.calls[0]["id"] == "weekly"
     assert scheduler.calls[0]["name"] == "Weekly Pullist"
     assert scheduler.calls[0]["trigger"] is trigger

@@ -31,6 +31,7 @@ from comicarr.app.common.dates import normalize_utc_datetime
 from comicarr.app.common.redaction import redact_sensitive_text
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.jobs import JOB_ID_FOR_NAME, JOBS
+from comicarr.app.core.pacing import AppStopping
 from comicarr.app.core.tables import jobhistory
 
 # Job id to the runtime fields holding its last run and its status.
@@ -96,6 +97,9 @@ def _event_timestamp(event):
 
 def persist_scheduler_event(event):
     """Persist APScheduler dispatch outcome without claiming acquisition completion."""
+    if isinstance(getattr(event, "retval", None), AppStopping):
+        # Neither finished nor failed: the job is still due at the next start.
+        return False
     job_id = str(getattr(event, "job_id", "unknown"))
     job_name = JOBS[job_id].name if job_id in JOBS else job_id
     timestamp = _event_timestamp(event)

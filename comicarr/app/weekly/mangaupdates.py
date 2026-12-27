@@ -42,7 +42,7 @@ from urllib.parse import quote
 import requests
 
 from comicarr.app.common.user_agent import app_user_agent
-from comicarr.app.core import logger, runtime
+from comicarr.app.core import logger, pacing, runtime
 
 API_BASE = "https://api.mangaupdates.com/v1"
 SOURCE = "mangaupdates"
@@ -140,9 +140,7 @@ def _save(data):
 
 
 def _request(method, path, *, params=None, body=None):
-    wait = REQUEST_SPACING - (time.monotonic() - _last_request[0])
-    if wait > 0:
-        time.sleep(wait)
+    pacing.wait(REQUEST_SPACING - (time.monotonic() - _last_request[0]))
     headers = {"User-Agent": app_user_agent(), "Accept": "application/json"}
     try:
         response = requests.request(

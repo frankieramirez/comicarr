@@ -82,7 +82,7 @@ def _configure_worker(monkeypatch):
     monkeypatch.setattr(runtime.current(), "pp_queue", queue.Queue())
     monkeypatch.setattr(service, "filers", SimpleNamespace(FileHandlers=lambda **_kwargs: _FileCheck()))
     monkeypatch.setattr(comicarr.app.search, "engine", SimpleNamespace(searchforissue=provider_search))
-    monkeypatch.setattr(service.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(service.pacing, "wait", lambda _seconds: None)
     return provider_search
 
 
@@ -227,7 +227,7 @@ def test_held_lock_requeues_then_processes_one_command(monkeypatch):
         if runtime.current().search_lock.locked():
             runtime.current().search_lock.release()
 
-    monkeypatch.setattr(service.time, "sleep", release_lock)
+    monkeypatch.setattr(service.pacing, "wait", release_lock)
 
     worker = threading.Thread(
         target=service.search_queue,
@@ -536,7 +536,7 @@ def test_legacy_queue_item_cannot_bypass_active_maintenance(monkeypatch, acquisi
     work.put(_command())
     original_put = work.put
     sleep = MagicMock()
-    monkeypatch.setattr(service.time, "sleep", sleep)
+    monkeypatch.setattr(service.pacing, "wait", sleep)
 
     def stop_before_requeued_item(item, *args, **kwargs):
         original_put("exit")
@@ -572,7 +572,7 @@ def test_durable_maintenance_requeue_uses_attempt_backoff(monkeypatch, acquisiti
 
     work.put = stop_after_requeue
     sleep = MagicMock()
-    monkeypatch.setattr(service.time, "sleep", sleep)
+    monkeypatch.setattr(service.pacing, "wait", sleep)
 
     service.search_queue(work, ledger=acquisition_ledger, maintenance=controller)
 

@@ -43,6 +43,7 @@ def sab(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(runtime.current(), "use_sabnzbd", True, raising=False)
     monkeypatch.setattr("comicarr.app.downloads.sabnzbd.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("comicarr.app.downloads.sabnzbd.pacing.wait", lambda _seconds: None)
     fake.nzb = pipeline.cached_nzb(tmp_path)
     return fake
 

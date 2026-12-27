@@ -110,7 +110,7 @@ class _Worker:
         monkeypatch.setattr(service.mediafire, "MediaFire", lambda: mirror("GC-Media"))
         monkeypatch.setattr(service.pixeldrain, "PixelDrain", lambda: mirror("GC-Pixel"))
         # An idle worker sleeps; that is when the test ends.
-        monkeypatch.setattr(service, "time", SimpleNamespace(sleep=lambda _seconds: self.queue.put("exit")))
+        monkeypatch.setattr(service.pacing, "wait", lambda _seconds: self.queue.put("exit"))
 
     def _answer(self, link_type, link):
         assert link == LINKS[link_type][1]

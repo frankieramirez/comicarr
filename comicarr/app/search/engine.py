@@ -52,7 +52,7 @@ from comicarr.app.common.remote_artifacts import (
     safe_remote_filename,
     write_chunks_atomically,
 )
-from comicarr.app.core import db, logger, runtime
+from comicarr.app.core import db, logger, pacing, runtime
 from comicarr.app.core import security as core_security
 from comicarr.app.core.tables import (
     annuals,
@@ -295,10 +295,15 @@ def search_init(*args, **kwargs):
     evaluator = kwargs.get("evaluator") or EvaluationSession()
     kwargs["evaluator"] = evaluator
     evaluator.take_observed()
+    interrupted = False
     try:
         return _search_init(*args, **kwargs)
+    except pacing.AppStopping:
+        interrupted = True
+        raise
     finally:
-        _record_search_history(args, kwargs, evaluator)
+        if not interrupted:
+            _record_search_history(args, kwargs, evaluator)
 
 
 def _record_search_history(args, kwargs, evaluator):
@@ -3976,6 +3981,8 @@ def _honour_search_delay(nzbprov, pause_the_search, lastrun, *, review=False):
     with an error that surfaces as a provider failure instead.
     """
 
+    if not review:
+        pacing.raise_if_stopping()
     if lastrun == 0:
         return
     diff = check_time(lastrun)
@@ -3994,7 +4001,7 @@ def _honour_search_delay(nzbprov, pause_the_search, lastrun, *, review=False):
         "[PROVIDER-SEARCH-DELAY][%s] Waiting %s seconds before we search again..."
         % (nzbprov, (pause_the_search - int(diff)))
     )
-    time.sleep(pause_the_search - int(diff))
+    pacing.wait(pause_the_search - int(diff))
 
 
 def search_the_matrix(scarios):

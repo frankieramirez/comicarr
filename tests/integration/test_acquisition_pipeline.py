@@ -389,6 +389,7 @@ def sab(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime.current(), "nzb_queue", queue.Queue(), raising=False)
     monkeypatch.setattr(runtime.current(), "return_nzb_queue", queue.Queue(), raising=False)
     monkeypatch.setattr("comicarr.app.downloads.sabnzbd.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("comicarr.app.downloads.sabnzbd.pacing.wait", lambda _seconds: None)
     # Post-processing waits for a file renamed in the last ten seconds to
     # settle. Its clock runs a minute ahead so the wait passes at once.
     monkeypatch.setattr(
@@ -749,7 +750,7 @@ def nzb(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime.current(), "use_sabnzbd", False, raising=False)
     monkeypatch.setattr(runtime.current(), "nzb_queue", queue.Queue(), raising=False)
     monkeypatch.setattr(runtime.current(), "return_nzb_queue", queue.Queue(), raising=False)
-    monkeypatch.setattr("comicarr.app.downloads.service.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("comicarr.app.downloads.service.pacing.wait", lambda _seconds: None)
     monkeypatch.setattr(
         "comicarr.app.downloads.postprocess_match.time",
         SimpleNamespace(time=lambda: time.time() + 60, sleep=lambda _seconds: None),
@@ -1548,6 +1549,7 @@ def recorded(tmp_path, monkeypatch):
     monkeypatch.setattr("comicarr.app.manga.mangadex._rate_limit", lambda: None)
     monkeypatch.setattr("comicarr.app.manga.myanimelist._rate_limit", lambda: None)
     monkeypatch.setattr("comicarr.app.downloads.sabnzbd.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("comicarr.app.downloads.sabnzbd.pacing.wait", lambda _seconds: None)
     monkeypatch.setattr(
         "comicarr.app.downloads.postprocess_match.time",
         SimpleNamespace(time=lambda: time.time() + 60, sleep=lambda _seconds: None),

@@ -44,7 +44,7 @@ from sqlalchemy import text
 import comicarr.app.config.ini
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common.redaction import redact_diagnostic_error
-from comicarr.app.core import db, job_history, logger, runtime
+from comicarr.app.core import db, job_history, logger, pacing, runtime
 from comicarr.app.core.jobs import JOBS
 from comicarr.app.downloads import sabnzbd
 from comicarr.app.downloads import service as downloads_service
@@ -61,13 +61,15 @@ _INITIALIZED = False
 UPGRADE_BACKUPS_KEPT = 2
 
 
-def _add_recurring_job(*, id, **kwargs):
+def _add_recurring_job(*, id, func, **kwargs):
     """Register one job from ``core/jobs.py``, on its configured interval unless *trigger* is given."""
     spec = JOBS[id]
     if "trigger" not in kwargs:
         minutes = int(getattr(runtime.current().config, spec.interval_key))
         kwargs["trigger"] = IntervalTrigger(minutes=minutes, timezone="UTC")
-    return runtime.current().scheduler.add_job(id=id, name=spec.name, max_instances=1, coalesce=True, **kwargs)
+    return runtime.current().scheduler.add_job(
+        func=pacing.ends_on_stop(func), id=id, name=spec.name, max_instances=1, coalesce=True, **kwargs
+    )
 
 
 def ensure_sab_completed_reconcile():

@@ -41,7 +41,7 @@ from comicarr.app.common.remote_artifacts import (
     safe_remote_filename,
     write_chunks_atomically,
 )
-from comicarr.app.core import db, logger, runtime
+from comicarr.app.core import db, logger, pacing, runtime
 from comicarr.app.downloads.ddl_commands import DDLCommand, DDLCommandError
 from comicarr.app.library import directories
 from comicarr.app.search import diagnostics as search_diagnostics
@@ -160,9 +160,13 @@ class GC(object):
         ]
 
         self.provider_stat = provider_stat
+        self._wait = pacing.wait
 
     def search(self, is_info=None, *, evaluator=None):
         evaluator = evaluator or EvaluationSession()
+        if evaluator.review:
+            # Someone is waiting on this one: a stop lets it finish and save its results.
+            self._wait = time.sleep
 
         self.cookie_receipt()
 
@@ -227,7 +231,7 @@ class GC(object):
                     logger.fdebug("verified_matches: %s" % (verified_matches,))
                     break
                 logger.fdebug("sleep...%s%s" % (runtime.current().config.DDL_QUERY_DELAY, "s"))
-                time.sleep(runtime.current().config.DDL_QUERY_DELAY)
+                self._wait(runtime.current().config.DDL_QUERY_DELAY)
 
         except requests.exceptions.Timeout as e:
             logger.warn("Timeout occured fetching data from DDL: %s" % e)
@@ -300,7 +304,7 @@ class GC(object):
                     "[PROVIDER-SEARCH-DELAY][DDL] Waiting %s seconds before we fetch a search page again..."
                     % (pause_the_search - int(diff))
                 )
-                time.sleep(pause_the_search - int(diff))
+                self._wait(pause_the_search - int(diff))
             else:
                 logger.fdebug(
                     "[PROVIDER-SEARCH-DELAY][DDL] Last search page fetch took place %s seconds ago. We're clear..."

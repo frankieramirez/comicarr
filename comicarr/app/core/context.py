@@ -209,6 +209,8 @@ class AppContext:
     current_branch: str = None
 
     signal: str = None
+    # Set once shutdown begins; the waits in core/pacing.py end on it.
+    stopping: threading.Event = field(default_factory=threading.Event)
     started: bool = False
     start_up: bool = True
     update_value: dict = field(default_factory=dict)

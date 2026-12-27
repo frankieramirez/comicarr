@@ -37,7 +37,7 @@ def indexer_env(monkeypatch):
     )
     monkeypatch.setattr(search.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(search, "last_run_check", lambda **kwargs: {})
-    monkeypatch.setattr(search.time, "sleep", lambda seconds: pytest.fail(f"search slept for {seconds}s"))
+    monkeypatch.setattr(search.pacing, "wait", lambda seconds: pytest.fail(f"search slept for {seconds}s"))
 
     def get(url, **kwargs):
         calls.append(url)

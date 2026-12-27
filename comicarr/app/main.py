@@ -219,6 +219,7 @@ async def lifespan(app: FastAPI):
     ctx.event_bus = event_bus
 
     app.state.ctx = ctx
+    ctx.stopping.clear()
 
     try:
         from comicarr.app.acquisition.maintenance import refresh_runtime_state
@@ -256,6 +257,8 @@ async def lifespan(app: FastAPI):
         yield
 
     logger.info("[SHUTDOWN] FastAPI lifespan shutdown starting...")
+    # Every request has ended by now, so only background work sees this.
+    ctx.stopping.set()
 
     drain_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="shutdown-drain")
 

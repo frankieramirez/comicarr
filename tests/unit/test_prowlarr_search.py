@@ -270,7 +270,7 @@ def prowlarr_env(monkeypatch):
         types.SimpleNamespace(ENABLE_TORRENT_SEARCH=True, USENET_RETENTION=None, SEARCH_DELAY=5),
     )
     monkeypatch.setattr(search, "last_run_check", lambda **kwargs: {})
-    monkeypatch.setattr(search.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(search.pacing, "wait", lambda seconds: None)
     evaluated = []
 
     def evaluate(self, entries, is_info=None, **kwargs):

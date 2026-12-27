@@ -144,7 +144,7 @@ def test_cdh_monitor_owned_records_file_not_found_as_manual_review(monkeypatch):
         "comicarr.app.downloads.service.record",
         lambda entry, **kwargs: recorded.append(entry),
     )
-    monkeypatch.setattr("comicarr.app.downloads.service.time.sleep", lambda *a, **k: None)
+    monkeypatch.setattr("comicarr.app.downloads.service.pacing.wait", lambda *a, **k: None)
 
     _cdh_monitor_owned(
         queuelib.Queue(),
@@ -277,7 +277,7 @@ def test_cdh_monitor_owned_requeues_unhandled_status_without_sleeping(monkeypatc
         lambda entry, **kwargs: recorded.append(entry),
     )
     monkeypatch.setattr(
-        "comicarr.app.downloads.service.time.sleep",
+        "comicarr.app.downloads.service.pacing.wait",
         lambda seconds: slept.append(seconds),
     )
     monkeypatch.setattr(runtime.current(), "return_nzb_queue", requeue, raising=False)

@@ -47,7 +47,7 @@ instance to `app.state.ctx`; it does not construct a second view.
 - Provider/version state: `backend_status_ws`, `backend_status_cv`,
   `current_version`, `current_version_name`, `current_release_name`,
   `latest_version`, `commits_behind`, `install_type`, `current_branch`.
-- Lifecycle state: `signal`, `started`, `start_up`, `disposed`.
+- Lifecycle state: `signal`, `stopping`, `started`, `start_up`, `disposed`.
 - Durable-acquisition projection: `db_empty`, `acquisition_schema_ready`,
   `acquisition_schema_version`, `acquisition_schema_error`,
   `acquisition_workers_blocked`, `acquisition_block_reason`,
@@ -69,11 +69,14 @@ instance to `app.state.ctx`; it does not construct a second view.
    on that context so the shutdown owner sees the same pools.
 4. FastAPI lifespan stores that instance on `app.state.ctx`, sets the event-bus
    loop, and re-reads the durable acquisition gate.
-5. Lifespan shutdown quiesces running scheduler jobs off the event loop,
-   closes the event bus to reject late publications, signals queues, joins
-   registered worker pools and finite background workers off the event loop,
-   closes external clients, disposes the database, then marks the context
-   disposed. Scheduler and worker drains recheck liveness and report every
+5. Lifespan shutdown first sets `stopping`, which ends the waits between two
+   pieces of background work (`comicarr/app/core/pacing.py`): the interrupted
+   worker ends, and its item keeps its state for the next start. Work that is
+   under way still gets the full drain time. Shutdown then quiesces running
+   scheduler jobs off the event loop, closes the event bus to reject late
+   publications, signals queues, joins registered worker pools and finite
+   background workers off the event loop, closes external clients, disposes the
+   database, then marks the context disposed. Scheduler and worker drains recheck liveness and report every
    live or uncertain owner. If any owner remains, one preservation path leaves
    clients, the database, and the context intact for Comicarr.py's terminal
    exit rather than disposing them underneath live work. `get_context()` fails

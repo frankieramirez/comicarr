@@ -30,7 +30,7 @@ from sqlalchemy import select
 
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common import series_kind
-from comicarr.app.core import db, job_history, logger, runtime
+from comicarr.app.core import db, job_history, logger, pacing, runtime
 from comicarr.app.core.tables import (
     annuals,
     comics,
@@ -50,6 +50,7 @@ def _explicit_intent(row):
     return str(value).lower()
 
 
+@pacing.ends_on_stop
 def run_refresh_queue(queue, ledger=None, maintenance=None):
     from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController, maintenance_retry_delay
     from comicarr.app.acquisition.models import ItemOutcome
@@ -71,6 +72,7 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
         try:
             if item == "exit":
                 break
+            pacing.raise_if_stopping()
             if not isinstance(item, Mapping):
                 raise ValueError("refresh command must be an object")
 
@@ -156,7 +158,7 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
                 if command_ledger and run_id and comicid is not None:
                     requeued = command_ledger.record_requeue(run_id, "series", comicid, reason=str(e))
                 queue.put(item)
-                time.sleep(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
+                pacing.wait(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
                 continue
             if command_ledger and run_id and comicid is not None:
                 command_ledger.record_outcome(run_id, "series", comicid, ItemOutcome.FAILED, reason=str(e))

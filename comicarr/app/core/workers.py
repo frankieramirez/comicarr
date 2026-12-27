@@ -44,9 +44,11 @@ class BackgroundWorkerRegistry:
     def start(self, target: Callable, *, args=(), kwargs=None, name=None, daemon=None):
         """Register a thread before starting it and retire it on completion."""
 
+        from comicarr.app.core.pacing import ends_on_stop
+
         def run():
             try:
-                target(*args, **(kwargs or {}))
+                ends_on_stop(target)(*args, **(kwargs or {}))
             except Exception:
                 from comicarr.app.core import logger
 
