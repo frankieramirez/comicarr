@@ -283,12 +283,13 @@ def build_route_readiness(
         for site_key, site in active_blocks.items():
             if site_key in route_names:
                 route_blocks.append(site)
-        all_blocked = bool(route_names) and len({name.lower() for name in route_blocks}) >= len(route_names)
+        planned = planned_by_route[route]
         maintenance_reason = maintenance.get("reason") if maintenance.get("blocked") else None
         history = route_history.get(route, {})
         blocked_until = _timestamp(history.get("next_run_timestamp"))
         history_blocked = bool(blocked_until and blocked_until > now and not route_blocks)
-        all_blocked = all_blocked or history_blocked
+        # The saved row names no provider, so it can only speak for a route with a single one.
+        all_blocked = bool(planned) and (all(c.blocked for c in planned) or (history_blocked and len(planned) == 1))
         ready = bool(enabled and downstream_ready and restart_safe and not all_blocked and not maintenance_reason)
         if not enabled:
             if route == "nzb":

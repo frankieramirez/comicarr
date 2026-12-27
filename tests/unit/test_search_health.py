@@ -385,6 +385,35 @@ def test_route_outcome_round_trips_sanitized_failure_history(tmp_path):
     assert "secret" not in result["routes"]["nzb"]["last_error"]
 
 
+def test_a_saved_block_only_closes_a_route_with_one_indexer(tmp_path):
+    """The saved row names no indexer, so after a restart it says nothing about the others."""
+    second = ["Second", "https://second.test", "1", "key", "", "1"]
+    config = _config(tmp_path)
+    saved = {"nzb": {"next_run_timestamp": time.time() + 60, "last_error": "Connection Refused."}}
+
+    alone = health.build_route_readiness(config, route_history=saved)["nzb"]
+    config.EXTRA_NEWZNABS.append(second)
+    shared = health.build_route_readiness(config, route_history=saved)["nzb"]
+
+    assert (alone["ready"], alone["reason"]) == (False, "providers_temporarily_blocked")
+    assert (shared["ready"], shared["blocked"]) == (True, True)
+
+
+def test_a_route_closes_only_when_every_enabled_indexer_is_blocked(tmp_path):
+    config = _config(tmp_path)
+    config.EXTRA_NEWZNABS.append(["Second", "https://second.test", "1", "key", "", "1"])
+    stats = [{"provider": "Removed indexer", "type": "newznab", "active": False, "lastrun": 100, "hits": 1}]
+    blocks = [{"site": "Indexer", "resume": time.time() + 60}]
+
+    one = health.build_route_readiness(config, provider_stats=stats, provider_blocklist=blocks)["nzb"]
+    blocks.append({"site": "Second", "resume": time.time() + 60})
+    both = health.build_route_readiness(config, provider_stats=stats, provider_blocklist=blocks)["nzb"]
+
+    assert one["ready"] is True
+    assert [item["blocked"] for item in one["providers"]] == [True, False]
+    assert (both["ready"], both["reason"]) == (False, "providers_temporarily_blocked")
+
+
 def test_route_precheck_skips_summaries_and_rechecks_maintenance(tmp_path, monkeypatch):
     ctx = SimpleNamespace(config=_config(tmp_path), provider_blocklist=[])
     engine = get_engine()

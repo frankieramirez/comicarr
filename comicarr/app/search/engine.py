@@ -580,7 +580,10 @@ def _search_init(
                 if checked_once:
                     if prov_order[prov_count] in checked_once:
                         break
-                provider_blocked = search_service.block_provider_check(prov_order[prov_count])
+                # Blocks are saved under the configured name, without the kind prefix.
+                provider_blocked = search_service.block_provider_check(
+                    re.sub("^(?:newznab|torznab): ", "", prov_order[prov_count])
+                )
                 if provider_blocked:
                     logger.warn("provider blocked. Ignoring search on this provider.")
                     break
@@ -1463,7 +1466,7 @@ def NZB_SEARCH(
                         )
                         unreachable = search_service.provider_unreachable(e)
                         if unreachable:
-                            search_service.disable_provider(tmpprov, "Connection Refused.")
+                            search_service.disable_provider(nzbprov, "Connection Refused.")
                         is_info["foundc"]["status"] = False
                         is_info["foundc"]["provider_failed"] = True
                         message = search_failures.describe(e, findurl)
@@ -1476,7 +1479,7 @@ def NZB_SEARCH(
                             % (nzbprov, redact_sensitive_text(e, secrets=(apikey,)))
                         )
                         if search_service.provider_unreachable(e):
-                            search_service.disable_provider(tmpprov, "Connection Refused.")
+                            search_service.disable_provider(nzbprov, "Connection Refused.")
                             logger.warn("Aborting search due to Provider unavailability")
                         else:
                             logger.warn(
@@ -1554,7 +1557,7 @@ def NZB_SEARCH(
                             )
                             if verified_matches["feed"]["error"]["code"] == "910":
                                 logger.warn("DAILY API limit reached. Disabling %s" % tmpprov)
-                                search_service.disable_provider(tmpprov, "API Limit reached")
+                                search_service.disable_provider(nzbprov, "API Limit reached")
                                 verified_matches = "no results"
                                 is_info["foundc"]["status"] = False
                             else:

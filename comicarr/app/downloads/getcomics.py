@@ -235,12 +235,14 @@ class GC(object):
         except requests.exceptions.ConnectionError as e:
             logger.warn("[WARNING] Connection refused to DDL site, stopped by a small tank. Error returned as : %s" % e)
             if search_service.provider_unreachable(e):
-                search_service.disable_provider("DDL", "Connection Refused.")
+                search_service.disable_provider("DDL(GetComics)", "Connection Refused.")
             return "no results"
         except Exception as err:
             logger.warn("[WARNING] Unable to scrape remote site, stopped by a small tank. Error returned as : %s" % err)
             if "Unable to identify Cloudflare IUAM" in str(err):
-                search_service.disable_provider("DDL", "Unable to identify Cloudflare IUAM Javascript on website")
+                search_service.disable_provider(
+                    "DDL(GetComics)", "Unable to identify Cloudflare IUAM Javascript on website"
+                )
 
             exc_type, exc_value, exc_tb = sys.exc_info()
             filename, line_num, func_name, err_text = traceback.extract_tb(exc_tb)[-1]
