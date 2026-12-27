@@ -43,7 +43,11 @@ jobs:
         python-version: ["3.11", "3.12"]
 
     steps:
+      # Upgrade fixtures read several release tags. Fetch them up front so
+      # workers never race to update the same shallow checkout.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v7
@@ -71,13 +75,12 @@ jobs:
       - name: Install Python dependencies
         run: uv sync --locked --extra dev
 
-      - name: Run unit tests
-        run: |
-          uv run pytest tests/unit -v --cov=comicarr --cov-report=xml --cov-report=term-missing -m "not slow"
-
-      - name: Run integration tests
-        run: |
-          uv run pytest tests/integration -v --cov=comicarr --cov-append --cov-report=xml --cov-report=term-missing -m "not slow"
+      # Use the four cores on the public Linux runner. Let idle workers take
+      # tests from slower batches and combine coverage once per Python version.
+      - name: Run unit and integration tests
+        run: >-
+          uv run --no-sync pytest tests/unit tests/integration -n 4 --dist=worksteal
+          --cov=comicarr --cov-report=xml --cov-report=term-missing -m "not slow"
 
       # Floors recorded in docs/testing/first-class-targets.md (#1214).
       - name: Check first-class target coverage floors
