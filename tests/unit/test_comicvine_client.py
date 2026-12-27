@@ -22,6 +22,8 @@ it makes of ComicVine's answer.
 """
 
 import json
+import re
+from collections import Counter
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from xml.dom.minidom import parseString
@@ -30,6 +32,7 @@ import pytest
 
 from comicarr.app.core import runtime
 from comicarr.app.metadata import cv
+from comicarr.app.search import mb
 
 VOLUME_XML = b"""<?xml version="1.0" encoding="utf-8"?>
 <response><error>OK</error><number_of_total_results>1</number_of_total_results>
@@ -72,7 +75,7 @@ class _Session:
         self.bodies = list(bodies)
         self.urls = []
 
-    def get(self, url, verify=None, timeout=None):
+    def get(self, url, params=None, verify=None, timeout=None):
         self.urls.append(url)
         body = self.bodies.pop(0)
         return SimpleNamespace(
@@ -167,6 +170,78 @@ def test_get_comic_reads_the_series_from_a_volume(comicvine):
     assert comic["ComicImageALT"] == "https://img.example/small.jpg"
     assert comic["ComicThumbURL"] == "https://img.example/thumb.jpg"
     assert comic["Issue_List"] == "None"
+
+
+def _count_walks(dom):
+    """Count each full walk of the document, by the tag it looks for."""
+    walks = Counter()
+    walk = dom.getElementsByTagName
+
+    def counting(tag):
+        walks[tag] += 1
+        return walk(tag)
+
+    dom.getElementsByTagName = counting
+    return walks
+
+
+def test_a_long_series_is_read_in_one_walk_for_names(comicvine):
+    issues = "".join(
+        "<issue><id>%d</id><name>Chapter %d</name><issue_number>%d</issue_number>"
+        "<site_detail_url>https://cv.example/issue/%d</site_detail_url></issue>" % (n, n, n, n)
+        for n in range(1, 301)
+    ).encode()
+    dom = parseString(re.sub(rb"<issues>.*</issues>", b"<issues>" + issues + b"</issues>", VOLUME_XML, flags=re.DOTALL))
+    walks = _count_walks(dom)
+
+    comic = cv.GetComicInfo("43", dom)
+
+    assert walks["name"] == 1
+    assert (comic["ComicName"], comic["ComicPublisher"], comic["ComicIssues"]) == ("Saga", "Image", "300")
+
+
+@pytest.mark.parametrize(
+    ("name", "publisher", "expected"),
+    [
+        (b"<name>Saga</name>", b"", ("Saga", "Unknown")),
+        (b"<name>Saga</name>", b"<publisher><id>1</id><name></name></publisher>", ("Saga", "Unknown")),
+        (
+            b"<name> <![CDATA[Cloak & Dagger]]> </name>",
+            b"<publisher><id>1</id><name>Image</name></publisher>",
+            ("Cloak & Dagger", "Image"),
+        ),
+        (b"<name></name>", b"<publisher><id>1</id><name>Image</name></publisher>", None),
+    ],
+)
+def test_only_the_volumes_own_name_and_publisher_are_read(comicvine, name, publisher, expected):
+    body = VOLUME_XML.replace(b"<name>Saga</name>", name).replace(
+        b"<publisher><id>4010-1</id><name>Image</name></publisher>", publisher
+    )
+
+    comic = cv.GetComicInfo("43", parseString(body))
+
+    assert (comic and (comic["ComicName"], comic["ComicPublisher"])) == expected
+
+
+@pytest.mark.parametrize(
+    ("first_appearance", "year"),
+    [(b"", None), (b"<first_appeared_in_issue><id>5</id><name>One</name></first_appeared_in_issue>", "2012")],
+)
+def test_a_long_story_arc_is_read_in_one_walk_for_ids(comicvine, monkeypatch, first_appearance, year):
+    issues = b"".join(b"<issue><id>%d</id><name>Part</name></issue>" % n for n in range(1, 301))
+    arc = b"<response><results><issues>" + issues + b"</issues>" + first_appearance + b"</results></response>"
+    dom = parseString(arc)
+    walks = _count_walks(dom)
+    session = comicvine(arc, b"<response><results><cover_date>2012-03-14</cover_date></results></response>")
+    monkeypatch.setattr(mb, "parseString", lambda _content: dom)
+    monkeypatch.setattr(mb, "listStoryArcs", dict)
+    monkeypatch.setattr(mb, "haveit_for_comicvine", lambda *_a: "No")
+
+    info = mb.storyarcinfo("77")
+
+    assert walks["id"] == 1
+    assert (info["issues"], info["comicyear"]) == (300, year)
+    assert len(session.urls) == (2 if year else 1)
 
 
 def test_get_comic_pages_through_a_volumes_issue_list(comicvine):
