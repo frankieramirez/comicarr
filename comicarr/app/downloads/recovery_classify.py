@@ -636,6 +636,11 @@ def _resolve_downloader(row, payload=None):
     return "nzb"
 
 
+def asks_download_client(row):
+    """Whether this row's built-in probe talks to a torrent or usenet client."""
+    return _DEFAULT_PROBES.get(_resolve_downloader(row)) not in (None, _probe_ddl)
+
+
 def classify_details(row, probes=None, payload=None, keep_history=False):
     """Classify one open journal row and return completion evidence.
 

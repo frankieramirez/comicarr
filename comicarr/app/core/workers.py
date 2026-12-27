@@ -39,10 +39,15 @@ class BackgroundWorkerRegistry:
     def __init__(self):
         self._lock = threading.RLock()
         self._workers = set()
-        self._accepting = True
+        # Set once the registry stops taking work; a long worker checks it between items.
+        self.closing = threading.Event()
 
-    def start(self, target: Callable, *, args=(), kwargs=None, name=None, daemon=None):
-        """Register a thread before starting it and retire it on completion."""
+    def start(self, target: Callable, *, args=(), kwargs=None, name=None, daemon=None, drain=True):
+        """Register a thread before starting it and retire it on completion.
+
+        ``drain=False`` lets shutdown go ahead without waiting for the thread.
+        Only for work that uses nothing shutdown closes, the database included.
+        """
 
         def run():
             try:
@@ -59,9 +64,10 @@ class BackgroundWorkerRegistry:
 
         worker = threading.Thread(target=run, name=name, daemon=daemon)
         with self._lock:
-            if not self._accepting:
+            if self.closing.is_set():
                 raise RuntimeError("background worker registry is closed for shutdown")
-            self._workers.add(worker)
+            if drain:
+                self._workers.add(worker)
             try:
                 worker.start()
             except Exception:
@@ -73,7 +79,7 @@ class BackgroundWorkerRegistry:
         """Atomically reject new work and return the workers to drain."""
 
         with self._lock:
-            self._accepting = False
+            self.closing.set()
             return self.snapshot()
 
     def submit(self, executor, target: Callable, *, args=(), kwargs=None, name=None):
@@ -91,7 +97,7 @@ class BackgroundWorkerRegistry:
                 raise
 
         with self._lock:
-            if not self._accepting:
+            if self.closing.is_set():
                 raise RuntimeError("background worker registry is closed for shutdown")
             future = executor.submit(run)
             worker = _FutureWorker(future, worker_name)

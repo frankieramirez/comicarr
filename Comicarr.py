@@ -526,11 +526,12 @@ def main():
         lifecycle.launch_browser(runtime.current().config.HTTP_HOST, http_port, runtime.current().config.HTTP_ROOT)
 
     lifecycle.start(ctx)
+    lifecycle.start_remote_checks()
 
     # Register the SIGTERM handler before startup replay: replay_pipeline()
-    # below can spend real time probing downloaders and inline-redriving PP,
-    # so a SIGTERM during that window must be caught here to preserve any
-    # pending restart/update intent (handler_sigterm guards runtime.current().signal).
+    # below can spend real time inline-redriving PP, so a SIGTERM during that
+    # window must be caught here to preserve any pending restart/update intent
+    # (handler_sigterm guards runtime.current().signal).
     signal.signal(signal.SIGTERM, handler_sigterm)
 
     # Startup recovery replay (U6). MUST run here: after lifecycle.start()
@@ -541,6 +542,8 @@ def main():
     # longer ciphertext), and before uvicorn.run() (workers are already running
     # so re-enqueued/STILL items are picked up by the live monitors). Idempotent
     # and re-runnable; a per-row failure is logged and skipped, never fatal.
+    # Rows that ask a torrent or usenet client are resolved in the background:
+    # an unreachable client must not keep the web server from starting.
     try:
         from comicarr.app.downloads import recovery
 
@@ -550,7 +553,7 @@ def main():
                 % runtime.current().acquisition_block_reason
             )
         else:
-            recovery.replay_pipeline()
+            recovery.replay_pipeline(background=True)
     except Exception as e:
         logger.error("[RECOVERY] Startup replay raised — continuing startup (resumable next start): %s" % e)
 

@@ -57,6 +57,8 @@ from comicarr.app.weekly import pull_runner
 
 _INITIALIZED = False
 
+_IMPRINTS_URL = "https://mylar3.github.io/publisher_imprints/imprints.json"
+
 # Each copy is a full database, so keep only enough to go back two upgrades.
 UPGRADE_BACKUPS_KEPT = 2
 
@@ -352,65 +354,90 @@ def initialize(config_file):
 
         runtime.current().cv_url = "https://comicvine.gamespot.com/api/"
 
-        try:
-            pub_path = os.path.join(runtime.current().config.CACHE_DIR, "imprints.json")
-            update_imprints = True
-            if os.path.exists(pub_path):
-                filetime = max(os.path.getctime(pub_path), os.path.getmtime(pub_path))
-                pub_diff = (time.time() - filetime) / 3600
-                if pub_diff > 24:
-                    logger.info(
-                        "[IMPRINT_LOADS] Publisher imprint listing found, but possibly stale ( > 24hrs). Retrieving up-to-date listing"
-                    )
-                else:
-                    update_imprints = False
-                    logger.info("[IMPRINT_LOADS] Loading Publisher imprints data from local file.")
-                    with open(pub_path) as json_file:
-                        runtime.current().publisher_imprints = json.load(json_file)
-            else:
-                logger.info("[IMPRINT_LOADS] No data for publisher imprints locally. Retrieving up-to-date listing")
+        _load_local_imprints()
 
-            if update_imprints is True:
-                req_pub = requests.get("https://mylar3.github.io/publisher_imprints/imprints.json", verify=True)
-                try:
-                    json_pub = req_pub.json()
-                    with open(pub_path, "w", encoding="utf-8") as outfile:
-                        json.dump(json_pub, outfile, indent=4, ensure_ascii=False)
-                except Exception as e:
-                    logger.error("Unable to write imprints.json to %s. Error returned: %s" % (pub_path, e))
-                else:
-                    logger.fdebug("Successfully written imprints.json file to %s" % pub_path)
-                    runtime.current().publisher_imprints = json_pub
-
-        except requests.exceptions.RequestException as e:
-            logger.warn("[IMPRINT_LOADS] Unable to retrieve publisher imprints listing at this time. Error: %s" % e)
-            runtime.current().publisher_imprints = None
-        except Exception as e:
-            logger.warn("[IMPRINT_LOADS] Unable to load publisher -> imprint file. Error: %s" % e)
-            runtime.current().publisher_imprints = None
-        else:
-            if runtime.current().publisher_imprints is not None:
-                logger.info(
-                    "[IMPRINT_LOADS] Successfully loaded imprints for %s publishers"
-                    % (len(runtime.current().publisher_imprints["publishers"]))
-                )
-
-            logger.info("Remapping the sorting to allow for new additions.")
-            runtime.current().comic_sort = series_service.ComicSort(sequence="startup")
+        logger.info("Remapping the sorting to allow for new additions.")
+        runtime.current().comic_sort = series_service.ComicSort(sequence="startup")
 
         if runtime.current().config.LOCMOVE:
             series_service.updateComicLocation()
-
-        if all([runtime.current().use_sabnzbd is True, runtime.current().config.SAB_HOST is not None]):
-            s_to_the_ab = sabnzbd.SABnzbd(params=None)
-            s_to_the_ab.sab_versioncheck()
-            logger.info("[SAB-VERSION-CHECK] SABnzbd version detected as: %s" % runtime.current().config.SAB_VERSION)
 
         runtime.current().umask = os.umask(0)
         os.umask(runtime.current().umask)
 
         _INITIALIZED = True
         return True
+
+
+def _imprints_path():
+    return os.path.join(runtime.current().config.CACHE_DIR, "imprints.json")
+
+
+def _load_local_imprints():
+    """Load the saved publisher imprint listing, whatever its age. No network."""
+    runtime.current().publisher_imprints = None
+    pub_path = _imprints_path()
+    if not os.path.exists(pub_path):
+        logger.info("[IMPRINT_LOADS] No data for publisher imprints locally.")
+        return
+    logger.info("[IMPRINT_LOADS] Loading Publisher imprints data from local file.")
+    try:
+        with open(pub_path, encoding="utf-8") as json_file:
+            imprints = json.load(json_file)
+        count = len(imprints["publishers"])
+    except Exception as e:
+        logger.warn("[IMPRINT_LOADS] Unable to load publisher -> imprint file. Error: %s" % e)
+        return
+    runtime.current().publisher_imprints = imprints
+    logger.info("[IMPRINT_LOADS] Successfully loaded imprints for %s publishers" % count)
+
+
+def _refresh_imprints():
+    """Download the publisher imprint listing when none is loaded or it is over a day old."""
+    pub_path = _imprints_path()
+    if runtime.current().publisher_imprints and os.path.exists(pub_path):
+        filetime = max(os.path.getctime(pub_path), os.path.getmtime(pub_path))
+        if (time.time() - filetime) / 3600 <= 24:
+            return
+    logger.info("[IMPRINT_LOADS] Retrieving up-to-date publisher imprint listing")
+    try:
+        imprints = requests.get(_IMPRINTS_URL, verify=True, timeout=(10, 30)).json()
+        count = len(imprints["publishers"])
+    except Exception as e:
+        logger.warn("[IMPRINT_LOADS] Unable to retrieve publisher imprints listing at this time. Error: %s" % e)
+        return
+    runtime.current().publisher_imprints = imprints
+    logger.info("[IMPRINT_LOADS] Successfully loaded imprints for %s publishers" % count)
+    try:
+        # The process can exit at any point of this write; a cut-off file would not load at the next start.
+        with open(pub_path + ".tmp", "w", encoding="utf-8") as outfile:
+            json.dump(imprints, outfile, indent=4, ensure_ascii=False)
+        os.replace(pub_path + ".tmp", pub_path)
+    except Exception as e:
+        logger.error("Unable to write imprints.json to %s. Error returned: %s" % (pub_path, e))
+    else:
+        logger.fdebug("Successfully written imprints.json file to %s" % pub_path)
+
+
+def _check_sab_version():
+    if runtime.current().use_sabnzbd is not True or runtime.current().config.SAB_HOST is None:
+        return
+    sabnzbd.SABnzbd(params=None).sab_versioncheck()
+    logger.info("[SAB-VERSION-CHECK] SABnzbd version detected as: %s" % runtime.current().config.SAB_VERSION)
+
+
+def start_remote_checks():
+    """Send the start-up requests to outside services without delaying the web server.
+
+    Call it after ``daemonize()``, because a fork drops threads. None of these
+    touch the database, so a stop does not wait for a service that never answers.
+    """
+    for name, check in (
+        ("IMPRINTS", _refresh_imprints),
+        ("SAB-VERSION", _check_sab_version),
+        ("RELEASE-TITLE", versioncheck.load_release_title),
+    ):
+        runtime.current().background_workers.start(check, name=name, daemon=True, drain=False)
 
 
 def daemonize():
