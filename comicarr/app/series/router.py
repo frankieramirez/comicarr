@@ -410,6 +410,32 @@ def set_issue_status(
     return result
 
 
+@router.post("/series/issues/bulk-status")
+def bulk_set_issue_status(
+    request_body: dict = None,
+    username: str = Depends(require_session),
+    ctx: AppContext = Depends(get_context),
+):
+    """Set the same status on multiple issues or annuals at once."""
+    ids, error = _validate_bulk_ids(request_body)
+    if error:
+        return error
+    status = request_body.get("status")
+    if not status or not isinstance(status, str):
+        return JSONResponse(status_code=400, content={"detail": "Missing status"})
+    result = series_service.bulk_set_issue_status(
+        ctx,
+        ids,
+        status,
+        audit_identity=username,
+        entity_type=request_body.get("entity_type"),
+    )
+    # Only a rejected request has a status_code. Ids that failed are in results.
+    if "status_code" in result:
+        return _write_response(result)
+    return result
+
+
 @router.get("/series/issues/{issue_id}/story", dependencies=[Depends(require_session)])
 async def get_issue_story_details(issue_id: str, ctx: AppContext = Depends(get_context)):
     """Attempts, last search's candidates, matching log lines and the manual-import source."""

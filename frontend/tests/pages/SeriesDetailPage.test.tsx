@@ -1530,6 +1530,24 @@ describe("SeriesDetailPage", () => {
       return calls;
     }
 
+    function captureBulkCalls(failing: string[] = []) {
+      const calls: { ids: string[] }[] = [];
+      server.use(
+        http.post("/api/series/issues/bulk-status", async ({ request }) => {
+          const body = (await request.json()) as { ids: string[] };
+          calls.push(body);
+          return HttpResponse.json({
+            results: body.ids.map((id) =>
+              failing.includes(id)
+                ? { id, success: false, error: `Issue not found: ${id}` }
+                : { id, success: true },
+            ),
+          });
+        }),
+      );
+      return calls;
+    }
+
     it("sets one row's status from its badge menu", async () => {
       const calls = captureStatusCalls();
       const user = userEvent.setup();
@@ -1571,7 +1589,7 @@ describe("SeriesDetailPage", () => {
     });
 
     it("applies a bulk status to selected rows and clears the selection", async () => {
-      const calls = captureStatusCalls();
+      const calls = captureBulkCalls();
       const user = userEvent.setup();
       renderDetail();
       await screen.findByRole("heading", { level: 1, name: "Absolute Batman" });
@@ -1595,18 +1613,40 @@ describe("SeriesDetailPage", () => {
 
       await waitFor(() => expect(calls).toHaveLength(2));
       expect(calls).toEqual([
-        {
-          issueId: "skipped",
-          body: { status: "Wanted", entity_type: "issue" },
-        },
-        {
-          issueId: "annual-1",
-          body: { status: "Wanted", entity_type: "annual" },
-        },
+        { ids: ["skipped"], status: "Wanted", entity_type: "issue" },
+        { ids: ["annual-1"], status: "Wanted", entity_type: "annual" },
       ]);
       await waitFor(() =>
         expect(screen.queryByTestId("issue-selection-count")).toBeNull(),
       );
+    });
+
+    it("keeps only the rows that failed selected", async () => {
+      captureBulkCalls(["annual-1"]);
+      const user = userEvent.setup();
+      renderDetail();
+      await screen.findByRole("heading", { level: 1, name: "Absolute Batman" });
+
+      for (const name of ["Select Explicitly skipped", "Select Annual event"])
+        await user.click(screen.getByRole("checkbox", { name }));
+      await user.click(
+        screen.getByRole("button", { name: "Set status on selected issues" }),
+      );
+      await user.click(await screen.findByRole("menuitem", { name: "Wanted" }));
+
+      expect(
+        await screen.findByText(
+          "1 of 2 issues marked wanted — 1 failed: Issue not found: annual-1",
+        ),
+      ).toBeTruthy();
+      expect(screen.getByTestId("issue-selection-count").textContent).toBe(
+        "1 selected",
+      );
+      expect(
+        screen
+          .getByRole("checkbox", { name: "Select Annual event" })
+          .getAttribute("aria-checked"),
+      ).toBe("true");
     });
 
     it("blocks row edits and selection changes while bulk status is pending", async () => {
@@ -1616,10 +1656,13 @@ describe("SeriesDetailPage", () => {
       });
       const calls: string[] = [];
       server.use(
-        http.put("/api/series/issues/:issueId/status", async ({ params }) => {
-          calls.push(String(params.issueId));
+        http.post("/api/series/issues/bulk-status", async ({ request }) => {
+          const { ids } = (await request.json()) as { ids: string[] };
+          calls.push(...ids);
           if (calls.length === 1) await firstRequest;
-          return HttpResponse.json({ success: true });
+          return HttpResponse.json({
+            results: ids.map((id) => ({ id, success: true })),
+          });
         }),
       );
       const user = userEvent.setup();
