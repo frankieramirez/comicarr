@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, create_autospec, patch
 
 import pytest
+import transmission_rpc
 
 from comicarr.app.core import runtime
 from comicarr.app.downloads.torrent import monitor
@@ -419,3 +420,52 @@ class TestSnapshotShape:
             result = monitor.probe("abc123")
 
         assert result["hash"] == "abc123"
+
+
+class TestFinished:
+    """``finished`` lists what each client calls complete, from one list call."""
+
+    DONE, HALF = "a" * 40, "b" * 40
+
+    def _qbittorrent(self):
+        rows = [{"hash": self.DONE, "progress": 1}, {"hash": self.HALF, "progress": 0.99}]
+        return SimpleNamespace(auth_log_in=lambda **_login: None, torrents_info=lambda torrent_hashes: rows)
+
+    def _transmission(self):
+        rows = [
+            transmission_rpc.Torrent(fields={"id": 1, "hashString": self.DONE, "percentDone": 1}),
+            transmission_rpc.Torrent(fields={"id": 2, "hashString": self.HALF, "percentDone": 0.99}),
+        ]
+        return SimpleNamespace(get_torrents=lambda ids, arguments: rows)
+
+    def _deluge(self):
+        rows = {self.DONE: {"is_finished": True}, self.HALF: {"is_finished": False}}
+        return SimpleNamespace(connect=lambda: None, call=lambda method, *_args: rows)
+
+    def _utorrent(self):
+        rows = [[self.DONE.upper(), 201, "done", 9, 1000], [self.HALF.upper(), 201, "half", 9, 999]]
+        return SimpleNamespace(list=lambda: (200, {"torrents": rows}))
+
+    @pytest.fixture(params=["qbittorrent", "transmission", "deluge", "utorrent"])
+    def vendor(self, request, monkeypatch):
+        """The client library's class, replaced by one that answers with two torrents."""
+        _use(monkeypatch, "use_" + request.param)
+        runtime.current().config.DELUGE_HOST = "deluge:58846"
+        module = importlib.import_module("comicarr.app.downloads.torrent.clients." + request.param)
+        library = MagicMock(return_value=getattr(self, "_" + request.param)())
+        names = ("Client", "DelugeRPCClient", "UTorrentClient")
+        monkeypatch.setattr(module, next(name for name in names if hasattr(module, name)), library)
+        return library
+
+    def test_only_complete_torrents_are_listed(self, vendor):
+        assert monitor.finished([self.DONE.upper(), self.HALF.upper()]) == {self.DONE}
+        assert vendor.call_count == 1
+
+    def test_a_client_that_does_not_answer_lists_nothing(self, vendor):
+        vendor.side_effect = ConnectionError("refused")
+
+        assert monitor.finished([self.DONE]) == set()
+
+    def test_hashes_no_client_can_look_up_are_left_out(self, vendor):
+        assert monitor.finished([None, "", "short"]) == set()
+        assert vendor.call_count == 0

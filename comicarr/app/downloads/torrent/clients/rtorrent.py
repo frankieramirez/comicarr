@@ -100,6 +100,9 @@ class TorrentClient(object):
             "time_started": torrent.time_started,
         }
 
+    def finished_hashes(self, _hashes):
+        return self.conn.complete_hashes()
+
     def load_torrent(self, filepath):
         start = bool(runtime.current().config.RTORRENT_STARTONLOAD)
 

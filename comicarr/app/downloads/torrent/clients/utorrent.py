@@ -70,6 +70,9 @@ class TorrentClient(object):
 
         return torrent_info
 
+    def finished_hashes(self, _hashes):
+        return [torrent[0] for torrent in self.conn.list()[1]["torrents"] if torrent[4] == 1000]
+
     def start_torrent(self, torrent_hash):
         return self.conn.start(torrent_hash)
 

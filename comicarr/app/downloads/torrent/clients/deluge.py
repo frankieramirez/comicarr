@@ -74,6 +74,10 @@ class TorrentClient(object):
                 torrent_info = False
             return torrent_info
 
+    def finished_hashes(self, hashes):
+        torrents = self.client.call("core.get_torrents_status", {"id": hashes}, ["is_finished"])
+        return [torrent_hash for torrent_hash, torrent in torrents.items() if torrent.get("is_finished")]
+
     def start_torrent(self, hash):
         try:
             self.find_torrent(hash)

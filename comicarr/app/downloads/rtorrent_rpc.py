@@ -226,6 +226,13 @@ class Session:
             rows = self.call("d.multicall", "main", "d.get_hash=")
         return [row[0].upper() for row in rows]
 
+    def complete_hashes(self):
+        if self.modern:
+            rows = self.call("d.multicall2", "", "main", "d.hash=", "d.complete=")
+        else:
+            rows = self.call("d.multicall", "main", "d.get_hash=", "d.get_complete=")
+        return [row[0] for row in rows if row[1]]
+
     def find(self, info_hash):
         info_hash = info_hash.upper()
         if info_hash not in self.hashes():

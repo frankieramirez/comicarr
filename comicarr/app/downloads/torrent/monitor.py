@@ -413,3 +413,40 @@ def probe(torrent_hash):
 
     result["client"] = route
     return result
+
+
+def _listing_client(route):
+    """A connected client for ``route``. Raises when it does not answer."""
+    if route == "rtorrent":
+        from comicarr.app.downloads.torrent.clients import rtorrent
+
+        return rtorrent.connect_from_config()
+    if route == "qbittorrent":
+        from comicarr.app.downloads.torrent.clients import qbittorrent as module
+
+        config = runtime.current().config
+        host, user, password = config.QBITTORRENT_HOST, config.QBITTORRENT_USERNAME, config.QBITTORRENT_PASSWORD
+    else:
+        module, host, user, password = _pause_credentials(route)
+    client = module.TorrentClient()
+    conn = normalize_connection_result(client.connect(host, user, password))
+    if isinstance(conn, dict) and conn.get("status") is False:
+        raise ConnectionError(conn.get("error"))
+    return client
+
+
+def finished(hashes):
+    """Which of ``hashes`` the client lists as complete, in lower case, from one list call.
+
+    Good only for choosing what to probe next. Empty when the client cannot say.
+    """
+    wanted = {str(torrent_hash).lower() for torrent_hash in hashes}
+    wanted = sorted(torrent_hash for torrent_hash in wanted if len(torrent_hash) == 40)
+    if not wanted:
+        return set()
+    try:
+        listed = _listing_client(configured_route()).finished_hashes(wanted)
+        return {torrent_hash.lower() for torrent_hash in listed}
+    except Exception as e:
+        logger.fdebug("[TORRENT-MONITOR] could not list the finished torrents: %s" % e)
+        return set()
