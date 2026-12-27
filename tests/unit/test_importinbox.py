@@ -5,6 +5,8 @@ Tests cover file grouping, auto-matching against library series,
 queuing unmatched files for review, and concurrent scan prevention.
 """
 
+import random
+import re
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -567,6 +569,119 @@ class TestInboxScan:
             result = importinbox.inboxScan()
         assert result["status"] == "error"
         assert result["reason"] == "directory_not_found"
+
+
+class TestScanWork:
+    """A scan compares each title with the library once and reads each folder's siblings once."""
+
+    @staticmethod
+    def _scan(importinbox, inbox, series_list):
+        with patch.object(importinbox, "_load_library_series", return_value=series_list):
+            runtime.current().config.IMPORT_DIR = str(inbox)
+            return importinbox.inboxScan()
+
+    def test_loose_files_of_one_title_are_compared_with_the_library_once(self, importinbox, tmp_path):
+        from comicarr.app.imports import scanutil
+
+        for number in range(1, 41):
+            (tmp_path / ("Quantum Gardens %03d (2012).cbz" % number)).touch()
+        series_list = [{"ComicID": str(i), "ComicName": "Harbor Letters %s" % chr(66 + i)} for i in range(20)]
+
+        with patch.object(scanutil, "SequenceMatcher", wraps=scanutil.SequenceMatcher) as compared:
+            result = self._scan(importinbox, tmp_path, series_list)
+
+        assert result["queued_for_review"] == 40
+        assert 0 < compared.call_count <= len(series_list)
+
+    @pytest.mark.parametrize("auto_import", [True, False])
+    def test_folder_siblings_are_read_once(self, importinbox, _mock_globals, tmp_path, auto_import):
+        from comicarr.app.manga import parse
+
+        _mock_globals["config"].AUTO_IMPORT_ENABLED = auto_import
+        (tmp_path / "Naruto").mkdir()
+        for number in range(1, 31):
+            (tmp_path / "Naruto" / ("Naruto %d.cbz" % number)).touch()
+
+        with (
+            patch.object(parse, "collect_folder_bare_numbers", wraps=parse.collect_folder_bare_numbers) as siblings,
+            patch("comicarr.app.imports.finalization.finalize_manual_match"),
+        ):
+            result = self._scan(importinbox, tmp_path, [{"ComicID": "md-1", "ComicName": "Naruto"}])
+
+        assert result["auto_imported"] == (30 if auto_import else 0)
+        assert siblings.call_count == 1
+        recorded = {call.args[1]["IssueNumber"] for call in _mock_globals["db"].upsert.call_args_list}
+        assert recorded == {str(number) for number in range(1, 31)}
+
+    def test_one_failing_group_does_not_stop_files_of_the_same_title(self, importinbox, _mock_globals, tmp_path):
+        for number in (1, 2, 3):
+            (tmp_path / ("Quantum Gardens %03d.cbz" % number)).touch()
+
+        def upsert(_table, values, _key):
+            if "002" in values["ComicFilename"]:
+                raise RuntimeError("disk full")
+
+        _mock_globals["db"].upsert.side_effect = upsert
+        result = self._scan(importinbox, tmp_path, [{"ComicID": "1", "ComicName": "Harbor Letters"}])
+
+        assert result["queued_for_review"] == 2
+        assert [error["error"] for error in result["errors"]] == ["disk full"]
+
+
+class TestLibraryMatcher:
+    """The matcher skips work, never a different answer."""
+
+    TITLES = (
+        "Batman", "Batman Beyond", "The Batman", "Batman 2", "Batman 66", "Detective Comics", "Action Comics",
+        "Wizard Magazine", "MAD Magazine", "Magazine", "The Comics", "100 Bullets", "20th Century Boys", "2000 AD",
+        "Naruto", "Boruto", "One Piece", "X-Men '97", "X-Men", "Uncanny X-Men", "ナルト", "Pokémon", "A", "!!!",
+    )  # fmt: skip
+
+    def test_matches_a_plain_search_of_every_series(self, importinbox):
+        from comicarr.app.imports.scanutil import name_similarity, normalize_title
+
+        rng = random.Random(11)
+
+        def variant(title):
+            letters = list(title)
+            for _ in range(rng.randrange(3)):
+                letters[rng.randrange(len(letters))] = rng.choice("abeimnt 27")
+            return "".join(letters) + rng.choice(["", "", " Magazine", " Tales", " 2"])
+
+        library = [
+            {
+                "ComicID": str(i),
+                "ComicName": rng.choice([None, variant(title), title, title]),
+                "ComicSortName": rng.choice([None, title, variant(title)]),
+                "DynamicName": title.lower(),
+                "ComicYear": rng.choice([None, "", "1999", "2012", "2012"]),
+            }
+            for i, title in enumerate(self.TITLES * 4)
+        ]
+
+        def plain_score(name, years, series):
+            names = [series["ComicName"], series["ComicSortName"]]
+            names = names if any(names) else [series["DynamicName"]]
+            if years and series["ComicYear"] and years != {series["ComicYear"]}:
+                return 0.0
+            digits = re.findall(r"\d+", normalize_title(name))
+            return max(
+                (name_similarity(name, n) for n in names if n and re.findall(r"\d+", normalize_title(n)) == digits),
+                default=0.0,
+            )
+
+        matcher = importinbox._LibraryMatcher(library)
+        tied = 0
+        for _ in range(1500):
+            name = variant(rng.choice(self.TITLES))
+            years = rng.choice([set(), {"1999"}, {"2012"}, {"1999", "2012"}])
+            scores = [plain_score(name, years, series) for series in library]
+            best = max(scores)
+            ties = {series["ComicID"] for series, score in zip(library, scores, strict=True) if score == best > 0}
+            expected = (library[scores.index(best)] if best else None, best, ties)
+            assert matcher.best(name, years) == expected, (name, years)
+            tied += len(ties) > 1
+        assert tied > 100
 
 
 class TestGetScanProgress:

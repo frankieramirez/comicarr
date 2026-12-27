@@ -39,6 +39,7 @@ from comicarr.app.common.strings import filesafe
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues, storyarcs, weekly
 from comicarr.app.core.workers import start_background_thread
+from comicarr.app.metadata.cover_thumbs import remove_thumbs
 from comicarr.app.search.providers import effective_provider_plan, parse_provider_override
 from comicarr.app.series import location as series_locations
 from comicarr.app.series import queries as series_queries
@@ -273,6 +274,11 @@ def list_comics(ctx, limit=None, offset=None, name=None, kind=None, status=None)
     return [series_queries.with_library_cover_src(row) for row in series_queries.list_comics()]
 
 
+def list_comic_names(ctx):
+    """Every series as id, name and owned/total counts."""
+    return series_queries.list_comic_names()
+
+
 def get_comic_detail(ctx, comic_id):
     """Get a single comic with its issues and annuals."""
     rows, raw_override = series_queries.get_comic_with_override(comic_id)
@@ -458,6 +464,7 @@ def delete_comic(ctx, comic_id, delete_directory=False):
         logger.error("Unable to delete ComicID: %s. Error: %s" % (comic_id, e))
         return {"success": False, "error": "Unable to delete ComicID: %s" % comic_id}
 
+    remove_thumbs(getattr(ctx.config, "CACHE_DIR", None), comic_id)
     logger.fdebug(
         "[SERIES-DELETE] Successfully deleted %s (%s) [%s]" % (comic["ComicName"], comic["ComicYear"], comic_id)
     )
@@ -834,23 +841,23 @@ def unqueue_issue(ctx, issue_id, audit_identity):
 _SETTABLE_ISSUE_STATUSES = {"wanted": "Wanted", "skipped": "Skipped", "ignored": "Ignored", "archived": "Archived"}
 
 
-def set_issue_status(ctx, issue_id, status, audit_identity, entity_type=None):
-    """Set one issue/annual's operator status without any search side-effects."""
+def _parse_issue_status(status, entity_type):
+    """Return ``(canonical status, entity type or None, error or None)``."""
     canonical = _SETTABLE_ISSUE_STATUSES.get(str(status or "").strip().lower())
     if canonical is None:
-        return {
-            "success": False,
-            "status_code": 400,
-            "error": "status must be one of: %s" % ", ".join(sorted(_SETTABLE_ISSUE_STATUSES)),
-        }
+        return None, None, "status must be one of: %s" % ", ".join(sorted(_SETTABLE_ISSUE_STATUSES))
     normalized_type = str(entity_type or "").strip().lower()
     if normalized_type not in ("", "issue", "annual"):
-        return {
-            "success": False,
-            "status_code": 400,
-            "error": "entity_type must be 'issue' or 'annual'",
-        }
-    table = series_queries.find_issue_status_target(issue_id, normalized_type or None)
+        return None, None, "entity_type must be 'issue' or 'annual'"
+    return canonical, normalized_type or None, None
+
+
+def set_issue_status(ctx, issue_id, status, audit_identity, entity_type=None):
+    """Set one issue/annual's operator status without any search side-effects."""
+    canonical, normalized_type, error = _parse_issue_status(status, entity_type)
+    if error:
+        return {"success": False, "status_code": 400, "error": error}
+    table = series_queries.find_issue_status_target(issue_id, normalized_type)
     if table is None:
         return {"success": False, "status_code": 404, "error": "Issue not found: %s" % issue_id}
     if not series_queries.set_issue_status(issue_id, canonical, audit_identity, table=table):
@@ -861,6 +868,23 @@ def set_issue_status(ctx, issue_id, status, audit_identity, entity_type=None):
         "status": canonical,
         "entity_type": "annual" if table == "annuals" else "issue",
     }
+
+
+def bulk_set_issue_status(ctx, issue_ids, status, audit_identity, entity_type=None):
+    """Set one operator status on many issues/annuals; an unknown id fails alone."""
+    canonical, normalized_type, error = _parse_issue_status(status, entity_type)
+    if error:
+        return {"success": False, "status_code": 400, "error": error}
+    targets = series_queries.find_issue_status_targets(issue_ids, normalized_type)
+    updated = series_queries.set_issue_statuses(targets, canonical, audit_identity)
+    results = [
+        {"id": issue_id, "success": True}
+        if issue_id in updated
+        else {"id": issue_id, "success": False, "error": "Issue not found: %s" % issue_id}
+        for issue_id in issue_ids
+    ]
+    succeeded = sum(1 for result in results if result["success"])
+    return {"success": succeeded > 0, "updated": succeeded, "total": len(results), "results": results}
 
 
 def _wanted_issue_selection(issue_id):

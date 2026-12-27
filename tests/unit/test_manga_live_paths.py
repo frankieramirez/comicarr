@@ -211,6 +211,21 @@ def test_parse_kwargs_auto_passes_folder_bare_numbers():
     assert kwargs["volume_count"] == 72
 
 
+def test_a_manga_rescan_reads_folder_siblings_and_the_ledger_once():
+    from comicarr.app.manga import parse, rescan
+
+    names = ["Naruto %d.cbr" % number for number in range(1, 21)]
+    issues = [{"VolumeNumber": str(number)} for number in range(1, 23)]
+    with (
+        patch.object(parse, "collect_folder_bare_numbers", wraps=parse.collect_folder_bare_numbers) as siblings,
+        patch.object(parse, "ledger_counts_from_issues", wraps=parse.ledger_counts_from_issues) as ledger,
+    ):
+        parsed = rescan.parse_folder_files({"ComicName": "Naruto"}, names, issues=issues)
+
+    assert [result["volume_number"] for _path, result in parsed] == list(range(1, 21))
+    assert (siblings.call_count, ledger.call_count) == (1, 1)
+
+
 def test_searchforissue_passes_manga_numbers_to_search_init():
     """searchforissue() must supply the numbers manga search terms are built from.
 
