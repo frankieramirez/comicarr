@@ -26,7 +26,7 @@ import {
   pickNote,
   wantsProviderSearch,
 } from "@/lib/importPick";
-import { seriesCoverSrc } from "@/lib/series-utils";
+import { COVER_WIDTH, seriesCoverSrc } from "@/lib/series-utils";
 import { cn } from "@/lib/utils";
 import type {
   ImportBucket,
@@ -40,7 +40,7 @@ const FILES_SHOWN = 3;
 function CandidateCover({ candidate }: { candidate: ImportCandidate }) {
   const [failed, setFailed] = useState(false);
   const src = candidate.in_library
-    ? seriesCoverSrc(candidate.comic_id)
+    ? seriesCoverSrc(candidate.comic_id, COVER_WIDTH.ROW)
     : candidate.image;
   if (!src || failed) {
     return (
