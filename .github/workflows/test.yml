@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+# Release waits for the exact push SHA. Only supersede older PR runs.
+concurrency:
+  group: test-suite-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # ===========================================================================
   # Path detection (shared with CI)
