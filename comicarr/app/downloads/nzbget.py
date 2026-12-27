@@ -59,10 +59,32 @@ def _download_succeeded(status, retired):
 
 STILL_DOWNLOADING = "still_downloading"
 
+# Seconds to wait for NZBGet to answer a status call. It builds the whole
+# history before it sends the first byte, so this is above the 30 the other
+# clients get.
+STATUS_TIMEOUT = 60
+
+
+def _transport(url, timeout):
+    """The transport ``ServerProxy`` picks for this URL, with a socket timeout."""
+    base = xmlrpc.client.SafeTransport if url.startswith("https") else xmlrpc.client.Transport
+
+    class TimedTransport(base):
+        def make_connection(self, host):
+            connection = super().make_connection(host)
+            connection.timeout = timeout
+            return connection
+
+    return TimedTransport()
+
 
 class NZBGet(object):
-    def __init__(self):
+    def __init__(self, timeout=None):
+        """``timeout`` is for status calls only.
 
+        Adding an NZB waits without one: NZBGet may have accepted an upload
+        that timed out here, and the same release would then be sent again.
+        """
         if runtime.current().config.NZBGET_HOST[:5] == "https":
             protocol = "https"
             nzbget_host = runtime.current().config.NZBGET_HOST[8:]
@@ -111,7 +133,9 @@ class NZBGet(object):
 
         self.nzb_url = url % val
 
-        self.server = xmlrpc.client.ServerProxy(self.nzb_url)
+        self.server = xmlrpc.client.ServerProxy(
+            self.nzb_url, transport=None if timeout is None else _transport(self.nzb_url, timeout)
+        )
 
     def sender(self, filename, test=False):
         if runtime.current().config.NZBGET_PRIORITY:
@@ -181,7 +205,7 @@ class NZBGet(object):
             queueinfo = self.server.listgroups()
         except Exception as e:
             logger.warn("Error attempting to retrieve active queue listing: %s" % e)
-            return {"status": False}
+            return {"status": False, "unreachable": True}
         else:
             logger.fdebug("valid queue result returned. Analyzing...")
             queuedl = [qu for qu in queueinfo if str(qu["NZBID"]) == str(nzbid)]
@@ -191,13 +215,18 @@ class NZBGet(object):
 
             # The NZB monitor is one thread for every NZBGet job, so this looks
             # once and never waits: the monitor puts an unfinished job at the
-            # back of the line and checks the others first.
+            # back of the line and checks the others first. ``unfinished`` tells
+            # it which of those this same answer already covers.
             job = queuedl[0]
             logger.fdebug(
                 "NZBID %s is still in the NZBGet queue: status %s, %s of %s MB left"
                 % (nzbid, job.get("Status"), job.get("RemainingSizeMB"), job.get("FileSizeMB"))
             )
-            return {"status": STILL_DOWNLOADING, "failed": False}
+            return {
+                "status": STILL_DOWNLOADING,
+                "failed": False,
+                "unfinished": frozenset(str(qu["NZBID"]) for qu in queueinfo),
+            }
 
     def queuecheck(self, nzbid):
         """True when NZBGet still has the job in its active queue.

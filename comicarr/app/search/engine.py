@@ -1828,6 +1828,34 @@ def _search_source_for_issue(issueid, entity_type=None):
     return db.select_one(select(weekly).where(weekly.c.IssueID == issueid)), "pullwant", True
 
 
+def _queue_run_commands(commands, run_id, trigger):
+    """Queue one Wanted run's searches together and return how many were refused."""
+    from comicarr.app.search.commands import enqueue_search_commands
+
+    try:
+        failures = enqueue_search_commands(
+            commands,
+            trigger=trigger or "wanted_scan",
+            run_id=run_id,
+            scope_type="wanted_backlog",
+            scope_id="all",
+        )
+    except Exception as e:
+        failures = [(command, e) for command in commands]
+
+    failures_by_cause = {}
+    for command, error in failures:
+        failures_by_cause.setdefault((type(error).__name__, str(error)), []).append((command, error))
+    for (error_type, message), group in failures_by_cause.items():
+        command, error = group[0]
+        logger.error(
+            "[SEARCH] %s Wanted issue(s) could not be queued, starting with %s #%s [IssueID: %s]: %s: %s"
+            % (len(group), command.comicname, command.issuenumber, command.issueid, error_type, message),
+            exc_info=(type(error), error, error.__traceback__),
+        )
+    return len(failures)
+
+
 def searchforissue(
     issueid=None,
     new=False,
@@ -2104,6 +2132,8 @@ def searchforissue(
                         " Date-data in the database: %s" % (search_skip)
                     )
 
+                run_commands = []
+                series_by_id = {}
                 scan_results = sorted(results, key=itemgetter("StoreDate"), reverse=True)
                 if rsschecker:
                     rss_budget = PassBudget(PASS_RSS_WANTED)
@@ -2130,11 +2160,13 @@ def searchforissue(
                     try:
                         OneOff = False
                         storyarc_watchlist = False
-                        comic = db.select_one(
-                            _WANTED_SERIES.where(
-                                (comics.c.ComicID == result["ComicID"]) & (comics.c.ComicName != "None")
+                        if result["ComicID"] not in series_by_id:
+                            series_by_id[result["ComicID"]] = db.select_one(
+                                _WANTED_SERIES.where(
+                                    (comics.c.ComicID == result["ComicID"]) & (comics.c.ComicName != "None")
+                                )
                             )
-                        )
+                        comic = series_by_id[result["ComicID"]]
                         if all([comic is None, result["mode"] == "story_arc"]):
                             comic = db.select_one(
                                 select(storyarcs).where(
@@ -2271,23 +2303,21 @@ def searchforissue(
                                     runtime.current().search_tier_date,
                                 )
                             )
-                            from comicarr.app.search.commands import enqueue_search_command
+                            from comicarr.app.search.commands import SearchCommand, enqueue_search_command
 
-                            enqueue_search_command(
-                                {
-                                    "comicname": comicname,
-                                    "seriesyear": SeriesYear,
-                                    "issuenumber": result["Issue_Number"],
-                                    "issueid": result["IssueID"],
-                                    "comicid": result["ComicID"],
-                                    "booktype": booktype,
-                                    "entity_type": "annual" if result.get("mode") == "want_ann" else "issue",
-                                },
-                                trigger=acquisition_trigger or "wanted_scan",
-                                run_id=acquisition_run_id,
-                                scope_type="wanted_backlog" if acquisition_run_id else None,
-                                scope_id="all" if acquisition_run_id else None,
-                            )
+                            search_values = {
+                                "comicname": comicname,
+                                "seriesyear": SeriesYear,
+                                "issuenumber": result["Issue_Number"],
+                                "issueid": result["IssueID"],
+                                "comicid": result["ComicID"],
+                                "booktype": booktype,
+                                "entity_type": "annual" if result.get("mode") == "want_ann" else "issue",
+                            }
+                            if acquisition_run_id is not None:
+                                run_commands.append(SearchCommand.from_mapping(search_values))
+                                continue
+                            enqueue_search_command(search_values, trigger=acquisition_trigger or "wanted_scan")
                             queued_count += 1
                             continue
                         elif rsschecker:
@@ -2357,6 +2387,11 @@ def searchforissue(
 
                         logger.exception(tracebackline)
                         continue
+
+                if run_commands:
+                    refused = _queue_run_commands(run_commands, acquisition_run_id, acquisition_trigger)
+                    queued_count += len(run_commands) - refused
+                    error_count += refused
 
                 if rsschecker:
                     provider_list = provider_order()
