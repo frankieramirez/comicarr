@@ -28,6 +28,8 @@ from comicarr.app.main import CachedStaticFiles, create_app
 ROWS = [{"ComicID": str(i), "ComicName": "Series %d" % i} for i in range(500)]
 SCRIPT = b"console.log('comicarr');" * 200
 BR = b"stand-in for brotli bytes"
+# A fixed time: the default is the current second, which would differ between uses.
+GZ = gzip.compress(SCRIPT, mtime=0)
 INDEX = b"<!doctype html>" + b" " * 2000
 
 
@@ -37,7 +39,7 @@ def app(tmp_path):
     (dist / "assets").mkdir(parents=True)
     (dist / "index.html").write_bytes(INDEX)
     (dist / "assets" / "app.js").write_bytes(SCRIPT)
-    (dist / "assets" / "app.js.gz").write_bytes(gzip.compress(SCRIPT))
+    (dist / "assets" / "app.js.gz").write_bytes(GZ)
     (dist / "assets" / "app.js.br").write_bytes(BR)
     (dist / "assets" / "plain.js").write_bytes(SCRIPT)
     (tmp_path / "notes.txt").write_bytes(SCRIPT)
@@ -210,10 +212,11 @@ def test_a_compressing_proxy_does_not_compress_twice(app):
     "accept, coding, expected",
     [
         (None, None, SCRIPT),
-        ("gzip, deflate", "gzip", gzip.compress(SCRIPT)),
+        ("gzip, deflate", "gzip", GZ),
         ("gzip, deflate, br, zstd", "br", BR),
         ("gzip;q=0, br;q=0", None, SCRIPT),
     ],
+    ids=["no-header", "gzip", "br", "refused"],
 )
 def test_static_file_uses_the_built_copy(client, accept, coding, expected):
     _, plain_headers, _ = raw(client, "/assets/app.js")
