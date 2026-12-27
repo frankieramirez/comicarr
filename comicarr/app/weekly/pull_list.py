@@ -686,7 +686,7 @@ def pullitcheck(comic1off_name=None, comic1off_id=None, forcecheck=None, futurep
                     logger.fdebug("c_date : " + str(c_date) + " ... n_date : " + str(n_date))
                     recentchk = (n_date - c_date).days if c_date is not None else 0
                     logger.fdebug("recentchk: " + str(recentchk) + " days")
-                    chklimit = series_service.checkthepub(week["ComicID"])
+                    chklimit = series_service.publisher_recency_days(week["ComicPublisher"])
                     logger.fdebug("Check date limit set to : " + str(chklimit))
                     logger.fdebug(" ----- ")
                     if recentchk < int(chklimit) or week["ForceContinuing"] == 1:
@@ -1038,7 +1038,7 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
                     recentchk = None
                 else:
                     recentchk = (datetime.date.today() - c_date).days
-                chklimit = series_service.checkthepub(watch["ComicID"])
+                chklimit = series_service.publisher_recency_days(watch["ComicPublisher"])
                 is_recent = recentchk is not None and recentchk < int(chklimit)
                 if is_recent or watch["ForceContinuing"] == 1 or len(listit) > 0:
                     if watch["ForceContinuing"] == 1:

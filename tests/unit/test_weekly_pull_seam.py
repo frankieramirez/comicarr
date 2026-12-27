@@ -91,11 +91,12 @@ def _seed_pull_row(engine, **row):
 def _patch_match(monkeypatch, *, autowant, listed):
     config = MagicMock()
     config.ANNUALS_ON = False
+    config.BIGGIE_PUB = 55
+    config.INDIE_PUB = 75
     config.AUTOWANT_UPCOMING = autowant
     config.AUTO_MASS_ADD = False
     monkeypatch.setattr(runtime.current(), "config", config)
     monkeypatch.setattr(series_service, "listPull", lambda week, year: listed)
-    monkeypatch.setattr(series_service, "checkthepub", lambda comicid: 60)
     monkeypatch.setattr(search_service, "LoadAlternateSearchNames", lambda *_args: None)
     upcoming_update = MagicMock(return_value=None)
     monkeypatch.setattr(weeklypull.watchlist_match, "upcoming_update", upcoming_update, raising=False)

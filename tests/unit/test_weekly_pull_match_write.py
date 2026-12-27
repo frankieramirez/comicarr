@@ -91,10 +91,11 @@ def _seed(engine, recent, pull_comicid="160294", pull_issue="24"):
 def _patch_pull_job(monkeypatch, upcoming):
     config = MagicMock()
     config.ANNUALS_ON = False
+    config.BIGGIE_PUB = 55
+    config.INDIE_PUB = 75
     config.AUTOWANT_UPCOMING = False
     monkeypatch.setattr(runtime.current(), "config", config)
     monkeypatch.setattr(series_service, "listPull", lambda week, year: ["160294"])
-    monkeypatch.setattr(series_service, "checkthepub", lambda comicid: 60)
     monkeypatch.setattr(search_service, "LoadAlternateSearchNames", lambda *_args: None)
     monkeypatch.setattr(weeklypull.watchlist_match, "upcoming_update", MagicMock(return_value=upcoming), raising=False)
     monkeypatch.setattr(weeklypull.watchlist_match, "latest_update", MagicMock(), raising=False)

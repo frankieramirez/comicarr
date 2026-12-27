@@ -1705,22 +1705,24 @@ def updateComicLocation():
     return
 
 
+def publisher_recency_days(publisher):
+    """How long a series stays on the weekly watchlist after its latest issue."""
+    name = publisher.lower()
+    if any(major in name for major in ("marvel", "dc", "darkhorse")):
+        return runtime.current().config.BIGGIE_PUB
+    return runtime.current().config.INDIE_PUB
+
+
 def checkthepub(ComicID):
     from sqlalchemy import select
 
-    publishers = ["marvel", "dc", "darkhorse"]
     pubchk = db.select_one(select(comics).where(comics.c.ComicID == ComicID))
     if pubchk is None:
         logger.fdebug(
             "No publisher information found to aid in determining series..defaulting to base check of 55 days."
         )
         return runtime.current().config.BIGGIE_PUB
-    else:
-        for publish in publishers:
-            if publish in pubchk["ComicPublisher"].lower():
-                return runtime.current().config.BIGGIE_PUB
-
-        return runtime.current().config.INDIE_PUB
+    return publisher_recency_days(pubchk["ComicPublisher"])
 
 
 _havetotals_cache = None
