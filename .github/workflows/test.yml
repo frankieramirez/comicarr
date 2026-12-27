@@ -108,9 +108,10 @@ jobs:
             extra: mysql-pure
             database_url: mysql+pymysql://comicarr:comicarr@127.0.0.1:3306/comicarr
 
+    # An empty image disables the service. SQLite needs neither server.
     services:
       postgres:
-        image: postgres:16
+        image: ${{ matrix.dialect == 'postgresql' && 'postgres:16' || '' }}
         env:
           POSTGRES_DB: comicarr
           POSTGRES_USER: comicarr
@@ -120,7 +121,7 @@ jobs:
           --health-cmd "pg_isready -U comicarr -d comicarr"
           --health-interval 10s --health-timeout 5s --health-retries 5
       mysql:
-        image: mysql:8.4
+        image: ${{ matrix.dialect == 'mysql' && 'mysql:8.4' || '' }}
         env:
           MYSQL_DATABASE: comicarr
           MYSQL_USER: comicarr

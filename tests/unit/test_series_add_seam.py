@@ -33,6 +33,7 @@ from comicarr.app.metadata import service as metadata_service
 from comicarr.app.series import add as series_add
 from comicarr.app.series import add_workers, comic_add
 from comicarr.app.series import service as series_service
+from tests.query_count import count_statements
 
 MD_UUID = "aaaaaaaa-bbbb-cccc-dddd-onepiece01"
 MAL_ID = "13"
@@ -70,6 +71,52 @@ def library(tmp_path, monkeypatch):
 
 def _row(table, column, value):
     return db.select_one(select(table).where(column == value))
+
+
+@pytest.mark.parametrize(
+    "nostatus, expected",
+    [
+        ("True", ["Downloaded", None, "None", None]),
+        ("False", ["Downloaded", "Skipped", "Skipped", "Wanted"]),
+    ],
+)
+def test_storing_issue_metadata_reads_only_statuses_it_will_use(library, nostatus, expected):
+    with library.begin() as conn:
+        conn.execute(
+            issues.insert(),
+            [{"IssueID": str(i), "Status": status} for i, status in enumerate(["Downloaded", None, "None"])],
+        )
+
+    rows = [
+        {
+            "ComicID": "123",
+            "ComicName": "Example",
+            "IssueID": str(i),
+            "IssueName": "Updated",
+            "Issue_Number": str(i),
+            "Int_IssueNumber": i * 1000,
+            "IssueDate": "2025-01-01",
+            "ReleaseDate": "2025-01-01",
+            "SeriesStatus": "Active",
+            "DigitalDate": None,
+            "AltIssueNumber": None,
+            "ImageURL": None,
+            "ImageURL_ALT": None,
+        }
+        for i in range(4)
+    ]
+    # A repeated ID must see the first insert's status, even when this row is paused.
+    rows.append(dict(rows[-1], SeriesStatus="Paused"))
+    with count_statements(library) as sql:
+        series_add.store_issue_rows(rows, nostatus=nostatus)
+
+    stored = db.select_all(select(issues).order_by(issues.c.IssueID))
+    assert [row["Status"] for row in stored] == expected
+    assert all(row["IssueName"] == "Updated" for row in stored)
+    assert bool(stored[-1]["DateAdded"]) == (nostatus == "False")
+    reads = [stmt for stmt in sql.statements if stmt.startswith("SELECT")]
+    assert len(reads) == (len(rows) if nostatus == "False" else 0)
+    assert all("IssueName" not in stmt for stmt in reads)
 
 
 def test_add_series_metadata_only_stores_paused_series_and_skipped_issues(library, tmp_path, monkeypatch):
