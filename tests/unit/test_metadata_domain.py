@@ -12,8 +12,16 @@ import pytest
 from PIL import Image
 
 from comicarr.app.core.context import AppContext
+from comicarr.app.metadata import image_fetch
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.search import service as search_service
+
+
+@pytest.fixture(autouse=True)
+def _no_remembered_image_failures():
+    image_fetch.forget_failures()
+    yield
+    image_fetch.forget_failures()
 
 
 def _make_test_ctx(**overrides):
@@ -398,6 +406,21 @@ class TestImageFetch:
         assert is_allowed_image_url("https://evil.example/cover.jpg") is False
         assert is_allowed_image_url("https://evil.comicvine.gamespot.com/x.jpg") is False
         assert is_allowed_image_url("http://127.0.0.1/secret") is False
+
+    def test_image_url_keeps_the_path_and_fixes_the_origin(self):
+        from comicarr.app.metadata.image_fetch import normalize_allowed_image_url
+
+        cases = {
+            "https://comicvine.gamespot.com/a/x;y%20z.jpg?w=1&h=2#top": (
+                "https://comicvine.gamespot.com/a/x;y%20z.jpg?w=1&h=2"
+            ),
+            "http://uploads.mangadex.org/covers/x.jpg": "http://uploads.mangadex.org/covers/x.jpg",
+            "https://ComicVine.gamespot.com:8443//evil.example/x.jpg": (
+                "https://comicvine.gamespot.com//evil.example/x.jpg"
+            ),
+            "http://myanimelist.net/images/m/1.jpg": "https://cdn.myanimelist.net/images/m/1.jpg",
+        }
+        assert {url: normalize_allowed_image_url(url) for url in cases} == cases
 
     def test_is_allowed_image_url_accepts_allowlisted(self):
         from comicarr.app.metadata.image_fetch import ALLOWED_IMAGE_DOMAINS, is_allowed_image_url

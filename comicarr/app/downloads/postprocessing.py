@@ -74,6 +74,16 @@ def _mode(message):
     return message[0].get("mode")
 
 
+def _downloaded_here(item):
+    """True when Comicarr's own direct-download worker wrote and closed the file.
+
+    ``ddl`` alone does not say so: the process endpoint takes it from the
+    request body, and importing from Needs attention can name another folder.
+    Neither sends ``download_info``.
+    """
+    return item.get("ddl") is True and bool(item.get("download_info"))
+
+
 def _run_processor(item, *, outside=False):
     """Run the folder processor once and return its message, or None.
 
@@ -84,6 +94,7 @@ def _run_processor(item, *, outside=False):
     from comicarr.app.downloads import postprocess_match as postprocessor
     from comicarr.app.downloads.postprocess_pipeline import PostProcessRequest, process_download
 
+    deps = postprocessor.pipeline_deps()
     if outside:
         request = PostProcessRequest(
             "Manual Run", item["nzb_folder"], journal_release_key=item.get("journal_release_key")
@@ -98,7 +109,11 @@ def _run_processor(item, *, outside=False):
             ddl=item.get("ddl", False),
             journal_release_key=item.get("journal_release_key"),
         )
-    return process_download(request, match=postprocessor.match_folder, deps=postprocessor.pipeline_deps())
+        if _downloaded_here(item):
+            # Nothing is still writing the file, and stripping its issue tag
+            # makes it look just written.
+            deps = replace(deps, settle=lambda _path: None)
+    return process_download(request, match=postprocessor.match_folder, deps=deps)
 
 
 def _ran(message):
