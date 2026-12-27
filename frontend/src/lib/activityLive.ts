@@ -18,6 +18,12 @@ import type { ComicAddedDetail } from "@/types/events";
 /** Trailing window that collapses an event burst into one invalidation pass. */
 export const ACTIVITY_COALESCE_MS = 250;
 
+/** The library list is the largest payload, so a run of series events refetches it this often at most. */
+export const LIBRARY_REFRESH_MS = 2_000;
+
+/** Timeline rows read to work out what a tab missed while it had no stream. */
+export const CATCH_UP_LIMIT = 100;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -77,6 +83,32 @@ export function collateralKeys(event: TimelineEvent): string[][] {
     return [["wanted"]];
   }
   return [];
+}
+
+/**
+ * Events recorded after `since`, oldest first. Not `complete` when the page
+ * does not reach back to `since`, so more than these may have been missed.
+ */
+export function eventsSince(
+  newestFirst: TimelineEvent[],
+  since: TimelineEvent["event_id"] | null,
+): { events: TimelineEvent[]; complete: boolean } {
+  if (since === null) return { events: [], complete: false };
+  const seen = newestFirst.findIndex((event) => event.event_id === since);
+  const newer = seen === -1 ? newestFirst : newestFirst.slice(0, seen);
+  return { events: [...newer].reverse(), complete: seen !== -1 };
+}
+
+/** The first of these events, oldest first, whose subject is still in trouble at the end of them. */
+export function openTrouble(events: TimelineEvent[]): TimelineEvent | null {
+  const last = new Map(
+    events.map((event) => [`${event.subject_type}:${event.subject_id}`, event]),
+  );
+  return (
+    [...last.values()].find(
+      (event) => severityOf(event.status) === "action_required",
+    ) ?? null
+  );
 }
 
 /**

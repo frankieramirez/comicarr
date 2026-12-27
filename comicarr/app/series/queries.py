@@ -144,6 +144,12 @@ def list_comics():
     return db.select_all(stmt)
 
 
+def list_comic_names():
+    """List every series as what a name lookup shows, in :func:`list_comics` order."""
+    names = [column for column in COMICS_COLUMNS if column.name in ("ComicID", "ComicName", "Have", "Total")]
+    return db.select_all(select(*names).order_by(t_comics.c.ComicSortName))
+
+
 def list_comics_paginated(limit, offset=0, name=None, kind=None, status=None):
     """List comics with pagination, optionally filtered by name, kind and status.
 
