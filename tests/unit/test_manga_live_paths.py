@@ -151,8 +151,14 @@ def test_manga_check_searches_blended_targets_not_every_wanted_chapter():
         "MonitorMode": "blended",
     }
     issues = [
-        {"IssueID": "md-abc-ch1", "ChapterNumber": "1", "VolumeNumber": "1", "Status": "Wanted"},
-        {"IssueID": "md-abc-ch100", "ChapterNumber": "100", "VolumeNumber": None, "Status": "Wanted"},
+        {"ComicID": "md-abc", "IssueID": "md-abc-ch1", "ChapterNumber": "1", "VolumeNumber": "1", "Status": "Wanted"},
+        {
+            "ComicID": "md-abc",
+            "IssueID": "md-abc-ch100",
+            "ChapterNumber": "100",
+            "VolumeNumber": None,
+            "Status": "Wanted",
+        },
     ]
     with (
         patch.object(runtime.current(), "config", MagicMock(FAILED_DOWNLOAD_HANDLING=False, FAILED_AUTO=False)),

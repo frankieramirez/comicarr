@@ -275,7 +275,8 @@ def list_comics(ctx, limit=None, offset=None, name=None, kind=None, status=None)
 
 def get_comic_detail(ctx, comic_id):
     """Get a single comic with its issues and annuals."""
-    comic = [series_queries.with_library_cover_src(row) for row in series_queries.get_comic(comic_id)]
+    rows, raw_override = series_queries.get_comic_with_override(comic_id)
+    comic = [series_queries.with_library_cover_src(row) for row in rows]
     issue_rows = series_queries.get_issues(comic_id)
 
     annuals_on = getattr(ctx.config, "ANNUALS_ON", False) if ctx.config else False
@@ -306,7 +307,7 @@ def get_comic_detail(ctx, comic_id):
         projected_issues, manga_volumes, manga_progress = series_view(comic_id, projected_issues)
         manga = {"volumes": manga_volumes, "progress": manga_progress}
     summary = _issue_summary(projected_issues + projected_annuals)
-    override = parse_provider_override(series_queries.get_comic_provider_override(comic_id))
+    override = parse_provider_override(raw_override)
 
     return {
         "comic": comic,

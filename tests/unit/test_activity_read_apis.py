@@ -671,6 +671,30 @@ def test_open_work_counts_from_ledgers_not_narrative(activity_db):
     assert "activity_events" not in counts
 
 
+def test_status_counts_read_only_one_narrow_snapshot_of_open_work(activity_db, monkeypatch):
+    from comicarr.app.activity import queries
+    from tests.query_count import count_statements
+
+    with activity_db.begin() as conn:
+        _seed_open_work_count_fixtures(conn)
+        # Two open items with identical timestamps and multiple recoveries each.
+        # The third, terminal item also survived restarts but must not count.
+        conn.execute(acquisition_run_items.update().values(updated_at="2020-01-01T00:00:00+00:00", recovery_count=3))
+        conn.execute(pipeline_journal.update().values(updated_date="unreadable"))
+
+    items = queries.list_in_flight_items()
+    # The separate attention read can legitimately need journal payloads.
+    monkeypatch.setattr(queries, "read", lambda: SimpleNamespace(total=0, member_total=0))
+    with count_statements(activity_db) as sql:
+        counts = queries.get_open_work_counts()
+
+    assert counts["in_flight"] == len(items) == 3
+    assert counts["in_flight_stuck"] == sum(item["stuck"] for item in items) == 2
+    assert counts["recovery_pending"] == 2
+    assert sql.count == 1
+    assert "payload_json" not in sql.statements[0].lower()
+
+
 def test_list_in_flight_items_matches_open_work_count_rows(activity_db):
     """The listed rows are exactly the rows the in-flight count uses (#676)."""
     from comicarr.app.activity import queries

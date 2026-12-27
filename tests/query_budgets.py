@@ -26,15 +26,15 @@ fix the loop instead.
 BUDGETS = {
     # GET /api/series: the Library page.
     "library_list": 1,
-    # GET /api/series/{id}: series, issues, provider override, and for a
+    # GET /api/series/{id}: series with provider override, issues, and for a
     # manga series its recorded volumes (one read, whatever the volume count).
-    "series_detail": 4,
+    "series_detail": 3,
     # GET /api/wanted/series: wanted rows, search state, RSS pacing.
     "wanted_by_series": 3,
     # GET /api/wanted?comic_id=...&limit=50: one series expanded on Wanted.
     "wanted_issues": 3,
-    # GET /api/dashboard/library: totals, then manga, comic and magazine totals.
-    "dashboard_library": 4,
+    # GET /api/dashboard/library: library totals grouped by content kind.
+    "dashboard_library": 1,
     # GET /api/dashboard/activity: recent activity events.
     "dashboard_activity": 1,
     # GET /api/dashboard/upcoming: this week's pull, library store dates,

@@ -22,8 +22,9 @@ from sqlalchemy import event
 
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
-from comicarr.app.core.tables import comics, metadata, rssdb
+from comicarr.app.core.tables import comics, issues, manga_volumes, metadata, rssdb
 from comicarr.app.search.rss_feeds import mangaCheck, mangadexNewChapterCheck, nzbdbsearch
+from tests.query_count import count_statements
 
 # ---------------------------------------------------------------------------
 # Shared fixtures
@@ -200,9 +201,8 @@ class TestMangaCheckRssdb:
 
     def _run(self, mock_db, series_rows, chapters_by_series, search_init):
         mock_db.get_engine = get_engine
-        mock_db.select_all.side_effect = (
-            [series_rows] + [chapters_by_series[row["ComicID"]] for row in series_rows] + [[]]
-        )
+        chapters = [chapter for row in series_rows for chapter in chapters_by_series[row["ComicID"]]]
+        mock_db.select_all.side_effect = [series_rows, chapters, []]
         with (
             patch("comicarr.app.search.rss_feeds.series_service") as mock_helpers,
             patch("comicarr.app.search.engine.search_init", search_init),
@@ -232,6 +232,41 @@ class TestMangaCheckRssdb:
                     results.append((comic_id, nzbdbsearch(alt, args[1], comic_id, provider, args[2], None, False)))
 
         return MagicMock(side_effect=fake_search_init)
+
+    @pytest.mark.parametrize("size, reads", [(3, 3), (501, 5)])
+    def test_batches_rosters_and_keeps_volume_coverage_per_series(self, rss_db, size, reads):
+        ids = [f"md-series-{n}" for n in range(size)]
+        with rss_db.engine.begin() as conn:
+            conn.execute(comics.insert(), [_make_series(comic_id=key) for key in ids])
+            conn.execute(comics.insert().values(**_make_series(comic_id="md-paused", status="Paused")))
+            conn.execute(
+                issues.insert(),
+                [_make_chapter(comic_id=key, issue_id=key + "-ch100") for key in (ids[0], ids[-1], "md-paused")],
+            )
+            conn.execute(
+                manga_volumes.insert().values(
+                    VolumeID="owned",
+                    ComicID=ids[0],
+                    VolumeNumber="1",
+                    Status="Downloaded",
+                    LastChapter="100",
+                    updated_at="now",
+                )
+            )
+
+        with (
+            patch("comicarr.app.search.rss_feeds.series_has_rss_match", return_value=True),
+            patch("comicarr.app.search.rss_feeds.series_service.issue_status", return_value=False) as status,
+            patch("comicarr.app.search.engine.search_init") as search,
+            count_statements(rss_db.engine) as counter,
+        ):
+            mangaCheck()
+
+        assert counter.count == reads  # series plus issues and volumes per batch
+        status.assert_called_once_with(ids[-1] + "-ch100")
+        search.assert_called_once()
+        assert search.call_args.kwargs["ComicID"] == ids[-1]
+        assert search.call_args.args[5:8] == ("2026-01-01", "2026-01-01", ids[-1] + "-ch100")
 
     @patch("comicarr.app.search.rss_feeds.db")
     def test_series_with_no_rss_rows_is_skipped(self, mock_db, rss_db):

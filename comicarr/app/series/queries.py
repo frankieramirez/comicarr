@@ -173,6 +173,16 @@ def get_comic(comic_id):
     return db.select_all(stmt)
 
 
+def get_comic_with_override(comic_id):
+    """Read detail and search settings together, keeping raw JSON off the public rows."""
+    stmt = select(*COMICS_COLUMNS, t_comics.c.ProviderOverride).where(t_comics.c.ComicID == comic_id)
+    rows = db.select_all(stmt)
+    override = rows[0]["ProviderOverride"] if comic_id and rows else None
+    for row in rows:
+        del row["ProviderOverride"]
+    return rows, override
+
+
 def get_comic_for_delete(comic_id):
     """Get comic name/year/location for deletion confirmation."""
     return db.select_one(

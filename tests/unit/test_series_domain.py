@@ -118,6 +118,15 @@ def test_project_issue_state_is_canonical_and_evidence_backed(row, series_status
     assert projected["legacyStatus"] == row["status"]
 
 
+@pytest.mark.parametrize("location", [None, ""])
+def test_issues_without_a_path_skip_library_root_resolution(tmp_path, location):
+    from comicarr.app.acquisition import evidence
+
+    with patch.object(evidence, "resolve_library_root", wraps=evidence.resolve_library_root) as resolve:
+        assert evidence.has_verified_library_file(str(tmp_path), location) is False
+    resolve.assert_not_called()
+
+
 def test_explicit_skip_with_verified_file_keeps_intent_and_reports_owned(tmp_path):
     series_root = tmp_path / "Absolute Batman"
     series_root.mkdir()
@@ -226,8 +235,8 @@ def test_get_comic_detail_returns_backend_summary_for_issues_and_null_deleted_an
     (series_root / "001.cbz").write_text("comic")
     monkeypatch.setattr(
         series_service.series_queries,
-        "get_comic",
-        lambda _comic_id: [{"ComicID": "160294", "Status": "Active", "ComicLocation": str(series_root)}],
+        "get_comic_with_override",
+        lambda _comic_id: ([{"ComicID": "160294", "Status": "Active", "ComicLocation": str(series_root)}], None),
     )
     monkeypatch.setattr(
         series_service.series_queries,
@@ -239,7 +248,6 @@ def test_get_comic_detail_returns_backend_summary_for_issues_and_null_deleted_an
         "get_annuals",
         lambda _comic_id: [_state_row(id="annual", status="Archived")],
     )
-    monkeypatch.setattr(series_service.series_queries, "get_comic_provider_override", lambda _comic_id: None)
 
     result = series_service.get_comic_detail(_make_ctx(ANNUALS_ON=True), "160294")
 
