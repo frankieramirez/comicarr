@@ -20,7 +20,7 @@ from sqlalchemy import select
 import comicarr
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
-from comicarr.app.core.tables import comics, issues, metadata, rss_search_seen
+from comicarr.app.core.tables import annuals, comics, issues, metadata, rss_search_seen, storyarcs
 from comicarr.app.search.backlog import (
     PASS_RSS_WANTED,
     PassBudget,
@@ -300,6 +300,34 @@ def _seed_watchlist(*rows):
 def _seen_ids():
     with get_engine().connect() as conn:
         return {row.issue_id for row in conn.execute(select(rss_search_seen.c.issue_id))}
+
+
+def test_wanted_scan_keeps_first_eligible_source_per_issue_id(rss_watchlist, monkeypatch):
+    runtime.current().config.ANNUALS_ON = True
+    common = {"ComicID": "160294", "ComicName": "Absolute Batman", "Status": "Wanted"}
+    _seed_watchlist(
+        annuals.insert().values(**common, IssueID="1", ReleaseDate="2020-03-01"),
+        annuals.insert().values(**common, IssueID="2", ReleaseDate="2999-01-01"),
+        storyarcs.insert().values(**common, IssueID="1", IssueArcID="a", ReleaseDate="2020-02-01"),
+        storyarcs.insert().values(**common, IssueID="2", IssueArcID="b", ReleaseDate="2020-02-01"),
+        storyarcs.insert().values(**common, IssueID="", IssueArcID="c", ReleaseDate="2020-01-01"),
+        storyarcs.insert().values(**common, IssueID="", IssueArcID="d", ReleaseDate="2020-01-01"),
+        _wanted("1"),
+        _wanted("2"),
+        _wanted("3", release_date="2019-12-01"),
+    )
+    candidates = []
+
+    def capture(self, items, issue_id_of, recent=None):
+        candidates.extend((issue_id_of(row), row["mode"]) for row in items)
+        return []
+
+    monkeypatch.setattr(PassBudget, "select_candidates", capture)
+    rss_watchlist.search.searchforissue(rsschecker="yes")
+
+    # A future annual must not claim its ID before the released story arc.
+    assert candidates == [("1", "want_ann"), ("2", "story_arc"), ("", "story_arc"), ("3", "want")]
+    assert _seen_ids() == {"2"}
 
 
 def test_rss_scan_skips_when_a_pass_is_running_without_touching_searchlock(rss_watchlist):
