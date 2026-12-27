@@ -257,6 +257,10 @@ class FolderMatches:
     ``find_snatched(log)``, which returns the finished ``FolderMatches``. The
     legacy rules ran it after the arc-only files were placed, and the caller
     keeps that order.
+
+    ``unread`` holds the paths of files accepted because they had not changed
+    since an earlier scan read them. The caller checks each one before it
+    imports it.
     """
 
     library: tuple
@@ -269,6 +273,7 @@ class FolderMatches:
     comic_id: str | None
     log: str
     find_snatched: Callable | None = None
+    unread: frozenset = frozenset()
 
 
 class _Scan:
@@ -288,6 +293,7 @@ class _Scan:
         self.phase = "match"
         self.manual_list = []
         self.manual_arclist = []
+        self.unread = set()
 
     def _log(self, message):
         self.log += message + "\n"
@@ -316,6 +322,7 @@ class _Scan:
             comic_id=self.comicid,
             log=self.log,
             find_snatched=find_snatched,
+            unread=frozenset(self.unread),
         )
 
 
@@ -529,8 +536,17 @@ def match_folder(
                 else:
                     full_filename = os.path.join(fl["comiclocation"], fl["comicfilename"])
 
-            if os.path.isfile(full_filename):
-                condition_check = downloads_service.check_file_condition(full_filename)
+            # A folder scan meets the same files again and again. A tagged file is
+            # renamed below, which would lose track of the check it still needs.
+            if (
+                scan.nzb_name == "Manual Run"
+                and fl["issueid"] is None
+                and downloads_service.unchanged_since_it_passed(full_filename)
+            ):
+                logger.fdebug(f"{full_filename} has not changed since it passed its file condition check")
+                scan.unread.add(full_filename)
+            elif os.path.isfile(full_filename):
+                condition_check = downloads_service.check_and_remember(full_filename)
                 if condition_check["status"] is False:
                     logger.warn(
                         f"CRC Check: File {full_filename} failed condition check ({condition_check['quality']}).  Ignoring file."
