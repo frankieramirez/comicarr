@@ -2079,7 +2079,7 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
     sibling_names = [os.path.basename(path) for path in manga_files]
     series_issues = db.select_all(select(issues).where(issues.c.ComicID == comic_id))
     reconcile = PostProcessReconcileStage(totals=deps.totals, foundsearch=deps.foundsearch)
-    for filepath in manga_files:
+    for index, filepath in enumerate(manga_files):
         filename = os.path.basename(filepath)
         parsed = parse_in_series_context(
             filename,
@@ -2148,10 +2148,11 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
                     chapter,
                     getattr(runtime.current().config, "CHAPTER_DIGITS", 0),
                 )
-                # Two files of one release that pad to the same name would
-                # displace each other; the later one keeps its own name.
-                if padded in placed_names:
-                    logger.fdebug("%s %s is already placed in this run; keeping %s" % (module, padded, filename))
+                # Placement displaces a file of the same name, so a padded
+                # name already placed in this run, or still to be placed as
+                # another file's own name, is taken; this file keeps its own.
+                if padded != filename and (padded in placed_names or padded in sibling_names[index + 1 :]):
+                    logger.fdebug("%s %s is taken in this release; keeping %s" % (module, padded, filename))
                 else:
                     filename = padded
 

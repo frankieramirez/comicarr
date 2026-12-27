@@ -673,10 +673,17 @@ def test_a_manga_chapter_is_placed_and_marked_downloaded(tmp_path):
     }
 
 
-def test_chapter_digits_never_lets_two_files_of_one_release_share_a_name(tmp_path):
+@pytest.mark.parametrize(
+    "other, expected",
+    [
+        ("Chainsaw Man c165.cbz", ["Chainsaw Man c0165.cbz", "Chainsaw Man c165.cbz"]),
+        ("Chainsaw Man c0165.cbz", ["Chainsaw Man 165.cbz", "Chainsaw Man c0165.cbz"]),
+    ],
+)
+def test_chapter_digits_never_lets_two_files_of_one_release_share_a_name(tmp_path, other, expected):
     download = tmp_path / "download"
     download.mkdir()
-    for name in ("Chainsaw Man 165.cbz", "Chainsaw Man c165.cbz"):
+    for name in ("Chainsaw Man 165.cbz", other):
         (download / name).write_bytes(comic_archive())
     manga_root = tmp_path / "manga"
     with get_engine().begin() as conn:
@@ -708,10 +715,7 @@ def test_chapter_digits_never_lets_two_files_of_one_release_share_a_name(tmp_pat
     with patch.object(runtime.current(), "config", config):
         process_manga_download(run, Fakes().deps(manga_destination=str(manga_root)))
 
-    assert sorted(p.name for p in (manga_root / "Chainsaw Man").iterdir()) == [
-        "Chainsaw Man c0165.cbz",
-        "Chainsaw Man c165.cbz",
-    ]
+    assert sorted(p.name for p in (manga_root / "Chainsaw Man").iterdir()) == expected
 
 
 def test_manga_cleanup_does_not_treat_an_overlapping_series_folder_as_a_tagging_cache(tmp_path):
