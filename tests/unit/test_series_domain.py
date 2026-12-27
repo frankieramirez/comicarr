@@ -118,6 +118,15 @@ def test_project_issue_state_is_canonical_and_evidence_backed(row, series_status
     assert projected["legacyStatus"] == row["status"]
 
 
+@pytest.mark.parametrize("location", [None, ""])
+def test_issues_without_a_path_skip_library_root_resolution(tmp_path, location):
+    from comicarr.app.acquisition import evidence
+
+    with patch.object(evidence, "resolve_library_root", wraps=evidence.resolve_library_root) as resolve:
+        assert evidence.has_verified_library_file(str(tmp_path), location) is False
+    resolve.assert_not_called()
+
+
 def test_explicit_skip_with_verified_file_keeps_intent_and_reports_owned(tmp_path):
     series_root = tmp_path / "Absolute Batman"
     series_root.mkdir()
