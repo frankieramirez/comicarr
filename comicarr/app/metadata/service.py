@@ -9,6 +9,7 @@
 
 """Metadata lookups, artwork, and comic archive access."""
 
+import errno
 import json
 import os
 import re
@@ -445,28 +446,13 @@ def _do_manual_metatag(issueid, comicid=None, group=False):
 
 
 def _remove_empty_cache_dir(module, cache_dir):
-    """Delete the tagger's temporary directory once it is empty.
-
-    The directory may already be gone (the tagger or a concurrent cleanup removed
-    it); that is not an error and must not stop a bulk tagging run.
-    """
-    if not os.path.isdir(cache_dir):
-        logger.fdebug("%s Temporary cache directory already removed: %s" % (module, cache_dir))
-        return
-    try:
-        entries = os.listdir(cache_dir)
-    except FileNotFoundError:
-        # Removed between the isdir() check and here: already cleaned up.
-        logger.fdebug("%s Temporary cache directory already removed: %s" % (module, cache_dir))
-        return
-    if entries:
-        logger.fdebug("%s Temporary cache directory not empty, leaving it: %s" % (module, cache_dir))
-        return
-    logger.fdebug("%s Tidying up. Deleting temporary cache directory: %s" % (module, cache_dir))
     try:
         os.rmdir(cache_dir)
-    except Exception as e:
-        logger.warn("%s Unable to remove temporary directory %s: %s" % (module, cache_dir, e))
+    except FileNotFoundError:
+        return
+    except OSError as e:
+        if e.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+            logger.warn("%s Unable to remove temporary directory %s: %s" % (module, cache_dir, e))
 
 
 def _tag_each_issue(comicinfo, issueinfo):

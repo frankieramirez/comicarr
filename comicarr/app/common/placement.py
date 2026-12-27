@@ -30,6 +30,7 @@ import shutil
 import tempfile
 from dataclasses import dataclass
 from enum import Enum, auto
+from pathlib import Path
 
 log = logging.getLogger("comicarr")
 
@@ -114,6 +115,9 @@ def place(source, destination, purpose, *, on_existing, multiple=False, config=N
     mode = _resolve_mode(config, purpose, multiple)
     arc = purpose is Purpose.ARC
     softlink_type = _resolve_softlink_type(config, purpose)
+
+    if os.pardir in Path(destination).parts or os.path.basename(destination) in ("", "."):
+        _fail("invalid placement destination", purpose=purpose, mode=mode, source=source, destination=destination)
 
     if on_existing is OnExisting.SKIP:
         if os.path.isfile(destination):
@@ -224,9 +228,15 @@ def _apply(path, dst, *, purpose, mode, arc, softlink_type):
             _fail("copy failed: %s" % e, purpose=purpose, mode=mode, source=path, destination=dst, cause=e)
         return "copy", True, False
 
-    if mode == "move":
-        _move(path, dst, purpose=purpose, mode=mode)
-        return "move", False, False
+    # Softlink recovery can copy back from dst only after a successful move.
+    if mode == "move" or (mode == "softlink" and not arc):
+        try:
+            shutil.move(path, dst)
+        except Exception as e:
+            log.error("[MOVE] error : %s" % e)
+            _fail("move failed: %s" % e, purpose=purpose, mode=mode, source=path, destination=dst, cause=e)
+        if mode == "move":
+            return "move", False, False
 
     if mode == "hardlink":
         return _apply_hardlink(path, dst, purpose=purpose, mode=mode)
@@ -235,14 +245,6 @@ def _apply(path, dst, *, purpose, mode, arc, softlink_type):
         return _apply_softlink(path, dst, purpose=purpose, mode=mode, arc=arc, softlink_type=softlink_type)
 
     _fail("unsupported file operation: %r" % (mode,), purpose=purpose, mode=mode, source=path, destination=dst)
-
-
-def _move(path, dst, *, purpose, mode):
-    try:
-        shutil.move(path, dst)
-    except Exception as e:
-        log.error("[MOVE] error : %s" % e)
-        _fail("move failed: %s" % e, purpose=purpose, mode=mode, source=path, destination=dst, cause=e)
 
 
 def _apply_hardlink(path, dst, *, purpose, mode):
@@ -284,10 +286,6 @@ def _apply_hardlink(path, dst, *, purpose, mode):
 
 
 def _apply_softlink(path, dst, *, purpose, mode, arc, softlink_type):
-    if not arc:
-        # Only a successful move makes dst a safe source for link recovery.
-        _move(path, dst, purpose=purpose, mode=mode)
-
     try:
         if not arc:
             if os.path.lexists(path):

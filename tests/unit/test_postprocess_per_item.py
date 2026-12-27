@@ -222,6 +222,29 @@ def test_a_comic_issue_is_placed_reconciled_and_completed(library):
     assert "Post Processing SUCCESSFUL!" in run.log
 
 
+@pytest.mark.parametrize("mode", ["copy", "move"])
+def test_failed_tag_does_not_turn_a_monitored_folder_into_a_cache(library, mode):
+    download = library.download.rename(library.root / "comicarr_monitor")
+    source = download / "Saga 001.cbz"
+    source.write_bytes(b"issue one")
+    sibling = download / "Other 001.cbz"
+    sibling.write_bytes(b"another series")
+    _claim("rk-I1", "I1")
+    deps = Fakes().deps()
+    deps.tag_file.side_effect = None
+    deps.tag_file.return_value = "fail"
+    config = Config(ENABLE_META=True, CACHE_DIR=str(library.root), CHECK_FOLDER=str(download), FILE_OPTS=mode)
+    run = _run(download, nzb_name="Manual Run")
+    manual = {"ComicLocation": str(source), "ForcedMatch": False}
+    with patch.object(runtime.current(), "config", config):
+        result = process_comic_issue(PostProcessComicMatch("C1", "I1", "1", manual=manual), run, deps)
+
+    assert result.outcome == COMPLETED
+    assert (library.series_folder / source.name).read_bytes() == b"issue one"
+    assert sibling.read_bytes() == b"another series"
+    assert source.exists() == (mode == "copy")
+
+
 @pytest.mark.parametrize("manual", [False, True])
 @pytest.mark.parametrize("tagged", [False, True])
 def test_a_move_keeps_the_library_file_when_the_download_is_already_in_place(library, manual, tagged):

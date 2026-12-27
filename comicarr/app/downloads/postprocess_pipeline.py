@@ -471,7 +471,7 @@ class PostProcessCleanupStage:
         module = context.log_module
         if not os.listdir(tmp_folder):
             self._log.fdebug("%s Tidying up. Deleting original folder location : %s" % (module, tmp_folder))
-            shutil.rmtree(tmp_folder)
+            os.rmdir(tmp_folder)
             self._narrate("Removed temporary directory : %s" % tmp_folder)
             return
         target = os.path.join(tmp_folder, filename) if filename is not None else None
@@ -493,7 +493,7 @@ class PostProcessCleanupStage:
             return
         self._log.fdebug("%s Tidying up. Deleting original folder location : %s" % (module, tmp_folder))
         try:
-            shutil.rmtree(tmp_folder)
+            os.rmdir(tmp_folder)
         except Exception as e:
             self._log.warn("%s [%s] Unable to delete original folder location: %s" % (module, e, tmp_folder))
         else:
@@ -524,25 +524,17 @@ class PostProcessCleanupStage:
         odir = _tagger_cache_folder(context.cache_dir, odir)
         if odir is None or not os.path.isdir(odir):
             return
-        for name in os.listdir(odir):
-            try:
-                target = os.path.join(odir, name)
-                if context.is_placed_file(target):
-                    self._log.fdebug("%s Keeping placed file: %s" % (context.log_module, target))
-                    return
-                os.remove(target)
-            except OSError:
-                pass
-        if not os.listdir(odir):
-            self._log.fdebug("%s Tidying up. Deleting temporary cache directory : %s" % (context.log_module, odir))
-            shutil.rmtree(odir)
-            self._narrate("Removed temporary directory : %s" % odir)
-        else:
-            self._narrate("Failed to remove temporary directory: %s" % odir)
-            self._log.error(
-                "%s %s not empty. Skipping removal of temporary cache directory - this will either be caught in "
-                "further post-processing or have to be manually deleted." % (context.log_module, odir)
-            )
+        targets = [os.path.join(odir, name) for name in os.listdir(odir)]
+        if any(context.is_placed_file(path) for path in targets):
+            return
+        for path in targets:
+            if os.path.isfile(path) or os.path.islink(path):
+                os.remove(path)
+        if os.listdir(odir):
+            self._not_empty(context.log_module, odir)
+            return
+        os.rmdir(odir)
+        self._narrate("Removed temporary directory : %s" % odir)
 
 
 @dataclass(frozen=True)
@@ -1378,7 +1370,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
         logger.fdebug("%s odir: %s" % (module, odir))
         logger.fdebug("%s ofilename: %s" % (module, ofilename))
 
-    pcheck = "fail"
+    tag_folder = None
 
     if ml is None:
         subpath = odir
@@ -1490,8 +1482,8 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
             run.failed_files += 1
             return run.finish("stop")
         else:
-            odir = os.path.split(pcheck)[0]
-            ofilename = os.path.split(pcheck)[1]
+            odir, ofilename = os.path.split(pcheck)
+            tag_folder = odir
             ext = os.path.splitext(ofilename)[1]
             run.narrate("Sucessfully wrote metadata to .cbz - Continuing..")
             logger.info("%s Sucessfully wrote metadata to .cbz (%s) - Continuing.." % (module, ofilename))
@@ -1512,13 +1504,9 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     }
 
     if ml:
-        if pcheck == "fail":
+        if tag_folder is None:
             odir, ofilename = os.path.split(ml["ComicLocation"])
             orig_filename = ofilename
-        elif pcheck:
-            pass
-        else:
-            odir, orig_filename = os.path.split(ml["ComicLocation"])
         logger.fdebug("%s ofilename: %s" % (module, ofilename))
         if any([ofilename == odir, ofilename == odir[:-1], ofilename == ""]):
             run.narrate(
@@ -1594,8 +1582,8 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
         try:
             run.narrate("[%s] %s - to - %s" % (config.FILE_OPTS, src, dst))
             if disk_space.get_free_space(comlocation) is False:
-                if all([pcheck is not None, pcheck != "fail"]):
-                    run.tidy(odir, True, cacheonly=True)
+                if tag_folder:
+                    run.tidy(tag_folder, True, cacheonly=True)
                 raise OSError
             deps.place(src, dst, Purpose.SERIES, on_existing=OnExisting.UNGUARDED)
         except Exception as e:
@@ -1608,7 +1596,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
         run.journal(journal.MOVED, issue_id=issueid)
 
         if any([config.FILE_OPTS == "move", config.FILE_OPTS == "copy"]):
-            run.tidy(odir, True, filename=os.path.basename(orig_filename), placed_path=dst)
+            run.tidy(tag_folder, True, filename=os.path.basename(orig_filename), placed_path=dst)
     else:
         downtype = "PP"
         _log_rename(
@@ -1623,8 +1611,8 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
         logger.fdebug("%s[%s] %s ... to ... %s" % (module, config.FILE_OPTS, src, dst))
         try:
             if disk_space.get_free_space(comlocation) is False:
-                if all([pcheck != "fail", pcheck is not None]):
-                    run.tidy(odir, True, cacheonly=True)
+                if tag_folder:
+                    run.tidy(tag_folder, True, cacheonly=True)
                 raise OSError
             deps.place(src, dst, Purpose.SERIES, on_existing=OnExisting.UNGUARDED)
         except Exception as e:
@@ -1637,7 +1625,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
         run.journal(journal.MOVED, issue_id=issueid)
 
         if any([config.FILE_OPTS == "move", config.FILE_OPTS == "copy"]):
-            run.tidy(odir, True, subpath, filename=os.path.basename(orig_filename), placed_path=dst)
+            run.tidy(tag_folder, True, subpath, filename=os.path.basename(orig_filename), placed_path=dst)
 
     _enforce_permissions(module, config, deps, dst)
 
@@ -2525,9 +2513,6 @@ def place_arc_only_matches(run: PostProcessRun, deps: PostProcessItemDeps, manua
                 )
                 logger.info("grdst: %s" % grdst)
 
-                metaresponse = None
-                tagged = False
-
                 configured.crc(ofilename)
 
                 if runtime.current().config.CMTAG_START_YEAR_AS_VOLUME:
@@ -2536,6 +2521,7 @@ def place_arc_only_matches(run: PostProcessRun, deps: PostProcessItemDeps, manua
                     vol_label = ml["Volume"]
 
                 if not multiple_arcs:
+                    tag_folder = None
                     roders = db.select_all(
                         select(storyarcs.c.StoryArc, storyarcs.c.ReadingOrder).where(
                             and_(storyarcs.c.ComicID == ml["ComicID"], storyarcs.c.IssueID == issueid)
@@ -2590,9 +2576,7 @@ def place_arc_only_matches(run: PostProcessRun, deps: PostProcessItemDeps, manua
                                 % (module, filename_in_error)
                             )
                         else:
-                            odir = os.path.split(metaresponse)[0]
-                            ofilename = os.path.split(metaresponse)[1]
-                            tagged = True
+                            tag_folder, ofilename = os.path.split(metaresponse)
                             logger.info(
                                 "%s Sucessfully wrote metadata to .cbz (%s) - Continuing.." % (module, ofilename)
                             )
@@ -2600,17 +2584,8 @@ def place_arc_only_matches(run: PostProcessRun, deps: PostProcessItemDeps, manua
 
                             ai_metatag.after_tagging(metaresponse, issueid, pre_cmtag_info)
 
-                        # An untagged file keeps its own name, not its path.
-                        dfilename = ofilename if tagged else ml["Filename"]
-                    else:
-                        dfilename = ml["Filename"]
-
-                    if tagged:
-                        src_location = odir
-                        grab_src = os.path.join(src_location, ofilename)
-                    else:
-                        src_location = ofilename
-                        grab_src = ofilename
+                    dfilename = ofilename if tag_folder else ml["Filename"]
+                    grab_src = os.path.join(tag_folder, ofilename) if tag_folder else ofilename
 
                     logger.fdebug("%s Source Path : %s" % (module, grab_src))
 
@@ -2648,7 +2623,7 @@ def place_arc_only_matches(run: PostProcessRun, deps: PostProcessItemDeps, manua
                         readord = str(ml["ReadingOrder"])
                     dfilename = "%s-%s" % (readord, new_path_f)
 
-                grab_dst = os.path.join(grdst, dfilename)
+                grab_dst = os.path.join(grdst, os.path.basename(dfilename))
 
                 logger.fdebug("%s Destination Path : %s" % (module, grab_dst))
                 logger.fdebug("%s Source Path : %s" % (module, grab_src))
@@ -2670,8 +2645,8 @@ def place_arc_only_matches(run: PostProcessRun, deps: PostProcessItemDeps, manua
                 try:
                     checkspace = disk_space.get_free_space(grdst)
                     if checkspace is False:
-                        if all([metaresponse is not None, metaresponse != "fail"]):
-                            run.tidy(src_location, True, cacheonly=True)
+                        if tag_folder:
+                            run.tidy(tag_folder, True, cacheonly=True)
                         raise OSError
                     mult_count = False
                     if ml_cnt != multiple_arcs:
@@ -2702,7 +2677,7 @@ def place_arc_only_matches(run: PostProcessRun, deps: PostProcessItemDeps, manua
 
                 if any([runtime.current().config.FILE_OPTS == "move", runtime.current().config.FILE_OPTS == "copy"]):
                     if mult_count is False:
-                        run.tidy(src_location, True, filename=os.path.basename(orig_filename), placed_path=grab_dst)
+                        run.tidy(tag_folder, True, filename=os.path.basename(orig_filename), placed_path=grab_dst)
                     else:
                         logger.fdebug(
                             "Not deleting %s due to belonging to multiple arcs - will delete in subsequent pass(es)"
@@ -3099,7 +3074,7 @@ def process_snatched_match(run: PostProcessRun, deps: PostProcessItemDeps, tinfo
                     readingorder = rdorder
                 logger.fdebug("readingorder: %s" % (readingorder))
 
-                metaresponse = None
+                tag_folder = None
                 configured.crc(os.path.join(location, ofilename))
 
                 if (
@@ -3150,21 +3125,14 @@ def process_snatched_match(run: PostProcessRun, deps: PostProcessItemDeps, tinfo
                             % (module, filename_in_error)
                         )
                     else:
-                        odir = os.path.split(metaresponse)[0]
-                        ofilename = os.path.split(metaresponse)[1]
-                        os.path.splitext(metaresponse)[1]
+                        tag_folder, ofilename = os.path.split(metaresponse)
                         logger.info("%s Sucessfully wrote metadata to .cbz (%s) - Continuing.." % (module, ofilename))
                         run.narrate("Sucessfully wrote metadata to .cbz (%s) - proceeding..." % ofilename)
 
                         ai_metatag.after_tagging(metaresponse, issueid, pre_cmtag_info)
 
-                dfilename = ofilename
-                if metaresponse:
-                    src_location = odir
-                else:
-                    src_location = location
-
-                grab_src = os.path.join(src_location, ofilename)
+                dfilename = os.path.basename(ofilename)
+                grab_src = os.path.join(tag_folder or location or run.nzb_folder, ofilename)
                 run.narrate("Source Path : %s" % grab_src)
                 logger.info("%s Source Path : %s" % (module, grab_src))
 
@@ -3195,12 +3163,7 @@ def process_snatched_match(run: PostProcessRun, deps: PostProcessItemDeps, tinfo
                         dfilename = str(readord) + "-" + dfilename
                     else:
                         dfilename = ofilename
-                    grab_dst = os.path.join(grdst, dfilename)
-                else:
-                    grab_dst = os.path.join(grdst, dfilename)
-
-                if not os.path.exists(grab_dst) or grab_src == grab_dst:
-                    grab_dst = os.path.join(grdst, os.path.split(dfilename)[1])
+                grab_dst = os.path.join(grdst, os.path.basename(dfilename))
 
                 run.narrate("Destination Path : %s" % grab_dst)
 
@@ -3214,8 +3177,8 @@ def process_snatched_match(run: PostProcessRun, deps: PostProcessItemDeps, tinfo
                 try:
                     checkspace = disk_space.get_free_space(grdst)
                     if checkspace is False:
-                        if all([metaresponse != "fail", metaresponse is not None]):
-                            run.tidy(src_location, True, cacheonly=True)
+                        if tag_folder:
+                            run.tidy(tag_folder, True, cacheonly=True)
                         raise OSError
                     deps.place(grab_src, grab_dst, Purpose.SERIES, on_existing=OnExisting.UNGUARDED)
                 except Exception as e:
@@ -3226,7 +3189,7 @@ def process_snatched_match(run: PostProcessRun, deps: PostProcessItemDeps, tinfo
                 run.journal("moved", issue_id=issueid, issue_arc_id=issuearcid)
 
                 if any([runtime.current().config.FILE_OPTS == "move", runtime.current().config.FILE_OPTS == "copy"]):
-                    run.tidy(src_location, True, filename=os.path.basename(orig_filename), placed_path=grab_dst)
+                    run.tidy(tag_folder, True, filename=os.path.basename(orig_filename), placed_path=grab_dst)
 
                 completion = complete(
                     run.context,

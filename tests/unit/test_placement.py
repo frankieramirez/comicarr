@@ -68,6 +68,19 @@ def test_relocating_a_series_holding_always_moves_it(paths, file_opts):
     assert open(destination, "rb").read() == b"payload"
 
 
+def test_parent_traversal_is_refused_before_displacing_a_file(paths, tmp_path):
+    source, _ = paths
+    existing = tmp_path / "original.cbz"
+    existing.write_bytes(b"existing")
+    target = tmp_path / "dst" / ".." / existing.name
+
+    with pytest.raises(PlacementError):
+        place(source, str(target), Purpose.SERIES, on_existing=OnExisting.DISPLACE, config=FakeConfig())
+
+    assert os.path.isfile(source)
+    assert existing.read_bytes() == b"existing"
+
+
 class TestModeIsReadAtCallTime:
     def test_series_and_import_read_file_opts(self, paths):
         source, destination = paths

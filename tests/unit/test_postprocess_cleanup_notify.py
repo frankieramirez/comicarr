@@ -14,7 +14,7 @@ failure never undoes a completed release. Notification is sent once: only the
 call that wrote ``post_processed`` notifies, so a recovery re-run is silent.
 """
 
-import shutil
+import os
 import types
 
 import pytest
@@ -150,9 +150,13 @@ def test_metadata_cache_folder_goes_when_tagging_made_one(tmp_path):
     assert not cache.exists()
 
 
-def test_cleanup_keeps_a_placed_file_in_a_tagger_folder_but_removes_the_distinct_download(tmp_path):
+def test_cleanup_preserves_the_placement_folder_but_removes_the_distinct_download(tmp_path, monkeypatch):
     cache = tmp_path / "comicarr_tagged"
     cache.mkdir()
+    sibling = cache / "Saga 002.cbz"
+    sibling.write_bytes(b"another book")
+    listdir = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda path: sorted(listdir(path), reverse=True))
     placed = cache / "Saga 001.cbz"
     placed.write_bytes(b"tagged")
     download = tmp_path / "download"
@@ -164,6 +168,7 @@ def test_cleanup_keeps_a_placed_file_in_a_tagger_folder_but_removes_the_distinct
     stage.tidy(context, odir=str(cache), del_nzbdir=True, filename=placed.name)
 
     assert placed.read_bytes() == b"tagged"
+    assert sibling.read_bytes() == b"another book"
     assert not download.exists()
 
 
@@ -233,7 +238,7 @@ def test_cleanup_failure_is_narrated_not_raised(tmp_path, monkeypatch):
     def _boom(_path):
         raise OSError("device busy")
 
-    monkeypatch.setattr(shutil, "rmtree", _boom)
+    monkeypatch.setattr(os, "rmdir", _boom)
     stage, narrated = _stage()
 
     stage.tidy(_cleanup_context(folder), del_nzbdir=True, filename="Saga 001.cbz")
@@ -440,7 +445,7 @@ def test_cleanup_failure_leaves_the_release_completed(tmp_path, monkeypatch):
     def _boom(_path):
         raise OSError("device busy")
 
-    monkeypatch.setattr(shutil, "rmtree", _boom)
+    monkeypatch.setattr(os, "rmdir", _boom)
     cleanup, narrated = _stage()
     cleanup.tidy(_cleanup_context(folder), del_nzbdir=True, filename="Saga 001.cbz")
 

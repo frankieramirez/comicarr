@@ -104,13 +104,14 @@ def test_an_import_folder_inside_the_library_is_refused(tmp_path):
     ctx.config.apply_transaction.assert_not_called()
 
 
-def test_moving_the_library_onto_the_import_folder_is_refused(tmp_path):
+@pytest.mark.parametrize("key", ["destination_dir", "additional_check_folders"])
+def test_moving_a_protected_folder_onto_the_import_folder_is_refused(tmp_path, key):
     inbox = tmp_path / "inbox"
     inbox.mkdir()
     ctx = _ctx(destination="/old/library")
     ctx.config.IMPORT_DIR = str(inbox)
 
-    result = system_service.update_config(ctx, {"destination_dir": str(inbox)})
+    result = system_service.update_config(ctx, {key: str(inbox)})
 
     assert result["success"] is False
     assert "Import folder cannot be inside" in result["error"]

@@ -243,7 +243,10 @@ def test_startup_disables_an_inbox_overlapping_a_library_root(tmp_path, monkeypa
     assert cfg.IMPORT_DIR is None
 
 
-def test_cleanup_protects_a_completed_download_folder_even_if_the_inbox_is_disabled(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("additional", "with_inbox"), [(False, True), (True, True), (True, False)])
+def test_cleanup_protects_completed_downloads_even_if_the_inbox_is_disabled(
+    tmp_path, monkeypatch, additional, with_inbox
+):
     inbox = tmp_path / "inbox"
     inbox.mkdir()
     book = inbox / "user.cbz"
@@ -256,9 +259,10 @@ cleanup_strays = True
 [DDL]
 ddl_location = {inbox}
 [Import]
-import_dir = {inbox}
+import_dir = {inbox if with_inbox else ""}
 [PostProcess]
-check_folder = {inbox}""",
+check_folder = {tmp_path / "primary" if additional else inbox}
+additional_check_folders = {inbox if additional else ""}""",
     )
-    assert cfg.IMPORT_DIR is None
+    assert not cfg.IMPORT_DIR
     assert book.read_bytes() == b"unprocessed"

@@ -35,7 +35,7 @@ from operator import itemgetter
 from pathlib import Path
 
 from comicarr.app.common import numbers as common_numbers
-from comicarr.app.common.library_roots import configured_library_roots, import_folder_overlap
+from comicarr.app.common.library_roots import import_folder_overlap, protected_folders
 from comicarr.app.config.log_level import record_startup_argument, resolve_startup_log_level
 from comicarr.app.config.registry import REGISTRY, as_legacy_definitions
 from comicarr.app.core import db, encrypted, lifecycle, logger, runtime
@@ -63,8 +63,7 @@ def _cleanup_cache(settings):
         if settings.DDL_LOCATION and settings.DESTINATION_DIR:
             locations.append(settings.DDL_LOCATION)
 
-    roots = configured_library_roots(settings)
-    roots.extend((settings.STORYARC_LOCATION, settings.GRABBAG_DIR, settings.IMPORT_DIR, settings.CHECK_FOLDER))
+    roots = [*protected_folders(settings), settings.IMPORT_DIR]
     try:
         protected = {Path(path).resolve() for path in roots if path}
         locations = {Path(path).resolve() for path in locations if path}
