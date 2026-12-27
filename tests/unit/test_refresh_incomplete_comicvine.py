@@ -15,8 +15,10 @@ their statuses. Only the HTTP session and the file rescan are faked here; the
 client, the add and the refresh are the real ones.
 """
 
+import queue
 import re
 from collections import defaultdict
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -321,3 +323,71 @@ def test_a_new_series_cut_short_can_be_added_again(library):
     assert library.series_row()["Status"] == "Active", "Add missing series waits for Loading to clear"
     assert library.series_row()["ComicName"].startswith("Fetch failed"), "the marker that lets it be added again"
     assert library.emit.call_args.args[:2] == ("failed", SERIES)
+
+
+def _series_without_issues(publisher):
+    return _ComicVine._answer(
+        1,
+        "<count_of_issues>0</count_of_issues><description>x</description><first_issue></first_issue>"
+        "<image><super_url>i</super_url></image><issues></issues><name>Harbor Lights</name>"
+        "<publisher>%s</publisher><site_detail_url>https://cv.example/%s</site_detail_url>"
+        "<start_year>2004</start_year>" % (publisher, SERIES),
+    )
+
+
+def _make_stub(library):
+    """A series whose add never finished: no folder, no issues, still Loading."""
+    with library.engine.begin() as conn:
+        conn.execute(issues.delete())
+    library.set_series(Status="Loading", ComicLocation=None, LastUpdated=None, Have=None, Total=None)
+    library.config.DESTINATION_DIR = library.config.CACHE_DIR
+    library.config.FOLDER_FORMAT = "$Series ($Year)"
+
+
+@pytest.mark.parametrize("publisher", ["", "<id>1</id><name>Harbor</name>"], ids=["no-id-at-all", "publisher-only"])
+def test_a_stub_series_comicvine_lists_no_issues_for_finishes(library, publisher):
+    """These raised and left the series on Loading for good (#1775)."""
+    _make_stub(library)
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 0)
+    library.comicvine.fail = {"volume:%s" % SERIES: _series_without_issues(publisher)}
+
+    library.refresh()
+
+    assert library.series_row()["Status"] == "Active"
+    assert library.emit.call_args.args[:2] == ("refresh", "succeeded")
+
+
+def test_a_stub_series_recovers_after_a_rate_limited_refresh(library):
+    _make_stub(library)
+    library.comicvine.fail = {"volume:%s" % SERIES: RATE_LIMITED}
+    library.refresh()
+    assert library.series_row()["Status"] == "Active"
+    assert library.statuses() == {}
+
+    library.comicvine.fail = {}
+    library.refresh()
+
+    assert sum(library.statuses().values()) == 250
+
+
+def test_the_refresh_worker_reports_an_unexpected_error_with_its_traceback(library, monkeypatch):
+    def broken_refresh(*_args, **_kwargs):
+        return [][0]
+
+    logged = MagicMock()
+    monkeypatch.setattr(watchlist_refresh, "refresh_series_list", broken_refresh)
+    monkeypatch.setattr(watchlist_refresh.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(watchlist_refresh.logger, "error", logged)
+    maintenance = SimpleNamespace(
+        lease=lambda *_a, **_k: nullcontext(SimpleNamespace()), assert_lease_current=lambda _lease: None
+    )
+    commands = queue.Queue()
+    commands.put({"comicid": SERIES, "comicname": "Harbor Lights", "seriesyear": "2004"})
+    commands.put("exit")
+
+    watchlist_refresh.run_refresh_queue(commands, maintenance=maintenance)
+
+    message = logged.call_args.args[0]
+    assert SERIES in message
+    assert "in broken_refresh" in message
+    assert library.emit.call_args.args[:3] == ("refresh", "failed", SERIES)
