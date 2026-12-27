@@ -33,7 +33,7 @@ from comicarr.app.common import numbers as common_numbers
 from comicarr.app.common import strings as common_strings
 from comicarr.app.common.filesystem import is_path_within_allowed_dirs
 from comicarr.app.common.numbers import zero_suppression_prefix
-from comicarr.app.common.placement import OnExisting, Outcome, PlacementError, Purpose, is_same_file
+from comicarr.app.common.placement import OnExisting, Outcome, Purpose, place_under_free_name
 from comicarr.app.common.redaction import redacted_traceback
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues, snatched, storyarcs, weekly
@@ -2047,26 +2047,27 @@ def _manga_library_name(series, series_issues, filename, *, volume=None, chapter
     return name
 
 
-# How every name that Comicarr gives a manga file ends.
-_GIVEN_NAME = re.compile(r"\s[vc]\d+(?:\.\d+)?$", re.IGNORECASE)
+_NUMBER = re.compile(
+    r"[\s._-]+(?:(?:v|vol|volume|c|ch|chapter)[\s._-]*\d+(?:\.\d+)?(?![^\W_])|\d+(?:\.\d+)?$)", re.IGNORECASE
+)
 _LONGEST_NAME = 255  # bytes, on every common file system
 
 
-def _name_to_place_under(folder, filename):
-    """The name a manga file is written under before it gets its final one.
+def _another_name(filename, number):
+    """``filename`` with "(another file)" added.
 
-    That is its release name, so a retry replaces what an earlier attempt left.
-    A release may be called "Example v05" itself: under that name it could
-    replace a different, renamed book, so it gets one of its own. A name too
-    long for the addition is used as it is while nothing has it.
+    What makes it too long is cut from the text in front of the first volume or
+    chapter number, or from the end if that text is shorter than the cut.
     """
     stem, ext = os.path.splitext(filename)
-    if _GIVEN_NAME.search(stem) is None:
-        return filename
-    name = "%s (another file)%s" % (stem, ext)
-    if len(os.fsencode(name)) > _LONGEST_NAME and not os.path.lexists(os.path.join(folder, filename)):
-        return filename
-    return name
+    end = " (another file%s)%s" % (" %d" % number if number > 1 else "", ext)
+    room = _LONGEST_NAME - len(os.fsencode(end))
+    given = _NUMBER.search(stem)
+    front, rest = (stem[: given.start()], stem[given.start() :]) if given else (stem, "")
+    if len(os.fsencode(stem)) - room >= len(os.fsencode(front)):
+        front, rest = stem, ""
+    kept = os.fsencode(front)[: room - len(os.fsencode(rest))]
+    return kept.decode("utf-8", "ignore") + rest + end
 
 
 def _same_book(left, right):
@@ -2087,65 +2088,6 @@ def _same_book(left, right):
     except Exception as e:  # zipfile raises many kinds for a file it cannot read
         logger.fdebug("[MANGA] Comparing whole files, not pages: %s" % e)
     return filecmp.cmp(left, right, shallow=False)
-
-
-def _give_final_name(run, deps, placed, wanted):
-    """Rename a placed file to ``wanted`` and return its path.
-
-    It stays where it is when a different book has that name already.
-    """
-    try:
-        try:
-            _rename(deps, placed, wanted)
-        except PlacementError:
-            # Taken, or a file system without hard links.
-            if os.path.lexists(wanted) and not _same_book(placed, wanted):
-                logger.info(
-                    "%s [MANGA] %s is another file, keeping %s"
-                    % (run.module, os.path.basename(wanted), os.path.basename(placed))
-                )
-                return placed
-            os.replace(placed, wanted)
-    except OSError as e:
-        logger.warn("%s [MANGA] Unable to rename %s to %s [%s]" % (run.module, placed, os.path.basename(wanted), e))
-        return placed
-    return wanted
-
-
-def _remove_leftover_name(run, leftover, kept):
-    """Remove ``leftover`` if it is a second name of ``kept``.
-
-    The rename links the new name before it removes the old one, so a stop in
-    between leaves both. Both have to be listed: on a file system that ignores
-    case they can be one name. A symbolic link is not from here.
-    """
-    try:
-        names = os.listdir(os.path.dirname(kept))
-        if (
-            leftover != kept
-            and not os.path.islink(leftover)
-            and not os.path.islink(kept)
-            and all(os.path.basename(path) in names for path in (leftover, kept))
-            and is_same_file(leftover, kept)
-        ):
-            os.remove(leftover)
-    except OSError as e:
-        logger.warn("%s [MANGA] Unable to remove %s, a second name of %s [%s]" % (run.module, leftover, kept, e))
-
-
-def _repoint_softlink(run, link, target):
-    """With softlink the download is a link to the placed file: point it to ``target`` if that was renamed."""
-    if not os.path.islink(link) or os.path.exists(link):
-        return
-    fresh = os.path.join(os.path.dirname(link), ".comicarr-link")
-    try:
-        if os.path.islink(fresh):  # left by an attempt that was stopped here
-            os.remove(fresh)
-        # Replaced in one step, so a failure leaves the old link.
-        os.symlink(target, fresh)
-        os.replace(fresh, link)
-    except OSError as e:
-        logger.warn("%s [MANGA] Unable to link %s to %s [%s]" % (run.module, link, target, e))
 
 
 def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
@@ -2317,25 +2259,20 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
                 and _says_only(os.path.splitext(os.path.basename(pre_tag_path))[0], comicnzb, **number)
             ):
                 wanted = os.path.join(series_folder, _manga_library_name(comicnzb, series_issues, filename, **number))
-            released = os.path.join(series_folder, _name_to_place_under(series_folder, filename))
-            dst = wanted if is_same_file(filepath, wanted) else released
-
         try:
-            placement = deps.place(filepath, dst, Purpose.SERIES, on_existing=OnExisting.DISPLACE)
+            if rename_files:
+                names = [os.path.basename(wanted), filename, *(_another_name(filename, n) for n in range(1, 100))]
+                dst, placed = place_under_free_name(filepath, series_folder, names, same_book=_same_book)
+                filename = os.path.basename(dst)
+            else:
+                placement = deps.place(filepath, dst, Purpose.SERIES, on_existing=OnExisting.DISPLACE)
+                placed = placement.outcome is not Outcome.ALREADY_PLACED
         except Exception as e:
             run.log_placement_failure("place", filepath, dst, e)
             run.narrate("Failed to move/copy manga file: %s" % filename)
             continue
 
-        if rename_files:
-            if dst == wanted:
-                _remove_leftover_name(run, released, wanted)
-            else:
-                dst = _give_final_name(run, deps, dst, wanted)
-            filename = os.path.basename(dst)
-            _repoint_softlink(run, filepath, dst)
-
-        if placement.outcome is Outcome.ALREADY_PLACED:
+        if not placed:
             logger.fdebug("%s Manga file already placed, skipping placement: %s" % (module, filename))
         else:
             logger.info("%s Placed manga file: %s -> %s" % (module, filename, series_folder))

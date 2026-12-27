@@ -23,11 +23,14 @@ Failures always raise `PlacementError`. It subclasses `OSError` so callers that
 already catch `OSError` keep working unchanged.
 """
 
+import contextlib
 import errno
 import logging
 import os
 import shutil
 import tempfile
+import time
+import uuid
 from dataclasses import dataclass
 from enum import Enum, auto
 from pathlib import Path
@@ -35,6 +38,9 @@ from pathlib import Path
 log = logging.getLogger("comicarr")
 
 DISPLACED_SUFFIX = ".comicarr-displaced"
+
+# A copy is called this until it is complete.
+UNFINISHED_PREFIX = ".comicarr-import-"
 
 
 class Purpose(Enum):
@@ -472,12 +478,119 @@ def _place_refusing(source, destination, purpose, on_existing, *, mode):
     )
 
 
+def place_under_free_name(source, folder, names, *, same_book, config=None):
+    """Place a series file under the first of `names` that is free, once it is complete.
+
+    Only a file that `same_book(source, path)` accepts is replaced, under the
+    name it has. Returns the path and whether a file was placed: a second pass
+    over a hardlink has nothing to do. A failure leaves both sides as they were.
+    """
+    if config is None:
+        from comicarr.app.core import runtime
+
+        config = runtime.current().config
+
+    purpose = Purpose.SERIES
+    mode = _resolve_mode(config, purpose, False)
+    paths = [os.path.join(folder, name) for name in names]
+    if mode not in ("move", "copy", "hardlink", "softlink"):
+        _fail(
+            "unsupported file operation: %r" % (mode,), purpose=purpose, mode=mode, source=source, destination=paths[0]
+        )
+    for path in paths:
+        if is_same_file(source, path):
+            return path, False
+
+    _remove_unfinished_copies(folder)
+    present = next((path for path in paths if os.path.isfile(path) and _is_same_book(source, path, same_book)), None)
+    # Under this name the file is complete before it gets a real one.
+    fresh = os.path.join(folder, UNFINISHED_PREFIX + uuid.uuid4().hex)
+    try:
+        _link_or_copy(source, fresh, mode)
+        if present is not None:
+            os.replace(fresh, present)
+        placed = present or next((path for path in paths if _publish_if_free(fresh, path)), None)
+        if placed is None:
+            _fail("every name is taken", purpose=purpose, mode=mode, source=source, destination=paths[0])
+    finally:
+        try:
+            if os.path.lexists(fresh):
+                os.remove(fresh)
+        except OSError as e:
+            log.warning("Failed to clean up %s: %s" % (fresh, e))
+
+    if mode == "move":
+        try:
+            os.remove(source)
+        except OSError:
+            # A network disk can report an error although the file is gone.
+            if os.path.lexists(source):
+                if present is None:
+                    os.remove(placed)
+                raise
+    elif mode == "softlink":
+        link = os.path.join(os.path.dirname(source), UNFINISHED_PREFIX + uuid.uuid4().hex)
+        try:
+            os.symlink(placed, link)
+            os.replace(link, source)
+        except OSError as e:
+            log.warning("Unable to link %s to %s, so it stays a file: %s" % (source, placed, e))
+            with contextlib.suppress(OSError):
+                os.remove(link)
+    return placed, True
+
+
+def _is_same_book(source, path, same_book):
+    try:
+        return same_book(source, path)
+    except OSError as e:
+        log.warning("Unable to compare %s with %s, so it is left alone: %s" % (source, path, e))
+        return False
+
+
+def _link_or_copy(source, fresh, mode):
+    if mode != "copy":
+        try:
+            os.link(source, fresh)
+            return
+        except OSError as e:
+            # As in `_apply_hardlink`, only another disk turns a hardlink into a copy.
+            if mode == "hardlink" and e.errno != errno.EXDEV:
+                raise
+    shutil.copy2(source, fresh)
+
+
+def _publish_if_free(fresh, path):
+    """Give a complete file its name. False if the name is taken or too long."""
+    try:
+        os.link(fresh, path)
+    except OSError as e:
+        if is_same_file(fresh, path):
+            return True
+        if e.errno in (errno.EEXIST, errno.ENAMETOOLONG) or os.path.lexists(path):
+            return False
+        # A file system without hard links has no such step that also proves the name is free.
+        os.rename(fresh, path)
+    return True
+
+
+def _remove_unfinished_copies(folder):
+    """Remove what a process that was killed while copying left. A day old, so nothing is writing it."""
+    for name in os.listdir(folder):
+        path = os.path.join(folder, name)
+        try:
+            if name.startswith(UNFINISHED_PREFIX) and os.lstat(path).st_ctime < time.time() - 86400:
+                os.remove(path)
+        except OSError as e:
+            log.warning("Unable to remove the unfinished copy %s: %s" % (path, e))
+
+
 def _publish_copy(source, destination, *, purpose, mode):
     """Copy to a private file on the target filesystem, then publish atomically."""
     temporary_path = None
     try:
         descriptor, temporary_path = tempfile.mkstemp(
-            prefix=".comicarr-import-",
+            prefix=UNFINISHED_PREFIX,
             dir=os.path.dirname(destination),
         )
         os.close(descriptor)
@@ -524,7 +637,7 @@ def _publish_move(source, destination, *, purpose, mode):
                 )
 
             descriptor, temporary_path = tempfile.mkstemp(
-                prefix=".comicarr-import-",
+                prefix=UNFINISHED_PREFIX,
                 dir=os.path.dirname(destination),
             )
             os.close(descriptor)
