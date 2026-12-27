@@ -18,7 +18,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSeriesDetail } from "@/hooks/useSeries";
 import { formatDate, formatNumber } from "@/lib/intl";
-import { seriesCoverSrc } from "@/lib/series-utils";
+import { COVER_WIDTH, seriesCoverSrc } from "@/lib/series-utils";
 import type { Comic } from "@/types";
 import { MangaCoverageStrip } from "./MangaVolumes";
 
@@ -182,7 +182,7 @@ export function SeriesTitlePreview({
   /** The title link; it stays the way into the series. */
   children: ReactElement;
 }) {
-  const cover = seriesCoverSrc(comic.ComicID);
+  const cover = seriesCoverSrc(comic.ComicID, COVER_WIDTH.CARD);
   const [coverFailed, setCoverFailed] = useState(false);
   const wanted = Number(comic.Wanted) || 0;
   const latest = releaseDate(comic.LatestDate);

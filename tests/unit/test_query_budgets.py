@@ -45,6 +45,7 @@ DETAIL_SERIES = "s0000"
 
 ENDPOINTS = {
     "library_list": "/api/series",
+    "series_names": "/api/series/names",
     "series_detail": "/api/series/%s" % DETAIL_SERIES,
     "wanted_by_series": "/api/wanted/series",
     "wanted_issues": "/api/wanted?comic_id=%s&limit=50" % DETAIL_SERIES,
@@ -234,6 +235,15 @@ def test_counter_counts_each_statement_once(tmp_path):
     with engine.connect() as conn:
         conn.execute(text("SELECT 1"))
     assert counter.count == 3, "counting stops when the block exits"
+
+
+def test_series_names_are_the_library_list_with_fewer_fields(library_db):
+    library_db(SMALL)
+    with _client() as client:
+        library = client.get("/api/series").json()
+        names = client.get("/api/series/names").json()
+    assert len(names) == SMALL["series"]
+    assert names == [{key: row[key] for key in ("ComicID", "ComicName", "Total", "Have")} for row in library]
 
 
 def test_every_endpoint_has_a_budget():
