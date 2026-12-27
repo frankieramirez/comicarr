@@ -129,7 +129,19 @@ def _wanted_count():
 
 def list_comics():
     """List all comics ordered by sort name, each with its Wanted count."""
-    return db.select_all(select(*COMICS_COLUMNS, _wanted_count()).order_by(t_comics.c.ComicSortName))
+    # For the full library a correlated count can scan every Wanted issue once per series.
+    wanted = (
+        select(t_issues.c.ComicID, func.count().label("Wanted"))
+        .where(t_issues.c.Status == "Wanted")
+        .group_by(t_issues.c.ComicID)
+        .subquery()
+    )
+    stmt = (
+        select(*COMICS_COLUMNS, func.coalesce(wanted.c.Wanted, 0).label("Wanted"))
+        .select_from(t_comics.outerjoin(wanted, wanted.c.ComicID == t_comics.c.ComicID))
+        .order_by(t_comics.c.ComicSortName)
+    )
+    return db.select_all(stmt)
 
 
 def list_comics_paginated(limit, offset=0, name=None, kind=None, status=None):
