@@ -12,12 +12,15 @@
 import os
 import re
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import requests
+from anyio import CapacityLimiter
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -65,7 +68,7 @@ def renders(monkeypatch):
     return calls
 
 
-@pytest.mark.parametrize("width", [96, 240, 360])
+@pytest.mark.parametrize("width", [120, 240, 360])
 def test_a_width_gets_a_small_copy_made_once(client, cache, renders, width):
     source = _cover(cache / "1.jpg")
 
@@ -94,29 +97,28 @@ def test_other_widths_are_refused(client, cache, renders, width):
 
 def test_a_landscape_cover_still_fills_the_slot(client, cache):
     _cover(cache / "1.jpg", size=(1200, 800))
-    with Image.open(BytesIO(client.get("/api/metadata/art/1?w=96").content)) as img:
-        assert img.size == (216, 144)
+    with Image.open(BytesIO(client.get("/api/metadata/art/1?w=120").content)) as img:
+        assert img.size == (270, 180)
 
 
 def test_a_replaced_cover_is_shown_even_with_an_older_date(client, cache):
     source = cache / "1.jpg"
     _cover(source)
-    before = client.get("/api/metadata/art/1?w=96")
+    before = client.get("/api/metadata/art/1?w=120")
 
     Image.new("RGB", (640, 984), "red").save(source, "JPEG")
     os.utime(source, (1_000_000_000, 1_000_000_000))
-    after = client.get("/api/metadata/art/1?w=96", headers={"If-None-Match": before.headers["etag"]})
+    after = client.get("/api/metadata/art/1?w=120", headers={"If-None-Match": before.headers["etag"]})
 
     assert after.status_code == 200
     with Image.open(BytesIO(after.content)) as img:
-        assert img.getpixel((48, 70))[0] > 200
+        assert img.getpixel((60, 90))[0] > 200
 
 
-@pytest.mark.parametrize("url", ["/api/metadata/art/1", "/api/metadata/art/1?w=96"])
+@pytest.mark.parametrize("url", ["/api/metadata/art/1", "/api/metadata/art/1?w=120"])
 def test_an_unchanged_cover_is_not_sent_again(client, cache, url):
     _cover(cache / "1.jpg")
     first = client.get(url)
-    assert "stale-while-revalidate" in first.headers["cache-control"]
 
     again = client.get(url, headers={"If-None-Match": '"other", W/%s' % first.headers["etag"]})
 
@@ -129,7 +131,7 @@ def _truncate(path):
     open(path, "wb").write(data[: len(data) // 2])
 
 
-@pytest.mark.parametrize("case", ["small", "transparent", "rotated", "truncated", "bomb", "read-only folder"])
+@pytest.mark.parametrize("case", ["small", "transparent", "rotated", "truncated", "bomb", "disk full"])
 def test_the_cover_itself_is_served_when_no_copy_can_be_made(client, cache, monkeypatch, case):
     monkeypatch.setattr("PIL.ImageFile.LOAD_TRUNCATED_IMAGES", False)
     source = str(cache / "1.jpg")
@@ -148,15 +150,78 @@ def test_the_cover_itself_is_served_when_no_copy_can_be_made(client, cache, monk
     elif case == "bomb":
         monkeypatch.setattr(cover_thumbs, "MAX_SOURCE_PIXELS", 1000)
         monkeypatch.setattr(Image.Image, "resize", lambda *_a, **_k: pytest.fail("decoded an oversized image"))
-    elif case == "read-only folder":
-        monkeypatch.setattr(cover_thumbs.os, "replace", lambda *_a: (_ for _ in ()).throw(OSError("read-only")))
+    elif case == "disk full":
+        monkeypatch.setattr(cover_thumbs.os, "replace", lambda *_a: (_ for _ in ()).throw(OSError("no space")))
 
-    response = client.get("/api/metadata/art/1?w=96")
+    response = client.get("/api/metadata/art/1?w=120")
 
     assert response.status_code == 200
     assert response.content == open(source, "rb").read()
     folder = cache / cover_thumbs.THUMBS_FOLDER
     assert not folder.exists() or os.listdir(folder) == []
+
+
+def test_a_read_only_cache_costs_no_decoding(client, cache, monkeypatch, renders):
+    source = _cover(cache / "1.jpg")
+    monkeypatch.setattr(cover_thumbs.os, "access", lambda *_a: False)
+    assert client.get("/api/metadata/art/1?w=120").content == open(source, "rb").read()
+    assert renders == []
+
+
+def test_an_empty_copy_is_made_again(client, cache, renders):
+    source = _cover(cache / "1.jpg")
+    first = client.get("/api/metadata/art/1?w=120")
+    copy = cache / cover_thumbs.THUMBS_FOLDER / "1.120.jpg"
+    copy.write_bytes(b"")
+    stat = os.stat(source)
+    os.utime(copy, ns=(stat.st_mtime_ns, stat.st_mtime_ns))
+
+    assert client.get("/api/metadata/art/1?w=120").content == first.content
+    assert renders == [120, 120]
+
+
+def test_a_busy_server_sends_the_full_cover_instead_of_waiting(client, cache, monkeypatch):
+    source, other = _cover(cache / "1.jpg"), _cover(cache / "2.jpg")
+    monkeypatch.setattr(cover_thumbs, "_MAX_QUEUE_SECONDS", 0.05)
+    monkeypatch.setattr(cover_thumbs, "_generators", CapacityLimiter(1))
+    started, release = threading.Event(), threading.Event()
+    real = cover_thumbs._render
+
+    def render(path, width):
+        if path == other:
+            started.set()
+            release.wait(20)
+        return real(path, width)
+
+    monkeypatch.setattr(cover_thumbs, "_render", render)
+    with ThreadPoolExecutor(1) as pool:
+        slow = pool.submit(client.get, "/api/metadata/art/2?w=120")
+        try:
+            assert started.wait(10)
+            assert client.get("/api/metadata/art/1?w=120").content == open(source, "rb").read()
+        finally:
+            release.set()
+        assert slow.result().status_code == 200
+    assert len(client.get("/api/metadata/art/1?w=120").content) < os.path.getsize(source) / 2
+
+
+def test_a_copy_that_started_in_time_is_not_thrown_away(client, cache, monkeypatch):
+    source = _cover(cache / "1.jpg")
+    monkeypatch.setattr(cover_thumbs, "_MAX_QUEUE_SECONDS", 0.05)
+    real = cover_thumbs._render
+    monkeypatch.setattr(cover_thumbs, "_render", lambda *args: time.sleep(0.2) or real(*args))
+    assert len(client.get("/api/metadata/art/1?w=120").content) < os.path.getsize(source) / 2
+
+
+def test_copies_made_at_the_same_time_are_whole(client, cache):
+    source = _cover(cache / "1.jpg")
+    with ThreadPoolExecutor(8) as pool:
+        paths = list(pool.map(lambda _n: cover_thumbs.make_thumb(source, 120), range(24)))
+    folder = cache / cover_thumbs.THUMBS_FOLDER
+    assert set(paths) == {str(folder / "1.120.jpg")}
+    assert os.listdir(folder) == ["1.120.jpg"]
+    with Image.open(paths[0]) as img:
+        img.load()
 
 
 def test_deleting_a_series_deletes_its_small_covers_only(client, cache, monkeypatch):
@@ -172,7 +237,7 @@ def test_deleting_a_series_deletes_its_small_covers_only(client, cache, monkeypa
     result = series_service.delete_comic(SimpleNamespace(config=SimpleNamespace(CACHE_DIR=str(cache))), "1")
 
     assert result["success"] is True
-    assert sorted(os.listdir(cache / cover_thumbs.THUMBS_FOLDER)) == ["11.240.jpg", "11.360.jpg", "11.96.jpg"]
+    assert sorted(os.listdir(cache / cover_thumbs.THUMBS_FOLDER)) == ["11.120.jpg", "11.240.jpg", "11.360.jpg"]
     assert (cache / "1.jpg").exists()
 
 
@@ -198,17 +263,12 @@ def _answer(status, body=b""):
     )
 
 
-def test_a_refused_image_is_not_requested_again_for_a_while(provider, monkeypatch):
-    clock = [1000.0]
-    monkeypatch.setattr(image_fetch.time, "monotonic", lambda: clock[0])
-    provider.answer = lambda _url: _answer(404)
+def test_a_refused_image_is_found_as_soon_as_it_is_there(provider):
+    provider.answer = lambda _url: _answer(503)
     url = "https://comicvine.gamespot.com/a/gone.jpg"
     image_fetch.forget_failures()
+    assert [image_fetch.fetch_allowed_image(url) for _ in range(5)] == [None] * 5
 
-    assert [image_fetch.fetch_allowed_image(url) for _ in range(3)] == [None] * 3
-    assert len(provider.calls) == 1
-
-    clock[0] += image_fetch.REFUSED_URL_SECONDS
     provider.answer = lambda _url: _answer(200, b"image")
     assert image_fetch.fetch_allowed_image(url) == (b"image", "image/jpeg")
 
@@ -257,7 +317,7 @@ def test_covers_waiting_on_a_slow_host_leave_other_requests_running(client, cach
         thread.start()
     try:
         done = []
-        other = threading.Thread(target=lambda: done.append(client.get("/api/metadata/art/ready?w=96").status_code))
+        other = threading.Thread(target=lambda: done.append(client.get("/api/metadata/art/ready?w=120").status_code))
         other.start()
         other.join(10)
         assert done == [200]

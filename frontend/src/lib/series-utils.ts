@@ -3,10 +3,10 @@ import type { Comic } from "@/types";
 
 /**
  * The cover widths the server makes, in device pixels (`CoverWidth` in
- * `cover_thumbs.py`). On a 2x screen `ROW` is sharp up to 48px wide, `CARD` up
+ * `cover_thumbs.py`). On a 2x screen `ROW` is sharp up to 60px wide, `CARD` up
  * to 120px and `LARGE` up to 180px.
  */
-export const COVER_WIDTH = { ROW: 96, CARD: 240, LARGE: 360 } as const;
+export const COVER_WIDTH = { ROW: 120, CARD: 240, LARGE: 360 } as const;
 type CoverWidth = (typeof COVER_WIDTH)[keyof typeof COVER_WIDTH];
 
 /**

@@ -83,10 +83,10 @@ describe("SeriesTable", () => {
 
     expect(
       screen.getByRole("img", { name: "One Piece" }).getAttribute("src"),
-    ).toBe("/api/metadata/art/md-onepiece?w=96");
+    ).toBe("/api/metadata/art/md-onepiece?w=120");
     expect(
       screen.getByRole("img", { name: "Naruto" }).getAttribute("src"),
-    ).toBe("/api/metadata/art/mal-13?w=96");
+    ).toBe("/api/metadata/art/mal-13?w=120");
   });
 
   it("opens the chapter and volume breakdown from the Have count", async () => {

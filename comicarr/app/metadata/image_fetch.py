@@ -32,30 +32,22 @@ ALLOWED_IMAGE_CONTENT_TYPES = {
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 _CHUNK_SIZE = 64 * 1024
 
-# A page asks for the same missing covers on every visit, so a refused URL and
-# an unreachable host are remembered for a short while.
-REFUSED_URL_SECONDS = 300
+# One page can ask for dozens of covers from a host that does not answer, and
+# each try takes seconds, so an unreachable host is left alone for a short while.
 UNREACHABLE_HOST_SECONDS = 60
 _HOST_FAILURES_TO_SKIP = 3
-_MAX_REFUSED_URLS = 5000
-_refused_urls = {}
 _host_failures = {}
 
 
 def forget_failures():
-    """Try every image URL and host again."""
-    _refused_urls.clear()
+    """Try every image host again."""
     _host_failures.clear()
 
 
-def _should_skip(url, host):
-    """Return whether this URL or its host failed too recently to try again."""
+def _is_unreachable(host):
+    """Return whether this host failed too often and too recently to try again."""
     failures, failed_at = _host_failures.get(host, (0, 0))
-    now = time.monotonic()
-    if failures >= _HOST_FAILURES_TO_SKIP and now - failed_at < UNREACHABLE_HOST_SECONDS:
-        return True
-    refused_at = _refused_urls.get(url)
-    return refused_at is not None and now - refused_at < REFUSED_URL_SECONDS
+    return failures >= _HOST_FAILURES_TO_SKIP and time.monotonic() - failed_at < UNREACHABLE_HOST_SECONDS
 
 
 def normalize_allowed_image_url(url):
@@ -98,7 +90,7 @@ def fetch_allowed_image(url):
 
     Returns (content_bytes, content_type) or None on any failure.
     Streams the body and aborts once MAX_IMAGE_BYTES would be exceeded.
-    Failures are remembered briefly, and the same request is then not repeated.
+    A host that keeps failing to answer is skipped for a minute.
     """
     request_url = normalize_allowed_image_url(url)
     if request_url is None:
@@ -106,8 +98,8 @@ def fetch_allowed_image(url):
         return None
 
     host = urlsplit(request_url).hostname
-    if _should_skip(request_url, host):
-        logger.fdebug("[METADATA-artwork] Skipping recently failed image: %s" % url)
+    if _is_unreachable(host):
+        logger.fdebug("[METADATA-artwork] Skipping image, its host is not answering: %s" % url)
         return None
 
     try:
@@ -118,10 +110,6 @@ def fetch_allowed_image(url):
         return None
 
     _host_failures.pop(host, None)
-    if image is None:
-        if len(_refused_urls) >= _MAX_REFUSED_URLS:
-            _refused_urls.clear()
-        _refused_urls[request_url] = time.monotonic()
     return image
 
 

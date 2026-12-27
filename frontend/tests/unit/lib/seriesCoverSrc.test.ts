@@ -24,7 +24,7 @@ describe("seriesCoverSrc", () => {
 
   it("asks for a small copy when given a width", () => {
     expect(seriesCoverSrc("mal-13", COVER_WIDTH.ROW)).toBe(
-      "/api/metadata/art/mal-13?w=96",
+      "/api/metadata/art/mal-13?w=120",
     );
   });
 });

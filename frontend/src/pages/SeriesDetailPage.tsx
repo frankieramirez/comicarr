@@ -99,11 +99,7 @@ import type {
 } from "@/types";
 import { isNotFoundError } from "@/lib/api";
 import { displayComicDate, pickComicDate } from "@/lib/format";
-import {
-  COVER_WIDTH,
-  seriesCoverSrc,
-  seriesSyncLabel,
-} from "@/lib/series-utils";
+import { seriesCoverSrc, seriesSyncLabel } from "@/lib/series-utils";
 import { GRID_LIST_HEADER } from "@/components/data-table/gridColumns";
 
 type IssueFilter =
@@ -588,7 +584,7 @@ export default function SeriesDetailPage() {
   const isPaused = comic.Status?.toLowerCase() === "paused";
   const allowPacks = comic.AllowPacks === 1 || comic.AllowPacks === "1";
   const ignoreType = Boolean(comic.IgnoreType);
-  const coverSrc = seriesCoverSrc(comic.ComicID, COVER_WIDTH.LARGE);
+  const coverSrc = seriesCoverSrc(comic.ComicID);
 
   const handleSearchSettingChange = async (
     setting: "allowPacks" | "ignoreType",

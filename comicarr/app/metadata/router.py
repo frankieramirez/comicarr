@@ -30,13 +30,10 @@ from comicarr.app.metadata.image_fetch import fetch_allowed_image
 
 router = APIRouter(prefix="/api/metadata", tags=["metadata"])
 
-# A cover is fetched from its provider while the request waits. The waiters
-# hold no worker thread, so a slow image host cannot stop other requests.
-_provider_fetches = CapacityLimiter(10)
-
-# The browser shows its copy at once and checks for a new one behind it, so a
-# replaced cover appears on the next view and a visit never waits for covers.
-_COVER_CACHE = "private, max-age=60, stale-while-revalidate=604800"
+# A cover is fetched from its provider while the request waits. These fetches
+# have their own limit, so a slow image host cannot use up the worker threads
+# that every other request needs.
+_provider_fetches = CapacityLimiter(40)
 
 
 @router.get("/comic/{comic_id}", dependencies=[Depends(require_session)])
@@ -76,12 +73,11 @@ async def get_artwork(
     response = FileResponse(
         image_path,
         media_type="image/jpeg",
-        headers={"Cache-Control": _COVER_CACHE},
         stat_result=await to_thread.run_sync(os.stat, image_path),
     )
     etag = response.headers["etag"]
     if etag in [tag.strip().removeprefix("W/") for tag in request.headers.get("if-none-match", "").split(",")]:
-        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": _COVER_CACHE})
+        return Response(status_code=304, headers={"ETag": etag})
     return response
 
 

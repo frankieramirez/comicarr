@@ -21,23 +21,26 @@ from enum import IntEnum
 from io import BytesIO
 from uuid import uuid4
 
-from anyio import CapacityLimiter, to_thread
+from anyio import CapacityLimiter, move_on_after, to_thread
 from PIL import ExifTags, Image
 
 from comicarr.app.core import logger
 
 THUMBS_FOLDER = "cover_thumbs"
-MAX_SOURCE_PIXELS = 40_000_000
+MAX_SOURCE_PIXELS = 16_000_000
 
 # Decoding is CPU work, and one page can ask for dozens of covers at once. The
 # waiters hold no worker thread, so other requests keep running.
 _generators = CapacityLimiter(2)
 
+# A server too busy to start a copy in this time sends the full cover instead.
+_MAX_QUEUE_SECONDS = 1
+
 
 class CoverWidth(IntEnum):
     """The slot widths a cover can be asked for, in device pixels."""
 
-    ROW = 96
+    ROW = 120
     CARD = 240
     LARGE = 360
 
@@ -51,7 +54,9 @@ def _fresh_thumb(cover_path, width):
     """Return the stored copy when it was made from the cover as it is now."""
     thumb = _thumb_path(cover_path, width)
     with suppress(OSError):
-        if os.stat(thumb).st_mtime_ns == os.stat(cover_path).st_mtime_ns:
+        stored = os.stat(thumb)
+        # A power cut can leave a new file empty.
+        if stored.st_size and stored.st_mtime_ns == os.stat(cover_path).st_mtime_ns:
             return thumb
     return None
 
@@ -80,11 +85,15 @@ def make_thumb(cover_path, width):
     temp = None
     try:
         before = os.stat(cover_path)
+        thumb = _thumb_path(cover_path, width)
+        folder = os.path.dirname(thumb)
+        os.makedirs(folder, exist_ok=True)
+        # Without this, a read-only cache would pay for the copy on every request.
+        if not os.access(folder, os.W_OK):
+            return cover_path
         data = _render(cover_path, width)
         if data is None:
             return cover_path
-        thumb = _thumb_path(cover_path, width)
-        os.makedirs(os.path.dirname(thumb), exist_ok=True)
         temp = "%s.%s.tmp" % (thumb, uuid4().hex)
         with open(temp, "wb") as f:
             f.write(data)
@@ -104,7 +113,9 @@ async def sized_cover(cover_path, width):
     thumb = await to_thread.run_sync(_fresh_thumb, cover_path, width)
     if thumb:
         return thumb
-    return await to_thread.run_sync(make_thumb, cover_path, width, limiter=_generators)
+    with move_on_after(_MAX_QUEUE_SECONDS):
+        return await to_thread.run_sync(make_thumb, cover_path, width, limiter=_generators)
+    return cover_path
 
 
 def remove_thumbs(cache_dir, comic_id):
