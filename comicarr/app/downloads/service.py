@@ -2064,7 +2064,7 @@ def nzb_monitor(queue):
                         nz = sabnzbd.SABnzbd(item)
                         nzstat = nz.processor()
                     elif route == "nzbget" or (not route and runtime.current().use_nzbget is True):
-                        nz = nzbget.NZBGet()
+                        nz = nzbget.NZBGet(timeout=nzbget.STATUS_TIMEOUT)
                         nzstat = nz.processor(item)
                     else:
                         logger.warn("There is no matching NZB completed-download handler for route=%s." % route)
@@ -2424,6 +2424,26 @@ def _cdh_record_terminal_outcome(item, nzstat, readd=False):
     return False
 
 
+def _bring_forward_unlisted(queue, unfinished):
+    """Move work that NZBGet did not list as unfinished to the front of ``queue``.
+
+    Returns whether there is any. A job that was in neither the queue nor the
+    history last time keeps its place, so jobs deleted in NZBGet do not add
+    requests. This only changes the order: the monitor still asks NZBGet about
+    each job before it acts on it.
+    """
+
+    def keeps_its_place(work):
+        return isinstance(work, dict) and (str(work.get("NZBID")) in unfinished or work.get("_not_found"))
+
+    with queue.mutex:
+        waiting = list(queue.queue)
+        first = [work for work in waiting if not keeps_its_place(work)]
+        queue.queue.clear()
+        queue.queue.extend(first + [work for work in waiting if keeps_its_place(work)])
+    return bool(first)
+
+
 def _cdh_monitor_owned(queue, item, nzstat, readd=False):
 
     known_nzb_id = item.get("nzo_id") or item.get("NZBID")
@@ -2433,11 +2453,15 @@ def _cdh_monitor_owned(queue, item, nzstat, readd=False):
         if runtime.current().use_sabnzbd is True:
             runtime.current().return_nzb_queue.put(item)
     elif nzstat["status"] == nzbget.STILL_DOWNLOADING:
-        # Back of the line: the monitor checks the other jobs, then this one again.
-        time.sleep(10)
+        # Back of the line. The answer lists every unfinished job, so go on
+        # without a wait when it shows that another one may have finished.
+        item.pop("_not_found", None)
+        if not _bring_forward_unlisted(queue, nzstat.get("unfinished", ())):
+            time.sleep(10)
         runtime.current().nzb_queue.put(item)
     elif nzstat["status"] is False:
         logger.info("Download %s failed. Requeue NZB to check later..." % known_nzb_id)
+        item["_not_found"] = not nzstat.get("unreachable")
         time.sleep(5)
         if item not in queue.queue:
             runtime.current().nzb_queue.put(item)
