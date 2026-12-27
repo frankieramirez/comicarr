@@ -23,6 +23,7 @@ from sqlalchemy import create_engine, select
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import comics, issues, metadata
 from comicarr.app.series import folder_rescan, rescan
+from tests.query_count import count_statements
 
 
 def _config():
@@ -110,6 +111,51 @@ def test_a_file_that_appears_marks_its_wanted_issue_downloaded(engine, tmp_path)
     assert rows["wiz-1"]["ComicSize"] == str(len(b"issue one"))
     assert rows["wiz-2"]["Status"] == "Wanted"
     assert _have(engine) == 1
+
+
+@pytest.mark.parametrize(
+    ("number", "missing_number", "forced", "matched"),
+    [("1", False, False, "new"), ("0", False, False, "new"), ("1", True, False, "old"), ("1", False, True, "old")],
+)
+def test_duplicate_numbers_match_by_year_unless_missing_or_forced(
+    engine, tmp_path, number, missing_number, forced, matched
+):
+    folder = tmp_path / "Wizard (1991)"
+    folder.mkdir()
+    filename = f"Wizard {int(number):03} (1992).cbz"
+    (folder / filename).write_bytes(b"issue")
+    _seed_comic(engine, folder, issue_rows=[("old", number, "Wanted", None), ("new", number, "Wanted", None)])
+    with engine.begin() as conn:
+        conn.execute(
+            issues.update().where(issues.c.IssueID == "old").values(IssueDate="1991-01-01", forced_file=forced)
+        )
+        conn.execute(issues.update().where(issues.c.IssueID == "new").values(IssueDate="1992-01-01"))
+        if missing_number:
+            # SQL COUNT(Int_IssueNumber) did not treat repeated NULLs as duplicates.
+            conn.execute(issues.update().values(Int_IssueNumber=None))
+
+    rescan.rescan_series("4050")
+
+    rows = _issue_rows(engine)
+    assert rows[matched]["Location"] == filename
+    assert rows[matched]["Status"] == "Downloaded"
+    assert rows["old" if matched == "new" else "new"]["Status"] == "Wanted"
+
+
+@pytest.mark.parametrize("copies", [1, 2])
+def test_rescan_reads_the_issue_roster_once_before_matching(engine, tmp_path, copies):
+    folder = tmp_path / "Wizard (1991)"
+    folder.mkdir()
+    (folder / "Wizard 001 (1991).cbz").write_bytes(b"issue")
+    issue_rows = [(f"{n}-{i}", str(n), "Wanted", None) for n in range(1, 5) for i in range(copies)]
+    _seed_comic(engine, folder, issue_rows=issue_rows)
+
+    with count_statements(engine) as counter:
+        rescan.rescan_series("4050")
+
+    # Count for filename normalization, then the roster. Later reads follow writes.
+    first_update = next(i for i, sql in enumerate(counter.statements) if sql.startswith("UPDATE issues"))
+    assert sum("FROM issues" in sql for sql in counter.statements[:first_update]) == 2
 
 
 def test_a_file_found_in_an_archive_folder_is_marked_archived(engine, tmp_path):
