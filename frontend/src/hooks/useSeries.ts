@@ -6,8 +6,8 @@ import {
   type UseQueryResult,
   type UseMutationResult,
 } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/api";
-import { applySequentially, type BulkIssueResult } from "@/hooks/useQueue";
+import { apiRequest, errorText } from "@/lib/api";
+import type { BulkIssueResult } from "@/hooks/useQueue";
 import type {
   Comic,
   SeriesKind,
@@ -47,6 +47,29 @@ export function useSeries(): UseQueryResult<Comic[]> {
     queryKey: ["series"],
     queryFn: () => apiRequest<Comic[]>("GET", "/api/series"),
     staleTime: 5 * 60 * 1000, // 5 minutes
+    // Few pages read it, and returning to one must not wait for it again.
+    gcTime: Infinity,
+  });
+}
+
+export type SeriesName = Pick<
+  Comic,
+  "ComicID" | "ComicName" | "Have" | "Total"
+>;
+
+/**
+ * Every series as name and counts, a small part of the library list. A library
+ * list already in the cache is shown until the names arrive.
+ */
+export function useSeriesNames(enabled: boolean): UseQueryResult<SeriesName[]> {
+  const queryClient = useQueryClient();
+  return useQuery({
+    queryKey: ["series", "names"],
+    queryFn: () => apiRequest<SeriesName[]>("GET", "/api/series/names"),
+    staleTime: 5 * 60 * 1000,
+    gcTime: Infinity,
+    enabled,
+    placeholderData: () => queryClient.getQueryData<Comic[]>(["series"]),
   });
 }
 
@@ -447,14 +470,14 @@ export interface IssueStatusTarget {
 }
 
 function issueStatusBody(
-  target: IssueStatusTarget,
+  annual: boolean | undefined,
   status: SettableIssueStatus,
 ) {
   return {
     status,
-    ...(target.annual === undefined
+    ...(annual === undefined
       ? {}
-      : { entity_type: target.annual ? "annual" : "issue" }),
+      : { entity_type: annual ? "annual" : "issue" }),
   };
 }
 
@@ -474,7 +497,7 @@ export function useSetIssueStatus(): UseMutationResult<
       apiRequest(
         "PUT",
         `/api/series/issues/${target.issueId}/status`,
-        issueStatusBody(target, status),
+        issueStatusBody(target.annual, status),
       ),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["series"] });
@@ -486,9 +509,35 @@ export function useSetIssueStatus(): UseMutationResult<
   });
 }
 
+/** Most ids one bulk request may hold: MAX_BULK_IDS in the series router. */
+const BULK_STATUS_IDS = 100;
+
+interface BulkIssueStatusResponse {
+  results: { id: string; success: boolean; error?: string }[];
+}
+
+/** One bulk request. When it fails, every id in it is reported as failed. */
+async function setStatusBatch(
+  ids: string[],
+  annual: boolean | undefined,
+  status: SettableIssueStatus,
+): Promise<BulkIssueStatusResponse["results"]> {
+  try {
+    const { results } = await apiRequest<BulkIssueStatusResponse>(
+      "POST",
+      "/api/series/issues/bulk-status",
+      { ids, ...issueStatusBody(annual, status) },
+      AbortSignal.timeout(30_000),
+    );
+    return results;
+  } catch (err) {
+    return ids.map((id) => ({ id, success: false, error: errorText(err) }));
+  }
+}
+
 /**
- * Set the same status on a batch of issues/annuals. Sequential like the other
- * bulk issue mutations, so partial failures report and keep their ids.
+ * Set the same status on a batch of issues/annuals. A failed request does not
+ * stop the ones after it, so partial failures report and keep their ids.
  */
 export function useBulkSetIssueStatus(): UseMutationResult<
   BulkIssueResult,
@@ -498,29 +547,24 @@ export function useBulkSetIssueStatus(): UseMutationResult<
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ targets, status }) => {
-      const byKey = new Map(
-        targets.map((t) => [
-          `${t.annual ? "annual" : "issue"}:${t.issueId}`,
-          t,
-        ]),
-      );
-      return applySequentially([...byKey.keys()], async (key) => {
-        const target = byKey.get(key);
-        if (!target) throw new Error("Unknown target");
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 30_000);
-        try {
-          await apiRequest(
-            "PUT",
-            `/api/series/issues/${target.issueId}/status`,
-            issueStatusBody(target, status),
-            controller.signal,
-          );
-        } finally {
-          clearTimeout(timeout);
+    mutationFn: async ({ targets, status }) => {
+      const result: BulkIssueResult = { succeeded: [], failed: [] };
+      for (const annual of [false, true, undefined]) {
+        const ids = [
+          ...new Set(
+            targets.filter((t) => t.annual === annual).map((t) => t.issueId),
+          ),
+        ];
+        for (let i = 0; i < ids.length; i += BULK_STATUS_IDS) {
+          const batch = ids.slice(i, i + BULK_STATUS_IDS);
+          for (const row of await setStatusBatch(batch, annual, status)) {
+            const id = `${annual ? "annual" : "issue"}:${row.id}`;
+            if (row.success) result.succeeded.push(id);
+            else result.failed.push({ id, error: row.error ?? "" });
+          }
         }
-      });
+      }
+      return result;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["series"] });

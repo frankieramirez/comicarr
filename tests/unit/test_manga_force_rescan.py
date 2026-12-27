@@ -322,3 +322,27 @@ def test_rescan_twice_counts_a_volume_once(monkeypatch, tmp_path):
 
     assert mark_parsed_files_downloaded("md-naruto", files, directory=str(tmp_path)) == 1
     assert mark_parsed_files_downloaded("md-naruto", files, directory=str(tmp_path)) == 0
+
+
+def test_force_rescan_reads_names_with_a_title_after_the_number(monkeypatch, tmp_path):
+    """Files copied in by hand often carry the chapter or volume title (#1686)."""
+    (tmp_path / "Chapter 100 - The Name.cbr").write_bytes(b"cbr")
+    (tmp_path / "Naruto Colored - Part 1 - v013 (v013) - The Name.cbz").write_bytes(b"cbz")
+    (tmp_path / "Naruto v14 (2025) (2-in-1 Edition) (Digital) (Group + Other-DCP).cbz").write_bytes(b"cbz")
+    engine = create_engine("sqlite://")
+    metadata.create_all(engine)
+    _seed_manga(engine, tmp_path, bare_mode="auto")
+    monkeypatch.setattr(folder_rescan.db, "get_engine", lambda: engine)
+    monkeypatch.setattr(runtime.current(), "config", _config(), raising=False)
+
+    folder_rescan.force_rescan("md-naruto")
+
+    with engine.connect() as conn:
+        row = conn.execute(select(issues).where(issues.c.IssueID == "md-naruto-ch100")).mappings().one()
+        comic = conn.execute(select(comics).where(comics.c.ComicID == "md-naruto")).mappings().one()
+    assert (row["Status"], row["Location"]) == ("Downloaded", "Chapter 100 - The Name.cbr")
+    assert {number: volume["Status"] for number, volume in _volume_rows(engine).items()} == {
+        "13": "Downloaded",
+        "14": "Downloaded",
+    }
+    assert comic["Have"] == 1

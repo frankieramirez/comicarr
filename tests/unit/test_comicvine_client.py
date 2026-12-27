@@ -222,6 +222,51 @@ def test_get_comic_reports_a_failed_issue_fetch(comicvine, monkeypatch):
     assert cv.getComic("43", "issue") is False
 
 
+ERROR_XML = (
+    b"<response><error>Rate limit exceeded. Slow down cowboy.</error><number_of_total_results>0"
+    b"</number_of_total_results><status_code>107</status_code><results></results></response>"
+)
+
+
+@pytest.mark.parametrize("last_page", [ERROR_XML, b"<html>gateway timeout", _issues_page(101, [])])
+@pytest.mark.parametrize("arc", [False, True])
+def test_an_issue_list_missing_a_page_is_not_returned(comicvine, last_page, arc):
+    first = [("%d" % n, str(n), "Chapter %d" % n, "2012-01-01", "2012-01-01") for n in range(1, 101)]
+    page = _issues_page(101, first)
+    if arc:
+        page = page.replace(b"</issue>", b"<volume><id>43</id><name>Saga</name></volume></issue>")
+    comicvine(page, last_page)
+
+    if arc:
+        result = cv.getComic(None, "issue", arcid="9", arclist="1,1|2,2")
+    else:
+        result = cv.getComic("43", "issue")
+
+    assert result is False
+
+
+def test_an_issue_list_that_shrank_between_pages_is_complete(comicvine):
+    """A cached first page can count an issue ComicVine has removed since."""
+    first = [("%d" % n, str(n), "Chapter %d" % n, "2012-01-01", "2012-01-01") for n in range(1, 101)]
+    comicvine(_issues_page(101, first), _issues_page(100, []))
+
+    assert len(cv.getComic("43", "issue")["issuechoice"]) == 100
+
+
+def test_an_error_answer_is_neither_returned_nor_cached(comicvine, monkeypatch):
+    comicvine(ERROR_XML, VOLUME_XML)
+    cache = MagicMock()
+    cache.get.return_value = ERROR_XML
+    monkeypatch.setattr(runtime.current(), "cv_cache", cache)
+    monkeypatch.setattr(runtime.current().config, "CV_CACHE_ENABLED", True)
+
+    assert cv.pulldetails("43", "comic") is None
+    cache.set.assert_not_called()
+
+    assert cv.pulldetails("43", "comic") is not None, "an error cached by an older version is asked for again"
+    cache.set.assert_called_once()
+
+
 def test_a_volume_issue_list_is_read_when_cv_only_is_off(comicvine, monkeypatch):
     monkeypatch.setattr(runtime.current().config, "CV_ONLY", False)
     dom = parseString(VOLUME_XML)
