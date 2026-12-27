@@ -33,6 +33,7 @@ from comicarr.app.search.backlog import (
     rss_provider_lookup_key,
     try_acquire_pass,
 )
+from tests.query_count import count_statements
 
 
 @pytest.fixture
@@ -310,6 +311,33 @@ def test_rss_scan_skips_when_a_pass_is_running_without_touching_searchlock(rss_w
     assert result == {"status": "IN PROGRESS"}
     assert rss_watchlist.rss_lookups == []
     rss_watchlist.search_lock.acquire.assert_not_called()
+
+
+def test_rss_scan_keeps_search_options_without_loading_series_descriptions(rss_watchlist, monkeypatch):
+    _seed_watchlist(
+        _wanted("1"),
+        comics.update().values(
+            Description="Long synopsis",
+            AlternateSearch="Alternate",
+            UseFuzzy="1",
+            ComicVersion="v2",
+            Corrected_Type="TPB",
+            IgnoreType=1,
+            AllowPacks="1",
+        ),
+    )
+    lookup = MagicMock(return_value={"entries": []})
+    monkeypatch.setattr(comicarr.app.search.rss_feeds, "nzbdbsearch", lookup)
+
+    with count_statements(get_engine()) as counter:
+        rss_watchlist.search.searchforissue(rsschecker="yes")
+
+    (row,) = lookup.call_args.kwargs["rsslist"]
+    assert row[4:6] == ("2024", "DC")
+    assert row[9:12] == ("Alternate", "1", "v2")
+    assert row[17:19] == ("Absolute_Batman", True)
+    assert row[-2:] == ("TPB", True)
+    assert not any("Description" in sql for sql in counter.statements)
 
 
 def test_rss_scan_does_not_lookup_ended_series(rss_watchlist):
