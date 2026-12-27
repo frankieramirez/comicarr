@@ -16,8 +16,8 @@ interface IssueRowsProps {
 /**
  * The body rows of the series table. A long series shows its first rows at once
  * and adds the rest in the background, so every row ends up in the page. A new
- * filter or selection is applied the same way: the page answers the click and
- * the rows follow.
+ * selection is applied the same way: the page answers the click and the ticks
+ * follow.
  */
 export default function IssueRows({
   issues,
@@ -25,7 +25,6 @@ export default function IssueRows({
   shelfCount,
   row,
 }: IssueRowsProps) {
-  const shownIssues = useDeferredValue(issues);
   const shownSelection = useDeferredValue(selectedRows);
   const [limit, setLimit] = useState(CHUNK_ROWS);
   const count = issues.length;
@@ -38,7 +37,7 @@ export default function IssueRows({
     );
   }, [count, limit]);
 
-  return shownIssues.slice(0, limit).map((issue) => {
+  return issues.slice(0, limit).map((issue) => {
     const key = issueRowKey(issue);
     return (
       <IssueRow
