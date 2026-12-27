@@ -948,22 +948,6 @@ def store_issue_rows(issuedata, nostatus, serieslast_updated=None, suppress_adda
     now_week = datetime.datetime.strftime(nowdate, "%Y%U")
 
     if issuedata:
-        with db.get_engine().connect() as conn:
-            stmt = (
-                select(issues.c.IssueDate, issues.c.ReleaseDate)
-                .where(issues.c.ComicID == issuedata[0]["ComicID"])
-                .order_by(issues.c.IssueDate.desc())
-                .limit(1)
-            )
-            isslastdate = next((dict(row._mapping) for row in conn.execute(stmt)), None)
-
-        if not isslastdate:
-            lastchkdate = "0000-00-00"
-        else:
-            lastchkdate = isslastdate["IssueDate"]
-            if any([lastchkdate is None, lastchkdate == "0000-00-00"]):
-                lastchkdate = isslastdate["ReleaseDate"]
-
         for issue in issuedata:
             controlValueDict = {"IssueID": issue["IssueID"]}
             newValueDict = {
@@ -980,13 +964,10 @@ def store_issue_rows(issuedata, nostatus, serieslast_updated=None, suppress_adda
                 "ImageURL_ALT": issue["ImageURL_ALT"],
             }
 
-            with db.get_engine().connect() as conn:
-                stmt = select(issues).where(issues.c.IssueID == issue["IssueID"])
-                iss_exists = next((dict(row._mapping) for row in conn.execute(stmt)), None)
-
             dbwrite = "issues"
 
             if nostatus == "False":
+                iss_exists = db.select_one(select(issues.c.Status).where(issues.c.IssueID == issue["IssueID"]))
                 if iss_exists is None:
                     newValueDict["DateAdded"] = common_dates.today()
                     if issue["ReleaseDate"] == "0000-00-00":
@@ -1032,9 +1013,6 @@ def store_issue_rows(issuedata, nostatus, serieslast_updated=None, suppress_adda
                     else:
                         is_status = iss_exists["Status"]
                     newValueDict["Status"] = is_status
-
-            else:
-                pass
 
             try:
                 db.upsert(dbwrite, newValueDict, controlValueDict)
