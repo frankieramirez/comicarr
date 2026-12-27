@@ -585,14 +585,20 @@ def nzbdbsearch(
 
             dialect = db.get_dialect()
             try:
+                batch = []
                 if dialect == "sqlite":
-                    from sqlalchemy.dialects.sqlite import insert as dialect_insert
+                    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+                    stage = sqlite_insert(variable_table).on_conflict_do_nothing(index_elements=["IssueID"])
                 elif dialect == "postgresql":
                     from sqlalchemy.dialects.postgresql import insert as dialect_insert
-                else:
-                    dialect_insert = None
 
                 for row_tuple in rsslist:
+                    # Bound executemany even on uncapped scans. Flush before a short tuple
+                    # so the error path can still match the preceding valid candidates.
+                    if batch and (len(batch) == 250 or len(row_tuple) < len(variable_table.c)):
+                        conn.execute(stage, batch)
+                        batch = []
                     row_dict = {
                         "ComicName": row_tuple[0],
                         "SQLquery_name": row_tuple[1],
@@ -618,16 +624,16 @@ def nzbdbsearch(
                         "BookType": row_tuple[21],
                         "Ignore_Booktype": row_tuple[22],
                     }
-                    if dialect_insert is not None:
+                    if dialect == "sqlite":
+                        batch.append(row_dict)
+                    elif dialect == "postgresql":
                         ins = dialect_insert(variable_table).values(**row_dict)
-                        if dialect == "sqlite":
-                            ins = ins.on_conflict_do_nothing(index_elements=["IssueID"])
-                        else:
-                            ins = ins.on_conflict_do_nothing(index_elements=["IssueID"])
-                        conn.execute(ins)
+                        conn.execute(ins.on_conflict_do_nothing(index_elements=["IssueID"]))
                     else:
                         ins = variable_table.insert().prefix_with("IGNORE").values(**row_dict)
                         conn.execute(ins)
+                if batch:
+                    conn.execute(stage, batch)
                 conn.commit()
             except Exception as e:
                 logger.warn("error: %s" % e)
