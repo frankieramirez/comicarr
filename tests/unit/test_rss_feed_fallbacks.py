@@ -122,6 +122,8 @@ GETCOMICS_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
 
 def test_a_getcomics_post_without_details_is_skipped_not_fatal(monkeypatch, captured):
     _fake_requests(monkeypatch, lambda url: (GETCOMICS_FEED, "application/rss+xml"))
+    messages = []
+    monkeypatch.setattr(rsscheck.logger, "info", messages.append)
 
     rsscheck.ddl()
 
@@ -129,3 +131,17 @@ def test_a_getcomics_post_without_details_is_skipped_not_fatal(monkeypatch, capt
     kind, data = captured[0]
     assert kind == "ddl"
     assert [row["Title"] for row in data] == ["Absolute Batman #25 (2026)"]
+    assert data[0]["Link"] == "2"
+    assert messages == ["[RSS][DDL] indexed=1"]
+
+
+def test_an_empty_getcomics_feed_logs_zero_without_updating_the_cache(monkeypatch, captured):
+    feed = b'<rss version="2.0"><channel><title>GetComics</title></channel></rss>'
+    _fake_requests(monkeypatch, lambda url: (feed, "application/rss+xml"))
+    messages = []
+    monkeypatch.setattr(rsscheck.logger, "info", messages.append)
+
+    rsscheck.ddl()
+
+    assert captured == []
+    assert messages == ["[RSS][DDL] indexed=0"]
