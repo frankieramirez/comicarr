@@ -172,12 +172,10 @@ def ddl(forcerss=False):
 
         results.append({"Title": title, "Size": tsize, "Link": id, "Site": "DDL(GetComics)", "Pubdate": updated})
 
-    logger.info("[DDL][RSS-RESULTS] %s" % (results,))
-    if len(results) > 0:
-        logger.info(
-            "[RSS][DDL] %s entries have been indexed and are now going to be stored for caching." % len(results)
-        )
-        rssdbupdate(results, len(results), "ddl")
+    count = len(results)
+    logger.info("[RSS][DDL] indexed=%d" % count)
+    if results:
+        rssdbupdate(results, count, "ddl")
 
     return
 
@@ -1160,6 +1158,45 @@ def ddlrss_pack_detect(title, link):
         return
 
 
+def _manga_search_rows(comic_ids):
+    """Read the full chapter roster and volume coverage without a query per series."""
+    from comicarr.app.core.tables import issues as t_issues
+    from comicarr.app.core.tables import manga_volumes as t_volumes
+
+    issues_by_series = {}
+    volumes_by_series = {}
+    # Use the series key for grouping even when a database collation matches
+    # differently cased issue keys. Keep the old IS NULL lookup for legacy rows.
+    roster = select(
+        func.coalesce(comics.c.ComicID, t_issues.c.ComicID).label("ComicID"),
+        t_issues.c.IssueID,
+        t_issues.c.Issue_Number,
+        t_issues.c.ChapterNumber,
+        t_issues.c.VolumeNumber,
+        t_issues.c.Status,
+        t_issues.c.IssueDate,
+        t_issues.c.ReleaseDate,
+        t_issues.c.DigitalDate,
+    ).select_from(t_issues.outerjoin(comics, t_issues.c.ComicID == comics.c.ComicID))
+    # A grabbed or downloaded volume leaves the frontier. LastChapter also
+    # keeps the covered chapters in step with the series page (ADR-0004).
+    volumes = select(
+        t_volumes.c.ComicID,
+        t_volumes.c.VolumeNumber,
+        t_volumes.c.Status,
+        t_volumes.c.LastChapter,
+    )
+    for batch in common_utilities.chunker(comic_ids, 500):
+        matches = t_issues.c.ComicID.in_(batch)
+        if None in batch:
+            matches = or_(matches, t_issues.c.ComicID.is_(None))
+        for row in db.select_all(roster.where(matches)):
+            issues_by_series.setdefault(row["ComicID"], []).append(row)
+        for row in db.select_all(volumes.where(t_volumes.c.ComicID.in_(batch))):
+            volumes_by_series.setdefault(row["ComicID"], []).append(row)
+    return issues_by_series, volumes_by_series
+
+
 def mangaCheck():
     """Search the blended frontier for each active manga series.
 
@@ -1171,8 +1208,6 @@ def mangaCheck():
     search_init call, and identical rssdb lookups inside the pass run once.
     """
     from comicarr.app.core.tables import comics as t_comics
-    from comicarr.app.core.tables import issues as t_issues
-    from comicarr.app.core.tables import manga_volumes as t_volumes
     from comicarr.app.manga.acquisition import search_plan_for_series
     from comicarr.app.manga.ledger import volume_id
     from comicarr.app.manga.sync import active_manga_clause
@@ -1196,26 +1231,8 @@ def mangaCheck():
     total_searched = 0
     searched_series = 0
     skipped_series = 0
-    issues_by_series = {}
-
-    for series in manga_series:
-        comic_id = series["ComicID"]
-        issues_by_series[comic_id] = db.select_all(select(t_issues).where(t_issues.c.ComicID == comic_id))
-
-    # Volumes are not issues (ADR-0004): a grabbed or downloaded volume is
-    # owned from manga_volumes, so it leaves the frontier (#1278).
-    # The rows carry any operator-set end chapter, so search skips the same
-    # chapters the series page shows inside an owned volume.
-    volumes_by_series = {}
-    for row in db.select_all(
-        select(
-            t_volumes.c.ComicID,
-            t_volumes.c.VolumeNumber,
-            t_volumes.c.Status,
-            t_volumes.c.LastChapter,
-        ).where(t_volumes.c.ComicID.in_([series["ComicID"] for series in manga_series]))
-    ):
-        volumes_by_series.setdefault(row["ComicID"], []).append(dict(row))
+    comic_ids = list(dict.fromkeys(row["ComicID"] for row in manga_series))
+    issues_by_series, volumes_by_series = _manga_search_rows(comic_ids)
 
     with rss_lookup_memo():
         for series in manga_series:

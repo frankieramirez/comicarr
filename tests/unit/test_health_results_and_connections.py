@@ -20,6 +20,7 @@ from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import acquisition_runs, activity_events, comics, importresults, metadata, weekly
 from comicarr.app.system import connections, job_results
 from comicarr.app.system import router as system_router
+from tests.query_count import count_statements
 
 T0 = datetime.datetime(2026, 11, 12, 6, 0, tzinfo=datetime.timezone.utc)
 
@@ -118,6 +119,23 @@ def test_rss_and_monitor_read_the_activity_log(health_db):
 
     assert job_results.summarize("rss", T0.timestamp()) == "1 grab"
     assert job_results.summarize("monitor", T0.timestamp()) == "2 imported, 1 failed"
+
+
+def test_job_event_totals_use_one_read_per_window(health_db):
+    _event(health_db, "grab", "failed", -1)
+    _event(health_db, "grab", "succeeded", 0)
+    _event(health_db, "grab", "failed", 1)
+    _event(health_db, "import", "failed", 1)
+    _event(health_db, "import", "succeeded", 2)
+
+    with count_statements(health_db) as sql:
+        rss = job_results.summarize("rss", T0.timestamp())
+        monitor = job_results.summarize("monitor", T0.timestamp() + 120)
+
+    assert rss == "1 grab, 1 failed"
+    assert rss.partial is True
+    assert monitor == "1 imported"
+    assert sql.count == 2
 
 
 def test_library_refresh_counts_series(health_db):

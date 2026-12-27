@@ -24,7 +24,6 @@ def _dashboard_dependencies(monkeypatch):
     """Keep service tests focused on panel shape, not database transport."""
     monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(COMIC_DIR=None, MANGA_DIR=None))
     monkeypatch.setattr(service.dashboard_queries, "get_recent_activity", lambda cutoff, limit: [])
-    monkeypatch.setattr(service.dashboard_queries, "get_library_stats", lambda content_type=None: None)
     monkeypatch.setattr(service.storyarcs_service, "get_upcoming", lambda include_downloaded: [])
 
 
@@ -33,24 +32,12 @@ class TestLibraryPanel:
 
     def test_returns_combined_and_content_type_stats(self, monkeypatch):
         stats = {
-            None: {"total_series": 10, "total_issues": 250, "total_expected": 500},
-            "manga": {"manga_series": 2, "manga_have": 10, "manga_total": 20},
-            "comic": {"comic_series": 7, "comic_have": 230, "comic_total": 460},
-            "magazine": {"magazine_series": 1, "magazine_have": 10, "magazine_total": 20},
-        }
-        monkeypatch.setattr(
-            service.dashboard_queries, "get_library_stats", lambda content_type=None: stats[content_type]
-        )
-
-        assert service.get_library_panel()["stats"] == {
             "total_series": 10,
             "total_issues": 250,
             "total_expected": 500,
-            "completion_pct": 50.0,
             "manga_series": 2,
             "manga_have": 10,
             "manga_total": 20,
-            "manga_completion_pct": 50.0,
             "comic_series": 7,
             "comic_have": 230,
             "comic_total": 460,
@@ -58,17 +45,22 @@ class TestLibraryPanel:
             "magazine_have": 10,
             "magazine_total": 20,
         }
+        monkeypatch.setattr(service.dashboard_queries, "get_library_stats", lambda: stats.copy())
+
+        assert service.get_library_panel()["stats"] == {
+            **stats,
+            "completion_pct": 50.0,
+            "manga_completion_pct": 50.0,
+        }
 
     def test_completion_percentage_is_zero_when_no_expected_issues(self, monkeypatch):
         monkeypatch.setattr(
             service.dashboard_queries,
             "get_library_stats",
-            lambda content_type=None: (
-                {"total_series": 0, "total_issues": 0, "total_expected": 0} if content_type is None else None
-            ),
+            lambda: {"total_issues": 0, "total_expected": 0, "manga_have": 0, "manga_total": 0},
         )
-
-        assert service.get_library_panel()["stats"]["completion_pct"] == 0
+        stats = service.get_library_panel()["stats"]
+        assert stats["completion_pct"] == stats["manga_completion_pct"] == 0
 
     def test_a_failed_read_raises_instead_of_reporting_an_empty_library(self, monkeypatch):
         monkeypatch.setattr(
@@ -131,14 +123,8 @@ class TestUpcomingPanel:
 
         panel = service.get_upcoming_panel()
 
-        get_upcoming.assert_called_once_with(include_downloaded=True)
+        get_upcoming.assert_called_once_with(include_downloaded=True, preview_limit=6)
         assert panel == {"releases": upcoming}
-
-    def test_bounds_the_preview_so_the_count_matches_the_rows(self, monkeypatch):
-        releases = [{"ComicName": f"Series {n}"} for n in range(10)]
-        monkeypatch.setattr(service.storyarcs_service, "get_upcoming", lambda include_downloaded: releases)
-
-        assert service.get_upcoming_panel()["releases"] == releases[:6]
 
 
 class TestScanTargets:

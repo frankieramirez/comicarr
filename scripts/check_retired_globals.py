@@ -290,9 +290,9 @@ COMMENT_PREFIXES = ("#", "//", "/*", "*", '"""', "'''")
 # postprocessor, app/ai) — a substring ban would tax legitimate code forever. A
 # real reintroduction is always an exact reference (``comicarr.COMICINFO = ...``),
 # so the boundary costs the guard nothing.
-RETIRED_PATTERNS = {
-    name: re.compile(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(name)) for name in RETIRED_GLOBALS
-}
+# Scan each line once, regardless of the number of retired names. ASCII
+# boundaries match the original [A-Za-z0-9_] identifier alphabet.
+IDENTIFIER = re.compile(r"\w+", re.ASCII)
 
 SELF = Path(__file__).resolve()
 
@@ -325,10 +325,11 @@ def _package_global(rel: str, line: str):
     """Return the package-global name a Python line introduces, or None."""
     if not rel.endswith(".py") or rel in HISTORICAL_FILES:
         return None
-    for pattern in PACKAGE_GLOBAL_PATTERNS:
-        match = pattern.search(line)
-        if match:
-            return match.group(1)
+    if "comicarr" in line:
+        for pattern in PACKAGE_GLOBAL_PATTERNS:
+            match = pattern.search(line)
+            if match:
+                return match.group(1)
     if rel == PACKAGE_INIT:
         match = PACKAGE_INIT_ASSIGNMENT.match(line)
         if match:
@@ -363,20 +364,19 @@ def main() -> int:
     violations: list[str] = []
     package_globals: list[str] = []
 
+    all_names = set(RETIRED_GLOBALS)
     for path in sorted(_iter_source_files()):
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
         except (OSError, UnicodeDecodeError):
             continue
+        rel = path.relative_to(ROOT).as_posix()
+        retired = all_names - _RUNTIME_FIELD_NAMES if rel in HISTORICAL_FILES else all_names
         for lineno, line in enumerate(lines, start=1):
             if _is_comment(line):
                 continue
-            rel = path.relative_to(ROOT).as_posix()
-            for name, pattern in RETIRED_PATTERNS.items():
-                if rel in HISTORICAL_FILES and name in _RUNTIME_FIELD_NAMES:
-                    continue
-                if pattern.search(line):
-                    violations.append("%s:%d: %s" % (rel, lineno, line.strip()))
+            for _ in retired.intersection(IDENTIFIER.findall(line)):
+                violations.append("%s:%d: %s" % (rel, lineno, line.strip()))
             name = _package_global(rel, line)
             if name is not None:
                 package_globals.append("%s:%d: %s" % (rel, lineno, line.strip()))

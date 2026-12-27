@@ -268,3 +268,41 @@ def test_pull_list_rows_are_not_repeated_from_store_dates(upcoming_db, monkeypat
 
     rows = arc_service.get_upcoming(include_downloaded=True, week="05", year="2026")
     assert sorted(row["IssueID"] for row in rows) == ["i-dc", "i-manga"]
+
+
+@pytest.mark.parametrize("pull_size, visible_download", [(8, False), (4, False), (8, True), (4, True)])
+def test_preview_matches_full_week_without_fetching_hidden_downloads(monkeypatch, pull_size, visible_download):
+    from unittest.mock import MagicMock
+
+    from comicarr.app.downloads import progress
+
+    rows = [{"IssueID": str(i), "ComicID": "c", "IssueNumber": str(i), "Status": "Wanted"} for i in range(10)]
+    rows[0]["Status"] = "Downloaded"
+    rows[7]["Status"] = "Snatched"
+    rows[9]["Status"] = "Snatched"
+    if visible_download:
+        rows[5]["Status"] = "Snatched"
+    # A short pull must skip duplicates before filling the remaining places.
+    extra = MagicMock(return_value=[rows[0], dict(rows[1], IssueID="duplicate"), *rows[pull_size:]])
+    monkeypatch.setattr(arc_service.arc_queries, "get_upcoming", lambda *a, **kw: rows[:pull_size])
+    monkeypatch.setattr(arc_service.arc_queries, "get_library_releases", extra)
+    monkeypatch.setattr(arc_service, "_attention_reasons", lambda: {"1": ("Import failed", "postprocess_failed")})
+    monkeypatch.setattr(arc_service, "_finished_at", lambda ids: {"0": "2026-02-04"})
+    lookup = MagicMock(side_effect=lambda ids: {i: {"percent": 33} for i in ids})
+    monkeypatch.setattr(progress, "progress_by_issue", lookup)
+
+    full = arc_service.get_upcoming(include_downloaded=True, week="05", year="2026")
+    assert len(full) == 10
+    extra.reset_mock()
+    lookup.reset_mock()
+    preview = arc_service.get_upcoming(include_downloaded=True, week="05", year="2026", preview_limit=6)
+
+    assert preview == full[:6]
+    assert preview[0]["downloaded_at"] == "2026-02-04"
+    assert preview[1]["attention"] == "Import failed"
+    if visible_download:
+        lookup.assert_called_once_with(["5", "7", "9"])
+        assert preview[5]["download"]["percent"] == 33
+    else:
+        lookup.assert_not_called()
+        assert extra.call_count == int(pull_size < 6)

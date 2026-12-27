@@ -42,38 +42,10 @@ def _percentage(part, whole):
 
 def get_library_panel():
     """Return the library aggregates behind the dashboard's KPI strip."""
-    stats = dashboard_queries.get_library_stats() or {}
-    total_issues = stats.get("total_issues", 0) or 0
-    total_expected = stats.get("total_expected", 0) or 0
-    result = {
-        "total_series": stats.get("total_series", 0) or 0,
-        "total_issues": total_issues,
-        "total_expected": total_expected,
-        "completion_pct": _percentage(total_issues, total_expected),
-    }
-
-    manga_stats = dashboard_queries.get_library_stats("manga")
-    if manga_stats:
-        manga_have = manga_stats.get("manga_have", 0) or 0
-        manga_total = manga_stats.get("manga_total", 0) or 0
-        result["manga_series"] = manga_stats.get("manga_series", 0)
-        result["manga_have"] = manga_have
-        result["manga_total"] = manga_total
-        result["manga_completion_pct"] = _percentage(manga_have, manga_total)
-
-    comic_stats = dashboard_queries.get_library_stats("comic")
-    if comic_stats:
-        result["comic_series"] = comic_stats.get("comic_series", 0)
-        result["comic_have"] = comic_stats.get("comic_have", 0) or 0
-        result["comic_total"] = comic_stats.get("comic_total", 0) or 0
-
-    magazine_stats = dashboard_queries.get_library_stats("magazine")
-    if magazine_stats:
-        result["magazine_series"] = magazine_stats.get("magazine_series", 0)
-        result["magazine_have"] = magazine_stats.get("magazine_have", 0) or 0
-        result["magazine_total"] = magazine_stats.get("magazine_total", 0) or 0
-
-    return {"stats": result}
+    stats = dashboard_queries.get_library_stats()
+    stats["completion_pct"] = _percentage(stats["total_issues"], stats["total_expected"])
+    stats["manga_completion_pct"] = _percentage(stats["manga_have"], stats["manga_total"])
+    return {"stats": stats}
 
 
 def get_activity_panel():
@@ -91,8 +63,8 @@ def get_activity_panel():
 
 def get_upcoming_panel():
     """Return this week's releases for series already in the library."""
-    releases = storyarcs_service.get_upcoming(include_downloaded=True) or []
-    return {"releases": releases[:UPCOMING_PREVIEW_LIMIT]}
+    releases = storyarcs_service.get_upcoming(include_downloaded=True, preview_limit=UPCOMING_PREVIEW_LIMIT)
+    return {"releases": releases}
 
 
 def _is_configured_path(value):

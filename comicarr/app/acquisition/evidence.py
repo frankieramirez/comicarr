@@ -47,9 +47,11 @@ def has_verified_library_file(series_location, issue_location, retained_location
     operator left its files in place.
     """
 
+    if not issue_location:
+        return False
     if has_verified_file_under_root(resolve_library_root(series_location), issue_location):
         return True
-    if not issue_location or not Path(str(issue_location)).expanduser().is_absolute():
+    if not Path(str(issue_location)).expanduser().is_absolute():
         return False
     return any(
         has_verified_file_under_root(resolve_library_root(retained), issue_location)
