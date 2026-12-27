@@ -4,10 +4,11 @@ import threading
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import OperationalError
 
 from comicarr.app.core import runtime
+from comicarr.app.core.database import paginated_query
 from comicarr.app.core.db import (
     _convert_positional_to_named,
     _get_database_url,
@@ -20,6 +21,7 @@ from comicarr.app.core.db import (
     upsert,
 )
 from comicarr.app.core.tables import comics, metadata
+from tests.query_count import count_statements
 
 
 @pytest.fixture(autouse=True)
@@ -85,6 +87,42 @@ class TestEngine:
             result = conn.execute(text("PRAGMA foreign_keys"))
             fk = result.scalar()
             assert fk == 1
+
+
+@pytest.mark.parametrize(
+    "size,limit,offset,expected_ids,statements",
+    [
+        (0, 2, 0, [], 1),
+        (1, 2, 0, ["0"], 1),
+        (3, 2, 2, ["2"], 1),
+        (3, 2, 4, [], 2),
+        (4, 2, 2, ["2", "3"], 2),
+        (5, 2, 2, ["2", "3"], 2),
+        (2, None, 1, ["0", "1"], 1),
+        (2, 0, 0, [], 2),
+        (2, -1, 1, ["1"], 2),
+        (2, 3, -1, ["0", "1"], 1),
+    ],
+)
+def test_pagination_counts_only_when_page_cannot_prove_total(size, limit, offset, expected_ids, statements):
+    engine = get_engine()
+    comics.create(engine)
+    if size:
+        with engine.begin() as conn:
+            conn.execute(comics.insert(), [{"ComicID": str(i)} for i in range(size)])
+
+    stmt = select(comics.c.ComicID).order_by(comics.c.ComicID)
+    with count_statements(engine) as sql:
+        page = paginated_query(stmt, limit=limit, offset=offset)
+
+    assert page == {
+        "results": [{"ComicID": comic_id} for comic_id in expected_ids],
+        "total": size,
+        "limit": size if limit is None else limit,
+        "offset": offset,
+        "has_more": offset + len(expected_ids) < size,
+    }
+    assert sql.count == statements
 
 
 # ---------------------------------------------------------------------------
