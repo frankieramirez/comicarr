@@ -21,6 +21,7 @@ from comicarr.app.common import series_kind
 from comicarr.app.core import logger
 from comicarr.app.core.context import AppContext, get_context
 from comicarr.app.core.exceptions import NotFoundError
+from comicarr.app.core.responses import LargeJSONResponse
 from comicarr.app.core.security import COOKIE_NAME, require_api_key, require_session
 from comicarr.app.imports import candidates as import_picks
 from comicarr.app.imports import finalization as import_finalization
@@ -39,7 +40,7 @@ def list_series(
     ctx: AppContext = Depends(get_context),
 ):
     """List all comic series in the library."""
-    return series_service.list_comics(ctx, limit=limit, offset=offset)
+    return LargeJSONResponse(series_service.list_comics(ctx, limit=limit, offset=offset))
 
 
 @router.get("/series/{comic_id}", dependencies=[Depends(require_session)])
@@ -48,7 +49,7 @@ def get_series(comic_id: str, ctx: AppContext = Depends(get_context)):
     result = series_service.get_comic_detail(ctx, comic_id)
     if not result["comic"]:
         raise NotFoundError("Comic not found: %s" % comic_id)
-    return result
+    return LargeJSONResponse(result)
 
 
 @router.post("/series", dependencies=[Depends(require_session)])
@@ -491,7 +492,7 @@ def get_wanted(
     ``q`` is a case-insensitive substring match on series name or issue
     number and is applied before pagination.
     """
-    return series_service.get_wanted(
+    result = series_service.get_wanted(
         ctx,
         limit=limit,
         offset=offset,
@@ -499,6 +500,7 @@ def get_wanted(
         search=q,
         comic_id=comic_id,
     )
+    return LargeJSONResponse(result)
 
 
 @router.get("/import", dependencies=[Depends(require_session)])
@@ -796,7 +798,7 @@ def rest_watchlist():
 
     Migrated from REST.Watchlist — authenticates via X-Api-Key header.
     """
-    return series_service.havetotals()
+    return LargeJSONResponse(series_service.havetotals())
 
 
 @router.get("/comics", dependencies=[Depends(require_api_key("full"))])
@@ -805,7 +807,7 @@ def rest_comics():
 
     Migrated from REST.Comics — authenticates via X-Api-Key header.
     """
-    return series_queries.list_comics_full()
+    return LargeJSONResponse(series_queries.list_comics_full())
 
 
 @router.get("/comic/{comic_id}", dependencies=[Depends(require_api_key("full"))])
@@ -826,7 +828,7 @@ def rest_comic_issues(comic_id: str):
 
     Migrated from REST.Comic with issuemode='issues'.
     """
-    return series_queries.get_issues_full(comic_id)
+    return LargeJSONResponse(series_queries.get_issues_full(comic_id))
 
 
 @router.get("/comic/{comic_id}/issue/{issue_id}", dependencies=[Depends(require_api_key("full"))])
