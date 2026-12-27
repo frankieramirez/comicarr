@@ -25,6 +25,18 @@ collection error. A review session retains completed collections in
 `evaluations`. `start_search()` resets duplicate history without discarding
 already collected review results.
 
+Interactive collection gives every provider its own session, by running the
+ordinary item search once per provider (`engine.only_provider`), and asks
+different addresses at the same time. `interactive._collect` joins the results in
+provider order, so the list is the one a single search would build, and publishes
+them while others are still being asked. Three rules keep it polite. Providers on
+one address are asked by one worker, in provider order. `engine._review_turn` holds
+a lock per address for a whole pass, across searches and grabs, so cooldowns and
+last-request times are read after the previous pass wrote them. And at most
+`MAX_PARALLEL_SEARCHES` searches ask `MAX_PARALLEL_HOSTS` addresses each. A release
+keeps its candidate id from one publication to the next, and a claimed row is never
+replaced.
+
 The searched item and eligible items supplied to a series review let evaluation
 compute `satisfies`. Series aggregation merges and ranks those results without
 decoding pack dictionaries. Single-target pack membership and series-wide
