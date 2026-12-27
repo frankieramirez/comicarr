@@ -9392,6 +9392,10 @@ msgstr "下载器拒绝了提交"
 msgid "the file carries no usable metadata"
 msgstr "文件没有可用的元数据"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the file is a RAR archive named .cbz — rename it to .cbr to tag it"
+msgstr ""
+
 #: src/lib/importPick.ts
 msgid "The files name {years}, but {series} started in {year}. Files often carry the issue's cover year, so check it's the right volume."
 msgstr "文件显示为 {years}，但 {series} 始于 {year}。文件通常带有该期的封面年份，请确认是正确的卷。"

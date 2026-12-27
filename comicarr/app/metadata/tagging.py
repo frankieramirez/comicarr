@@ -350,6 +350,13 @@ def run(
     if kind is None:
         logger.warn("%s Unable to read %s as a comic archive." % (module, filename))
         return "file not found||%s" % filename
+    if comicinfo.is_rar_named_cbz(filepath):
+        # Converting it would replace the original under its own name.
+        message = "It is a RAR archive named .cbz. Rename it to .cbr to tag it"
+        logger.warn("%s %s was not tagged. %s." % (module, filename, message))
+        sendnotify("Error - %s." % message, filename, module)
+        tidyup(og_filepath, new_filepath, new_folder, manualmeta)
+        return "fail"
     if kind == "rar":
         try:
             filepath = comicinfo.rar_to_cbz(filepath)
@@ -373,6 +380,10 @@ def run(
     except comicinfo.NotAComicArchive:
         logger.warn("%s Unable to read %s as a comic archive." % (module, filename))
         return "file not found||%s" % filename
+    except comicinfo.CorruptArchive as e:
+        logger.warn("%s %s could not be read: %s" % (module, filename, e))
+        tidyup(og_filepath, new_filepath, new_folder, manualmeta)
+        return "corrupt"
 
     try:
         cv_values = None

@@ -9392,6 +9392,10 @@ msgstr "der Downloader hat die Übermittlung abgelehnt"
 msgid "the file carries no usable metadata"
 msgstr "die Datei enthält keine verwertbaren Metadaten"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the file is a RAR archive named .cbz — rename it to .cbr to tag it"
+msgstr ""
+
 #: src/lib/importPick.ts
 msgid "The files name {years}, but {series} started in {year}. Files often carry the issue's cover year, so check it's the right volume."
 msgstr "Die Dateien nennen {years}, aber {series} begann {year}. Dateien tragen oft das Cover-Jahr der Ausgabe, prüfe also, ob es der richtige Band ist."

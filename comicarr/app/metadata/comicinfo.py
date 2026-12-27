@@ -34,6 +34,7 @@ import shutil
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -357,6 +358,11 @@ def archive_kind(path):
     return None
 
 
+def is_rar_named_cbz(path):
+    """True for a rar that already has the name its .cbz conversion would take."""
+    return path.lower().endswith(".cbz") and archive_kind(path) == "rar"
+
+
 def _is_image(name):
     return name.lower().endswith(IMAGE_EXTENSIONS) and not os.path.basename(name).startswith(".")
 
@@ -415,6 +421,10 @@ def check_archive(path):
             bad = archive.testzip()
     except zipfile.BadZipFile as e:
         raise NotAComicArchive(str(e)) from e
+    except (zlib.error, EOFError, RuntimeError) as e:
+        # testzip() reports a bad checksum, but raises on compressed data it
+        # cannot unpack and on a member that needs a password.
+        raise CorruptArchive(str(e)) from e
     if bad is not None:
         raise CorruptArchive("CRC check failed for %s" % bad)
 

@@ -26,6 +26,7 @@ from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.library import filers, getimage
 from comicarr.app.metadata import cv
+from comicarr.app.metadata.comicinfo import is_rar_named_cbz
 from comicarr.app.series import rescan as series_rescan
 
 
@@ -368,7 +369,7 @@ def _do_manual_metatag(issueid, comicid=None, group=False):
                 comicid=comicid,
                 comicname=comicname,
                 seriesyear=seriesyear,
-                reason_code="metadata_write_failed",
+                reason_code="rar_named_cbz" if is_rar_named_cbz(filename) else "metadata_write_failed",
             )
         except Exception as e:
             logger.fdebug("[ACTIVITY] tag.failed emit skipped: %s" % e)
