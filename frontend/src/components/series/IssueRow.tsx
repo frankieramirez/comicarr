@@ -69,8 +69,35 @@ interface IssueRowProps extends IssueRowContext {
  * between renders of the page.
  */
 const IssueRow = memo(function IssueRow({
-  issue,
   selected,
+  onToggle,
+  ...cells
+}: IssueRowProps) {
+  const { issue, bulkPending } = cells;
+  const rowLabel =
+    (issue.name ?? issue.IssueName) ||
+    issueFallbackLabel(issue, issue.number ?? issue.Issue_Number);
+  return (
+    <div
+      role="row"
+      className={`group/row grid ${ISSUE_GRID_COLS} min-h-9 items-center gap-3 border-b border-border-subtle mx-8 px-2 py-1 text-[13px] transition-colors hover:bg-surface-1`}
+    >
+      <div role="cell" className={`${MID_COL} flex items-center`}>
+        <Checkbox
+          checked={selected}
+          onCheckedChange={() => onToggle(issueRowKey(issue))}
+          aria-label={t`Select ${rowLabel}`}
+          disabled={!(issue.id ?? issue.IssueID) || bulkPending}
+        />
+      </div>
+      <IssueCells {...cells} />
+    </div>
+  );
+});
+
+/** The rest of the row, which ticking it leaves alone. */
+const IssueCells = memo(function IssueCells({
+  issue,
   shelfCount,
   comicId,
   seriesName,
@@ -79,11 +106,10 @@ const IssueRow = memo(function IssueRow({
   canSearch,
   statusPending,
   bulkPending,
-  onToggle,
   onSetStatus,
   onOpenShelf,
   onReview,
-}: IssueRowProps) {
+}: Omit<IssueRowProps, "selected" | "onToggle">) {
   const issueId = issue.id ?? issue.IssueID;
   const issueNumber = issue.number ?? issue.Issue_Number;
   const issueName = issue.name ?? issue.IssueName;
@@ -97,21 +123,9 @@ const IssueRow = memo(function IssueRow({
   const separateIntent = getSeparateIntent(issue);
   const ledgerKind = getLedgerKind(issue, isManga);
   const holdingVolume = issue.holdingVolume;
-  const rowKey = issueRowKey(issue);
   const rowLabel = issueName || issueFallbackLabel(issue, issueNumber);
   return (
-    <div
-      role="row"
-      className={`group/row grid ${ISSUE_GRID_COLS} min-h-9 items-center gap-3 border-b border-border-subtle mx-8 px-2 py-1 text-[13px] transition-colors hover:bg-surface-1`}
-    >
-      <div role="cell" className={`${MID_COL} flex items-center`}>
-        <Checkbox
-          checked={selected}
-          onCheckedChange={() => onToggle(rowKey)}
-          aria-label={t`Select ${rowLabel}`}
-          disabled={!issueId || bulkPending}
-        />
-      </div>
+    <>
       <div role="cell" className={WIDE_COL}>
         {ledgerKind && <Badge>{LEDGER_KIND_LABEL()[ledgerKind]}</Badge>}
       </div>
@@ -213,7 +227,7 @@ const IssueRow = memo(function IssueRow({
           </button>
         )}
       </div>
-    </div>
+    </>
   );
 });
 

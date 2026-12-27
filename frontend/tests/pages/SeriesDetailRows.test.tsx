@@ -1,4 +1,4 @@
-import { Profiler } from "react";
+import { Profiler, type ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -15,6 +15,18 @@ vi.mock("@/lib/format", async (importOriginal) => {
   return { ...format, displayComicDate: vi.fn(format.displayComicDate) };
 });
 const rowRenders = vi.mocked(displayComicDate);
+
+const checkboxRenders = vi.hoisted(() => vi.fn());
+vi.mock("@/components/ui/checkbox", async (importOriginal) => {
+  const { Checkbox } =
+    await importOriginal<typeof import("@/components/ui/checkbox")>();
+  return {
+    Checkbox: (props: ComponentProps<typeof Checkbox>) => {
+      checkboxRenders(props["aria-label"]);
+      return <Checkbox {...props} />;
+    },
+  };
+});
 
 // The issues in the page after each commit, in order.
 const commits: string[][] = [];
@@ -81,12 +93,13 @@ describe("series issue rows", () => {
     commits.length = 0;
   });
 
-  it("renders one row again when one row is ticked", async () => {
+  it("renders one checkbox again, and no other cell, when a row is ticked", async () => {
     serveSeries(makeIssues(60));
     const table = await openSeries();
     expect(bodyRows(table)).toHaveLength(60);
 
     rowRenders.mockClear();
+    checkboxRenders.mockClear();
     await userEvent
       .setup()
       .click(screen.getByRole("checkbox", { name: "Select Story 7" }));
@@ -99,7 +112,10 @@ describe("series issue rows", () => {
         .getByRole("checkbox", { name: "Select Story 7" })
         .getAttribute("aria-checked"),
     ).toBe("true");
-    expect(rowRenders).toHaveBeenCalledTimes(1);
+    expect(
+      checkboxRenders.mock.calls.flat().filter((label) => /Story/.test(label)),
+    ).toEqual(["Select Story 7"]);
+    expect(rowRenders).not.toHaveBeenCalled();
   });
 
   it("renders only the changed row when the series is fetched again", async () => {
