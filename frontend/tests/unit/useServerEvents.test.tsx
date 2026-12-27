@@ -8,7 +8,11 @@ import {
 import type { ReactNode } from "react";
 import { MockEventSource } from "../mocks/eventSource";
 import { ACTIVITY_STATUS_QUERY_KEY } from "@/lib/activityKeys";
-import { ACTIVITY_COALESCE_MS, LIBRARY_REFRESH_MS } from "@/lib/activityLive";
+import {
+  ACTIVITY_COALESCE_MS,
+  CATCH_UP_LIMIT,
+  LIBRARY_REFRESH_MS,
+} from "@/lib/activityLive";
 import type { TimelineEvent } from "@/components/activity/timeline/types";
 
 const { addToast } = vi.hoisted(() => ({ addToast: vi.fn() }));
@@ -16,8 +20,12 @@ vi.mock("@/components/ui/toast", () => ({
   useToast: () => ({ addToast }),
 }));
 
-const { MAX_RECONNECT_DELAY_MS, PROLONGED_LOSS_MS, useServerEvents } =
-  await import("@/hooks/useServerEvents");
+const {
+  HIDDEN_RELEASE_MS,
+  MAX_RECONNECT_DELAY_MS,
+  PROLONGED_LOSS_MS,
+  useServerEvents,
+} = await import("@/hooks/useServerEvents");
 
 function narrative(partial: Partial<TimelineEvent> = {}): TimelineEvent {
   return {
@@ -73,6 +81,39 @@ function invalidatedKeys(): string[] {
   });
 }
 
+function setHidden(hidden: boolean) {
+  vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
+}
+
+async function show(hidden: boolean) {
+  setHidden(hidden);
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+}
+
+/** Serve these rows, newest first, as the timeline; returns the URLs read. */
+function serveTimeline(rows: TimelineEvent[]): string[] {
+  const urls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: URL | string) => {
+      const url = String(input);
+      const limit = Number(new URL(url, "http://x").searchParams.get("limit"));
+      if (url.includes("timeline")) urls.push(url);
+      return Promise.resolve(
+        Response.json(
+          url.includes("timeline")
+            ? { results: rows.slice(0, limit) }
+            : { authenticated: true },
+        ),
+      );
+    }),
+  );
+  return urls;
+}
+
 const seriesEvent = (event_id: number, subject_id: string) =>
   narrative({
     event_id,
@@ -82,6 +123,7 @@ const seriesEvent = (event_id: number, subject_id: string) =>
   });
 
 beforeEach(() => {
+  setHidden(false);
   vi.useFakeTimers();
   MockEventSource.reset();
   vi.stubGlobal("EventSource", MockEventSource);
@@ -97,6 +139,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("listener surface", () => {
@@ -204,7 +247,7 @@ describe("coalesced invalidation", () => {
     expect(invalidatedKeys()).toEqual([]);
   });
 
-  it("refetches the same set immediately on reconnect, without replay", () => {
+  it("refetches the activity and AI surfaces immediately on reconnect", () => {
     mount();
     act(() => MockEventSource.latest.open());
 
@@ -219,6 +262,10 @@ describe("coalesced invalidation", () => {
       "activity/band",
       "activity/status",
       "activity/in-flight",
+      "ai/activity",
+      "ai/status",
+      "ai/recommendations",
+      "dashboard",
     ]);
   });
 
@@ -458,5 +505,151 @@ describe("library list", () => {
 
     await act(() => vi.advanceTimersByTimeAsync(LIBRARY_REFRESH_MS * 3));
     expect(list).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("hidden tab", () => {
+  /** A tab that has seen event 10, then stayed hidden past the grace period. */
+  async function leave() {
+    mount();
+    act(() => {
+      MockEventSource.latest.open();
+      MockEventSource.latest.emit("activity", narrative({ event_id: 10 }));
+      vi.advanceTimersByTime(ACTIVITY_COALESCE_MS);
+    });
+    await show(true);
+    await act(() => vi.advanceTimersByTimeAsync(HIDDEN_RELEASE_MS));
+    invalidateSpy.mockClear();
+  }
+
+  async function comeBack() {
+    await show(false);
+    await act(async () => {
+      MockEventSource.latest.open();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  }
+
+  it("closes its stream after the grace period and stays quiet", async () => {
+    serveTimeline([]);
+    await leave();
+    expect(MockEventSource.latest.readyState).toBe(MockEventSource.CLOSED);
+
+    await act(() => vi.advanceTimersByTimeAsync(3_600_000));
+    expect(MockEventSource.instances).toHaveLength(1);
+  });
+
+  it("keeps its stream through a quick flick between tabs", async () => {
+    serveTimeline([]);
+    mount();
+    act(() => MockEventSource.latest.open());
+    await show(true);
+    await act(() => vi.advanceTimersByTimeAsync(HIDDEN_RELEASE_MS - 1));
+    await show(false);
+    await act(() => vi.advanceTimersByTimeAsync(HIDDEN_RELEASE_MS * 2));
+
+    expect(MockEventSource.instances).toHaveLength(1);
+    expect(MockEventSource.latest.readyState).toBe(MockEventSource.OPEN);
+  });
+
+  it("does not report a closed stream as a lost server", async () => {
+    serveTimeline([]);
+    const { result } = mount();
+    act(() => MockEventSource.latest.open());
+    await show(true);
+    act(() => MockEventSource.latest.fail());
+    await act(() =>
+      vi.advanceTimersByTimeAsync(HIDDEN_RELEASE_MS + PROLONGED_LOSS_MS),
+    );
+    expect(result.current.connectionLost).toBe(false);
+    expect(MockEventSource.instances).toHaveLength(1);
+  });
+
+  it("refetches no library data when nothing happened", async () => {
+    serveTimeline([narrative({ event_id: 10 })]);
+    await leave();
+    await comeBack();
+
+    expect(MockEventSource.instances).toHaveLength(2);
+    expect(invalidatedKeys()).toContain("activity/status");
+    expect(invalidatedKeys()).not.toContain("series");
+    expect(invalidatedKeys()).not.toContain("wanted");
+  });
+
+  it("refetches once what the missed events touched", async () => {
+    const urls = serveTimeline([
+      ...Array.from({ length: 20 }, (_, i) => seriesEvent(30 - i, "42")),
+      narrative({ event_id: 10 }),
+    ]);
+    await leave();
+    await comeBack();
+
+    expect(urls).toEqual([
+      expect.stringContaining(`/timeline?limit=${CATCH_UP_LIMIT}`),
+    ]);
+    const keys = invalidatedKeys();
+    for (const key of ["series", "series/42", "wanted"]) {
+      expect(keys.filter((k) => k === key)).toHaveLength(1);
+    }
+    expect(keys).not.toContain("storyArcs");
+  });
+
+  it.each([
+    ["the timeline does not reach back far enough", [seriesEvent(500, "42")]],
+    ["the timeline cannot be read", null],
+  ])("refetches everything when %s", async (_, rows) => {
+    if (rows) serveTimeline(rows);
+    await leave();
+    await comeBack();
+
+    expect(invalidatedKeys()).toEqual(
+      expect.arrayContaining(["series", "wanted", "storyArcs"]),
+    );
+  });
+
+  it("settles a series add that finished while away", async () => {
+    const added = vi.fn();
+    window.addEventListener("comic-added", added);
+    serveTimeline([
+      narrative({
+        event_id: 12,
+        activity: "add",
+        status: "failed",
+        subject_type: "series",
+        subject_id: "42",
+      }),
+      narrative({ event_id: 10 }),
+    ]);
+    await leave();
+    await comeBack();
+    window.removeEventListener("comic-added", added);
+
+    expect(added).toHaveBeenCalledTimes(1);
+    expect(addToast).not.toHaveBeenCalled();
+  });
+
+  it("learns the last event before letting go", async () => {
+    const urls = serveTimeline([narrative({ event_id: 10 })]);
+    mount();
+    act(() => MockEventSource.latest.open());
+    await show(true);
+    await act(() => vi.advanceTimersByTimeAsync(HIDDEN_RELEASE_MS));
+    expect(urls).toEqual([expect.stringContaining("/timeline?limit=1")]);
+
+    invalidateSpy.mockClear();
+    await comeBack();
+    expect(invalidatedKeys()).not.toContain("series");
+  });
+
+  it("opens no stream until a background tab is first shown", async () => {
+    serveTimeline([seriesEvent(11, "42")]);
+    setHidden(true);
+    mount();
+    expect(MockEventSource.instances).toHaveLength(0);
+
+    invalidateSpy.mockClear();
+    await comeBack();
+    expect(MockEventSource.instances).toHaveLength(1);
+    expect(invalidatedKeys()).toContain("series");
   });
 });

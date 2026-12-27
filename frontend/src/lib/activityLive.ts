@@ -21,6 +21,9 @@ export const ACTIVITY_COALESCE_MS = 250;
 /** The library list is the largest payload, so a run of series events refetches it this often at most. */
 export const LIBRARY_REFRESH_MS = 5_000;
 
+/** Timeline rows read to work out what a tab missed while it had no stream. */
+export const CATCH_UP_LIMIT = 100;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -80,6 +83,18 @@ export function collateralKeys(event: TimelineEvent): string[][] {
     return [["wanted"]];
   }
   return [];
+}
+
+/**
+ * Events recorded after `since`, oldest first. Null when the page does not
+ * reach back to `since`, so anything may have changed.
+ */
+export function eventsSince(
+  newestFirst: TimelineEvent[],
+  since: TimelineEvent["event_id"] | null,
+): TimelineEvent[] | null {
+  const seen = newestFirst.findIndex((event) => event.event_id === since);
+  return seen === -1 ? null : newestFirst.slice(0, seen).reverse();
 }
 
 /**
