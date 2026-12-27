@@ -52,7 +52,7 @@ import { useAddFromWeek, useWeeklyPullList } from "@/hooks/useWeekly";
 import { FILTER_CHIP } from "@/lib/segmented";
 import { getErrorMessage } from "@/lib/api";
 import { dayHeading, isoDay, parseDay, weekDays } from "@/lib/releaseWeek";
-import { seriesCoverSrc } from "@/lib/series-utils";
+import { COVER_WIDTH, seriesCoverSrc } from "@/lib/series-utils";
 import { statusTone } from "@/lib/statusTone";
 import type { UpcomingIssue } from "@/types";
 import {
@@ -554,7 +554,7 @@ function DayStrip({
 /** The library's own cover first, then the source's; a placeholder when both fail. */
 function Cover({ issue }: { issue: WeeklyIssue }) {
   const sources = [
-    issue.in_library ? seriesCoverSrc(issue.ComicID) : null,
+    issue.in_library ? seriesCoverSrc(issue.ComicID, COVER_WIDTH.ROW) : null,
     issue.cover,
   ].filter((src): src is string => Boolean(src));
   const [failed, setFailed] = useState(0);

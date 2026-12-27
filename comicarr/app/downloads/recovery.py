@@ -153,6 +153,22 @@ def _is_story_arc_obligation(issueid):
     return rec is not None
 
 
+def _select_history(stmt, **hints):
+    """Read ``stmt`` with each hint as an extra column, so the caller can drop
+    settled rows without several lookups per download ever made.
+
+    A row can come back without its hints, and must then get the full checks:
+    MySQL refuses to compare columns of two tables created under different
+    default collations. The hints are not a WHERE clause because PostgreSQL
+    then returns the rows in another order, and the first of two rows that
+    share a release key wins."""
+    try:
+        return db.select_all(stmt.add_columns(*(hint.label(name) for name, hint in hints.items())))
+    except Exception as e:
+        logger.warn("[RECOVERY] startup scan without hints, checking every row: %s" % type(e).__name__)
+        return db.select_all(stmt)
+
+
 def _reconstruct_anchors():
     """Rebuild a missing `snatched` journal row for the U2 residual window
     (snatch committed durably but the strictly-last journal write was lost).
@@ -167,8 +183,20 @@ def _reconstruct_anchors():
     row is not matchable. Otherwise the release already advanced — do NOT
     reconstruct (this prevents mass re-drive of every historically-snatched
     issue)."""
+    sibling = snatched.alias()
+    logged_ids = select(nzblog.c.IssueID)
     try:
-        live_snatched = db.select_all(select(snatched).where(snatched.c.Status == "Snatched"))
+        live_snatched = _select_history(
+            select(snatched).where(snatched.c.Status == "Snatched"),
+            advanced=select(sibling.c.IssueID)
+            .where(
+                sibling.c.IssueID == snatched.c.IssueID,
+                sibling.c.Provider == snatched.c.Provider,
+                sibling.c.Status.in_(("Downloaded", "Post-Processed")),
+            )
+            .exists(),
+            in_nzblog=or_(snatched.c.IssueID.in_(logged_ids), ("S" + snatched.c.IssueID).in_(logged_ids)),
+        )
     except Exception as e:
         logger.error("[RECOVERY] anchor scan failed (snatched): %s — skipping reconstruction." % e)
         return 0
@@ -178,7 +206,12 @@ def _reconstruct_anchors():
         try:
             issueid = srow.get("IssueID")
             provider = srow.get("Provider")
+            # Popped because a one-off's release key can hash the whole row.
+            advanced = srow.pop("advanced", False)
+            in_nzblog = srow.pop("in_nzblog", True)
             if issueid is None or provider is None:
+                continue
+            if advanced or not (in_nzblog or journal.is_synthetic_oneoff(issueid)):
                 continue
 
             is_arc = _is_story_arc_obligation(issueid)
@@ -319,13 +352,18 @@ def _reclassify_false_terminal_imports():
     placement are never re-scanned; a row left open (UNKNOWN) is a normal
     obligation from then on. Returns the number of reopened rows."""
     try:
-        rows = db.select_all(select(pipeline_journal).where(pipeline_journal.c.stage == journal.POST_PROCESSED)) or []
+        rows = _select_history(
+            select(pipeline_journal).where(pipeline_journal.c.stage == journal.POST_PROCESSED),
+            unplaced=recovery_classify.has_neutral_library_row(pipeline_journal.c.issueid),
+        )
     except Exception as e:
         logger.error("[RECOVERY] #742 backfill could not read terminal rows: %s" % type(e).__name__)
         return 0
 
     reopened = 0
     for row in rows:
+        if not row.pop("unplaced", True):
+            continue
         rkey = row.get("release_key")
         try:
             payload = journal.load_payload(row.get("payload_json"))
