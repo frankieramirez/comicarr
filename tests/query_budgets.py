@@ -31,8 +31,8 @@ BUDGETS = {
     "series_detail": 3,
     # GET /api/wanted/series: wanted rows, search state, RSS pacing.
     "wanted_by_series": 3,
-    # GET /api/wanted?comic_id=...&limit=50: one series expanded on Wanted.
-    "wanted_issues": 3,
+    # GET /api/wanted?comic_id=...&limit=50: one short page and its search state.
+    "wanted_issues": 2,
     # GET /api/dashboard/library: library totals grouped by content kind.
     "dashboard_library": 1,
     # GET /api/dashboard/activity: recent activity events.
