@@ -215,6 +215,7 @@ describe("coalesced invalidation", () => {
       "activity/status",
       "activity/in-flight",
       "series",
+      "series/names",
       "series/42",
       "wanted",
     ]);
@@ -475,6 +476,7 @@ describe("library list", () => {
 
   it("leaves an unrelated series page alone", async () => {
     const list = watch(["series"]);
+    const names = watch(["series", "names"]);
     const same = watch(["series", "42"]);
     const other = watch(["series", "7"]);
     mount();
@@ -484,6 +486,7 @@ describe("library list", () => {
     act(() => MockEventSource.latest.emit("activity", seriesEvent(1, "42")));
     await act(() => vi.advanceTimersByTimeAsync(ACTIVITY_COALESCE_MS));
     expect(list).toHaveBeenCalledTimes(2);
+    expect(names).toHaveBeenCalledTimes(2);
     expect(same).toHaveBeenCalledTimes(2);
     expect(other).toHaveBeenCalledTimes(1);
   });
@@ -499,7 +502,7 @@ describe("library list", () => {
       act(() =>
         MockEventSource.latest.emit("activity", seriesEvent(i, String(i))),
       );
-      await act(() => vi.advanceTimersByTimeAsync(500));
+      await act(() => vi.advanceTimersByTimeAsync(200));
     }
     expect(list).toHaveBeenCalledTimes(1);
 
@@ -607,6 +610,88 @@ describe("hidden tab", () => {
     );
   });
 
+  /** A mounted status query that reads these open-trouble counts in turn. */
+  function watchAttention(before: number, after: number) {
+    const counts = [before, after];
+    let read = 0;
+    const observer = new QueryObserver(queryClient, {
+      queryKey: ACTIVITY_STATUS_QUERY_KEY,
+      queryFn: () =>
+        Promise.resolve({
+          in_flight: 0,
+          recovery_pending: 0,
+          attention: counts[Math.min(read++, 1)],
+        }),
+      staleTime: Infinity,
+    });
+    observer.subscribe(() => {});
+  }
+
+  const missedFailures = (...later: TimelineEvent[]) =>
+    serveTimeline([
+      ...later,
+      narrative({ event_id: 12, status: "failed" }),
+      narrative({ event_id: 11, status: "failed" }),
+      narrative({ event_id: 10 }),
+    ]);
+
+  it("interrupts once for trouble that started while away", async () => {
+    missedFailures();
+    watchAttention(0, 2);
+    await leave();
+    await comeBack();
+    expect(addToast).toHaveBeenCalledTimes(1);
+
+    act(() =>
+      MockEventSource.latest.emit(
+        "activity",
+        narrative({ event_id: 13, status: "failed" }),
+      ),
+    );
+    expect(addToast).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["is over", 0, [narrative({ event_id: 13 })]],
+    ["was already open before", 1, []],
+  ])("stays quiet about missed trouble that %s", async (_, before, later) => {
+    missedFailures(...later);
+    watchAttention(before, before);
+    await leave();
+    await comeBack();
+    expect(addToast).not.toHaveBeenCalled();
+  });
+
+  it("does not repeat trouble that also arrives live", async () => {
+    missedFailures();
+    watchAttention(0, 2);
+    await leave();
+    await show(false);
+    await act(async () => {
+      MockEventSource.latest.open();
+      MockEventSource.latest.emit(
+        "activity",
+        narrative({ event_id: 12, status: "failed" }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(addToast).toHaveBeenCalledTimes(1);
+  });
+
+  it("reconnects after a sleep that stopped its timers", async () => {
+    serveTimeline([narrative({ event_id: 10 })]);
+    mount();
+    act(() => MockEventSource.latest.open());
+    await show(true);
+    vi.setSystemTime(Date.now() + 3_600_000);
+    await show(false);
+
+    expect(MockEventSource.instances).toHaveLength(2);
+    expect(MockEventSource.instances[0].readyState).toBe(
+      MockEventSource.CLOSED,
+    );
+  });
+
   it("settles a series add that finished while away", async () => {
     const added = vi.fn();
     window.addEventListener("comic-added", added);
@@ -618,14 +703,15 @@ describe("hidden tab", () => {
         subject_type: "series",
         subject_id: "42",
       }),
-      narrative({ event_id: 10 }),
+      // Event 10 is off the page: more was missed than one read returns.
+      seriesEvent(11, "7"),
     ]);
     await leave();
     await comeBack();
     window.removeEventListener("comic-added", added);
 
     expect(added).toHaveBeenCalledTimes(1);
-    expect(addToast).not.toHaveBeenCalled();
+    expect(invalidatedKeys()).toContain("storyArcs");
   });
 
   it("learns the last event before letting go", async () => {

@@ -42,14 +42,34 @@ function invalidateSeriesAcquisitionQueries(
 /**
  * Fetch all series from the library
  */
-export function useSeries(
-  options: { enabled?: boolean } = {},
-): UseQueryResult<Comic[]> {
+export function useSeries(): UseQueryResult<Comic[]> {
   return useQuery({
     queryKey: ["series"],
     queryFn: () => apiRequest<Comic[]>("GET", "/api/series"),
     staleTime: 5 * 60 * 1000, // 5 minutes
-    enabled: options.enabled ?? true,
+    // Few pages read it, and returning to one must not wait for it again.
+    gcTime: Infinity,
+  });
+}
+
+export type SeriesName = Pick<
+  Comic,
+  "ComicID" | "ComicName" | "Have" | "Total"
+>;
+
+/**
+ * Every series as name and counts, a small part of the library list. A library
+ * list already in the cache is shown until the names arrive.
+ */
+export function useSeriesNames(enabled: boolean): UseQueryResult<SeriesName[]> {
+  const queryClient = useQueryClient();
+  return useQuery({
+    queryKey: ["series", "names"],
+    queryFn: () => apiRequest<SeriesName[]>("GET", "/api/series/names"),
+    staleTime: 5 * 60 * 1000,
+    gcTime: Infinity,
+    enabled,
+    placeholderData: () => queryClient.getQueryData<Comic[]>(["series"]),
   });
 }
 

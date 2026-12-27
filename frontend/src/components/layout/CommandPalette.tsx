@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { CoverCell } from "@/components/data-table/cells/CoverCell";
 import { Kbd } from "@/components/ui/kbd";
-import { useSeries } from "@/hooks/useSeries";
+import { useSeriesNames } from "@/hooks/useSeries";
 import { OPEN_PALETTE_EVENT } from "@/lib/commandPalette";
 
 const SERIES_LIMIT = 5;
@@ -53,15 +53,15 @@ interface Item {
 
 /**
  * ⌘K: one box that finds a series, starts the obvious action for it, or
- * jumps to a page. Every page mounts it, so it asks for the library only once
- * opened; after that series come from the query cache.
+ * jumps to a page. Every page mounts it, so it asks for the series names only
+ * once opened; after that they come from the query cache.
  */
 export default function CommandPalette() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [activeId, setActiveId] = useState<string | null>(null);
   const navigate = useNavigate();
-  const { data: series = [], isLoading } = useSeries({ enabled: open });
+  const { data: series = [], isLoading } = useSeriesNames(open);
 
   useEffect(() => {
     const onOpen = () => {

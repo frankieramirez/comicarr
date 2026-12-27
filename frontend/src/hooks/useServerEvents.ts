@@ -23,8 +23,10 @@ import {
   eventsSince,
   latchOnAttention,
   latchOnEvent,
+  openTrouble,
   parseActivityEvent,
   type TroubleLatch,
+  type TroubleToast,
 } from "@/lib/activityLive";
 
 export type { LiveConnectionState };
@@ -122,14 +124,22 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
 
     const pendingCollateral = new Map<string, string[]>();
     let libraryPending = false;
+    let hiddenAt = Date.now();
+    let troubleToasts = 0;
 
-    /** Refetch the library list alone: `exact` spares open series pages. */
+    const toastTrouble = ({ title, description }: TroubleToast) => {
+      troubleToasts += 1;
+      addToast({ type: "error", title, description });
+    };
+
+    /** Refetch the library lists alone: `exact` spares open series pages. */
     const invalidateLibrary = () => {
       if (libraryTimeoutRef.current) {
         libraryPending = true;
         return;
       }
       queryClient.invalidateQueries({ queryKey: ["series"], exact: true });
+      queryClient.invalidateQueries({ queryKey: ["series", "names"] });
       libraryTimeoutRef.current = setTimeout(() => {
         libraryTimeoutRef.current = null;
         if (!libraryPending) return;
@@ -170,7 +180,6 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
 
     /** What an event changes outside the activity surfaces, live or missed. */
     const applyEvent = (event: TimelineEvent) => {
-      lastEventIdRef.current = event.event_id;
       for (const queryKey of collateralKeys(event)) {
         pendingCollateral.set(queryKey.join("/"), queryKey);
       }
@@ -183,26 +192,38 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
     /**
      * Bring the tab level with the server after a time without a stream. The
      * timeline says which caches the missed events touched, so an idle server
-     * costs no library download. Missed trouble raises no toast: the attention
-     * count shows it.
+     * costs no library download.
      */
     const catchUp = async () => {
       const since = lastEventIdRef.current;
+      // Read before the refetched attention count can arm the latch.
+      const latch = latchRef.current;
+      const toastsBefore = troubleToasts;
       invalidateActivitySurfaces();
       invalidateAi();
 
       const recent = await readTimeline(CATCH_UP_LIMIT).catch(() => []);
       if (!isMounted) return;
-      const missed = eventsSince(recent, since);
-      if (missed) {
-        missed.forEach(applyEvent);
+      if (lastEventIdRef.current === since && recent.length > 0) {
+        lastEventIdRef.current = recent[0].event_id;
+      }
+      const { events, complete } = eventsSince(recent, since);
+      events.forEach(applyEvent);
+      if (complete) {
         flushCollateral();
-        return;
+      } else {
+        pendingCollateral.clear();
+        for (const queryKey of [["series"], ["wanted"], ["storyArcs"]]) {
+          queryClient.invalidateQueries({ queryKey });
+        }
       }
-      lastEventIdRef.current = recent[0]?.event_id ?? since;
-      for (const queryKey of [["series"], ["wanted"], ["storyArcs"]]) {
-        queryClient.invalidateQueries({ queryKey });
-      }
+
+      const trouble = openTrouble(events);
+      if (!trouble || troubleToasts !== toastsBefore) return;
+      const { latch: next, toast } = latchOnEvent(latch, trouble, Date.now());
+      if (!toast) return;
+      latchRef.current = next;
+      toastTrouble(toast);
     };
 
     /**
@@ -298,6 +319,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         const event = parseActivityEvent(e.data);
         if (!event) return;
 
+        lastEventIdRef.current = event.event_id;
         applyEvent(event);
         scheduleActivityInvalidation();
 
@@ -307,13 +329,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
           Date.now(),
         );
         latchRef.current = latch;
-        if (toast) {
-          addToast({
-            type: "error",
-            title: toast.title,
-            description: toast.description,
-          });
-        }
+        if (toast) toastTrouble(toast);
       });
 
       evtSource.addEventListener("ai_activity", (e: MessageEvent) => {
@@ -392,12 +408,18 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         releaseTimeoutRef.current = null;
       }
       if (document.hidden) {
+        hiddenAt = Date.now();
         void rememberLastEvent();
         releaseTimeoutRef.current = setTimeout(
           releaseStream,
           HIDDEN_RELEASE_MS,
         );
       } else {
+        // Timers stop in a frozen tab or a sleeping computer, so the stream can
+        // look open here long after the server let it go.
+        if (Date.now() - hiddenAt >= HIDDEN_RELEASE_MS) {
+          eventSourceRef.current?.close();
+        }
         retryIfDisconnected();
       }
     };

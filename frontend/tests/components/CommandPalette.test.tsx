@@ -6,14 +6,14 @@ import userEvent from "@testing-library/user-event";
 import CommandPalette from "@/components/layout/CommandPalette";
 import { openCommandPalette } from "@/lib/commandPalette";
 import { server } from "../mocks/server";
-import { render, screen } from "../test-utils";
+import { createTestQueryClient, render, screen } from "../test-utils";
 
 function Where() {
   const location = useLocation();
   return <div data-testid="where">{location.pathname + location.search}</div>;
 }
 
-function renderPalette() {
+function renderPalette(queryClient = createTestQueryClient()) {
   return render(
     <>
       <CommandPalette />
@@ -21,14 +21,14 @@ function renderPalette() {
         <Route path="*" element={<Where />} />
       </Routes>
     </>,
-    { useMemoryRouter: true },
+    { useMemoryRouter: true, queryClient },
   );
 }
 
 describe("CommandPalette", () => {
   it("finds a series from the library and opens it with Enter", async () => {
     server.use(
-      http.get("/api/series", () =>
+      http.get("/api/series/names", () =>
         HttpResponse.json([
           {
             ComicID: "1",
@@ -75,10 +75,10 @@ describe("CommandPalette", () => {
     expect(screen.getByTestId("where").textContent).toBe("/wanted");
   });
 
-  it("downloads the library only once opened, and only the first time", async () => {
+  it("downloads the series names only once opened, and only the first time", async () => {
     let requests = 0;
     server.use(
-      http.get("/api/series", () => {
+      http.get("/api/series/names", () => {
         requests += 1;
         return HttpResponse.json([
           { ComicID: "1", ComicName: "Magi", Status: "Active" },
@@ -99,11 +99,34 @@ describe("CommandPalette", () => {
     expect(requests).toBe(1);
   });
 
+  it("shows a library already in the cache until the names arrive", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get("/api/series/names", async () => {
+        await held;
+        return HttpResponse.json([{ ComicID: "2", ComicName: "Magus" }]);
+      }),
+    );
+    const user = userEvent.setup();
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryDefaults(["series"], { gcTime: Infinity });
+    queryClient.setQueryData(["series"], [{ ComicID: "1", ComicName: "Magi" }]);
+    renderPalette(queryClient);
+
+    act(() => openCommandPalette());
+    await user.type(await screen.findByRole("combobox"), "mag");
+    expect(screen.getByRole("option", { name: /Magi/ })).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+    release();
+    await screen.findByRole("option", { name: /Magus/ });
+  });
+
   it("holds Enter while the library loads instead of adding a series", async () => {
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
     server.use(
-      http.get("/api/series", async () => {
+      http.get("/api/series/names", async () => {
         await held;
         await delay(1);
         return HttpResponse.json([
