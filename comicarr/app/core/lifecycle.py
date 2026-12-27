@@ -57,6 +57,8 @@ from comicarr.app.weekly import pull_runner
 
 _INITIALIZED = False
 
+_RELEASE_CHECK_GAP = timedelta(minutes=15)
+
 # Each copy is a full database, so keep only enough to go back two upgrades.
 UPGRADE_BACKUPS_KEPT = 2
 
@@ -68,6 +70,23 @@ def _add_recurring_job(*, id, **kwargs):
         minutes = int(getattr(runtime.current().config, spec.interval_key))
         kwargs["trigger"] = IntervalTrigger(minutes=minutes, timezone="UTC")
     return runtime.current().scheduler.add_job(id=id, name=spec.name, max_instances=1, coalesce=True, **kwargs)
+
+
+def _arm_release_check(job, last_run):
+    """Ask GitHub for the latest release as soon as the scheduler starts.
+
+    It runs as a scheduler job so an unreachable GitHub cannot hold up the web
+    server. Restarts within 15 minutes of the last check wait out that time, so
+    a restart loop does not spend GitHub's hourly request limit.
+    """
+    if not runtime.current().config.CHECK_GITHUB:
+        return
+    now = datetime.datetime.utcnow()
+    due = now
+    if last_run is not None:
+        last_check = datetime.datetime.utcfromtimestamp(float(last_run))
+        due = min(max(now, last_check + _RELEASE_CHECK_GAP), now + _RELEASE_CHECK_GAP)
+    job.modify(next_run_time=due)
 
 
 def ensure_sab_completed_reconcile():
@@ -966,8 +985,7 @@ def start(ctx):
                     logger.fdebug("[IMPORT-INBOX] No IMPORT_DIR configured, disabling scheduled scanning")
                     importinbox_job.pause()
 
-            if ctx.version_status != "Paused":
-                version_job.resume()
+            _arm_release_check(version_job, ctx.sched_version_last)
 
             if ctx.monitor_status != "Paused":
                 if runtime.current().config.CHECK_FOLDER is not None:
