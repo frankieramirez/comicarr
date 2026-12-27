@@ -1,11 +1,19 @@
-import { describe, expect, it } from "vitest";
-import { waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
 import { render, screen } from "../test-utils";
 import ReleasesPage from "@/pages/ReleasesPage";
+import { releaseLabel } from "@/components/releases/industryRows";
 import { weeklyReleaseRowKey } from "@/pages/weeklyReleaseRowKey";
+
+// Every release row asks for its label once per render, so calls count rows.
+vi.mock("@/components/releases/industryRows", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/components/releases/industryRows")>();
+  return { ...actual, releaseLabel: vi.fn(actual.releaseLabel) };
+});
 
 describe("ReleasesPage", () => {
   const upcomingIssue = {
@@ -303,6 +311,88 @@ describe("ReleasesPage", () => {
     expect(formats.textContent).toContain("All3");
     expect(formats.textContent).toContain("Comics3");
     expect(formats.textContent).toContain("Manga0");
+  });
+
+  describe("while the list catches up with the filter box", () => {
+    const books = ["Batman", "Superman", "Zorro"].map((COMIC, index) =>
+      weeklyRow({
+        COMIC,
+        rowid: index + 1,
+        ComicID: `comic-${index}`,
+        library_issue_id: `issue-${index}`,
+        state: "in_library",
+        issue_status: "Skipped",
+      }),
+    );
+    const titles = () =>
+      screen
+        .queryAllByTestId("weekly-release-row")
+        .map((row) => row.querySelector("[data-grid-title] a")?.textContent);
+
+    const openWeek = async () => {
+      const queued: string[] = [];
+      server.use(
+        http.get("/api/weekly", () => HttpResponse.json(weeklyWeek(books))),
+        http.put("/api/series/issues/:issueId/queue", ({ params }) => {
+          queued.push(String(params.issueId));
+          return HttpResponse.json({ success: true });
+        }),
+      );
+      renderIndustry();
+      await screen.findByText("Zorro");
+      const box = screen.getByLabelText<HTMLInputElement>("Filter releases");
+      return { box, queued };
+    };
+
+    it("renders no row inside the key press, then only the matching rows", async () => {
+      const { box } = await openWeek();
+      vi.mocked(releaseLabel).mockClear();
+
+      act(() => {
+        fireEvent.change(box, { target: { value: "zorro" } });
+        // The key press has rendered; the list is still to come.
+        expect(box.value).toBe("zorro");
+        expect(releaseLabel).not.toHaveBeenCalled();
+        expect(titles()).toEqual(["Batman", "Superman", "Zorro"]);
+      });
+
+      expect(titles()).toEqual(["Zorro"]);
+      expect(releaseLabel).toHaveBeenCalledTimes(1);
+    });
+
+    it("acts on the row that was clicked, not on its replacement", async () => {
+      const { box, queued } = await openWeek();
+
+      act(() => {
+        fireEvent.change(box, { target: { value: "zorro" } });
+        fireEvent.click(
+          screen.getByRole("button", { name: "Want Batman #19" }),
+        );
+      });
+
+      expect(titles()).toEqual(["Zorro"]);
+      expect(await screen.findByText("Batman #19 is Wanted.")).toBeTruthy();
+      expect(queued).toEqual(["issue-0"]);
+    });
+
+    it("keeps the list and never flashes the empty state early", async () => {
+      const { box } = await openWeek();
+
+      act(() => {
+        fireEvent.change(box, { target: { value: "no such book" } });
+        expect(titles()).toHaveLength(3);
+        expect(screen.queryByText("Nothing matches that filter")).toBeNull();
+      });
+      expect(screen.getByText("Nothing matches that filter")).toBeTruthy();
+      expect(titles()).toEqual([]);
+
+      act(() => {
+        fireEvent.change(box, { target: { value: "" } });
+        expect(screen.getByText("Nothing matches that filter")).toBeTruthy();
+      });
+      expect(screen.queryByText("Nothing matches that filter")).toBeNull();
+      expect(titles()).toEqual(["Batman", "Superman", "Zorro"]);
+    });
   });
 
   it("adds a series from the pull list and wants that issue", async () => {

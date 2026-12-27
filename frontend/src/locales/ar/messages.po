@@ -1744,7 +1744,7 @@ msgid "Announce releases to notifiers"
 msgstr "الإعلان عن الإصدارات عبر المُبلِّغات"
 
 #: src/components/ai/ChatActionCard.tsx
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Annual"
 msgstr "عدد سنوي"
 
@@ -1752,7 +1752,7 @@ msgstr "عدد سنوي"
 msgid "Annual · {issueStatus}"
 msgstr "عدد سنوي · {issueStatus}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Annual {number}"
 msgstr "العدد السنوي {number}"
 
@@ -2310,7 +2310,7 @@ msgstr "تغيير المزوّدين"
 msgid "Change status"
 msgstr "تغيير الحالة"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Change status for {rowLabel}"
 msgstr "تغيير حالة {rowLabel}"
 
@@ -2331,7 +2331,7 @@ msgid "Channel Tag"
 msgstr "وسم القناة"
 
 #: src/lib/importUtils.ts
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Chapter"
 msgstr "فصل"
 
@@ -3848,7 +3848,7 @@ msgstr "الأخطاء فقط"
 msgid "estimated"
 msgstr "تقديري"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Estimated: MangaDex doesn't list this volume's chapters"
 msgstr "تقديري: لا يذكر MangaDex فصول هذا المجلد"
 
@@ -4835,7 +4835,7 @@ msgstr "في المكتبة"
 msgid "In progress"
 msgstr "قيد التقدم"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "in vol {holdingVolume}"
 msgstr "في المجلد {holdingVolume}"
 
@@ -4931,16 +4931,16 @@ msgstr "ضمن مجلد لديك"
 msgid "Install identity and paths for this instance."
 msgstr "هوية التثبيت ومساراته لهذه النسخة."
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "intent: {separateIntent}"
 msgstr "النية: {separateIntent}"
 
+#: src/components/series/IssueRow.tsx
 #: src/components/storyarcs/ArcIssueTable.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Interactive Search"
 msgstr "بحث تفاعلي"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Interactive Search for {name}"
 msgstr "بحث تفاعلي عن {name}"
 
@@ -4973,9 +4973,9 @@ msgstr "عنوان IP الذي يستمع عليه الخادم"
 #: src/components/releases/IndustryReleasesView.tsx
 #: src/components/storyarcs/ArcIssueTable.tsx
 #: src/lib/importUtils.ts
+#: src/lib/issueLedger.ts
 #: src/pages/ActivityPage.tsx
 #: src/pages/IssueDetailPage.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Issue"
 msgstr "عدد"
 
@@ -4987,7 +4987,7 @@ msgstr "عدد · {issueStatus}"
 msgid "Issue {first}"
 msgstr "العدد {first}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Issue {number}"
 msgstr "العدد {number}"
 
@@ -5331,6 +5331,10 @@ msgstr "جارٍ تحميل حالة التحديث…"
 #: src/components/releases/WeekBar.tsx
 msgid "Loading week…"
 msgstr "جارٍ تحميل الأسبوع…"
+
+#: src/components/layout/CommandPalette.tsx
+msgid "Loading your library…"
+msgstr "جارٍ تحميل مكتبتك…"
 
 #: src/components/layout/AppStatusBar.tsx
 #: src/hooks/useLibrarySummary.ts
@@ -8546,7 +8550,7 @@ msgstr "تحديد {ComicName}"
 msgid "Select {issue_label}"
 msgstr "تحديد {issue_label}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Select {rowLabel}"
 msgstr "تحديد {rowLabel}"
 
@@ -10010,10 +10014,10 @@ msgstr "غير معروف"
 
 #: src/components/import/ConfidenceBadge.tsx
 #: src/components/import/ImportFileRow.tsx
+#: src/lib/issueLedger.ts
 #: src/lib/releaseState.ts
 #: src/lib/statusTone.ts
 #: src/pages/IssueDetailPage.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Unknown"
 msgstr "غير معروف"
 
@@ -10331,7 +10335,7 @@ msgstr "مج {number}"
 msgid "Vol. {volume}"
 msgstr "المجلد {volume}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Volume"
 msgstr "المجلد"
 
@@ -10371,7 +10375,7 @@ msgstr "بانتظار قرارك."
 
 #: src/components/queue/upcomingColumns.tsx
 #: src/components/releases/IndustryReleasesView.tsx
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Want"
 msgstr "طلب"
 
@@ -10379,7 +10383,7 @@ msgstr "طلب"
 msgid "Want {COMIC} {label}"
 msgstr "طلب {COMIC} {label}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Want {rowLabel}"
 msgstr "طلب {rowLabel}"
 
@@ -10399,6 +10403,7 @@ msgstr "مطلوب"
 #: src/components/series/MangaVolumes.tsx
 #: src/components/series/SeriesRowPopovers.tsx
 #: src/components/storyarcs/ArcIssueRow.tsx
+#: src/lib/issueLedger.ts
 #: src/lib/statusTone.ts
 #: src/pages/SeriesDetailPage.tsx
 #: src/pages/WantedPage.tsx

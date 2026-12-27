@@ -166,6 +166,25 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
     return False
 
 
+def _report_refresh_failed(comicid, comicname, seriesyear):
+    logger.warn(
+        "There was an error when refreshing this series - Make sure directories are writable/exist, and check the logs for any errors/problems."
+    )
+    try:
+        from comicarr.app.activity.producers import emit_series_activity
+
+        emit_series_activity(
+            "refresh",
+            "failed",
+            comicid,
+            comicname=comicname,
+            seriesyear=seriesyear,
+            reason_code="refresh_failed",
+        )
+    except Exception as emit_err:
+        logger.fdebug("[ACTIVITY] refresh.failed emit skipped: %s" % emit_err)
+
+
 def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
     if runtime.current().import_lock:
         logger.info("Import is currently running - deferring this until the next scheduled run sequence.")
@@ -332,22 +351,7 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
         if series_kind.provider_of(ComicID) in series_kind.MANGA_PROVIDERS or series_kind.is_manga(comic):
             chkstatus = add.reload_series(ComicID, mismatch)
             if chkstatus["status"] != "complete":
-                logger.warn(
-                    "There was an error when refreshing this series - Make sure directories are writable/exist, and check the logs for any errors/problems."
-                )
-                try:
-                    from comicarr.app.activity.producers import emit_series_activity
-
-                    emit_series_activity(
-                        "refresh",
-                        "failed",
-                        ComicID,
-                        comicname=ComicName,
-                        seriesyear=dspyear,
-                        reason_code="refresh_failed",
-                    )
-                except Exception as emit_err:
-                    logger.fdebug("[ACTIVITY] refresh.failed emit skipped: %s" % emit_err)
+                _report_refresh_failed(ComicID, ComicName, dspyear)
                 return
             try:
                 rescan.rescan_series(ComicID)
@@ -433,22 +437,7 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                         if chkstatus["anndata"] is not None:
                             add.add_manual_annual(annchk=chkstatus["anndata"])
                     else:
-                        logger.warn(
-                            "There was an error when refreshing this series - Make sure directories are writable/exist, and check the logs for any errors/problems."
-                        )
-                        try:
-                            from comicarr.app.activity.producers import emit_series_activity
-
-                            emit_series_activity(
-                                "refresh",
-                                "failed",
-                                ComicID,
-                                comicname=ComicName,
-                                seriesyear=dspyear,
-                                reason_code="refresh_failed",
-                            )
-                        except Exception as emit_err:
-                            logger.fdebug("[ACTIVITY] refresh.failed emit skipped: %s" % emit_err)
+                        _report_refresh_failed(ComicID, ComicName, dspyear)
                         return
 
                     issues_new = db.select_all(select(issues).where(issues.c.ComicID == ComicID))
@@ -740,7 +729,9 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                 chkstatus = add.reload_series(ComicID, mismatch)
 
         cnt += 1
-        if calledfrom == "refresh":
+        if isinstance(chkstatus, Mapping) and chkstatus.get("status") == "incomplete":
+            _report_refresh_failed(ComicID, ComicName, dspyear)
+        elif calledfrom == "refresh":
             try:
                 from comicarr.app.activity.producers import emit_series_activity
 

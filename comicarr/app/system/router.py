@@ -18,6 +18,7 @@ import threading
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from sse_starlette.sse import EventSourceResponse, ServerSentEvent
 
@@ -133,13 +134,15 @@ def get_cover_wall(ctx: AppContext = Depends(get_context)):
 
 
 @router.get("/auth/cover-wall/{slot}")
-def get_cover_wall_tile(slot: int, ctx: AppContext = Depends(get_context)):
+async def get_cover_wall_tile(slot: int, ctx: AppContext = Depends(get_context)):
     """Public: one cached cover for the sign-in wall, by slot number."""
+    from comicarr.app.metadata.cover_thumbs import CoverWidth, sized_cover
     from comicarr.app.system import cover_wall
 
-    path = cover_wall.cover_path(ctx.config, slot)
+    path = await run_in_threadpool(cover_wall.cover_path, ctx.config, slot)
     if path is None:
         return JSONResponse(status_code=404, content={"detail": "No cover in that slot."})
+    path = await sized_cover(path, CoverWidth.CARD)
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
 

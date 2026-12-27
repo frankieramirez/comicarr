@@ -1744,7 +1744,7 @@ msgid "Announce releases to notifiers"
 msgstr "Anunciar versões aos notificadores"
 
 #: src/components/ai/ChatActionCard.tsx
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Annual"
 msgstr "Anual"
 
@@ -1752,7 +1752,7 @@ msgstr "Anual"
 msgid "Annual · {issueStatus}"
 msgstr "Anual · {issueStatus}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Annual {number}"
 msgstr "Anual {number}"
 
@@ -2310,7 +2310,7 @@ msgstr "Alterar provedores"
 msgid "Change status"
 msgstr "Alterar status"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Change status for {rowLabel}"
 msgstr "Alterar status de {rowLabel}"
 
@@ -2331,7 +2331,7 @@ msgid "Channel Tag"
 msgstr "Tag do canal"
 
 #: src/lib/importUtils.ts
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Chapter"
 msgstr "Capítulo"
 
@@ -3848,7 +3848,7 @@ msgstr "Só erros"
 msgid "estimated"
 msgstr "estimado"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Estimated: MangaDex doesn't list this volume's chapters"
 msgstr "Estimado: o MangaDex não lista os capítulos deste volume"
 
@@ -4835,7 +4835,7 @@ msgstr "Na biblioteca"
 msgid "In progress"
 msgstr "Em progresso"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "in vol {holdingVolume}"
 msgstr "no vol. {holdingVolume}"
 
@@ -4931,16 +4931,16 @@ msgstr "Dentro de um volume que você tem"
 msgid "Install identity and paths for this instance."
 msgstr "Identidade da instalação e caminhos desta instância."
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "intent: {separateIntent}"
 msgstr "intenção: {separateIntent}"
 
+#: src/components/series/IssueRow.tsx
 #: src/components/storyarcs/ArcIssueTable.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Interactive Search"
 msgstr "Busca interativa"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Interactive Search for {name}"
 msgstr "Busca interativa por {name}"
 
@@ -4973,9 +4973,9 @@ msgstr "Endereço IP em que o servidor escuta"
 #: src/components/releases/IndustryReleasesView.tsx
 #: src/components/storyarcs/ArcIssueTable.tsx
 #: src/lib/importUtils.ts
+#: src/lib/issueLedger.ts
 #: src/pages/ActivityPage.tsx
 #: src/pages/IssueDetailPage.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Issue"
 msgstr "Edição"
 
@@ -4987,7 +4987,7 @@ msgstr "Edição · {issueStatus}"
 msgid "Issue {first}"
 msgstr "Edição {first}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Issue {number}"
 msgstr "Edição {number}"
 
@@ -5331,6 +5331,10 @@ msgstr "Carregando status da atualização…"
 #: src/components/releases/WeekBar.tsx
 msgid "Loading week…"
 msgstr "Carregando semana…"
+
+#: src/components/layout/CommandPalette.tsx
+msgid "Loading your library…"
+msgstr "Carregando sua biblioteca…"
 
 #: src/components/layout/AppStatusBar.tsx
 #: src/hooks/useLibrarySummary.ts
@@ -8546,7 +8550,7 @@ msgstr "Selecionar {ComicName}"
 msgid "Select {issue_label}"
 msgstr "Selecionar {issue_label}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Select {rowLabel}"
 msgstr "Selecionar {rowLabel}"
 
@@ -10010,10 +10014,10 @@ msgstr "desconhecido"
 
 #: src/components/import/ConfidenceBadge.tsx
 #: src/components/import/ImportFileRow.tsx
+#: src/lib/issueLedger.ts
 #: src/lib/releaseState.ts
 #: src/lib/statusTone.ts
 #: src/pages/IssueDetailPage.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Unknown"
 msgstr "Desconhecido"
 
@@ -10331,7 +10335,7 @@ msgstr "Vol. {number}"
 msgid "Vol. {volume}"
 msgstr "Vol. {volume}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Volume"
 msgstr "Volume"
 
@@ -10371,7 +10375,7 @@ msgstr "Aguardando sua decisão."
 
 #: src/components/queue/upcomingColumns.tsx
 #: src/components/releases/IndustryReleasesView.tsx
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Want"
 msgstr "Procurar"
 
@@ -10379,7 +10383,7 @@ msgstr "Procurar"
 msgid "Want {COMIC} {label}"
 msgstr "Procurar {COMIC} {label}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Want {rowLabel}"
 msgstr "Procurar {rowLabel}"
 
@@ -10399,6 +10403,7 @@ msgstr "procurado"
 #: src/components/series/MangaVolumes.tsx
 #: src/components/series/SeriesRowPopovers.tsx
 #: src/components/storyarcs/ArcIssueRow.tsx
+#: src/lib/issueLedger.ts
 #: src/lib/statusTone.ts
 #: src/pages/SeriesDetailPage.tsx
 #: src/pages/WantedPage.tsx

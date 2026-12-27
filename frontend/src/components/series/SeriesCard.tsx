@@ -2,7 +2,7 @@ import { Trans } from "@lingui/react/macro";
 import { useState, type SyntheticEvent } from "react";
 import { ImageOff } from "lucide-react";
 import { StatusDot } from "@/components/ui/status-dot";
-import { getProgressPercentage, seriesCoverSrc } from "@/lib/series-utils";
+import { coverCardImage, getProgressPercentage } from "@/lib/series-utils";
 import type { Comic } from "@/types";
 
 interface SeriesCardProps {
@@ -17,7 +17,7 @@ interface SeriesCardProps {
 export default function SeriesCard({ comic, onClick }: SeriesCardProps) {
   const [imageError, setImageError] = useState(false);
 
-  const src = seriesCoverSrc(comic.ComicID);
+  const cover = coverCardImage(comic.ComicID);
 
   const percentage = getProgressPercentage(comic);
   const have = parseInt(String(comic.Have)) || 0;
@@ -40,9 +40,9 @@ export default function SeriesCard({ comic, onClick }: SeriesCardProps) {
       className={`group flex h-full min-w-0 flex-col rounded-md ${onClick ? "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background" : ""}`}
     >
       <div className="relative aspect-[2/3] flex-shrink-0 overflow-hidden rounded-md bg-surface-2">
-        {!imageError && src ? (
+        {!imageError && cover ? (
           <img
-            src={src}
+            {...cover}
             alt={comic.ComicName}
             className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
             loading="lazy"

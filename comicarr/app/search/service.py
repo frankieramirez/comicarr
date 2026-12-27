@@ -457,11 +457,14 @@ def force_search(ctx):
         handoff_errors = 0
     if accepted == 0:
         if handoff_errors:
-            ledger.complete_empty_run(
-                run_id,
-                completion_state=RunState.FAILED,
-                dispatch_state=DispatchState.ERROR,
-            )
+            # Items that were saved but not queued keep the run open for a
+            # handoff retry or the next restart.
+            if not (ledger.get_run(run_id) or {}).get("accepted_count"):
+                ledger.complete_empty_run(
+                    run_id,
+                    completion_state=RunState.FAILED,
+                    dispatch_state=DispatchState.ERROR,
+                )
             return {
                 "success": False,
                 "status": "failed",

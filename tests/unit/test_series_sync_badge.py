@@ -12,7 +12,7 @@
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import event, insert
 
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import comics, issues, metadata
@@ -110,3 +110,26 @@ def test_series_list_counts_wanted_the_way_the_wanted_page_does(query_db):
     # Count every Wanted row, even one with no IssueID. Keep series with no issues.
     assert [(row["ComicID"], row["Wanted"]) for row in rows] == [("mal-unsynced", 0), ("md-synced", 3)]
     assert rows == series_service.list_comics(ctx, limit=10)["comics"]
+
+    paged = series_service.list_comics(ctx, limit=1, offset=1, kind="manga", status="Active")
+    assert paged["comics"] == rows[1:]
+    assert paged["pagination"] == {"total": 2, "limit": 1, "offset": 1, "has_more": False}
+
+
+def test_one_page_of_series_does_not_count_wanted_once_per_series(query_db):
+    """SQLite ran a correlated count for every series up to the page, each reading every Wanted issue."""
+    _seed(query_db)
+    statements = []
+
+    @event.listens_for(query_db, "before_cursor_execute")
+    def capture(_conn, _cursor, statement, parameters, _context, _executemany):
+        statements.append((statement, parameters))
+
+    series_queries.list_comics_paginated(1, offset=1)
+    event.remove(query_db, "before_cursor_execute", capture)
+
+    assert statements
+    with query_db.connect() as conn:
+        for statement, parameters in statements:
+            plan = conn.exec_driver_sql("EXPLAIN QUERY PLAN " + statement, parameters).fetchall()
+            assert not [step for step in plan if "CORRELATED" in step[-1]]
