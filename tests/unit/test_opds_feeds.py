@@ -10,6 +10,7 @@
 """OPDS feeds a reader app can walk: auth challenge, route links, paging (#1148)."""
 
 import io
+import threading
 import zipfile
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -127,7 +128,7 @@ def opds(monkeypatch, tmp_path):
     app.include_router(router)
     app.dependency_overrides[get_context] = lambda: AppContext(config=config)
     monkeypatch.setattr(security, "_OPDS_LIMITER", security.LoginRateLimiter())
-    monkeypatch.setattr(security, "_opds_verified", {})
+    monkeypatch.setattr(security, "_opds_verified", set())
     with TestClient(app) as client:
         yield client
 
@@ -249,25 +250,44 @@ def test_two_accounts_do_not_share_a_remembered_sign_in(opds, bcrypt_checks):
     assert opds.get("/opds/", auth=(LOGIN[0], "reader password")).status_code == 401
 
 
-def test_a_remembered_sign_in_expires_even_while_in_use(opds, bcrypt_checks, monkeypatch):
-    now = [1000.0]
-    monkeypatch.setattr(security, "time", SimpleNamespace(monotonic=lambda: now[0]))
-    for at, checks in ((0, 1), (200, 1), (299, 1), (300, 2), (599, 2), (600, 3)):
-        now[0] = 1000.0 + at
+def test_a_remembered_sign_in_is_deleted_after_five_minutes_even_while_in_use(opds, bcrypt_checks, monkeypatch):
+    timers = []
+
+    class Timer:
+        def __init__(self, seconds, function, args):
+            timers.append((seconds, lambda: function(*args)))
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(security, "threading", SimpleNamespace(Timer=Timer))
+    for _ in range(3):
         assert opds.get("/opds/", auth=LOGIN).status_code == 200
-        assert len(bcrypt_checks) == checks, at
+    [(seconds, expire)] = timers
+    assert seconds == 300
+
+    expire()
+    assert not security._opds_verified
+    assert opds.get("/opds/", auth=LOGIN).status_code == 200
+    assert len(bcrypt_checks) == len(timers) == 2
 
 
-def test_remembered_sign_ins_are_few_and_hold_no_password(opds, bcrypt_checks):
-    config = runtime.current().config
-    for n in range(30):
-        config.HTTP_USERNAME = "user%d" % n
-        assert opds.get("/opds/", auth=(config.HTTP_USERNAME, LOGIN[1])).status_code == 200
+def test_an_idle_server_forgets_a_sign_in_by_itself(opds, bcrypt_checks, monkeypatch):
+    monkeypatch.setattr(security, "_OPDS_VERIFIED_SECONDS", 0.2)
+    earlier = threading.enumerate()
+    assert opds.get("/opds/", auth=LOGIN).status_code == 200
+    [timer] = [t for t in threading.enumerate() if isinstance(t, threading.Timer) and t not in earlier]
+    assert timer.daemon
+    timer.join(10)
+    assert not security._opds_verified
 
-    assert len(security._opds_verified) <= security._OPDS_VERIFIED_MAX
-    kept = repr(security._opds_verified)
-    assert LOGIN[1] not in kept
-    assert config.HTTP_PASSWORD not in kept
+
+def test_a_remembered_sign_in_holds_no_password(opds, bcrypt_checks):
+    assert opds.get("/opds/", auth=LOGIN).status_code == 200
+
+    [kept] = security._opds_verified
+    assert len(kept) == 32
+    assert LOGIN[1].encode() not in kept
 
 
 def test_reader_walks_root_to_issue_file_through_registered_routes(opds):
