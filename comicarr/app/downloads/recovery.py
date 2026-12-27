@@ -39,6 +39,7 @@ never aborting the loop.
 """
 
 import time
+from contextlib import ExitStack
 
 from sqlalchemy import and_, or_, select
 
@@ -954,10 +955,14 @@ def _classify_until(registry):
 
 
 def _replay_row(row, summary, probes, classify=None):
+    from comicarr.app.acquisition.maintenance import MaintenanceBlocked
+
     rkey = row.get("release_key")
     try:
         action = _resolve_row(row, probes=probes, classify=classify)
     except Exception as e:
+        if classify is not None and isinstance(e, MaintenanceBlocked):
+            raise  # The background worker tries the row again.
         logger.error(
             "[RECOVERY] row %s raised during replay — SKIPPED (resumable next start), loop continues: %s" % (rkey, e)
         )
@@ -975,21 +980,40 @@ def _replay_row(row, summary, probes, classify=None):
 def _replay_client_rows(rows, summary, probes, registry):
     """Resolve the rows left for the background, until done or shutting down.
 
-    Each row holds a maintenance lease, as the live monitors do, because an
-    operator can start maintenance now that requests are served.
+    A row is written under a maintenance lease, as in the live monitors,
+    because an operator can start maintenance now that requests are served. The
+    lease is given back while the client is asked: a dead client would hold up
+    maintenance, and a process killed while it waits would leave the lease open.
     """
     from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController
 
     controller = MaintenanceController()
-    classify = _classify_until(registry)
+    ask = _classify_until(registry)
     closing = registry.closing
+
+    def replay(row, held):
+        def take_lease():
+            held.enter_context(
+                controller.lease(
+                    "startup-recovery", "download-monitor", entity_type="release", entity_id=row.get("release_key")
+                )
+            )
+
+        def classify(journal_row, **kwargs):
+            held.close()
+            details = ask(journal_row, **kwargs)
+            if details is not None:
+                take_lease()
+            return details
+
+        take_lease()
+        _replay_row(row, summary, probes, classify)
+
     for row in rows:
         while not closing.is_set():
             try:
-                with controller.lease(
-                    "startup-recovery", "download-monitor", entity_type="release", entity_id=row.get("release_key")
-                ):
-                    _replay_row(row, summary, probes, classify)
+                with ExitStack() as held:
+                    replay(row, held)
                 break
             except MaintenanceBlocked:
                 closing.wait(_MAINTENANCE_RETRY_SECONDS)

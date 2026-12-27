@@ -270,6 +270,29 @@ def test_background_rows_wait_for_maintenance_to_end():
     assert controller.status().drained
 
 
+def test_maintenance_can_start_while_a_client_is_asked_and_the_answer_waits_for_it():
+    client = Client("absent")
+    key = _add("1")
+    controller = MaintenanceController()
+    recovery.replay_pipeline(probes=client.probes, background=True)
+    assert client.asked.wait(10)
+
+    # A Mylar3 migration is refused while any lease is open.
+    assert controller.status().drained
+    fence = controller.acquire_fence("operator", "run-1", "repair")
+    client.answer.set()
+    [worker] = runtime.current().background_workers.snapshot()
+    worker.join(0.5)
+    assert _stage(key) == journal.SNATCHED and _status("1") == "Snatched"
+
+    controller.release_fence("operator", "run-1", fence.epoch)
+    _join()
+    assert _stage(key) == journal.FAILED
+    # The answer that arrived during maintenance was dropped, not kept.
+    assert client.rows == [key, key]
+    assert controller.status().drained
+
+
 def test_shutdown_does_not_wait_for_maintenance_to_end():
     client = Client()
     key = _add("1")
