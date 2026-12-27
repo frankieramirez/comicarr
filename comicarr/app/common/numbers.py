@@ -381,16 +381,19 @@ def pad_issue_number(number, digits):
     ``digits`` is not a positive integer (padding off) or ``number`` is not a
     plain non-negative number, so the caller keeps its own formatting.
     """
-    if isinstance(digits, str) and digits.strip().isdigit():
-        digits = int(digits)
+    if isinstance(digits, str):
+        try:
+            digits = int(digits) if digits.strip().isdecimal() else None
+        except ValueError:
+            return None
     if isinstance(digits, bool) or not isinstance(digits, int) or digits <= 0:
         return None
     whole, dot, fraction = str(number if number is not None else "").strip().partition(".")
     whole = whole or ("0" if dot else "")
-    if not whole.isdigit() or (dot and not fraction.isdigit()):
+    if not (whole.isascii() and whole.isdecimal()) or (dot and not (fraction.isascii() and fraction.isdecimal())):
         return None
     fraction = fraction.rstrip("0")
-    return whole.zfill(min(digits, 8)) + ("." + fraction if fraction else "")
+    return whole.zfill(digits) + ("." + fraction if fraction else "")
 
 
 def sizeof_fmt(num, suffix="B"):

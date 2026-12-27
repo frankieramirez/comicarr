@@ -40,6 +40,7 @@ from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.pp_commands import safe_walk
 from comicarr.app.manga.acquisition import comicvine_volume_number
 from comicarr.app.manga.ledger import is_volume_target, normalize_volume_number
+from comicarr.app.manga.manga_parser import strip_trailing_tags
 from comicarr.app.storyarcs import service as storyarcs_service
 
 
@@ -1898,6 +1899,9 @@ def _manga_target_in_library(comic_id, issue_id):
     return obligation_already_fulfilled({"issueid": issue_id})
 
 
+_CHAPTER_RANGE = re.compile(r"\d\s*-\s*c?\d", re.IGNORECASE)
+
+
 def padded_manga_chapter_filename(filename, series_name, chapter, digits):
     """Name a matched chapter ``<Series> c<chapter padded to digits><ext>``.
 
@@ -1905,14 +1909,19 @@ def padded_manga_chapter_filename(filename, series_name, chapter, digits):
     c0001.cbz`` does not. A decimal chapter keeps its fraction
     (``c0356.1``). The name stays parseable by the manga parser, so a rescan
     still finds the chapter. Returns ``filename`` unchanged when padding is
-    off, the chapter is not a plain number, or the series name has no
-    filename-safe characters.
+    off, the chapter is not a plain number, the series name has no
+    filename-safe characters, or the file names a chapter range: ``Berserk
+    c1-c3.cbz`` holds more than chapter 1, and renaming it ``Berserk
+    c0001.cbz`` would let it replace (or be replaced by) chapter 1 alone.
     """
     label = common_numbers.pad_issue_number(chapter, digits)
     safe_series = common_strings.filesafe(series_name or "").strip()
     if label is None or not safe_series:
         return filename
-    return "%s c%s%s" % (safe_series, label, os.path.splitext(filename)[1])
+    stem, ext = os.path.splitext(filename)
+    if _CHAPTER_RANGE.search(strip_trailing_tags(stem)):
+        return filename
+    return "%s c%s%s" % (safe_series, label, ext)
 
 
 def tidy_manga_folder(run):
@@ -2064,6 +2073,7 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
     skipped = 0
     last_matched_issueid = None
     matched_issueids = []
+    placed_names = set()
     from comicarr.app.manga.parse import parse_in_series_context
 
     sibling_names = [os.path.basename(path) for path in manga_files]
@@ -2132,12 +2142,18 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
                     chapter = matching.get("ChapterNumber") or matching.get("Issue_Number")
                 except AttributeError:
                     chapter = None
-                filename = padded_manga_chapter_filename(
+                padded = padded_manga_chapter_filename(
                     filename,
                     series_name,
                     chapter,
                     getattr(runtime.current().config, "CHAPTER_DIGITS", 0),
                 )
+                # Two files of one release that pad to the same name would
+                # displace each other; the later one keeps its own name.
+                if padded in placed_names:
+                    logger.fdebug("%s %s is already placed in this run; keeping %s" % (module, padded, filename))
+                else:
+                    filename = padded
 
         if obfuscated and volume_number is not None:
             # A folder rescan has only the name to go by.
@@ -2155,6 +2171,7 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
             run.log_placement_failure("place", filepath, dst, e)
             run.narrate("Failed to move/copy manga file: %s" % filename)
             continue
+        placed_names.add(filename)
 
         if placement.outcome is Outcome.ALREADY_PLACED:
             logger.fdebug("%s Manga file already placed, skipping placement: %s" % (module, filename))

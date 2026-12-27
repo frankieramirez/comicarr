@@ -66,16 +66,17 @@ class TestPadIssueNumber:
             ("12.0", 4, "0012"),
             ("1202", 3, "1202"),
             ("7", "3", "007"),
+            ("1", 10, "0000000001"),
         ],
     )
     def test_pads_the_whole_part(self, number, digits, expected):
         assert pad_issue_number(number, digits) == expected
 
-    @pytest.mark.parametrize("digits", [0, None, False, True, "", "x", -2, MagicMock()])
+    @pytest.mark.parametrize("digits", [0, None, False, True, "", "x", "\u00b2", "-2", -2, MagicMock()])
     def test_padding_off_returns_none(self, digits):
         assert pad_issue_number("1", digits) is None
 
-    @pytest.mark.parametrize("number", [None, "", "AU", "-1", "5AU", "1.x"])
+    @pytest.mark.parametrize("number", [None, "", "AU", "-1", "5AU", "1.x", "\u00b2", "1.\u00b2"])
     def test_non_plain_numbers_return_none(self, number):
         assert pad_issue_number(number, 4) is None
 

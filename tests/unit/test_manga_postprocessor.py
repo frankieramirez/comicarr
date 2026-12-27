@@ -1700,3 +1700,15 @@ def test_padded_manga_chapter_filename_stays_parseable():
 
 def test_padded_manga_chapter_filename_keeps_a_name_without_safe_series_characters():
     assert postprocess_pipeline.padded_manga_chapter_filename("x c1.cbz", "ベルセルク", "1", 4) == "x c1.cbz"
+
+
+@pytest.mark.parametrize("name", ["Berserk c1-c3.cbz", "Berserk c001 - 003.cbz", "[Grp] Berserk - c001-c003 (v01) [HQ].cbz"])
+def test_padded_manga_chapter_filename_keeps_a_chapter_range_name(name):
+    assert postprocess_pipeline.padded_manga_chapter_filename(name, "Berserk", "1", 4) == name
+
+
+def test_padded_manga_chapter_filename_ignores_a_year_range_in_trailing_tags():
+    assert (
+        postprocess_pipeline.padded_manga_chapter_filename("Berserk c1 (1989-2021).cbz", "Berserk", "1", 4)
+        == "Berserk c0001.cbz"
+    )
