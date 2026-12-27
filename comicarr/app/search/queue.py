@@ -27,6 +27,7 @@ class FairSearchQueue(queue.Queue):
 
     def __init__(self, maxsize: int = 0, *, interactive_burst: int = 3):
         self.interactive_burst = max(1, int(interactive_burst))
+        self._waiting: set = set()
         super().__init__(maxsize=maxsize)
 
     def _init(self, _maxsize: int) -> None:
@@ -48,8 +49,23 @@ class FairSearchQueue(queue.Queue):
 
     def _put(self, item: Any) -> None:
         self.queue[self._priority(item)].append(item)
+        self._waiting.add(self._identity(item))
 
     def _get(self) -> Any:
+        item = self._next()
+        self._waiting.discard(self._identity(item))
+        return item
+
+    @staticmethod
+    def _identity(item: Any) -> tuple | None:
+        return (item.get("run_id"), item.get("entity_type"), item.get("issueid")) if isinstance(item, dict) else None
+
+    def waiting(self) -> set:
+        """``(run_id, entity_type, issue id)`` of every search no worker has taken yet."""
+        with self.mutex:
+            return self._waiting - {None}
+
+    def _next(self) -> Any:
         if self.queue[CONTROL]:
             return self.queue[CONTROL].popleft()
 

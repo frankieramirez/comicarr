@@ -821,7 +821,7 @@ def wanted_scan_queue(acquisition_ledger, monkeypatch):
     )
     monkeypatch.setattr(runtime.current(), "search_tier_date", "2026-01-01")
     monkeypatch.setattr(runtime.current(), "search_lock", threading.Lock())
-    work = queue.Queue()
+    work = FairSearchQueue()
     monkeypatch.setattr(runtime.current(), "search_queue", work)
     return work
 
@@ -904,6 +904,162 @@ def test_manual_wanted_scan_statement_count_does_not_grow_with_the_backlog(acqui
         with count_statements(get_engine()) as counter:
             result = legacy_search.searchforissue(acquisition_run_id=run_id, acquisition_trigger="manual_wanted_scan")
         assert result["queued_count"] == extra
+        counts.append(counter.count)
+
+    assert counts[1] == counts[2]
+
+
+def _scan(**options):
+    from comicarr.app.search import engine as legacy_search
+
+    return legacy_search.searchforissue(**options)["queued_count"]
+
+
+def _drain(work):
+    return [work.get_nowait() for _ in range(work.qsize())]
+
+
+def test_scheduled_scan_leaves_issues_that_are_still_waiting(acquisition_ledger, wanted_scan_queue, monkeypatch):
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    _seed_wanted_backlog(3, "first")
+
+    assert _scan() == 3
+    assert _scan() == 0
+
+    _seed_wanted_backlog(1, "later")
+    assert _scan() == 1
+
+    queued = _drain(wanted_scan_queue)
+    assert [command["issueid"] for command in queued] == ["first-0", "first-1", "first-2", "later-0"]
+    assert {command["queue_priority"] for command in queued} == {"routine"}
+    # One run per scan that queued something, none for the scan that did not.
+    assert len({command["run_id"] for command in queued}) == 2
+    for command in queued:
+        run = acquisition_ledger.get_run(command["run_id"])
+        assert (run["trigger"], run["scope_type"], run["scope_id"]) == ("wanted_scan", "wanted_backlog", "all")
+    assert len(acquisition_ledger.list_recoverable_items("search")) == 4
+
+
+def test_scheduled_scan_leaves_an_issue_waiting_in_a_search_someone_asked_for(
+    acquisition_ledger, wanted_scan_queue, monkeypatch
+):
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    _seed_wanted_backlog(2, "asked")
+    enqueue_search_command({"issueid": "asked-1", "comicid": "asked"}, trigger="issue_wanted")
+
+    assert _scan() == 1
+    assert [command["issueid"] for command in _drain(wanted_scan_queue)] == ["asked-1", "asked-0"]
+
+
+def test_scheduled_scan_leaves_searches_replayed_after_a_restart(acquisition_ledger, wanted_scan_queue, monkeypatch):
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    _seed_wanted_backlog(2, "restart")
+    assert _scan() == 2
+    monkeypatch.setattr(runtime.current(), "search_queue", FairSearchQueue())
+    assert replay_search_obligations() == 2
+
+    assert _scan() == 0
+
+
+@pytest.mark.parametrize("fault", ["cancelled", "finished", "lost_accepted", "lost_running", "never_handed_over"])
+def test_scheduled_scan_queues_an_issue_again_when_no_worker_will_reach_it(
+    acquisition_ledger, wanted_scan_queue, monkeypatch, fault
+):
+    """An open row alone must not keep an issue from ever being searched again."""
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    _seed_wanted_backlog(1, "stuck")
+    if fault == "never_handed_over":
+        controller = MaintenanceController(get_engine())
+        epoch = controller.acquire_fence("owner", "repair-1", reason="repair apply").epoch
+        assert _scan() == 0
+        controller.release_fence("owner", "repair-1", epoch)
+    else:
+        assert _scan() == 1
+        (item,) = acquisition_ledger.list_recoverable_items("search")
+        key = (item["run_id"], "issue", "stuck-0")
+        if fault == "cancelled":
+            acquisition_ledger.record_outcome(*key, ItemOutcome.CANCELLED, reason="cancelled_by_operator")
+        else:
+            wanted_scan_queue.get_nowait()
+        if fault == "lost_running":
+            assert acquisition_ledger.claim_item(*key)
+        if fault == "finished":
+            acquisition_ledger.record_outcome(*key, ItemOutcome.NO_MATCH)
+    assert _scan() == 1
+
+
+def test_scheduled_scan_tells_an_annual_from_an_issue_with_the_same_id(
+    acquisition_ledger, wanted_scan_queue, monkeypatch
+):
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    runtime.current().config.ANNUALS_ON = True
+    _seed_wanted_backlog(1, "shared")
+    assert _scan() == 1
+    with get_engine().begin() as conn:
+        conn.execute(issues.delete())
+        conn.execute(
+            insert(annuals).values(
+                IssueID="shared-0",
+                ComicID="shared",
+                ReleaseComicName="shared annual",
+                Issue_Number="1",
+                Status="Wanted",
+                ReleaseDate="2020-01-01",
+                DateAdded="2000-01-01",
+            )
+        )
+
+    assert _scan() == 1
+    assert _scan() == 0
+    assert [command["entity_type"] for command in _drain(wanted_scan_queue)] == ["issue", "annual"]
+
+
+def test_scheduled_scan_leaves_a_waiting_story_arc_issue(acquisition_ledger, wanted_scan_queue, monkeypatch):
+    from comicarr.app.core.tables import storyarcs
+
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    runtime.current().config.SEARCH_STORYARCS = True
+    with get_engine().begin() as conn:
+        conn.execute(
+            insert(storyarcs).values(
+                IssueID="arc-only",
+                IssueArcID="arc_1",
+                StoryArcID="arc",
+                StoryArc="Arc",
+                ComicID="not-in-library",
+                ComicName="One Off",
+                IssueNumber="1",
+                SeriesYear="2020",
+                Status="Wanted",
+                ReleaseDate="2020-01-01",
+                DateAdded="2000-01-01",
+            )
+        )
+
+    assert _scan() == 1
+    assert _scan() == 0
+
+
+def test_manual_scan_still_queues_issues_that_are_already_waiting(acquisition_ledger, wanted_scan_queue, monkeypatch):
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    _seed_wanted_backlog(2, "both")
+    assert _scan() == 2
+
+    assert _scan(acquisition_run_id="manual", acquisition_trigger="manual_wanted_scan") == 2
+    assert acquisition_ledger.get_run("manual")["accepted_count"] == 2
+
+
+def test_scheduled_scan_statement_count_does_not_grow_with_the_backlog(
+    acquisition_ledger, wanted_scan_queue, monkeypatch
+):
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    counts = []
+    for prefix, extra in (("warm-up", 1), ("small", 1), ("large", 60)):
+        _seed_wanted_backlog(extra, prefix)
+        with get_engine().begin() as conn:
+            conn.execute(issues.update().where(issues.c.ComicID != prefix).values(Status="Skipped"))
+        with count_statements(get_engine()) as counter:
+            assert _scan() == extra
         counts.append(counter.count)
 
     assert counts[1] == counts[2]

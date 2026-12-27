@@ -317,6 +317,20 @@ def _hand_off_batch(run_id, commands, work_queue, ledger, maintenance):
     return []
 
 
+def waiting_searches(*, work_queue=None, ledger=None):
+    """``(entity_type, issue id)`` of every search the worker will still reach.
+
+    It must be in the queue and open in the ledger. An open item that lost its
+    place in the queue (refused handoff, worker fault) and a queued one the
+    operator cancelled are both left out, so a scan queues them again.
+    """
+    from comicarr.app.acquisition.runs import RunLedger
+
+    queued = (work_queue or runtime.current().search_queue).waiting()
+    still_open = queued & (ledger or RunLedger()).open_item_identities("search") if queued else set()
+    return {(entity_type, issue_id) for _run_id, entity_type, issue_id in still_open}
+
+
 def enqueue_failed_download_retry(
     failure,
     *,

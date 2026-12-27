@@ -538,6 +538,18 @@ class RunLedger:
             row["payload"] = _decode_payload(row["payload_json"])
         return rows
 
+    def open_item_identities(self, command_kind):
+        """``(run_id, entity_type, entity_id)`` of every accepted or running item."""
+        stmt = (
+            select(
+                acquisition_run_items.c.run_id, acquisition_run_items.c.entity_type, acquisition_run_items.c.entity_id
+            )
+            .where(acquisition_run_items.c.state.in_([ItemOutcome.ACCEPTED.value, ItemOutcome.RUNNING.value]))
+            .where(acquisition_run_items.c.command_kind == str(command_kind).strip().lower())
+        )
+        with self.engine.connect() as conn:
+            return {tuple(row) for row in conn.execute(stmt)}
+
     def claim_recovery(self, item):
         """Count one crash-recovery re-drive, or reap the item if it is spent.
 
