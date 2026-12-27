@@ -28,6 +28,7 @@ from comicarr.app.manga import volumes
 from comicarr.app.search import service
 from comicarr.app.search.commands import (
     SearchCommand,
+    dispatch_pending_search_commands,
     enqueue_failed_download_retry,
     enqueue_search_command,
     enqueue_search_commands,
@@ -469,6 +470,46 @@ def test_maintenance_midway_stops_the_rest_of_a_bulk_handoff_but_keeps_it_saved(
     pending = acquisition_ledger.list_pending_dispatch_items("backlog")
     assert [(item["dispatch_state"], item["reason"]) for item in pending] == [("error", "MaintenanceBlocked")] * 2
     assert acquisition_ledger.get_run("backlog")["dispatch_state"] == "error"
+
+
+def test_a_worker_that_finishes_during_the_bulk_handoff_keeps_its_result(acquisition_ledger):
+    """The bulk write must be over before a worker can touch a row: the two deadlock on MySQL."""
+    states_at_put = []
+
+    class InstantWorkerQueue(queue.Queue):
+        def put(self, item, *args, **kwargs):
+            row = acquisition_ledger.get_item(item["run_id"], "issue", item["issueid"])
+            states_at_put.append(row["dispatch_state"])
+            assert acquisition_ledger.claim_item(item["run_id"], "issue", item["issueid"])
+            acquisition_ledger.record_outcome(item["run_id"], "issue", item["issueid"], ItemOutcome.NO_MATCH)
+
+    assert _enqueue_backlog(3, InstantWorkerQueue(), acquisition_ledger) == []
+
+    assert states_at_put == ["accepted"] * 3
+    run = acquisition_ledger.get_run("backlog")
+    assert (run["completion_state"], run["accepted_count"], run["no_match_count"]) == ("completed", 3, 3)
+
+
+def test_bulk_handoff_that_fails_midway_only_reports_the_items_left_out(acquisition_ledger):
+    class FullQueue(queue.Queue):
+        def put(self, item, *args, **kwargs):
+            if self.qsize() == 2:
+                raise MemoryError
+            super().put(item, *args, **kwargs)
+
+    work = FullQueue()
+    failures = _enqueue_backlog(4, work, acquisition_ledger)
+
+    assert [command.issueid for command, _error in failures] == ["issue-2", "issue-3"]
+    assert [item["dispatch_state"] for item in acquisition_ledger.list_items("backlog")] == [
+        "accepted",
+        "accepted",
+        "error",
+        "error",
+    ]
+    retry = queue.Queue()
+    assert dispatch_pending_search_commands("backlog", work_queue=retry, ledger=acquisition_ledger)["dispatched"] == 2
+    assert [retry.get_nowait()["issueid"] for _ in range(2)] == ["issue-2", "issue-3"]
 
 
 def test_crash_between_bulk_commit_and_handoff_is_replayed_in_order(acquisition_ledger):

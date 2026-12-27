@@ -20,7 +20,7 @@ from comicarr.app.acquisition.policy import (
     evaluate_eligibility,
     project_legacy_state,
 )
-from comicarr.app.core import runtime
+from comicarr.app.core import logger, runtime
 from comicarr.app.search.queue import INTERACTIVE, RECOVERY, ROUTINE
 
 
@@ -280,7 +280,7 @@ def enqueue_search_commands(
     accepted = [command for position, command in enumerate(commands) if position not in refused]
     for batch in item_batches(accepted):
         try:
-            _hand_off_batch(run_id, batch, work_queue, ledger, maintenance)
+            failures.extend(_hand_off_batch(run_id, batch, work_queue, ledger, maintenance))
         except Exception as e:
             failures.extend((command, e) for command in batch)
     ledger.record_dispatch(run_id, DispatchState.ERROR if failures else DispatchState.ACCEPTED)
@@ -288,10 +288,12 @@ def enqueue_search_commands(
 
 
 def _hand_off_batch(run_id, commands, work_queue, ledger, maintenance):
+    """Queue one saved batch; returns the commands that never reached the queue."""
     from comicarr.app.acquisition.maintenance import MaintenanceController
 
     items = [(command.entity_type, command.issueid) for command in commands]
     controller = maintenance or MaintenanceController()
+    queued = 0
     try:
         with controller.lease(
             "search-producer",
@@ -300,12 +302,19 @@ def _hand_off_batch(run_id, commands, work_queue, ledger, maintenance):
             entity_id=run_id,
         ) as lease:
             controller.assert_lease_current(lease)
+            # Written before the first put: once a worker holds an item, a bulk
+            # write over the same rows can deadlock with it on MySQL.
+            ledger.record_items_dispatch(run_id, items, DispatchState.ACCEPTED)
             for command in commands:
                 work_queue.put(command.to_mapping())
+                queued += 1
     except Exception as e:
-        ledger.record_items_dispatch(run_id, items, DispatchState.ERROR, reason=type(e).__name__)
-        raise
-    ledger.record_items_dispatch(run_id, items, DispatchState.ACCEPTED)
+        if queued == len(commands):
+            logger.warn("[SEARCH] Searches were queued, but their maintenance lease was not released: %s" % e)
+            return []
+        ledger.record_items_dispatch(run_id, items[queued:], DispatchState.ERROR, reason=type(e).__name__)
+        return [(command, e) for command in commands[queued:]]
+    return []
 
 
 def enqueue_failed_download_retry(
