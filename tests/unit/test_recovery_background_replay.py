@@ -202,6 +202,19 @@ def test_a_download_cancelled_while_its_client_is_asked_stays_cancelled():
     assert _status("1") == "Snatched"
 
 
+def test_an_issue_grabbed_again_while_its_old_download_is_asked_about_is_not_re_wanted():
+    client = Client("absent")
+    _add("1")
+    recovery.replay_pipeline(probes=client.probes, background=True)
+    assert client.asked.wait(10)
+
+    assert journal.record_transition("1|other", journal.SNATCHED, issueid="1", provider="other")
+    client.answer.set()
+    _join()
+
+    assert (_status("1"), _stage("1|other")) == ("Snatched", journal.SNATCHED)
+
+
 def test_a_finished_download_another_worker_claimed_is_not_queued_twice(tmp_path):
     client = Client({"status": True, "location": str(tmp_path), "name": "Book.1", "failed": False})
     key = _add("1", folder=tmp_path / "one")

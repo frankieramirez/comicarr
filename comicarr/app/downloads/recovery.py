@@ -782,7 +782,7 @@ def _resolve_row(snapshot_row, probes=None, classify=None):
     classify = classify or recovery_classify.classify_details
     details = classify(row, probes=probes, payload=payload, keep_history=True)
     if details is None:
-        return "skip-stopping"
+        return "left-open"
     verdict = details.get("verdict")
 
     # The client can take a minute to answer. A request, a sweep or a monitor
@@ -977,7 +977,17 @@ def _replay_row(row, summary, probes, classify=None):
         time.sleep(_ENQUEUE_THROTTLE_SECONDS)
 
 
-def _replay_client_rows(rows, summary, probes, registry):
+def _grabbed_again(row, known):
+    """Whether this issue has an open download that began after the replay did."""
+    open_keys = db.select_all(
+        select(pipeline_journal.c.release_key)
+        .where(pipeline_journal.c.issueid == str(row.get("issueid")))
+        .where(pipeline_journal.c.stage.in_(journal.OPEN_STAGES))
+    )
+    return any(other["release_key"] not in known for other in open_keys)
+
+
+def _replay_client_rows(rows, known, summary, probes, registry):
     """Resolve the rows left for the background, until done or shutting down.
 
     A row is written under a maintenance lease, as in the live monitors,
@@ -1002,8 +1012,14 @@ def _replay_client_rows(rows, summary, probes, registry):
         def classify(journal_row, **kwargs):
             held.close()
             details = ask(journal_row, **kwargs)
-            if details is not None:
-                take_lease()
+            if details is None:
+                return None
+            take_lease()
+            if details["verdict"] == recovery_classify.GONE and _grabbed_again(journal_row, known):
+                # Failing this row would put the issue back on the wanted list
+                # while its new download is still running.
+                logger.info("[RECOVERY] %s was replaced by a newer download — left open." % row.get("release_key"))
+                return None
             return details
 
         take_lease()
@@ -1113,7 +1129,7 @@ def replay_pipeline(probes=None, background=False):
         logger.info("[RECOVERY] Asking download clients about %d download(s) in the background." % len(client_rows))
         workers.start_background_thread(
             _replay_client_rows,
-            args=(client_rows, summary, probes, registry),
+            args=(client_rows, {row["release_key"] for row in snapshot}, summary, probes, registry),
             name="RECOVERY",
             daemon=True,
             registry=registry,
