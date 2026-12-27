@@ -10,8 +10,8 @@
 
 /**
  * Payload of the `comic-added` window event, derived from an `add` @ series
- * narration. Search cards settle their add button on it, so both the producer
- * (`lib/activityLive.ts`) and every consumer share this one shape.
+ * narration. Search (`lib/seriesAdds.ts`) and Discover settle their adds on it,
+ * so the producer (`lib/activityLive.ts`) and every consumer share this shape.
  */
 export interface ComicAddedDetail {
   comicid: string;

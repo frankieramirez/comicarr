@@ -936,10 +936,6 @@ msgid "{n, plural, one {# issue skipped} other {# issues skipped}}"
 msgstr "{n, plural, one {# numéro passé} other {# numéros passés}}"
 
 #: src/components/search/SearchAddButton.tsx
-msgid "{name} added"
-msgstr "{name} ajouté"
-
-#: src/components/search/SearchAddButton.tsx
 msgid "{name} is being added to {folder}. Please wait..."
 msgstr "{name} est en cours d’ajout à {folder}. Veuillez patienter..."
 
@@ -1204,7 +1200,7 @@ msgstr "+ {hidden} autres"
 msgid "+ Add folder"
 msgstr "+ Ajouter un dossier"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "<0/>In library"
 msgstr "<0/>Dans la bibliothèque"
 
@@ -1556,7 +1552,6 @@ msgid "Add your ComicVine API key"
 msgstr "Ajoutez votre clé d’API ComicVine"
 
 #: src/components/queue/wantedColumns.tsx
-#: src/components/search/SearchAddButton.tsx
 #: src/components/storyarcs/ArcSearchResultCard.tsx
 msgid "Added"
 msgstr "Ajouté"
@@ -1735,7 +1730,6 @@ msgid "Already handled. Refresh to update the list."
 msgstr "Déjà traité. Actualisez la page pour mettre la liste à jour."
 
 #: src/components/discover/RecommendationCard.tsx
-#: src/components/search/SearchAddButton.tsx
 msgid "An error occurred while adding the series."
 msgstr "Une erreur s’est produite lors de l’ajout de la série."
 
@@ -3165,6 +3159,8 @@ msgid "Could not stop this item"
 msgstr "Impossible d’arrêter cet élément"
 
 #: src/components/activity/timeline/sentences.ts
+#: src/components/search/SearchAddButton.tsx
+#: src/hooks/useServerEvents.ts
 msgid "Couldn't add {label}"
 msgstr "Impossible d’ajouter {label}"
 
@@ -3984,7 +3980,7 @@ msgid "Failed to add series"
 msgstr "Impossible d’ajouter la série"
 
 #: src/components/discover/RecommendationCard.tsx
-#: src/components/search/SearchAddButton.tsx
+#: src/hooks/useServerEvents.ts
 msgid "Failed to Add Series"
 msgstr "Impossible d’ajouter la série"
 
@@ -6748,11 +6744,11 @@ msgstr "Ne relâchez le travail automatique qu’une fois la réparation termin�
 msgid "open"
 msgstr "ouvert"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "Open"
 msgstr "Ouvrir"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "Open {name}"
 msgstr "Ouvrir {name}"
 

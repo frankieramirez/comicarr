@@ -936,10 +936,6 @@ msgid "{n, plural, one {# issue skipped} other {# issues skipped}}"
 msgstr "{n, plural, other {已跳过 # 期}}"
 
 #: src/components/search/SearchAddButton.tsx
-msgid "{name} added"
-msgstr "已添加 {name}"
-
-#: src/components/search/SearchAddButton.tsx
 msgid "{name} is being added to {folder}. Please wait..."
 msgstr "正在将 {name} 添加到 {folder}。请稍候…"
 
@@ -1204,7 +1200,7 @@ msgstr "+ 另外 {hidden} 项"
 msgid "+ Add folder"
 msgstr "+ 添加文件夹"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "<0/>In library"
 msgstr "<0/>在书库中"
 
@@ -1556,7 +1552,6 @@ msgid "Add your ComicVine API key"
 msgstr "添加你的 ComicVine API 密钥"
 
 #: src/components/queue/wantedColumns.tsx
-#: src/components/search/SearchAddButton.tsx
 #: src/components/storyarcs/ArcSearchResultCard.tsx
 msgid "Added"
 msgstr "已添加"
@@ -1735,7 +1730,6 @@ msgid "Already handled. Refresh to update the list."
 msgstr "已处理。请刷新页面以更新列表。"
 
 #: src/components/discover/RecommendationCard.tsx
-#: src/components/search/SearchAddButton.tsx
 msgid "An error occurred while adding the series."
 msgstr "添加系列时出错。"
 
@@ -3165,6 +3159,8 @@ msgid "Could not stop this item"
 msgstr "无法停止此项"
 
 #: src/components/activity/timeline/sentences.ts
+#: src/components/search/SearchAddButton.tsx
+#: src/hooks/useServerEvents.ts
 msgid "Couldn't add {label}"
 msgstr "无法添加 {label}"
 
@@ -3984,7 +3980,7 @@ msgid "Failed to add series"
 msgstr "添加系列失败"
 
 #: src/components/discover/RecommendationCard.tsx
-#: src/components/search/SearchAddButton.tsx
+#: src/hooks/useServerEvents.ts
 msgid "Failed to Add Series"
 msgstr "添加系列失败"
 
@@ -6748,11 +6744,11 @@ msgstr "只有在修复完成、路由就绪，并且你已记录此实例可以
 msgid "open"
 msgstr "打开"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "Open"
 msgstr "打开"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "Open {name}"
 msgstr "打开 {name}"
 

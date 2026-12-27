@@ -123,8 +123,8 @@ const ADD_OUTCOMES: Partial<Record<string, ComicAddedDetail["status"]>> = {
 };
 
 /**
- * Detail for the `comic-added` window event the search cards await to settle
- * their add button. Non-series narration stays silent, and so does a `started`
+ * Detail for the `comic-added` window event, which also settles the adds of the
+ * Search page. Non-series narration stays silent, and so does a `started`
  * with an actor: that one is written when the add is queued, before the series
  * has a page.
  */

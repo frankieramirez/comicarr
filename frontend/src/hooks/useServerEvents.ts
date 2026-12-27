@@ -1,4 +1,4 @@
-import { t } from "@lingui/core/macro";
+import { ph, t } from "@lingui/core/macro";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/components/ui/toast";
@@ -28,6 +28,11 @@ import {
   type TroubleLatch,
   type TroubleToast,
 } from "@/lib/activityLive";
+import {
+  recheckSeriesAdds,
+  settleSeriesAdd,
+  type SeriesAdd,
+} from "@/lib/seriesAdds";
 
 export type { LiveConnectionState };
 
@@ -99,6 +104,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
   const libraryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const releaseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const needsCatchUpRef = useRef(false); // Data was read without a stream open
+  const streamLostRef = useRef(false); // By the server, not by hiding the tab
   const lastEventIdRef = useRef<TimelineEvent["event_id"] | null>(null);
   const latchRef = useRef<TroubleLatch>(NO_TROUBLE);
 
@@ -133,6 +139,19 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
     const toastTrouble = ({ title, description }: TroubleToast) => {
       troubleToasts += 1;
       addToast({ type: "error", title, description });
+    };
+
+    const toastFailedAdd = ({ name }: SeriesAdd) => {
+      addToast({
+        type: "error",
+        title: t`Failed to Add Series`,
+        description: t`Couldn't add ${ph({ label: name })}`,
+      });
+    };
+
+    const recheckAdds = async (wasLost: boolean) => {
+      const failed = await recheckSeriesAdds(wasLost);
+      if (isMounted) failed.forEach(toastFailedAdd);
     };
 
     /** Refetch the library lists alone: `exact` spares open series pages. */
@@ -181,15 +200,21 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       }
     };
 
-    /** What an event changes outside the activity surfaces, live or missed. */
+    /**
+     * What an event changes outside the activity surfaces, live or missed.
+     * Returns whether it said that an add from the Search page failed.
+     */
     const applyEvent = (event: TimelineEvent) => {
       for (const queryKey of collateralKeys(event)) {
         pendingCollateral.set(queryKey.join("/"), queryKey);
       }
       const detail = comicAddedDetail(event);
-      if (detail) {
-        window.dispatchEvent(new CustomEvent("comic-added", { detail }));
-      }
+      if (!detail) return false;
+      window.dispatchEvent(new CustomEvent("comic-added", { detail }));
+      const failed = settleSeriesAdd(JSON.parse(detail));
+      if (!failed) return false;
+      toastFailedAdd(failed);
+      return true;
     };
 
     /**
@@ -197,7 +222,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
      * timeline says which caches the missed events touched, so an idle server
      * costs no library download.
      */
-    const catchUp = async () => {
+    const catchUp = async (wasLost: boolean) => {
       const since = lastEventIdRef.current;
       // Read before the refetched attention count can arm the latch.
       const latch = latchRef.current;
@@ -211,7 +236,11 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         lastEventIdRef.current = recent[0].event_id;
       }
       const { events, complete } = eventsSince(recent, since);
-      events.forEach(applyEvent);
+      const reported = new Set<string>();
+      for (const event of events) {
+        if (applyEvent(event)) reported.add(event.subject_id);
+      }
+      void recheckAdds(wasLost);
       if (complete) {
         flushCollateral();
       } else {
@@ -228,7 +257,12 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
           state.status === "error" && isUnreachableError(state.error),
       });
 
-      const trouble = openTrouble(events);
+      const trouble = openTrouble(
+        events.filter(
+          (event) =>
+            event.subject_type !== "series" || !reported.has(event.subject_id),
+        ),
+      );
       if (!trouble || troubleToasts !== toastsBefore) return;
       const { latch: next, toast } = latchOnEvent(latch, trouble, Date.now());
       if (!toast) return;
@@ -295,7 +329,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         }
 
         if (needsCatchUpRef.current) {
-          void catchUp();
+          void catchUp(streamLostRef.current);
 
           fetch("/api/auth/check-session")
             .then((r) => r.json())
@@ -306,9 +340,13 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
               }
             })
             .catch(() => {});
+        } else {
+          // An add may have finished before the stream first opened.
+          void recheckAdds(false);
         }
 
         needsCatchUpRef.current = true;
+        streamLostRef.current = false;
         reconnectDelayRef.current = 1000;
       };
 
@@ -317,6 +355,8 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         // The browser gives up by itself only when it got an HTTP answer. That
         // is Comicarr refusing the tab, or a proxy whose Comicarr is away.
         const refused = evtSource.readyState === EventSource.CLOSED;
+        streamLostRef.current = true;
+        needsCatchUpRef.current = true;
         evtSource.close();
         if (!isMounted) return;
         const delay = reconnectLater();
@@ -335,7 +375,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         if (!event) return;
 
         lastEventIdRef.current = event.event_id;
-        applyEvent(event);
+        const isReported = applyEvent(event);
         scheduleActivityInvalidation();
 
         const { latch, toast } = latchOnEvent(
@@ -344,7 +384,8 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
           Date.now(),
         );
         latchRef.current = latch;
-        if (toast) toastTrouble(toast);
+        // One message for one failure.
+        if (toast && !isReported) toastTrouble(toast);
       });
 
       evtSource.addEventListener("ai_activity", (e: MessageEvent) => {
@@ -379,6 +420,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
 
         // Docker and systemd start a stopped server again.
         evtSource.close();
+        streamLostRef.current = true;
         reconnectLater();
       });
     };

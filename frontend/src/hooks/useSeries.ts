@@ -7,6 +7,7 @@ import {
   type UseMutationResult,
 } from "@tanstack/react-query";
 import { apiRequest, errorText } from "@/lib/api";
+import { forgetSeriesAdds } from "@/lib/seriesAdds";
 import type { BulkIssueResult } from "@/hooks/useQueue";
 import type {
   Comic,
@@ -381,7 +382,8 @@ export function useDeleteSeries(): UseMutationResult<unknown, Error, string> {
   return useMutation({
     mutationFn: (comicId: string) =>
       apiRequest("DELETE", `/api/series/${comicId}`),
-    onSuccess: () => {
+    onSuccess: (_, comicId) => {
+      forgetSeriesAdds([comicId]);
       queryClient.invalidateQueries({ queryKey: ["series"] });
     },
   });
@@ -396,8 +398,13 @@ export function useBulkDeleteSeries(): UseMutationResult<
 
   return useMutation({
     mutationFn: (ids: string[]) =>
-      apiRequest("POST", "/api/series/bulk-delete", { ids }),
-    onSuccess: () => {
+      apiRequest<{ results: { id: string; success: boolean }[] }>(
+        "POST",
+        "/api/series/bulk-delete",
+        { ids },
+      ),
+    onSuccess: ({ results }) => {
+      forgetSeriesAdds(results.filter((r) => r.success).map((r) => r.id));
       queryClient.invalidateQueries({ queryKey: ["series"] });
     },
   });

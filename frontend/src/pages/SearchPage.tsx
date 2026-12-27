@@ -1,6 +1,6 @@
 import { ph, plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
-import { useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   ChevronRight,
@@ -31,6 +31,7 @@ import SearchResultsGrid from "@/components/search/SearchResultsGrid";
 import { Skeleton } from "@/components/ui/skeleton";
 import EmptyState from "@/components/ui/EmptyState";
 import { cn } from "@/lib/utils";
+import { forgetFailedAdds, startSearchVisit } from "@/lib/seriesAdds";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
 import { DataTableFooter } from "@/components/data-table/DataTableFooter";
 import type { ContentType, SearchResult } from "@/types/entities";
@@ -133,6 +134,11 @@ export default function SearchPage() {
     : comicsEnabled
       ? "comic"
       : "manga";
+
+  useEffect(() => {
+    startSearchVisit();
+    return forgetFailedAdds;
+  }, []);
 
   const [searchQuery, setSearchQuery] = useState(urlQuery);
   const resultsRef = useRef<HTMLDivElement>(null);

@@ -936,10 +936,6 @@ msgid "{n, plural, one {# issue skipped} other {# issues skipped}}"
 msgstr "{n, plural, one {# Ausgabe übersprungen} other {# Ausgaben übersprungen}}"
 
 #: src/components/search/SearchAddButton.tsx
-msgid "{name} added"
-msgstr "{name} hinzugefügt"
-
-#: src/components/search/SearchAddButton.tsx
 msgid "{name} is being added to {folder}. Please wait..."
 msgstr "{name} wird zu {folder} hinzugefügt. Bitte warten..."
 
@@ -1204,7 +1200,7 @@ msgstr "+ {hidden} weitere"
 msgid "+ Add folder"
 msgstr "+ Ordner hinzufügen"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "<0/>In library"
 msgstr "<0/>In der Bibliothek"
 
@@ -1556,7 +1552,6 @@ msgid "Add your ComicVine API key"
 msgstr "Füge deinen ComicVine-API-Schlüssel hinzu"
 
 #: src/components/queue/wantedColumns.tsx
-#: src/components/search/SearchAddButton.tsx
 #: src/components/storyarcs/ArcSearchResultCard.tsx
 msgid "Added"
 msgstr "Hinzugefügt"
@@ -1735,7 +1730,6 @@ msgid "Already handled. Refresh to update the list."
 msgstr "Bereits erledigt. Aktualisiere die Seite, um die Liste zu erneuern."
 
 #: src/components/discover/RecommendationCard.tsx
-#: src/components/search/SearchAddButton.tsx
 msgid "An error occurred while adding the series."
 msgstr "Beim Hinzufügen der Serie ist ein Fehler aufgetreten."
 
@@ -3165,6 +3159,8 @@ msgid "Could not stop this item"
 msgstr "Dieses Element konnte nicht gestoppt werden"
 
 #: src/components/activity/timeline/sentences.ts
+#: src/components/search/SearchAddButton.tsx
+#: src/hooks/useServerEvents.ts
 msgid "Couldn't add {label}"
 msgstr "{label} konnte nicht hinzugefügt werden"
 
@@ -3984,7 +3980,7 @@ msgid "Failed to add series"
 msgstr "Serie konnte nicht hinzugefügt werden"
 
 #: src/components/discover/RecommendationCard.tsx
-#: src/components/search/SearchAddButton.tsx
+#: src/hooks/useServerEvents.ts
 msgid "Failed to Add Series"
 msgstr "Serie konnte nicht hinzugefügt werden"
 
@@ -6748,11 +6744,11 @@ msgstr "Gib automatische Arbeit erst frei, wenn die Reparatur abgeschlossen ist,
 msgid "open"
 msgstr "offen"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "Open"
 msgstr "Öffnen"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "Open {name}"
 msgstr "{name} öffnen"
 

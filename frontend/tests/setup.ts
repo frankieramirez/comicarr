@@ -1,6 +1,7 @@
 
 import { afterAll, afterEach, beforeAll, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
+import { clearSeriesAdds } from "@/lib/seriesAdds";
 import { server } from "./mocks/server";
 
 // =============================================================================
@@ -18,6 +19,7 @@ beforeAll(() => {
 
 afterEach(async () => {
   cleanup();
+  clearSeriesAdds();
   // happy-dom kicks off <img> fetches after render; give intercepted
   // responses a turn to settle before MSW resets or the worker tears down.
   await new Promise((resolve) => setTimeout(resolve, 0));

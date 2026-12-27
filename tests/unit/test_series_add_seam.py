@@ -428,3 +428,35 @@ def test_queue_series_adds_and_issue_wants_feed_the_mass_add_worker(monkeypatch)
     assert add_list.get_nowait() == watch
     assert issue_watch_list.get_nowait() == "456"
     assert runtime.current().mass_add_pool is running
+
+
+@pytest.mark.parametrize(
+    ("result", "row", "reports"),
+    [
+        ({"status": "complete"}, None, 0),
+        ({"status": "incomplete"}, None, 1),
+        (None, None, 1),
+        ({"status": "duplicate"}, None, 0),
+        # The metadata fetch failed, which was reported there.
+        ({"status": "incomplete"}, {"ComicName": "Fetch failed, try refreshing. (123)", "Status": "Active"}, 0),
+        # A retry that stopped later: the name is left over from the first attempt.
+        ({"status": "incomplete"}, {"ComicName": "Fetch failed, try refreshing. (123)", "Status": "Loading"}, 1),
+    ],
+)
+def test_the_mass_add_worker_reports_an_add_that_stopped_early(library, monkeypatch, result, row, reports):
+    if row:
+        db.upsert("comics", row, {"ComicID": "123"})
+    emit = MagicMock()
+    monkeypatch.setattr(add_workers, "emit_add_activity", emit)
+    monkeypatch.setattr(add_workers.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(add_workers.comic_add, "add_comic", MagicMock(return_value=result))
+    series_queue = queue.Queue()
+    series_queue.put({"comicid": "123", "comicname": "Example", "seriesyear": "2024"})
+    series_queue.put("exit")
+
+    add_workers.run_mass_add_queue(series_queue, queue.Queue())
+
+    assert emit.call_count == reports
+    if reports:
+        assert emit.call_args.args == ("failed", "123")
+        assert emit.call_args.kwargs["comicname"] == "Example"

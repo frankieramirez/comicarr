@@ -1,7 +1,16 @@
 import { afterEach, describe, expect, it } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { focusManager } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "../test-utils";
+import { act, fireEvent, render, screen, waitFor, within } from "../test-utils";
+import {
+  acceptSeriesAdd,
+  DOUBTFUL_ADD_MS,
+  giveUpDoubtfulAdds,
+  recheckSeriesAdds,
+  refuseSeriesAdd,
+  settleSeriesAdd,
+  startSeriesAdd,
+} from "@/lib/seriesAdds";
 import SearchPage from "@/pages/SearchPage";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
@@ -85,9 +94,9 @@ describe("SearchPage result views", () => {
     expect(
       screen.getByRole("button", { name: "Add Amazing Spider-Man" }),
     ).toBeTruthy();
-    // A series already in the library keeps its added state on the card.
+    // A series already in the library links to it on the card too.
     expect(
-      screen.getByRole("button", { name: "Spider-Man: Miles Morales added" }),
+      screen.getByRole("link", { name: "Open Spider-Man: Miles Morales" }),
     ).toBeTruthy();
     expect(localStorage.getItem(SEARCH_VIEW_KEY)).toBe("grid");
   });
@@ -439,6 +448,89 @@ describe("SearchPage sorting by year or issue count", () => {
     expect(await screen.findByText("238 results")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Show them/ })).toBeNull();
     expect(screen.queryByText(/In library/i)).toBeNull();
+  });
+
+  it("keeps a running add when the list is updated", async () => {
+    const { answer } = answers();
+    server.use(
+      http.post("/api/search/add", () =>
+        HttpResponse.json({ success: true, comicid: "5Alpha" }),
+      ),
+    );
+    render(<SearchPage />, { useMemoryRouter: true, route });
+    await answer(reading(20, ["Beta", "Alpha"]));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Add Alpha" }),
+    );
+    await answer(whole(["Alpha", "Gamma"]));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Show them in order" }),
+    );
+    expect(shown()).toEqual(["Alpha", "Gamma"]);
+    expect(screen.getByRole("button", { name: "Adding Alpha" })).toBeTruthy();
+    act(() => {
+      settleSeriesAdd({
+        comicid: "5Alpha",
+        comicname: "Alpha",
+        status: "success",
+        message: "",
+      });
+    });
+    expect(screen.getByRole("link", { name: "Open Alpha" })).toBeTruthy();
+  });
+
+  it("shows what the server says about a failed add on the next visit", async () => {
+    const { answer } = answers();
+    const listed = whole(["Alpha"]);
+    listed.results = listed.results.map((row) => ({
+      ...row,
+      in_library: true,
+    }));
+    startSeriesAdd("5Alpha", "Alpha");
+    refuseSeriesAdd("5Alpha");
+    const first = render(<SearchPage />, { useMemoryRouter: true, route });
+    await answer(listed);
+    expect(
+      await screen.findByRole("button", { name: "Add Alpha" }),
+    ).toBeTruthy();
+    first.unmount();
+
+    render(<SearchPage />, { useMemoryRouter: true, route });
+    await answer(listed);
+    expect(
+      await screen.findByRole("link", { name: "Open Alpha" }),
+    ).toBeTruthy();
+  });
+
+  it("offers Add again for an add without news for long", async () => {
+    server.use(
+      http.get("/api/series/5Alpha", () =>
+        HttpResponse.json({ detail: "Not found" }, { status: 404 }),
+      ),
+    );
+    const { answer } = answers();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now");
+    startSeriesAdd("5Alpha", "Alpha");
+    acceptSeriesAdd("5Alpha", "5Alpha");
+    // Without a time of missing reports, it runs as long as it takes.
+    clock.mockReturnValue(now + DOUBTFUL_ADD_MS);
+    giveUpDoubtfulAdds();
+    await recheckSeriesAdds(false);
+    const first = render(<SearchPage />, { useMemoryRouter: true, route });
+    await answer(whole(["Alpha"]));
+    expect(
+      await screen.findByRole("button", { name: "Adding Alpha" }),
+    ).toBeTruthy();
+    first.unmount();
+
+    clock.mockReturnValue(now + DOUBTFUL_ADD_MS * 2);
+    render(<SearchPage />, { useMemoryRouter: true, route });
+    await answer(whole(["Alpha"]));
+    expect(
+      await screen.findByRole("button", { name: "Add Alpha" }),
+    ).toBeTruthy();
+    clock.mockRestore();
   });
 
   it("forgets the kept rows when another sort is chosen", async () => {

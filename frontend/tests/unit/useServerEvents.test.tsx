@@ -14,6 +14,14 @@ import {
   LIBRARY_REFRESH_MS,
 } from "@/lib/activityLive";
 import { ApiError } from "@/lib/api";
+import {
+  acceptSeriesAdd,
+  DOUBTFUL_ADD_MS,
+  forgetFailedAdds,
+  giveUpDoubtfulAdds,
+  startSeriesAdd,
+  useSeriesAdd,
+} from "@/lib/seriesAdds";
 import type { TimelineEvent } from "@/components/activity/timeline/types";
 
 const { addToast } = vi.hoisted(() => ({ addToast: vi.fn() }));
@@ -858,5 +866,360 @@ describe("hidden tab", () => {
     await comeBack();
     expect(MockEventSource.instances).toHaveLength(1);
     expect(invalidatedKeys()).toContain("series");
+  });
+});
+
+describe("adds from the Search page", () => {
+  const add = (status: string, subject_id: string) =>
+    narrative({ activity: "add", status, subject_type: "series", subject_id });
+  const state = (id: string) =>
+    renderHook(() => useSeriesAdd(id)).result.current?.state;
+
+  it("settles them and names the one that failed", () => {
+    mount();
+    startSeriesAdd("1", "Alpha");
+    startSeriesAdd("2", "Beta");
+    act(() => MockEventSource.latest.open());
+    act(() => MockEventSource.latest.emit("activity", add("succeeded", "1")));
+    act(() => MockEventSource.latest.emit("activity", add("failed", "2")));
+
+    expect([state("1"), state("2")]).toEqual(["added", "failed"]);
+    // Once, not also as "Needs attention".
+    expect(addToast).toHaveBeenCalledExactlyOnceWith({
+      type: "error",
+      title: "Failed to Add Series",
+      description: "Couldn't add Beta",
+    });
+  });
+
+  it("looks up the running ones after a lost connection", async () => {
+    const series: Record<string, object> = {
+      "1": { Status: "Active", ComicName: "Alpha" },
+      "2": { Status: "Loading", ComicName: "Beta" },
+      "3": { Status: "Active", ComicName: "Fetch failed, try refreshing. (3)" },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: Request | URL | string) => {
+        const url = input instanceof Request ? input.url : String(input);
+        const row = series[url.split("/api/series/")[1]];
+        return Response.json(row ? { comic: [row] } : {}, {
+          status: row ? 200 : 404,
+        });
+      }),
+    );
+    mount();
+    act(() => MockEventSource.latest.open());
+    for (const id of ["1", "2", "3", "4"]) {
+      startSeriesAdd(id, id);
+      acceptSeriesAdd(id, id);
+    }
+    act(() => MockEventSource.latest.fail());
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await act(async () => {
+      MockEventSource.latest.open();
+      await vi.advanceTimersByTimeAsync(10);
+    });
+
+    expect(["1", "2", "3", "4"].map(state)).toEqual([
+      "added",
+      "adding",
+      "failed",
+      "failed",
+    ]);
+    // A restart may have ended the begun one for good.
+    await act(() => vi.advanceTimersByTimeAsync(DOUBTFUL_ADD_MS));
+    act(giveUpDoubtfulAdds);
+    expect(state("2")).toBe("failed");
+    // Its report still counts when it does come.
+    act(() => MockEventSource.latest.emit("activity", add("succeeded", "2")));
+    expect(state("2")).toBe("added");
+  });
+
+  /** Serve these library rows by ID, and this timeline, newest first. */
+  function serve(
+    rows: Record<string, object>,
+    timeline: TimelineEvent[] = [narrative({ event_id: 10 })],
+  ) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: Request | URL | string) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.includes("timeline")) {
+          return Response.json({ results: timeline });
+        }
+        const row = rows[url.split("/api/series/")[1]];
+        return Response.json(row ? { comic: [row] } : {}, {
+          status: row ? 200 : 404,
+        });
+      }),
+    );
+  }
+
+  function run(ids: string[]) {
+    act(() =>
+      MockEventSource.latest.emit("activity", narrative({ event_id: 10 })),
+    );
+    for (const id of ids) {
+      startSeriesAdd(id, `Series ${id}`);
+      acceptSeriesAdd(id, id);
+    }
+  }
+
+  async function open() {
+    await act(async () => {
+      MockEventSource.latest.open();
+      await vi.advanceTimersByTimeAsync(10);
+    });
+  }
+
+  async function hideAndShow() {
+    await show(true);
+    await act(() => vi.advanceTimersByTimeAsync(HIDDEN_RELEASE_MS));
+    await show(false);
+    await open();
+  }
+
+  const failure = (id: string) => ({
+    type: "error",
+    title: "Failed to Add Series",
+    description: `Couldn't add Series ${id}`,
+  });
+
+  it("keeps the running ones after a hidden tab", async () => {
+    serve({ "4": { Status: "Active", ComicName: "Delta" } }, [
+      { ...add("failed", "2"), event_id: 12 },
+      { ...add("succeeded", "1"), event_id: 11 },
+      narrative({ event_id: 10 }),
+    ]);
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1", "2", "3", "4"]);
+    await hideAndShow();
+
+    expect(["1", "2", "3", "4"].map(state)).toEqual([
+      "added",
+      "failed",
+      "adding",
+      "added",
+    ]);
+    // Once, not also as "Needs attention".
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("2"));
+
+    // Leaving the Search page and coming back changes nothing.
+    act(forgetFailedAdds);
+    act(giveUpDoubtfulAdds);
+    expect(state("3")).toBe("adding");
+    act(() => MockEventSource.latest.emit("activity", add("succeeded", "3")));
+    expect(state("3")).toBe("added");
+  });
+
+  it("gives up after a while, but still takes the report", async () => {
+    serve({});
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1", "2"]);
+    await act(() => vi.advanceTimersByTimeAsync(DOUBTFUL_ADD_MS));
+    await hideAndShow();
+    act(giveUpDoubtfulAdds);
+    expect(state("1")).toBe("adding");
+
+    await act(() => vi.advanceTimersByTimeAsync(DOUBTFUL_ADD_MS / 2));
+    await hideAndShow();
+    await act(() => vi.advanceTimersByTimeAsync(DOUBTFUL_ADD_MS / 2));
+    act(giveUpDoubtfulAdds);
+    act(forgetFailedAdds);
+    expect(["1", "2"].map(state)).toEqual(["failed", "failed"]);
+
+    act(() => MockEventSource.latest.emit("activity", add("succeeded", "1")));
+    act(() => MockEventSource.latest.emit("activity", add("failed", "2")));
+    expect(["1", "2"].map(state)).toEqual(["added", "failed"]);
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("2"));
+    act(forgetFailedAdds);
+    expect(state("2")).toBeUndefined();
+  });
+
+  it("does not take the row of an earlier failure for this one", async () => {
+    serve({
+      "1": { Status: "Active", ComicName: "Fetch failed, try refreshing. (1)" },
+    });
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1"]);
+    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
+    addToast.mockClear();
+    act(forgetFailedAdds);
+    run(["1"]);
+    await hideAndShow();
+    expect(state("1")).toBe("adding");
+    expect(addToast).not.toHaveBeenCalled();
+  });
+
+  it("keeps a guess after a lost connection for its report", async () => {
+    const rows: Record<string, object> = {};
+    serve(rows);
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1", "2", "3"]);
+    act(() => MockEventSource.latest.fail());
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await open();
+    act(forgetFailedAdds);
+    expect(["1", "2", "3"].map(state)).toEqual(["failed", "failed", "failed"]);
+    // Only a known failure gets a message.
+    expect(addToast).not.toHaveBeenCalled();
+
+    act(() => MockEventSource.latest.emit("activity", add("succeeded", "1")));
+    expect(state("1")).toBe("added");
+    act(forgetFailedAdds);
+    expect(state("2")).toBe("failed");
+
+    // Without a report it is looked up again.
+    rows["2"] = { Status: "Active", ComicName: "Beta" };
+    await hideAndShow();
+    expect(["2", "3"].map(state)).toEqual(["added", "failed"]);
+    // Begun after all.
+    rows["3"] = { Status: "Loading", ComicName: "Gamma" };
+    await hideAndShow();
+    expect(state("3")).toBe("adding");
+    // What it found is no guess any more.
+    delete rows["2"];
+    act(() => MockEventSource.latest.fail());
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await open();
+    expect(state("2")).toBe("added");
+    expect(addToast).not.toHaveBeenCalled();
+  });
+
+  it("gives up after a while on a page that stays open", async () => {
+    serve({});
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1", "2"]);
+    await hideAndShow();
+    act(() => MockEventSource.latest.emit("activity", add("succeeded", "2")));
+    await act(() => vi.advanceTimersByTimeAsync(DOUBTFUL_ADD_MS));
+    await hideAndShow();
+    expect(["1", "2"].map(state)).toEqual(["failed", "added"]);
+  });
+
+  it.each([
+    ["after an error", true],
+    ["late", false],
+  ])(
+    "finds an add that finished before a first connection %s",
+    async (_, fails) => {
+      serve({
+        "1": { Status: "Active", ComicName: "Alpha" },
+      });
+      mount();
+      for (const id of ["1", "2"]) {
+        startSeriesAdd(id, id);
+        acceptSeriesAdd(id, id);
+      }
+      if (fails) act(() => MockEventSource.latest.fail());
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      await open();
+      expect(state("1")).toBe("added");
+      // One not begun only counts as lost after an error.
+      expect(state("2")).toBe(fails ? "failed" : "adding");
+    },
+  );
+
+  const fetchFailed = {
+    Status: "Active",
+    ComicName: "Fetch failed, try refreshing. (1)",
+  };
+
+  it("tells a failure it looked up once, not again for the retry", async () => {
+    serve({ "1": fetchFailed });
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1"]);
+    await hideAndShow();
+    expect(state("1")).toBe("failed");
+    run(["1"]);
+    await hideAndShow();
+    expect(state("1")).toBe("adding");
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
+  });
+
+  it("tells a guess that turns out to have failed once", async () => {
+    const rows: Record<string, object> = {};
+    serve(rows);
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1"]);
+    act(() => MockEventSource.latest.fail());
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await open();
+    expect(addToast).not.toHaveBeenCalled();
+    rows["1"] = fetchFailed;
+    await hideAndShow();
+    act(forgetFailedAdds);
+    expect(state("1")).toBeUndefined();
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
+  });
+
+  it("says nothing after the user signed out during a lookup", async () => {
+    serve({ "1": fetchFailed });
+    const { unmount } = mount();
+    startSeriesAdd("1", "Alpha");
+    acceptSeriesAdd("1", "1");
+    act(() => MockEventSource.latest.open());
+    unmount();
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(addToast).not.toHaveBeenCalled();
+  });
+
+  it("finds a failure that is not in the timeline", async () => {
+    serve({
+      "1": { Status: "Active", ComicName: "Fetch failed, try refreshing. (1)" },
+    });
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1"]);
+    await hideAndShow();
+    expect(state("1")).toBe("failed");
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
+  });
+
+  it("still tells of other trouble beside a failed add", async () => {
+    serve({}, [
+      narrative({ event_id: 12, status: "failed", subject_id: "2" }),
+      { ...add("failed", "2"), event_id: 11 },
+      narrative({ event_id: 10 }),
+    ]);
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["2"]);
+    await hideAndShow();
+    expect(addToast).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers Add again after the server shut down", async () => {
+    serve({});
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1"]);
+    act(() => MockEventSource.latest.emit("shutdown", {}));
+    act(() => window.dispatchEvent(new Event("focus")));
+    await open();
+    expect(state("1")).toBe("failed");
+  });
+
+  it.each([
+    ["the first connection", false],
+    ["an earlier one", true],
+  ])("does not mistake a hidden tab for a loss of %s", async (_, wasOpen) => {
+    serve({});
+    mount();
+    if (wasOpen) act(() => MockEventSource.latest.open());
+    act(() => MockEventSource.latest.fail());
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await open();
+    run(["1"]);
+    await hideAndShow();
+    expect(state("1")).toBe("adding");
   });
 });

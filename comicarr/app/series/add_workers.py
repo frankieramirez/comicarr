@@ -25,7 +25,10 @@ import time
 import uuid
 from collections.abc import Mapping
 
-from comicarr.app.core import logger, runtime
+from sqlalchemy import select
+
+from comicarr.app.core import db, logger, runtime
+from comicarr.app.core.tables import comics
 from comicarr.app.series import comic_add, watchlist_refresh
 from comicarr.app.series.add_activity import emit_add_activity
 
@@ -109,7 +112,8 @@ def run_mass_add_queue(seriesQueue, issueWantQueue):
                 if item.get("announce"):
                     add_kwargs["announce"] = True
                 with _adding(item["comicid"]):
-                    comic_add.add_comic(item["comicid"], **add_kwargs)
+                    result = comic_add.add_comic(item["comicid"], **add_kwargs)
+                    _report_unfinished_add(item["comicid"], item.get("comicname"), result)
                     if item.get("want"):
                         # Riding on the add item keeps the want behind its add with
                         # no second queue for the worker to retire past.
@@ -181,11 +185,32 @@ def _requeue_interrupted_imports(ledger):
     return requeued
 
 
+def _status_of(comicid):
+    row = db.select_one(select(comics.c.Status).where(comics.c.ComicID == str(comicid)))
+    return row and row["Status"]
+
+
+def _report_unfinished_add(comicid, name, result):
+    """Tell the operator about an add that stopped early; return why, or None when it is complete."""
+    from comicarr.app.series.queries import is_failed_add_placeholder
+
+    status = result.get("status") if isinstance(result, dict) else None
+    if status == "complete":
+        return None
+    error = status and result.get("error")
+    # A failed metadata fetch and a refused duplicate already told the operator.
+    # A retry that stopped later still has the old name, but is "Loading".
+    fetch_failed = is_failed_add_placeholder(comicid) and _status_of(comicid) != "Loading"
+    if status != "duplicate" and not fetch_failed:
+        detail = error or "The add did not finish. See the server log for details."
+        emit_add_activity("failed", comicid, comicname=name, reason_detail=detail)
+    return error or ("metadata_fetch_failed" if fetch_failed else "add_unfinished")
+
+
 def _add_library_import(item):
     """Add one series a library import picked, and record how it went."""
     from comicarr.app.acquisition.models import ItemOutcome
     from comicarr.app.acquisition.runs import RunLedger
-    from comicarr.app.series.queries import is_failed_add_placeholder
 
     comicid, name = item["entity_id"], item["payload"]["comicname"]
     ledger = RunLedger()
@@ -196,15 +221,7 @@ def _add_library_import(item):
     try:
         with _adding(comicid):
             result = comic_add.add_comic(comicid)
-        status = result.get("status") if isinstance(result, dict) else None
-        if status != "complete":
-            error = status and result.get("error")
-            # A failed metadata fetch and a refused duplicate already told the operator.
-            fetch_failed = is_failed_add_placeholder(comicid)
-            if status != "duplicate" and not fetch_failed:
-                detail = error or "The add did not finish. See the server log for details."
-                emit_add_activity("failed", comicid, comicname=name, reason_detail=detail)
-            failure = error or ("metadata_fetch_failed" if fetch_failed else "add_unfinished")
+        failure = _report_unfinished_add(comicid, name, result)
     except Exception as e:
         failure = str(e) or type(e).__name__
         emit_add_activity("failed", comicid, comicname=name, reason_detail=failure)
