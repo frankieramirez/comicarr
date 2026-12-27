@@ -418,6 +418,9 @@ class EvaluationSession:
         try:
             accepted = self._match_entry(entry, is_info)
         except _EntryRejected as rejection:
+            # An indexer's pack is only recognised as one by the match.
+            if self._entry_value(entry, "pack", False):
+                reconstruction_hint["pack"] = True
             return ReleaseCandidateEvaluation(
                 candidate,
                 self._verdict(rejection.reason_code),

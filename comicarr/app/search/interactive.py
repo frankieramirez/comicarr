@@ -307,8 +307,10 @@ def _verdict_rank(evaluation):
     if verdict.get("accepted"):
         return 0
     if verdict.get("overrideable"):
-        return 1
-    return 2
+        # A pack refused for its years does list the searched issue, so it is the better one to override.
+        hint = evaluation.reconstruction_hint or {}
+        return 1 if hint.get("pack") and verdict.get("reason_code") == "rejected.year_mismatch" else 2
+    return 3
 
 
 def _lists_searched_item(evaluation):

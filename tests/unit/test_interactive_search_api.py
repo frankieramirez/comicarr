@@ -952,6 +952,22 @@ def test_series_grab_revalidates_against_the_pack_anchor_issue(engine, monkeypat
     assert searches == [{"issueid": "i1", "manual": True, "entity_type": "issue"}]
 
 
+@pytest.mark.parametrize("pack, reason, target", [(True, "year_mismatch", "i2"), (False, "issue_mismatch", "i1")])
+def test_a_pack_refused_for_its_years_is_tied_to_an_issue_it_lists(pack, reason, target):
+    collected = {}
+    for searched_id, code in (("i1", "issue_mismatch"), ("i2", "year_mismatch"), ("i3", "issue_mismatch")):
+        refused = _evaluation()
+        refused.verdict.update(accepted=False, overrideable=True, reason_code=f"rejected.{code}")
+        refused.satisfies = [item for item in _missing_items() if item["entity_id"] == searched_id]
+        refused.reconstruction_hint.update(searched_id=searched_id, pack=pack)
+        interactive._merge_series_evaluation(collected, refused)
+
+    [merged] = collected.values()
+
+    assert merged.verdict["reason_code"] == f"rejected.{reason}"
+    assert interactive.evaluation_reconstruction(merged)["anchor_entity_id"] == target
+
+
 def test_a_pack_accepted_for_an_annual_first_keeps_an_issue_that_accepted_it_too():
     collected = {}
     for searched_id in ("ann-1", "i2", "i3"):

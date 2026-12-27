@@ -886,3 +886,4 @@ def test_a_pack_from_an_indexer_must_have_the_years_of_the_wanted_run(library, m
     [evaluation] = EvaluationSession().evaluate([candidate], wanted).evaluations
 
     assert evaluation.verdict["reason_code"] == expected
+    assert (evaluation.reconstruction_hint.get("pack") is True) is (expected != "accepted.pack")
