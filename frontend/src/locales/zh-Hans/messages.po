@@ -5950,8 +5950,8 @@ msgid "Name (Z-A)"
 msgstr "名称（Z-A）"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them."
-msgstr "使用文件格式模式命名书库中漫画系列的已下载期号。关闭时，不对这些文件使用文件格式。"
+msgid "Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them. When on, downloaded manga is named like Example v05 or Example c012 if its file name is clear and no other file has that name."
+msgstr "使用文件格式模式命名书库中漫画系列的已下载期号。关闭时，不对这些文件使用文件格式。开启时，如果文件名含义明确，且没有其他文件使用该名称，已下载的日漫会命名为 Example v05 或 Example c012 这样的形式。"
 
 #: src/pages/ImportPage.tsx
 msgid "Needs a pick"

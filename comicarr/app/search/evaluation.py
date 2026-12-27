@@ -139,7 +139,7 @@ _VOLUME_THEN_YEAR = re.compile(r"(v?\d+)\.((?:19|20)\d{2})", re.IGNORECASE)
 _PUBLISHER_GENERIC = "Media|Comics|Manga|Press|Entertainment"
 
 
-def _without_publisher(title, publisher):
+def without_publisher(title, publisher):
     """``title`` without the series' own publisher in front ("VIZ Media - ", "VIZ Media-"), each way it reads.
 
     The words before the publisher's first generic one are required: "Seven
@@ -855,7 +855,7 @@ class EvaluationSession:
                 fcomic = filechecker.FileChecker(watchcomic=match_name)
                 filecomic = fcomic.matchIT(parsed_comic)
                 if manga_volume_pass and filecomic["process_status"] == "fail":
-                    for title in _without_publisher(parsed_comic["series_name"], is_info.get("Publisher")):
+                    for title in without_publisher(parsed_comic["series_name"], is_info.get("Publisher")):
                         filecomic = fcomic.matchIT(
                             dict(parsed_comic, series_name=title, series_name_decoded=title, alt_series=None)
                         )

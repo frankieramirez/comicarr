@@ -107,7 +107,7 @@ export function MediaManagementTab({
           type="checkbox"
           checked={formData.rename_files ?? false}
           onChange={(v) => onChange("rename_files", v)}
-          helpText={t`Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them.`}
+          helpText={t`Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them. When on, downloaded manga is named like Example v05 or Example c012 if its file name is clear and no other file has that name.`}
         />
         <SettingField
           label={t`File Format`}

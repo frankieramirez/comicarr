@@ -10,6 +10,7 @@
 """Restart-safe stages used by the legacy post-processing facade."""
 
 import datetime
+import filecmp
 import json
 import os
 import re
@@ -30,8 +31,9 @@ from comicarr.app.common import dates as common_dates
 from comicarr.app.common import disk_space, series_kind
 from comicarr.app.common import numbers as common_numbers
 from comicarr.app.common import strings as common_strings
+from comicarr.app.common.filesystem import is_path_within_allowed_dirs
 from comicarr.app.common.numbers import zero_suppression_prefix
-from comicarr.app.common.placement import OnExisting, Outcome, Purpose
+from comicarr.app.common.placement import OnExisting, Outcome, PlacementError, Purpose, is_same_file
 from comicarr.app.common.redaction import redacted_traceback
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues, snatched, storyarcs, weekly
@@ -1959,6 +1961,193 @@ def _grabbed_volume(run, series, series_issues, filename):
     return volume
 
 
+# What release names add to a number without saying more about the book.
+_RELEASE_TAG = (
+    r"(?:19|20)\d\d|digital|manga|hybrid|retail|e-?books?|comics?|scans?|web(?:rip)?|hq|hd|c2c|english|fixed|f"
+)
+# The group: one word of two letters or more, since "(a)" and "(b)" are halves.
+_ONE_WORD = r"[^\W_](?:-?[^\W_])+"
+# After the number: a title, tags and the group, in that order: " - The Name (2004) (Digital) (Group)".
+_AFTER_NUMBER = re.compile(
+    r"(?:\s*[-\u2013\u2014]\s+(?P<title>[^()\[\]]*?))?"
+    r"(?:(?:[\W_]*(?:%s)(?![^\W_]))+(?:[\W_]*(?P<group>%s))?|\s*\[(?P<only_group>%s)\])?[\W_]*"
+    % (_RELEASE_TAG, _ONE_WORD, _ONE_WORD),
+    re.IGNORECASE,
+)
+# What a title or group may not contain: a number that is no year, or a word for a part or another edition.
+_SAYS_MORE = re.compile(
+    r"(?<![^\W_])(?:(?!(?:19|20)\d\d(?!\d))[^\W\d_]*\d+|\d+[\W_]*in[\W_]*\d+"
+    r"|omnibus|colossal|deluxe|collect(?:ors?|ion|ed)|editions?|special|limited|box ?set|artbook|guide(?:book)?"
+    r"|colou?r(?:ed)?|uncensored|censored|unofficial|fan-?made|raws?"
+    r"|gaiden|season|part|half|side|volumes?|vol|chapters?|books?|extras?|bonus|omake|preview|sample|incomplete"
+    r"|french|german|spanish|italian|portuguese|japanese|chinese|korean|russian|arabic|polish)(?![^\W_])",
+    re.IGNORECASE,
+)
+
+
+def _says_only(stem, series, *, volume=None, chapter=None):
+    """Whether a release name states this one volume or chapter of the series and nothing else but tags.
+
+    The number has to be marked ("v05", "Chapter 12") and follow the series
+    name directly; only the series' publisher or a "[Group]" may stand before
+    it. "Example Omnibus v05", "Example v05-06" and "Example c012 (v02)" say more.
+    """
+    from comicarr.app.manga.manga_parser import series_name_pattern
+    from comicarr.app.search.evaluation import without_publisher
+
+    # Dots and underscores are spaces, except in "c005.5".
+    text = re.sub(r"_|\.(?!(?<=\d\.)\d{1,3}(?!\d))", " ", stem).strip()
+    marker = r"c(?:h(?:apter)?)?" if volume is None else r"v(?:ol(?:ume)?)?"
+    names = [series_name_pattern(name) for name in (series["ComicName"], common_strings.filesafe(series["ComicName"]))]
+    stated = re.compile(
+        r"(?:(?:\[(?P<by>[^\[\]]*)\]\s*)?(?:%s)[\W_]*)?%s[\W_]*(?P<number>\d+(?:\.\d+)?)(?![^\W_])(?P<rest>.*)"
+        % ("|".join(name for name in names if name) or r"(?!)", marker),
+        re.IGNORECASE,
+    )
+    match = next(filter(None, map(stated.fullmatch, without_publisher(text, series.get("ComicPublisher")))), None)
+    if match is None:
+        return False
+    number, rest = match["number"], match["rest"]
+    if volume is None:
+        same = float(number) == chapter
+    else:
+        same = normalize_volume_number(number) == volume
+        if len(number) > 1:
+            # "v05 (v2)" is a corrected release of volume 5.
+            rest = re.sub(r"[(\[]v[2-4][)\]]", " ", rest, count=1, flags=re.IGNORECASE)
+    after = _AFTER_NUMBER.fullmatch(rest)
+    if not same or after is None:
+        return False
+    return not any(_SAYS_MORE.search(text or "") for text in (match["by"], *after.groups()))
+
+
+def _manga_library_name(series, series_issues, filename, *, volume=None, chapter=None):
+    """``<Series> v05`` or ``<Series> c012`` for a matched manga file.
+
+    ``filename`` comes back unchanged when the new name would be hidden, lack
+    letters of the series name, or not be read as the same number by a rescan.
+    """
+    from comicarr.app.manga.parse import parse_in_series_context
+
+    if volume is not None:
+        token = "v%s" % volume.zfill(2)
+    else:
+        whole, _, part = ("%g" % chapter).partition(".")
+        token = "c%s%s" % (whole.zfill(3), "." + part if part else "")
+    series_name = series["ComicName"]
+    safe_name = common_strings.filesafe(series_name)
+    if safe_name.startswith(".") or sum(map(str.isalnum, safe_name)) != sum(map(str.isalnum, series_name)):
+        return filename
+    name = "%s %s%s" % (safe_name, token, os.path.splitext(filename)[1])
+    if getattr(runtime.current().config, "LOWERCASE_FILENAMES", False) is True:
+        name = name.lower()
+    read = parse_in_series_context(name, series=series, filenames=[name], series_name=series_name, issues=series_issues)
+    if read is None or read["chapter_number"] != chapter or normalize_volume_number(read["volume_number"]) != volume:
+        return filename
+    return name
+
+
+# How every name that Comicarr gives a manga file ends.
+_GIVEN_NAME = re.compile(r"\s[vc]\d+(?:\.\d+)?$", re.IGNORECASE)
+_LONGEST_NAME = 255  # bytes, on every common file system
+
+
+def _name_to_place_under(folder, filename):
+    """The name a manga file is written under before it gets its final one.
+
+    That is its release name, so a retry replaces what an earlier attempt left.
+    A release may be called "Example v05" itself: under that name it could
+    replace a different, renamed book, so it gets one of its own. A name too
+    long for the addition is used as it is while nothing has it.
+    """
+    stem, ext = os.path.splitext(filename)
+    if _GIVEN_NAME.search(stem) is None:
+        return filename
+    name = "%s (another file)%s" % (stem, ext)
+    if len(os.fsencode(name)) > _LONGEST_NAME and not os.path.lexists(os.path.join(folder, filename)):
+        return filename
+    return name
+
+
+def _same_book(left, right):
+    """Whether two files hold the same pages, or are identical if no pages can be read."""
+
+    def pages(path):
+        with zipfile.ZipFile(path) as archive:
+            return sorted(
+                (i.filename, i.CRC, i.file_size)
+                for i in archive.infolist()
+                if not i.is_dir() and os.path.basename(i.filename).lower() != "comicinfo.xml"
+            )
+
+    try:
+        found = pages(left)
+        if found:
+            return found == pages(right)
+    except Exception as e:  # zipfile raises many kinds for a file it cannot read
+        logger.fdebug("[MANGA] Comparing whole files, not pages: %s" % e)
+    return filecmp.cmp(left, right, shallow=False)
+
+
+def _give_final_name(run, deps, placed, wanted):
+    """Rename a placed file to ``wanted`` and return its path.
+
+    It stays where it is when a different book has that name already.
+    """
+    try:
+        try:
+            _rename(deps, placed, wanted)
+        except PlacementError:
+            # Taken, or a file system without hard links.
+            if os.path.lexists(wanted) and not _same_book(placed, wanted):
+                logger.info(
+                    "%s [MANGA] %s is another file, keeping %s"
+                    % (run.module, os.path.basename(wanted), os.path.basename(placed))
+                )
+                return placed
+            os.replace(placed, wanted)
+    except OSError as e:
+        logger.warn("%s [MANGA] Unable to rename %s to %s [%s]" % (run.module, placed, os.path.basename(wanted), e))
+        return placed
+    return wanted
+
+
+def _remove_leftover_name(run, leftover, kept):
+    """Remove ``leftover`` if it is a second name of ``kept``.
+
+    The rename links the new name before it removes the old one, so a stop in
+    between leaves both. Both have to be listed: on a file system that ignores
+    case they can be one name. A symbolic link is not from here.
+    """
+    try:
+        names = os.listdir(os.path.dirname(kept))
+        if (
+            leftover != kept
+            and not os.path.islink(leftover)
+            and not os.path.islink(kept)
+            and all(os.path.basename(path) in names for path in (leftover, kept))
+            and is_same_file(leftover, kept)
+        ):
+            os.remove(leftover)
+    except OSError as e:
+        logger.warn("%s [MANGA] Unable to remove %s, a second name of %s [%s]" % (run.module, leftover, kept, e))
+
+
+def _repoint_softlink(run, link, target):
+    """With softlink the download is a link to the placed file: point it to ``target`` if that was renamed."""
+    if not os.path.islink(link) or os.path.exists(link):
+        return
+    fresh = os.path.join(os.path.dirname(link), ".comicarr-link")
+    try:
+        if os.path.islink(fresh):  # left by an attempt that was stopped here
+            os.remove(fresh)
+        # Replaced in one step, so a failure leaves the old link.
+        os.symlink(target, fresh)
+        os.replace(fresh, link)
+    except OSError as e:
+        logger.warn("%s [MANGA] Unable to link %s to %s [%s]" % (run.module, link, target, e))
+
+
 def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
     """Post-process a downloaded manga release for ``run.context.comic_id``.
 
@@ -2046,6 +2235,7 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
     matched_issueids = []
     from comicarr.app.manga.parse import parse_in_series_context
 
+    rename_files = getattr(runtime.current().config, "RENAME_FILES", False) is True
     sibling_names = [os.path.basename(path) for path in manga_files]
     series_issues = db.select_all(select(issues).where(issues.c.ComicID == comic_id))
     reconcile = PostProcessReconcileStage(totals=deps.totals, foundsearch=deps.foundsearch)
@@ -2116,7 +2306,19 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
                 os.path.splitext(filename)[1],
             )
 
-        dst = os.path.join(series_folder, filename)
+        dst = wanted = os.path.join(series_folder, filename)
+        if rename_files:
+            number = {"volume": volume_number, "chapter": parsed["chapter_number"] if parsed is not None else None}
+            if (
+                parsed is not None
+                and (volume_number is not None or (matching is not None and number["chapter"] is not None))
+                # A file already in the series folder keeps its name.
+                and not is_path_within_allowed_dirs(pre_tag_path, [series_folder])
+                and _says_only(os.path.splitext(os.path.basename(pre_tag_path))[0], comicnzb, **number)
+            ):
+                wanted = os.path.join(series_folder, _manga_library_name(comicnzb, series_issues, filename, **number))
+            released = os.path.join(series_folder, _name_to_place_under(series_folder, filename))
+            dst = wanted if is_same_file(filepath, wanted) else released
 
         try:
             placement = deps.place(filepath, dst, Purpose.SERIES, on_existing=OnExisting.DISPLACE)
@@ -2124,6 +2326,14 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
             run.log_placement_failure("place", filepath, dst, e)
             run.narrate("Failed to move/copy manga file: %s" % filename)
             continue
+
+        if rename_files:
+            if dst == wanted:
+                _remove_leftover_name(run, released, wanted)
+            else:
+                dst = _give_final_name(run, deps, dst, wanted)
+            filename = os.path.basename(dst)
+            _repoint_softlink(run, filepath, dst)
 
         if placement.outcome is Outcome.ALREADY_PLACED:
             logger.fdebug("%s Manga file already placed, skipping placement: %s" % (module, filename))

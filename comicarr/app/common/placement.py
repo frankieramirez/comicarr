@@ -124,7 +124,7 @@ def place(source, destination, purpose, *, on_existing, multiple=False, config=N
             return _already_placed(destination, purpose, on_existing, mode)
 
     elif on_existing is OnExisting.UNGUARDED:
-        if _is_same_file(source, destination):
+        if is_same_file(source, destination):
             return _already_placed(destination, purpose, on_existing, mode)
 
     elif on_existing is OnExisting.DISPLACE:
@@ -149,7 +149,7 @@ def place(source, destination, purpose, *, on_existing, multiple=False, config=N
     )
 
 
-def _is_same_file(source, destination):
+def is_same_file(source, destination):
     """True when `destination` already names `source`'s file: a hardlink to it or a link back to it.
 
     A seeding download that Folder Monitor sees again is already in the library
