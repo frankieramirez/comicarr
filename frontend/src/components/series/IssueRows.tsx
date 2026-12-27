@@ -1,77 +1,53 @@
-import type { ReactNode } from "react";
+import { startTransition, useDeferredValue, useEffect, useState } from "react";
 import IssueRow, { type IssueRowContext } from "@/components/series/IssueRow";
-import { useRowWindow } from "@/hooks/useRowWindow";
 import { issueRowKey } from "@/lib/issueLedger";
 import type { Issue } from "@/types";
 
-const BLOCK_ROWS = 10;
-/** A one-line row. Only stands in for blocks that have not rendered yet. */
-const ROW_HEIGHT_PX = 36;
+/** More rows than a tall screen shows, and few enough to add without a pause. */
+const CHUNK_ROWS = 100;
 
 interface IssueRowsProps {
   issues: Issue[];
-  /** Render only the rows in view: see `rendersRowsInView`. */
-  windowed: boolean;
   selectedRows: ReadonlySet<string>;
   shelfCount: ((issue: Issue) => number) | null;
   row: IssueRowContext;
 }
 
-/** The body rows of the series table. */
-export default function IssueRows(props: IssueRowsProps) {
-  return props.windowed ? (
-    <WindowedRows {...props} />
-  ) : (
-    props.issues.map((issue) => renderRow(props, issue))
-  );
-}
+/**
+ * The body rows of the series table. A long series shows its first rows at once
+ * and adds the rest in the background, so every row ends up in the page. A new
+ * filter or selection is applied the same way: the page answers the click and
+ * the rows follow.
+ */
+export default function IssueRows({
+  issues,
+  selectedRows,
+  shelfCount,
+  row,
+}: IssueRowsProps) {
+  const shownIssues = useDeferredValue(issues);
+  const shownSelection = useDeferredValue(selectedRows);
+  const [limit, setLimit] = useState(CHUNK_ROWS);
+  const count = issues.length;
 
-function renderRow(
-  { selectedRows, shelfCount, row }: IssueRowsProps,
-  issue: Issue,
-  rowIndex?: number,
-): ReactNode {
-  const key = issueRowKey(issue);
-  return (
-    <IssueRow
-      key={key}
-      {...row}
-      issue={issue}
-      selected={selectedRows.has(key)}
-      shelfCount={shelfCount ? shelfCount(issue) : null}
-      rowIndex={rowIndex}
-    />
-  );
-}
+  // Counting from the current list also makes a filter that shows far more
+  // rows than the last one add them in chunks.
+  useEffect(() => {
+    startTransition(() =>
+      setLimit((current) => Math.min(current, count) + CHUNK_ROWS),
+    );
+  }, [count, limit]);
 
-function WindowedRows(props: IssueRowsProps) {
-  const { issues } = props;
-  const blockCount = Math.ceil(issues.length / BLOCK_ROWS);
-  const { blocksRef, onFocus, isRendered } = useRowWindow(blockCount);
-  return (
-    <div ref={blocksRef} onFocus={onFocus}>
-      {Array.from({ length: blockCount }, (_, block) => {
-        const start = block * BLOCK_ROWS;
-        const rows = issues.slice(start, start + BLOCK_ROWS);
-        const rendered = isRendered(block);
-        // The browser remembers the height a block had (`auto`) and gives it
-        // back while the block is empty, so wrapped rows keep their space.
-        return (
-          <div
-            key={block}
-            style={{
-              containIntrinsicBlockSize: `auto ${rows.length * ROW_HEIGHT_PX}px`,
-              contentVisibility: rendered ? undefined : "hidden",
-            }}
-          >
-            {/* The header is row 1. */}
-            {rendered &&
-              rows.map((issue, index) =>
-                renderRow(props, issue, start + index + 2),
-              )}
-          </div>
-        );
-      })}
-    </div>
-  );
+  return shownIssues.slice(0, limit).map((issue) => {
+    const key = issueRowKey(issue);
+    return (
+      <IssueRow
+        key={key}
+        {...row}
+        issue={issue}
+        selected={shownSelection.has(key)}
+        shelfCount={shelfCount ? shelfCount(issue) : null}
+      />
+    );
+  });
 }

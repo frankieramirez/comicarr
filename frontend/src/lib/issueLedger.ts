@@ -109,20 +109,6 @@ export const ISSUE_GRID_COLS =
 export const MID_COL = "@max-[640px]:hidden";
 export const WIDE_COL = "@max-[952px]:hidden";
 
-/** Up to this many issues every row renders, so find-in-page works. */
-const WINDOWED_FROM = 100;
-
-/**
- * Whether a series this long renders only the rows in view. That needs
- * `content-visibility` to hold the space of the others (Safari 18,
- * Firefox 125); an older browser renders them all.
- */
-export function rendersRowsInView(issueCount: number): boolean {
-  return (
-    issueCount > WINDOWED_FROM && CSS.supports("content-visibility", "hidden")
-  );
-}
-
 export function issueRowKey(issue: Issue): string {
   return `${issue.annual ? "annual" : "issue"}:${issue.id ?? issue.IssueID}`;
 }

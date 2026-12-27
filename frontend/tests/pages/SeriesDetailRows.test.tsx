@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, waitFor, within } from "@testing-library/react";
+import { Profiler } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
 import { http, HttpResponse } from "msw";
@@ -15,19 +16,19 @@ vi.mock("@/lib/format", async (importOriginal) => {
 });
 const rowRenders = vi.mocked(displayComicDate);
 
-const BLOCK_PX = 360;
-let scrollTop = 0;
+// The issues in the page after each commit, in order.
+const commits: string[][] = [];
 
 function makeIssues(count: number) {
   return Array.from({ length: count }, (_, index) => ({
-    id: `issue-${index + 1}`,
+    id: `Story-${index + 1}`,
     number: String(index + 1),
     name: `Story ${index + 1}`,
     issueDate: "2025-01-01",
     status: "Wanted",
     displayState: "Wanted",
     missing: true,
-    monitored: index % 2 === 0,
+    monitored: index % 4 === 0,
     annual: false,
   }));
 }
@@ -46,9 +47,21 @@ function serveSeries(issues: ReturnType<typeof makeIssues>) {
 
 async function openSeries() {
   render(
-    <Routes>
-      <Route path="/library/:comicId" element={<SeriesDetailPage />} />
-    </Routes>,
+    <Profiler
+      id="page"
+      onRender={() => {
+        commits.push(
+          Array.from(
+            document.querySelectorAll("[role=row] a"),
+            (link) => link.textContent ?? "",
+          ),
+        );
+      }}
+    >
+      <Routes>
+        <Route path="/library/:comicId" element={<SeriesDetailPage />} />
+      </Routes>
+    </Profiler>,
     { route: "/library/1", useMemoryRouter: true },
   );
   return screen.findByRole("table", { name: "Issues" });
@@ -57,32 +70,15 @@ async function openSeries() {
 const bodyRows = (table: HTMLElement) =>
   within(table).getAllByRole("row").slice(1);
 
-function scrollTo(top: number) {
-  scrollTop = top;
-  fireEvent.scroll(screen.getByTestId("series-body-scroll"));
-}
+const names = (issues: ReturnType<typeof makeIssues>) =>
+  issues.map((issue) => issue.name);
+
+const rowsInPage = (count: number) =>
+  waitFor(() => expect(commits.at(-1)).toHaveLength(count), { timeout: 5000 });
 
 describe("series issue rows", () => {
   beforeEach(() => {
-    scrollTop = 0;
-    // happy-dom has no layout: give each block of a long list its place.
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
-      function (this: Element) {
-        const blocks = this.parentElement;
-        const index =
-          blocks?.parentElement?.getAttribute("role") === "table" &&
-          blocks.getAttribute("role") === null
-            ? Array.from(blocks.children).indexOf(this)
-            : 0;
-        return new DOMRect(0, index * BLOCK_PX - scrollTop, 800, BLOCK_PX);
-      },
-    );
-  });
-
-  const { CSS: realCSS } = globalThis;
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.stubGlobal("CSS", realCSS);
+    commits.length = 0;
   });
 
   it("renders one row again when one row is ticked", async () => {
@@ -98,6 +94,11 @@ describe("series issue rows", () => {
     expect(screen.getByTestId("issue-selection-count").textContent).toBe(
       "1 selected",
     );
+    expect(
+      screen
+        .getByRole("checkbox", { name: "Select Story 7" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
     expect(rowRenders).toHaveBeenCalledTimes(1);
   });
 
@@ -112,7 +113,7 @@ describe("series issue rows", () => {
     );
     serveSeries(
       issues.map((issue) =>
-        issue.id === "issue-7" ? { ...issue, name: "Renamed" } : issue,
+        issue.id === "Story-7" ? { ...issue, name: "Renamed" } : issue,
       ),
     );
 
@@ -125,30 +126,26 @@ describe("series issue rows", () => {
     expect(rowRenders).toHaveBeenCalledTimes(1);
   });
 
-  it("renders a long series near the view and counts every row", async () => {
-    serveSeries(makeIssues(1000));
-    const table = await openSeries();
+  it("shows the first rows of a long series at once and adds every other row", async () => {
+    const issues = makeIssues(240);
+    serveSeries(issues);
+    await openSeries();
+    await rowsInPage(240);
 
-    expect(table.getAttribute("aria-rowcount")).toBe("1001");
-    expect(bodyRows(table).length).toBeLessThan(100);
-    expect(screen.queryByRole("link", { name: "Story 500" })).toBeNull();
-    const last = screen.getByRole("link", { name: "Story 1000" });
-    expect(last.closest("[role=row]")?.getAttribute("aria-rowindex")).toBe(
-      "1001",
-    );
-
-    scrollTo(50 * BLOCK_PX);
-    const middle = await screen.findByRole("link", { name: "Story 500" });
-    expect(middle.closest("[role=row]")?.getAttribute("aria-rowindex")).toBe(
-      "501",
-    );
-    expect(bodyRows(table).length).toBeLessThan(100);
-    expect(screen.queryByRole("link", { name: "Story 200" })).toBeNull();
+    expect(commits.at(-1)).toEqual(names(issues));
+    expect(commits.find((rows) => rows.length)).toHaveLength(100);
+    // Added in small steps, each rendered once.
+    commits.reduce((before, rows) => {
+      expect(rows.length - before.length).toBeLessThanOrEqual(100);
+      return rows;
+    });
+    expect(rowRenders).toHaveBeenCalledTimes(240);
   });
 
-  it("selects every filtered issue, rendered or not", async () => {
-    serveSeries(makeIssues(1000));
-    await openSeries();
+  it("selects every filtered issue, and every row shows it", async () => {
+    serveSeries(makeIssues(240));
+    const table = await openSeries();
+    await rowsInPage(240);
     const user = userEvent.setup();
 
     await user.click(screen.getByRole("button", { name: /^Not wanted/ }));
@@ -157,49 +154,30 @@ describe("series issue rows", () => {
     );
 
     expect(screen.getByTestId("issue-selection-count").textContent).toBe(
-      "500 selected",
+      "180 selected",
+    );
+    await waitFor(() =>
+      expect(table.querySelectorAll('[aria-checked="true"]')).toHaveLength(181),
     );
   });
 
-  it("still renders only the rows in view when a filter leaves few", async () => {
-    serveSeries(makeIssues(150));
+  it("adds rows in steps again when a filter widens, in the same order", async () => {
+    const issues = makeIssues(320);
+    serveSeries(issues);
     await openSeries();
+    await rowsInPage(320);
     const user = userEvent.setup();
-    const wanted = screen.getByRole("button", { name: /^Wanted \d/ });
 
-    rowRenders.mockClear();
-    await user.click(wanted);
-
-    // 75 of the 150 issues match. The filter shows the ones in view.
-    await waitFor(() =>
-      expect(wanted.getAttribute("aria-pressed")).toBe("true"),
+    await user.click(screen.getByRole("button", { name: /^Wanted \d/ }));
+    await rowsInPage(80);
+    expect(commits.at(-1)).toEqual(
+      names(issues.filter((issue) => issue.monitored)),
     );
-    expect(rowRenders.mock.calls.length).toBeLessThan(60);
-  });
+    commits.length = 0;
+    await user.click(screen.getByRole("button", { name: /^All \d/ }));
+    await rowsInPage(320);
 
-  it("keeps the focused row, and the rows Tab reaches next, while scrolled away", async () => {
-    serveSeries(makeIssues(1000));
-    await openSeries();
-    scrollTo(50 * BLOCK_PX);
-    const row = await screen.findByRole("link", { name: "Story 510" });
-    act(() => row.focus());
-
-    scrollTo(0);
-    await waitFor(() =>
-      expect(screen.queryByRole("link", { name: "Story 550" })).toBeNull(),
-    );
-    expect(document.activeElement).toBe(row);
-    expect(screen.getByRole("link", { name: "Story 511" })).toBeTruthy();
-  });
-
-  it("renders every row where the browser cannot hold their space", async () => {
-    vi.stubGlobal("CSS", {
-      supports: (property: string) => property !== "content-visibility",
-    });
-    serveSeries(makeIssues(150));
-    const table = await openSeries();
-
-    expect(bodyRows(table)).toHaveLength(150);
-    expect(table.getAttribute("aria-rowcount")).toBeNull();
+    expect(commits.at(-1)).toEqual(names(issues));
+    expect(new Set(commits.map((rows) => rows.length))).toContain(280);
   });
 });

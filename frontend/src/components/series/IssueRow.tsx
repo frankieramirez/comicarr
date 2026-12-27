@@ -62,8 +62,6 @@ interface IssueRowProps extends IssueRowContext {
   selected: boolean;
   /** Print copies on the shelf; null when issues have no shelf control. */
   shelfCount: number | null;
-  /** Position in the whole table, set when some rows are not in the page. */
-  rowIndex?: number;
 }
 
 /**
@@ -74,7 +72,6 @@ const IssueRow = memo(function IssueRow({
   issue,
   selected,
   shelfCount,
-  rowIndex,
   comicId,
   seriesName,
   isManga,
@@ -105,7 +102,6 @@ const IssueRow = memo(function IssueRow({
   return (
     <div
       role="row"
-      aria-rowindex={rowIndex}
       className={`group/row grid ${ISSUE_GRID_COLS} min-h-9 items-center gap-3 border-b border-border-subtle mx-8 px-2 py-1 text-[13px] transition-colors hover:bg-surface-1`}
     >
       <div role="cell" className={`${MID_COL} flex items-center`}>

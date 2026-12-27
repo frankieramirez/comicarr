@@ -105,7 +105,6 @@ import {
   ISSUE_GRID_COLS,
   issueRowKey,
   MID_COL,
-  rendersRowsInView,
   WIDE_COL,
 } from "@/lib/issueLedger";
 import { seriesCoverSrc, seriesSyncLabel } from "@/lib/series-utils";
@@ -609,8 +608,6 @@ export default function SeriesDetailPage() {
     if (filter === "not_wanted") return isIssueNotWanted(issue);
     return true;
   });
-  // By the whole series, so switching filters keeps the rows it can.
-  const windowed = rendersRowsInView(allIssues.length);
   const routeViable = preview?.route?.viable !== false;
   const canConfirm = Boolean(
     preview?.canSearch &&
@@ -1268,11 +1265,9 @@ export default function SeriesDetailPage() {
               <div
                 role="table"
                 aria-label={mangaView ? t`Chapters` : t`Issues`}
-                aria-rowcount={windowed ? filteredIssues.length + 1 : undefined}
               >
                 <div
                   role="row"
-                  aria-rowindex={windowed ? 1 : undefined}
                   className={`${GRID_LIST_HEADER} ${ISSUE_GRID_COLS} mx-8 gap-3`}
                 >
                   <div
@@ -1324,8 +1319,8 @@ export default function SeriesDetailPage() {
                   </div>
                 ) : (
                   <IssueRows
+                    key={comicId}
                     issues={filteredIssues}
-                    windowed={windowed}
                     selectedRows={selectedRows}
                     shelfCount={shelfOnIssues ? shelfCount : null}
                     row={{
