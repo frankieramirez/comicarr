@@ -34,7 +34,6 @@ import datetime
 import re
 from collections.abc import Iterable
 
-COLLECTED_TYPES = ("TPB", "HC", "GN")
 EXPLICIT_TYPES = ("One-Shot", "TPB", "HC", "GN")
 
 _VOLUME_OR_BOOK = re.compile(
@@ -111,8 +110,6 @@ def collected_edition_type(
         return "HC"
     if "graphic novel" in blob:
         return "GN"
-    if "trade paperback" in blob:
-        return "TPB"
     if "paperback" in blob:
         return "TPB"
     if _TPB_WORD.search(blob):

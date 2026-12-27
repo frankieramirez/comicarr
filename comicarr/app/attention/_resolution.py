@@ -41,7 +41,7 @@ class _RuntimeResolutionEffects:
     def search_health(self):
         from comicarr.app.search import routes as search_routes
 
-        return search_routes.route_health(self.ctx)
+        return search_routes.route_health(self.ctx, routes_only=True)
 
     def rewant(self, issue_id, actor, *, entity_type=None):
         from comicarr.app.series import queries as series_queries

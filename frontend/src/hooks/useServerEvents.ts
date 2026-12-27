@@ -8,15 +8,25 @@ import {
   ACTIVITY_STATUS_QUERY_KEY,
 } from "@/lib/activityKeys";
 import type { LiveConnectionState } from "@/lib/activityStatus";
+import { apiRequest } from "@/lib/api";
+import type {
+  TimelineEvent,
+  TimelinePage,
+} from "@/components/activity/timeline/types";
 import {
   ACTIVITY_COALESCE_MS,
+  CATCH_UP_LIMIT,
+  LIBRARY_REFRESH_MS,
   NO_TROUBLE,
   collateralKeys,
   comicAddedDetail,
+  eventsSince,
   latchOnAttention,
   latchOnEvent,
+  openTrouble,
   parseActivityEvent,
   type TroubleLatch,
+  type TroubleToast,
 } from "@/lib/activityLive";
 
 export type { LiveConnectionState };
@@ -31,6 +41,28 @@ export const MAX_RECONNECT_DELAY_MS = 64_000;
  */
 export const PROLONGED_LOSS_MS = 60_000;
 
+/**
+ * How long a hidden tab keeps its stream. Every tab shares the browser's six
+ * HTTP/1.1 connections per host, so a tab nobody is looking at gives its one
+ * back. The wait keeps a quick flick between tabs from reconnecting.
+ */
+export const HIDDEN_RELEASE_MS = 5_000;
+
+const AI_INVALIDATION_KEYS = [
+  ["ai", "activity"],
+  ["ai", "status"],
+  ["ai", "recommendations"],
+  ["dashboard"],
+];
+
+async function readTimeline(limit: number): Promise<TimelineEvent[]> {
+  const page = await apiRequest<TimelinePage>(
+    "GET",
+    `/api/activity/timeline?limit=${limit}`,
+  );
+  return page.results;
+}
+
 type UseServerEventsReturn = {
   isConnected: boolean;
   isReconnecting: boolean;
@@ -40,7 +72,8 @@ type UseServerEventsReturn = {
 };
 
 /**
- * The app's one EventSource (ADR §8 — per-tab, never a second stream).
+ * The app's one EventSource (ADR §8 — one per visible tab, never a second
+ * stream). A hidden tab closes it and catches up from the timeline when shown.
  *
  * `activity` is the only narrative channel. Its payload drives coalesced
  * invalidation and the enter-trouble toast latch; it is never accumulated
@@ -60,7 +93,10 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
   const lossTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const coalesceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectDelayRef = useRef(1000); // Start with 1 second
-  const hasConnectedRef = useRef(false); // Track if we've connected before
+  const libraryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const releaseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const needsCatchUpRef = useRef(false); // Data was read without a stream open
+  const lastEventIdRef = useRef<TimelineEvent["event_id"] | null>(null);
   const latchRef = useRef<TroubleLatch>(NO_TROUBLE);
 
   useEffect(() => {
@@ -87,6 +123,38 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
     let isMounted = true;
 
     const pendingCollateral = new Map<string, string[]>();
+    let libraryPending = false;
+    let hiddenAt = Date.now();
+    let troubleToasts = 0;
+
+    const toastTrouble = ({ title, description }: TroubleToast) => {
+      troubleToasts += 1;
+      addToast({ type: "error", title, description });
+    };
+
+    /** Refetch the library lists alone: `exact` spares open series pages. */
+    const invalidateLibrary = () => {
+      if (libraryTimeoutRef.current) {
+        libraryPending = true;
+        return;
+      }
+      queryClient.invalidateQueries({ queryKey: ["series"], exact: true });
+      queryClient.invalidateQueries({ queryKey: ["series", "names"] });
+      libraryTimeoutRef.current = setTimeout(() => {
+        libraryTimeoutRef.current = null;
+        if (!libraryPending) return;
+        libraryPending = false;
+        invalidateLibrary();
+      }, LIBRARY_REFRESH_MS);
+    };
+
+    const flushCollateral = () => {
+      for (const [key, queryKey] of pendingCollateral) {
+        if (key === "series") invalidateLibrary();
+        else queryClient.invalidateQueries({ queryKey });
+      }
+      pendingCollateral.clear();
+    };
 
     /**
      * Refetch the narrative feed and every projection derived beside it, as
@@ -101,10 +169,61 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       for (const queryKey of ACTIVITY_INVALIDATION_KEYS) {
         queryClient.invalidateQueries({ queryKey });
       }
-      for (const queryKey of pendingCollateral.values()) {
+      flushCollateral();
+    };
+
+    const invalidateAi = () => {
+      for (const queryKey of AI_INVALIDATION_KEYS) {
         queryClient.invalidateQueries({ queryKey });
       }
-      pendingCollateral.clear();
+    };
+
+    /** What an event changes outside the activity surfaces, live or missed. */
+    const applyEvent = (event: TimelineEvent) => {
+      for (const queryKey of collateralKeys(event)) {
+        pendingCollateral.set(queryKey.join("/"), queryKey);
+      }
+      const detail = comicAddedDetail(event);
+      if (detail) {
+        window.dispatchEvent(new CustomEvent("comic-added", { detail }));
+      }
+    };
+
+    /**
+     * Bring the tab level with the server after a time without a stream. The
+     * timeline says which caches the missed events touched, so an idle server
+     * costs no library download.
+     */
+    const catchUp = async () => {
+      const since = lastEventIdRef.current;
+      // Read before the refetched attention count can arm the latch.
+      const latch = latchRef.current;
+      const toastsBefore = troubleToasts;
+      invalidateActivitySurfaces();
+      invalidateAi();
+
+      const recent = await readTimeline(CATCH_UP_LIMIT).catch(() => []);
+      if (!isMounted) return;
+      if (lastEventIdRef.current === since && recent.length > 0) {
+        lastEventIdRef.current = recent[0].event_id;
+      }
+      const { events, complete } = eventsSince(recent, since);
+      events.forEach(applyEvent);
+      if (complete) {
+        flushCollateral();
+      } else {
+        pendingCollateral.clear();
+        for (const queryKey of [["series"], ["wanted"], ["storyArcs"]]) {
+          queryClient.invalidateQueries({ queryKey });
+        }
+      }
+
+      const trouble = openTrouble(events);
+      if (!trouble || troubleToasts !== toastsBefore) return;
+      const { latch: next, toast } = latchOnEvent(latch, trouble, Date.now());
+      if (!toast) return;
+      latchRef.current = next;
+      toastTrouble(toast);
     };
 
     /**
@@ -132,7 +251,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
     };
 
     const setupEventSource = () => {
-      if (!isMounted) return;
+      if (!isMounted || document.hidden) return;
 
       if (reconnectTimeoutRef.current) {
         clearTimeout(reconnectTimeoutRef.current);
@@ -159,8 +278,8 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
           lossTimeoutRef.current = null;
         }
 
-        if (hasConnectedRef.current) {
-          invalidateActivitySurfaces();
+        if (needsCatchUpRef.current) {
+          void catchUp();
 
           fetch("/api/auth/check-session")
             .then((r) => r.json())
@@ -173,7 +292,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
             .catch(() => {});
         }
 
-        hasConnectedRef.current = true;
+        needsCatchUpRef.current = true;
         reconnectDelayRef.current = 1000;
       };
 
@@ -200,15 +319,9 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         const event = parseActivityEvent(e.data);
         if (!event) return;
 
-        for (const queryKey of collateralKeys(event)) {
-          pendingCollateral.set(queryKey.join("/"), queryKey);
-        }
+        lastEventIdRef.current = event.event_id;
+        applyEvent(event);
         scheduleActivityInvalidation();
-
-        const detail = comicAddedDetail(event);
-        if (detail) {
-          window.dispatchEvent(new CustomEvent("comic-added", { detail }));
-        }
 
         const { latch, toast } = latchOnEvent(
           latchRef.current,
@@ -216,13 +329,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
           Date.now(),
         );
         latchRef.current = latch;
-        if (toast) {
-          addToast({
-            type: "error",
-            title: toast.title,
-            description: toast.description,
-          });
-        }
+        if (toast) toastTrouble(toast);
       });
 
       evtSource.addEventListener("ai_activity", (e: MessageEvent) => {
@@ -230,12 +337,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
 
         try {
           JSON.parse(e.data);
-          queryClient.invalidateQueries({ queryKey: ["ai", "activity"] });
-          queryClient.invalidateQueries({ queryKey: ["ai", "status"] });
-          queryClient.invalidateQueries({
-            queryKey: ["ai", "recommendations"],
-          });
-          queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+          invalidateAi();
         } catch (error) {
           console.error("[SSE] Error parsing ai_activity event:", error);
         }
@@ -278,21 +380,69 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       setupEventSource();
     };
 
-    document.addEventListener("visibilitychange", retryIfDisconnected);
+    const releaseStream = () => {
+      releaseTimeoutRef.current = null;
+      if (!document.hidden) return;
+      eventSourceRef.current?.close();
+      if (lossTimeoutRef.current) {
+        clearTimeout(lossTimeoutRef.current);
+        lossTimeoutRef.current = null;
+      }
+    };
+
+    /**
+     * Without a last event to measure from, a returning tab would have to
+     * refetch everything. Ask for one while the stream is still open.
+     */
+    const rememberLastEvent = async () => {
+      if (lastEventIdRef.current !== null) return;
+      const stream = eventSourceRef.current;
+      const [latest] = await readTimeline(1).catch(() => []);
+      if (stream?.readyState !== EventSource.OPEN) return;
+      lastEventIdRef.current ??= latest?.event_id ?? null;
+    };
+
+    const onVisibilityChange = () => {
+      if (releaseTimeoutRef.current) {
+        clearTimeout(releaseTimeoutRef.current);
+        releaseTimeoutRef.current = null;
+      }
+      if (document.hidden) {
+        hiddenAt = Date.now();
+        void rememberLastEvent();
+        releaseTimeoutRef.current = setTimeout(
+          releaseStream,
+          HIDDEN_RELEASE_MS,
+        );
+      } else {
+        // Timers stop in a frozen tab or a sleeping computer, so the stream can
+        // look open here long after the server let it go.
+        if (Date.now() - hiddenAt >= HIDDEN_RELEASE_MS) {
+          eventSourceRef.current?.close();
+        }
+        retryIfDisconnected();
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("focus", retryIfDisconnected);
 
+    // A tab opened in the background loads its data now and connects later.
+    if (document.hidden) needsCatchUpRef.current = true;
     setupEventSource();
 
     return () => {
       isMounted = false;
 
-      document.removeEventListener("visibilitychange", retryIfDisconnected);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("focus", retryIfDisconnected);
 
       for (const timer of [
         reconnectTimeoutRef,
         lossTimeoutRef,
         coalesceTimeoutRef,
+        libraryTimeoutRef,
+        releaseTimeoutRef,
       ]) {
         if (timer.current) {
           clearTimeout(timer.current);

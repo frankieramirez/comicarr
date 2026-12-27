@@ -75,7 +75,6 @@ def test_real_tree_is_registry_clean(guard):
 def test_unclassified_literal_reason_is_caught(guard, tmp_path, monkeypatch):
     _write_fake_registry(tmp_path)
     module = tmp_path / "comicarr" / "app" / "foo.py"
-    module.parent.mkdir(parents=True, exist_ok=True)
     module.write_text(
         'from comicarr.app.attention import Failure\nFailure(release_key="x", reason="unclassified_reason")\n'
     )
@@ -87,7 +86,6 @@ def test_unclassified_literal_reason_is_caught(guard, tmp_path, monkeypatch):
 def test_classified_literal_reason_is_accepted(guard, tmp_path, monkeypatch):
     _write_fake_registry(tmp_path)
     module = tmp_path / "comicarr" / "app" / "foo.py"
-    module.parent.mkdir(parents=True, exist_ok=True)
     module.write_text('from comicarr.app.attention import Failure\nFailure(release_key="x", reason="known_reason")\n')
     _point_at_fake_tree(guard, monkeypatch, tmp_path)
 
@@ -98,7 +96,6 @@ def test_pass_through_exemption_applies_at_the_intended_seam(guard, tmp_path, mo
     """``entry.reason`` inside the real _record_on_connection seam is exempt."""
     _write_fake_registry(tmp_path)
     recording = tmp_path / "comicarr" / "app" / "attention" / "_recording.py"
-    recording.parent.mkdir(parents=True, exist_ok=True)
     recording.write_text(
         "def _record_on_connection(entry, conn):\n"
         "    from comicarr.app.downloads import journal\n"

@@ -422,10 +422,6 @@ function LoadingRows() {
  * React state which also resets the server page, because under
  * `manualPagination` TanStack's `autoResetPageIndex` is inert and the
  * reset-on-change rule has no other owner (#360).
- *
- * What is left here is wiring specific to this page. The table state itself —
- * sorting, selection, the row models — now lives in `useTableState`, which is
- * the generalisation of the `useActivityTableState` this replaces.
  */
 function useActivityTable(defaultSortId: string) {
   const { page, limit, offset, nextPage, prevPage, resetPage } =

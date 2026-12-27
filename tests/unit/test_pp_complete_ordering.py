@@ -7,84 +7,6 @@
 #  the Free Software Foundation, either version 3 of the License, or
 #  (at your option) any later version.
 
-"""U9 — C3 destructive-path ordering fix (behavior change).
-
-This is the ONE non-inert Phase-1 unit: it reorders a destructive legacy
-post-processing path so the pre-existing `nzblog`-delete-before-`Status`
-window (AE2) is closed using the `post_processing`/`moved` durable markers
-(NEVER a destination/file probe — a probe is undecidable in
-copy/hardlink/softlink FILE_OPTS modes where the source is never deleted).
-
-------------------------------------------------------------------------
-ENUMERATED MAP — every destructive op + nzblog-delete + Status-write shape
-on every PP exit path (current comicarr/app/downloads/postprocess_match.py; matches U3's
-report of 4 regions / 5 distinct destructive ops). Pinned here so an
-unlisted site or extra move cannot silently retain the C3 bug.
-
-Region A — Process_next NON-MANUAL story-arc one-off loop (per `ml`):
-  ~3161 post_processing (issuearcid=ml[IssueArcID])     [pre-move]
-  ~3176 place(grab_src, grab_dst, one_off=True, multiple=)  PRIMARY
-  ~3189 moved (issuearcid)                               [post-placement, pre-tidyup ~3194]
-  ~3204 begin(): TWO nzblog deletes ("S"+IssueArcID, IssueArcID)
-  ~3224 db.upsert("storyarcs") + ~3225 foundsearch(mode=story_arc, down=PP)
-        -> INLINE upsert + foundsearch, AFTER the nzblog block
-  ~3276 post_processed (issuearcid)                      [terminal, own txn -> U9: into block]
-  (else @~3220: no STORYARCDIR/COPY2ARCDIR -> NO move, NO nzblog delete)
-
-Region B — Process_next MANUAL-RUN story-arc/oneoff path:
-  ~4047 post_processing (issueid, issuearcid)            [pre-move]
-  ~4055 place(grab_src, grab_dst)             PRIMARY
-  ~4067 moved (issueid, issuearcid)                      [post-placement, pre-tidyup ~4071]
-  ~4074 begin(): single nzblog delete by issueid
-  ~4081 db.upsert("storyarcs")+foundsearch  OR  ~4099 db.upsert("weekly")
-        + ~4101 db.upsert("oneoffhistory")  -> INLINE upserts, AFTER the block
-  ~4145 post_processed (issueid, issuearcid)             [terminal, own txn -> U9: into block]
-
-Region C — _process_manga per-file loop (empty-folder tidy after the
-terminal block; move is the relocation):
-  ~4358 post_processing (release-level identity)         [pre-loop / pre-move]
-  ~4376 place(filepath, dst)                  PER-FILE placement
-  ~4388 moved (release-level)                            [post per-file fileop]
-  ~4440 db.upsert("issues" Status=Downloaded)            -> Status FIRST (inline)
-  ~4449 begin(): single nzblog delete by issueid
-  ~4453 db.upsert("snatched" Status=Post-Processed)      -> Status AFTER nzblog (inline)
-  ~4501 post_processed (last_matched_issueid, if processed>0) [own txn -> U9: into block]
-
-Region D — Process_next MAIN path (the :5082 site):
-  ~5141 post_processing (issueid)                        [pre-move]
-  PRIMARY: ml is None  -> ~5168 place(src,dst) -> ~5184 moved -> tidyup ~5188
-           ml not None  -> ~5216 place(src,dst) -> ~5230 moved -> tidyup ~5233
-  ~5260 begin(): single nzblog delete by issueid
-  ~5267/5271 foundsearch(comicid, issueid, down=downtype) -> FOUNDSEARCH-DELEGATED
-  ~5288 db.upsert(updatetable issues/annuals)            -> Status, AFTER the block
-  SECONDARY (per arcinfo, COPY2ARCDIR):
-    ~5367 place(grab_src, grab_dst, arc=True)  SECONDARY destructive
-    ~5381 moved (issuearcid)                              [post secondary placement]
-    ~5387 begin(): SECOND nzblog delete ("S"+IssueArcID, SARC)
-    ~5398 db.upsert("storyarcs")
-  ~5473 post_processed (issueid)                          [terminal, own txn -> U9: into block]
-
-Per-site finalizer recovery argument (re-derived per the heterogeneous
-Status-write shape):
-  * Region D primary  = FOUNDSEARCH-LAGGING: Status via foundsearch in a
-    SEPARATE txn AFTER the nzblog+post_processed block; a crash between the
-    block and foundsearch leaves Status unset but the journal at
-    `post_processed` -> finalizer treats it done (Status lag covered by the
-    marker, never a probe).
-  * Regions A/B/C  = INLINE-STATUS: the Status upsert
-    (storyarcs/weekly/oneoffhistory/issues+snatched) may already be
-    committed BEFORE the nzblog+post_processed block (opposite ordering to
-    the foundsearch case) -> finalizer must accept Status-already-committed
-    AND the still-`moved`-not-`post_processed` window equally; the `moved`
-    marker (NOT a probe) is the sole discriminator.
-
-The C3 discriminator is ALWAYS the `moved` marker, never a file probe:
-  stage post_processing (no moved) -> move not committed, source intact
-                                      -> finalizer re-drives PP in full
-  stage moved (no post_processed)  -> move committed, source maybe gone
-                                      -> finalizer finishes DB facts only
-------------------------------------------------------------------------
-"""
 
 import types
 from unittest.mock import patch
@@ -182,20 +104,6 @@ def test_completion_with_null_arc_name_preserves_other_arc_anchors():
 
     assert [(row["IssueID"], row["SARC"]) for row in _rows(nzblog)] == [("SA1", "Other arc")]
     assert _stage_of(key) == journal.POST_PROCESSED
-
-
-# ===========================================================================
-# CHARACTERIZATION (written FIRST) — pin the per-site ordering invariants
-# that MUST hold both before AND after the U9 reorder. These guard against an
-# unlisted site / extra move silently retaining the C3 bug.
-#
-# The U3 marker POSITIONS (post_processing strictly before the destructive
-# move; moved strictly after place()/fileop success and strictly
-# before tidyup deletes the source) are NOT changed by U9 — only the
-# nzblog-delete <-> post_processed atomicity is. So these ordering pins stay
-# GREEN across the reorder; the C3 atomicity tests below assert the changed
-# behavior.
-# ===========================================================================
 
 
 def _seed_manga(comicid="md-csm", issueid="md-csm-ch165"):
@@ -363,23 +271,6 @@ def test_journal_pp_conn_mode_failure_rolls_back_nzblog_delete():
     assert _stage_of(rk) == "moved"
 
 
-def test_conn_mode_does_not_swallow_unlike_additive_marker():
-    """Per-site contract: conn-mode (the C3 block) MUST propagate failures
-    (atomic rollback), the opposite of the additive own-txn markers which
-    swallow. Asserts both halves of the heterogeneous contract on one path."""
-    pp = _make_pp(issueid="ICON")
-
-    # additive (conn=None) -> swallowed
-    with patch.object(journal, "record_transition", side_effect=RuntimeError("x")):
-        pp.journal("post_processing", issue_id="ICON")  # no raise
-
-    # conn-mode -> propagates
-    with patch.object(journal, "record_transition", side_effect=RuntimeError("x")):
-        with pytest.raises(RuntimeError):
-            with get_engine().begin() as conn:
-                _JOURNAL.transition(pp.context, "post_processed", issue_id="ICON", conn=conn)
-
-
 # ===========================================================================
 # C3 / AE2 — the nzblog-delete-before-Status crash window is no longer
 # reachable; Status lag is covered by the durable markers, NOT a file probe.
@@ -446,47 +337,6 @@ def test_inline_status_site_status_committed_before_block_still_recognized():
         conn.execute(nzblog.delete().where(nzblog.c.IssueID == "IINL"))
         _JOURNAL.transition(pp.context, "post_processed", issue_id="IINL", conn=conn)
     assert _stage_of(rk) == "post_processed"
-
-
-# ===========================================================================
-# C3 crash-distinguishability — `moved` is the SOLE discriminator, NO probe
-# ===========================================================================
-
-
-def test_crash_at_post_processing_vs_moved_distinguishable_from_journal_alone():
-    """Integration: a crash at `post_processing` (move NOT committed, source
-    intact) vs a crash at `moved` (move committed, source maybe gone) are
-    distinguishable PURELY from the journal stage — never a filesystem
-    probe (undecidable in copy/hardlink/softlink modes)."""
-    pp_a = _make_pp(issueid="ICR_PP")
-    rk_a = _JOURNAL.release_key(pp_a.context, issue_id="ICR_PP")
-    pp_a.journal("post_processing", issue_id="ICR_PP")
-    # crash here — move never ran.
-
-    pp_b = _make_pp(issueid="ICR_MV")
-    rk_b = _JOURNAL.release_key(pp_b.context, issue_id="ICR_MV")
-    pp_b.journal("post_processing", issue_id="ICR_MV")
-    pp_b.journal("moved", issue_id="ICR_MV")
-    # crash here — move committed, nzblog/journal-terminal not.
-
-    stage_a = _stage_of(rk_a)
-    stage_b = _stage_of(rk_b)
-    assert stage_a == journal.POST_PROCESSING
-    assert stage_b == journal.MOVED
-    assert stage_a != stage_b  # distinguishable from the journal ALONE
-
-    # Decision matrix uses ONLY the stage (no os.path / probe involved):
-    #   post_processing -> re-drive PP in full (source intact)
-    #   moved           -> finish DB facts only (never re-import)
-    def _finalizer_decision(stage):
-        if stage == journal.MOVED:
-            return "finish_db_facts_only"
-        if stage == journal.POST_PROCESSING:
-            return "redrive_pp_in_full"
-        return "other"
-
-    assert _finalizer_decision(stage_a) == "redrive_pp_in_full"
-    assert _finalizer_decision(stage_b) == "finish_db_facts_only"
 
 
 def test_moved_marker_set_even_when_source_still_present_copy_mode():

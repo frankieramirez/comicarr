@@ -22,13 +22,8 @@ Unit tests for get_manga_destination() fallback chain in comicarr/config.py.
 
 from unittest.mock import MagicMock, patch
 
-from comicarr.app.core import runtime
-
-# Ensure LOG_LEVEL is set for tests
-if runtime.current().log_level is None:
-    runtime.current().log_level = 0
-
 from comicarr.app.config.ini import get_manga_destination
+from comicarr.app.core import runtime
 
 
 class TestGetMangaDestination:

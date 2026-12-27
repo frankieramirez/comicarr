@@ -81,8 +81,6 @@ def _cause(exc) -> str:
             return "timeout"
     if isinstance(exc, requests.exceptions.SSLError):
         return "ssl"
-    if isinstance(exc, (requests.exceptions.ConnectTimeout, requests.exceptions.ReadTimeout)):
-        return "timeout"
     if isinstance(exc, requests.exceptions.Timeout):
         return "timeout"
     text = str(exc).lower()

@@ -35,14 +35,6 @@ class Readinglist(object):
             self.IssueID = IssueID
         else:
             self.IssueID = None
-        if IssueArcID:
-            self.IssueArcID = IssueArcID
-        else:
-            self.IssueArcID = None
-        if filelist:
-            self.filelist = filelist
-        else:
-            self.filelist = None
 
         self.module = "[READLIST]"
 
@@ -116,7 +108,6 @@ class Readinglist(object):
                 dspinfo = comicname + " #" + comicissue
                 if annualize is True:
                     if runtime.current().config.ANNUALS_ON is True:
-                        dspinfo = comicname + " #" + rl["Issue_Number"]
                         if "annual" in comicname.lower():
                             comicissue = "Annual " + rl["Issue_Number"]
                         elif "special" in comicname.lower():

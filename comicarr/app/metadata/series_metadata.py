@@ -37,9 +37,6 @@ class metadata_Series(object):
         if type(comicidlist) is not list:
             self.comiclist = [comicidlist]
 
-        self.bulk = bulk
-        self.api = api
-
     def update_metadata(self):
         for cid in self.comiclist:
             with db.get_engine().connect() as conn:
@@ -144,8 +141,6 @@ class metadata_Series(object):
                     if comicVol.isdigit():
                         comicVol = int(comicVol)
                         logger.info("Updated version to :" + str(comicVol))
-                        if all([runtime.current().config.SETDEFAULTVOLUME is False, comicVol == "v1"]):
-                            comicVol = None
                     else:
                         comicVol = int(re.sub("[^0-9]", "", comicVol).strip())
 
@@ -217,5 +212,3 @@ class metadata_Series(object):
                 else:
                     logger.fdebug("Successfully written series.json file to %s" % comic["ComicLocation"])
                     db.upsert("comics", {"seriesjsonPresent": int(True)}, {"ComicID": cid})
-
-        return

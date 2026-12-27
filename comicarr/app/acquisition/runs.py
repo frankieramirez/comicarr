@@ -12,7 +12,7 @@
 import datetime
 import json
 
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import and_, bindparam, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from comicarr.app.acquisition.models import DispatchState, ItemOutcome, RunState
@@ -24,6 +24,7 @@ from comicarr.app.core.tables import acquisition_run_items, acquisition_runs
 MAX_PAYLOAD_BYTES = 16 * 1024
 
 MAX_RECOVERY_ATTEMPTS = 3
+ITEM_BATCH_SIZE = 500
 PAYLOAD_FIELDS = {
     "search": frozenset(
         {
@@ -51,6 +52,26 @@ PAYLOAD_FIELDS = {
         }
     ),
 }
+
+
+# Filter both tables by the caller's run ID. Keep item conditions in the
+# join so a known run without a matching item still returns one row.
+_ITEM_RUN_ID = bindparam("run_id")
+_ITEM_FOR_RUN = (
+    select(acquisition_run_items)
+    .select_from(
+        acquisition_runs.outerjoin(
+            acquisition_run_items,
+            and_(
+                acquisition_run_items.c.run_id == _ITEM_RUN_ID,
+                acquisition_run_items.c.command_kind == acquisition_runs.c.command_kind,
+                acquisition_run_items.c.entity_type == bindparam("entity_type"),
+                acquisition_run_items.c.entity_id == bindparam("entity_id"),
+            ),
+        )
+    )
+    .where(acquisition_runs.c.run_id == _ITEM_RUN_ID)
+)
 
 
 def _utcnow():
@@ -90,8 +111,6 @@ def _emit_run_completion_safe(run):
 
         emit_run_completion(run)
     except Exception as e:
-        from comicarr.app.core import logger
-
         logger.fdebug("[ACTIVITY] run completion emit skipped: %s" % e)
 
 
@@ -121,6 +140,12 @@ def _payload_json(command_kind, payload):
 
 def _decode_payload(encoded):
     return json.loads(encoded) if encoded else None
+
+
+def item_batches(values):
+    """Split bulk item work so each write lock and each IN list stays small."""
+    for start in range(0, len(values), ITEM_BATCH_SIZE):
+        yield values[start : start + ITEM_BATCH_SIZE]
 
 
 class RunLedger:
@@ -173,24 +198,23 @@ class RunLedger:
             raise KeyError("unknown acquisition run %s" % run_id)
         return run
 
-    def accept_item(self, run_id, entity_type, entity_id, payload=None, command_kind=None, queue_priority="routine"):
+    def _require_open_run(self, run_id):
         run = self._require_run(run_id)
         if run["completion_state"] not in {RunState.PENDING.value, RunState.RUNNING.value}:
             raise ValueError("terminal acquisition runs cannot accept new items")
-        effective_kind = str(command_kind or run["command_kind"]).strip().lower()
-        if effective_kind != run["command_kind"]:
-            raise ValueError("item command_kind must match its acquisition run")
-        encoded = _payload_json(effective_kind, payload)
-        now = _utcnow()
-        values = {
-            "run_id": str(run_id),
-            "command_kind": effective_kind,
+        return run
+
+    @staticmethod
+    def _accepted_values(run, entity_type, entity_id, payload, queue_priority, now):
+        return {
+            "run_id": run["run_id"],
+            "command_kind": run["command_kind"],
             "entity_type": str(entity_type),
             "entity_id": str(entity_id),
             "state": ItemOutcome.ACCEPTED.value,
             "dispatch_state": DispatchState.PENDING.value,
             "queue_priority": str(queue_priority),
-            "payload_json": encoded,
+            "payload_json": _payload_json(run["command_kind"], payload),
             "attempt_count": 0,
             "recovery_count": 0,
             "next_attempt_at": None,
@@ -199,11 +223,14 @@ class RunLedger:
             "updated_at": now,
             "completed_at": None,
         }
+
+    def _insert_item(self, values):
         try:
             with self.engine.begin() as conn:
                 conn.execute(insert(acquisition_run_items).values(**values))
         except IntegrityError:
-            existing = self.get_item(run_id, entity_type, entity_id)
+            encoded = values["payload_json"]
+            existing = self.get_item(values["run_id"], values["entity_type"], values["entity_id"])
             if existing is None:
                 raise
             if encoded is not None and existing["payload_json"] not in (None, encoded):
@@ -216,10 +243,47 @@ class RunLedger:
                         .where(
                             acquisition_run_items.c.state.in_([ItemOutcome.ACCEPTED.value, ItemOutcome.RUNNING.value])
                         )
-                        .values(payload_json=encoded, updated_at=now)
+                        .values(payload_json=encoded, updated_at=values["updated_at"])
                     )
+
+    def accept_item(self, run_id, entity_type, entity_id, payload=None, command_kind=None, queue_priority="routine"):
+        run = self._require_open_run(run_id)
+        if str(command_kind or run["command_kind"]).strip().lower() != run["command_kind"]:
+            raise ValueError("item command_kind must match its acquisition run")
+        self._insert_item(self._accepted_values(run, entity_type, entity_id, payload, queue_priority, _utcnow()))
         self.reconcile(run_id)
         return self.get_item(run_id, entity_type, entity_id)
+
+    def accept_items(self, run_id, items):
+        """Accept many items of one run under the ``accept_item`` rules.
+
+        ``items`` holds ``(entity_type, entity_id, payload, queue_priority)``
+        in queue order. A refused item never stops the others; the return value
+        maps its position to the exception ``accept_item`` would have raised.
+        """
+        run = self._require_open_run(run_id)
+        now = _utcnow()
+        refused = {}
+        rows = []
+        for position, item in enumerate(items):
+            try:
+                rows.append((position, self._accepted_values(run, *item, now)))
+            except ValueError as e:
+                refused[position] = e
+        for batch in item_batches(rows):
+            try:
+                with self.engine.begin() as conn:
+                    conn.execute(insert(acquisition_run_items), [values for _position, values in batch])
+            except Exception:
+                # The batch rolled back whole. Going row by row finds the item
+                # at fault and applies the duplicate and immutability rules.
+                for position, values in batch:
+                    try:
+                        self._insert_item(values)
+                    except Exception as e:
+                        refused[position] = e
+        self.reconcile(run_id)
+        return refused
 
     def set_item_queue_priority(self, run_id, entity_type, entity_id, queue_priority):
         item = self.get_item(run_id, entity_type, entity_id)
@@ -235,16 +299,12 @@ class RunLedger:
         return self.get_item(run_id, entity_type, entity_id)
 
     def get_item(self, run_id, entity_type, entity_id):
-        run = self._require_run(run_id)
-        stmt = select(acquisition_run_items).where(
-            acquisition_run_items.c.run_id == str(run_id),
-            acquisition_run_items.c.command_kind == run["command_kind"],
-            acquisition_run_items.c.entity_type == str(entity_type),
-            acquisition_run_items.c.entity_id == str(entity_id),
-        )
+        keys = {"run_id": str(run_id), "entity_type": str(entity_type), "entity_id": str(entity_id)}
         with self.engine.connect() as conn:
-            row = conn.execute(stmt).first()
-        return _row_dict(row)
+            row = conn.execute(_ITEM_FOR_RUN, keys).first()
+        if row is None:
+            raise KeyError("unknown acquisition run %s" % run_id)
+        return _row_dict(row) if row.item_id is not None else None
 
     def record_dispatch(self, run_id, state):
         self._require_run(run_id)
@@ -283,6 +343,36 @@ class RunLedger:
                 return current
             raise ValueError("acquisition item changed before dispatch state could be recorded")
         return self.get_item(run_id, entity_type, entity_id)
+
+    def record_items_dispatch(self, run_id, items, state, reason=None):
+        """Record one queue handoff result for many ``(entity_type, entity_id)`` items.
+
+        As in ``record_item_dispatch``, an item a fast worker already finished
+        keeps its row unchanged.
+        """
+        run = self._require_run(run_id)
+        state = DispatchState(_value(state))
+        ids_by_type = {}
+        for entity_type, entity_id in items:
+            ids_by_type.setdefault(str(entity_type), []).append(str(entity_id))
+        with self.engine.begin() as conn:
+            for entity_type, entity_ids in ids_by_type.items():
+                for batch in item_batches(entity_ids):
+                    conn.execute(
+                        update(acquisition_run_items)
+                        .where(acquisition_run_items.c.run_id == run["run_id"])
+                        .where(acquisition_run_items.c.command_kind == run["command_kind"])
+                        .where(acquisition_run_items.c.entity_type == entity_type)
+                        .where(acquisition_run_items.c.entity_id.in_(batch))
+                        .where(
+                            acquisition_run_items.c.state.in_([ItemOutcome.ACCEPTED.value, ItemOutcome.RUNNING.value])
+                        )
+                        .values(
+                            dispatch_state=state.value,
+                            reason=str(reason)[:1000] if reason else None,
+                            updated_at=_utcnow(),
+                        )
+                    )
 
     def claim_item_dispatch(self, run_id, entity_type, entity_id):
         """Reserve one pending handoff so concurrent redrives cannot duplicate it."""
@@ -557,8 +647,7 @@ class RunLedger:
         return rows
 
     def reconcile(self, run_id):
-        self._require_run(run_id)
-        previous = self.get_run(run_id)
+        previous = self._require_run(run_id)
         previous_completion = str(previous.get("completion_state") or "") if previous else ""
         with self.engine.begin() as conn:
             counts = dict(

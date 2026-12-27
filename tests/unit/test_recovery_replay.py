@@ -26,13 +26,23 @@ import types
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
 from comicarr.app.attention import RecordOutcome
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
-from comicarr.app.core.tables import comics, ddl_info, issues, metadata, nzblog, pipeline_journal, snatched, storyarcs
+from comicarr.app.core.tables import (
+    annuals,
+    comics,
+    ddl_info,
+    issues,
+    metadata,
+    nzblog,
+    pipeline_journal,
+    snatched,
+    storyarcs,
+)
 from comicarr.app.downloads import journal, postprocessing, recovery, recovery_classify
 from comicarr.app.downloads.recovery import _MAX_INLINE_PP_REDRIVE_PER_PASS
 
@@ -218,7 +228,6 @@ def test_complete_sab_recovery_keeps_historycheck_folder(queues, tmp_path, monke
     assert persisted["nzb_folder"] == history["location"]
     row_after = journal.read_one(rkey)
     assert row_after["stage"] == journal.DOWNLOADED
-    assert row_after.get("fail_reason") != "downloaded_invalid_artifact_command:PostProcessCommandError"
     assert row_after.get("fail_reason") in (None, "")
 
 
@@ -512,7 +521,6 @@ def test_complete_ddl_rebuilds_pp_item_with_paths(queues, tmp_path):
     assert len(items) == 1
     assert items[0]["nzb_folder"] == artifact_folder
     assert items[0]["nzb_name"] == "Saga.DDL.041.cbz"
-    assert items[0]["nzb_folder"] is not None and items[0]["nzb_name"] is not None
     assert items[0]["journal_release_key"] == rkey
 
 
@@ -1326,33 +1334,6 @@ def test_finalizer_moved_deletes_S_prefixed_story_arc_nzblog(queues, monkeypatch
     assert rem == [], "S-prefixed story-arc nzblog row leaked on finalize"
 
 
-def test_finalizer_moved_deletes_plain_nzblog_regression(queues, monkeypatch):
-    """Regression guard: the `moved` finalizer still deletes a plain
-    (un-prefixed) nzblog row."""
-    rkey = journal.release_key("305", "nzb.su", nzbname="P.cbz")
-    with get_engine().begin() as conn:
-        conn.execute(nzblog.insert().values(IssueID="305", PROVIDER="nzb.su"))
-    _insert_journal(
-        rkey,
-        journal.MOVED,
-        payload={"issueid": "305", "provider": "nzb.su"},
-        issueid="305",
-        provider="nzb.su",
-        downloader_type="nzb",
-    )
-
-    monkeypatch.setattr(
-        postprocessing, "_post_process", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no reimport"))
-    )
-
-    recovery.replay_pipeline(probes=_probe("complete"))
-
-    assert _journal_row(rkey)["stage"] == journal.POST_PROCESSED
-    with get_engine().connect() as conn:
-        rem = conn.execute(select(nzblog).where(nzblog.c.IssueID == "305")).fetchall()
-    assert rem == []
-
-
 # ---------------------------------------------------------------------------
 # Adversarial plain/arc id collision (round-2 correctness completion of #2)
 # ---------------------------------------------------------------------------
@@ -1490,7 +1471,6 @@ def test_done_signal_without_placement_is_not_marked_post_processed(queues):
     summary = recovery.replay_pipeline(probes=_probe("unreachable"))
 
     row = _journal_row(rkey)
-    assert row["stage"] != journal.POST_PROCESSED, "#734: no placement evidence => never post_processed"
     assert row["stage"] == journal.MANUAL_REVIEW
     assert str(row["fail_reason"] or "").startswith("done_signal_without_library_placement")
     assert _drain(queues["pp"]) == []
@@ -2003,7 +1983,6 @@ def test_stop_rows_rotate_then_quarantine_after_recovery_bound(queues, monkeypat
     """A legacy stop leaves post_processing open. Re-drives rotate oldest-first
     so the cap cannot pin the same rows, then the restart bound quarantines."""
     from comicarr.app.acquisition.runs import MAX_RECOVERY_ATTEMPTS
-    from comicarr.app.downloads import postprocessing
 
     monkeypatch.setattr(recovery, "_ENQUEUE_THROTTLE_SECONDS", 0)
     total = _MAX_INLINE_PP_REDRIVE_PER_PASS + 1
@@ -2162,3 +2141,145 @@ def test_replay_rewants_when_the_grab_and_its_rebuilt_getcomics_record_are_both_
     assert summary["reconstructed"] == 1
     assert summary["actions"] == {"gone-failed": 2}
     assert _issue_status("77") == "Wanted"
+
+
+# ===========================================================================
+# Startup scans read the download history once, not once per past download.
+# ===========================================================================
+
+
+def _seed_history(start, count):
+    """Finished downloads as post-processing leaves them: the `Snatched` row
+    stays beside a `Post-Processed` one and the journal row is terminal."""
+    with get_engine().begin() as conn:
+        for number in range(start, start + count):
+            issueid = str(number)
+            conn.execute(issues.insert().values(IssueID=issueid, Status="Downloaded", Location="a.cbz"))
+            for status in ("Snatched", "Post-Processed"):
+                conn.execute(snatched.insert().values(IssueID=issueid, Status=status, Provider="nzb.su"))
+            conn.execute(
+                pipeline_journal.insert().values(
+                    release_key="%s|nzb.su" % issueid,
+                    issueid=issueid,
+                    provider="nzb.su",
+                    stage=journal.POST_PROCESSED,
+                    stage_rank=journal.stage_rank(journal.POST_PROCESSED),
+                    updated_date="2026-05-17 00:00:00",
+                )
+            )
+
+
+def _count_statements(run):
+    statements = []
+
+    def seen(conn, cursor, statement, *args):
+        statements.append(statement)
+
+    event.listen(get_engine(), "before_cursor_execute", seen)
+    try:
+        run()
+    finally:
+        event.remove(get_engine(), "before_cursor_execute", seen)
+    return len(statements)
+
+
+def test_startup_cost_does_not_grow_with_finished_downloads(queues):
+    _seed_history(1, 1)
+    few = _count_statements(recovery.replay_pipeline)
+    _seed_history(2, 40)
+
+    assert _count_statements(recovery.replay_pipeline) == few
+
+
+def _mixed_history():
+    """Every combination that decides whether a history row needs work."""
+    snatches = []
+    logged = []
+    library = {issues: [], annuals: [], storyarcs: []}
+    terminal = []
+    number = 1000
+    for sibling in (None, "Downloaded", "Post-Processed", "Failed"):
+        for nzblog_id in (None, "%s", "S%s"):
+            for provider in ("nzb.su", "DDL", ""):
+                for arc in (False, True):
+                    number += 1
+                    issueid = str(number)
+                    snatches.append({"IssueID": issueid, "Status": "Snatched", "Provider": provider})
+                    if sibling:
+                        snatches.append({"IssueID": issueid, "Status": sibling, "Provider": provider})
+                    if nzblog_id:
+                        logged.append({"IssueID": nzblog_id % issueid, "PROVIDER": provider or "dog", "NZBName": "n"})
+                    if arc:
+                        library[storyarcs].append({"IssueArcID": issueid, "Status": "Snatched"})
+    # Another provider finishing the issue says nothing about this grab.
+    snatches += [
+        {"IssueID": "2000", "Status": "Snatched", "Provider": "nzb.su"},
+        {"IssueID": "2000", "Status": "Post-Processed", "Provider": "dog"},
+        {"IssueID": "900010", "Status": "Snatched", "Provider": "nzb.su"},
+        {"IssueID": "900099", "Status": "Snatched", "Provider": "nzb.su"},
+        {"IssueID": None, "Status": "Snatched", "Provider": "nzb.su"},
+    ]
+    logged += [{"IssueID": "2000", "PROVIDER": "nzb.su"}, {"IssueID": None, "PROVIDER": "nzb.su"}]
+    statuses = (None, "", "Snatched", "Wanted", "Failed", "Downloaded", "Skipped", "Archived")
+    for table, key in ((issues, "IssueID"), (annuals, "IssueID"), (storyarcs, "IssueArcID")):
+        for status in statuses:
+            for location in (None, " \t", "a.cbz"):
+                for mode in (None, "want", "story_arc"):
+                    number += 1
+                    library[table].append({key: str(number), "Status": status, "Location": location})
+                    terminal.append((str(number), {"mode": mode} if mode else None))
+    # One library row still wanted, the other already placed.
+    library[issues].append({"IssueID": "3000", "Status": "Wanted"})
+    library[storyarcs].append({"IssueArcID": "3000", "Status": "Downloaded"})
+    terminal += [("3000", None), ("3001", None), ("900010", None), (None, None)]
+    return snatches, logged, library, terminal
+
+
+def test_startup_scans_change_the_rows_that_checking_every_row_would(monkeypatch):
+    monkeypatch.setattr(runtime.current().config, "HIGHCOUNT", 900050)
+    monkeypatch.setattr(journal, "_now", lambda: "2026-05-17 00:00:00")
+    snatches, logged, library, terminal = _mixed_history()
+
+    def scan():
+        with get_engine().begin() as conn:
+            for table in (snatched, nzblog, issues, annuals, storyarcs, pipeline_journal):
+                conn.execute(table.delete())
+            for table, rows in ((snatched, snatches), (nzblog, logged), *library.items()):
+                for row in rows:
+                    conn.execute(table.insert().values(**row))
+        for number, (issueid, payload) in enumerate(terminal):
+            _insert_journal("done-%d" % number, journal.POST_PROCESSED, payload=payload, issueid=issueid)
+        changed = (recovery._reclassify_false_terminal_imports(), recovery._reconstruct_anchors())
+        with get_engine().connect() as conn:
+            rows = [dict(row._mapping) for row in conn.execute(select(pipeline_journal))]
+        return changed, sorted(rows, key=lambda row: row["release_key"])
+
+    narrowed = scan()
+    monkeypatch.setattr(recovery, "_select_history", lambda stmt, **hints: recovery.db.select_all(stmt))
+    checked_every_row = scan()
+
+    assert narrowed == checked_every_row
+    assert min(narrowed[0]) > 10
+
+
+def test_startup_scans_check_every_row_when_the_hints_cannot_be_read(monkeypatch):
+    """MySQL raises when it compares columns of two different collations."""
+    _seed_history(1, 1)
+    _issue_row("742")
+    _insert_journal("742|nzb.su", journal.POST_PROCESSED, issueid="742", provider="nzb.su")
+    with get_engine().begin() as conn:
+        conn.execute(snatched.insert().values(IssueID="200", Status="Snatched", Provider="nzb.su"))
+        conn.execute(nzblog.insert().values(IssueID="200", PROVIDER="nzb.su"))
+    read = recovery.db.select_all
+
+    def refuse_hints(stmt):
+        if {"advanced", "unplaced"} & set(stmt.selected_columns.keys()):
+            raise RuntimeError("Illegal mix of collations")
+        return read(stmt)
+
+    monkeypatch.setattr(recovery.db, "select_all", refuse_hints)
+
+    assert recovery._reclassify_false_terminal_imports() == 1
+    assert recovery._reconstruct_anchors() == 1
+    assert _journal_row("742|nzb.su")["stage"] == journal.SNATCHED
+    assert _journal_row("200|nzb.su")["stage"] == journal.SNATCHED

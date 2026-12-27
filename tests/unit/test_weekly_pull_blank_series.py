@@ -27,6 +27,7 @@ from comicarr.app.core.tables import comics, metadata, weekly
 from comicarr.app.search import service as search_service
 from comicarr.app.series import service as series_service
 from comicarr.app.weekly import pull_list as weeklypull
+from tests.query_count import count_statements
 
 
 @pytest.fixture
@@ -82,10 +83,11 @@ def _seed(engine, series, pull_rows):
 def _patch(monkeypatch, pullist):
     config = MagicMock()
     config.ANNUALS_ON = False
+    config.BIGGIE_PUB = 55
+    config.INDIE_PUB = 75
     config.AUTOWANT_UPCOMING = False
     monkeypatch.setattr(runtime.current(), "config", config)
     monkeypatch.setattr(series_service, "listPull", lambda week, year: pullist)
-    monkeypatch.setattr(series_service, "checkthepub", lambda comicid: 60)
     monkeypatch.setattr(search_service, "LoadAlternateSearchNames", lambda *_args: None)
     upcoming = MagicMock(return_value=None)
     monkeypatch.setattr(weeklypull.watchlist_match, "upcoming_update", upcoming, raising=False)
@@ -155,3 +157,24 @@ def test_latest_issue_date_parses_known_forms(value, expected):
 )
 def test_published_now_treats_blank_as_not_continuing(value, expected):
     assert weeklypull._published_now(value) is expected
+
+
+@pytest.mark.parametrize("check,args", [(weeklypull.pullitcheck, ()), (weeklypull.new_pullcheck, (45, "2026"))])
+def test_both_watchlists_apply_publisher_windows_without_reloading_series(pull_db, monkeypatch, check, args):
+    # Only the indie series is recent enough for its publisher's window.
+    latest = (datetime.date.today() - datetime.timedelta(days=60)).isoformat()
+    publishers = ("Marvel Comics", "DC Comics", "DarkHorse", "Image Comics")
+    series = [
+        dict(_series(str(i), f"Series {i}", f"series{i}", "2024 - Present", latest), ComicPublisher=publisher)
+        for i, publisher in enumerate(publishers)
+    ]
+    _seed(pull_db, series, [])
+    _patch(monkeypatch, [])
+    alternates = MagicMock(return_value="no results")
+    monkeypatch.setattr(search_service, "LoadAlternateSearchNames", alternates)
+
+    with count_statements(pull_db) as sql:
+        check(*args)
+
+    alternates.assert_called_once_with(None, "3")
+    assert sum("FROM comics" in stmt for stmt in sql.statements) == 1

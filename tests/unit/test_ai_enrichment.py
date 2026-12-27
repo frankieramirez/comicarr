@@ -165,6 +165,22 @@ class TestWriteComicinfo:
         assert result["Genre"] == "Superhero"
         assert result["AgeRating"] == "T+"
 
+    def test_preserves_distinct_pages_with_duplicate_names(self, tmp_path):
+        path = _make_cbz(tmp_path)
+        with zipfile.ZipFile(path, "a") as archive:
+            archive.comment = b"original"
+            archive.writestr("001.jpg", b"first")
+            with pytest.warns(UserWarning, match="Duplicate name"):
+                archive.writestr("001.jpg", b"second")
+
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            _write_comicinfo(path, {"Title": "Updated"})
+
+        with zipfile.ZipFile(path) as archive:
+            assert archive.comment == b"original"
+            assert [archive.read(i) for i in archive.infolist() if i.filename == "001.jpg"] == [b"first", b"second"]
+        assert _read_comicinfo(path)["Title"] == "Updated"
+
     def test_preserves_other_files(self, tmp_path):
         cbz_path = _make_cbz(tmp_path)
         _write_comicinfo(cbz_path, {"Genre": "Horror"})
@@ -312,8 +328,6 @@ class TestEnrichMetadata:
         store_call = mock_store.call_args
         enriched = store_call[0][1]
         assert set(enriched.keys()) == {"Genre", "AgeRating"}
-        assert "Summary" not in enriched
-        assert "Characters" not in enriched
 
     @patch("comicarr.app.ai.enrichment._store_history")
     @patch("comicarr.app.ai.enrichment.ai_service")
@@ -431,7 +445,3 @@ class TestRevertField:
 class TestEnrichableFields:
     def test_only_genre_and_age_rating(self):
         assert set(ENRICHABLE_FIELDS) == {"Genre", "AgeRating"}
-
-    def test_does_not_include_dangerous_fields(self):
-        dangerous = {"Summary", "Characters", "Teams", "Locations", "Notes", "Web"}
-        assert not set(ENRICHABLE_FIELDS).intersection(dangerous)

@@ -164,11 +164,9 @@ def test_upsert_unique_constraint_map_matches_upsert_keys_allowlist():
     for table_name, (key_columns, constraint_name) in EXPECTED_CONSTRAINTS.items():
         assert unique_constraints._UPSERT_UNIQUE_CONSTRAINT_NAMES[table_name] == constraint_name
         assert list(UPSERT_KEYS[table_name]) == key_columns
-        assert unique_constraints._UPSERT_UNIQUE_CONSTRAINTS[table_name][0] == list(UPSERT_KEYS[table_name])
 
 
 def test_sqlite_migration_covers_every_declared_legacy_upsert_table_and_is_idempotent(legacy_engine):
-    assert unique_constraints._UPSERT_UNIQUE_CONSTRAINTS == EXPECTED_CONSTRAINTS
     with legacy_engine.begin() as conn:
         for table_name, (key_columns, _constraint_name) in EXPECTED_CONSTRAINTS.items():
             _create_legacy_table(conn, table_name, key_columns)
@@ -178,7 +176,6 @@ def test_sqlite_migration_covers_every_declared_legacy_upsert_table_and_is_idemp
 
     inspector = inspect(legacy_engine)
     for table_name, (key_columns, constraint_name) in EXPECTED_CONSTRAINTS.items():
-        assert tuple(sorted(key_columns)) in _unique_column_sets(legacy_engine, table_name)
         matching_indexes = [
             index
             for index in inspector.get_indexes(table_name)
@@ -374,7 +371,6 @@ def test_migration_backup_survives_same_second_normal_backup(legacy_engine):
 
     migration_backup = migration_backup_dir / f"comicarr.db.{fixed_timestamp}.bak"
     normal_backup = normal_backup_dir / f"comicarr.db.{fixed_timestamp}.bak"
-    assert migration_backup != normal_backup
     assert migration_backup.is_file()
     assert pin_backup.is_file()
     assert normal_backup.is_file()
@@ -581,7 +577,9 @@ def test_dedup_sql_uses_dialect_native_row_identity():
 
 
 def test_dedup_sql_library_tables_use_status_location_ranking():
-    quote = lambda name: f'"{name}"'
+    def quote(name):
+        return f'"{name}"'
+
     quoted_table = quote("issues")
     quoted_keys = [quote("IssueID")]
     predicate = '"IssueID" IS NOT NULL AND "IssueID" != \'\''

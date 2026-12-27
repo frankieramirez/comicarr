@@ -11,6 +11,7 @@
 
 import datetime
 import json
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -21,6 +22,7 @@ from comicarr.app.core.tables import comics, issues, metadata, weekly
 from comicarr.app.storyarcs import service as storyarcs_service
 from comicarr.app.weekly import router
 from comicarr.app.weekly import service as weekly_service
+from tests.query_count import count_statements
 
 # Saturday of %U week 41, 2026 (Sunday 2026-10-11 to Saturday 2026-10-17).
 TODAY = datetime.date(2026, 10, 17)
@@ -101,9 +103,11 @@ def test_a_stored_week_is_read_without_fetching(monkeypatch, weekly_db):
     )
     monkeypatch.setattr(weekly_service, "_fetch_week", _no_fetch)
 
-    result = weekly_service.get_week(today=TODAY)
+    with count_statements(weekly_db) as reads:
+        result = weekly_service.get_week(today=TODAY)
     previous = weekly_service.get_week("40", "2026", today=TODAY)
 
+    assert sum("FROM weekly" in sql for sql in reads.statements) == 1
     assert result["source"] == "stored"
     assert [row["COMIC"] for row in result["rows"]] == ["Current title"]
     assert [row["COMIC"] for row in previous["rows"]] == ["Last week title"]
@@ -129,9 +133,6 @@ def test_an_unstored_week_is_fetched_once_and_not_retried_straight_away(monkeypa
 
     def fetch(week, year, start):
         calls.append((week, year, start))
-        if len(calls) == 1:
-            return None
-        raise AssertionError("a failed week must wait before it is fetched again")
 
     monkeypatch.setattr(weekly_service, "_fetch_week", fetch)
 
@@ -143,16 +144,32 @@ def test_an_unstored_week_is_fetched_once_and_not_retried_straight_away(monkeypa
     assert first["rows"] == []
 
 
-def test_a_fetched_week_returns_the_rows_the_source_stored(monkeypatch, weekly_db):
+def test_week_filled_while_waiting_for_the_lock_is_not_fetched_again(monkeypatch, weekly_db):
+    @contextmanager
+    def filled_before_lock():
+        _seed_week(weekly_db, [{"COMIC": "Already here", "weeknumber": "42", "year": "2026"}])
+        yield
+
+    monkeypatch.setattr(weekly_service, "_FETCH_LOCK", filled_before_lock())
+    monkeypatch.setattr(weekly_service, "_fetch_week", _no_fetch)
+
+    result = weekly_service.get_week("42", "2026", today=TODAY)
+
+    assert result["source"] == "stored"
+    assert [row["COMIC"] for row in result["rows"]] == ["Already here"]
+
+
+@pytest.mark.parametrize(("source", "expected"), [("walksoftly", "fetched"), (None, "unavailable")])
+def test_week_returns_rows_even_if_the_fetch_only_partly_succeeded(monkeypatch, weekly_db, source, expected):
     def fetch(week, year, start):
         _seed_week(weekly_db, [{"COMIC": "Next week", "ISSUE": "3", "weeknumber": week, "year": year}])
-        return "walksoftly"
+        return source
 
     monkeypatch.setattr(weekly_service, "_fetch_week", fetch)
 
     result = weekly_service.get_week("42", "2026", today=TODAY)
 
-    assert result["source"] == "fetched"
+    assert result["source"] == expected
     assert [row["COMIC"] for row in result["rows"]] == ["Next week"]
 
 

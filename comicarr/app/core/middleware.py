@@ -8,12 +8,16 @@
 #  (at your option) any later version.
 
 """
-FastAPI middleware — CSRF protection, security headers, setup gate.
+FastAPI middleware — CSRF protection, security headers, setup gate, compression.
 
 CSRF is global middleware (not per-route), so it is impossible to forget
 when adding new routes.
 """
 
+import gzip
+
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -104,11 +108,86 @@ class SetupGateMiddleware(BaseHTTPMiddleware):
         if ctx and ctx.setup_token is not None:
             path = request.url.path
             allowed = any(path == prefix or path.startswith(prefix + "/") for prefix in self.ALLOWED_PREFIXES)
-            if path == "/":
-                allowed = True
             if not allowed:
                 return JSONResponse(
                     status_code=503,
                     content={"detail": "Setup required. Please configure credentials via the setup page."},
                 )
         return await call_next(request)
+
+
+def accepts_encoding(scope, coding):
+    """True when the request's Accept-Encoding names ``coding`` and does not refuse it with ``q=0``."""
+    for item in ",".join(Headers(scope=scope).getlist("accept-encoding")).split(","):
+        name, _, params = item.partition(";")
+        if name.strip().lower() == coding:
+            quality = params.strip().lower().removeprefix("q=")
+            return quality.strip("0.") != "" or quality == ""
+    return False
+
+
+class CompressionMiddleware:
+    """Gzip complete JSON responses for clients that accept it.
+
+    JSON is what the web UI loads. OPDS feeds stay as they are, because reading
+    apps vary in what they can decode and a feed page is small.
+
+    Only a response that declares its Content-Length up front is considered.
+    That leaves every stream alone: Server-Sent Events, AI chat, and MCP
+    responses are sent with no length, and holding their headers back until the
+    first event would delay the browser's ``open`` event. A response with an
+    ETag is a file, whose bytes and ranges must match that ETag; the static
+    mount serves its own precompressed copies.
+
+    BREACH needs a response that repeats an attacker's input beside a secret,
+    fetched with the victim's credentials. The session cookie is
+    SameSite=Strict and settings and logs are masked. The one listing that
+    holds indexer keys (``/api?cmd=listProviders``) is ``no-store``, which is
+    never compressed.
+    """
+
+    MINIMUM_SIZE = 1000
+    # Level 5 doubles the CPU time of level 3 to save about 10% more bytes.
+    LEVEL = 3
+
+    def __init__(self, app):
+        self.app = app
+
+    def _compressible(self, headers):
+        return (
+            int(headers.get("content-length", 0)) >= self.MINIMUM_SIZE
+            and headers.get("content-type", "").startswith("application/json")
+            and "no-store" not in headers.get("cache-control", "")
+            and "content-encoding" not in headers
+            and "etag" not in headers
+        )
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] == "HEAD":
+            await self.app(scope, receive, send)
+            return
+
+        start = None
+
+        async def send_compressed(message):
+            nonlocal start
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(raw=message["headers"])
+                if self._compressible(headers):
+                    headers.add_vary_header("Accept-Encoding")
+                    if accepts_encoding(scope, "gzip"):
+                        start = message
+                        return
+            elif start is not None:
+                if not message.get("more_body"):
+                    # Off the event loop: a large library's history takes tens of milliseconds.
+                    body = await run_in_threadpool(gzip.compress, message["body"], self.LEVEL, mtime=0)
+                    message = {**message, "body": body}
+                    headers = MutableHeaders(raw=start["headers"])
+                    headers["Content-Encoding"] = "gzip"
+                    headers["Content-Length"] = str(len(body))
+                await send(start)
+                start = None
+            await send(message)
+
+        await self.app(scope, receive, send_compressed)

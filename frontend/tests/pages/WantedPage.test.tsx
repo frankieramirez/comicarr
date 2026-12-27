@@ -6,14 +6,9 @@ import { server } from "../mocks/server";
 import { render, screen } from "../test-utils";
 import WantedPage from "@/pages/WantedPage";
 
-const wantedResponse = {
-  issues: [],
-  pagination: { total: 0, limit: 50, offset: 0, has_more: false },
-};
 
 function renderWantedWithForceResult(result: Record<string, unknown>) {
   server.use(
-    http.get("/api/wanted", () => HttpResponse.json(wantedResponse)),
     // By series (the default view), "Search now" sits in the pacing banner.
     http.get("/api/wanted/series", () =>
       HttpResponse.json({

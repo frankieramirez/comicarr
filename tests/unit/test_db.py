@@ -4,10 +4,11 @@ import threading
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import inspect, text
+from sqlalchemy import event, inspect, select, text
 from sqlalchemy.exc import OperationalError
 
 from comicarr.app.core import runtime
+from comicarr.app.core.database import paginated_query
 from comicarr.app.core.db import (
     _convert_positional_to_named,
     _get_database_url,
@@ -20,6 +21,7 @@ from comicarr.app.core.db import (
     upsert,
 )
 from comicarr.app.core.tables import comics, metadata
+from tests.query_count import count_statements
 
 
 @pytest.fixture(autouse=True)
@@ -32,9 +34,6 @@ def _isolated_db(tmp_path, monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     # Ensure CONFIG is absent so default SQLite path is used
     monkeypatch.setattr(runtime.current(), "config", None, raising=False)
-    # Ensure LOG_LEVEL is set (logger.fdebug compares it with >)
-    if not hasattr(runtime.current(), "log_level") or runtime.current().log_level is None:
-        monkeypatch.setattr(runtime.current(), "log_level", 0, raising=False)
     yield
     shutdown_engine()
 
@@ -47,11 +46,9 @@ def _isolated_db(tmp_path, monkeypatch):
 class TestEngine:
     def test_engine_creates_sqlite_by_default(self):
         engine = get_engine()
-        assert engine is not None
         assert engine.dialect.name == "sqlite"
 
     def test_get_dialect_returns_sqlite(self):
-        get_engine()
         assert get_dialect() == "sqlite"
 
     def test_engine_is_singleton(self):
@@ -85,6 +82,50 @@ class TestEngine:
             result = conn.execute(text("PRAGMA foreign_keys"))
             fk = result.scalar()
             assert fk == 1
+
+
+@pytest.mark.parametrize(
+    "size,limit,offset,expected_ids,statements",
+    [
+        (0, 2, 0, [], 1),
+        (1, 2, 0, ["0"], 1),
+        (3, 2, 2, ["2"], 1),
+        (3, 2, 4, [], 2),
+        (4, 2, 2, ["2", "3"], 2),
+        (5, 2, 2, ["2", "3"], 2),
+        (2, None, 1, ["0", "1"], 1),
+        (2, 0, 0, [], 2),
+        (2, -1, 1, ["1"], 2),
+        (2, 3, -1, ["0", "1"], 1),
+    ],
+)
+def test_pagination_counts_only_when_page_cannot_prove_total(size, limit, offset, expected_ids, statements):
+    engine = get_engine()
+    comics.create(engine)
+    if size:
+        with engine.begin() as conn:
+            conn.execute(comics.insert(), [{"ComicID": str(i)} for i in range(size)])
+
+    checkouts = 0
+
+    @event.listens_for(engine, "checkout")
+    def record_checkout(*_args):
+        nonlocal checkouts
+        checkouts += 1
+
+    stmt = select(comics.c.ComicID).order_by(comics.c.ComicID)
+    with count_statements(engine) as sql:
+        page = paginated_query(stmt, limit=limit, offset=offset)
+
+    assert page == {
+        "results": [{"ComicID": comic_id} for comic_id in expected_ids],
+        "total": size,
+        "limit": size if limit is None else limit,
+        "offset": offset,
+        "has_more": offset + len(expected_ids) < size,
+    }
+    assert sql.count == statements
+    assert checkouts == 1
 
 
 # ---------------------------------------------------------------------------
@@ -194,8 +235,6 @@ class TestUpsert:
 
 class TestCiCompare:
     def test_sqlite_uses_plain_equality(self):
-        engine = get_engine()
-        metadata.create_all(engine)
         # ci_compare on SQLite should return a plain == expression
         expr = ci_compare(comics.c.ComicName, "Batman")
         # Just verify it produces a valid clause (not func.lower)
@@ -281,9 +320,6 @@ class TestDatabaseUrlOverride:
         assert result == "postgresql://u:p@host/testdb"
 
     def test_default_sqlite_when_no_env(self, tmp_path, monkeypatch):
-        monkeypatch.delenv("DATABASE_URL", raising=False)
-        monkeypatch.setattr(runtime.current(), "data_dir", str(tmp_path))
-        monkeypatch.setattr(runtime.current(), "config", None, raising=False)
         result = _get_database_url()
         assert result.startswith("sqlite:///")
         assert "comicarr.db" in result
@@ -296,8 +332,6 @@ class TestDatabaseUrlOverride:
 
 class TestRetryExhaustion:
     def test_upsert_raises_after_retries(self):
-        engine = get_engine()
-        metadata.create_all(engine)
 
         with patch("comicarr.app.core.db.get_engine") as mock_engine:
             # Set up dialect so upsert() can determine the insert strategy

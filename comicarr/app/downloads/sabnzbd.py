@@ -365,13 +365,7 @@ class SABnzbd(object):
                     )
                     and float(queueinfo["mbleft"]) > 0
                 ):
-                    no_findie = False
                     tmp_queue = self.params["queue"]
-                    try:
-                        tmp_queue.pop("nzo_ids")
-                    except Exception:
-                        logger.fdebug("unable to pop nzo_id - possibly already done/finished/does not exist")
-                        no_findie = True
                     tmp_queue["nzo_ids"] = self.params["nzo_id"]
                     queue_resp = requests.get(
                         self.sab_url, params=tmp_queue, verify=runtime.current().config.SAB_VERIFY, timeout=30
@@ -391,8 +385,6 @@ class SABnzbd(object):
                         % (queueinfo["status"], queueinfo["mbleft"], queueinfo["timeleft"])
                     )
                     time.sleep(5)
-                    if no_findie:
-                        break
             except Exception as e:
                 logger.warn("error: %s" % e)
 

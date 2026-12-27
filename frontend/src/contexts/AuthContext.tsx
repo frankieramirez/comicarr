@@ -39,7 +39,6 @@ export function AuthProvider({ children }: AuthProviderProps) {
         const setupResult = await checkSetup({ initialLoad: true });
         if (setupResult.needs_setup) {
           setNeedsSetup(true);
-          setIsLoading(false);
           return;
         }
 

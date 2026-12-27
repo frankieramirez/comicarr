@@ -777,10 +777,6 @@ class TestMangaVolumeAcceptanceArm:
 
 
 def _prowlarr_entry(size):
-    import json
-
-    from comicarr.app.search import prowlarr
-
     body = json.dumps(
         [
             {

@@ -63,9 +63,6 @@ _REPAIR_SCHEMA_TABLES = (
 )
 _SEARCH_PREVIEW_SCHEMA_TABLES = (acquisition_search_previews,)
 _RECOVERY_CONTROL_SCHEMA_TABLES = (acquisition_reconciliation, acquisition_canary_permits)
-_SCHEMA_TABLES = (
-    _BASE_SCHEMA_TABLES + _REPAIR_SCHEMA_TABLES + _SEARCH_PREVIEW_SCHEMA_TABLES + _RECOVERY_CONTROL_SCHEMA_TABLES
-)
 
 _BASE_REQUIRED_INDEXES = {
     "issues": {"issues_acquisition_intent"},

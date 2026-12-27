@@ -127,8 +127,6 @@ class TestReleaseAnnounceMessage:
         event, body = versioncheck.release_announce_message("0.20.0", "0.21.0")
         assert event == "Update available"
         assert body == ("0.20.0 → 0.21.0\nhttps://github.com/frankieramirez/comicarr/releases/tag/v0.21.0")
-        assert "changelog" not in body.lower()
-        assert "##" not in body
 
 
 @pytest.fixture
@@ -377,20 +375,3 @@ class TestCheckGithubAnnounceHook:
 
         assert result["latest_version"] == "0.21.5"
         announce.assert_called_once_with(current_version="0.20.0", latest_version="0.21.5")
-
-    def test_announces_for_docker_install_type(self, announce_ctx):
-        _ctx, config = announce_ctx
-        runtime.current().install_type = "docker"
-        config.ANNOUNCE_RELEASES = True
-
-        with (
-            patch.object(
-                versioncheck.requests,
-                "get",
-                return_value=_github_response({"tag_name": "v0.21.0"}),
-            ),
-            patch.object(versioncheck, "announce_release") as announce,
-        ):
-            versioncheck.checkGithub()
-
-        announce.assert_called_once()

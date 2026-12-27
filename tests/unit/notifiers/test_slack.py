@@ -55,7 +55,6 @@ class TestSlackNotify:
 
         assert result is True
         request_body = json.loads(responses.calls[0].request.body)
-        # Current implementation puts text directly in "text" field
         assert request_body["text"] == "Test notification"
 
     @responses.activate
@@ -118,7 +117,6 @@ class TestSlackNotify:
         )
 
         slack = notifiers_module.SLACK()
-        # Should not raise any errors
         result = slack.notify(text="Comicarr", attachment_text="Test notification", module="[TEST]")
         assert result is True
 

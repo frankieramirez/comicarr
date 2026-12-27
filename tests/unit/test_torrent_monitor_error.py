@@ -155,7 +155,6 @@ def test_worker_main_invalid_hash_is_not_client_unreachable(monkeypatch):
     assert len(recorded) == 1
     assert isinstance(recorded[0], Failure)
     assert recorded[0].reason == "torrent_invalid_hash"
-    assert recorded[0].reason != "torrent_monitor_unreachable"
 
 
 def test_script_error_is_not_client_unreachable(monkeypatch):
@@ -171,7 +170,6 @@ def test_script_error_is_not_client_unreachable(monkeypatch):
     assert len(recorded) == 1
     assert isinstance(recorded[0], ManualReview)
     assert recorded[0].reason == "torrent_autosnatch_script_error"
-    assert recorded[0].reason != "torrent_monitor_unreachable"
 
 
 def test_monitor_error_without_unreachable_flag_does_not_retry(monkeypatch):

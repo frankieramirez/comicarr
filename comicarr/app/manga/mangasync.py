@@ -216,9 +216,6 @@ def _collect_series_files(manga_dir):
                 series_map[series_name] = []
             series_map[series_name].append((filepath, parsed))
 
-    for series_name, items in list(series_map.items()):
-        series_map[series_name] = _reparse_series_files(series_name, items)
-
     return series_map
 
 

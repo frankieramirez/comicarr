@@ -174,7 +174,6 @@ export default function IssueStory({
   });
   const events = (timeline.data?.pages ?? [])
     .flatMap((page) => page.results)
-    .slice()
     .reverse();
   const lastSearch = events.reduce<TimelineEvent["event_id"] | null>(
     (found, event) => (event.activity === "search" ? event.event_id : found),

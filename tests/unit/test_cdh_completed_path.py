@@ -41,11 +41,8 @@ def test_resolve_completed_download_file_picks_archive_inside_job_folder(tmp_pat
 
     resolved = resolve_completed_download_file(str(job), job.name)
 
-    assert resolved is not None
-    assert resolved.exists()
     assert resolved.is_file()
     assert resolved == archive
-    assert resolved != doubled
     condition = check_file_condition(resolved)
     assert condition["status"] is True
 
@@ -55,7 +52,6 @@ def test_resolve_completed_download_file_returns_location_when_it_is_a_file(tmp_
 
     resolved = resolve_completed_download_file(str(archive), "not-a-child")
 
-    assert resolved is not None
     assert resolved.exists()
     assert resolved == archive
     assert check_file_condition(resolved)["status"] is True
@@ -82,7 +78,6 @@ def test_resolve_completed_download_file_prefers_largest_archive(tmp_path):
 
     resolved = resolve_completed_download_file(str(job), job.name)
 
-    assert resolved is not None
     assert resolved.exists()
     assert resolved == larger
 
@@ -95,7 +90,6 @@ def test_resolve_completed_download_file_falls_back_to_single_regular_file(tmp_p
 
     resolved = resolve_completed_download_file(str(job), job.name)
 
-    assert resolved is not None
     assert resolved.exists()
     assert resolved == only
 

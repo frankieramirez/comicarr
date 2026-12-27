@@ -14,7 +14,6 @@ from __future__ import annotations
 import threading
 import traceback
 from collections.abc import Callable
-from concurrent.futures import TimeoutError as FutureTimeoutError
 
 
 class _FutureWorker:
@@ -30,8 +29,6 @@ class _FutureWorker:
     def join(self, timeout=None):
         try:
             self.future.result(timeout=timeout)
-        except FutureTimeoutError:
-            pass
         except Exception:
             pass
 

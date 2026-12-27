@@ -19,10 +19,11 @@ volume ends at (``set_volume_end``).
 
 import datetime
 
-from sqlalchemy import and_, insert, select, update
+from sqlalchemy import and_, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from comicarr.app.common.utilities import chunker
 from comicarr.app.core import db
 from comicarr.app.core.tables import issues, manga_volumes
 from comicarr.app.manga.ledger import normalize_volume_number, volume_id
@@ -33,6 +34,18 @@ DOWNLOADED = "Downloaded"
 _PLACED = frozenset({DOWNLOADED, "Archived"})
 # Statuses whose volume covers its chapters.
 COVERING = _PLACED
+
+# Rescans record every volume file, including those already in the library.
+_FILE_INSERT = sqlite_insert(manga_volumes)
+_RECORD_FILE = _FILE_INSERT.on_conflict_do_update(
+    index_elements=["VolumeID"],
+    set_={
+        "Status": _FILE_INSERT.excluded.Status,
+        "Location": _FILE_INSERT.excluded.Location,
+        # Read UTC after any writer lock wait, when the update actually runs.
+        "updated_at": func.strftime("%Y-%m-%dT%H:%M:%S+00:00", "now"),
+    },
+)
 
 
 def _now():
@@ -54,18 +67,21 @@ def record_volume(comic_id, volume_number, status, location=None):
     if identity is None:
         return None
     with db.get_engine().begin() as conn:
+        row = {
+            "VolumeID": identity,
+            "ComicID": comic_id,
+            "VolumeNumber": number,
+            "Status": status,
+            "Location": location,
+            "updated_at": _now(),
+        }
+        if conn.dialect.name == "sqlite" and status == DOWNLOADED and location is not None:
+            conn.execute(_RECORD_FILE, row)
+            return identity
+
         # Insert-if-absent in one statement, so a grab and a post-process
         # racing on the same volume cannot both try to create it.
-        created = conn.execute(
-            _insert_if_absent(conn.dialect.name).values(
-                VolumeID=identity,
-                ComicID=comic_id,
-                VolumeNumber=number,
-                Status=status,
-                Location=location,
-                updated_at=_now(),
-            )
-        ).rowcount
+        created = conn.execute(_insert_if_absent(conn.dialect.name).values(**row)).rowcount
         if created:
             return identity
         values = {"Status": status, "updated_at": _now()}
@@ -112,11 +128,39 @@ def volume_rows(comic_id):
     return [dict(row) for row in rows or ()]
 
 
-def covered_chapter_ids(comic_id):
+def covered_chapter_ids_for_series(comic_ids):
+    """Batch volume metadata for Wanted scans, keeping one chapter roster in memory at a time."""
+    ids = list(dict.fromkeys(str(comic_id) for comic_id in comic_ids if comic_id))
+    covered = set()
+    # MySQL can match different spellings of a series ID under its collation.
+    # Keep its per-series lookups so Python grouping never splits those rows.
+    if len(ids) <= 1 or db.get_dialect() == "mysql":
+        for comic_id in ids:
+            covered.update(covered_chapter_ids(comic_id))
+        return covered
+
+    volumes = select(
+        manga_volumes.c.ComicID,
+        manga_volumes.c.VolumeNumber,
+        manga_volumes.c.Status,
+        manga_volumes.c.LastChapter,
+    )
+    for batch in chunker(ids, 32):
+        by_series = {}
+        # Even unowned volumes can set a boundary for an owned volume.
+        for row in db.select_all(volumes.where(manga_volumes.c.ComicID.in_(batch))):
+            by_series.setdefault(row["ComicID"], []).append(row)
+        for comic_id, rows in by_series.items():
+            covered.update(covered_chapter_ids(comic_id, rows=rows))
+    return covered
+
+
+def covered_chapter_ids(comic_id, *, rows=None):
     """Find chapters in owned volumes using the series' full chapter roster."""
     from comicarr.app.manga.coverage import volume_ranges
 
-    rows = volume_rows(comic_id)
+    if rows is None:
+        rows = volume_rows(comic_id)
     owned = covering_volumes({row["VolumeNumber"]: row["Status"] for row in rows})
     if not owned:
         return set()

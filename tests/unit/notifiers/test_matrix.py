@@ -33,10 +33,8 @@ class TestMatrixInit:
 
     def test_init_all_test_params_required_for_test_mode(self, notifiers_module, mock_notifier_config):
         """Partial test params should trigger test mode."""
-        # If any test param is provided, test mode is True
         matrix = notifiers_module.MATRIX(test_homeserver="https://override.matrix.org")
 
-        # With only partial params, test mode is True
         assert matrix.homeserver == "https://override.matrix.org"
         assert matrix.test is True
 
@@ -90,7 +88,6 @@ class TestMatrixNotify:
         result = matrix.notify("Test Title", "Test message")
 
         assert result is True
-        # Verify it was a PUT request
         assert responses.calls[0].request.method == "PUT"
 
     @responses.activate
@@ -107,9 +104,8 @@ class TestMatrixNotify:
             )
 
             matrix = notifiers_module.MATRIX()
-            result = matrix.notify("Test Title", "Test message")
+            matrix.notify("Test Title", "Test message")
 
-            # Verify transaction ID is in the URL
             assert expected_txn_id in responses.calls[0].request.url
 
     @responses.activate
@@ -201,7 +197,6 @@ class TestMatrixNotify:
         )
 
         matrix = notifiers_module.MATRIX()
-        # Should not raise any errors
         result = matrix.notify("Test Title", "Test message", module="[TEST]")
         assert result is True
 

@@ -21,7 +21,6 @@ from comicarr.app.manga import add as manga_add
 from comicarr.app.manga.duplicates import find_existing_manga_series
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.search.service import add_manga
-from comicarr.app.series import comic_add
 from comicarr.app.series import service as series_service
 from comicarr.app.series.service import listLibrary
 
@@ -34,7 +33,6 @@ def manga_db(monkeypatch, tmp_path):
     engine = create_engine("sqlite://")
     metadata.create_all(engine)
     monkeypatch.setattr(db, "get_engine", lambda: engine)
-    monkeypatch.setattr(comic_add.db, "get_engine", lambda: engine)
     monkeypatch.setattr(runtime.current(), "comic_sort", None, raising=False)
     monkeypatch.setattr(
         runtime.current(),

@@ -23,8 +23,6 @@ from comicarr.app.dashboard import service
 def _dashboard_dependencies(monkeypatch):
     """Keep service tests focused on panel shape, not database transport."""
     monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(COMIC_DIR=None, MANGA_DIR=None))
-    monkeypatch.setattr(service.dashboard_queries, "get_recent_activity", lambda cutoff, limit: [])
-    monkeypatch.setattr(service.storyarcs_service, "get_upcoming", lambda include_downloaded: [])
 
 
 class TestLibraryPanel:

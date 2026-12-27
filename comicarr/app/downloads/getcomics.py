@@ -95,8 +95,6 @@ class GC(object):
                         for c in gc_cookie:
                             self.session.cookies.set(name=c["name"], value=c["value"])
                         test_success = True
-            else:
-                pass
 
         else:
             logger.fdebug("[GC_Cookie_Loader] GetComics Session cookie found. Attempting to load...")
@@ -116,8 +114,6 @@ class GC(object):
             return test_success
 
     def __init__(self, query=None, issueid=None, comicid=None, oneoff=False, session_path=None, provider_stat=None):
-
-        self.valreturn = []
 
         self.flare_headers = {"Content-type": "application/json"}
 
@@ -214,8 +210,6 @@ class GC(object):
                                 queryline = sf
                             elif sf_count == 2:
                                 queryline = sf % (self.query["comicname"], sf_issue)
-                            elif sf_count == 3:
-                                queryline = sf % (self.query["comicname"], sf_issue, self.query["year"])
                             else:
                                 queryline = sf % (self.query["comicname"])
 
@@ -463,13 +457,6 @@ class GC(object):
                             len(re.sub(r"[^0-9]", "", size).strip()) > 0,
                         ]
                     ):
-                        if all(
-                            [
-                                "-" in size,
-                                re.sub(r"[^0-9]", "", size).strip() == "",
-                            ]
-                        ):
-                            size = None
                         if "MB" in size:
                             size = re.sub("MB", "M", size).strip()
                         if "GB" in size:
@@ -525,7 +512,6 @@ class GC(object):
         except Exception:
             booktype = None
 
-        pack = None
         logger.fdebug("packinfo: %s" % (packinfo,))
 
         if packinfo is not None:
@@ -613,26 +599,10 @@ class GC(object):
                         elif "Year" in option_find:
                             year = option_find.findNext(text=True)
                             year = re.sub(r"\|", "", year).strip()
-                            if any(
-                                [
-                                    multiple_links == "HD-Upscaled",
-                                    multiple_links == "SD-Digital",
-                                    multiple_links == "HD-Digital",
-                                ]
-                            ):
-                                valid_links[multiple_links].update({"year": year})
                         else:
                             if "Size" in prev_option:
                                 size = option_find
                                 possible_more = f.next_sibling
-                                if any(
-                                    [
-                                        multiple_links == "HD-Upscaled",
-                                        multiple_links == "SD-Digital",
-                                        multiple_links == "HD-Digital",
-                                    ]
-                                ):
-                                    valid_links[multiple_links].update({"size": size})
 
                                 looped_thru_once = False
                                 break
@@ -1252,7 +1222,6 @@ class GC(object):
                                     "[WARNING] Considering this particular download as"
                                     " invalid and will ignore this result."
                                 )
-                                remote_filesize = 0
                                 return {
                                     "success": False,
                                     "filename": filename,
@@ -1269,7 +1238,6 @@ class GC(object):
                             logger.warn(
                                 "[WARNING] Considering this particular download as invalid and will ignore this result."
                             )
-                            remote_filesize = 0
                             return {"success": False, "filename": filename, "path": None, "link_type": link_type}
 
                 db.upsert(
@@ -1363,7 +1331,6 @@ class GC(object):
         gc_booktype = None
 
         volume_issues = None
-        len(title)
 
         year_check = re.search(r"(\d{4}-\d{4})", title, flags=re.I)
         if not year_check:
@@ -1477,19 +1444,11 @@ class GC(object):
                     if title[set_sp:space_beforedash].strip().isdigit():
                         issues = title[set_sp:iss_end].strip()
                         pack = True
-        if series is None:
-            series = title
         if pack is True or pack is False:
             logger.fdebug("pack_check: %s/ title: %s" % (pack, title))
-            if pack is False:
-                f_iss = title.find("#")
-                if f_iss != -1:
-                    series = "%s".strip() % (title[: f_iss - 1])
             issues = r"%s" % issues
             title = re.sub(issues, "", title).strip()
             issues = re.sub(r"[\(\)\[\]]", "", issues).strip()
-            if series.endswith("#"):
-                series = series[:-1].strip()
 
             crap = re.findall(r"\(.*?\)", title)
             for c in crap:

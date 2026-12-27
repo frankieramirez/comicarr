@@ -7,13 +7,7 @@
 #  the Free Software Foundation, either version 3 of the License, or
 #  (at your option) any later version.
 
-"""Characterization: the outgoing request each notifier makes for a snatch and a download.
-
-Each case calls a notifier exactly the way its production caller does: the snatch
-calls mirror ``search.notify_snatch`` and the download calls mirror
-``PostProcessor._run_notifiers``. HTTP and SMTP are mocked; the assertions pin the
-URL and payload that leave the process, so moving the module cannot change them.
-"""
+"""Characterization: the outgoing request each notifier makes for a snatch and a download."""
 
 import importlib
 import json

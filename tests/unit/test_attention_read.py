@@ -228,7 +228,6 @@ def test_downloads_and_activity_attention_adapters_are_removed():
         for method in (getattr(route, "methods", None) or set())
     }
 
-    assert ("/api/downloads/needs-attention", "GET") not in routes
     assert ("/api/activity/band", "GET") not in routes
     assert not any("needs-attention" in path for path, _method in routes)
 

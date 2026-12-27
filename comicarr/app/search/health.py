@@ -516,8 +516,8 @@ def get_maintenance_health(engine=None):
         }
 
 
-def get_search_health(config, *, engine=None, provider_blocklist=None):
-    """Return the stable provider, route, run, worker, and maintenance contract."""
+def get_search_health(config, *, engine=None, provider_blocklist=None, routes_only=False):
+    """Read live route readiness and, by default, all diagnostic summaries."""
     engine = engine or get_engine()
     try:
         raw_provider_stats = queries.get_provider_stats(engine)
@@ -547,6 +547,9 @@ def get_search_health(config, *, engine=None, provider_blocklist=None):
         maintenance=maintenance,
         route_history=route_history,
     )
+    if routes_only:
+        return {"routes": routes, "viable_route": has_viable_route(routes)}
+
     try:
         acquisition = get_acquisition_health(engine)
     except Exception as e:

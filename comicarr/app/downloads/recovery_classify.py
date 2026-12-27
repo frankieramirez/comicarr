@@ -224,6 +224,22 @@ def has_library_placement(row, payload=None):
 _REOPEN_SAFE_STATUSES = frozenset({"", "Snatched", "Wanted", "Failed"})
 
 
+def has_neutral_library_row(issueid):
+    """SQL test that is true for every row ``false_terminal_reopen_candidate``
+    accepts, and for some it refuses. ``issueid`` is a column."""
+    neutral = tuple(_REOPEN_SAFE_STATUSES)
+    return or_(
+        *(
+            issueid.in_(select(key).where(or_(status.is_(None), status.in_(neutral))))
+            for key, status in (
+                (issues.c.IssueID, issues.c.Status),
+                (annuals.c.IssueID, annuals.c.Status),
+                (storyarcs.c.IssueArcID, storyarcs.c.Status),
+            )
+        )
+    )
+
+
 def false_terminal_reopen_candidate(row, payload=None):
     """#742: True iff a terminal ``post_processed`` journal row is safe to
     reopen for re-evaluation under the #736 placement contract. The pre-#736
@@ -711,7 +727,6 @@ def classify_details(row, probes=None, payload=None, keep_history=False):
             "[RECOVERY-CLASSIFY] %s -> UNKNOWN (downloader API unreachable / "
             "transient) — journal stage left unchanged." % rkey
         )
-        details["verdict"] = UNKNOWN
         return details
     if raw_state == "failed_no_auto_handling":
         logger.warn("[RECOVERY-CLASSIFY] %s -> failed_no_auto_handling (SAB failed, auto-handling off)" % rkey)
@@ -722,7 +737,6 @@ def classify_details(row, probes=None, payload=None, keep_history=False):
             "[RECOVERY-CLASSIFY] %s -> UNKNOWN (downloader finished but the "
             "completed folder is unresolvable); recovery will quarantine for Import." % rkey
         )
-        details["verdict"] = UNKNOWN
         return details
 
     if has_done_signal(row):
@@ -740,7 +754,6 @@ def classify_details(row, probes=None, payload=None, keep_history=False):
         logger.warn(
             "[RECOVERY-CLASSIFY] %s -> UNKNOWN (row has no client id to probe) — journal stage left unchanged." % rkey
         )
-        details["verdict"] = UNKNOWN
         return details
 
     logger.warn(

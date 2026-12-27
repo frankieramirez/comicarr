@@ -120,8 +120,6 @@ def test_rss_result_log_summary_omits_provider_signed_link():
     summary = search._rss_result_log_summary(result)
 
     assert summary == "rss result: site=Indexer title=Example Comic"
-    assert secret not in summary
-    assert "indexer.test" not in summary
 
 
 def _override_config(**overrides):
@@ -290,5 +288,4 @@ def test_retired_experimental_flag_schedules_no_provider(monkeypatch):
 
     assert all(candidate.kind != "experimental" for candidate in effective_provider_plan(config))
     result = search.provider_order(initial_run=True)
-    assert "experimental" not in result["prov_order"]
     assert result["prov_order"] == ["DDL(GetComics)", "torznab: Nyaa.si"]

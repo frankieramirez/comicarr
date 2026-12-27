@@ -166,7 +166,8 @@ export default function LibraryScanResults({
                 aria-label={t`Select ${ph({ series_name: result.series_name })}`}
                 checked={isSelected}
                 disabled={!isSelectable}
-                onChange={() =>
+                onClick={(event) => event.stopPropagation()}
+                onCheckedChange={() =>
                   isSelectable && comicId && toggleSelection(comicId)
                 }
               />

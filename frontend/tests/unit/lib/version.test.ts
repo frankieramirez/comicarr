@@ -57,7 +57,6 @@ describe("version", () => {
     const pyprojectVersion = readPyprojectVersion();
     expect(APP_VERSION).toBe(rootPackageJson.version);
     expect(APP_VERSION).toBe(pyprojectVersion);
-    expect(packageJson.version).toBe(pyprojectVersion);
   });
 
   it("formats with and without v prefix", () => {
@@ -70,7 +69,6 @@ describe("version", () => {
     for (const rel of VERSION_DISPLAY_CONSUMERS) {
       it(`${rel} routes through @/lib/version`, () => {
         const source = readFileSync(resolve(frontendRoot, rel), "utf8");
-        expect(source).toMatch(/from ["']@\/lib\/version["']/);
         expect(source).toMatch(/\bformatAppVersion\b/);
         // Must not paint config.version (git SHA / stale install metadata).
         expect(source).not.toMatch(

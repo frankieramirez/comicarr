@@ -455,7 +455,6 @@ def test_nzb_downloaded_persistence_failure_never_hands_unowned_pp(sqlite_ddl_db
 
 
 def test_queue_ddl_persists_reconstructable_command_before_enqueue(monkeypatch):
-    monkeypatch.setattr(runtime.current(), "ddl_queued", set())
     operations = []
     persisted = {}
     queued = MagicMock()
@@ -559,7 +558,6 @@ def test_queue_ddl_router_returns_400_for_non_runnable_legacy_payload(monkeypatc
 
 
 def test_requeue_reconstructs_and_enqueues_persisted_command(monkeypatch):
-    monkeypatch.setattr(runtime.current(), "ddl_queued", set())
     row = _complete_ddl_payload()
     row.update(
         {
@@ -645,7 +643,6 @@ def test_requeue_does_not_mark_incomplete_persisted_item_queued(monkeypatch):
 
 
 def test_requeue_keeps_durable_queued_status_when_handoff_fails(monkeypatch):
-    monkeypatch.setattr(runtime.current(), "ddl_queued", set())
     row = _complete_ddl_payload()
     row.update(
         {
@@ -709,7 +706,6 @@ def _persist_queued_command(command):
 def test_startup_sweep_recovers_persisted_and_prejournal_crash(sqlite_ddl_db, monkeypatch):
     command = _complete_ddl_payload()
     _persist_queued_command(command)
-    monkeypatch.setattr(runtime.current(), "ddl_queued", set())
 
     first_process_queue = queue.Queue()
     first_result = service.recover_queued_ddl_commands(first_process_queue)
@@ -728,7 +724,6 @@ def test_startup_sweep_recovers_persisted_and_prejournal_crash(sqlite_ddl_db, mo
 
 
 def test_startup_sweep_excludes_downloading_rows(sqlite_ddl_db, monkeypatch):
-    monkeypatch.setattr(runtime.current(), "ddl_queued", set())
     """Only Queued rows are recovered; Downloading belongs to journal recovery."""
     queued = _complete_ddl_payload(id="ddl-queued")
     downloading = _complete_ddl_payload(id="ddl-downloading")
@@ -751,7 +746,6 @@ def test_startup_sweep_excludes_downloading_rows(sqlite_ddl_db, monkeypatch):
 
 
 def test_startup_sweep_marks_invalid_legacy_row_failed(sqlite_ddl_db, monkeypatch):
-    monkeypatch.setattr(runtime.current(), "ddl_queued", set())
     with sqlite_ddl_db.begin() as conn:
         conn.execute(
             insert(ddl_info).values(
@@ -773,7 +767,6 @@ def test_startup_sweep_marks_invalid_legacy_row_failed(sqlite_ddl_db, monkeypatc
 
 
 def test_startup_sweep_queue_failure_keeps_row_recoverable(sqlite_ddl_db, monkeypatch):
-    monkeypatch.setattr(runtime.current(), "ddl_queued", set())
     command = _complete_ddl_payload()
     _persist_queued_command(command)
     unavailable_queue = MagicMock()
@@ -910,7 +903,6 @@ def test_getcomics_batch_reports_partial_handoff_without_total_failure(monkeypat
         "queued_ids": ["ddl-batch-1"],
         "failed_ids": ["ddl-batch-2"],
     }
-    assert "https://" not in repr(result)
 
 
 def test_getcomics_batch_none_comicinfo_returns_structured_validation(monkeypatch):
@@ -1100,7 +1092,6 @@ def _downloader(monkeypatch, tmp_path, *, response=None):
     downloader.cookie_receipt = MagicMock()
     lock = _TrackingLock()
     monkeypatch.setattr(runtime.current(), "ddl_lock", lock)
-    monkeypatch.setattr(runtime.current(), "ddl_queued", set())
     monkeypatch.setattr(
         runtime.current(),
         "config",

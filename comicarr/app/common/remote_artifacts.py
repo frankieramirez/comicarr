@@ -502,7 +502,6 @@ def extract_zip_atomically(archive_path, destination):
             _LOGGER.debug("Unable to publish extraction staging directory %s: %s", staging_path, e)
             if backup_path is not None:
                 os.replace(backup_path, destination)
-                backup_path = None
             raise
     except Exception as e:
         try:

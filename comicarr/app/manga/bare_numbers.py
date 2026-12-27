@@ -59,8 +59,6 @@ def interpret_bare_numbers(mode, *, bare_numbers, volume_count=None, chapter_cou
         return "volumes"
     if vol_delta is not None:
         return "volumes"
-    if ch_delta is not None:
-        return "chapters"
     return "chapters"
 
 

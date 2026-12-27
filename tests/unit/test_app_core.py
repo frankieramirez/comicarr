@@ -210,7 +210,6 @@ class TestEventBus:
 
         queued_events = [q.get_nowait() for _ in range(q.qsize())]
         assert loop_errors == []
-        assert len(queued_events) == q.maxsize
         assert queued_events == seed_events[1:] + [AppEvent("latest", {"index": q.maxsize})]
         bus.unsubscribe(sub_id)
 
@@ -240,7 +239,6 @@ class TestEventBus:
 
         queued_events = [q.get_nowait() for _ in range(q.qsize())]
         assert loop_errors == []
-        assert len(queued_events) == q.maxsize
         assert queued_events == seed_events[burst_count:] + newest_events
         bus.unsubscribe(sub_id)
 
@@ -508,12 +506,6 @@ class TestCommonFilesystem:
         assert not is_path_within_allowed_dirs(str(tmp_path), [str(tmp_path)], strict=True)
         assert not is_path_within_allowed_dirs(str(child), [os.sep], strict=True)
 
-    # These were unit tests of `file_ops`, which #334 deleted. They moved to the
-    # placement stage with it, minus the `os_detect="Windows"` argument: #331
-    # measured that parameter as accepted-but-never-read, so the "windows_"
-    # prefixes were asserting the POSIX path. What they genuinely covered -- the
-    # link direction each mode uses and each fallback -- is kept.
-
     def test_hardlink_uses_os_link_and_verifies_the_link_count(self):
         from comicarr.app.common.placement import OnExisting, Purpose, place
 
@@ -634,7 +626,6 @@ class TestCommonFilesystem:
 
         assert result.effective_mode == "copy"
         mock_symlink.assert_called_once_with(src, dst)
-        mock_copy.assert_called_once_with(src, dst)
         mock_copy.assert_called_once_with(src, dst)
 
 

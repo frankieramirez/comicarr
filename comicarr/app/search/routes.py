@@ -83,13 +83,14 @@ def _from_site_name(site, config=None) -> str:
     return "nzb"
 
 
-def route_health(ctx):
+def route_health(ctx, *, routes_only=False):
     """Shared route-readiness precheck for anything that starts a search."""
     from comicarr.app.search.health import blocking_route_reason, get_search_health
 
     health = get_search_health(
         ctx.config,
         provider_blocklist=getattr(ctx, "provider_blocklist", None) or runtime.current().provider_blocklist,
+        routes_only=routes_only,
     )
     routes = health.get("routes") or {}
     viable = bool(health.get("viable_route")) or any(

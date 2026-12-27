@@ -117,7 +117,6 @@ class TestForceVersionCheck:
         }
 
         mock_runner = MagicMock()
-        mock_runner.run.return_value = check_payload
         mock_cls = MagicMock(return_value=mock_runner)
 
         with patch.object(comicarr.app.system.versioncheckit, "CheckVersion", mock_cls):

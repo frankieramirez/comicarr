@@ -131,8 +131,6 @@ def rss_provider_lookup_key(seriesname, comicid, nzbprov, searchYear=None, Comic
 
 
 def copy_lookup_result(result):
-    if result is None or result == "no results":
-        return result
     if not isinstance(result, dict):
         return result
     copied = dict(result)

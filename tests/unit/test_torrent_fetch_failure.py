@@ -153,7 +153,6 @@ def test_fail_return_lands_on_the_failed_path_not_manual_review(isolated_db):
     assert acceptance.restart_safe is False
     assert acceptance.manual_review is False
     assert row["stage"] == journal.FAILED
-    assert row["stage"] != journal.MANUAL_REVIEW
     assert not str(row["fail_reason"]).startswith("submission_outcome_unknown")
 
 

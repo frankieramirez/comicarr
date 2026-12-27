@@ -10,8 +10,6 @@
 """
 Series domain router — comic CRUD, issue management, imports.
 
-The core domain. Largest route count but well-understood patterns
-established by Phases 1-3 (Phase 4).
 """
 
 import asyncio
@@ -23,6 +21,7 @@ from comicarr.app.common import series_kind
 from comicarr.app.core import logger
 from comicarr.app.core.context import AppContext, get_context
 from comicarr.app.core.exceptions import NotFoundError
+from comicarr.app.core.responses import LargeJSONResponse
 from comicarr.app.core.security import COOKIE_NAME, require_api_key, require_session
 from comicarr.app.imports import candidates as import_picks
 from comicarr.app.imports import finalization as import_finalization
@@ -41,7 +40,13 @@ def list_series(
     ctx: AppContext = Depends(get_context),
 ):
     """List all comic series in the library."""
-    return series_service.list_comics(ctx, limit=limit, offset=offset)
+    return LargeJSONResponse(series_service.list_comics(ctx, limit=limit, offset=offset))
+
+
+@router.get("/series/names", dependencies=[Depends(require_session)])
+def list_series_names(ctx: AppContext = Depends(get_context)):
+    """List every series as id, name and counts: a small part of ``GET /series``, for finding one by name."""
+    return series_service.list_comic_names(ctx)
 
 
 @router.get("/series/{comic_id}", dependencies=[Depends(require_session)])
@@ -50,7 +55,7 @@ def get_series(comic_id: str, ctx: AppContext = Depends(get_context)):
     result = series_service.get_comic_detail(ctx, comic_id)
     if not result["comic"]:
         raise NotFoundError("Comic not found: %s" % comic_id)
-    return result
+    return LargeJSONResponse(result)
 
 
 @router.post("/series", dependencies=[Depends(require_session)])
@@ -412,6 +417,32 @@ def set_issue_status(
     return result
 
 
+@router.post("/series/issues/bulk-status")
+def bulk_set_issue_status(
+    request_body: dict = None,
+    username: str = Depends(require_session),
+    ctx: AppContext = Depends(get_context),
+):
+    """Set the same status on multiple issues or annuals at once."""
+    ids, error = _validate_bulk_ids(request_body)
+    if error:
+        return error
+    status = request_body.get("status")
+    if not status or not isinstance(status, str):
+        return JSONResponse(status_code=400, content={"detail": "Missing status"})
+    result = series_service.bulk_set_issue_status(
+        ctx,
+        ids,
+        status,
+        audit_identity=username,
+        entity_type=request_body.get("entity_type"),
+    )
+    # Only a rejected request has a status_code. Ids that failed are in results.
+    if "status_code" in result:
+        return _write_response(result)
+    return result
+
+
 @router.get("/series/issues/{issue_id}/story", dependencies=[Depends(require_session)])
 async def get_issue_story_details(issue_id: str, ctx: AppContext = Depends(get_context)):
     """Attempts, last search's candidates, matching log lines and the manual-import source."""
@@ -493,7 +524,7 @@ def get_wanted(
     ``q`` is a case-insensitive substring match on series name or issue
     number and is applied before pagination.
     """
-    return series_service.get_wanted(
+    result = series_service.get_wanted(
         ctx,
         limit=limit,
         offset=offset,
@@ -501,6 +532,7 @@ def get_wanted(
         search=q,
         comic_id=comic_id,
     )
+    return LargeJSONResponse(result)
 
 
 @router.get("/import", dependencies=[Depends(require_session)])
@@ -798,7 +830,7 @@ def rest_watchlist():
 
     Migrated from REST.Watchlist — authenticates via X-Api-Key header.
     """
-    return series_service.havetotals()
+    return LargeJSONResponse(series_service.havetotals())
 
 
 @router.get("/comics", dependencies=[Depends(require_api_key("full"))])
@@ -807,7 +839,7 @@ def rest_comics():
 
     Migrated from REST.Comics — authenticates via X-Api-Key header.
     """
-    return series_queries.list_comics_full()
+    return LargeJSONResponse(series_queries.list_comics_full())
 
 
 @router.get("/comic/{comic_id}", dependencies=[Depends(require_api_key("full"))])
@@ -828,7 +860,7 @@ def rest_comic_issues(comic_id: str):
 
     Migrated from REST.Comic with issuemode='issues'.
     """
-    return series_queries.get_issues_full(comic_id)
+    return LargeJSONResponse(series_queries.get_issues_full(comic_id))
 
 
 @router.get("/comic/{comic_id}/issue/{issue_id}", dependencies=[Depends(require_api_key("full"))])

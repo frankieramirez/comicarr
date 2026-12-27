@@ -87,7 +87,6 @@ ROUTER_ALLOWLIST: dict[tuple[str, str], tuple[str, str]] = {}
 # --------------------------------------------------------------------------
 # Deferred legacy crossings. Baselined, shrink-only, not a Foundations gate.
 # --------------------------------------------------------------------------
-DEFERRED = "a change that moves this module's behavior under comicarr/app/; not a Foundations gate (ADR-0005)"
 
 DEFERRED_ALLOWLIST = {}
 

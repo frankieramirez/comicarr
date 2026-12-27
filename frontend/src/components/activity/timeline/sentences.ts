@@ -81,8 +81,6 @@ function mappedReason(code: string): string | undefined {
 
 /**
  * Lexicon lookup. Unmapped codes return a generic phrase (not the raw token).
- * Pass `includeRaw` via `reasonDetailLine` when the expand/detail line needs
- * the original code.
  */
 export function reasonPhrase(code?: string | null): string | null {
   if (!code) return null;

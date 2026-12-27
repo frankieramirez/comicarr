@@ -22,10 +22,6 @@ from tests.mcp_harness import KEY, LEGACY, MODERN, make_app, mcp_client, seed_li
 AUTH = "Bearer " + KEY
 
 
-def _now():
-    return datetime.datetime.now(datetime.timezone.utc).isoformat()
-
-
 def _event(subject_type, subject_id, label, created_at, **extra):
     return {
         "created_at": created_at,

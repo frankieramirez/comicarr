@@ -68,3 +68,24 @@ copied.
 Mylar imports and cross-database transfers bring their destination to Alembic
 head before copying data, then verify that revision after the copy. They must
 not drop indexes and rely on startup to recreate them.
+
+## Testing migrations
+
+The migration, support bundle and upgrade suites use a fresh temporary SQLite
+file for each case by default. They ignore the application's `DATABASE_URL`.
+
+```bash
+uv run pytest tests/integration/test_schema_migration_dialects.py \
+  tests/integration/test_support_bundle_dialects.py tests/integration/test_upgrade_matrix.py
+```
+
+For PostgreSQL or MySQL, use a disposable local server with an empty database
+named `comicarr_test`. Unset `DATABASE_URL` and set `COMICARR_TEST_DATABASE_URL`
+to a `postgresql://` or `mysql+pymysql://` URL on loopback without query options.
+Install the corresponding `postgres` or `mysql-pure` extra alongside `dev`.
+The test fixture verifies the connected database and checks for existing
+tables and views. PostgreSQL must use the `public` schema.
+
+Run one suite at a time on that server. **Each case drops its tables at
+teardown.** If a run is interrupted, start a fresh disposable server before
+retrying. The CI service settings are in `.github/workflows/test.yml`.

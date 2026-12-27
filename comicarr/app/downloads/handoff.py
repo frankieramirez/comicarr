@@ -38,16 +38,6 @@ class RouteAcceptance:
 
 _ROUTE_ALIASES = {
     "sab": "sabnzbd",
-    "sabnzbd": "sabnzbd",
-    "nzbget": "nzbget",
-    "ddl": "ddl",
-    "rtorrent": "rtorrent",
-    "deluge": "deluge",
-    "qbittorrent": "qbittorrent",
-    "transmission": "transmission",
-    "utorrent": "utorrent",
-    "watchdir": "watchdir",
-    "blackhole": "blackhole",
 }
 _RESTART_SAFE_ROUTES = frozenset(
     {"sabnzbd", "nzbget", "ddl", "rtorrent", "deluge", "qbittorrent", "transmission", "utorrent"}

@@ -101,7 +101,6 @@ def _connected(url):
 
 
 def _calls(requests):
-    """The authenticated requests after the token fetch, as (action, hash)."""
     calls = []
     for path, query, cookie in requests:
         if path == "/gui/token.html":

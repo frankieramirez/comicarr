@@ -327,9 +327,6 @@ def test_retry_endpoint_queues_post_processing(pp_queue, tmp_path, monkeypatch):
     assert queued.json()["action"] == "enqueued"
     assert len(_drain(pp_queue)) == 1
     assert journal.read_one(row["release_key"])["stage"] == journal.DOWNLOADED
-    with get_engine().connect() as conn:
-        stored = conn.execute(select(pipeline_journal).where(pipeline_journal.c.release_key == "15|nzbgeek")).fetchone()
-    assert stored is not None
 
 
 def _completed_job(tmp_path, name="Absolute Superman 014"):
@@ -730,7 +727,6 @@ def test_losing_the_transition_does_not_queue_a_second_item(pp_queue, tmp_path, 
 
 @pytest.mark.parametrize("status", ["nzb removed", "file not found"])
 def test_monitor_does_not_review_a_row_another_path_already_claimed(status, monkeypatch):
-    from comicarr.app.downloads import service
 
     _insert_journal("14|nzbgeek", journal.DOWNLOADED, payload=_sab_payload(), issueid="14", provider="nzbgeek")
     recorded = []
@@ -743,7 +739,6 @@ def test_monitor_does_not_review_a_row_another_path_already_claimed(status, monk
 
 
 def test_monitor_still_reviews_a_snatched_row_whose_job_vanished(monkeypatch):
-    from comicarr.app.downloads import service
 
     _insert_journal("14|nzbgeek", journal.SNATCHED, payload=_sab_payload(), issueid="14", provider="nzbgeek")
     recorded = []
@@ -802,7 +797,6 @@ def test_history_release_targets_the_job_matched_by_name(pp_queue, tmp_path, mon
         "comicarr.app.downloads.sabnzbd.SABnzbd.match_completed_history",
         lambda self, nzbinfo: {"nzo_id": "SABnzbd_nzo_matched", "status": "Completed"},
     )
-    monkeypatch.setattr("comicarr.app.downloads.sabnzbd.SABnzbd.queuecheck", lambda self, *a, **k: False)
     monkeypatch.setattr(
         "comicarr.app.downloads.sabnzbd.SABnzbd.historycheck",
         lambda self, nzbinfo, **kwargs: {
@@ -835,7 +829,6 @@ def test_startup_recovery_keeps_history_until_the_row_is_downloaded(pp_queue, tm
     def remove_history(self, nzo_id, status):
         calls.append(("remove", nzo_id, status, journal.read_one(row["release_key"])["stage"]))
 
-    monkeypatch.setattr("comicarr.app.downloads.sabnzbd.SABnzbd.queuecheck", lambda self, *a, **k: False)
     monkeypatch.setattr("comicarr.app.downloads.sabnzbd.SABnzbd.historycheck", historycheck)
     monkeypatch.setattr("comicarr.app.downloads.sabnzbd.SABnzbd.remove_history", remove_history)
 
@@ -852,7 +845,6 @@ def test_startup_recovery_keeps_history_for_a_rejected_folder(pp_queue, monkeypa
 
     row = _snatched_sab("14|nzbgeek", _sab_payload(), issueid="14")
     removed = []
-    monkeypatch.setattr("comicarr.app.downloads.sabnzbd.SABnzbd.queuecheck", lambda self, *a, **k: False)
     monkeypatch.setattr(
         "comicarr.app.downloads.sabnzbd.SABnzbd.historycheck",
         lambda self, nzbinfo, **kwargs: {

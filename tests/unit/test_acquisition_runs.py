@@ -12,10 +12,11 @@
 import pytest
 
 from comicarr.app.acquisition.models import DispatchState, ItemOutcome, RunState
-from comicarr.app.acquisition.runs import RunLedger
+from comicarr.app.acquisition.runs import ITEM_BATCH_SIZE, RunLedger
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
-from comicarr.app.core.tables import metadata
+from comicarr.app.core.tables import acquisition_run_items, metadata
+from tests.query_count import count_statements
 
 
 @pytest.fixture(autouse=True)
@@ -57,6 +58,36 @@ def test_command_kind_and_entity_identity_are_part_of_the_durable_contract():
     assert refresh_item["entity_type"] == "series"
 
 
+def test_get_item_reads_the_run_and_exact_item_in_one_statement():
+    engine = get_engine()
+    ledger = RunLedger(engine)
+    ledger.create_run("r", command_kind="search", trigger="manual")
+    item = ledger.accept_item("r", "issue", "7", payload={"issueid": "7"})
+
+    with count_statements(engine) as sql:
+        assert ledger.get_item("r", "issue", 7) == item
+        assert ledger.get_item("r", "annual", 7) is None
+        assert ledger.get_item("r", "issue", 8) is None
+        with pytest.raises(KeyError, match="unknown acquisition run absent"):
+            ledger.get_item("absent", "issue", 7)
+    assert sql.count == 4
+
+
+def test_get_item_requires_the_run_command_and_preserves_a_zero_item_id():
+    engine = get_engine()
+    ledger = RunLedger(engine)
+    ledger.create_run("r", command_kind="search", trigger="manual")
+    item = ledger.accept_item("r", "issue", "1")
+    with engine.begin() as conn:
+        conn.execute(acquisition_run_items.insert(), {**item, "item_id": 0, "entity_id": "2"})
+        conn.execute(
+            acquisition_run_items.insert(), {**item, "item_id": 3, "entity_id": "3", "command_kind": "refresh"}
+        )
+
+    assert ledger.get_item("r", "issue", "2")["item_id"] == 0
+    assert ledger.get_item("r", "issue", "3") is None
+
+
 def test_conflicting_run_id_preserves_value_error_contract():
     ledger = RunLedger(get_engine())
     ledger.create_run("same-run", command_kind="search", trigger="manual")
@@ -72,6 +103,89 @@ def test_conflicting_item_payload_preserves_value_error_contract():
 
     with pytest.raises(ValueError, match="payload is immutable"):
         ledger.accept_item("payload-run", entity_type="issue", entity_id="issue-1", payload={"issueid": "second"})
+
+
+def _bulk_items(count, prefix="issue"):
+    return [("issue", f"{prefix}-{n}", {"issueid": f"{prefix}-{n}"}, "interactive") for n in range(count)]
+
+
+def test_accept_items_writes_the_same_rows_as_accept_item_in_order():
+    ledger = RunLedger(get_engine())
+    items = [*_bulk_items(3), ("annual", "issue-1", {"issueid": "issue-1"}, "routine")]
+    ledger.create_run("single", command_kind="search", trigger="manual")
+    ledger.create_run("bulk", command_kind="search", trigger="manual")
+    for entity_type, entity_id, payload, queue_priority in items:
+        ledger.accept_item("single", entity_type, entity_id, payload=payload, queue_priority=queue_priority)
+
+    assert ledger.accept_items("bulk", items) == {}
+
+    ignored = {"item_id", "run_id", "created_at", "updated_at", "completed_at"}
+    single, bulk = (
+        [{key: value for key, value in item.items() if key not in ignored} for item in ledger.list_items(run_id)]
+        for run_id in ("single", "bulk")
+    )
+    assert bulk == single
+    assert ledger.get_run("bulk")["accepted_count"] == 4
+    assert ledger.get_run("bulk")["completion_state"] == RunState.RUNNING.value
+
+
+def test_accept_items_statement_count_does_not_grow_with_the_items():
+    ledger = RunLedger(get_engine())
+    counts = []
+    for size in (2, ITEM_BATCH_SIZE):
+        ledger.create_run(f"run-{size}", command_kind="search", trigger="manual")
+        with count_statements(get_engine()) as counter:
+            ledger.accept_items(f"run-{size}", _bulk_items(size))
+        counts.append(counter.count)
+
+    assert counts[0] == counts[1] <= 6
+
+
+def test_accept_items_refuses_only_the_items_that_break_a_rule():
+    ledger = RunLedger(get_engine())
+    ledger.create_run("run", command_kind="search", trigger="manual")
+    ledger.accept_item("run", "issue", "issue-1", payload={"issueid": "different"})
+    items = _bulk_items(4)
+    items[2] = ("issue", "issue-2", {"secret": "x"}, "interactive")
+    items.append(items[0])
+
+    refused = ledger.accept_items("run", items)
+
+    assert {position: str(error) for position, error in refused.items()} == {
+        1: "accepted acquisition item payload is immutable",
+        2: "payload contains non-allowlisted fields: secret",
+    }
+    assert [item["entity_id"] for item in ledger.list_items("run")] == ["issue-1", "issue-0", "issue-3"]
+    assert ledger.get_item("run", "issue", "issue-1")["payload_json"] == '{"issueid":"different"}'
+    assert ledger.get_run("run")["accepted_count"] == 3
+
+
+def test_accept_items_refuses_a_terminal_run():
+    ledger = RunLedger(get_engine())
+    ledger.create_run("done", command_kind="search", trigger="manual")
+    ledger.complete_empty_run("done")
+
+    with pytest.raises(ValueError, match="terminal acquisition runs"):
+        ledger.accept_items("done", _bulk_items(1))
+
+    assert ledger.list_items("done") == []
+
+
+def test_record_items_dispatch_leaves_finished_and_unnamed_items_unchanged():
+    ledger = RunLedger(get_engine())
+    ledger.create_run("run", command_kind="search", trigger="manual")
+    ledger.accept_items("run", _bulk_items(3))
+    ledger.record_outcome("run", "issue", "issue-0", ItemOutcome.NO_MATCH, reason="none found")
+
+    ledger.record_items_dispatch(
+        "run", [("issue", "issue-0"), ("issue", "issue-1")], DispatchState.ERROR, reason="MaintenanceBlocked"
+    )
+
+    assert [(item["dispatch_state"], item["reason"]) for item in ledger.list_items("run")] == [
+        ("pending", "none found"),
+        ("error", "MaintenanceBlocked"),
+        ("pending", None),
+    ]
 
 
 def test_reconstructable_payload_is_allowlisted_bounded_and_recoverable():

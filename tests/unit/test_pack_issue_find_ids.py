@@ -151,7 +151,6 @@ def test_series_kind_claims_every_undownloaded_row(monkeypatch):
 
     assert result["valid"] is True
     assert [x["issueid"] for x in result["issues"]] == ["vol-1", "c-2", "c-3"]
-    assert "done" not in runtime.current().pack_issueids_dont_queue
     assert runtime.current().pack_issueids_dont_queue == {"vol-1": "pack-7", "c-2": "pack-7", "c-3": "pack-7"}
 
 

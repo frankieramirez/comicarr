@@ -1,8 +1,3 @@
-/**
- * Unit tests for src/lib/api.ts
- *
- * Tests the API client functions, error handling, and utility functions.
- */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { server } from "../../mocks/server";
@@ -25,9 +20,6 @@ describe("API Client", () => {
     vi.clearAllMocks();
   });
 
-  // ===========================================================================
-  // ApiError class
-  // ===========================================================================
 
   describe("ApiError", () => {
     it("should create error with user-friendly message for known status codes", () => {
@@ -63,9 +55,6 @@ describe("API Client", () => {
     });
   });
 
-  // ===========================================================================
-  // getErrorMessage utility
-  // ===========================================================================
 
   describe("getErrorMessage", () => {
     it("should return userMessage from ApiError", () => {
@@ -95,9 +84,6 @@ describe("API Client", () => {
     });
   });
 
-  // ===========================================================================
-  // isRetryableError utility
-  // ===========================================================================
 
   describe("isRetryableError", () => {
     it("should return true for ApiError with isRetryable=true", () => {
@@ -138,14 +124,10 @@ describe("API Client", () => {
     });
   });
 
-  // ===========================================================================
-  // apiRequest function
-  // ===========================================================================
 
   describe("apiRequest", () => {
     it("should make GET request and return data", async () => {
       const result = await apiRequest<unknown[]>("GET", "/api/series");
-      expect(result).toBeDefined();
       expect(Array.isArray(result)).toBe(true);
     });
 
@@ -257,9 +239,6 @@ describe("API Client", () => {
     });
   });
 
-  // ===========================================================================
-  // login function
-  // ===========================================================================
 
   describe("login", () => {
     it("should return success for valid credentials", async () => {
@@ -287,9 +266,6 @@ describe("API Client", () => {
     });
   });
 
-  // ===========================================================================
-  // logout function
-  // ===========================================================================
 
   describe("logout", () => {
     it("should call logout endpoint", async () => {
@@ -338,9 +314,6 @@ describe("API Client", () => {
     });
   });
 
-  // ===========================================================================
-  // checkSession function
-  // ===========================================================================
 
   describe("checkSession", () => {
     it("should return authenticated=true for valid session", async () => {
@@ -361,9 +334,6 @@ describe("API Client", () => {
     });
   });
 
-  // ===========================================================================
-  // checkSetup function
-  // ===========================================================================
 
   describe("checkSetup", () => {
     it("should return needs_setup=true for 200 response with needs_setup", async () => {
@@ -441,9 +411,6 @@ describe("API Client", () => {
     });
   });
 
-  // ===========================================================================
-  // setupCredentials function
-  // ===========================================================================
 
   describe("setupCredentials", () => {
     it("should return backend error message on 400", async () => {

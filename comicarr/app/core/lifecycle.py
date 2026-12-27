@@ -169,11 +169,17 @@ def _backup_before_upgrade():
         return
     backup_dir = os.path.join(runtime.current().data_dir, "backups", "upgrades")
     logger.info("[SCHEMA-MIGRATION] Backing up the database to %s before upgrading it" % backup_dir)
-    if not maintenance.auto_backup_db(db.get_engine().url.database, backup_dir, UPGRADE_BACKUPS_KEPT):
+    if not maintenance.auto_backup_db(maintenance.active_sqlite_path(), backup_dir, UPGRADE_BACKUPS_KEPT):
         logger.error(
             "[SCHEMA-MIGRATION] The database could not be backed up before the upgrade. "
             "Going back to the previous version will need a backup of your own."
         )
+
+
+def _backup_on_start():
+    backup_dir = os.path.join(runtime.current().data_dir, "backups")
+    retention = runtime.current().config.BACKUP_RETENTION or 4
+    maintenance.auto_backup_db(maintenance.active_sqlite_path(), backup_dir, retention)
 
 
 def initialize(config_file):
@@ -206,27 +212,23 @@ def initialize(config_file):
                 with db.get_engine().connect() as conn:
                     row = conn.execute(text("SELECT COUNT(*) FROM comics")).first()
                     comic_count = row[0] if row else 0
-                    if comic_count > 0:
-                        if runtime.current().config.BACKUP_ON_START:
-                            backup_dir = os.path.join(runtime.current().data_dir, "backups")
-                            retention = (
-                                runtime.current().config.BACKUP_RETENTION
-                                if runtime.current().config.BACKUP_RETENTION
-                                else 4
-                            )
-                            maintenance.auto_backup_db(runtime.current().db_file, backup_dir, retention)
-                    else:
+                    if comic_count == 0:
                         runtime.current().db_empty = True
+                    elif runtime.current().config.BACKUP_ON_START:
+                        _backup_on_start()
             except Exception as e:
                 logger.warn("[STARTUP] Startup diagnostics skipped: %s" % e)
 
             if runtime.current().maintenance is False:
                 cc.provider_sequence()
 
-            chk = maintenance.Maintenance(mode="db update")
-            chk.check_failed_update()
-
-            chk.db_update_check()
+            # Legacy RSS maintenance opens a SQLite file directly. It must use
+            # the same database that was upgraded and backed up above.
+            if sqlite_path := maintenance.active_sqlite_path():
+                runtime.current().db_file = sqlite_path
+                chk = maintenance.Maintenance(mode="db update")
+                chk.check_failed_update()
+                chk.db_update_check()
 
         try:
             from comicarr.app.acquisition.maintenance import refresh_runtime_state
@@ -445,9 +447,6 @@ def daemonize():
             os._exit(0)
     except OSError as e:
         sys.exit("2nd fork failed: %s [%d]" % (e.strerror, e.errno))
-
-    dev_null = open("/dev/null", "r")
-    os.dup2(dev_null.fileno(), sys.stdin.fileno())
 
     si = open("/dev/null", "r")
     so = open("/dev/null", "a+")

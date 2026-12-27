@@ -188,8 +188,6 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      # Docker Hub tags are added only when credentials exist, so a release
-      # never fails on the mirror. Absence is logged, never silent.
       - name: Resolve image tags
         id: tags
         env:
