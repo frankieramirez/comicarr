@@ -773,6 +773,9 @@ def _add_story_arc(
                             f.flush()
 
     arc_results = cv.getComic(comicid=None, rtype="issue", arcid=arcid, arclist=arclist)
+    if not arc_results:
+        logger.warn("%s ComicVine did not return the full issue list for %s" % (module, storyarcname))
+        return
     logger.fdebug("%s Arcresults: %s" % (module, arc_results))
     logger.fdebug("%s Arclist: %s" % (module, arclist))
     if len(arc_results) > 0:

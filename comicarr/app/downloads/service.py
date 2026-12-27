@@ -2064,7 +2064,7 @@ def nzb_monitor(queue):
                         nz = sabnzbd.SABnzbd(item)
                         nzstat = nz.processor()
                     elif route == "nzbget" or (not route and runtime.current().use_nzbget is True):
-                        nz = nzbget.NZBGet()
+                        nz = nzbget.NZBGet(timeout=nzbget.STATUS_TIMEOUT)
                         nzstat = nz.processor(item)
                     else:
                         logger.warn("There is no matching NZB completed-download handler for route=%s." % route)
@@ -2424,6 +2424,26 @@ def _cdh_record_terminal_outcome(item, nzstat, readd=False):
     return False
 
 
+def _bring_forward_unlisted(queue, unfinished):
+    """Move work that NZBGet did not list as unfinished to the front of ``queue``.
+
+    Returns whether there is any. A job that was in neither the queue nor the
+    history last time keeps its place, so jobs deleted in NZBGet do not add
+    requests. This only changes the order: the monitor still asks NZBGet about
+    each job before it acts on it.
+    """
+
+    def keeps_its_place(work):
+        return isinstance(work, dict) and (str(work.get("NZBID")) in unfinished or work.get("_not_found"))
+
+    with queue.mutex:
+        waiting = list(queue.queue)
+        first = [work for work in waiting if not keeps_its_place(work)]
+        queue.queue.clear()
+        queue.queue.extend(first + [work for work in waiting if keeps_its_place(work)])
+    return bool(first)
+
+
 def _cdh_monitor_owned(queue, item, nzstat, readd=False):
 
     known_nzb_id = item.get("nzo_id") or item.get("NZBID")
@@ -2433,11 +2453,15 @@ def _cdh_monitor_owned(queue, item, nzstat, readd=False):
         if runtime.current().use_sabnzbd is True:
             runtime.current().return_nzb_queue.put(item)
     elif nzstat["status"] == nzbget.STILL_DOWNLOADING:
-        # Back of the line: the monitor checks the other jobs, then this one again.
-        time.sleep(10)
+        # Back of the line. The answer lists every unfinished job, so go on
+        # without a wait when it shows that another one may have finished.
+        item.pop("_not_found", None)
+        if not _bring_forward_unlisted(queue, nzstat.get("unfinished", ())):
+            time.sleep(10)
         runtime.current().nzb_queue.put(item)
     elif nzstat["status"] is False:
         logger.info("Download %s failed. Requeue NZB to check later..." % known_nzb_id)
+        item["_not_found"] = not nzstat.get("unreachable")
         time.sleep(5)
         if item not in queue.queue:
             runtime.current().nzb_queue.put(item)
@@ -2646,3 +2670,48 @@ def check_file_condition(file_path):
         return {"status": True, "type": "PDF", "quality": "PDF file.  No quality checks performed."}
     else:
         return {"status": False, "type": "unknown", "quality": "Unknown file type, unknown condition"}
+
+
+# Least recently scanned files are forgotten past this many.
+_MAX_REMEMBERED_FILES = 20_000
+
+
+def _file_identity(file_path):
+    """What changes when a file's bytes do, as far as its metadata can tell."""
+    try:
+        info = os.stat(file_path)
+    except OSError:
+        return None
+    return info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino
+
+
+def check_and_remember(file_path):
+    """``check_file_condition``, remembering a pass for ``unchanged_since_it_passed``.
+
+    A failure is not remembered: it can be a disk or mount that recovers, and
+    is reported on every scan.
+    """
+    passed = runtime.current().passed_file_checks
+    passed.pop(file_path, None)
+    # Taken before the read, so a write during it makes the file count as changed.
+    identity = _file_identity(file_path)
+    condition = check_file_condition(file_path)
+    if condition["status"] and identity is not None:
+        passed[file_path] = identity
+        if len(passed) > _MAX_REMEMBERED_FILES:
+            passed.pop(next(iter(passed)), None)
+    return condition
+
+
+def unchanged_since_it_passed(file_path):
+    """True when a folder scan can leave out the full read this time.
+
+    Metadata does not show every damaged file, so what relies on this has to
+    check the file again before importing it.
+    """
+    passed = runtime.current().passed_file_checks
+    identity = passed.pop(file_path, None)
+    if identity is None or identity != _file_identity(file_path):
+        return False
+    passed[file_path] = identity
+    return True

@@ -14,6 +14,7 @@ Uses PyJWT (not python-jose — abandoned with CVE-2024-33663).
 Algorithm is pinned to HS256 to prevent algorithm confusion attacks.
 """
 
+import hashlib
 import hmac
 import os
 import re
@@ -250,6 +251,34 @@ def require_opds_auth(
     return username
 
 
+# Reading apps send the password with every page, and one bcrypt check takes
+# longer than sending the page. A match is remembered as a scrypt digest of the
+# password, salted with the stored hash read for this request, so a changed
+# password never meets an old entry. The digest takes about 1 ms to compute, so
+# it is quicker to guess against than bcrypt, and a timer deletes it even when
+# nobody signs in again.
+_OPDS_VERIFIED_SECONDS = 300
+_OPDS_VERIFIED_KEY = os.urandom(32)
+_opds_verified = set()
+
+
+def _verify_opds_bcrypt(password, stored):
+    from comicarr.app.core import encrypted
+
+    digest = hashlib.scrypt(
+        password.encode("utf-8"), salt=_OPDS_VERIFIED_KEY + stored.encode("utf-8"), n=1024, r=8, p=1
+    )
+    if digest in _opds_verified:
+        return True
+    if not encrypted.verify_password(password, stored):
+        return False
+    forget = threading.Timer(_OPDS_VERIFIED_SECONDS, _opds_verified.discard, (digest,))
+    forget.daemon = True
+    forget.start()
+    _opds_verified.add(digest)
+    return True
+
+
 def _check_opds_credentials(credentials, ctx):
     from comicarr.app.core import encrypted
 
@@ -272,7 +301,7 @@ def _check_opds_credentials(credentials, ctx):
         raise _opds_challenge("Invalid credentials")
 
     if stored.startswith("$2b$") or stored.startswith("$2a$"):
-        if not encrypted.verify_password(password, stored):
+        if not _verify_opds_bcrypt(password, stored):
             raise _opds_challenge("Invalid credentials")
     elif stored.startswith("^~$z$"):
         edc = encrypted.Encryptor(stored, logon=True)

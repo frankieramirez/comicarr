@@ -20,7 +20,7 @@ from sqlalchemy import insert, select
 import comicarr
 from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController, ensure_acquisition_schema
 from comicarr.app.acquisition.models import ItemOutcome
-from comicarr.app.acquisition.runs import MAX_RECOVERY_ATTEMPTS, RunLedger
+from comicarr.app.acquisition.runs import ITEM_BATCH_SIZE, MAX_RECOVERY_ATTEMPTS, RunLedger
 from comicarr.app.core import lifecycle, runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import annuals, comics, issues, metadata
@@ -28,13 +28,16 @@ from comicarr.app.manga import volumes
 from comicarr.app.search import service
 from comicarr.app.search.commands import (
     SearchCommand,
+    dispatch_pending_search_commands,
     enqueue_failed_download_retry,
     enqueue_search_command,
+    enqueue_search_commands,
     evaluate_search_candidate,
     replay_search_obligations,
 )
 from comicarr.app.search.queue import FairSearchQueue
 from comicarr.app.series import queries as series_queries
+from tests.query_count import count_statements
 
 
 @pytest.fixture
@@ -409,6 +412,122 @@ def test_active_maintenance_blocks_new_queue_handoff_but_keeps_obligation(acquis
     assert acquisition_ledger.get_item("search-blocked", "issue", "issue-1")["state"] == "accepted"
 
 
+def _enqueue_backlog(count, work, ledger, **kwargs):
+    return enqueue_search_commands(
+        [SearchCommand.from_mapping(_command(f"issue-{n}")) for n in range(count)],
+        trigger="manual_wanted_scan",
+        run_id="backlog",
+        scope_type="wanted_backlog",
+        scope_id="all",
+        work_queue=work,
+        ledger=ledger,
+        **kwargs,
+    )
+
+
+def test_bulk_enqueue_commits_every_obligation_before_the_first_handoff(acquisition_ledger):
+    accepted_at_put = []
+
+    class InspectingQueue(queue.Queue):
+        def put(self, item, *args, **kwargs):
+            if not accepted_at_put:
+                accepted_at_put.append(acquisition_ledger.get_run("backlog")["accepted_count"])
+            super().put(item, *args, **kwargs)
+
+    work = InspectingQueue()
+    count = ITEM_BATCH_SIZE + 1
+
+    assert _enqueue_backlog(count, work, acquisition_ledger) == []
+
+    assert accepted_at_put == [count]
+    queued = [work.get_nowait() for _ in range(work.qsize())]
+    assert [item["issueid"] for item in queued] == [f"issue-{n}" for n in range(count)]
+    assert {(item["run_id"], item["queue_priority"]) for item in queued} == {("backlog", "interactive")}
+    assert {item["dispatch_state"] for item in acquisition_ledger.list_items("backlog")} == {"accepted"}
+    assert acquisition_ledger.get_run("backlog")["dispatch_state"] == "accepted"
+
+
+def test_maintenance_midway_stops_the_rest_of_a_bulk_handoff_but_keeps_it_saved(acquisition_ledger):
+    controller = MaintenanceController(get_engine())
+
+    class FencingQueue(queue.Queue):
+        def put(self, item, *args, **kwargs):
+            if self.empty():
+                assert controller.status().active_leases == 1
+                controller.acquire_fence("owner", "repair-1", reason="repair apply")
+            super().put(item, *args, **kwargs)
+
+    work = FencingQueue()
+    failures = _enqueue_backlog(ITEM_BATCH_SIZE + 2, work, acquisition_ledger, maintenance=controller)
+
+    assert work.qsize() == ITEM_BATCH_SIZE
+    assert [command.issueid for command, _error in failures] == [
+        f"issue-{ITEM_BATCH_SIZE}",
+        f"issue-{ITEM_BATCH_SIZE + 1}",
+    ]
+    assert all(isinstance(error, MaintenanceBlocked) for _command, error in failures)
+    assert controller.status().active_leases == 0
+    pending = acquisition_ledger.list_pending_dispatch_items("backlog")
+    assert [(item["dispatch_state"], item["reason"]) for item in pending] == [("error", "MaintenanceBlocked")] * 2
+    assert acquisition_ledger.get_run("backlog")["dispatch_state"] == "error"
+
+
+def test_a_worker_that_finishes_during_the_bulk_handoff_keeps_its_result(acquisition_ledger):
+    """The bulk write must be over before a worker can touch a row: the two deadlock on MySQL."""
+    states_at_put = []
+
+    class InstantWorkerQueue(queue.Queue):
+        def put(self, item, *args, **kwargs):
+            row = acquisition_ledger.get_item(item["run_id"], "issue", item["issueid"])
+            states_at_put.append(row["dispatch_state"])
+            assert acquisition_ledger.claim_item(item["run_id"], "issue", item["issueid"])
+            acquisition_ledger.record_outcome(item["run_id"], "issue", item["issueid"], ItemOutcome.NO_MATCH)
+
+    assert _enqueue_backlog(3, InstantWorkerQueue(), acquisition_ledger) == []
+
+    assert states_at_put == ["accepted"] * 3
+    run = acquisition_ledger.get_run("backlog")
+    assert (run["completion_state"], run["accepted_count"], run["no_match_count"]) == ("completed", 3, 3)
+
+
+def test_bulk_handoff_that_fails_midway_only_reports_the_items_left_out(acquisition_ledger):
+    class FullQueue(queue.Queue):
+        def put(self, item, *args, **kwargs):
+            if self.qsize() == 2:
+                raise MemoryError
+            super().put(item, *args, **kwargs)
+
+    work = FullQueue()
+    failures = _enqueue_backlog(4, work, acquisition_ledger)
+
+    assert [command.issueid for command, _error in failures] == ["issue-2", "issue-3"]
+    assert [item["dispatch_state"] for item in acquisition_ledger.list_items("backlog")] == [
+        "accepted",
+        "accepted",
+        "error",
+        "error",
+    ]
+    retry = queue.Queue()
+    assert dispatch_pending_search_commands("backlog", work_queue=retry, ledger=acquisition_ledger)["dispatched"] == 2
+    assert [retry.get_nowait()["issueid"] for _ in range(2)] == ["issue-2", "issue-3"]
+
+
+def test_crash_between_bulk_commit_and_handoff_is_replayed_in_order(acquisition_ledger):
+    class Killed(BaseException):
+        pass
+
+    class DyingQueue(queue.Queue):
+        def put(self, item, *args, **kwargs):
+            raise Killed
+
+    with pytest.raises(Killed):
+        _enqueue_backlog(3, DyingQueue(), acquisition_ledger)
+
+    work = queue.Queue()
+    assert replay_search_obligations(work_queue=work, ledger=acquisition_ledger) == 3
+    assert [work.get_nowait()["issueid"] for _ in range(3)] == ["issue-0", "issue-1", "issue-2"]
+
+
 def test_legacy_queue_item_cannot_bypass_active_maintenance(monkeypatch, acquisition_ledger):
     provider_search = _configure_worker(monkeypatch)
     controller = MaintenanceController(get_engine())
@@ -748,6 +867,60 @@ def test_manual_wanted_scan_queues_eligible_backlog_outside_automatic_tier(acqui
     }
     assert wanted_scan_queue.get_nowait()["run_id"] == "manual-backlog"
     assert acquisition_ledger.get_run("manual-backlog")["accepted_count"] == 1
+
+
+def _seed_wanted_backlog(count, prefix):
+    with get_engine().begin() as conn:
+        conn.execute(
+            comics.insert().values(
+                ComicID=prefix, ComicName=prefix, ComicName_Filesafe=prefix, ComicYear="2024", Status="Active"
+            )
+        )
+        conn.execute(
+            issues.insert(),
+            [
+                {
+                    "IssueID": f"{prefix}-{n}",
+                    "ComicID": prefix,
+                    "ComicName": prefix,
+                    "Issue_Number": str(n),
+                    "Status": "Wanted",
+                    "ReleaseDate": "2020-01-01",
+                    "DateAdded": "2000-01-01",
+                }
+                for n in range(count)
+            ],
+        )
+
+
+def test_manual_wanted_scan_statement_count_does_not_grow_with_the_backlog(acquisition_ledger, wanted_scan_queue):
+    from comicarr.app.search import engine as legacy_search
+
+    counts = []
+    for run_id, extra in (("warm-up", 1), ("small", 1), ("large", 60)):
+        _seed_wanted_backlog(extra, run_id)
+        with get_engine().begin() as conn:
+            conn.execute(issues.update().where(issues.c.ComicID != run_id).values(Status="Skipped"))
+        with count_statements(get_engine()) as counter:
+            result = legacy_search.searchforissue(acquisition_run_id=run_id, acquisition_trigger="manual_wanted_scan")
+        assert result["queued_count"] == extra
+        counts.append(counter.count)
+
+    assert counts[1] == counts[2]
+
+
+def test_force_search_reports_a_scan_blocked_by_late_maintenance(acquisition_ledger, wanted_scan_queue, monkeypatch):
+    """Maintenance that starts after the route check must not turn into a server error."""
+    _seed_wanted_backlog(2, "late")
+    monkeypatch.setattr(service, "route_health", lambda *_args, **_kwargs: {"success": True})
+    MaintenanceController(get_engine()).acquire_fence("owner", "repair-1", reason="repair apply")
+
+    result = service.force_search(SimpleNamespace())
+
+    assert result["status"] == "failed"
+    assert result["error"] == "Wanted issues could not be queued"
+    assert wanted_scan_queue.empty()
+    assert len(acquisition_ledger.list_pending_dispatch_items(result["run_id"])) == 2
 
 
 @pytest.mark.parametrize("manual", [False, True], ids=["scheduled", "manual"])
