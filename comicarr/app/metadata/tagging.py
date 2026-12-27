@@ -377,7 +377,15 @@ def run(
     try:
         cv_values = None
         cv_credits = ()
-        if is_comicvine_id(issueid):
+        existing = comicinfo.read_tags(filepath)
+        # An existing .cbz keeps its tags unless overwriting is on. A converted
+        # .cbr has no tags of its own worth keeping.
+        overwrite = runtime.current().config.CT_CBZ_OVERWRITE or not filename.endswith(".cbz")
+        keeps_all = not overwrite and all(existing[style] is not None for style in styles)
+        # Nothing ComicVine answers is written when every tag is kept. Without an
+        # API key the lookup sends no request and fails the tag, kept or not.
+        has_key = runtime.current().config.COMICVINE_API not in (None, "None")
+        if is_comicvine_id(issueid) and not (keeps_all and has_key):
             issue, publisher = comicvine_issue(issueid)
             if issue is None:
                 message = "No ComicVine details could be fetched for issue %s" % issueid
@@ -388,15 +396,11 @@ def run(
             cv_values, cv_credits = comicinfo.comicvine_values(
                 issue, publisher=publisher, notes_format=runtime.current().config.CT_NOTES_FORMAT
             )
-        elif issueid is not None:
+        elif issueid is not None and not is_comicvine_id(issueid):
             logger.fdebug("%s %s is not a ComicVine issue id -- tagging from local metadata." % (module, issueid))
 
         manga_volume = manga_volume_for_issue(issueid)
         values = local_values(comversion, manga_volume, readingorder, agerating, module)
-        existing = comicinfo.read_tags(filepath)
-        # An existing .cbz keeps its tags unless overwriting is on. A converted
-        # .cbr has no tags of its own worth keeping.
-        overwrite = runtime.current().config.CT_CBZ_OVERWRITE or not filename.endswith(".cbz")
         pages = comicinfo.page_count(filepath)
 
         xml = comment = None
