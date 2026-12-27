@@ -557,8 +557,7 @@ class RunLedger:
         return rows
 
     def reconcile(self, run_id):
-        self._require_run(run_id)
-        previous = self.get_run(run_id)
+        previous = self._require_run(run_id)
         previous_completion = str(previous.get("completion_state") or "") if previous else ""
         with self.engine.begin() as conn:
             counts = dict(

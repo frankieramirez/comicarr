@@ -28,6 +28,7 @@ from comicarr.app.acquisition.runs import RunLedger
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import activity_events, comics, issues, metadata
 from comicarr.app.downloads import journal
+from tests.query_count import count_statements
 
 
 @pytest.fixture
@@ -176,6 +177,14 @@ def test_empty_run_narrates_nothing_to_search(activity_db, mock_event_bus):
     assert "accepted" in (rows[0]["reason_detail"] or "")
 
 
+def test_reconcile_rejects_an_unknown_run_before_writing(activity_db):
+    ledger = RunLedger(activity_db)
+    with count_statements(activity_db) as sql, pytest.raises(KeyError, match="unknown acquisition run missing"):
+        ledger.reconcile("missing")
+    assert sql.count == 1
+    assert _events(activity_db) == []
+
+
 def test_reconcile_completion_narrates_once_with_counts(activity_db, mock_event_bus):
     ledger = RunLedger(activity_db)
     ledger.create_run("run-1", command_kind="search", trigger="manual")
@@ -196,7 +205,11 @@ def test_reconcile_completion_narrates_once_with_counts(activity_db, mock_event_
     assert '"grabbed":1' in detail
     assert '"no_match":1' in detail
     # Re-reconcile must not double-emit.
-    ledger.reconcile("run-1")
+    with count_statements(activity_db) as sql:
+        run = ledger.reconcile("run-1")
+    # Read the run, count items, update totals and read the committed result.
+    assert sql.count == 4
+    assert run["terminal_count"] == 2
     assert len(_events(activity_db)) == 1
 
 
