@@ -26,6 +26,8 @@ fix the loop instead.
 BUDGETS = {
     # GET /api/series: the Library page.
     "library_list": 1,
+    # GET /api/series/names: the command palette.
+    "series_names": 1,
     # GET /api/series/{id}: series with provider override, issues, and for a
     # manga series its recorded volumes (one read, whatever the volume count).
     "series_detail": 3,
