@@ -231,6 +231,23 @@ _no_retry_http_session = None
 
 _UNFILTERED_SERIES_PASS = contextvars.ContextVar("unfiltered_series_pass", default=False)
 
+_ONLY_PROVIDER = contextvars.ContextVar("only_provider", default=None)
+
+
+@contextmanager
+def only_provider(name):
+    """Scope a search to the enabled provider called ``name``; None asks them all.
+
+    Such a search is one provider's share of a larger one, so it does not
+    replace the issue's search history.
+    """
+
+    token = _ONLY_PROVIDER.set(name)
+    try:
+        yield
+    finally:
+        _ONLY_PROVIDER.reset(token)
+
 
 def unfiltered_pass_active():
     return bool(_UNFILTERED_SERIES_PASS.get())
@@ -302,6 +319,8 @@ def search_init(*args, **kwargs):
 
 
 def _record_search_history(args, kwargs, evaluator):
+    if _ONLY_PROVIDER.get() is not None:
+        return
     try:
         issue_id = kwargs.get("IssueID") if "IssueID" in kwargs else (args[7] if len(args) > 7 else None)
         observed = evaluator.take_observed()
@@ -413,6 +432,9 @@ def _search_init(
     findit = {}
     findit["status"] = False
 
+    if provider_list["totalproviders"] == 0 and _ONLY_PROVIDER.get() is not None:
+        logger.fdebug("[SEARCH] %s cannot be asked for %s right now." % (_ONLY_PROVIDER.get(), ComicName))
+        return findit, None
     if provider_list["totalproviders"] == 0 and provider_list.get("series_override"):
         logger.warning(
             "[SEARCH] The provider override for %s excludes every enabled search provider. Aborting search." % ComicName
@@ -951,6 +973,9 @@ def provider_order(initial_run=False, comic_id=None):
     plan = effective_provider_plan(
         runtime.current().config, is_blocked=search_service.block_provider_check, override=override
     )
+    only = _ONLY_PROVIDER.get()
+    if only is not None:
+        plan = [candidate for candidate in plan if candidate.name == only]
     tor_candidates = [
         candidate for candidate in plan if candidate.kind in {"torznab", "torrent"} and not candidate.blocked
     ]
