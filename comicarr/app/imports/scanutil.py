@@ -41,9 +41,7 @@ def normalize_title(name):
 GENERIC_TITLE_WORDS = frozenset({"the", "a", "an", "magazine", "comic", "comics"})
 
 
-def _similarity(n1, n2):
-    seq_score = SequenceMatcher(None, n1, n2).ratio()
-
+def _similarity(n1, n2, floor):
     s1 = set(n1.split())
     s2 = set(n2.split())
     jaccard = len(s1 & s2) / len(s1 | s2) if (s1 | s2) else 0.0
@@ -52,7 +50,15 @@ def _similarity(n1, n2):
     if n1 in n2 or n2 in n1:
         containment = min(len(n1), len(n2)) / max(len(n1), len(n2))
 
-    return max(seq_score, jaccard, containment)
+    score = max(jaccard, containment)
+    # ratio() is 2 * matches / total and takes most of the time. It cannot
+    # match more characters than the shorter name has, or than both names share.
+    total = len(n1) + len(n2)
+    if 2.0 * min(len(n1), len(n2)) / total < floor:
+        return score
+    if 2.0 * sum(min(n1.count(char), n2.count(char)) for char in set(n1)) / total < floor:
+        return score
+    return max(SequenceMatcher(None, n1, n2).ratio(), score)
 
 
 def _without_generic_words(normalized):
@@ -70,20 +76,26 @@ def name_similarity(name1, name2):
     full comparison and the comparison of those other words. A name made only
     of generic words is compared as written.
     """
-    n1 = normalize_title(name1)
-    n2 = normalize_title(name2)
+    return normalized_similarity(normalize_title(name1), normalize_title(name2))
 
+
+def normalized_similarity(n1, n2, floor=0.0):
+    """``name_similarity`` of two names already through ``normalize_title``.
+
+    A score of at least ``floor`` is exact. A lower one only means "below
+    ``floor``", which lets a search for the best match skip most of the work.
+    """
     if not n1 or not n2:
         return 0.0
 
     if n1 == n2:
         return 1.0
 
-    score = _similarity(n1, n2)
+    score = _similarity(n1, n2, floor)
     d1 = _without_generic_words(n1)
     d2 = _without_generic_words(n2)
     if d1 and d2 and (d1 != n1 or d2 != n2):
-        score = min(score, _similarity(d1, d2))
+        score = min(score, _similarity(d1, d2, floor))
     return score
 
 

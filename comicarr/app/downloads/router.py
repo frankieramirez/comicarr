@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 from starlette.responses import FileResponse
 
 from comicarr.app.core import runtime
+from comicarr.app.core.responses import LargeJSONResponse
 from comicarr.app.core.security import require_session
 from comicarr.app.downloads import service as dl_service
 
@@ -35,7 +36,7 @@ def get_history(
     order: str = Query("desc", pattern="^(asc|desc)$"),
 ):
     """Get searchable, sortable download history."""
-    return dl_service.get_history(
+    result = dl_service.get_history(
         limit=limit,
         offset=offset,
         search=q,
@@ -43,6 +44,7 @@ def get_history(
         sort=sort,
         order=order,
     )
+    return LargeJSONResponse(result)
 
 
 @router.delete("/history", dependencies=[Depends(require_session)])

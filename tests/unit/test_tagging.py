@@ -48,11 +48,15 @@ ISSUE = {
 }
 
 
+CR_TAG = "<ComicInfo><Series>Mine</Series></ComicInfo>"
+
+
 def _config(tmp_path, **overrides):
     values = dict(
         CACHE_DIR=str(tmp_path / "cache"),
         FILE_OPTS="copy",
         CBR2CBZ_ONLY=False,
+        COMICVINE_API="key",
         CT_TAG_CR=True,
         CT_TAG_CBL=False,
         CT_CBZ_OVERWRITE=False,
@@ -136,14 +140,59 @@ def test_a_comicvine_issue_is_tagged_from_comicvine_and_comicarr(tmp_path):
 
 
 def test_existing_cbz_tags_are_kept_unless_overwrite_is_on(tmp_path):
-    original = "<ComicInfo><Series>Mine</Series></ComicInfo>"
-    source = _cbz(tmp_path / "library" / "Saga 001.cbz", comicinfo_xml=original)
+    source = _cbz(tmp_path / "library" / "Saga 001.cbz", comicinfo_xml=CR_TAG)
 
-    kept, _ = _run(tmp_path, source)
-    replaced, _ = _run(tmp_path, source, CT_CBZ_OVERWRITE=True)
+    kept, kept_fetches = _run(tmp_path, source)
+    replaced, replaced_fetches = _run(tmp_path, source, CT_CBZ_OVERWRITE=True)
 
     assert _tags(kept) == {"Series": "Mine"}
     assert _tags(replaced)["Series"] == "Saga"
+    assert kept_fetches == [], "ComicVine is not asked about tags that stay"
+    assert replaced_fetches == ["4242"], "overwriting still asks ComicVine for fresh values"
+
+
+CBL_COMMENT = json.dumps({"ComicBookInfo/1.0": {"series": "Mine"}}).encode()
+
+
+@pytest.mark.parametrize(
+    "name, xml, comment, config",
+    [
+        ("Saga 001.cbz", CR_TAG, None, {"CT_TAG_CBL": True}),
+        ("Saga 001.cbz", None, CBL_COMMENT, {"CT_TAG_CBL": True}),
+        ("Saga 001.cbz", None, CBL_COMMENT, {}),
+        ("Saga 001.cbz", CR_TAG, b"scanned by someone", {"CT_TAG_CBL": True}),
+        # Only a lowercase .cbz keeps its tags; every other name is overwritten.
+        ("Saga 001.CBZ", CR_TAG, None, {}),
+        ("Saga 001.cbr", CR_TAG, None, {}),
+    ],
+)
+def test_comicvine_is_asked_when_any_selected_tag_will_be_written(tmp_path, name, xml, comment, config):
+    source = _cbz(tmp_path / "library" / name, comicinfo_xml=xml, comment=comment)
+
+    result, fetches = _run(tmp_path, source, **config)
+
+    assert fetches == ["4242"]
+    with zipfile.ZipFile(result) as archive:
+        written = archive.comment + archive.read("ComicInfo.xml")
+    assert b"Saga" in written
+
+
+def test_kept_tags_leave_the_archive_byte_for_byte_and_ask_nothing(tmp_path):
+    source = _cbz(tmp_path / "library" / "Saga 001.cbz", comicinfo_xml=CR_TAG, comment=CBL_COMMENT)
+
+    result, fetches = _run(tmp_path, source, CT_TAG_CBL=True)
+
+    assert fetches == []
+    with open(result, "rb") as tagged:
+        assert tagged.read() == source.read_bytes()
+
+
+def test_kept_tags_still_fail_without_an_api_key(tmp_path):
+    source = _cbz(tmp_path / "library" / "Saga 001.cbz", comicinfo_xml=CR_TAG)
+
+    result, _ = _run(tmp_path, source, issue=None, COMICVINE_API=None)
+
+    assert result == "fail"
 
 
 def test_overwriting_keeps_fields_comicarr_does_not_manage(tmp_path):

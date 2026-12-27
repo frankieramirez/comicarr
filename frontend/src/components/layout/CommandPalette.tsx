@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { CoverCell } from "@/components/data-table/cells/CoverCell";
 import { Kbd } from "@/components/ui/kbd";
-import { useSeries } from "@/hooks/useSeries";
+import { useSeriesNames } from "@/hooks/useSeries";
 import { OPEN_PALETTE_EVENT } from "@/lib/commandPalette";
 
 const SERIES_LIMIT = 5;
@@ -53,20 +53,20 @@ interface Item {
 
 /**
  * ⌘K: one box that finds a series, starts the obvious action for it, or
- * jumps to a page. Series come from the library already in the query cache,
- * so typing never waits on the network.
+ * jumps to a page. Every page mounts it, so it asks for the series names only
+ * once opened; after that they come from the query cache.
  */
 export default function CommandPalette() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const navigate = useNavigate();
-  const { data: series = [] } = useSeries();
+  const { data: series = [], isLoading } = useSeriesNames(open);
 
   useEffect(() => {
     const onOpen = () => {
       setQuery("");
-      setActive(0);
+      setActiveId(null);
       setOpen(true);
     };
     window.addEventListener(OPEN_PALETTE_EVENT, onOpen);
@@ -139,6 +139,18 @@ export default function CommandPalette() {
     return [...seriesItems, ...actions, ...pages];
   }, [query, series]);
 
+  // Series are the first rows, so until they load a typed query has no default.
+  const loadingSeries = isLoading && query.trim() !== "";
+  const active =
+    activeId === null
+      ? loadingSeries
+        ? -1
+        : 0
+      : Math.max(
+          items.findIndex((item) => item.id === activeId),
+          0,
+        );
+
   const choose = (item: Item | undefined) => {
     if (!item) return;
     setOpen(false);
@@ -148,10 +160,10 @@ export default function CommandPalette() {
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setActive((i) => Math.min(i + 1, items.length - 1));
+      setActiveId(items[Math.min(active + 1, items.length - 1)].id);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setActive((i) => Math.max(i - 1, 0));
+      setActiveId(items[Math.max(active - 1, 0)].id);
     } else if (event.key === "Enter") {
       event.preventDefault();
       choose(items[active]);
@@ -173,7 +185,7 @@ export default function CommandPalette() {
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
-                setActive(0);
+                setActiveId(null);
               }}
               onKeyDown={onKeyDown}
               placeholder={t`Find a series, run an action, or go to a page`}
@@ -188,6 +200,15 @@ export default function CommandPalette() {
             />
             <Kbd className="font-mono text-[10px]">esc</Kbd>
           </div>
+
+          {loadingSeries && (
+            <p
+              role="status"
+              className="px-4 pt-3 text-[13px] text-muted-foreground"
+            >
+              <Trans>Loading your library…</Trans>
+            </p>
+          )}
 
           <ul
             id="command-palette-list"
@@ -204,7 +225,7 @@ export default function CommandPalette() {
                 showSection={
                   index === 0 || items[index - 1].section !== item.section
                 }
-                onHover={() => setActive(index)}
+                onHover={() => setActiveId(item.id)}
                 onChoose={() => choose(item)}
               />
             ))}

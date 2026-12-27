@@ -9,10 +9,12 @@
 
 """Sign-in cover wall: opt-in, adult-free, cached covers only, no ids out."""
 
+import asyncio
 import random
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 from sqlalchemy import insert
 
 from comicarr.app.core import db, runtime
@@ -88,7 +90,7 @@ def test_off_by_default_and_reports_nothing(wall_db):
     config = SimpleNamespace(CACHE_DIR=wall_db)
     ctx = SimpleNamespace(config=config)
     assert system_router.get_cover_wall(ctx=ctx) == {"enabled": False, "tiles": 0}
-    assert system_router.get_cover_wall_tile(0, ctx=ctx).status_code == 404
+    assert asyncio.run(system_router.get_cover_wall_tile(0, ctx=ctx)).status_code == 404
 
 
 def test_serves_tiles_by_slot_without_naming_series(wall_db):
@@ -98,10 +100,21 @@ def test_serves_tiles_by_slot_without_naming_series(wall_db):
     summary = system_router.get_cover_wall(ctx=ctx)
     assert summary == {"enabled": True, "tiles": 4}
 
-    tile = system_router.get_cover_wall_tile(0, ctx=ctx)
+    tile = asyncio.run(system_router.get_cover_wall_tile(0, ctx=ctx))
     assert tile.path.endswith(".jpg")
-    assert system_router.get_cover_wall_tile(4, ctx=ctx).status_code == 404
-    assert system_router.get_cover_wall_tile(-1, ctx=ctx).status_code == 404
+    assert asyncio.run(system_router.get_cover_wall_tile(4, ctx=ctx)).status_code == 404
+    assert asyncio.run(system_router.get_cover_wall_tile(-1, ctx=ctx)).status_code == 404
+
+
+def test_tiles_are_small_copies(wall_db):
+    for cid in ("c1", "c2", "m1", "m3"):
+        Image.effect_noise((640, 984), 40).save("%s/%s.jpg" % (wall_db, cid))
+    ctx = SimpleNamespace(config=SimpleNamespace(CACHE_DIR=wall_db, LOGIN_COVER_WALL=True))
+
+    tile = asyncio.run(system_router.get_cover_wall_tile(0, ctx=ctx))
+
+    with Image.open(tile.path) as img:
+        assert img.width == 240
 
 
 def test_endpoints_need_no_session():

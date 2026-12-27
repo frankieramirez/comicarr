@@ -17,7 +17,7 @@ import os
 import re
 
 from comicarr.app.manga.acquisition import comicvine_volume_series
-from comicarr.app.manga.bare_numbers import normalize_mode
+from comicarr.app.manga.bare_numbers import interpret_bare_numbers, normalize_mode
 from comicarr.app.manga.ledger import normalize_volume_number
 
 _BARE_NUMBER = re.compile(
@@ -61,15 +61,27 @@ def parse_kwargs_for_series(series, filenames, *, volume_count=None, chapter_cou
     }
 
 
-def parse_in_series_context(filename, *, series=None, filenames=None, series_name=None, issues=None):
-    """Parse one file with the series setting and sibling folder counts."""
-    from comicarr.app.manga.manga_parser import parse_manga_filename
-
-    siblings = list(filenames or (filename,))
+def folder_context(series, filenames, issues=None):
+    """The ``context`` every file of one folder shares, so that its siblings are read once."""
     vol_count, ch_count = (None, None)
     if issues is not None:
         vol_count, ch_count = ledger_counts_from_issues(issues)
-    kwargs = parse_kwargs_for_series(series, siblings, volume_count=vol_count, chapter_count=ch_count)
-    return parse_manga_filename(
-        filename, series_name=series_name, release_names=comicvine_volume_series(series), **kwargs
-    )
+    kwargs = parse_kwargs_for_series(series, filenames, volume_count=vol_count, chapter_count=ch_count)
+    mode = kwargs.pop("bare_number_mode")
+    return {
+        "bare_number_mode": interpret_bare_numbers(mode, **kwargs),
+        "release_names": comicvine_volume_series(series),
+    }
+
+
+def parse_in_series_context(filename, *, series=None, filenames=None, series_name=None, issues=None, context=None):
+    """Parse one file with the series setting and sibling folder counts.
+
+    ``context`` is the folder's ``folder_context`` and replaces ``series``,
+    ``filenames`` and ``issues``.
+    """
+    from comicarr.app.manga.manga_parser import parse_manga_filename
+
+    if context is None:
+        context = folder_context(series, filenames or (filename,), issues)
+    return parse_manga_filename(filename, series_name=series_name, **context)
