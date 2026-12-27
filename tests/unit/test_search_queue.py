@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import event, insert, select, update
 
 import comicarr
 from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController, ensure_acquisition_schema
@@ -23,7 +23,7 @@ from comicarr.app.acquisition.models import ItemOutcome
 from comicarr.app.acquisition.runs import ITEM_BATCH_SIZE, MAX_RECOVERY_ATTEMPTS, RunLedger
 from comicarr.app.core import lifecycle, runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
-from comicarr.app.core.tables import annuals, comics, issues, metadata
+from comicarr.app.core.tables import acquisition_run_items, activity_events, annuals, comics, issues, metadata
 from comicarr.app.manga import volumes
 from comicarr.app.search import service
 from comicarr.app.search.commands import (
@@ -189,6 +189,114 @@ def test_replay_quarantines_an_item_that_survives_the_bound(acquisition_ledger):
     assert item["state"] == ItemOutcome.QUARANTINED.value
     assert item["reason"] == "recovery_attempts_exhausted"
     assert acquisition_ledger.list_recoverable_items("search") == []
+
+
+def _accept_searches(ledger, run_id, issue_ids):
+    ledger.create_run(run_id, "search", "wanted_scan")
+    ledger.accept_items(
+        run_id,
+        [("issue", issue_id, {"comicid": "comic-1", "issueid": issue_id}, "routine") for issue_id in issue_ids],
+    )
+
+
+def _set_item(issue_id, **values):
+    with get_engine().begin() as conn:
+        conn.execute(
+            update(acquisition_run_items).where(acquisition_run_items.c.entity_id == issue_id).values(**values)
+        )
+
+
+def test_replay_of_a_mixed_backlog_keeps_queue_order_and_closes_only_finished_runs(acquisition_ledger):
+    _accept_searches(acquisition_ledger, "run-a", ["a1", "a2-spent", "a3-malformed", "a4-running"])
+    _accept_searches(acquisition_ledger, "run-b", ["b1-spent", "b2-spent"])
+    _accept_searches(acquisition_ledger, "run-c", ["c1"])
+    for issue_id in ("a2-spent", "b1-spent", "b2-spent"):
+        _set_item(issue_id, recovery_count=MAX_RECOVERY_ATTEMPTS)
+    _set_item("a3-malformed", payload_json='{"comicid": "comic-1"}')
+    assert acquisition_ledger.claim_item("run-a", "issue", "a4-running")
+    work = FairSearchQueue()
+
+    assert replay_search_obligations(work_queue=work, ledger=acquisition_ledger) == 3
+
+    assert [work.get_nowait()["issueid"] for _ in range(3)] == ["a1", "a4-running", "c1"]
+    assert work.empty()
+    items = {
+        item["entity_id"]: (item["state"], item["reason"], item["recovery_count"], item["queue_priority"])
+        for run_id in ("run-a", "run-b", "run-c")
+        for item in acquisition_ledger.list_items(run_id)
+    }
+    spent = ("quarantined", "recovery_attempts_exhausted", MAX_RECOVERY_ATTEMPTS, "routine")
+    assert items == {
+        "a1": ("accepted", None, 1, "recovery"),
+        "a2-spent": spent,
+        "a3-malformed": ("quarantined", "Missing required search field: issueid", 1, "routine"),
+        "a4-running": ("accepted", None, 1, "recovery"),
+        "b1-spent": spent,
+        "b2-spent": spent,
+        "c1": ("accepted", None, 1, "recovery"),
+    }
+    runs = {run_id: acquisition_ledger.get_run(run_id) for run_id in ("run-a", "run-b", "run-c")}
+    assert [(run["completion_state"], run["terminal_count"], run["failed_count"]) for run in runs.values()] == [
+        ("running", 2, 2),
+        ("failed", 2, 2),
+        ("running", 0, 0),
+    ]
+    with get_engine().connect() as conn:
+        assert conn.execute(select(activity_events.c.run_id)).scalars().all() == ["run-b"]
+
+
+def test_a_crash_while_reaping_leaves_the_item_for_the_next_restart(acquisition_ledger):
+    """A quarantined item is never listed again, so its run must close with it."""
+    _accept_searches(acquisition_ledger, "reap-crash", ["issue-1"])
+    _set_item("issue-1", recovery_count=MAX_RECOVERY_ATTEMPTS)
+
+    def crash(_conn, _cursor, statement, *_args):
+        if statement.startswith("UPDATE acquisition_runs"):
+            raise RuntimeError("killed")
+
+    event.listen(get_engine(), "before_cursor_execute", crash)
+    try:
+        with pytest.raises(RuntimeError, match="killed"):
+            replay_search_obligations(work_queue=FairSearchQueue(), ledger=acquisition_ledger)
+    finally:
+        event.remove(get_engine(), "before_cursor_execute", crash)
+
+    assert replay_search_obligations(work_queue=FairSearchQueue(), ledger=acquisition_ledger) == 0
+    assert acquisition_ledger.get_item("reap-crash", "issue", "issue-1")["state"] == "quarantined"
+    assert acquisition_ledger.get_run("reap-crash")["completion_state"] == "failed"
+
+
+def test_replay_refused_by_maintenance_keeps_every_obligation(acquisition_ledger):
+    _accept_searches(acquisition_ledger, "fenced-replay", ["issue-1", "issue-2"])
+    controller = MaintenanceController(get_engine())
+    controller.acquire_fence("owner", "repair-1", reason="repair apply")
+    work = FairSearchQueue()
+
+    with pytest.raises(MaintenanceBlocked):
+        replay_search_obligations(work_queue=work, ledger=acquisition_ledger, maintenance=controller)
+
+    assert work.empty()
+    assert [item["entity_id"] for item in acquisition_ledger.list_recoverable_items("search")] == ["issue-1", "issue-2"]
+
+
+@pytest.mark.parametrize("recovery_count", (0, MAX_RECOVERY_ATTEMPTS))
+def test_replay_statement_count_does_not_grow_with_the_backlog(acquisition_ledger, recovery_count):
+    counts = []
+    for size in (2, ITEM_BATCH_SIZE):
+        run_ids = ["wanted-%s-%s" % (size, number) for number in range(size)]
+        for run_id in run_ids[:2]:
+            _accept_searches(acquisition_ledger, run_id, [run_id])
+        _accept_searches(acquisition_ledger, "bulk-%s" % size, run_ids[2:])
+        with get_engine().begin() as conn:
+            conn.execute(update(acquisition_run_items).values(recovery_count=recovery_count))
+        with count_statements(get_engine()) as counter:
+            replay_search_obligations(work_queue=FairSearchQueue(), ledger=acquisition_ledger)
+        counts.append(sum("activity_events" not in statement for statement in counter.statements))
+        with get_engine().begin() as conn:
+            conn.execute(update(acquisition_run_items).values(state="no_match"))
+
+    assert counts[0] == counts[1]
+    assert counts[1] < 15
 
 
 def test_unlocked_command_reaches_provider_search_once(monkeypatch):

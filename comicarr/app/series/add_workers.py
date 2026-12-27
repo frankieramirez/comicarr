@@ -266,16 +266,15 @@ def queue_refreshes(
 def replay_refresh_obligations(*, ledger=None, start_worker=True, maintenance=None):
     """Restore accepted/running refresh obligations after a process restart."""
     from comicarr.app.acquisition.models import DispatchState, ItemOutcome
-    from comicarr.app.acquisition.runs import RunLedger
+    from comicarr.app.acquisition.runs import RunLedger, item_batches
 
     ledger = ledger or RunLedger()
     queue_items = []
     replayed_run_ids = set()
-    for item in ledger.list_recoverable_items("refresh"):
+    recoverable = ledger.list_recoverable_items("refresh")
+    for item in (item for batch in item_batches(recoverable) for item in ledger.claim_recoveries(batch)):
         run_id = item["run_id"]
         entity_id = item["entity_id"]
-        if not ledger.claim_recovery(item):
-            continue
         try:
             payload = _refresh_payload(item["payload"] or {})
         except ValueError as e:

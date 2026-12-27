@@ -432,29 +432,41 @@ def dispatch_pending_search_commands(run_id, *, work_queue=None, ledger=None, ma
 
 def replay_search_obligations(*, work_queue=None, ledger=None, maintenance=None):
     """Requeue accepted/running search items after a process restart."""
-    from comicarr.app.acquisition.runs import RunLedger
+    from comicarr.app.acquisition.maintenance import MaintenanceController
+    from comicarr.app.acquisition.runs import RunLedger, item_batches
 
     ledger = ledger or RunLedger()
     work_queue = work_queue or runtime.current().search_queue
+    controller = maintenance or MaintenanceController()
     replayed = 0
-    for item in ledger.list_recoverable_items("search"):
-        run_id = item["run_id"]
-        entity_id = item["entity_id"]
-        if not ledger.claim_recovery(item):
+    for batch in item_batches(ledger.list_recoverable_items("search")):
+        items = []
+        commands = []
+        for item in ledger.claim_recoveries(batch):
+            run_id = item["run_id"]
+            entity_id = item["entity_id"]
+            try:
+                command = SearchCommand.from_mapping(
+                    {**(item["payload"] or {}), "run_id": run_id, "entity_type": item["entity_type"]}
+                )
+            except SearchCommandError as e:
+                ledger.record_outcome(run_id, item["entity_type"], entity_id, ItemOutcome.QUARANTINED, reason=str(e))
+                continue
+            if item["state"] == ItemOutcome.RUNNING.value:
+                ledger.record_requeue(run_id, item["entity_type"], entity_id, reason="worker restart", replay=True)
+            items.append(item)
+            commands.append(replace(command, queue_priority=RECOVERY))
+        if not commands:
             continue
-        try:
-            command = SearchCommand.from_mapping(
-                {**(item["payload"] or {}), "run_id": run_id, "entity_type": item["entity_type"]}
-            )
-            command = replace(command, queue_priority=RECOVERY)
-            ledger.set_item_queue_priority(run_id, item["entity_type"], entity_id, command.queue_priority)
-        except SearchCommandError as e:
-            ledger.record_outcome(run_id, item["entity_type"], entity_id, ItemOutcome.QUARANTINED, reason=str(e))
-            continue
-        if item["state"] == ItemOutcome.RUNNING.value:
-            ledger.record_requeue(run_id, item["entity_type"], entity_id, reason="worker restart", replay=True)
-        _put_with_maintenance_lease(command, work_queue, maintenance)
-        ledger.record_item_dispatch(run_id, item["entity_type"], entity_id, DispatchState.ACCEPTED)
-        ledger.record_dispatch(run_id, DispatchState.ACCEPTED)
-        replayed += 1
+        with controller.lease(
+            "search-producer",
+            work_kind="search_queue_handoff",
+            entity_type="run",
+            entity_id=commands[0].run_id,
+        ) as lease:
+            controller.assert_lease_current(lease)
+            ledger.record_recovery_handoff(items, RECOVERY)
+            for command in commands:
+                work_queue.put(command.to_mapping())
+        replayed += len(commands)
     return replayed

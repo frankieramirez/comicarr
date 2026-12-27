@@ -142,6 +142,48 @@ def _decode_payload(encoded):
     return json.loads(encoded) if encoded else None
 
 
+def _recovery_count(item):
+    try:
+        return int(item.get("recovery_count") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _run_totals(counts):
+    """The run columns that follow from its item counts by state."""
+    accepted_count = sum(counts.values())
+    terminal_count = sum(count for state, count in counts.items() if ItemOutcome(state).terminal)
+    blocked = counts.get(ItemOutcome.BLOCKED.value, 0)
+    failed = sum(
+        counts.get(state.value, 0) for state in (ItemOutcome.FAILED, ItemOutcome.QUARANTINED, ItemOutcome.CANCELLED)
+    )
+
+    if accepted_count == 0:
+        completion = RunState.PENDING
+    elif terminal_count < accepted_count:
+        completion = RunState.RUNNING
+    elif failed == accepted_count:
+        completion = RunState.FAILED
+    elif blocked == accepted_count:
+        completion = RunState.BLOCKED
+    elif failed or blocked:
+        completion = RunState.PARTIAL
+    else:
+        completion = RunState.COMPLETED
+    now = _utcnow()
+    return {
+        "completion_state": completion.value,
+        "accepted_count": accepted_count,
+        "terminal_count": terminal_count,
+        "succeeded_count": counts.get(ItemOutcome.SUCCEEDED.value, 0),
+        "no_match_count": counts.get(ItemOutcome.NO_MATCH.value, 0),
+        "blocked_count": blocked,
+        "failed_count": failed,
+        "updated_at": now,
+        "completed_at": now if terminal_count == accepted_count and accepted_count else None,
+    }
+
+
 def item_batches(values):
     """Split bulk item work so each write lock and each IN list stays small."""
     for start in range(0, len(values), ITEM_BATCH_SIZE):
@@ -539,7 +581,11 @@ class RunLedger:
         return rows
 
     def claim_recovery(self, item):
-        """Count one crash-recovery re-drive, or reap the item if it is spent.
+        """``claim_recoveries`` for one item: True when the caller should re-drive it."""
+        return bool(self.claim_recoveries([item]))
+
+    def claim_recoveries(self, items):
+        """Count one crash-recovery re-drive per item, and reap the spent ones.
 
         Replay is a re-driver, not a reaper: it faithfully re-queues every
         non-terminal item, which is correct for an obligation interrupted by a
@@ -552,42 +598,72 @@ class RunLedger:
         ``MAX_RECOVERY_ATTEMPTS`` restarts without ever reaching a terminal
         outcome can only mean stuck.
 
-        Returns True when the caller should re-drive the item, False when this
-        call terminalised it as ``quarantined``.
+        Returns the items the caller should re-drive, in order; the others were
+        terminalised as ``quarantined``. The whole call is one transaction, so
+        pass one ``item_batches`` batch at a time.
         """
-        run_id = item["run_id"]
-        entity_type = item["entity_type"]
-        entity_id = item["entity_id"]
-        try:
-            recovered = int(item.get("recovery_count") or 0)
-        except (TypeError, ValueError):
-            recovered = 0
-
-        if recovered >= MAX_RECOVERY_ATTEMPTS:
-            self.record_outcome(
-                run_id,
-                entity_type,
-                entity_id,
-                ItemOutcome.QUARANTINED,
-                reason="recovery_attempts_exhausted",
-            )
-            logger.warn(
-                "[ACQUISITION] %s %s/%s quarantined after %s crash recoveries without "
-                "reaching a terminal outcome (#555)." % (item["command_kind"], entity_type, entity_id, recovered)
-            )
-            return False
+        live = []
+        spent = []
+        for item in items:
+            (spent if _recovery_count(item) >= MAX_RECOVERY_ATTEMPTS else live).append(item)
 
         now = _utcnow()
+        closed_runs = []
+        with self.engine.begin() as conn:
+            if spent:
+                conn.execute(
+                    update(acquisition_run_items)
+                    .where(acquisition_run_items.c.item_id.in_([item["item_id"] for item in spent]))
+                    .where(acquisition_run_items.c.state.in_([ItemOutcome.ACCEPTED.value, ItemOutcome.RUNNING.value]))
+                    .values(
+                        state=ItemOutcome.QUARANTINED.value,
+                        reason="recovery_attempts_exhausted",
+                        next_attempt_at=None,
+                        updated_at=now,
+                        completed_at=now,
+                    )
+                )
+                # In the same transaction: a closed item is never listed for
+                # replay again, so nothing would repair its run after a crash.
+                closed_runs = self._reconcile_runs(conn, list(dict.fromkeys(item["run_id"] for item in spent)))
+            if live:
+                conn.execute(
+                    update(acquisition_run_items)
+                    .where(acquisition_run_items.c.item_id.in_([item["item_id"] for item in live]))
+                    .values(
+                        recovery_count=acquisition_run_items.c.recovery_count + 1,
+                        updated_at=now,
+                    )
+                )
+        for run in closed_runs:
+            _emit_run_completion_safe(run)
+        for item in spent:
+            logger.warn(
+                "[ACQUISITION] %s %s/%s quarantined after %s crash recoveries without "
+                "reaching a terminal outcome (#555)."
+                % (item["command_kind"], item["entity_type"], item["entity_id"], _recovery_count(item))
+            )
+        return live
+
+    def record_recovery_handoff(self, items, queue_priority):
+        """Record one queue handoff for a batch of items and their runs."""
         with self.engine.begin() as conn:
             conn.execute(
                 update(acquisition_run_items)
-                .where(acquisition_run_items.c.item_id == item["item_id"])
+                .where(acquisition_run_items.c.item_id.in_([item["item_id"] for item in items]))
+                .where(acquisition_run_items.c.state.in_([ItemOutcome.ACCEPTED.value, ItemOutcome.RUNNING.value]))
                 .values(
-                    recovery_count=acquisition_run_items.c.recovery_count + 1,
-                    updated_at=now,
+                    queue_priority=str(queue_priority),
+                    dispatch_state=DispatchState.ACCEPTED.value,
+                    reason=None,
+                    updated_at=_utcnow(),
                 )
             )
-        return True
+            conn.execute(
+                update(acquisition_runs)
+                .where(acquisition_runs.c.run_id.in_({item["run_id"] for item in items}))
+                .values(dispatch_state=DispatchState.ACCEPTED.value, updated_at=_utcnow())
+            )
 
     def count_recovery_pending(self):
         """Non-terminal items that have already survived at least one restart.
@@ -646,6 +722,39 @@ class RunLedger:
             row["payload"] = _decode_payload(row.pop("payload_json", None))
         return rows
 
+    @staticmethod
+    def _reconcile_runs(conn, run_ids):
+        """``reconcile`` for many runs inside the caller's transaction.
+
+        Returns the runs this call closed. The caller reports their completion
+        once its transaction has committed.
+        """
+        open_before = [
+            row.run_id
+            for row in conn.execute(
+                select(acquisition_runs.c.run_id)
+                .where(acquisition_runs.c.run_id.in_(run_ids))
+                .where(acquisition_runs.c.completion_state.in_([RunState.PENDING.value, RunState.RUNNING.value]))
+            )
+        ]
+        counts = {run_id: {} for run_id in run_ids}
+        for run_id, state, count in conn.execute(
+            select(acquisition_run_items.c.run_id, acquisition_run_items.c.state, func.count())
+            .where(acquisition_run_items.c.run_id.in_(run_ids))
+            .group_by(acquisition_run_items.c.run_id, acquisition_run_items.c.state)
+        ):
+            counts[run_id][state] = count
+        conn.execute(
+            update(acquisition_runs).where(acquisition_runs.c.run_id == bindparam("reconciled_run_id")),
+            [{"reconciled_run_id": run_id, **_run_totals(counts[run_id])} for run_id in run_ids],
+        )
+        closed = select(acquisition_runs).where(
+            acquisition_runs.c.run_id.in_(open_before),
+            acquisition_runs.c.completion_state.not_in([RunState.PENDING.value, RunState.RUNNING.value]),
+        )
+        runs = {row.run_id: _row_dict(row) for row in conn.execute(closed)}
+        return [runs[run_id] for run_id in run_ids if run_id in runs]
+
     def reconcile(self, run_id):
         previous = self._require_run(run_id)
         previous_completion = str(previous.get("completion_state") or "") if previous else ""
@@ -658,44 +767,8 @@ class RunLedger:
                     .group_by(acquisition_run_items.c.state)
                 )
             )
-            accepted_count = sum(counts.values())
-            terminal_count = sum(count for state, count in counts.items() if ItemOutcome(state).terminal)
-            succeeded = counts.get(ItemOutcome.SUCCEEDED.value, 0)
-            no_match = counts.get(ItemOutcome.NO_MATCH.value, 0)
-            blocked = counts.get(ItemOutcome.BLOCKED.value, 0)
-            failed = sum(
-                counts.get(state.value, 0)
-                for state in (ItemOutcome.FAILED, ItemOutcome.QUARANTINED, ItemOutcome.CANCELLED)
-            )
-
-            if accepted_count == 0:
-                completion = RunState.PENDING
-            elif terminal_count < accepted_count:
-                completion = RunState.RUNNING
-            elif failed == accepted_count:
-                completion = RunState.FAILED
-            elif blocked == accepted_count:
-                completion = RunState.BLOCKED
-            elif failed or blocked:
-                completion = RunState.PARTIAL
-            else:
-                completion = RunState.COMPLETED
-            now = _utcnow()
-            completed_at = now if terminal_count == accepted_count and accepted_count else None
             conn.execute(
-                update(acquisition_runs)
-                .where(acquisition_runs.c.run_id == str(run_id))
-                .values(
-                    completion_state=completion.value,
-                    accepted_count=accepted_count,
-                    terminal_count=terminal_count,
-                    succeeded_count=succeeded,
-                    no_match_count=no_match,
-                    blocked_count=blocked,
-                    failed_count=failed,
-                    updated_at=now,
-                    completed_at=completed_at,
-                )
+                update(acquisition_runs).where(acquisition_runs.c.run_id == str(run_id)).values(**_run_totals(counts))
             )
         run = self.get_run(run_id)
         new_completion = str(run.get("completion_state") or "") if run else ""
