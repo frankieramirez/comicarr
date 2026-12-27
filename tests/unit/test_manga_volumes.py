@@ -47,6 +47,33 @@ def test_a_later_grab_does_not_unown_a_downloaded_volume():
     assert volumes.volume_states("md-x") == {"1": "Downloaded"}
 
 
+def test_downloaded_file_rescan_keeps_override_and_refreshes_timestamp_in_one_write(monkeypatch):
+    from sqlalchemy import select
+
+    from comicarr.app.core.tables import manga_volumes
+
+    volumes.set_volume_end("md-x", "1", 12)
+    volumes.record_volume("md-x", "1", volumes.DOWNLOADED, location="old.cbz")
+    # A rescan can wait behind another writer after preparing the insert timestamp.
+    now = volumes._now
+    prepared = "2000-01-01T00:00:00+00:00"
+    monkeypatch.setattr(volumes, "_now", lambda: prepared)
+    with count_statements(get_engine()) as sql:
+        assert volumes.record_volume("md-x", "01", volumes.DOWNLOADED, location="new.cbz") == "md-x-v1"
+    assert sql.count == 1
+    with get_engine().connect() as conn:
+        row = conn.execute(select(manga_volumes)).one()
+    assert (row.VolumeNumber, row.Status, row.Location, row.LastChapter) == ("1", "Downloaded", "new.cbz", "12")
+    assert prepared < row.updated_at <= now()
+    assert row.updated_at.endswith("+00:00")
+
+
+def test_downloaded_without_a_location_preserves_the_filename():
+    volumes.record_volume("md-x", "1", volumes.DOWNLOADED, location="X v01.cbz")
+    volumes.record_volume("md-x", "1", volumes.DOWNLOADED)
+    assert volumes.volume_rows("md-x")[0]["Location"] == "X v01.cbz"
+
+
 def test_no_volume_number_records_nothing():
     assert volumes.record_volume("md-x", None, volumes.SNATCHED) is None
     assert volumes.record_volume("md-x", "none", volumes.SNATCHED) is None
