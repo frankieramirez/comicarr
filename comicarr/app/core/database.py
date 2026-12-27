@@ -24,16 +24,16 @@ def paginated_query(stmt, limit=None, offset=None):
         if current_offset > 0:
             page = page.offset(current_offset)
 
-    results = db.select_all(page)
-    # A short page reaches the end, except when an empty page may be
-    # past the end. In that case the offset cannot tell us the total.
-    if current_limit is None:
-        total = current_limit = len(results)
-    elif len(results) < current_limit and (results or current_offset <= 0):
-        total = max(0, current_offset) + len(results)
-    else:
-        count_stmt = select(func.count()).select_from(stmt.order_by(None).subquery())
-        with db.get_engine().connect() as conn:
+    with db.get_engine().connect() as conn:
+        results = [dict(row._mapping) for row in conn.execute(page)]
+        # A short page reaches the end, except when an empty page may be
+        # past the end. In that case the offset cannot tell us the total.
+        if current_limit is None:
+            total = current_limit = len(results)
+        elif len(results) < current_limit and (results or current_offset <= 0):
+            total = max(0, current_offset) + len(results)
+        else:
+            count_stmt = select(func.count()).select_from(stmt.order_by(None).subquery())
             total = conn.execute(count_stmt).scalar() or 0
 
     has_more = (current_offset + len(results)) < total

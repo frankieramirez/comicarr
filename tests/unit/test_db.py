@@ -4,7 +4,7 @@ import threading
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import inspect, select, text
+from sqlalchemy import event, inspect, select, text
 from sqlalchemy.exc import OperationalError
 
 from comicarr.app.core import runtime
@@ -111,6 +111,13 @@ def test_pagination_counts_only_when_page_cannot_prove_total(size, limit, offset
         with engine.begin() as conn:
             conn.execute(comics.insert(), [{"ComicID": str(i)} for i in range(size)])
 
+    checkouts = 0
+
+    @event.listens_for(engine, "checkout")
+    def record_checkout(*_args):
+        nonlocal checkouts
+        checkouts += 1
+
     stmt = select(comics.c.ComicID).order_by(comics.c.ComicID)
     with count_statements(engine) as sql:
         page = paginated_query(stmt, limit=limit, offset=offset)
@@ -123,6 +130,7 @@ def test_pagination_counts_only_when_page_cannot_prove_total(size, limit, offset
         "has_more": offset + len(expected_ids) < size,
     }
     assert sql.count == statements
+    assert checkouts == 1
 
 
 # ---------------------------------------------------------------------------
