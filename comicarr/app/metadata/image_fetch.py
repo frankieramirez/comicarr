@@ -14,7 +14,7 @@ to prevent SSRF and oversized downloads.
 """
 
 import time
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
 import requests
 
@@ -63,7 +63,7 @@ def normalize_allowed_image_url(url):
     if not url or not isinstance(url, str):
         return None
     try:
-        parsed = urlparse(url)
+        parsed = urlsplit(url)
     except Exception as e:
         logger.fdebug("[METADATA-artwork] Invalid URL parse: %s" % e)
         return None
@@ -73,13 +73,19 @@ def normalize_allowed_image_url(url):
         return None
     if not parsed.hostname:
         return None
-    if parsed.hostname not in ALLOWED_IMAGE_DOMAINS:
+    host = next((domain for domain in ALLOWED_IMAGE_DOMAINS if domain == parsed.hostname), None)
+    if host is None:
         return None
 
-    if parsed.hostname == "myanimelist.net" and parsed.path.startswith("/images/"):
-        return parsed._replace(scheme="https", netloc="cdn.myanimelist.net").geturl()
+    scheme = parsed.scheme
+    if host == "myanimelist.net" and parsed.path.startswith("/images/"):
+        scheme, host = "https", "cdn.myanimelist.net"
 
-    return url
+    # The host comes from the allowlist and the port is the scheme's own, so
+    # the caller's URL only chooses the path.
+    origin = "https://" + host if scheme == "https" else "http://" + host
+    path = parsed.path + ("?" + parsed.query if parsed.query else "")
+    return origin + "/" + path.removeprefix("/")
 
 
 def is_allowed_image_url(url):
@@ -99,7 +105,7 @@ def fetch_allowed_image(url):
         logger.fdebug("[METADATA-artwork] Rejected non-allowlisted image URL: %s" % url)
         return None
 
-    host = urlparse(request_url).hostname
+    host = urlsplit(request_url).hostname
     if _should_skip(request_url, host):
         logger.fdebug("[METADATA-artwork] Skipping recently failed image: %s" % url)
         return None
