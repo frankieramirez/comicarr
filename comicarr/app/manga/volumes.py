@@ -19,7 +19,7 @@ volume ends at (``set_volume_end``).
 
 import datetime
 
-from sqlalchemy import and_, insert, select, update
+from sqlalchemy import and_, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -33,6 +33,18 @@ DOWNLOADED = "Downloaded"
 _PLACED = frozenset({DOWNLOADED, "Archived"})
 # Statuses whose volume covers its chapters.
 COVERING = _PLACED
+
+# Rescans record every volume file, including those already in the library.
+_FILE_INSERT = sqlite_insert(manga_volumes)
+_RECORD_FILE = _FILE_INSERT.on_conflict_do_update(
+    index_elements=["VolumeID"],
+    set_={
+        "Status": _FILE_INSERT.excluded.Status,
+        "Location": _FILE_INSERT.excluded.Location,
+        # Read UTC after any writer lock wait, when the update actually runs.
+        "updated_at": func.strftime("%Y-%m-%dT%H:%M:%S+00:00", "now"),
+    },
+)
 
 
 def _now():
@@ -54,18 +66,21 @@ def record_volume(comic_id, volume_number, status, location=None):
     if identity is None:
         return None
     with db.get_engine().begin() as conn:
+        row = {
+            "VolumeID": identity,
+            "ComicID": comic_id,
+            "VolumeNumber": number,
+            "Status": status,
+            "Location": location,
+            "updated_at": _now(),
+        }
+        if conn.dialect.name == "sqlite" and status == DOWNLOADED and location is not None:
+            conn.execute(_RECORD_FILE, row)
+            return identity
+
         # Insert-if-absent in one statement, so a grab and a post-process
         # racing on the same volume cannot both try to create it.
-        created = conn.execute(
-            _insert_if_absent(conn.dialect.name).values(
-                VolumeID=identity,
-                ComicID=comic_id,
-                VolumeNumber=number,
-                Status=status,
-                Location=location,
-                updated_at=_now(),
-            )
-        ).rowcount
+        created = conn.execute(_insert_if_absent(conn.dialect.name).values(**row)).rowcount
         if created:
             return identity
         values = {"Status": status, "updated_at": _now()}
