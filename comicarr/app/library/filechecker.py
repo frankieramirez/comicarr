@@ -1850,13 +1850,12 @@ class FileChecker(object):
         comic_ext = (".cbr", ".cbz", ".cb7", ".pdf")
         comic_ext = tuple(x for x in comic_ext if x not in runtime.current().config.IGNORE_SEARCH_WORDS)
 
-        if all([runtime.current().config.ENABLE_TORRENTS is True, self.pp_mode is True]):
+        def processed_crcs():
             from sqlalchemy import and_, or_, select
 
             from comicarr.app.core import db
             from comicarr.app.core.tables import issues, snatched
 
-            pp_crclist = []
             stmt = (
                 select(snatched.c.crc, issues.c.IssueID)
                 .select_from(snatched.join(issues, snatched.c.IssueID == issues.c.IssueID))
@@ -1880,10 +1879,11 @@ class FileChecker(object):
                 .order_by(snatched.c.DateAdded)
             )
             with db.get_engine().connect() as conn:
-                pp_crc = [dict(row._mapping) for row in conn.execute(stmt)]
-            for pp in pp_crc:
-                pp_crclist.append({"IssueID": pp["IssueID"], "crc": pp["crc"]})
+                return set(conn.scalars(stmt))
 
+        # An empty or ignored-only folder needs no torrent history. A loaded
+        # empty set is still valid for every remaining directory in this scan.
+        processed = None
         for dirname, _subs, files in os.walk(dir):
             for fname in files:
                 if dirname == dir:
@@ -1896,15 +1896,15 @@ class FileChecker(object):
                 if fname.startswith("._"):
                     continue
 
-                if all([runtime.current().config.ENABLE_TORRENTS is True, self.pp_mode is True]):
-                    tcrc = configured.crc(os.path.join(dirname, fname))
-                    crcchk = [x for x in pp_crclist if tcrc == x["crc"]]
-                    if crcchk:
-                        continue
-
                 filename = fname
                 comicsize = 0
                 if os.path.splitext(filename)[1].lower().endswith(comic_ext):
+                    if runtime.current().config.ENABLE_TORRENTS is True and self.pp_mode is True:
+                        if processed is None:
+                            processed = processed_crcs()
+                        if configured.crc(os.path.join(dirname, fname)) in processed:
+                            continue
+
                     if direc is None:
                         try:
                             comicsize = os.path.getsize(os.path.join(dir, filename))
