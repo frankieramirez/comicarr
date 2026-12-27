@@ -55,24 +55,26 @@ def weekly_refresh_lock():
     return _weekly_refresh_lock
 
 
-def read(job_name):
-    """Read one durable scheduler outcome without making diagnostics fail."""
+def read_many(job_names):
+    """Read durable outcomes by job name without making diagnostics fail."""
+    names = {str(name) for name in job_names}
+    if not names:
+        return {}
     try:
-        return (
-            db.select_one(
-                select(
-                    jobhistory.c.status,
-                    jobhistory.c.prev_run_timestamp,
-                    jobhistory.c.last_success_timestamp,
-                    jobhistory.c.last_failure_timestamp,
-                    jobhistory.c.last_error,
-                ).where(jobhistory.c.JobName == str(job_name))
-            )
-            or {}
+        rows = db.select_all(
+            select(
+                jobhistory.c.JobName,
+                jobhistory.c.status,
+                jobhistory.c.prev_run_timestamp,
+                jobhistory.c.last_success_timestamp,
+                jobhistory.c.last_failure_timestamp,
+                jobhistory.c.last_error,
+            ).where(jobhistory.c.JobName.in_(names))
         )
     except Exception as e:
-        logger.warn("[SCHEDULER] Could not read durable status for %s: %s" % (job_name, e))
+        logger.warn("[SCHEDULER] Could not read durable job statuses: %s" % e)
         return {}
+    return {row["JobName"]: row for row in rows}
 
 
 def sanitize_job_error(error):
