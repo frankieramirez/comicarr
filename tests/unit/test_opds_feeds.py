@@ -206,6 +206,37 @@ def test_reader_walks_root_to_issue_file_through_registered_routes(opds):
     assert page.headers["content-type"].startswith("image/")
 
 
+def test_root_counts_groups_including_null_and_all_read_list_rows(opds):
+    from comicarr.app.core.tables import readlist, storyarcs
+    from tests.query_count import count_statements
+
+    engine = db.get_engine()
+    with engine.begin() as conn:
+        conn.execute(
+            comics.insert(),
+            [
+                {"ComicID": str(n), "ComicName": "Extra", "ComicPublisher": publisher, "LatestDate": "2026-01-01"}
+                for n, publisher in enumerate(("Image", None, None))
+            ],
+        )
+        conn.execute(storyarcs.insert(), [{"CV_ArcID": key} for key in ("arc", "arc", None, None)])
+        conn.execute(readlist.insert(), [{"IssueID": "i1", "Status": "Read"}, {"IssueID": "i2", "Status": None}])
+
+    with count_statements(engine) as sql:
+        _, root = _feed(opds, "/opds/")
+
+    assert _entry_href(root, "Publishers (3)") == "/opds/publishers"
+    assert _entry_href(root, "Story Arcs (2)") == "/opds/storyarcs"
+    assert _entry_href(root, "Read List (2)") == "/opds/readlist"
+    assert sql.count == 3  # navigation counts, title totals, owned volumes
+
+
+def test_root_omits_empty_story_arc_and_read_list_sections(opds):
+    _, root = _feed(opds, "/opds/")
+    ids = {entry.findtext(ATOM + "id") for entry in root.findall(ATOM + "entry")}
+    assert {"StoryArcs", "ReadList"}.isdisjoint(ids)
+
+
 @pytest.mark.parametrize("entry_title", ["All Titles", "Recent Additions", "One-Offs"])
 def test_root_navigation_entries_resolve(opds, entry_title):
     _, root = _feed(opds, "/opds/")
