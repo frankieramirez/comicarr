@@ -1166,7 +1166,7 @@ class EvaluationSession:
             try:
                 if not entry["title"].startswith("0-Day Comics Pack"):
                     # Collected editions are left alone: their years are often those of the reprint.
-                    if (
+                    other_run = (
                         self._override_reason is None
                         and UseFuzzy not in ("1", "2")
                         and booktype not in ("TPB", "HC", "GN", "One-Shot")
@@ -1180,12 +1180,7 @@ class EvaluationSession:
                             IssueDate,
                             digitaldate,
                         )
-                    ):
-                        logger.fdebug(
-                            "[PACK-YEARS] %s is a pack of another run than %s (%s)."
-                            % (parsed_comic["comicfilename"], ComicName, SeriesYear)
-                        )
-                        self._reject("rejected.year_mismatch")
+                    )
                     pack_issuelist = entry["issues"]
                     pack_kind = detected_pack["kind"] if detected_pack is not None else "issue"
                     pack_ref = entry["id"] if "id" in entry else entry["link"]
@@ -1197,12 +1192,19 @@ class EvaluationSession:
                         pack_ref,
                         kind=pack_kind,
                         span_end=(detected_pack or {}).get("year_end"),
+                        claim=not other_run,
                     )
-                    if issueid_info["valid"] is True:
-                        logger.info("Issue Number %s exists within pack. Continuing." % IssueNumber)
-                    elif self._override_reason != "rejected.year_mismatch":
+                    if issueid_info["valid"] is not True:
                         logger.fdebug("Issue Number %s does NOT exist within this pack. Skipping" % IssueNumber)
                         self._reject("rejected.pack_issue_absent")
+                    elif other_run:
+                        logger.fdebug(
+                            "[PACK-YEARS] %s is a pack of another run than %s (%s)."
+                            % (parsed_comic["comicfilename"], ComicName, SeriesYear)
+                        )
+                        self._reject("rejected.year_mismatch")
+                    else:
+                        logger.info("Issue Number %s exists within pack. Continuing." % IssueNumber)
             except _EntryRejected:
                 raise
             except Exception as e:

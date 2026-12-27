@@ -91,10 +91,12 @@ def is_other_run(title, post_year, ComicID, series_year, store_date, cover_date,
     """Whether the years of an issue pack show that it holds another run of the series.
 
     A pack of this run starts no earlier than the run itself, and its years
-    include the wanted issue's. A lone year is taken as the first one. Without
-    a year in the title only a span in the post's Year field counts, because a
-    lone year there can be the year of the post. A pack without years can't be
-    told apart and gets the benefit of the doubt, and so does manga.
+    include the wanted issue's. The start is only checked if the start year of
+    the series is known, because the first dated issue may be a later one.
+    A lone year is taken as the first one. Without a year in the title only a
+    span in the post's Year field counts, because a lone year there can be the
+    year of the post. A pack without years can't be told apart and gets the
+    benefit of the doubt, and so does manga.
     """
     from sqlalchemy import select
 
@@ -105,19 +107,20 @@ def is_other_run(title, post_year, ComicID, series_year, store_date, cover_date,
         return False
     if series_kind.is_manga(db.select_one(select(comics).where(comics.c.ComicID == ComicID)) or ComicID):
         return False
-    rows = db.select_all(
-        select(issues.c.ReleaseDate, issues.c.IssueDate, issues.c.DigitalDate).where(issues.c.ComicID == ComicID)
-    )
-    run = _issue_years(series_year and "%s-06" % series_year, None).union(
-        *(_issue_years(row["ReleaseDate"], row["IssueDate"], row["DigitalDate"]) for row in rows)
-    )
-    first = min(run, default=0)
+    first = min(_issue_years(series_year and "%s-06" % series_year, None), default=0)
+    if first:
+        rows = db.select_all(
+            select(issues.c.ReleaseDate, issues.c.IssueDate, issues.c.DigitalDate).where(issues.c.ComicID == ComicID)
+        )
+        first = min(
+            {first}.union(*(_issue_years(row["ReleaseDate"], row["IssueDate"], row["DigitalDate"]) for row in rows))
+        )
     return not any(
         int(start) >= first and any(int(start) <= year <= int(end or year) for year in wanted) for start, end in spans
     )
 
 
-def issue_find_ids(ComicName, ComicID, pack, IssueNumber, pack_id, kind="issue", span_end=None):
+def issue_find_ids(ComicName, ComicID, pack, IssueNumber, pack_id, kind="issue", span_end=None, claim=True):
     from sqlalchemy import select
 
     from comicarr.app.common.configured import issuedigits
@@ -150,7 +153,7 @@ def issue_find_ids(ComicName, ComicID, pack, IssueNumber, pack_id, kind="issue",
                 }
             )
             write_valids.append({"issueid": xb["IssueID"], "pack_id": pack_id})
-        _register_pack_claims(write_valids, valid)
+        _register_pack_claims(write_valids, valid and claim)
         return {
             "issues": issueinfo,
             "issue_range": [x["issuenumber"] for x in issueinfo],
@@ -205,7 +208,7 @@ def issue_find_ids(ComicName, ComicID, pack, IssueNumber, pack_id, kind="issue",
                     if kind != "volume":
                         break
 
-    _register_pack_claims(write_valids, valid)
+    _register_pack_claims(write_valids, valid and claim)
 
     iss["issues"] = issueinfo
 

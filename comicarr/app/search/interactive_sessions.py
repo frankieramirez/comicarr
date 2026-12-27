@@ -157,8 +157,11 @@ def _candidate_reconstruction(evaluation, public):
         reconstruction["search_mode"] = "unfiltered"
     satisfies = getattr(evaluation, "satisfies", None) or public.get("satisfies")
     if isinstance(satisfies, list) and satisfies and isinstance(satisfies[0], Mapping):
-        anchor_type = str(satisfies[0].get("entity_type") or "").strip().lower()
-        anchor_id = str(satisfies[0].get("entity_id") or "").strip()
+        # A grab evaluates the release again for this item, so prefer the one that was searched for.
+        searched = [item for item in satisfies if str(item.get("entity_id")) == hint.get("searched_id")]
+        anchor = (searched or satisfies)[0]
+        anchor_type = str(anchor.get("entity_type") or "").strip().lower()
+        anchor_id = str(anchor.get("entity_id") or "").strip()
         if anchor_type in {"issue", "annual", "story_arc_issue"} and anchor_id:
             reconstruction["anchor_entity_type"] = anchor_type
             reconstruction["anchor_entity_id"] = anchor_id[:255]

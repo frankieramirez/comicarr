@@ -699,7 +699,7 @@ def test_the_other_year_is_allowed_only_for_one_known_date_near_new_year(
 ):
     dates = _run_of(library, first_sale, first_cover)
 
-    assert _pack_verdict(dates, 1, f"Example Series #1 - 52 ({start}-2019)", series_year=None) == expected
+    assert _pack_verdict(dates, 1, f"Example Series #1 - 52 ({start}-2019)", series_year="2016") == expected
 
 
 def test_a_pack_may_start_in_the_start_year_of_the_series(library):
@@ -735,6 +735,7 @@ def test_only_an_earlier_digital_release_adds_a_year(library, digital, pack_year
         {"booktype": "TPB", "ignore_booktype": True},
         {"booktype": "HC", "ignore_booktype": True},
         {"booktype": "GN", "ignore_booktype": True},
+        {"booktype": "One-Shot", "ignore_booktype": True},
         {"pack_booktype": "TPB", "ignore_booktype": True},
     ],
 )
@@ -752,14 +753,19 @@ def test_a_digital_first_run_starts_with_its_digital_release(library):
     assert _pack_verdict(dates, 30, "Example Series #1 - 52 (2011-2016)", series_year="2012") == "accepted.pack"
 
 
-def test_a_run_without_any_known_year_does_not_refuse_an_earlier_start(library):
-    _run_of(library, None, None)
+@pytest.mark.parametrize("series_year", [None, "0000"])
+def test_a_series_without_a_known_start_year_does_not_refuse_an_earlier_start(library, series_year):
+    dates = _run_of(library, "2011-09", "2011-11")
+    with library.begin() as conn:
+        conn.execute(
+            issues.update().where(issues.c.Int_IssueNumber < 5000).values(ReleaseDate="0000-00-00", IssueDate=None)
+        )
 
-    verdict = _pack_verdict(
-        {40: ("2014-12-10", "2015-02-01")}, 40, "Example Series #1 - 52 (2011-2015)", series_year=None
+    # The first dated issue is a later one, from 2012.
+    assert _pack_verdict(dates, 6, "Example Series #1 - 52 (2011-2015)", series_year=series_year) == "accepted.pack"
+    assert _pack_verdict(dates, 6, "Example Series #1 - 52 (1972-1976)", series_year=series_year) == (
+        "rejected.year_mismatch"
     )
-
-    assert verdict == "accepted.pack"
 
 
 @pytest.mark.parametrize("content_type, expected", [("manga", "accepted.pack"), ("comic", "rejected.year_mismatch")])
@@ -772,26 +778,36 @@ def test_pack_years_are_not_checked_for_manga(library, content_type, expected):
 
 
 @pytest.mark.parametrize(
-    "override, issue_in_pack",
+    "shown, issue_in_pack",
     [
         ("rejected.year_mismatch", True),
-        # The years hide that the wanted issue is missing too. One choice covers both.
-        ("rejected.year_mismatch", False),
         ("rejected.pack_issue_absent", False),
         ("ignored.search_word", True),
     ],
 )
-def test_a_pack_of_another_run_can_still_be_chosen_by_hand(library, override, issue_in_pack):
+def test_a_pack_of_another_run_can_still_be_chosen_by_hand(library, shown, issue_in_pack):
     dates = _run_of(library, "2011-09", "2011-11")
-    if override == "ignored.search_word":
+    if shown == "ignored.search_word":
         runtime.current().config.IGNORE_SEARCH_WORDS = ["digital version"]
     if not issue_in_pack:
         with library.begin() as conn:
             conn.execute(issues.update().where(issues.c.IssueID == "run-5").values(Status="Downloaded"))
     title = "Example Series #1 - 52 (1972-1976) (Digital Version)"
 
-    assert _pack_verdict(dates, 5, title) != "accepted.pack"
-    assert _pack_verdict(dates, 5, title, override=override) == "accepted.pack"
+    assert _pack_verdict(dates, 5, title) == shown
+    assert not runtime.current().pack_issueids_dont_queue
+    assert _pack_verdict(dates, 5, title, override=shown) == "accepted.pack"
+
+
+def test_choosing_a_pack_despite_its_years_does_not_accept_a_missing_issue(library):
+    dates = _run_of(library, "2011-09", "2011-11")
+    with library.begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == "run-5").values(Status="Downloaded"))
+
+    verdict = _pack_verdict(dates, 5, "Example Series #1 - 52 (1972-1976)", override="rejected.year_mismatch")
+
+    assert verdict == "rejected.pack_issue_absent"
+    assert not runtime.current().pack_issueids_dont_queue
 
 
 @pytest.mark.parametrize("years, expected", [("2011-2015", "accepted.pack"), ("1972-1976", "rejected.year_mismatch")])

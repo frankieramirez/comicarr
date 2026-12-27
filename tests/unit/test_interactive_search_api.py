@@ -952,6 +952,67 @@ def test_series_grab_revalidates_against_the_pack_anchor_issue(engine, monkeypat
     assert searches == [{"issueid": "i1", "manual": True, "entity_type": "issue"}]
 
 
+def test_series_grab_revalidates_against_the_issue_whose_search_accepted_the_pack(engine, monkeypatch):
+    # The pack lists issue 1 first, but only the search for issue 2 accepted it.
+    pending = interactive.create_pending_session(
+        engine,
+        actor="alice",
+        browser_session="browser-cookie",
+        entity_type="series",
+        entity_id="series-1",
+        series_id="series-1",
+        provider_total=1,
+    )
+    searched = []
+
+    def manual_search(**kwargs):
+        searched.append(kwargs["issueid"])
+        evaluations = [_pack_evaluation()] if kwargs["issueid"] == "i2" else []
+        _collect_evaluations(monkeypatch, kwargs["evaluator"], evaluations)
+        return []
+
+    monkeypatch.setattr(interactive.search, "searchforissue", manual_search)
+    interactive._collect(
+        session_id=pending["session_id"],
+        entity={
+            "entity_type": "series",
+            "entity_id": "series-1",
+            "series_id": "series-1",
+            "missing": _missing_items(),
+            "targets": [{"entity_type": "issue", "entity_id": i, "issue_number": i[1:]} for i in ("i1", "i2")],
+        },
+        initial_failures=[],
+        provider_total=1,
+    )
+    session = read_session(engine, session_id=pending["session_id"], actor="alice", browser_session="browser-cookie")
+    [found] = session["candidates"]
+    assert [item["entity_id"] for item in found["satisfies"]] == ["i1", "i2", "i3"]
+
+    monkeypatch.setattr(
+        interactive,
+        "_resolve_entity",
+        lambda kind, item: ({"entity_type": kind, "entity_id": item, "series_id": "series-1"}, None),
+    )
+    monkeypatch.setattr(interactive, "_candidate_eligibility", lambda _entity: {"status": True})
+    monkeypatch.setattr(
+        interactive.search,
+        "verification",
+        lambda _matches, wanted: dict(wanted, foundc={"status": True, "info": {}}),
+    )
+    searched.clear()
+
+    result = interactive.grab_candidate(
+        AppContext(config=_config()),
+        session_id=pending["session_id"],
+        candidate_id=found["candidate_id"],
+        actor="alice",
+        browser_session="browser-cookie",
+    )
+
+    assert searched == ["i2"]
+    assert result["status"] == "submitted"
+
+
 def test_series_worker_scales_the_blocked_provider_offset_across_targets(engine, monkeypatch):
     initial_failures = [
         {"provider": "Indexer", "code": "temporarily_blocked", "detail": "Provider is temporarily blocked"}

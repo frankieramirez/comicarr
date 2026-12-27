@@ -493,6 +493,9 @@ def _collect_series(*, session_id, entity, initial_failures, provider_total):
             failures.append({"provider": "Search", "code": "collection_failed", "detail": redact_sensitive_text(e)})
             target_failures += 1
         for evaluation in evaluator.evaluations:
+            evaluation.reconstruction_hint = dict(
+                evaluation.reconstruction_hint or {}, searched_id=str(target["entity_id"])
+            )
             if unfiltered:
                 evaluation.reconstruction_hint = dict(evaluation.reconstruction_hint or {}, search_mode="unfiltered")
             _merge_series_evaluation(collected, evaluation)

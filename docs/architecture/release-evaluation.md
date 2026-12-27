@@ -36,8 +36,8 @@ Only `evaluation_handoff.py` translates private accepted data into the legacy
 dictionary used by acquisition. Revalidation still queries again, requires a
 unique identity match and accepted handoff data, and permits only the explicitly
 requested overrideable rejection to be bypassed. Pack years are the exception: any
-requested bypass skips that check, and bypassing it also accepts a pack without the
-wanted issue, because the years are checked first and hide that rejection.
+requested bypass skips that check. It never skips another one: a pack without the
+wanted issue is still rejected unless that rejection is the one bypassed.
 
 ## Preserved behavior
 
@@ -58,7 +58,11 @@ handoff, changing duplicate scope, freezing a configuration snapshot, or changin
 matching rules would be separate behavior changes.
 
 A pack of single issues whose years belong to another run is rejected as
-`rejected.year_mismatch` before membership is looked up, so it registers no claims.
+`rejected.year_mismatch` and registers no claims. A pack that also lacks the wanted
+issue is rejected as `rejected.pack_issue_absent`, as before.
+
+The grab of a series review evaluates a pack again for the item whose search accepted
+it, because the years can differ for the other items in `satisfies`.
 
 Provider progress callbacks remain in `progress.py`; they carry only completion
 and failure updates. They do not carry evaluations or determine review mode.
