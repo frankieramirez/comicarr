@@ -373,6 +373,26 @@ def zero_suppression_prefix(zero_level, zero_level_n):
     return ""
 
 
+def pad_issue_number(number, digits):
+    """Pad the whole part of a plain issue or chapter number to ``digits`` digits.
+
+    ``"1"`` becomes ``"0001"`` and ``"356.1"`` becomes ``"0356.1"`` for 4
+    digits; a number already that long is unchanged. Returns None when
+    ``digits`` is not a positive integer (padding off) or ``number`` is not a
+    plain non-negative number, so the caller keeps its own formatting.
+    """
+    if isinstance(digits, str) and digits.strip().isdigit():
+        digits = int(digits)
+    if isinstance(digits, bool) or not isinstance(digits, int) or digits <= 0:
+        return None
+    whole, dot, fraction = str(number if number is not None else "").strip().partition(".")
+    whole = whole or ("0" if dot else "")
+    if not whole.isdigit() or (dot and not fraction.isdigit()):
+        return None
+    fraction = fraction.rstrip("0")
+    return whole.zfill(min(digits, 8)) + ("." + fraction if fraction else "")
+
+
 def sizeof_fmt(num, suffix="B"):
     """Format byte size with binary suffix (e.g., KiB, MiB, GiB)."""
     for unit in ["", "Ki", "Mi", "Gi", "Ti", "Pi", "Ei", "Zi"]:

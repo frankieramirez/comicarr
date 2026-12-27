@@ -25,7 +25,7 @@ import requests
 
 import comicarr
 from comicarr.app.attention import Failure, ManualReview, record
-from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
+from comicarr.app.common.numbers import ISSUE_EXCEPTIONS, pad_issue_number
 from comicarr.app.common.redaction import redacted_traceback
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, ddl_info, issues, nzblog, storyarcs, weekly
@@ -702,8 +702,16 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
             logger.warn("Unable to properly determine issue number [ %s]" % issueno)
             return
 
+    padded = None
+    if issuenum != "infinity":
+        padded = pad_issue_number(iss, getattr(runtime.current().config, "CHAPTER_DIGITS", 0))
+
     if all([prettycomiss is None, len(str(issueno)) > 0]):
-        if int(issueno) < 10:
+        if padded is not None:
+            prettycomiss = padded
+            if issue_except != "None":
+                prettycomiss = str(prettycomiss) + issue_except
+        elif int(issueno) < 10:
             if "." in iss:
                 if int(iss_decval) > 0:
                     issueno = str(iss)

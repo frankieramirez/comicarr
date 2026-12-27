@@ -1113,3 +1113,14 @@ def test_a_series_of_chapters_keeps_its_file_names(tmp_path, comic_id, how, want
     if after == "Downloaded":
         assert {number: row["Location"] for number, row in rows.items()} == CHAPTER_FILES
     assert _rows(manga_volumes) == []
+
+
+def test_chapter_digits_leaves_a_volume_file_name_alone(tmp_path):
+    runtime.current().config.CHAPTER_DIGITS = 4
+    folder = tmp_path / "files"
+    folder.mkdir()
+    (folder / (RELEASES[0] + ".cbz")).write_bytes(comic_archive())
+
+    assert _import(folder, tmp_path) == ["i5"]
+
+    assert _rows(issues)[0]["Location"] == RELEASES[0] + ".cbz"

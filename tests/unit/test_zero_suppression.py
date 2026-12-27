@@ -15,17 +15,22 @@
 #  You should have received a copy of the GNU General Public License
 #  along with Comicarr.  If not, see <http://www.gnu.org/licenses/>.
 
-"""Regression tests for issue #796: zero-suppression prefix resolution.
+"""Issue-number padding: the zero-suppression prefix (#796) and Chapter digits.
 
-Post-processing raised UnboundLocalError for every numeric issue when
+Regression for issue #796: post-processing raised UnboundLocalError for every numeric issue when
 ZERO_LEVEL was enabled but ZERO_LEVEL_N was unset (its registry default),
 because the guard checked ``ZERO_LEVEL is None`` instead of
 ``ZERO_LEVEL_N is None``.
 """
 
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
 import pytest
 
-from comicarr.app.common.numbers import zero_suppression_prefix
+from comicarr.app.common.numbers import pad_issue_number, zero_suppression_prefix
+from comicarr.app.core import runtime
+from comicarr.app.downloads.postprocess_pipeline import _pretty_issue_number
 
 
 class TestZeroSuppressionPrefix:
@@ -48,3 +53,49 @@ class TestZeroSuppressionPrefix:
 
     def test_zero_level_none_treated_as_disabled(self):
         assert zero_suppression_prefix(None, "00x") == ""
+
+
+class TestPadIssueNumber:
+    @pytest.mark.parametrize(
+        ("number", "digits", "expected"),
+        [
+            ("1", 4, "0001"),
+            ("356.1", 4, "0356.1"),
+            ("0.01", 4, "0000.01"),
+            (".5", 3, "000.5"),
+            ("12.0", 4, "0012"),
+            ("1202", 3, "1202"),
+            ("7", "3", "007"),
+        ],
+    )
+    def test_pads_the_whole_part(self, number, digits, expected):
+        assert pad_issue_number(number, digits) == expected
+
+    @pytest.mark.parametrize("digits", [0, None, False, True, "", "x", -2, MagicMock()])
+    def test_padding_off_returns_none(self, digits):
+        assert pad_issue_number("1", digits) is None
+
+    @pytest.mark.parametrize("number", [None, "", "AU", "-1", "5AU", "1.x"])
+    def test_non_plain_numbers_return_none(self, number):
+        assert pad_issue_number(number, 4) is None
+
+
+class TestChapterDigitsInComicRename:
+    def _pretty(self, issuenum, issue_except="None", **config):
+        settings = SimpleNamespace(ZERO_LEVEL=True, ZERO_LEVEL_N="00x", CHAPTER_DIGITS=0)
+        settings.__dict__.update(config)
+        run = SimpleNamespace(module="[PP]", narrate=lambda *a, **k: None)
+        with patch.object(runtime.current(), "config", settings):
+            return _pretty_issue_number(run, issuenum, issue_except)[0]
+
+    def test_chapter_digits_overrides_zero_suppression(self):
+        assert self._pretty("7", CHAPTER_DIGITS=4) == "0007"
+        assert self._pretty("150", CHAPTER_DIGITS=4) == "0150"
+        assert self._pretty("12.5", CHAPTER_DIGITS=4) == "0012.5"
+
+    def test_chapter_digits_keeps_the_issue_suffix(self):
+        assert self._pretty("5", issue_except=" AU", CHAPTER_DIGITS=3) == "005 AU"
+
+    def test_zero_suppression_still_applies_when_chapter_digits_is_off(self):
+        assert self._pretty("7") == "007"
+        assert self._pretty("150") == "150"

@@ -2335,6 +2335,10 @@ msgstr "فصل"
 msgid "Chapter {first}"
 msgstr "الفصل {first}"
 
+#: src/components/settings/MediaManagementTab.tsx
+msgid "Chapter digits"
+msgstr "عدد أرقام الفصل"
+
 #: src/components/series/MangaVolumes.tsx
 msgid "chapter files"
 msgstr "ملفات الفصول"
@@ -6854,6 +6858,10 @@ msgstr "مملوك"
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "pack"
 msgstr "حزمة"
+
+#: src/components/settings/MediaManagementTab.tsx
+msgid "Pad chapter and issue numbers in filenames so they sort in order. With 4, manga chapter 1 is saved as \"Berserk c0001.cbz\", and $Issue in the file format becomes 0001 when comics are renamed. 0 turns padding off."
+msgstr "يضيف أصفارًا في بداية أرقام الفصول والأعداد في أسماء الملفات لكي تُرتَّب بالترتيب الصحيح. مع 4، يُحفظ الفصل 1 من المانغا باسم \"Berserk c0001.cbz\"، ويصبح $Issue في تنسيق الملف 0001 عند إعادة تسمية القصص المصورة. القيمة 0 توقف الإضافة."
 
 #: src/components/data-table/DataTableFooter.tsx
 msgid "page {page} of {pageCount}"

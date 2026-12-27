@@ -741,6 +741,44 @@ class TestProcessMangaChapterMatch:
         result = messages
         assert "Post Processing SUCCESSFUL" in result[0]["self.log"]
 
+    def test_chapter_digits_pads_the_placed_filename(self, tmp_path):
+        cbz = tmp_path / "Chainsaw Man 7.cbz"
+        cbz.write_bytes(comic_archive())
+        dest_dir = tmp_path / "manga" / "Chainsaw Man"
+        dest_dir.mkdir(parents=True)
+        pp, _messages = _make_pp(nzb_name="Chainsaw Man 7.cbz", nzb_folder=str(tmp_path), comicid="md-csm")
+
+        comic_row = {"ComicName": "Chainsaw Man", "ComicLocation": str(dest_dir)}
+        issue_row = {"IssueID": "md-csm-ch7", "ChapterNumber": "7", "ComicID": "md-csm"}
+        config = MagicMock()
+        config.FILE_OPTS = "move"
+        config.ENABLE_META = False
+        config.CBR2CBZ_ONLY = False
+        config.CHAPTER_DIGITS = 4
+        mock_conn = MagicMock()
+
+        with (
+            patch.object(runtime.current(), "config", config),
+            patch(
+                "comicarr.app.downloads.postprocess_match.get_manga_destination", return_value=str(tmp_path / "manga")
+            ),
+            patch("comicarr.app.downloads.journal.record_transition", return_value=True),
+            patch("comicarr.app.downloads.postprocess_match.place", return_value=placement_result()) as mock_place,
+            _mock_db() as mock_db,
+        ):
+            mock_db.select_one.side_effect = [comic_row, issue_row, None, {"count_1": 1}]
+            mock_db.get_engine.return_value.begin.return_value.__enter__ = MagicMock(return_value=mock_conn)
+            mock_db.get_engine.return_value.begin.return_value.__exit__ = MagicMock(return_value=False)
+
+            _process_manga(pp)
+
+        assert mock_place.call_args[0][1] == str(dest_dir / "Chainsaw Man c0007.cbz")
+        mock_db.upsert.assert_any_call(
+            "issues",
+            {"Status": "Downloaded", "Location": "Chainsaw Man c0007.cbz"},
+            {"IssueID": "md-csm-ch7"},
+        )
+
     def test_unmatched_file_logs_warning(self, tmp_path):
         """When no chapter matches, should log warning but not crash."""
         cbz = tmp_path / "Chainsaw Man 999.cbz"
@@ -1629,3 +1667,36 @@ class TestMangaKeepsTheFileWhenTheDownloadFolderIsTheSeriesFolder:
         original, _messages = self._run(tmp_path, tagged_name="Chainsaw Man 165 (tagged).cbz")
 
         assert not original.exists(), "the pre-tag download original must still be tidied away"
+
+
+@pytest.mark.parametrize(
+    ("chapter", "digits", "expected"),
+    [
+        ("1", 4, "Berserk c0001.cbz"),
+        ("356.1", 4, "Berserk c0356.1.cbz"),
+        ("0.01", 4, "Berserk c0000.01.cbz"),
+        ("12.0", 4, "Berserk c0012.cbz"),
+        ("1202", 3, "Berserk c1202.cbz"),
+        ("1", 0, "Berserk.c1.cbz"),
+        ("1", None, "Berserk.c1.cbz"),
+        ("1", MagicMock(), "Berserk.c1.cbz"),
+        ("Extra", 4, "Berserk.c1.cbz"),
+        (None, 4, "Berserk.c1.cbz"),
+    ],
+)
+def test_padded_manga_chapter_filename(chapter, digits, expected):
+    assert postprocess_pipeline.padded_manga_chapter_filename("Berserk.c1.cbz", "Berserk", chapter, digits) == expected
+
+
+def test_padded_manga_chapter_filename_stays_parseable():
+    from comicarr.app.manga.manga_parser import parse_manga_filename
+
+    name = postprocess_pipeline.padded_manga_chapter_filename("x.cbz", "Hunter x Hunter", "356.1", 4)
+
+    parsed = parse_manga_filename(name, series_name="Hunter x Hunter")
+    assert name == "Hunter x Hunter c0356.1.cbz"
+    assert parsed["chapter_number"] == 356.1
+
+
+def test_padded_manga_chapter_filename_keeps_a_name_without_safe_series_characters():
+    assert postprocess_pipeline.padded_manga_chapter_filename("x c1.cbz", "ベルセルク", "1", 4) == "x c1.cbz"

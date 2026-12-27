@@ -2335,6 +2335,10 @@ msgstr "Chapitre"
 msgid "Chapter {first}"
 msgstr "Chapitre {first}"
 
+#: src/components/settings/MediaManagementTab.tsx
+msgid "Chapter digits"
+msgstr "Chiffres du chapitre"
+
 #: src/components/series/MangaVolumes.tsx
 msgid "chapter files"
 msgstr "fichiers de chapitre"
@@ -6854,6 +6858,10 @@ msgstr "Possédé"
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "pack"
 msgstr "pack"
+
+#: src/components/settings/MediaManagementTab.tsx
+msgid "Pad chapter and issue numbers in filenames so they sort in order. With 4, manga chapter 1 is saved as \"Berserk c0001.cbz\", and $Issue in the file format becomes 0001 when comics are renamed. 0 turns padding off."
+msgstr "Complète les numéros de chapitre et de numéro avec des zéros dans les noms de fichiers pour qu’ils soient triés dans l’ordre. Avec 4, le chapitre 1 d’un manga est enregistré sous « Berserk c0001.cbz », et $Issue dans le format de fichier devient 0001 lorsque les comics sont renommés. 0 désactive le remplissage."
 
 #: src/components/data-table/DataTableFooter.tsx
 msgid "page {page} of {pageCount}"

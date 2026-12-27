@@ -19,6 +19,7 @@ export interface ReadableConfig {
   replace_spaces?: boolean;
   zero_level?: boolean;
   zero_level_n?: string;
+  chapter_digits?: number;
   lowercase_filenames?: boolean;
   preferred_quality?: number;
   use_minsize?: boolean;
@@ -193,6 +194,7 @@ export interface WritableConfig {
   replace_spaces?: boolean;
   zero_level?: boolean;
   zero_level_n?: string;
+  chapter_digits?: number;
   lowercase_filenames?: boolean;
   preferred_quality?: number;
   use_minsize?: boolean;

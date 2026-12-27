@@ -128,6 +128,8 @@ _KEYS: tuple[ConfigKey, ...] = (
     ConfigKey("REPLACE_CHAR", str, "General", None),
     ConfigKey("ZERO_LEVEL", bool, "General", False, readable=True, writable=True),
     ConfigKey("ZERO_LEVEL_N", str, "General", None, readable=True, writable=True),
+    # Overrides ZERO_LEVEL/ZERO_LEVEL_N when above 0; also pads manga chapter filenames.
+    ConfigKey("CHAPTER_DIGITS", int, "General", 0, readable=True, writable=True),
     ConfigKey("LOWERCASE_FILENAMES", bool, "General", False, readable=True, writable=True),
     ConfigKey("IGNORE_HAVETOTAL", bool, "General", False),
     ConfigKey("IGNORE_TOTAL", bool, "General", False),

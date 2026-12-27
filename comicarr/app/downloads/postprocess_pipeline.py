@@ -968,7 +968,11 @@ def _pretty_issue_number(run, issuenum, issue_except):
             return False, issueno
 
     if all([prettycomiss is None, len(str(issueno)) > 0]):
-        if int(issueno) < 10:
+        padded = common_numbers.pad_issue_number(iss, getattr(runtime.current().config, "CHAPTER_DIGITS", 0))
+        if padded is not None:
+            logger.fdebug("%s Chapter digits set to %s" % (module, runtime.current().config.CHAPTER_DIGITS))
+            prettycomiss = padded
+        elif int(issueno) < 10:
             logger.fdebug("issue detected less than 10")
             prettycomiss = _padded(zeroadd, iss, issueno, iss_decval)
         elif int(issueno) >= 10 and int(issueno) < 100:
@@ -1894,6 +1898,23 @@ def _manga_target_in_library(comic_id, issue_id):
     return obligation_already_fulfilled({"issueid": issue_id})
 
 
+def padded_manga_chapter_filename(filename, series_name, chapter, digits):
+    """Name a matched chapter ``<Series> c<chapter padded to digits><ext>``.
+
+    ``Berserk c1.cbz`` sorts after ``Berserk c10.cbz`` by name; ``Berserk
+    c0001.cbz`` does not. A decimal chapter keeps its fraction
+    (``c0356.1``). The name stays parseable by the manga parser, so a rescan
+    still finds the chapter. Returns ``filename`` unchanged when padding is
+    off, the chapter is not a plain number, or the series name has no
+    filename-safe characters.
+    """
+    label = common_numbers.pad_issue_number(chapter, digits)
+    safe_series = common_strings.filesafe(series_name or "").strip()
+    if label is None or not safe_series:
+        return filename
+    return "%s c%s%s" % (safe_series, label, os.path.splitext(filename)[1])
+
+
 def tidy_manga_folder(run):
     """Remove a download folder that ``move`` has emptied.
 
@@ -2106,6 +2127,17 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
             if tag_issueid is not None:
                 filepath = metatag_manga_file(run, deps, filepath, tag_issueid)
                 filename = os.path.basename(filepath)
+            if volume_number is None:
+                try:
+                    chapter = matching.get("ChapterNumber") or matching.get("Issue_Number")
+                except AttributeError:
+                    chapter = None
+                filename = padded_manga_chapter_filename(
+                    filename,
+                    series_name,
+                    chapter,
+                    getattr(runtime.current().config, "CHAPTER_DIGITS", 0),
+                )
 
         if obfuscated and volume_number is not None:
             # A folder rescan has only the name to go by.

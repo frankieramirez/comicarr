@@ -117,6 +117,14 @@ export function MediaManagementTab({
           placeholder={t`$Series $Issue ($Year)`}
         />
         <SettingField
+          label={t`Chapter digits`}
+          type="number"
+          min={0}
+          value={formData.chapter_digits}
+          onChange={(v) => onChange("chapter_digits", v)}
+          helpText={t`Pad chapter and issue numbers in filenames so they sort in order. With 4, manga chapter 1 is saved as "Berserk c0001.cbz", and $Issue in the file format becomes 0001 when comics are renamed. 0 turns padding off.`}
+        />
+        <SettingField
           label={t`Lowercase filenames`}
           type="checkbox"
           checked={formData.lowercase_filenames ?? false}
