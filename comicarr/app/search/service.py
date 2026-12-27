@@ -365,7 +365,7 @@ def search_issue(ctx, issue_id, *, trigger="issue_retry", entity_type=None):
             "message": "Missing issue_id",
         }
 
-    precheck = route_health(ctx)
+    precheck = route_health(ctx, routes_only=True)
     if not precheck.get("success"):
         return {
             "success": False,
@@ -398,7 +398,7 @@ def force_search(ctx):
     from comicarr.app.acquisition.runs import RunLedger
     from comicarr.app.search import engine as search
 
-    precheck = route_health(ctx)
+    precheck = route_health(ctx, routes_only=True)
     if not precheck.get("success"):
         return {
             "success": False,

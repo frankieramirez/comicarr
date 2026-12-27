@@ -20,8 +20,9 @@ from comicarr.app.acquisition.runs import RunLedger
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import metadata
-from comicarr.app.search import health
+from comicarr.app.search import health, routes
 from comicarr.app.search import service as search_service
+from tests.query_count import count_statements
 
 
 @pytest.fixture(autouse=True)
@@ -382,6 +383,33 @@ def test_route_outcome_round_trips_sanitized_failure_history(tmp_path):
     assert result["routes"]["nzb"]["blocked"] is True
     assert result["routes"]["nzb"]["reason"] == "providers_temporarily_blocked"
     assert "secret" not in result["routes"]["nzb"]["last_error"]
+
+
+def test_route_precheck_skips_summaries_and_rechecks_maintenance(tmp_path, monkeypatch):
+    ctx = SimpleNamespace(config=_config(tmp_path), provider_blocklist=[])
+    engine = get_engine()
+    RunLedger(engine).create_run("recent", command_kind="search", trigger="scheduler")
+    health.record_worker_heartbeat("search", state="idle", engine=engine)
+    health.record_route_outcome("nzb", success=False, blocked_until=time.time() + 60, engine=engine)
+
+    full = routes.route_health(ctx)
+    assert full["success"] is True
+    assert full["health"]["acquisition"]["search"]["run_id"] == "recent"
+    assert full["health"]["workers"]["search"]["state"] == "idle"
+    assert full["routes"]["nzb"]["blocked"] is True
+    with count_statements(engine) as reads:
+        check = routes.route_health(ctx, routes_only=True)
+    assert check["success"] is True
+    assert check["routes"] == full["routes"]
+    assert reads.count <= 5
+
+    monkeypatch.setattr(runtime.current(), "acquisition_workers_blocked", True)
+    monkeypatch.setattr(runtime.current(), "acquisition_block_reason", "persistent_maintenance")
+    with count_statements(engine) as reads:
+        blocked = search_service.search_issue(ctx, "1001")
+    assert blocked["status"] == "blocked"
+    assert blocked["error"] == "persistent_maintenance"
+    assert reads.count <= 5
 
 
 def test_provider_service_preserves_list_shape_and_exposes_full_health_separately(monkeypatch):
