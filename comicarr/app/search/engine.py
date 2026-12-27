@@ -127,6 +127,21 @@ def _cool_down_indexer(key, provider, retry_after):
     )
 
 
+_WANTED_SERIES = select(
+    comics.c.ComicName,
+    comics.c.ComicName_Filesafe,
+    comics.c.ComicYear,
+    comics.c.ComicPublisher,
+    comics.c.AlternateSearch,
+    comics.c.UseFuzzy,
+    comics.c.ComicVersion,
+    comics.c.Type,
+    comics.c.Corrected_Type,
+    comics.c.IgnoreType,
+    comics.c.AllowPacks,
+)
+
+
 def _wanted_candidate_rows(table, statuses, *extra_conditions):
     """Load candidate and series state together for bulk eligibility checks."""
     stmt = (
@@ -2185,7 +2200,7 @@ def searchforissue(
                         OneOff = False
                         storyarc_watchlist = False
                         comic = db.select_one(
-                            select(comics).where(
+                            _WANTED_SERIES.where(
                                 (comics.c.ComicID == result["ComicID"]) & (comics.c.ComicName != "None")
                             )
                         )
