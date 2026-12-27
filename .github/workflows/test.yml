@@ -38,7 +38,11 @@ jobs:
         python-version: ["3.11", "3.12"]
 
     steps:
+      # Upgrade fixtures read several release tags. Fetch them up front so
+      # workers never race to update the same shallow checkout.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v7
