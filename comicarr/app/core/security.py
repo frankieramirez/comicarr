@@ -14,6 +14,7 @@ Uses PyJWT (not python-jose — abandoned with CVE-2024-33663).
 Algorithm is pinned to HS256 to prevent algorithm confusion attacks.
 """
 
+import hashlib
 import hmac
 import os
 import re
@@ -251,10 +252,11 @@ def require_opds_auth(
 
 
 # Reading apps send the password with every page, and one bcrypt check takes
-# longer than sending the page. A match is remembered as a keyed digest of the
-# password and the stored hash read for this request, so a changed password
-# never meets an old entry. A digest is quicker to guess against than bcrypt,
-# so a timer deletes it even when nobody signs in again.
+# longer than sending the page. A match is remembered as a scrypt digest of the
+# password, salted with the stored hash read for this request, so a changed
+# password never meets an old entry. The digest takes about 1 ms to compute, so
+# it is quicker to guess against than bcrypt, and a timer deletes it even when
+# nobody signs in again.
 _OPDS_VERIFIED_SECONDS = 300
 _OPDS_VERIFIED_KEY = os.urandom(32)
 _opds_verified = set()
@@ -263,7 +265,9 @@ _opds_verified = set()
 def _verify_opds_bcrypt(password, stored):
     from comicarr.app.core import encrypted
 
-    digest = hmac.digest(_OPDS_VERIFIED_KEY, (stored + "\0" + password).encode("utf-8"), "sha256")
+    digest = hashlib.scrypt(
+        password.encode("utf-8"), salt=_OPDS_VERIFIED_KEY + stored.encode("utf-8"), n=1024, r=8, p=1
+    )
     if digest in _opds_verified:
         return True
     if not encrypted.verify_password(password, stored):

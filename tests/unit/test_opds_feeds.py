@@ -286,7 +286,7 @@ def test_a_remembered_sign_in_holds_no_password(opds, bcrypt_checks):
     assert opds.get("/opds/", auth=LOGIN).status_code == 200
 
     [kept] = security._opds_verified
-    assert len(kept) == 32
+    assert len(kept) == 64
     assert LOGIN[1].encode() not in kept
 
 
