@@ -72,7 +72,7 @@ class TestPadIssueNumber:
     def test_pads_the_whole_part(self, number, digits, expected):
         assert pad_issue_number(number, digits) == expected
 
-    @pytest.mark.parametrize("digits", [0, None, False, True, "", "x", "\u00b2", "-2", -2, MagicMock()])
+    @pytest.mark.parametrize("digits", [0, None, False, True, "", "x", "\u00b2", "\u0664", "-2", -2, MagicMock()])
     def test_padding_off_returns_none(self, digits):
         assert pad_issue_number("1", digits) is None
 

@@ -382,10 +382,8 @@ def pad_issue_number(number, digits):
     plain non-negative number, so the caller keeps its own formatting.
     """
     if isinstance(digits, str):
-        try:
-            digits = int(digits) if digits.strip().isdecimal() else None
-        except ValueError:
-            return None
+        digits = digits.strip()
+        digits = int(digits) if digits.isascii() and digits.isdecimal() else None
     if isinstance(digits, bool) or not isinstance(digits, int) or digits <= 0:
         return None
     whole, dot, fraction = str(number if number is not None else "").strip().partition(".")
