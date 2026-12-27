@@ -46,7 +46,7 @@ class BackgroundWorkerRegistry:
         """Register a thread before starting it and retire it on completion.
 
         ``drain=False`` lets shutdown go ahead without waiting for the thread.
-        Only for work that uses nothing shutdown closes, the database included.
+        Only for work that shutdown can cut off at any point: no database writes.
         """
 
         def run():

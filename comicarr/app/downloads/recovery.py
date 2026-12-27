@@ -688,10 +688,13 @@ def recheck(row):
         raise
 
 
-def _resolve_row(snapshot_row, probes=None):
+def _resolve_row(snapshot_row, probes=None, classify=None):
     """Resolve ONE open obligation. RECHECKS the row's current stage with a
     cheap point lookup before acting (workers are live; skip if it advanced
     past the snapshot). Returns a short action string for logging/tests.
+
+    ``classify`` stands in for ``classify_details`` and may return None to
+    leave the row for the next start.
 
     Post-processing owns its recovery budget and checks fulfillment before
     charging expensive re-drives to that budget.
@@ -775,7 +778,10 @@ def _resolve_row(snapshot_row, probes=None):
     # Read-only SAB probe: history is released below only once this row is
     # durably downloaded or terminally failed, never for an unplaced or
     # rejected completion that an operator may still retry.
-    details = recovery_classify.classify_details(row, probes=probes, payload=payload, keep_history=True)
+    classify = classify or recovery_classify.classify_details
+    details = classify(row, probes=probes, payload=payload, keep_history=True)
+    if details is None:
+        return "skip-stopping"
     verdict = details.get("verdict")
 
     # The client can take a minute to answer. A request, a sweep or a monitor
@@ -847,14 +853,16 @@ def _resolve_row(snapshot_row, probes=None):
                 "[RECOVERY] %s classified complete but the completed folder is unusable; quarantined: %s" % (rkey, e)
             )
             return "complete-manual-review"
-        journal.record_transition(
+        if not journal.record_transition(
             rkey,
             journal.DOWNLOADED,
             payload=payload,
             issueid=row.get("issueid"),
             provider=row.get("provider"),
             downloader_type=row.get("downloader_type"),
-        )
+        ):
+            # Whoever moved the row on owns its post-processing.
+            return "skip-changed"
         runtime.current().pp_queue.put(item)
         release_sab_history(details.get("nzo_id"), payload.get("failed"))
         logger.info(
@@ -920,10 +928,35 @@ def _asks_download_client(row):
     return recovery_classify.asks_download_client(row)
 
 
-def _replay_row(row, summary, probes):
+def _classify_until(registry):
+    """``classify_details`` that gives up as soon as Comicarr is stopping.
+
+    A dead client can hold one question for 30 seconds or more, longer than
+    Docker waits before it kills a container. Asking changes nothing, so a stop
+    can leave the question behind; the row is asked about at the next start.
+    """
+
+    def classify(row, **kwargs):
+        answer = []
+        asking = registry.start(
+            lambda: answer.append(recovery_classify.classify_details(row, **kwargs)),
+            name="RECOVERY-ASK",
+            daemon=True,
+            drain=False,
+        )
+        while asking.is_alive():
+            if registry.closing.is_set():
+                return None
+            asking.join(0.2)
+        return answer[0]
+
+    return classify
+
+
+def _replay_row(row, summary, probes, classify=None):
     rkey = row.get("release_key")
     try:
-        action = _resolve_row(row, probes=probes)
+        action = _resolve_row(row, probes=probes, classify=classify)
     except Exception as e:
         logger.error(
             "[RECOVERY] row %s raised during replay — SKIPPED (resumable next start), loop continues: %s" % (rkey, e)
@@ -939,7 +972,7 @@ def _replay_row(row, summary, probes):
         time.sleep(_ENQUEUE_THROTTLE_SECONDS)
 
 
-def _replay_client_rows(rows, summary, probes, closing):
+def _replay_client_rows(rows, summary, probes, registry):
     """Resolve the rows left for the background, until done or shutting down.
 
     Each row holds a maintenance lease, as the live monitors do, because an
@@ -948,13 +981,15 @@ def _replay_client_rows(rows, summary, probes, closing):
     from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController
 
     controller = MaintenanceController()
+    classify = _classify_until(registry)
+    closing = registry.closing
     for row in rows:
         while not closing.is_set():
             try:
                 with controller.lease(
                     "startup-recovery", "download-monitor", entity_type="release", entity_id=row.get("release_key")
                 ):
-                    _replay_row(row, summary, probes)
+                    _replay_row(row, summary, probes, classify)
                 break
             except MaintenanceBlocked:
                 closing.wait(_MAINTENANCE_RETRY_SECONDS)
@@ -1054,7 +1089,7 @@ def replay_pipeline(probes=None, background=False):
         logger.info("[RECOVERY] Asking download clients about %d download(s) in the background." % len(client_rows))
         workers.start_background_thread(
             _replay_client_rows,
-            args=(client_rows, summary, probes, registry.closing),
+            args=(client_rows, summary, probes, registry),
             name="RECOVERY",
             daemon=True,
             registry=registry,

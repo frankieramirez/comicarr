@@ -215,19 +215,43 @@ def test_a_finished_download_another_worker_claimed_is_not_queued_twice(tmp_path
     assert runtime.current().pp_queue.empty()
 
 
-def test_shutdown_stops_the_replay_after_the_row_in_hand():
-    client = Client()
+def test_shutdown_does_not_wait_for_a_client_that_never_answers():
+    client = Client("absent")
     first, second = _add("1"), _add("2")
     recovery.replay_pipeline(probes=client.probes, background=True)
     assert client.asked.wait(10)
 
     [worker] = runtime.current().background_workers.close()
-    client.answer.set()
-    worker.join(10)
+    try:
+        worker.join(5)
 
-    assert not worker.is_alive()
+        assert not worker.is_alive()
+        assert MaintenanceController().status().drained
+    finally:
+        client.answer.set()
     assert client.rows == [first]
-    assert _stage(second) == journal.SNATCHED
+    # The abandoned answer changes nothing; the next start asks again.
+    assert (_stage(first), _stage(second)) == (journal.SNATCHED, journal.SNATCHED)
+    assert _status("1") == "Snatched"
+
+
+def test_a_finished_download_claimed_at_the_last_moment_is_not_queued_twice(tmp_path, monkeypatch):
+    """The Retry button can win the row after the replay has checked it."""
+    client = Client({"status": True, "location": str(tmp_path), "name": "Book.1", "failed": False})
+    client.answer.set()
+    key = _add("1", folder=tmp_path / "one")
+    validate = recovery.validate_postprocess_item
+
+    def lose_the_row(item, **kwargs):
+        assert journal.record_transition(key, journal.DOWNLOADED)
+        return validate(item, **kwargs)
+
+    monkeypatch.setattr(recovery, "validate_postprocess_item", lose_the_row)
+    recovery.replay_pipeline(probes=client.probes, background=True)
+    _join()
+
+    assert client.rows == [key]
+    assert runtime.current().pp_queue.empty()
 
 
 def test_background_rows_wait_for_maintenance_to_end():

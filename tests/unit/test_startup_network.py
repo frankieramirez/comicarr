@@ -12,8 +12,10 @@
 import json
 import os
 import subprocess
+import sys
 import threading
 import types
+from pathlib import Path
 
 import pytest
 
@@ -22,6 +24,7 @@ from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import metadata
 from comicarr.app.core.workers import BackgroundWorkerRegistry
 from comicarr.app.downloads import sabnzbd
+from comicarr.app.metadata import cv
 from comicarr.app.system import versioncheck
 from tests.fakes import pipeline
 from tests.fakes import sabnzbd as sab_fake
@@ -49,6 +52,7 @@ def ctx(monkeypatch, tmp_path):
     for field, value in {
         "config": config,
         "publisher_imprints": None,
+        "imprint_refresh": None,
         "use_sabnzbd": True,
         "background_workers": BackgroundWorkerRegistry(),
         "prog_dir": str(tmp_path),
@@ -166,6 +170,63 @@ def test_a_failed_refresh_keeps_the_saved_imprints(ctx, monkeypatch, tmp_path, r
 
     assert ctx.publisher_imprints == SAVED
     assert json.loads(path.read_text(encoding="utf-8")) == SAVED
+
+
+def _imprint(publisher):
+    result = cv.get_imprint_volume_and_booktype(True, "2005", publisher, "4000-1", "", "", issue_count=3)
+    return result["ComicPublisher"], result["PublisherImprint"]
+
+
+def test_a_series_added_before_the_first_download_ends_still_gets_its_imprint(ctx, monkeypatch):
+    asked, release = threading.Event(), threading.Event()
+
+    def slow(url):
+        asked.set()
+        release.wait(30)
+        return {"publishers": [{"Big Press": [{"name": "Small Label", "publication_run": "1990.1 - "}]}]}
+
+    ctx.config.IMPRINT_MAPPING_TYPE = "CV"
+    ctx.use_sabnzbd = False
+    Network(monkeypatch, slow)
+    lifecycle.start_remote_checks()
+    assert asked.wait(10)
+    threading.Timer(0.3, release.set).start()
+
+    assert _imprint("Small Label") == ("Big Press", "Small Label")
+
+
+def test_only_the_first_series_waits_for_an_imprint_list_that_never_comes(ctx, monkeypatch):
+    release = threading.Event()
+    refresh = threading.Thread(target=release.wait, args=(30,), daemon=True)
+    refresh.start()
+    monkeypatch.setattr(ctx, "imprint_refresh", refresh)
+    monkeypatch.setattr(cv, "IMPRINT_WAIT_SECONDS", 0.05)
+    try:
+        assert _imprint("Small Label") == ("Small Label", None)
+        assert ctx.imprint_refresh is None and refresh.is_alive()
+    finally:
+        release.set()
+
+
+def test_series_can_be_added_when_the_imprint_list_never_loaded(tmp_path):
+    """The library sort order used to be built only after a successful download."""
+    code = """
+import sys
+from comicarr.app.core import lifecycle, runtime
+from comicarr.app.series.service import ComicSort
+
+ctx = runtime.current()
+ctx.data_dir, ctx.config_file, ctx.db_file = sys.argv[1:]
+lifecycle.initialize(ctx.config_file)
+assert ctx.publisher_imprints is None
+ComicSort(comicorder=ctx.comic_sort, imported="1")
+assert ctx.comic_sort["LastOrderID"] == "1"
+"""
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2])}
+    env.pop("DATABASE_URL", None)
+    paths = [str(tmp_path), str(tmp_path / "config.ini"), str(tmp_path / "comicarr.db")]
+    done = subprocess.run([sys.executable, "-c", code, *paths], env=env, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr[-2000:]
 
 
 @pytest.mark.parametrize("field, value", [("use_sabnzbd", False), ("SAB_HOST", None)])

@@ -30,6 +30,8 @@ from comicarr.app.common.text_dates import parse_text_date
 from comicarr.app.core import logger, runtime
 from comicarr.app.metadata.series_type import resolve_series_edition
 
+IMPRINT_WAIT_SECONDS = 15
+
 # Publisher names ComicVine reports for an imprint, and the name to file under.
 IMPRINT_MAPPING = {
     "Homage Comics": "Homage",
@@ -1329,6 +1331,12 @@ def get_imprint_volume_and_booktype(
     publisherImprint = None
 
     if series is True:
+        refresh = runtime.current().imprint_refresh
+        if not runtime.current().publisher_imprints and refresh is not None:
+            # First start: the list is still downloading, and a series saved
+            # without it would be filed under the wrong publisher. Wait once.
+            refresh.join(IMPRINT_WAIT_SECONDS)
+            runtime.current().imprint_refresh = None
         try:
             for k, v in runtime.current().publisher_imprints.items():
                 if k == "publishers":

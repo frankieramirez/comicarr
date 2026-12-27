@@ -432,12 +432,10 @@ def start_remote_checks():
     Call it after ``daemonize()``, because a fork drops threads. None of these
     touch the database, so a stop does not wait for a service that never answers.
     """
-    for name, check in (
-        ("IMPRINTS", _refresh_imprints),
-        ("SAB-VERSION", _check_sab_version),
-        ("RELEASE-TITLE", versioncheck.load_release_title),
-    ):
-        runtime.current().background_workers.start(check, name=name, daemon=True, drain=False)
+    start = runtime.current().background_workers.start
+    runtime.current().imprint_refresh = start(_refresh_imprints, name="IMPRINTS", daemon=True, drain=False)
+    start(_check_sab_version, name="SAB-VERSION", daemon=True, drain=False)
+    start(versioncheck.load_release_title, name="RELEASE-TITLE", daemon=True, drain=False)
 
 
 def daemonize():
