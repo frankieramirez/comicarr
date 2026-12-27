@@ -5340,6 +5340,10 @@ msgstr "Carregando status da atualização…"
 msgid "Loading week…"
 msgstr "Carregando semana…"
 
+#: src/components/layout/CommandPalette.tsx
+msgid "Loading your library…"
+msgstr "Carregando sua biblioteca…"
+
 #: src/components/layout/AppStatusBar.tsx
 #: src/hooks/useLibrarySummary.ts
 #: src/pages/DiscoverPage.tsx
