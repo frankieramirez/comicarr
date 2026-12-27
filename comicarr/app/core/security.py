@@ -250,6 +250,36 @@ def require_opds_auth(
     return username
 
 
+# Reading apps send the password with every page, and one bcrypt check takes
+# longer than sending the page. A match is remembered for a few minutes as a
+# keyed digest that covers the stored hash read for this request, so a changed
+# username or password never meets an old entry.
+_OPDS_VERIFIED_SECONDS = 300
+_OPDS_VERIFIED_MAX = 8
+_OPDS_VERIFIED_KEY = os.urandom(32)
+_opds_verified = {}
+_opds_verified_lock = threading.Lock()
+
+
+def _verify_opds_bcrypt(username, password, stored):
+    from comicarr.app.core import encrypted
+
+    # The password goes last: it is the only part a client can put a NUL in.
+    message = "\0".join((username, stored, password)).encode("utf-8")
+    digest = hmac.digest(_OPDS_VERIFIED_KEY, message, "sha256")
+    with _opds_verified_lock:
+        known, expires = _opds_verified.get(username, (b"", 0.0))
+    if hmac.compare_digest(known, digest) and time.monotonic() < expires:
+        return True
+    if not encrypted.verify_password(password, stored):
+        return False
+    with _opds_verified_lock:
+        if len(_opds_verified) >= _OPDS_VERIFIED_MAX:
+            _opds_verified.clear()
+        _opds_verified[username] = (digest, time.monotonic() + _OPDS_VERIFIED_SECONDS)
+    return True
+
+
 def _check_opds_credentials(credentials, ctx):
     from comicarr.app.core import encrypted
 
@@ -272,7 +302,7 @@ def _check_opds_credentials(credentials, ctx):
         raise _opds_challenge("Invalid credentials")
 
     if stored.startswith("$2b$") or stored.startswith("$2a$"):
-        if not encrypted.verify_password(password, stored):
+        if not _verify_opds_bcrypt(username, password, stored):
             raise _opds_challenge("Invalid credentials")
     elif stored.startswith("^~$z$"):
         edc = encrypted.Encryptor(stored, logon=True)
