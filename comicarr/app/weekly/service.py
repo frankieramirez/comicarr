@@ -199,6 +199,9 @@ def _number_key(value):
 
 def _annotate_manga(rows):
     """Mark manga rows whose title matches a library manga series."""
+    if not rows:
+        return []
+
     by_title = {}
     for series in weekly_queries.get_library_manga():
         names = [series.get("ComicName")] + (series.get("AlternateSearch") or "").split("##")
