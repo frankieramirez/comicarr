@@ -27,6 +27,7 @@ from urllib3.util import parse_url
 import comicarr
 from comicarr.app.common import numbers as common_numbers
 from comicarr.app.core import db, logger, runtime
+from comicarr.app.downloads import silent_hosts
 from comicarr.app.downloads.ddl import mega_public
 from comicarr.app.library import directories
 
@@ -120,6 +121,7 @@ class MegaNZ(object):
             downloaded = mega_public.download(info, self.dl_location, self._progress)
         except Exception as e:
             logger.warn("[MEGA][ERROR] %s: %s" % (getattr(e, "reason", type(e).__name__), e))
+            silent_hosts.note_failure(site, e)
             return {"success": False, "filename": filename, "path": None, "link_type_failure": site}
 
         logger.info("[MEGA] successfully downloaded %s [%s bytes]" % (downloaded.name, downloaded.size))

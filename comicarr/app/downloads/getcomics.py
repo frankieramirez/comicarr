@@ -43,6 +43,7 @@ from comicarr.app.common.remote_artifacts import (
 )
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.downloads.ddl_commands import DDLCommand, DDLCommandError
+from comicarr.app.downloads.silent_hosts import note_failure
 from comicarr.app.library import directories
 from comicarr.app.search import diagnostics as search_diagnostics
 from comicarr.app.search import service as search_service
@@ -235,14 +236,12 @@ class GC(object):
         except requests.exceptions.ConnectionError as e:
             logger.warn("[WARNING] Connection refused to DDL site, stopped by a small tank. Error returned as : %s" % e)
             if search_service.provider_unreachable(e):
-                search_service.disable_provider("DDL(GetComics)", "Connection Refused.")
+                search_service.disable_provider("DDL", "Connection Refused.")
             return "no results"
         except Exception as err:
             logger.warn("[WARNING] Unable to scrape remote site, stopped by a small tank. Error returned as : %s" % err)
             if "Unable to identify Cloudflare IUAM" in str(err):
-                search_service.disable_provider(
-                    "DDL(GetComics)", "Unable to identify Cloudflare IUAM Javascript on website"
-                )
+                search_service.disable_provider("DDL", "Unable to identify Cloudflare IUAM Javascript on website")
 
             exc_type, exc_value, exc_tb = sys.exc_info()
             filename, line_num, func_name, err_text = traceback.extract_tb(exc_tb)[-1]
@@ -532,7 +531,8 @@ class GC(object):
         title = os.path.join(runtime.current().config.CACHE_DIR, "html_cache", "getcomics-" + id)
 
         try:
-            self.loadsite(id, mainlink)
+            if self.reload_page:
+                self.loadsite(id, mainlink)
         except requests.RequestException as e:
             # The page saved when the release was grabbed lists the same mirrors.
             if not os.path.exists(title + ".html"):
@@ -1060,6 +1060,8 @@ class GC(object):
 
     # The DDL worker turns this off to get the validated commands back instead of having them queued.
     queue_commands = True
+    # Off: read the page that was saved when the release was grabbed, without asking GetComics.
+    reload_page = True
 
     def _queue_download_batch(self, item_id, mainlink, links, tmp_filename, comicinfo, packinfo):
         """Validate a GetComics batch completely before its first mutation."""
@@ -1278,10 +1280,12 @@ class GC(object):
 
         except requests.exceptions.Timeout as e:
             logger.error("[ERROR] download has timed out due to inactivity...: %s", e)
+            note_failure(link_type, e)
             return {"success": False, "filename": filename, "path": None, "link_type": link_type}
 
         except Exception as e:
             logger.error("[ERROR] %s" % e)
+            note_failure(link_type, e)
             return {"success": False, "filename": filename, "path": None, "link_type": link_type}
         finally:
             ddl_lock.release()

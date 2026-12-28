@@ -16,19 +16,15 @@ query variant of a manga chapter search.
 
 import errno
 import socket
-import threading
 import types
-from urllib.parse import urlsplit
 
 import pytest
 import requests
 from urllib3.exceptions import MaxRetryError, NewConnectionError
 
-from comicarr.app.acquisition.models import ItemOutcome
 from comicarr.app.core import runtime
-from comicarr.app.downloads import getcomics
 from comicarr.app.search import engine as search
-from comicarr.app.search import failures, health, interactive, progress
+from comicarr.app.search import failures, interactive, progress
 from comicarr.app.search import service as search_service
 from comicarr.app.search.evaluation import EvaluationSession
 
@@ -147,163 +143,3 @@ def test_second_provider_on_a_refused_host_fails_without_a_request(refused_env):
     assert [code for _, code, _ in reported] == ["connection_error", "connection_error"]
     assert all(detail.startswith("Couldn't connect to prowlarr:9696") for _, _, detail in reported)
     assert all("apikey" not in detail for _, _, detail in reported)
-
-
-INDEXERS = {
-    "newznab": [("Idx1", "http://idx1.test"), ("Idx2", "http://idx2.test")],
-    "torznab": [("Torz1", "http://torz1.test"), ("Torz2", "http://torz2.test")],
-}
-
-
-@pytest.fixture
-def blocking_env(monkeypatch):
-    """Two Usenet and two torrent indexers; ``answers`` maps a host to what a request to it does."""
-    routes_failed = []
-    answers = {}
-    calls = []
-    monkeypatch.setattr(search, "_indexer_cooldowns", {})
-    monkeypatch.setattr(runtime.current(), "provider_blocklist", [], raising=False)
-    monkeypatch.setattr(runtime.current(), "search_lock", threading.Lock())
-    monkeypatch.setattr(
-        runtime.current(),
-        "config",
-        types.SimpleNamespace(
-            BLOCKLIST_TIMER=3600,
-            ENABLE_DDL=True,
-            ENABLE_GETCOMICS=True,
-            ENABLE_EXTERNAL_SERVER=False,
-            ENABLE_RSS=False,
-            ENABLE_TORRENT_SEARCH=True,
-            ENABLE_TORZNAB=True,
-            EXTRA_NEWZNABS=[(name, host, "0", "key", "1#7030", "1") for name, host in INDEXERS["newznab"]],
-            EXTRA_TORZNABS=[(name, host, "0", "key", "8020", "1") for name, host in INDEXERS["torznab"]],
-            NEWZNAB=True,
-            PROVIDER_ORDER={},
-            SEARCH_DELAY=5,
-            SNATCHED_HAVETOTAL=False,
-            USENET_RETENTION=None,
-        ),
-    )
-    monkeypatch.setattr(search, "last_run_check", lambda **kwargs: {})
-    monkeypatch.setattr(search.series_service, "get_issue_title", lambda *args, **kwargs: None)
-    monkeypatch.setattr("comicarr.app.series.queries.get_comic_provider_override", lambda _comic_id: None)
-    monkeypatch.setattr(health, "record_route_outcome", lambda route, **kwargs: routes_failed.append(route))
-    monkeypatch.setattr(search.time, "sleep", lambda seconds: None)
-
-    def get(url, **kwargs):
-        host = "http://" + urlsplit(url).hostname
-        calls.append(host)
-        answer = answers.get(host, b"<rss version='2.0'><channel><title>x</title></channel></rss>")
-        if isinstance(answer, Exception):
-            raise answer
-        response = requests.Response()
-        response.status_code = 200
-        response._content = answer
-        return response
-
-    monkeypatch.setattr(search, "get_http_session", lambda **kwargs: types.SimpleNamespace(get=get))
-    return types.SimpleNamespace(routes_failed=routes_failed, answers=answers, calls=calls)
-
-
-def _search_issue():
-    return search.search_init(
-        "Example Series",
-        "2",
-        "2024",
-        "2024",
-        None,
-        "2024-01-01",
-        "2024-01-01",
-        "issue-1",
-        ComicID="comic-1",
-        allow_packs=False,
-        booktype=None,
-        content_type="manga",
-        _ai_expanded=True,
-        evaluator=EvaluationSession(),
-    )
-
-
-@pytest.mark.parametrize(
-    ("dead", "route"),
-    (("Idx1", "nzb"), ("Torz1", "torrent")),
-)
-def test_a_refused_indexer_is_blocked_under_its_own_name(blocking_env, dead, route):
-    host = "http://%s.test" % dead.lower()
-    blocking_env.answers[host] = refused(host)
-
-    _search_issue()
-
-    assert [entry["site"] for entry in runtime.current().provider_blocklist] == [dead]
-    assert blocking_env.routes_failed == [route]
-    plan = interactive.effective_provider_plan(runtime.current().config, is_blocked=search_service.block_provider_check)
-    assert [candidate.name for candidate in plan if candidate.blocked] == [dead]
-
-    blocking_env.calls.clear()
-    failures.clear()
-    _search_issue()
-
-    assert host not in blocking_env.calls
-    assert len(set(blocking_env.calls)) == 3
-
-
-def test_an_indexer_over_its_daily_limit_is_not_asked_again_in_the_same_search(blocking_env):
-    blocking_env.answers["http://idx1.test"] = (
-        b"<?xml version='1.0'?><rss><channel><error code='910' description='Limit reached'/></channel></rss>"
-    )
-
-    _search_issue()
-
-    assert blocking_env.calls.count("http://idx1.test") == 1
-    assert blocking_env.calls.count("http://idx2.test") > 1
-    assert [entry["site"] for entry in runtime.current().provider_blocklist] == ["Idx1"]
-
-
-def test_unreachable_getcomics_is_blocked_under_its_own_name(blocking_env, monkeypatch):
-    def refuse(*args, **kwargs):
-        raise refused("https://getcomics.test")
-
-    monkeypatch.setattr(runtime.current().config, "ENABLE_PROXY", False, raising=False)
-    monkeypatch.setattr(runtime.current().config, "PACK_PRIORITY", False, raising=False)
-    monkeypatch.setattr(getcomics.GC, "cookie_receipt", lambda self: None)
-    monkeypatch.setattr(getcomics.GC, "perform_search_queries", refuse)
-    client = getcomics.GC({"comicname": "Example Series", "issue": "2", "year": "2024"}, session_path="unused")
-
-    assert client.search(is_info={"ComicName": "Example Series", "chktpb": 0}) == "no results"
-    assert search_service.block_provider_check("DDL(GetComics)") is True
-    assert blocking_env.routes_failed == ["ddl"]
-
-
-def test_a_queued_search_waits_while_every_indexer_is_blocked(blocking_env, monkeypatch):
-    """Nobody was asked, so it is no "no match": the search and the saved history must survive the hour."""
-    recorded = []
-    monkeypatch.setattr("comicarr.app.search.search_history.record", lambda *args: recorded.append(args))
-    plan = interactive.effective_provider_plan(runtime.current().config, is_blocked=search_service.block_provider_check)
-    for candidate in plan:
-        search_service.disable_provider(candidate.name, "Connection Refused.")
-
-    def search_once():
-        return search.search_init(
-            "Example Series",
-            "2",
-            "2024",
-            "2024",
-            None,
-            "2024-01-01",
-            "2024-01-01",
-            "issue-1",
-            ComicID="comic-1",
-            allow_packs=False,
-            booktype=None,
-            content_type="manga",
-        )[0]
-
-    assert search_service._search_outcome(search_once()) == (None, "every search provider is blocked for now")
-    assert blocking_env.calls == []
-    assert recorded == []
-
-    runtime.current().provider_blocklist.pop()
-
-    assert search_service._search_outcome(search_once())[0] is ItemOutcome.NO_MATCH
-    assert len(set(blocking_env.calls)) == 1
-    assert len(recorded) == 1

@@ -90,6 +90,11 @@ from comicarr.app.series import service as series_service
 _indexer_cooldowns = {}
 _indexer_cooldown_lock = Lock()
 
+# Recorded on a queued search that no provider answered because of a rate limit.
+RATE_LIMITED_REASON = "not searched: search providers are rate limited"
+# Recorded on a queued search while every provider is blocked after an error.
+PROVIDERS_BLOCKED_REASON = "not searched: search providers are blocked for now"
+
 
 def _indexer_cooling_down(key, provider):
     with _indexer_cooldown_lock:
@@ -172,7 +177,7 @@ def _rss_result_log_summary(result):
 
 
 def _issue_search_summary(
-    comic_name, issue_number, series_year, providers_tried, modes, names_tried=(), found_via=None
+    comic_name, issue_number, series_year, providers_tried, modes, names_tried=(), found_via=None, rate_limited=False
 ):
     """One INFO line for an issue search: outcome, modes, providers, and the alternate names searched."""
     year_bit = " (%s)" % series_year if series_year else ""
@@ -185,6 +190,8 @@ def _issue_search_summary(
     names_bit = "; names: %s" % ", ".join(alternates) if alternates else ""
     if found_via is not None:
         return "[SEARCH] %s: found via %s after %s%s" % (target, found_via, mode_bit, names_bit)
+    if rate_limited:
+        return "[SEARCH] %s: %s (%s)" % (target, RATE_LIMITED_REASON, ", ".join(providers_tried))
     if not providers_tried:
         return "[SEARCH] %s: no match after %s (no providers tried)%s" % (target, mode_bit, names_bit)
     return "[SEARCH] %s: no match after %s across %s provider(s) (%s)%s" % (
@@ -230,6 +237,23 @@ def get_http_session(*, indexer=False):
 _no_retry_http_session = None
 
 _UNFILTERED_SERIES_PASS = contextvars.ContextVar("unfiltered_series_pass", default=False)
+
+_ONLY_PROVIDER = contextvars.ContextVar("only_provider", default=None)
+
+
+@contextmanager
+def only_provider(name):
+    """Scope a search to the enabled provider called ``name``; None asks them all.
+
+    Such a search is one provider's share of a larger one, so it does not
+    replace the issue's search history.
+    """
+
+    token = _ONLY_PROVIDER.set(name)
+    try:
+        yield
+    finally:
+        _ONLY_PROVIDER.reset(token)
 
 
 def unfiltered_pass_active():
@@ -295,21 +319,24 @@ def search_init(*args, **kwargs):
     evaluator = kwargs.get("evaluator") or EvaluationSession()
     kwargs["evaluator"] = evaluator
     evaluator.take_observed()
-    result = None
+    not_searched = False
     try:
         result = _search_init(*args, **kwargs)
+        not_searched = isinstance(result[0], dict) and bool(
+            result[0].get("rate_limited") or result[0].get("providers_blocked")
+        )
         return result
     finally:
-        # Nobody was asked, so the last real search stays on the issue page.
-        if not (result and isinstance(result[0], dict) and result[0].get("providers_blocked")):
-            _record_search_history(args, kwargs, evaluator)
+        _record_search_history(args, kwargs, evaluator, not_searched)
 
 
-def _record_search_history(args, kwargs, evaluator):
+def _record_search_history(args, kwargs, evaluator, not_searched=False):
+    if _ONLY_PROVIDER.get() is not None:
+        return
     try:
         issue_id = kwargs.get("IssueID") if "IssueID" in kwargs else (args[7] if len(args) > 7 else None)
         observed = evaluator.take_observed()
-        if kwargs.get("rsschecker") and not observed:
+        if (kwargs.get("rsschecker") or not_searched) and not observed:
             return
         from comicarr.app.search import search_history
 
@@ -417,8 +444,11 @@ def _search_init(
     findit = {}
     findit["status"] = False
 
+    if provider_list["totalproviders"] == 0 and _ONLY_PROVIDER.get() is not None:
+        logger.fdebug("[SEARCH] %s cannot be asked for %s right now." % (_ONLY_PROVIDER.get(), ComicName))
+        return findit, None
     if provider_list["totalproviders"] == 0 and provider_list.get("blocked"):
-        logger.info("[SEARCH] Not searching for %s: every search provider for it is blocked for now." % ComicName)
+        logger.info("[SEARCH] %s: %s" % (ComicName, PROVIDERS_BLOCKED_REASON))
         findit["providers_blocked"] = True
         return findit, None
     if provider_list["totalproviders"] == 0 and provider_list.get("series_override"):
@@ -482,6 +512,8 @@ def _search_init(
     findcomiciss, c_number = get_findcomiciss(IssueNumber)
 
     providers_tried = []
+    provider_answered = False
+    rate_limited = False
     search_modes_used = []
     names_tried = []
 
@@ -588,10 +620,7 @@ def _search_init(
                 if checked_once:
                     if prov_order[prov_count] in checked_once:
                         break
-                # Blocks are saved under the configured name, without the kind prefix.
-                provider_blocked = search_service.block_provider_check(
-                    re.sub("^(?:newznab|torznab): ", "", prov_order[prov_count])
-                )
+                provider_blocked = search_service.block_provider_check(prov_order[prov_count])
                 if provider_blocked:
                     logger.warn("provider blocked. Ignoring search on this provider.")
                     break
@@ -766,6 +795,12 @@ def _search_init(
                         scarios["unaltered_ComicName"] = xx["unaltered_ComicName"]
                         findit = search_the_matrix(scarios)
                         logger.fdebug("findit: %s" % (findit,))
+                        if searchmode == "api":
+                            # The rss pass reads stored entries, so it asks no provider.
+                            if findit.pop("rate_limited", False):
+                                rate_limited = True
+                            elif not findit.get("provider_failed"):
+                                provider_answered = True
                         if findit["status"] is True:
                             logger.fdebug("findit = found!")
                             break
@@ -873,15 +908,24 @@ def _search_init(
         return findit, found_prov
     else:
         logger.fdebug("findit: %s" % findit)
+        not_searched = rate_limited and not provider_answered
+        if not_searched:
+            findit["rate_limited"] = True
         if manualsearch is None:
             logger.info(
                 _issue_search_summary(
-                    ComicName, IssueNumber, SeriesYear, providers_tried, search_modes_used, names_tried
+                    ComicName,
+                    IssueNumber,
+                    SeriesYear,
+                    providers_tried,
+                    search_modes_used,
+                    names_tried,
+                    rate_limited=not_searched,
                 )
             )
         else:
             logger.fdebug("Could not find issue doing a manual search via : %s" % searchmode)
-        if not _ai_expanded and ComicID is not None:
+        if not _ai_expanded and ComicID is not None and not not_searched:
             try:
                 from comicarr.app.ai.search_expansion import (
                     expand_search_queries,
@@ -963,6 +1007,9 @@ def provider_order(initial_run=False, comic_id=None):
     plan = effective_provider_plan(
         runtime.current().config, is_blocked=search_service.block_provider_check, override=override
     )
+    only = _ONLY_PROVIDER.get()
+    if only is not None:
+        plan = [candidate for candidate in plan if candidate.name == only]
     tor_candidates = [
         candidate for candidate in plan if candidate.kind in {"torznab", "torrent"} and not candidate.blocked
     ]
@@ -1175,6 +1222,7 @@ def NZB_SEARCH(
         elif provider_stat["type"] == "newznab":
             indexer_key = ("newznab", host_newznab.rstrip("/"))
         if indexer_key is not None and _indexer_cooling_down(indexer_key, tmpprov):
+            foundc["rate_limited"] = True
             return foundc
         if indexer_key is not None:
             remembered = search_failures.unreachable(indexer_key[1])
@@ -1457,6 +1505,7 @@ def NZB_SEARCH(
                         )
                         if r.status_code == 429:
                             _cool_down_indexer(indexer_key, tmpprov, r.headers.get("Retry-After"))
+                            is_info["foundc"]["rate_limited"] = True
                             break
                         r.raise_for_status()
                     except requests.exceptions.Timeout as e:
@@ -1476,7 +1525,7 @@ def NZB_SEARCH(
                         )
                         unreachable = search_service.provider_unreachable(e)
                         if unreachable:
-                            search_service.disable_provider(nzbprov, "Connection Refused.")
+                            search_service.disable_provider(tmpprov, "Connection Refused.")
                         is_info["foundc"]["status"] = False
                         is_info["foundc"]["provider_failed"] = True
                         message = search_failures.describe(e, findurl)
@@ -1489,7 +1538,7 @@ def NZB_SEARCH(
                             % (nzbprov, redact_sensitive_text(e, secrets=(apikey,)))
                         )
                         if search_service.provider_unreachable(e):
-                            search_service.disable_provider(nzbprov, "Connection Refused.")
+                            search_service.disable_provider(tmpprov, "Connection Refused.")
                             logger.warn("Aborting search due to Provider unavailability")
                         else:
                             logger.warn(
@@ -1567,7 +1616,8 @@ def NZB_SEARCH(
                             )
                             if verified_matches["feed"]["error"]["code"] == "910":
                                 logger.warn("DAILY API limit reached. Disabling %s" % tmpprov)
-                                search_service.disable_provider(nzbprov, "API Limit reached")
+                                search_service.disable_provider(tmpprov, "API Limit reached")
+                                is_info["foundc"]["rate_limited"] = True
                                 verified_matches = "no results"
                                 is_info["foundc"]["status"] = False
                             else:

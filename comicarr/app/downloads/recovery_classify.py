@@ -652,6 +652,11 @@ def _resolve_downloader(row, payload=None):
     return "nzb"
 
 
+def asks_download_client(row):
+    """Whether classifying this row asks a torrent or usenet client."""
+    return str(_resolve_downloader(row)).lower() != "ddl"
+
+
 def classify_details(row, probes=None, payload=None, keep_history=False):
     """Classify one open journal row and return completion evidence.
 

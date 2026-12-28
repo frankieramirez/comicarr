@@ -385,33 +385,52 @@ def test_route_outcome_round_trips_sanitized_failure_history(tmp_path):
     assert "secret" not in result["routes"]["nzb"]["last_error"]
 
 
-def test_a_saved_block_only_closes_a_route_with_one_indexer(tmp_path):
-    """The saved row names no indexer, so after a restart it says nothing about the others."""
-    second = ["Second", "https://second.test", "1", "key", "", "1"]
-    config = _config(tmp_path)
-    saved = {"nzb": {"next_run_timestamp": time.time() + 60, "last_error": "Connection Refused."}}
-
-    alone = health.build_route_readiness(config, route_history=saved)["nzb"]
-    config.EXTRA_NEWZNABS.append(second)
-    shared = health.build_route_readiness(config, route_history=saved)["nzb"]
-
-    assert (alone["ready"], alone["reason"]) == (False, "providers_temporarily_blocked")
-    assert (shared["ready"], shared["blocked"]) == (True, True)
-
-
-def test_a_route_closes_only_when_every_enabled_indexer_is_blocked(tmp_path):
-    config = _config(tmp_path)
+def _second_indexer(config):
     config.EXTRA_NEWZNABS.append(["Second", "https://second.test", "1", "key", "", "1"])
-    stats = [{"provider": "Removed indexer", "type": "newznab", "active": False, "lastrun": 100, "hits": 1}]
-    blocks = [{"site": "Indexer", "resume": time.time() + 60}]
+    return config
 
-    one = health.build_route_readiness(config, provider_stats=stats, provider_blocklist=blocks)["nzb"]
-    blocks.append({"site": "Second", "resume": time.time() + 60})
-    both = health.build_route_readiness(config, provider_stats=stats, provider_blocklist=blocks)["nzb"]
 
-    assert one["ready"] is True
+def _nzb_after(config, *sites):
+    """The Usenet route once a search has blocked ``sites``, as ``disable_provider`` saves it."""
+    resume = time.time() + 60
+    return health.build_route_readiness(
+        config,
+        provider_blocklist=[{"site": site, "resume": resume} for site in sites],
+        route_history={"nzb": {"next_run_timestamp": resume, "last_error": "Connection Refused."}},
+    )["nzb"]
+
+
+def test_one_dead_indexer_does_not_close_the_route_of_the_others(tmp_path):
+    config = _second_indexer(_config(tmp_path))
+
+    one = _nzb_after(config, "Indexer (newznab)")
+    both = _nzb_after(config, "Indexer (newznab)", "Second (newznab)")
+
+    assert (one["ready"], one["reason"]) == (True, "ready")
     assert [item["blocked"] for item in one["providers"]] == [True, False]
     assert (both["ready"], both["reason"]) == (False, "providers_temporarily_blocked")
+
+
+@pytest.mark.parametrize("site", ("Torrents (torznab)", "DDL"))
+def test_a_dead_torrent_indexer_or_getcomics_does_not_close_usenet(tmp_path, site):
+    """Both are booked on the Usenet route, because their label names no other one."""
+    route = _nzb_after(_config(tmp_path), site)
+
+    assert (route["ready"], route["blocked"]) == (True, False)
+
+
+def test_the_only_indexer_still_closes_its_route(tmp_path):
+    assert _nzb_after(_config(tmp_path), "Indexer (newznab)")["reason"] == "providers_temporarily_blocked"
+
+
+def test_after_a_restart_a_saved_block_only_closes_a_route_with_one_indexer(tmp_path):
+    config = _config(tmp_path)
+
+    alone = _nzb_after(config)
+    shared = _nzb_after(_second_indexer(config))
+
+    assert (alone["ready"], alone["reason"]) == (False, "providers_temporarily_blocked")
+    assert (shared["ready"], shared["blocked"]) == (True, False)
 
 
 def test_route_precheck_skips_summaries_and_rechecks_maintenance(tmp_path, monkeypatch):

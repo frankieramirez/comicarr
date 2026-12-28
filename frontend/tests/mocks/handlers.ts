@@ -560,6 +560,16 @@ export const handlers = [
     HttpResponse.json({ candidates: [], query: "" }),
   ),
 
+  http.get("/api/import/library", () =>
+    HttpResponse.json({
+      waiting: 0,
+      added: 0,
+      stopped: 0,
+      failed: 0,
+      failures: [],
+    }),
+  ),
+
   http.get("/api/import/comic/progress", () =>
     HttpResponse.json({
       status: null,
