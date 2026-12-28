@@ -26,6 +26,7 @@ import time
 import traceback
 from collections.abc import Mapping
 from contextlib import contextmanager
+from functools import partial
 
 from sqlalchemy import select
 
@@ -212,6 +213,164 @@ def _report_refresh_failed(comicid, comicname, seriesyear):
         )
     except Exception as emit_err:
         logger.fdebug("[ACTIVITY] refresh.failed emit skipped: %s" % emit_err)
+
+
+def _replace_issue_rows(conn, ComicID, chkstatus, iss_list, lastupdated, pause_status):
+    """Swap a series' issues for the ones just fetched, and put back what ``iss_list`` had for them.
+
+    Everything goes through ``conn``: another connection would neither see these
+    rows nor, on SQLite, be allowed to write. The caller commits once, so a
+    refresh that stops half way leaves the series as it was.
+    """
+    logger.fdebug("Deleting all old issue data to make sure new data is clean...")
+    conn.execute(issues.delete().where(issues.c.ComicID == ComicID))
+    conn.execute(annuals.delete().where(annuals.c.ComicID == ComicID))
+    add.store_issue_rows(chkstatus["issuedata"], nostatus="True", serieslast_updated=lastupdated, conn=conn)
+    if chkstatus["anndata"] is not None:
+        add.add_manual_annual(annchk=chkstatus["anndata"], conn=conn)
+
+    issues_new = list(conn.execute(select(issues).where(issues.c.ComicID == ComicID)).mappings())
+    ann_list = []
+    if runtime.current().config.ANNUALS_ON:
+        annuals_list = list(conn.execute(select(annuals).where(annuals.c.ComicID == ComicID)).mappings())
+        ann_list += annuals_list
+        issues_new += annuals_list
+
+    logger.fdebug("Attempting to put the Status' back how they were.")
+    icount = 0
+    restored = {"issues": [], "annuals": []}
+    new_rows = {}
+    for row in issues_new:
+        new_rows.setdefault(row["IssueID"], []).append(row)
+    nowdate = datetime.datetime.now()
+    now_week = datetime.datetime.strftime(nowdate, "%Y%U")
+    for issue in iss_list:
+        for issuenew in new_rows.get(issue["IssueID"], ()):
+            try:
+                if issuenew["IssueID"] == issue["IssueID"]:
+                    newVAL = None
+                    ctrlVAL = {"IssueID": issue["IssueID"]}
+                    if any([issuenew["Status"] != issue["Status"], issue["IssueDate_Edit"] is not None]):
+                        if issuenew["Status"] is None and (
+                            issue["Status"] == "Downloaded" or issue["Status"] == "Archived"
+                        ):
+                            newVAL = {
+                                "Location": issue["Location"],
+                                "ComicSize": issue["ComicSize"],
+                                "Status": issue["Status"],
+                            }
+                        elif issuenew["Status"] == "Downloaded" or issue["Status"] == "Snatched":
+                            newVAL = {"Location": issue["Location"], "ComicSize": issue["ComicSize"]}
+                            if issuenew["Status"] == "Downloaded":
+                                newVAL["Status"] = issuenew["Status"]
+                            else:
+                                newVAL["Status"] = issue["Status"]
+
+                        elif issue["Status"] == "Archived":
+                            newVAL = {
+                                "Status": issue["Status"],
+                                "Location": issue["Location"],
+                                "ComicSize": issue["ComicSize"],
+                            }
+                        else:
+                            newVAL = {"Status": issue["Status"]}
+
+                    intent = _explicit_intent(issue)
+                    if intent is None and all([issuenew["Status"] is None, issue["Status"] == "Skipped"]):
+                        if issuenew["ReleaseDate"] == "0000-00-00":
+                            dk = re.sub("-", "", issue["IssueDate"]).strip()
+                        else:
+                            dk = re.sub("-", "", issuenew["ReleaseDate"]).strip()
+                        if dk == "00000000":
+                            logger.warn(
+                                "Issue Data is invalid for Issue Number %s. Marking this issue as Skipped"
+                                % issue["Issue_Number"]
+                            )
+                            newVAL = {"Status": "Skipped"}
+                        else:
+                            datechk = datetime.datetime.strptime(dk, "%Y%m%d")
+                            issue_week = datetime.datetime.strftime(datechk, "%Y%U")
+                            if pause_status is True:
+                                newVAL = {"Status": issue["Status"]}
+                                logger.fdebug(
+                                    "[PAUSE-CATCH-STATUS] Series is Paused - keeping status of %s for #%s"
+                                    % (issue["Status"], issue["Issue_Number"])
+                                )
+                            else:
+                                if runtime.current().config.AUTOWANT_ALL:
+                                    newVAL = {"Status": "Wanted"}
+                                elif issue_week >= now_week and runtime.current().config.AUTOWANT_UPCOMING:
+                                    logger.fdebug("Issue_week: %s -- now_week: %s" % (issue_week, now_week))
+                                    logger.fdebug("Issue date [%s] is in/beyond current week - marking as Wanted." % dk)
+                                    newVAL = {"Status": "Wanted"}
+                                elif all(
+                                    [
+                                        int(re.sub("-", "", lastupdated).strip()) < int(dk),
+                                        runtime.current().config.AUTOWANT_UPCOMING is True,
+                                    ]
+                                ):
+                                    logger.info("Autowant upcoming triggered for issue #%s" % issuenew["Issue_Number"])
+                                    newVAL = {"Status": "Wanted"}
+                                else:
+                                    newVAL = {"Status": "Skipped"}
+
+                    if intent is not None:
+                        # The refresh deletes and re-inserts the rows; carry the
+                        # user's own Want/Skip/Ignore over instead of re-deriving it.
+                        if newVAL is None:
+                            newVAL = {"Status": issue["Status"]}
+                        newVAL["AcquisitionIntent"] = intent
+
+                    if newVAL is not None:
+                        if issue["IssueDate_Edit"] is not None:
+                            if issue["IssueDate_Edit"] == "0000-00-00":
+                                logger.fdebug(
+                                    "[#%s] Reverting previously edited Issue Date and replacing with CV Issue Date."
+                                    % issue["Issue_Number"]
+                                )
+                                newVAL["IssueDate"] = issue["IssueDate"]
+                                newVAL["IssueDate_Edit"] = None
+                            else:
+                                if issue["IssueDate_Edit"].endswith("s"):
+                                    issue_type = "store"
+                                    newVAL["ReleaseDate"] = issue["ReleaseDate"]
+                                else:
+                                    issue_type = "cover"
+                                    newVAL["IssueDate"] = issue["IssueDate"]
+                                logger.fdebug(
+                                    "[#%s] Detected manually edited %s Issue Date."
+                                    % (issue_type, issue["Issue_Number"])
+                                )
+                                logger.fdebug(
+                                    "new value : "
+                                    + str(issue["IssueDate"])
+                                    + " ... cv value : "
+                                    + str(issuenew["IssueDate"])
+                                )
+                                newVAL["IssueDate_Edit"] = issue["IssueDate_Edit"]
+
+                        if any(d["IssueID"] == str(issue["IssueID"]) for d in ann_list):
+                            logger.fdebug(
+                                "annual detected for " + str(issue["IssueID"]) + " #: " + str(issue["Issue_Number"])
+                            )
+                            restored["annuals"].append((newVAL, ctrlVAL))
+                        else:
+                            restored["issues"].append((newVAL, ctrlVAL))
+                        icount += 1
+                        break
+            except (RuntimeError, TypeError, ValueError, OSError) as e:
+                logger.warn("Something is out of whack somewhere with the series: %s" % e)
+            except:
+                logger.warn("Unexpected Error: %s" % sys.exc_info()[0])
+                raise
+    for table_name, pairs in restored.items():
+        # Rows that set the same columns share a statement. These rows are all stored
+        # already, so their order matters only when one is written twice.
+        if len({key["IssueID"] for _, key in pairs}) == len(pairs):
+            pairs.sort(key=lambda pair: tuple(pair[0]))
+        db.upsert_many_conn(conn, table_name, pairs)
+
+    return icount
 
 
 def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
@@ -457,166 +616,20 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                     chkstatus = add.reload_series(
                         ComicID, mismatch, calledfrom="dbupdate", annload=annload, csyear=csyear, fixed_type=fixed_type
                     )
-                    if chkstatus["status"] == "complete":
-                        logger.fdebug("Deleting all old issue data to make sure new data is clean...")
-                        with db.get_engine().begin() as conn:
-                            conn.execute(issues.delete().where(issues.c.ComicID == ComicID))
-                            conn.execute(annuals.delete().where(annuals.c.ComicID == ComicID))
-                        add.store_issue_rows(chkstatus["issuedata"], nostatus="True", serieslast_updated=lastupdated)
-                        if chkstatus["anndata"] is not None:
-                            add.add_manual_annual(annchk=chkstatus["anndata"])
-                    else:
+                    if chkstatus["status"] != "complete":
                         _report_refresh_failed(ComicID, ComicName, dspyear)
                         return
 
-                    issues_new = db.select_all(select(issues).where(issues.c.ComicID == ComicID))
-                    ann_list = []
-                    if runtime.current().config.ANNUALS_ON:
-                        annuals_list = db.select_all(select(annuals).where(annuals.c.ComicID == ComicID))
-                        ann_list += annuals_list
-                        issues_new += annuals_list
-
-                    logger.fdebug("Attempting to put the Status' back how they were.")
-                    icount = 0
-                    nowdate = datetime.datetime.now()
-                    now_week = datetime.datetime.strftime(nowdate, "%Y%U")
-                    for issue in iss_list:
-                        for issuenew in issues_new:
-                            try:
-                                if issuenew["IssueID"] == issue["IssueID"]:
-                                    newVAL = None
-                                    ctrlVAL = {"IssueID": issue["IssueID"]}
-                                    if any(
-                                        [issuenew["Status"] != issue["Status"], issue["IssueDate_Edit"] is not None]
-                                    ):
-                                        if issuenew["Status"] is None and (
-                                            issue["Status"] == "Downloaded" or issue["Status"] == "Archived"
-                                        ):
-                                            newVAL = {
-                                                "Location": issue["Location"],
-                                                "ComicSize": issue["ComicSize"],
-                                                "Status": issue["Status"],
-                                            }
-                                        elif issuenew["Status"] == "Downloaded" or issue["Status"] == "Snatched":
-                                            newVAL = {"Location": issue["Location"], "ComicSize": issue["ComicSize"]}
-                                            if issuenew["Status"] == "Downloaded":
-                                                newVAL["Status"] = issuenew["Status"]
-                                            else:
-                                                newVAL["Status"] = issue["Status"]
-
-                                        elif issue["Status"] == "Archived":
-                                            newVAL = {
-                                                "Status": issue["Status"],
-                                                "Location": issue["Location"],
-                                                "ComicSize": issue["ComicSize"],
-                                            }
-                                        else:
-                                            newVAL = {"Status": issue["Status"]}
-
-                                    intent = _explicit_intent(issue)
-                                    if intent is None and all(
-                                        [issuenew["Status"] is None, issue["Status"] == "Skipped"]
-                                    ):
-                                        if issuenew["ReleaseDate"] == "0000-00-00":
-                                            dk = re.sub("-", "", issue["IssueDate"]).strip()
-                                        else:
-                                            dk = re.sub("-", "", issuenew["ReleaseDate"]).strip()
-                                        if dk == "00000000":
-                                            logger.warn(
-                                                "Issue Data is invalid for Issue Number %s. Marking this issue as Skipped"
-                                                % issue["Issue_Number"]
-                                            )
-                                            newVAL = {"Status": "Skipped"}
-                                        else:
-                                            datechk = datetime.datetime.strptime(dk, "%Y%m%d")
-                                            issue_week = datetime.datetime.strftime(datechk, "%Y%U")
-                                            if pause_status is True:
-                                                newVAL = {"Status": issue["Status"]}
-                                                logger.fdebug(
-                                                    "[PAUSE-CATCH-STATUS] Series is Paused - keeping status of %s for #%s"
-                                                    % (issue["Status"], issue["Issue_Number"])
-                                                )
-                                            else:
-                                                if runtime.current().config.AUTOWANT_ALL:
-                                                    newVAL = {"Status": "Wanted"}
-                                                elif (
-                                                    issue_week >= now_week
-                                                    and runtime.current().config.AUTOWANT_UPCOMING
-                                                ):
-                                                    logger.fdebug(
-                                                        "Issue_week: %s -- now_week: %s" % (issue_week, now_week)
-                                                    )
-                                                    logger.fdebug(
-                                                        "Issue date [%s] is in/beyond current week - marking as Wanted."
-                                                        % dk
-                                                    )
-                                                    newVAL = {"Status": "Wanted"}
-                                                elif all(
-                                                    [
-                                                        int(re.sub("-", "", lastupdated).strip()) < int(dk),
-                                                        runtime.current().config.AUTOWANT_UPCOMING is True,
-                                                    ]
-                                                ):
-                                                    logger.info(
-                                                        "Autowant upcoming triggered for issue #%s"
-                                                        % issuenew["Issue_Number"]
-                                                    )
-                                                    newVAL = {"Status": "Wanted"}
-                                                else:
-                                                    newVAL = {"Status": "Skipped"}
-
-                                    if intent is not None:
-                                        # The refresh deletes and re-inserts the rows; carry the
-                                        # user's own Want/Skip/Ignore over instead of re-deriving it.
-                                        if newVAL is None:
-                                            newVAL = {"Status": issue["Status"]}
-                                        newVAL["AcquisitionIntent"] = intent
-
-                                    if newVAL is not None:
-                                        if issue["IssueDate_Edit"] is not None:
-                                            if issue["IssueDate_Edit"] == "0000-00-00":
-                                                logger.fdebug(
-                                                    "[#%s] Reverting previously edited Issue Date and replacing with CV Issue Date."
-                                                    % issue["Issue_Number"]
-                                                )
-                                                newVAL["IssueDate"] = issue["IssueDate"]
-                                                newVAL["IssueDate_Edit"] = None
-                                            else:
-                                                if issue["IssueDate_Edit"].endswith("s"):
-                                                    issue_type = "store"
-                                                    newVAL["ReleaseDate"] = issue["ReleaseDate"]
-                                                else:
-                                                    issue_type = "cover"
-                                                    newVAL["IssueDate"] = issue["IssueDate"]
-                                                logger.fdebug(
-                                                    "[#%s] Detected manually edited %s Issue Date."
-                                                    % (issue_type, issue["Issue_Number"])
-                                                )
-                                                logger.fdebug(
-                                                    "new value : "
-                                                    + str(issue["IssueDate"])
-                                                    + " ... cv value : "
-                                                    + str(issuenew["IssueDate"])
-                                                )
-                                                newVAL["IssueDate_Edit"] = issue["IssueDate_Edit"]
-
-                                        if any(d["IssueID"] == str(issue["IssueID"]) for d in ann_list):
-                                            logger.fdebug(
-                                                "annual detected for "
-                                                + str(issue["IssueID"])
-                                                + " #: "
-                                                + str(issue["Issue_Number"])
-                                            )
-                                            db.upsert("annuals", newVAL, ctrlVAL)
-                                        else:
-                                            db.upsert("issues", newVAL, ctrlVAL)
-                                        icount += 1
-                                        break
-                            except (RuntimeError, TypeError, ValueError, OSError) as e:
-                                logger.warn("Something is out of whack somewhere with the series: %s" % e)
-                            except:
-                                logger.warn("Unexpected Error: %s" % sys.exc_info()[0])
-                                raise
+                    icount = db.run_transaction(
+                        partial(
+                            _replace_issue_rows,
+                            ComicID=ComicID,
+                            chkstatus=chkstatus,
+                            iss_list=iss_list,
+                            lastupdated=lastupdated,
+                            pause_status=pause_status,
+                        )
+                    )
 
                     logger.info(
                         "In the process of converting the data to CV, I changed the status of "
@@ -631,6 +644,7 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                     )
 
                     newiss = []
+                    now_week = datetime.datetime.now().strftime("%Y%U")
 
                     for iss in issuesnew:
                         if iss["ReleaseDate"] == "0000-00-00":
@@ -667,7 +681,7 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                                         runtime.current().config.AUTOWANT_UPCOMING is True,
                                     ]
                                 ):
-                                    logger.info("Autowant upcoming triggered for issue #%s" % issue["Issue_Number"])
+                                    logger.info("Autowant upcoming triggered for issue #%s" % iss["Issue_Number"])
                                     newstatus = "Wanted"
                                 else:
                                     logger.info("setting to Skipped")
@@ -733,14 +747,14 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
 
                             newiss.append({"IssueID": ann["IssueID"], "Status": newstatus, "Annual": True})
 
-                    if len(newiss) > 0:
+                    with db.UpsertBatch("issues") as issue_batch, db.UpsertBatch("annuals") as annual_batch:
                         for newi in newiss:
                             ctrlVAL = {"IssueID": newi["IssueID"]}
                             newVAL = {"Status": newi["Status"]}
                             if newi["Annual"]:
-                                db.upsert("annuals", newVAL, ctrlVAL)
+                                annual_batch.add(newVAL, ctrlVAL)
                             else:
-                                db.upsert("issues", newVAL, ctrlVAL)
+                                issue_batch.add(newVAL, ctrlVAL)
 
                     logger.info(
                         "I have added " + str(len(newiss)) + " new issues for this series that were not present before."

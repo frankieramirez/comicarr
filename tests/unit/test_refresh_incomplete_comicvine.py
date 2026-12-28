@@ -23,13 +23,15 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, select
+from sqlalchemy.exc import OperationalError
 
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import annuals, comics, issues, metadata
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.series import comic_add, folder_rescan, watchlist_refresh
 from comicarr.app.series import service as series_service
+from tests.query_count import count_statements
 
 SERIES, ANNUAL = "7001", "7002"
 RATE_LIMITED = (
@@ -226,6 +228,73 @@ def test_a_complete_refresh_keeps_every_status(library):
 
     assert library.statuses() == {"Archived": 250}
     assert library.statuses(annuals) == {"Archived": 2}, "an annual ComicVine's search does not list is still known"
+    assert library.emit.call_args.args[:2] == ("refresh", "succeeded")
+
+
+def test_a_refresh_does_not_write_each_issue_on_its_own(library):
+    with library.engine.begin() as conn:
+        skipped = issues.c.IssueID.like("%5")
+        conn.execute(issues.update().where(skipped).values(Status="Skipped", AcquisitionIntent="skipped"))
+        conn.execute(issues.update().where(~skipped).values(Location="a.cbz", ComicSize="9"))
+
+    with count_statements(library.engine) as sql:
+        library.refresh()
+
+    assert library.statuses() == {"Archived": 225, "Skipped": 25}
+    with library.engine.connect() as conn:
+        kept = conn.execute(select(issues.c.Location, issues.c.AcquisitionIntent).order_by(issues.c.IssueID)).all()
+    assert kept == [(None, "skipped") if n % 10 == 5 else ("a.cbz", None) for n in range(1, 251)]
+    writes = [stmt for stmt in sql.statements if not stmt.startswith("SELECT")]
+    assert len(writes) < 25, "250 issues are written in groups"
+
+
+class _Killed(BaseException):
+    """The process is gone: no handler for an ordinary error may run."""
+
+
+def _stop_at_write(engine, number, error):
+    """Raise ``error`` before the ``number``-th write to the issues or annuals from now on, once."""
+    writes = []
+
+    def stop(_conn, _cursor, statement, *_args):
+        if statement.startswith(("INSERT INTO issues", "INSERT INTO annuals", "DELETE FROM")):
+            writes.append(statement)
+            if len(writes) == number:
+                raise error
+
+    event.listen(engine, "before_cursor_execute", stop)
+    return writes, lambda: event.remove(engine, "before_cursor_execute", stop)
+
+
+def test_a_refresh_stopped_half_way_leaves_the_issues_as_they_were(library):
+    library.add_annuals()
+    writes, unhook = _stop_at_write(library.engine, 0, None)
+    library.refresh()
+    unhook()
+    assert sum(stmt.startswith("DELETE") for stmt in writes) == 2
+
+    for number in range(1, len(writes) + 1):
+        _, unhook = _stop_at_write(library.engine, number, _Killed())
+        with pytest.raises(_Killed):
+            library.refresh()
+        unhook()
+
+        assert library.statuses() == {"Archived": 250}, "stopped at write %d" % number
+        assert library.statuses(annuals) == {"Archived": 2}, "stopped at write %d" % number
+
+
+@pytest.mark.parametrize("message", ["database is locked", "Deadlock found when trying to get lock"])
+def test_a_refresh_the_database_undoes_is_stored_again_from_the_start(library, monkeypatch, message):
+    library.add_annuals()
+    slept = []
+    monkeypatch.setattr(db.time, "sleep", slept.append)
+    _stop_at_write(library.engine, 5, OperationalError("INSERT", None, Exception(message)))
+
+    library.refresh()
+
+    assert slept == [1]
+    assert library.statuses() == {"Archived": 250}
+    assert library.statuses(annuals) == {"Archived": 2}
     assert library.emit.call_args.args[:2] == ("refresh", "succeeded")
 
 

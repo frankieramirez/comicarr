@@ -73,21 +73,8 @@ def _row(table, column, value):
     return db.select_one(select(table).where(column == value))
 
 
-@pytest.mark.parametrize(
-    "nostatus, expected",
-    [
-        ("True", ["Downloaded", None, "None", None]),
-        ("False", ["Downloaded", "Skipped", "Skipped", "Wanted"]),
-    ],
-)
-def test_storing_issue_metadata_reads_only_statuses_it_will_use(library, nostatus, expected):
-    with library.begin() as conn:
-        conn.execute(
-            issues.insert(),
-            [{"IssueID": str(i), "Status": status} for i, status in enumerate(["Downloaded", None, "None"])],
-        )
-
-    rows = [
+def _issue_data(count):
+    return [
         {
             "ComicID": "123",
             "ComicName": "Example",
@@ -103,8 +90,25 @@ def test_storing_issue_metadata_reads_only_statuses_it_will_use(library, nostatu
             "ImageURL": None,
             "ImageURL_ALT": None,
         }
-        for i in range(4)
+        for i in range(count)
     ]
+
+
+@pytest.mark.parametrize(
+    "nostatus, expected",
+    [
+        ("True", ["Downloaded", None, "None", None]),
+        ("False", ["Downloaded", "Skipped", "Skipped", "Wanted"]),
+    ],
+)
+def test_storing_issue_metadata_reads_only_statuses_it_will_use(library, nostatus, expected):
+    with library.begin() as conn:
+        conn.execute(
+            issues.insert(),
+            [{"IssueID": str(i), "Status": status} for i, status in enumerate(["Downloaded", None, "None"])],
+        )
+
+    rows = _issue_data(4)
     # A repeated ID must see the first insert's status, even when this row is paused.
     rows.append(dict(rows[-1], SeriesStatus="Paused"))
     with count_statements(library) as sql:
@@ -115,8 +119,63 @@ def test_storing_issue_metadata_reads_only_statuses_it_will_use(library, nostatu
     assert all(row["IssueName"] == "Updated" for row in stored)
     assert bool(stored[-1]["DateAdded"]) == (nostatus == "False")
     reads = [stmt for stmt in sql.statements if stmt.startswith("SELECT")]
-    assert len(reads) == (len(rows) if nostatus == "False" else 0)
+    assert len(reads) == (1 if nostatus == "False" else 0)
     assert all("IssueName" not in stmt for stmt in reads)
+
+
+def test_storing_a_long_series_does_not_write_each_issue_on_its_own(library):
+    with count_statements(library) as sql:
+        series_add.store_issue_rows(_issue_data(250), nostatus="False")
+
+    assert len(db.select_all(select(issues.c.IssueID))) == 250
+    assert sql.count == 6  # one read and one write per 100 issues
+
+
+def test_an_issue_marked_wanted_while_its_series_is_stored_stays_wanted(library, monkeypatch):
+    with library.begin() as conn:
+        conn.execute(issues.insert(), [{"IssueID": str(i), "Status": "Skipped"} for i in range(3)])
+    read = db.select_all
+
+    def mark_wanted_after_the_read(stmt):
+        rows = read(stmt)
+        with library.begin() as conn:
+            conn.execute(issues.update().where(issues.c.IssueID == "1").values(Status="Wanted"))
+        return rows
+
+    monkeypatch.setattr(db, "select_all", mark_wanted_after_the_read)
+    series_add.store_issue_rows(_issue_data(3), nostatus="False")
+
+    with library.connect() as conn:
+        stored = conn.execute(select(issues.c.Status, issues.c.IssueName).order_by(issues.c.IssueID)).all()
+    assert stored == [("Skipped", "Updated"), ("Wanted", "Updated"), ("Skipped", "Updated")]
+
+
+def test_an_issue_that_appears_while_a_long_series_is_stored_keeps_its_status(library, monkeypatch):
+    write, writes = db.upsert_many_conn, []
+
+    def appear_after_the_first_group(conn, table_name, pairs):
+        write(conn, table_name, pairs)
+        if not writes:
+            conn.execute(issues.insert(), {"IssueID": "150", "Status": "Wanted"})
+        writes.append(len(pairs))
+
+    monkeypatch.setattr(db, "upsert_many_conn", appear_after_the_first_group)
+    series_add.store_issue_rows(_issue_data(250), nostatus="False")
+
+    assert writes == [100, 100, 50]
+    with library.connect() as conn:
+        kept = conn.execute(select(issues.c.Status, issues.c.IssueName).where(issues.c.IssueID == "150")).one()
+    assert kept == ("Wanted", "Updated")
+
+
+def test_an_issue_with_an_unreadable_date_leaves_the_issues_before_it_stored(library):
+    rows = _issue_data(3)
+    rows[2]["ReleaseDate"] = "junk"
+
+    with pytest.raises(ValueError, match="does not match format"):
+        series_add.store_issue_rows(rows, nostatus="False")
+
+    assert [row["IssueID"] for row in db.select_all(select(issues.c.IssueID))] == ["0", "1"]
 
 
 def test_add_series_metadata_only_stores_paused_series_and_skipped_issues(library, tmp_path, monkeypatch):
