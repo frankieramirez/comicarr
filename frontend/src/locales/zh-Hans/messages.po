@@ -1963,6 +1963,10 @@ msgstr "询问你的书库，或拖入封面来识别"
 msgid "Ask Comicarr"
 msgstr "询问 Comicarr"
 
+#: src/components/settings/SearchTab.tsx
+msgid "At 60, the first few hundred searches of each indexer are only 5 seconds apart; any other value is always kept."
+msgstr "设为 60 时，每个索引器最初的几百次搜索仅间隔 5 秒；其他任何值都会始终遵守。"
+
 #: src/pages/SettingsPage.tsx
 msgid "At least one content source (Comics or Manga) must be enabled"
 msgstr "必须至少启用一个内容来源（漫画或日漫）"
@@ -6574,6 +6578,10 @@ msgstr "还没有发生任何事"
 #: src/components/ui/EmptyState.tsx
 msgid "Nothing here yet"
 msgstr "这里还没有内容"
+
+#: src/pages/SeriesDetailPage.tsx
+msgid "Nothing here yet. If the list does not fill in within a few minutes, refresh the series."
+msgstr ""
 
 #: src/components/settings/LogsTab.tsx
 msgid "Nothing in {fileName} yet."

@@ -1963,6 +1963,10 @@ msgstr "اسأل عن مكتبتك، أو أسقط غلافًا للتعرّف �
 msgid "Ask Comicarr"
 msgstr "اسأل Comicarr"
 
+#: src/components/settings/SearchTab.tsx
+msgid "At 60, the first few hundred searches of each indexer are only 5 seconds apart; any other value is always kept."
+msgstr "عند القيمة 60، تفصل 5 ثوانٍ فقط بين أول بضع مئات من عمليات البحث لدى كل مفهرس؛ أما أي قيمة أخرى فيُلتزم بها دائمًا."
+
 #: src/pages/SettingsPage.tsx
 msgid "At least one content source (Comics or Manga) must be enabled"
 msgstr "يجب تفعيل مصدر محتوى واحد على الأقل (كوميكس أو مانغا)"
@@ -6574,6 +6578,10 @@ msgstr "لم يحدث شيء بعد"
 #: src/components/ui/EmptyState.tsx
 msgid "Nothing here yet"
 msgstr "لا شيء هنا بعد"
+
+#: src/pages/SeriesDetailPage.tsx
+msgid "Nothing here yet. If the list does not fill in within a few minutes, refresh the series."
+msgstr ""
 
 #: src/components/settings/LogsTab.tsx
 msgid "Nothing in {fileName} yet."

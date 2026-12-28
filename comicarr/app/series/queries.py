@@ -15,7 +15,7 @@ Uses SQLAlchemy Core via the existing db module.
 
 import json
 
-from sqlalchemy import and_, case, delete, func, literal, or_, select, update
+from sqlalchemy import Integer, and_, case, delete, func, literal, or_, select, update
 
 from comicarr.app.common import series_kind
 from comicarr.app.core import db
@@ -145,13 +145,13 @@ def _comics_with_wanted():
 def list_comics():
     """List all comics ordered by sort name, each with its Wanted count."""
     stmt = _comics_with_wanted().order_by(t_comics.c.ComicSortName)
-    return db.select_all(stmt)
+    return db.select_all_at_once(stmt)
 
 
 def list_comic_names():
     """List every series as what a name lookup shows, in :func:`list_comics` order."""
     names = [column for column in COMICS_COLUMNS if column.name in ("ComicID", "ComicName", "Have", "Total")]
-    return db.select_all(select(*names).order_by(t_comics.c.ComicSortName))
+    return db.select_all_at_once(select(*names).order_by(t_comics.c.ComicSortName))
 
 
 def list_comics_paginated(limit, offset=0, name=None, kind=None, status=None):
@@ -460,7 +460,7 @@ def resume_comic(comic_id, *, conn=None):
 def get_issues(comic_id):
     """Get all issues for a comic, ordered by issue number descending."""
     stmt = select(*ISSUES_COLUMNS).where(t_issues.c.ComicID == comic_id).order_by(t_issues.c.Int_IssueNumber.desc())
-    return db.select_all(stmt)
+    return db.select_all_at_once(stmt)
 
 
 def get_issue_row(issue_id):
@@ -782,7 +782,7 @@ def get_wanted_issues(limit=None, offset=None, search=None, comic_id=None):
         )
     if limit is not None:
         return paginated_query(stmt, limit=limit, offset=offset)
-    return db.select_all(stmt)
+    return db.select_all_at_once(stmt)
 
 
 def get_wanted_storyarc_issues():
@@ -853,7 +853,7 @@ def get_latest_search_items_by_entity_ids(entity_ids):
     if not ids:
         return {}
 
-    row_number = func.row_number().over(
+    row_number = func.row_number(type_=Integer).over(
         partition_by=(
             t_acquisition_run_items.c.entity_type,
             t_acquisition_run_items.c.entity_id,
@@ -881,7 +881,7 @@ def get_latest_search_items_by_entity_ids(entity_ids):
         .where(t_acquisition_run_items.c.entity_id.in_(ids))
         .subquery()
     )
-    rows = db.select_all(select(ranked).where(ranked.c.rn == 1))
+    rows = db.select_all_at_once(select(ranked).where(ranked.c.rn == 1))
     latest = {}
     for row in rows:
         latest[str(row["entity_id"])] = {

@@ -29,7 +29,7 @@ export function useIssueDetail(
   return useQuery({
     queryKey: ["issue-detail", comicId, issueId],
     enabled: Boolean(comicId && issueId),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const issue = await apiRequest<IssueMetadata>(
         "GET",
         `/api/metadata/issue/${issueId}`,
@@ -44,6 +44,8 @@ export function useIssueDetail(
         const detail = await apiRequest<{ comic: Comic }>(
           "GET",
           `/api/series/${comicId}`,
+          undefined,
+          signal,
         );
         return { issue, series: detail.comic ?? null };
       } catch {

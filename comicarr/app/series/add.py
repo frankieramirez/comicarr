@@ -91,11 +91,11 @@ def reload_series(comic_id: str, mismatch: Any = None, **legacy_kwargs: Any) -> 
     return comic_add.add_comic(comic_id, mismatch, **legacy_kwargs)
 
 
-def store_issue_rows(issuedata: Any, *, nostatus: Any, serieslast_updated: str | None = None) -> Any:
+def store_issue_rows(issuedata: Any, *, nostatus: Any, serieslast_updated: str | None = None, conn: Any = None) -> Any:
     """Write a refreshed series' issue rows, through ``comic_add.store_issue_rows``."""
     from comicarr.app.series import comic_add
 
-    return comic_add.store_issue_rows(issuedata, nostatus=nostatus, serieslast_updated=serieslast_updated)
+    return comic_add.store_issue_rows(issuedata, nostatus=nostatus, serieslast_updated=serieslast_updated, conn=conn)
 
 
 def add_manual_annual(**legacy_kwargs: Any) -> Any:

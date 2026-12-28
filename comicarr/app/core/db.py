@@ -25,18 +25,34 @@ queries with :param_N named parameters.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
 import time
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, create_engine, event, func, literal_column, text
+from sqlalchemy import (
+    BigInteger,
+    Integer,
+    String,
+    Text,
+    and_,
+    create_engine,
+    event,
+    func,
+    literal_column,
+    or_,
+    select,
+    text,
+)
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 
 if TYPE_CHECKING:
-    from sqlalchemy import Column
+    from collections.abc import Callable
+
+    from sqlalchemy import Column, Table
     from sqlalchemy.engine import Connection, Engine
     from sqlalchemy.sql.expression import BinaryExpression
 
@@ -157,6 +173,56 @@ def select_all(stmt):
         return [dict(row._mapping) for row in result]
 
 
+def select_all_at_once(stmt):
+    """``select_all`` for the lists a page shows. See :func:`fetch_at_once`."""
+    with get_engine().connect() as conn:
+        return fetch_at_once(conn, stmt)
+
+
+def fetch_at_once(conn, stmt):
+    """Return every row as a dict, like ``select_all``, with one wait for the interpreter lock.
+
+    The SQLite driver gives the interpreter lock up for each row it steps to.
+    While another thread computes, each step can then wait 5 ms to get it back,
+    which is two seconds for a list of 400 rows. Here SQLite hands over the whole
+    list as one JSON row. Building that query costs up to a millisecond, so a
+    lookup of a few rows is better off with ``select_all``.
+    """
+    rows = _fetch_packed(conn, stmt) if conn.dialect.name == "sqlite" else None
+    if rows is None:
+        rows = [dict(row._mapping) for row in conn.execute(stmt)]
+    return rows
+
+
+def _fetch_packed(conn, stmt):
+    """Read ``stmt`` as one JSON row, or return None when JSON cannot carry its values exactly."""
+    if not stmt._order_by_clauses and stmt._limit_clause is None:
+        # An ORDER BY or a LIMIT keeps SQLite from merging the statement into the
+        # query around it, so the rows come in the order the statement gives alone.
+        stmt = stmt.limit(literal_column("-1"))
+    inner = stmt.subquery()
+    columns = list(inner.c)
+    if not all(type(column.type) in (String, Text, Integer, BigInteger) for column in columns):
+        return None
+    # Newer SQLite versions read some BLOBs as JSON instead of refusing them.
+    has_blob = func.max(or_(*(func.typeof(column) == literal_column("'blob'") for column in columns)))
+    packed = select(func.json_group_array(func.json_array(*columns)), has_blob).select_from(inner)
+    try:
+        text_rows, blob = conn.execute(packed).one()
+        if blob:
+            return None
+        values = json.loads(text_rows, parse_float=_refuse_number)
+    except (DBAPIError, ValueError):
+        return None
+    names = [column.name for column in columns]
+    return [dict(zip(names, row, strict=True)) for row in values]
+
+
+def _refuse_number(number):
+    """A REAL loses digits in the JSON of some SQLite versions."""
+    raise ValueError(number)
+
+
 def select_one(stmt):
     """Execute a SELECT statement and return the first row as dict, or None."""
     with get_engine().connect() as conn:
@@ -208,6 +274,16 @@ def ci_compare(column: Column, value: Any) -> BinaryExpression:
     return column == value
 
 
+def _conflict_target(table: Table, upsert_keys: list[str], dialect: str) -> dict[str, Any]:
+    """Name the unique index an upsert conflicts on; SQLite's leaves out empty keys."""
+    target: dict[str, Any] = {"index_elements": upsert_keys}
+    if dialect == "sqlite":
+        target["index_where"] = and_(
+            *(and_(table.c[key].is_not(None), table.c[key] != literal_column("''")) for key in upsert_keys)
+        )
+    return target
+
+
 def _build_upsert_stmt(table_name: str, value_dict: dict, key_dict: dict):
     """Build the dialect-aware ON CONFLICT / ON DUPLICATE KEY upsert statement.
 
@@ -234,21 +310,7 @@ def _build_upsert_stmt(table_name: str, value_dict: dict, key_dict: dict):
             from sqlalchemy.dialects.postgresql import insert as dialect_insert
 
         stmt = dialect_insert(table).values(**all_values)
-        conflict_options = {
-            "index_elements": upsert_keys,
-            "set_": value_dict,
-        }
-        if dialect == "sqlite":
-            conflict_options["index_where"] = and_(
-                *(
-                    and_(
-                        table.c[key].is_not(None),
-                        table.c[key] != literal_column("''"),
-                    )
-                    for key in upsert_keys
-                )
-            )
-        stmt = stmt.on_conflict_do_update(**conflict_options)
+        stmt = stmt.on_conflict_do_update(set_=value_dict, **_conflict_target(table, upsert_keys, dialect))
     elif dialect == "mysql":
         from sqlalchemy.dialects.mysql import insert as dialect_insert
 
@@ -287,7 +349,7 @@ def upsert(table_name: str, value_dict: dict, key_dict: dict) -> None:
             return
         except OperationalError as e:
             err_msg = str(e)
-            if "locked" in err_msg or "unable to open" in err_msg:
+            if "locked" in err_msg or "unable to open" in err_msg or "deadlock" in str(e.orig).lower():
                 logger.warn("Database locked during upsert, retry %d: %s", attempt + 1, e)
                 attempt += 1
                 time.sleep(1)
@@ -296,6 +358,147 @@ def upsert(table_name: str, value_dict: dict, key_dict: dict) -> None:
                 raise
     else:
         raise OperationalError(f"Upsert on {table_name} failed after 5 retries", None, None)
+
+
+UPSERT_BATCH_ROWS = 100
+
+
+def upsert_many_conn(conn, table_name: str, pairs: list[tuple[dict, dict]]) -> None:
+    """Store what ``upsert_conn()`` for each ``(value_dict, key_dict)`` in order would, in fewer statements."""
+    for start in range(0, len(pairs), UPSERT_BATCH_ROWS):
+        for stmt, params in _build_grouped_upserts(table_name, pairs[start : start + UPSERT_BATCH_ROWS]):
+            conn.execute(stmt, params)
+
+
+def run_transaction(work: Callable[[Connection], Any]) -> Any:
+    """Run ``work(conn)`` in one transaction and return its result.
+
+    A locked database, a deadlock or a dropped connection undoes all of it, so
+    the whole transaction is tried again, up to five times.
+    """
+    engine = get_engine()
+    for attempt in range(1, 6):
+        try:
+            with engine.connect() as conn:
+                if engine.dialect.name == "mysql" and attempt == 1:
+                    # MySQL's default also locks the gaps beside each row, which made writes to other
+                    # rows deadlock. A server that refuses this level gets the default on the next try.
+                    conn = conn.execution_options(isolation_level="READ COMMITTED")
+                with conn.begin():
+                    return work(conn)
+        except (OperationalError, InterfaceError) as e:
+            if attempt == 5:
+                raise
+            logger.warn("Database transaction failed, retry %d: %s", attempt, e.orig)
+            time.sleep(1)
+
+
+class UpsertBatch:
+    """Group ``upsert()`` calls for one table into transactions of up to 100 rows.
+
+    ``add()`` takes what ``upsert()`` takes, and the stored rows are the ones that
+    calling ``upsert()`` for each pair in the same order would store. On a database
+    server each ``upsert()`` costs four round trips and a disk flush; a group costs
+    that once. Groups stay small so that other writers wait no longer than before.
+
+    Leaving the ``with`` block writes what is pending, also after an exception:
+    the rows added before it would already be stored one by one. A group the
+    database refuses is written one by one, so one bad row fails alone and only
+    after the rows before it are stored.
+
+    With ``conn`` the rows go into the caller's transaction instead, which alone
+    decides whether they are kept: nothing is retried or written after an error.
+    """
+
+    def __init__(self, table_name: str, conn: Connection | None = None):
+        self._table_name = table_name
+        self._conn = conn
+        self._rows: list[tuple[dict, dict]] = []
+
+    def __enter__(self) -> UpsertBatch:
+        return self
+
+    def __exit__(self, exc_type, *_exc) -> None:
+        if self._conn is None or exc_type is None:
+            self.flush()
+
+    def add(self, value_dict: dict, key_dict: dict) -> None:
+        self._rows.append((value_dict, key_dict))
+        if len(self._rows) >= UPSERT_BATCH_ROWS:
+            self.flush()
+
+    def flush(self) -> None:
+        rows, self._rows = self._rows, []
+        if self._conn is not None:
+            upsert_many_conn(self._conn, self._table_name, rows)
+        elif not self._write_together(rows):
+            for value_dict, key_dict in rows:
+                upsert(self._table_name, value_dict, key_dict)
+
+    def _write_together(self, rows: list[tuple[dict, dict]]) -> bool:
+        """Write the rows in one transaction; False when they must go one by one."""
+        if len(rows) < 2:
+            return False
+        for attempt in range(5):
+            try:
+                with get_engine().begin() as conn:
+                    upsert_many_conn(conn, self._table_name, rows)
+                return True
+            except Exception as e:
+                # Only the driver's own words: str(e) also quotes the rows, and a title can say "locked".
+                reason = str(e.orig) if isinstance(e, OperationalError) else ""
+                if "locked" not in reason and "unable to open" not in reason:
+                    logger.fdebug("Writing %d %s rows one by one: %s", len(rows), self._table_name, type(e).__name__)
+                    return False
+                logger.warn("Database locked during upsert, retry %d: %s", attempt + 1, reason)
+                time.sleep(1)
+        raise OperationalError(f"Upsert on {self._table_name} failed after 5 retries", None, None)
+
+
+def _build_grouped_upserts(table_name: str, rows: list[tuple[dict, dict]]) -> list[tuple[Any, list[dict] | None]]:
+    """Build statements that store ``rows`` in order, as one ``upsert()`` for each would."""
+    table = TABLE_MAP[table_name]
+    upsert_keys = UPSERT_KEYS[table_name]
+
+    # Neighbours share a statement while they set the same columns. Sorting the
+    # rows to share more would change the order new rows are stored in, and
+    # PostgreSQL refuses a statement that touches a row twice.
+    groups: list[tuple[list[str], list[dict]]] = []
+    shape = None
+    seen: set[tuple] = set()
+    for value_dict, key_dict in rows:
+        key = tuple(key_dict.get(name) for name in upsert_keys)
+        if shape != (value_dict.keys(), key_dict.keys()) or key in seen:
+            shape = (value_dict.keys(), key_dict.keys())
+            seen = set()
+            groups.append((list(value_dict), []))
+        seen.add(key)
+        groups[-1][1].append({**value_dict, **key_dict})
+
+    dialect = get_dialect()
+    statements: list[tuple[Any, list[dict] | None]] = []
+    for columns, group in groups:
+        if dialect == "mysql":
+            from sqlalchemy.dialects.mysql import insert as mysql_insert
+
+            stmt = mysql_insert(table).values(group)
+            statements.append((stmt.on_duplicate_key_update({name: stmt.inserted[name] for name in columns}), None))
+            continue
+        if dialect == "sqlite":
+            from sqlalchemy.dialects.sqlite import insert as dialect_insert
+        else:
+            from sqlalchemy.dialects.postgresql import insert as dialect_insert
+
+        stmt = dialect_insert(table)
+        params = None
+        if dialect == "sqlite":
+            params = group  # no round trip to save, and one short statement is quicker to prepare
+        else:
+            stmt = stmt.values(group)
+        updated = {name: stmt.excluded[name] for name in columns}
+        stmt = stmt.on_conflict_do_update(set_=updated, **_conflict_target(table, upsert_keys, dialect))
+        statements.append((stmt, params))
+    return statements
 
 
 def _convert_positional_to_named(query, args=None):

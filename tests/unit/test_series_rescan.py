@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, select
 
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import annuals, comics, issues, metadata
@@ -130,6 +130,52 @@ def test_a_file_that_appears_marks_its_wanted_issue_downloaded(engine, tmp_path)
     assert _have(engine) == 1
 
 
+def test_a_second_scan_writes_only_the_issue_whose_file_changed(engine, tmp_path):
+    folder = tmp_path / "Wizard (1991)"
+    folder.mkdir()
+    for number in (1, 2, 3):
+        (folder / f"Wizard 00{number} (1991).cbz").write_bytes(b"issue")
+    _seed_comic(engine, folder, issue_rows=[(f"wiz-{n}", str(n), "Wanted", None) for n in (1, 2, 3)])
+    rescan.rescan_series("4050")
+    first = _issue_rows(engine)
+    updated = []
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def record(_conn, _cursor, statement, parameters, _context, executemany):
+        if statement.startswith("UPDATE issues"):
+            updated.append(len(parameters) if executemany else 1)
+
+    rescan.rescan_series("4050")
+    assert updated == []
+    assert _issue_rows(engine) == first
+    assert _have(engine) == 3
+
+    (folder / "Wizard 002 (1991).cbz").write_bytes(b"a better copy")
+    rescan.rescan_series("4050")
+    assert updated == [1]
+    assert _issue_rows(engine)["wiz-2"]["ComicSize"] == str(len(b"a better copy"))
+
+
+def test_an_issue_changed_while_its_folder_is_read_is_set_to_the_file_found(engine, tmp_path, monkeypatch):
+    folder = tmp_path / "Wizard (1991)"
+    folder.mkdir()
+    (folder / "Wizard 001 (1991).cbz").write_bytes(b"issue")
+    _seed_comic(engine, folder, issue_rows=[("wiz-1", "1", "Wanted", None)])
+    rescan.rescan_series("4050")
+    first = _issue_rows(engine)
+    match = folder_rescan.configured.issuedigits
+
+    def change_then_match(number):
+        with engine.begin() as conn:
+            conn.execute(issues.update().values(Status="Wanted", Location="gone.cbz"))
+        return match(number)
+
+    monkeypatch.setattr(folder_rescan.configured, "issuedigits", change_then_match)
+    rescan.rescan_series("4050")
+
+    assert _issue_rows(engine) == first
+
+
 @pytest.mark.parametrize(
     ("number", "missing_number", "forced", "matched"),
     [("1", False, False, "new"), ("0", False, False, "new"), ("1", True, False, "old"), ("1", False, True, "old")],
@@ -206,9 +252,10 @@ def test_rescan_reads_the_issue_roster_once_before_matching(engine, tmp_path, co
     with count_statements(engine) as counter:
         rescan.rescan_series("4050")
 
-    # Filename normalization and matching share the same roster.
+    # Filename normalization and matching share the same roster. The second read
+    # comes after matching, to find which rows differ from the files.
     first_update = next(i for i, sql in enumerate(counter.statements) if sql.startswith("UPDATE issues"))
-    assert sum("FROM issues" in sql for sql in counter.statements[:first_update]) == 1
+    assert sum("FROM issues" in sql for sql in counter.statements[:first_update]) == 2
 
 
 def test_a_file_found_in_an_archive_folder_is_marked_archived(engine, tmp_path):

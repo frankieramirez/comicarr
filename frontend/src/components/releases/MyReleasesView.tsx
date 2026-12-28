@@ -2,7 +2,15 @@ import { ph, t } from "@lingui/core/macro";
 import { FILTER_CHIP } from "@/lib/segmented";
 import { errorText } from "@/lib/api";
 import { Trans } from "@lingui/react/macro";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { RefreshCw, Search } from "lucide-react";
 import {
   useForceSearch,
@@ -56,6 +64,35 @@ const byDayThenName = (a: UpcomingIssue, b: UpcomingIssue) =>
     sensitivity: "base",
   });
 
+const matchesText = (issue: UpcomingIssue, text: string) => {
+  const needle = text.trim().toLowerCase();
+  return (
+    !needle ||
+    (issue.ComicName || "").toLowerCase().includes(needle) ||
+    (issue.Publisher || "").toLowerCase().includes(needle)
+  );
+};
+
+/**
+ * The filter box. It owns its text, so a key press renders the box alone and
+ * the letter shows before the list has caught up.
+ */
+function ReleaseFilter({ onFilter }: { onFilter: (text: string) => void }) {
+  const [text, setText] = useState("");
+  return (
+    <FilterField
+      aria-label={t`Filter releases`}
+      placeholder={t`Filter series or publisher`}
+      value={text}
+      onChange={(event) => {
+        setText(event.target.value);
+        onFilter(event.target.value);
+      }}
+      widthCap="sm"
+    />
+  );
+}
+
 /**
  * Releases > Mine (v8 design): the shown week's issues and chapters from
  * followed series, grouped under a heading per release day, with tabs that
@@ -92,6 +129,12 @@ export default function MyReleasesView({
   const today = isoDay(new Date());
   const [tab, setTab] = useState<StateTab>("all");
   const [filter, setFilter] = useState("");
+  // What the box says now. `filter` and the rows can still be behind it.
+  const boxText = useRef("");
+  const applyFilter = useCallback((text: string) => {
+    boxText.current = text;
+    startTransition(() => setFilter(text));
+  }, []);
   const forceSearchMutation = useForceSearch();
   const retrySearchMutation = useRetrySearchRun();
   const [forceRunId, setForceRunId] = useState<string | null>(null);
@@ -102,23 +145,25 @@ export default function MyReleasesView({
   const { startReview, reviewSheetProps } = useInteractiveReview();
   const { blockers, pausedReason } = useSearchBlockers();
 
-  const startIssueReview = (issue: UpcomingIssue) =>
-    startReview(issue, {
-      entityType: issue.annual ? "annual" : "issue",
-      entityId: issue.IssueID,
-    });
+  const startIssueReview = useCallback(
+    (issue: UpcomingIssue) =>
+      void startReview(issue, {
+        entityType: issue.annual ? "annual" : "issue",
+        entityId: issue.IssueID,
+      }),
+    [startReview],
+  );
 
-  const kindAndText = useMemo(() => {
-    const needle = filter.trim().toLowerCase();
-    return issues.filter(
-      (issue) =>
-        (format === "all" ||
-          (format === "manga") === (issue.ContentType === "manga")) &&
-        (!needle ||
-          (issue.ComicName || "").toLowerCase().includes(needle) ||
-          (issue.Publisher || "").toLowerCase().includes(needle)),
-    );
-  }, [issues, format, filter]);
+  const kindAndText = useMemo(
+    () =>
+      issues.filter(
+        (issue) =>
+          (format === "all" ||
+            (format === "manga") === (issue.ContentType === "manga")) &&
+          matchesText(issue, filter),
+      ),
+    [issues, format, filter],
+  );
 
   const counts = useMemo(() => {
     const tally: Record<StateTab, number> = {
@@ -167,12 +212,12 @@ export default function MyReleasesView({
     return map;
   }, [band.data]);
   const columns = useUpcomingColumns(
-    (issue) => void startIssueReview(issue),
+    startIssueReview,
     today,
     fixes,
     pausedReason,
   );
-  const { table, selectedIds, clearSelection } = useTableState({
+  const { table, selectedRows, clearSelection } = useTableState({
     data: rows,
     columns,
     getRowId: (row) => row.IssueID,
@@ -188,6 +233,21 @@ export default function MyReleasesView({
     );
   }, [isMobile, table]);
 
+  /**
+   * Runs a bulk action on the ticked rows that match the box as it reads now,
+   * so a press right after a key press never touches a row being filtered out.
+   */
+  const actOnSelection = async (
+    mutation: ReturnType<typeof useBulkQueueIssues>,
+    action: "queue" | "skip",
+  ) => {
+    const ids = selectedRows
+      .filter((issue) => matchesText(issue, boxText.current))
+      .map((issue) => issue.IssueID);
+    if (ids.length > 0)
+      reportBulkResult(await mutation.mutateAsync(ids), action);
+  };
+
   const reportBulkResult = (
     result: BulkIssueResult,
     action: "queue" | "skip",
@@ -199,10 +259,7 @@ export default function MyReleasesView({
 
   const handleBulkQueue = async () => {
     try {
-      reportBulkResult(
-        await bulkQueueMutation.mutateAsync(selectedIds),
-        "queue",
-      );
+      await actOnSelection(bulkQueueMutation, "queue");
     } catch (err) {
       addToast({
         type: "error",
@@ -213,10 +270,7 @@ export default function MyReleasesView({
 
   const handleBulkUnqueue = async () => {
     try {
-      reportBulkResult(
-        await bulkUnqueueMutation.mutateAsync(selectedIds),
-        "skip",
-      );
+      await actOnSelection(bulkUnqueueMutation, "skip");
     } catch (err) {
       addToast({
         type: "error",
@@ -305,13 +359,7 @@ export default function MyReleasesView({
             </button>
           ))}
         </div>
-        <FilterField
-          aria-label={t`Filter releases`}
-          placeholder={t`Filter series or publisher`}
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-          widthCap="sm"
-        />
+        <ReleaseFilter onFilter={applyFilter} />
 
         <div className="ms-auto flex items-center gap-2">
           <Button
@@ -442,6 +490,7 @@ export default function MyReleasesView({
         {!isLoading && !error && rows.length > 0 && (
           <DataTable
             table={table}
+            longList
             className="max-md:px-4"
             renderGroupHeader={(row, index, colSpan) => {
               const day = releaseDay(row.original);
@@ -476,7 +525,7 @@ export default function MyReleasesView({
       </div>
 
       <BulkActionBar
-        selectedCount={selectedIds.length}
+        selectedCount={selectedRows.length}
         onMarkWanted={handleBulkQueue}
         onSkip={handleBulkUnqueue}
         onClear={clearSelection}
