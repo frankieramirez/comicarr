@@ -12,12 +12,15 @@
 from types import SimpleNamespace
 
 import pytest
+from feedparser import FeedParserDict as FeedEntry
 from sqlalchemy import create_engine
 
 from comicarr.app.core import db, runtime
-from comicarr.app.core.tables import issues, metadata
+from comicarr.app.core.tables import comics, issues, metadata
+from comicarr.app.search import interactive
 from comicarr.app.search.evaluation import EvaluationSession
 from comicarr.app.search.evaluation_handoff import handoff_matches
+from comicarr.app.search.interactive_sessions import provider_item_digest
 
 
 @pytest.fixture(autouse=True)
@@ -131,6 +134,15 @@ def test_automatic_and_review_share_real_parser_verdicts():
     assert "private-key" not in repr(review.evaluations[0])
     assert handoff_matches(automatic.selected)[0]["downloadit"] is True
     assert handoff_matches(review.selected)[0]["downloadit"] is False
+
+
+def test_a_pack_that_is_downloading_keeps_its_claims(monkeypatch):
+    """A slower provider can still list its own pack after another one was grabbed."""
+    claims = runtime.current().pack_issueids_dont_queue
+    monkeypatch.setattr(runtime.current(), "ddl_queued", {"grabbed"})
+    claims.update({"i1": "grabbed", "i2": "finished"})
+    EvaluationSession(review=True).evaluate([pack()], info())
+    assert claims == {"i1": "grabbed", "i2": "pack-1"}
 
 
 def test_pack_satisfaction_and_claim_timing_use_library_rows():
@@ -512,6 +524,39 @@ def test_a_collected_edition_v1_is_a_book_number_and_keeps_its_year_free():
     assert verdict["reason_code"] != "rejected.year_mismatch"
 
 
+@pytest.mark.parametrize("version", [None, "v1", "v2"])
+@pytest.mark.parametrize(
+    "title,accepted",
+    [
+        ("Example Tales (2024)", True),
+        ("Example Tales (1994)", False),
+        ("Example Tales v1 (2024)", True),
+        ("Example Tales v1 (1994)", False),
+        ("Example Tales TPB (2024)", True),
+        ("Example Tales TPB (1994)", False),
+        # A digital edition can come out later.
+        ("Example Tales v01 (2025) (Digital)", True),
+    ],
+)
+def test_a_collected_edition_from_before_the_series_is_another_book(title, accepted, version):
+    """#1812"""
+    values = {
+        "ComicName": "Example Tales",
+        "ComicVersion": version,
+        "booktype": "TPB",
+        "UseFuzzy": None,
+        "chktpb": 1,
+        "cmloopit": 1,
+        "IssueNumber": "1",
+        "findcomiciss": "1",
+        "intIss": 1000,
+        "ComicYear": "2024",
+        "SeriesYear": "2024",
+    }
+    verdict = EvaluationSession().evaluate([entry(title=title, filename=title)], info(**values)).evaluations[0].verdict
+    assert verdict["accepted"] is accepted, verdict
+
+
 @pytest.mark.parametrize(
     "title,expected",
     [
@@ -528,3 +573,436 @@ def test_a_collected_edition_v1_is_a_book_number_and_keeps_its_year_free():
 def test_video_releases_are_ignored(title, expected):
     """#1693"""
     assert _reason(title, "X-Men", "35", "2024", "2024", None) == expected
+
+
+@pytest.mark.parametrize(
+    "title, year",
+    [
+        ("Example Comics #1000", None),
+        ("Example 3000 #5", None),
+        ("Example Comics #2000", None),
+        ("Example Comics #1000 (2018)", "2018"),
+        ("Example Comics #12", None),
+    ],
+)
+def test_a_getcomics_title_with_a_long_number_and_no_year_is_read(title, year):
+    """#1790: one such post ended the whole search."""
+    from comicarr.app.downloads.getcomics import GC
+
+    source = GC.__new__(GC)
+    source.pack_receipts = []
+
+    assert source.check_for_pack(title)["year"] == year
+
+
+def _search_feed(monkeypatch, entries):
+    from comicarr.app.search import engine as search
+
+    monkeypatch.setattr(search.rsscheck, "ddl_dbsearch", lambda *_args: {"entries": entries})
+    evaluator = EvaluationSession(review=True)
+    search.NZB_SEARCH(
+        "Example Series",
+        "1",
+        "2024",
+        "2024",
+        None,
+        "2024-01-01",
+        "2024-01-01",
+        {"DDL(GetComics)": {"type": "DDL", "id": 200, "active": True, "hits": 0, "lastrun": 0}},
+        0,
+        "no",
+        "i1",
+        "1",
+        RSS="yes",
+        ComicID="series-1",
+        cmloopit=3,
+        manual=True,
+        digitaldate="0000-00-00",
+        booktype="Print",
+        evaluator=evaluator,
+    )
+    return evaluator.evaluations
+
+
+def _feed_entry(title, link):
+    return {
+        "title": title,
+        "link": link,
+        "pubdate": "Wed, 10 Jan 2024 12:00:00 +0000",
+        "site": "DDL(GetComics)",
+        "length": "104857600",
+    }
+
+
+@pytest.mark.parametrize("pack_first", [True, False])
+def test_a_pack_in_the_getcomics_feed_does_not_stop_the_search(monkeypatch, pack_first):
+    """#1791: a pack without its series name raised, and the matching single issue was never used."""
+    entries = [
+        _feed_entry("Example Series #1 - 3 (2024)", "https://provider.invalid/pack"),
+        _feed_entry("Example Series #1 (2024)", "https://provider.invalid/single"),
+        _feed_entry("Example Series #4 - 6 (2024)", "https://provider.invalid/pack-2"),
+    ]
+    evaluations = _search_feed(monkeypatch, entries if pack_first else entries[::-1])
+
+    assert len(evaluations) == 3
+    assert {item.candidate["title"]: item.verdict["reason_code"] for item in evaluations} == {
+        "Example Series #1 - 3 (2024)": "accepted.pack",
+        "Example Series #1 (2024)": "accepted.issue",
+        "Example Series #4 - 6 (2024)": "rejected.pack_issue_absent",
+    }
+
+
+def _run_of(library, first_sale, first_cover, count=52):
+    """Put a monthly run into the library; return the dates of each issue."""
+
+    def month(first, later):
+        if first is None:
+            return "0000-00-00"
+        months = int(first[:4]) * 12 + int(first[5:]) - 1 + later
+        return "%04d-%02d-08" % (months // 12, months % 12 + 1)
+
+    dates = {number: (month(first_sale, number - 1), month(first_cover, number - 1)) for number in range(1, count + 1)}
+    with library.begin() as conn:
+        conn.execute(
+            issues.insert(),
+            [
+                {
+                    "IssueID": f"run-{number}",
+                    "ComicID": "run",
+                    "Issue_Number": str(number),
+                    "Int_IssueNumber": number * 1000,
+                    "Status": "Wanted",
+                    "ReleaseDate": sale,
+                    "IssueDate": cover,
+                }
+                for number, (sale, cover) in dates.items()
+            ],
+        )
+    return dates
+
+
+def _pack_verdict(
+    dates, number, title, *, series_year="2011", post_year=None, pack_booktype="issue", override=None, **overrides
+):
+    sale, cover = dates[number]
+    values = {
+        "ComicID": "run",
+        "SeriesYear": series_year,
+        "StoreDate": sale,
+        "IssueDate": cover,
+        "ComicYear": (cover if sale.startswith("0000") else sale)[:4],
+        "IssueID": f"run-{number}",
+        "IssueNumber": str(number),
+        "findcomiciss": str(number),
+        "intIss": number * 1000,
+        "UseFuzzy": "0",
+        "manual": False,
+    }
+    values.update(overrides)
+    candidate = entry(
+        title=title,
+        filename=title,
+        pubdate="Wed, 19 Jun 2019 12:00:00 +0000",
+        pack=True,
+        issues="1-52",
+        series="Example Series",
+        gc_booktype=pack_booktype,
+        year=post_year,
+    )
+    [evaluation] = EvaluationSession(override_reason=override).evaluate([candidate], info(**values)).evaluations
+    return evaluation.verdict["reason_code"]
+
+
+@pytest.mark.parametrize(
+    "title, number, expected",
+    [
+        ("Example Series Vol. 5 #1 - 52 (2011-2015)", 5, "accepted.pack"),
+        # The last issue was sold in December 2015 and has a 2016 cover.
+        ("Example Series #1 - 52 (2011-2015)", 52, "accepted.pack"),
+        ("Example Series #1 - 52 (2011-2016)", 52, "accepted.pack"),
+        ("Example Series #26 - 52 (2013-2015)", 30, "accepted.pack"),
+        ("Example Series #1 - 52 (2011-Present)", 30, "accepted.pack"),
+        ("Example Series #1 - 52 (2011)", 30, "accepted.pack"),
+        ("Example Series #1 - 52", 5, "accepted.pack"),
+        ("Example Series Vol. 1 #1 - 52 (1972-1976) (Digital Version)", 5, "rejected.year_mismatch"),
+        ("Example Series Vol. 4 #1 - 52 (2010-2015)", 5, "rejected.year_mismatch"),
+        ("Example Series Vol. 6 #1 - 52 (2016-2019)", 5, "rejected.year_mismatch"),
+        ("Example Series #1 - 52 (1972)", 5, "rejected.year_mismatch"),
+        ("Example Series #1 - 52 (2020)", 5, "rejected.year_mismatch"),
+    ],
+)
+def test_a_pack_must_have_the_years_of_the_wanted_run(library, title, number, expected):
+    dates = _run_of(library, "2011-09", "2011-11")
+
+    assert _pack_verdict(dates, number, title) == expected
+    assert bool(runtime.current().pack_issueids_dont_queue) is (expected == "accepted.pack")
+
+
+@pytest.mark.parametrize("series_year", ["2010", "2011", "2012"])
+def test_the_run_starts_with_its_first_issue_or_start_year(library, series_year):
+    dates = _run_of(library, "2011-09", "2011-11")
+
+    assert _pack_verdict(dates, 1, "Example Series #1 - 52 (2011-2015)", series_year=series_year) == "accepted.pack"
+    assert _pack_verdict(dates, 1, "Example Series #1 - 52 (2009-2015)", series_year=series_year) == (
+        "rejected.year_mismatch"
+    )
+
+
+@pytest.mark.parametrize(
+    "first_sale, first_cover, start",
+    [
+        ("2015-11", "2016-01", "2015"),
+        ("2015-11", "2016-01", "2016"),
+        # Only one date is known, and it is next to new year.
+        ("2015-12", None, "2016"),
+        (None, "2016-01", "2015"),
+    ],
+)
+def test_a_pack_may_use_the_sale_year_or_the_cover_year(library, first_sale, first_cover, start):
+    dates = _run_of(library, first_sale, first_cover)
+
+    assert _pack_verdict(dates, 1, f"Example Series #1 - 52 ({start}-2019)", series_year="2016") == "accepted.pack"
+    assert _pack_verdict(dates, 1, "Example Series #1 - 52 (2014-2016)", series_year="2016") == "rejected.year_mismatch"
+
+
+@pytest.mark.parametrize(
+    "title, post_year, expected",
+    [
+        ("Example Series #1 - 52", "1972-1976", "rejected.year_mismatch"),
+        ("Example Series #1 - 52", "2011-2015", "accepted.pack"),
+        # A Year field can be the year of the post. The title wins.
+        ("Example Series #1 - 52 (2011-2015)", "2019", "accepted.pack"),
+        ("Example Series #1 - 52 (1972-1976)", "2012", "rejected.year_mismatch"),
+        ("Example Series #1 - 52 (1972-1976)", "2011-2015", "rejected.year_mismatch"),
+        ("Example Series #1 - 52", "1972\u20131976", "rejected.year_mismatch"),
+        ("Example Series #1 - 52", "2019", "accepted.pack"),
+        # A year outside brackets can be part of the name.
+        ("Example Series 1985 #1 - 52", None, "accepted.pack"),
+        ("Example Series #1 - 52", "Various", "accepted.pack"),
+    ],
+)
+def test_the_year_field_of_a_post_counts_only_as_a_span_without_a_year_in_the_title(
+    library, title, post_year, expected
+):
+    dates = _run_of(library, "2011-09", "2011-11")
+
+    assert _pack_verdict(dates, 5, title, post_year=post_year) == expected
+
+
+@pytest.mark.parametrize(
+    "years, number, expected",
+    [
+        ("(2011-2012, 2013-2015)", 40, "accepted.pack"),
+        ("(2009, 2011-2015)", 5, "accepted.pack"),
+        ("(Digital) (2048px)", 5, "accepted.pack"),
+        ("[Sep 1972 - 1976]", 5, "rejected.year_mismatch"),
+    ],
+)
+def test_every_year_in_brackets_is_read(library, years, number, expected):
+    dates = _run_of(library, "2011-09", "2011-11")
+
+    assert _pack_verdict(dates, number, f"Example Series #1 - 52 {years}") == expected
+
+
+@pytest.mark.parametrize(
+    "first_sale, first_cover, start, expected",
+    [
+        ("2015-10", None, "2016", "accepted.pack"),
+        ("2015-09", None, "2016", "rejected.year_mismatch"),
+        (None, "2016-03", "2015", "accepted.pack"),
+        (None, "2016-04", "2015", "rejected.year_mismatch"),
+        ("2015-10", "2015-12", "2016", "rejected.year_mismatch"),
+        ("2016-01", "2016-03", "2015", "rejected.year_mismatch"),
+    ],
+)
+def test_the_other_year_is_allowed_only_for_one_known_date_near_new_year(
+    library, first_sale, first_cover, start, expected
+):
+    dates = _run_of(library, first_sale, first_cover)
+
+    assert _pack_verdict(dates, 1, f"Example Series #1 - 52 ({start}-2019)", series_year="2016") == expected
+
+
+def test_a_pack_may_start_in_the_start_year_of_the_series(library):
+    dates = _run_of(library, "2011-09", "2011-11")
+
+    assert _pack_verdict(dates, 5, "Example Series #1 - 52 (2010-2015)", series_year="2010") == "accepted.pack"
+
+
+@pytest.mark.parametrize(
+    "digital, pack_years, expected",
+    [
+        # Digital first: the pack starts with the digital release.
+        ("2011-11-02", "2011-2016", "accepted.pack"),
+        # A later digital release of an old issue is not a year of the run.
+        ("2019-05-01", "2018-2020", "rejected.year_mismatch"),
+    ],
+)
+def test_only_an_earlier_digital_release_adds_a_year(library, digital, pack_years, expected):
+    dates = _run_of(library, "2012-02", "2012-04")
+    with library.begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == "run-1").values(DigitalDate=digital))
+
+    verdict = _pack_verdict(dates, 1, f"Example Series #1 - 52 ({pack_years})", series_year="2012", digitaldate=digital)
+
+    assert verdict == expected
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"UseFuzzy": "1"},
+        {"UseFuzzy": "2"},
+        {"booktype": "TPB", "ignore_booktype": True},
+        {"booktype": "HC", "ignore_booktype": True},
+        {"booktype": "GN", "ignore_booktype": True},
+        {"booktype": "One-Shot", "ignore_booktype": True},
+        {"pack_booktype": "TPB", "ignore_booktype": True},
+    ],
+)
+def test_pack_years_are_not_checked_for_collected_editions_or_loose_year_matching(library, overrides):
+    dates = _run_of(library, "2011-09", "2011-11")
+
+    assert _pack_verdict(dates, 5, "Example Series #1 - 52 (1972-1976)", **overrides) == "accepted.pack"
+
+
+def test_a_digital_first_run_starts_with_its_digital_release(library):
+    dates = _run_of(library, "2012-02", "2012-04")
+    with library.begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == "run-1").values(DigitalDate="2011-11-02"))
+
+    assert _pack_verdict(dates, 30, "Example Series #1 - 52 (2011-2016)", series_year="2012") == "accepted.pack"
+
+
+@pytest.mark.parametrize("series_year", [None, "0000"])
+def test_a_series_without_a_known_start_year_does_not_refuse_an_earlier_start(library, series_year):
+    dates = _run_of(library, "2011-09", "2011-11")
+    with library.begin() as conn:
+        conn.execute(
+            issues.update().where(issues.c.Int_IssueNumber < 5000).values(ReleaseDate="0000-00-00", IssueDate=None)
+        )
+
+    # The first dated issue is a later one, from 2012.
+    assert _pack_verdict(dates, 6, "Example Series #1 - 52 (2011-2015)", series_year=series_year) == "accepted.pack"
+    assert _pack_verdict(dates, 6, "Example Series #1 - 52 (1972-1976)", series_year=series_year) == (
+        "rejected.year_mismatch"
+    )
+
+
+@pytest.mark.parametrize("content_type, expected", [("manga", "accepted.pack"), ("comic", "rejected.year_mismatch")])
+def test_pack_years_are_not_checked_for_manga(library, content_type, expected):
+    dates = _run_of(library, "2011-09", "2011-11")
+    with library.begin() as conn:
+        conn.execute(comics.insert().values(ComicID="run", ComicName="Example Series", ContentType=content_type))
+
+    assert _pack_verdict(dates, 5, "Example Series #1 - 52 (1972-1976)") == expected
+
+
+@pytest.mark.parametrize(
+    "shown, issue_in_pack",
+    [
+        ("rejected.year_mismatch", True),
+        ("rejected.pack_issue_absent", False),
+        ("ignored.search_word", True),
+    ],
+)
+def test_a_pack_of_another_run_can_still_be_chosen_by_hand(library, shown, issue_in_pack):
+    dates = _run_of(library, "2011-09", "2011-11")
+    if shown == "ignored.search_word":
+        runtime.current().config.IGNORE_SEARCH_WORDS = ["digital version"]
+    if not issue_in_pack:
+        with library.begin() as conn:
+            conn.execute(issues.update().where(issues.c.IssueID == "run-5").values(Status="Downloaded"))
+    title = "Example Series #1 - 52 (1972-1976) (Digital Version)"
+
+    assert _pack_verdict(dates, 5, title) == shown
+    assert not runtime.current().pack_issueids_dont_queue
+    assert _pack_verdict(dates, 5, title, override=shown) == "accepted.pack"
+
+
+def test_choosing_a_pack_despite_its_years_does_not_accept_a_missing_issue(library):
+    dates = _run_of(library, "2011-09", "2011-11")
+    with library.begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == "run-5").values(Status="Downloaded"))
+
+    verdict = _pack_verdict(dates, 5, "Example Series #1 - 52 (1972-1976)", override="rejected.year_mismatch")
+
+    assert verdict == "rejected.pack_issue_absent"
+    assert not runtime.current().pack_issueids_dont_queue
+
+
+def test_an_override_does_not_accept_a_pack_of_another_run_in_place_of_the_chosen_release(library, monkeypatch):
+    # GetComics stops at the first release that passes, so the pack must not pass.
+    dates = _run_of(library, "2011-09", "2011-11")
+    runtime.current().config.IGNORE_SEARCH_WORDS = ["webrip"]
+    sale, cover = dates[5]
+    pubdate = "Wed, 19 Jun 2019 12:00:00 +0000"
+    wrong_pack = pack()
+    wrong_pack.update(id="pack", title="Example Series #1 - 52 (1972-1976)", issues="1-52", year=None, pubdate=pubdate)
+    wrong_pack["filename"] = wrong_pack["title"]
+    title = f"Example Series 005 ({sale[:4]}) (webrip)"
+    chosen = entry(id="chosen", title=title, filename=title, pubdate=pubdate)
+    wanted = info(
+        ComicID="run",
+        SeriesYear="2011",
+        StoreDate=sale,
+        IssueDate=cover,
+        ComicYear=sale[:4],
+        IssueID="run-5",
+        IssueNumber="5",
+        findcomiciss="5",
+        intIss=5000,
+        UseFuzzy="0",
+    )
+    selected = []
+
+    def search_again(*, evaluator, **_kwargs):
+        for page in ([wrong_pack], [chosen]):
+            selected.extend(evaluator.evaluate(page, wanted, prefer_pack=False).selected)
+            if selected:
+                break
+
+    monkeypatch.setattr(interactive.search, "searchforissue", search_again)
+
+    interactive._revalidate_candidate(
+        {"entity_type": "issue", "entity_id": "run-5"},
+        override_reason="ignored.search_word",
+        item_digest=provider_item_digest("chosen"),
+    )
+
+    assert [evaluation.candidate["title"] for evaluation in selected] == [title]
+    assert not runtime.current().pack_issueids_dont_queue
+
+
+@pytest.mark.parametrize("years, expected", [("2011-2015", "accepted.pack"), ("1972-1976", "rejected.year_mismatch")])
+def test_a_pack_from_an_indexer_must_have_the_years_of_the_wanted_run(library, monkeypatch, years, expected):
+    dates = _run_of(library, "2011-09", "2011-11")
+    monkeypatch.setattr("comicarr.app.search.evaluation.generate_id", lambda _provider, link, _name, **_: str(link))
+    sale, cover = dates[5]
+    candidate = FeedEntry(
+        title=f"Example Series 001-052 ({years}) (Digital)",
+        link="https://provider.invalid/1",
+        id="1",
+        pubdate="Wed, 19 Jun 2019 12:00:00 +0000",
+        links=[{"rel": "enclosure", "length": "655000000"}],
+    )
+    wanted = info(
+        ComicID="run",
+        SeriesYear="2011",
+        StoreDate=sale,
+        IssueDate=cover,
+        ComicYear=sale[:4],
+        IssueID="run-5",
+        IssueNumber="5",
+        findcomiciss="5",
+        intIss=5000,
+        UseFuzzy="0",
+        nzbprov="torznab",
+        tmpprov="torznab",
+        provider_stat={"type": "torznab", "id": 1},
+    )
+
+    [evaluation] = EvaluationSession().evaluate([candidate], wanted).evaluations
+
+    assert evaluation.verdict["reason_code"] == expected
+    assert (evaluation.reconstruction_hint.get("pack") is True) is (expected != "accepted.pack")

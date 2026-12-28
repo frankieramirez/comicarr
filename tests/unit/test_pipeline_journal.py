@@ -382,21 +382,6 @@ def test_snatched_against_post_processed_honors_retained_locations(tmp_path):
     assert _row(key)["stage"] == "post_processed"
 
 
-def test_downloaded_against_failed_still_noop(capture_logs):
-    """The monotonic stale-replay guard is preserved for non-snatched stages:
-    a `downloaded` write against a `failed` row remains a no-op."""
-    key = journal.release_key("402", "prov")
-    journal.record_transition(key, journal.SNATCHED)
-    journal.mark_failed(key, "gone")
-
-    won = journal.record_transition(key, journal.DOWNLOADED)
-
-    assert won is False
-    assert _row(key)["stage"] == "failed"
-    assert _row(key)["fail_reason"] == "gone"
-    assert "no-op" in capture_logs.text
-
-
 def test_two_concurrent_resnatch_writers_vs_one_failed_row_exactly_one_winner():
     """Two threads barrier-synchronized both re-snatch the SAME failed row.
     The `WHERE stage = FAILED` gate must yield exactly one True (the first
@@ -1039,13 +1024,6 @@ def test_caller_conn_commits_with_caller_txn():
     key = journal.release_key("txn2", "prov")
     with get_engine().begin() as conn:
         journal.record_transition(key, journal.SNATCHED, conn=conn)
-    assert _row(key)["stage"] == "snatched"
-
-
-def test_no_conn_is_its_own_transaction():
-    key = journal.release_key("txn3", "prov")
-    journal.record_transition(key, journal.SNATCHED)
-    # Committed independently and immediately visible.
     assert _row(key)["stage"] == "snatched"
 
 

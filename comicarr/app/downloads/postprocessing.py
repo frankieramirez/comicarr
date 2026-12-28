@@ -15,7 +15,7 @@ from functools import wraps
 
 from comicarr.app.attention import ManualReview, record
 from comicarr.app.common.redaction import redacted_traceback
-from comicarr.app.core import logger, runtime
+from comicarr.app.core import db, logger, runtime
 from comicarr.app.downloads import journal
 from comicarr.app.downloads.pp_commands import PostProcessCommandError, validate_postprocess_item
 
@@ -74,6 +74,16 @@ def _mode(message):
     return message[0].get("mode")
 
 
+def _downloaded_here(item):
+    """True when Comicarr's own direct-download worker wrote and closed the file.
+
+    ``ddl`` alone does not say so: the process endpoint takes it from the
+    request body, and importing from Needs attention can name another folder.
+    Neither sends ``download_info``.
+    """
+    return item.get("ddl") is True and bool(item.get("download_info"))
+
+
 def _run_processor(item, *, outside=False):
     """Run the folder processor once and return its message, or None.
 
@@ -84,6 +94,7 @@ def _run_processor(item, *, outside=False):
     from comicarr.app.downloads import postprocess_match as postprocessor
     from comicarr.app.downloads.postprocess_pipeline import PostProcessRequest, process_download
 
+    deps = postprocessor.pipeline_deps()
     if outside:
         request = PostProcessRequest(
             "Manual Run", item["nzb_folder"], journal_release_key=item.get("journal_release_key")
@@ -98,7 +109,11 @@ def _run_processor(item, *, outside=False):
             ddl=item.get("ddl", False),
             journal_release_key=item.get("journal_release_key"),
         )
-    return process_download(request, match=postprocessor.match_folder, deps=postprocessor.pipeline_deps())
+        if _downloaded_here(item):
+            # Nothing is still writing the file, and stripping its issue tag
+            # makes it look just written.
+            deps = replace(deps, settle=lambda _path: None)
+    return process_download(request, match=postprocessor.match_folder, deps=deps)
 
 
 def _ran(message):
@@ -144,10 +159,6 @@ def _handle_failed_download(item):
 def _post_process(item):
     """Process a download: the folder, then failed handling or the outside retry."""
     failed = item.get("failed", False)
-    if failed == "0":
-        failed = False
-    elif failed == "1":
-        failed = True
 
     execution = _Execution(NOTHING)
     outside = False
@@ -218,6 +229,24 @@ def _stamp_attention_import(item, *, succeeded=False):
         logger.warn("[POST-PROCESSING] Could not stamp attention import %s: %s", band_key, e)
 
 
+def _settle_attention_import(item, key):
+    """Resolve the Needs you entry an Import came from, once the import ran.
+
+    A run can end without placing a file, and its row then stays at
+    ``post_processing``. That attempt goes to Needs you with its reason, in
+    place of the entry it was started from, instead of reading as imported.
+    """
+    band_key = item.get("attention_release_key") if isinstance(item, dict) else None
+    if band_key and key:
+        row = journal.read_one(key)
+        if row and row.get("stage") == journal.POST_PROCESSING:
+            logger.warn("[POST-PROCESSING] Import of %s placed no file; it stays under Needs you" % band_key)
+            _quarantine(item, "done_signal_without_library_placement", key)
+            _stamp_attention_import(item)
+            return
+    _stamp_attention_import(item, succeeded=True)
+
+
 def _failed_import_redrive(item, key):
     """True when Import is retrying the same attempt row after a failed claim."""
     if not key or not isinstance(item, dict):
@@ -228,6 +257,39 @@ def _failed_import_redrive(item, key):
     if not row or row.get("status") in journal.RESOLVED_STATUSES:
         return False
     return row.get("stage") == journal.MANUAL_REVIEW
+
+
+def _claim_payload(item):
+    return {
+        k: item.get(k)
+        for k in (
+            "nzb_name",
+            "nzb_folder",
+            "failed",
+            "issueid",
+            "comicid",
+            "provider",
+            "apicall",
+            "ddl",
+            "download_info",
+            "attention_release_key",
+        )
+    }
+
+
+def _reopen_import(item, key):
+    """Start the Import attempt under ``key`` again, so its row shows how this run ends.
+
+    One transaction, so a crash leaves either the entry under Needs you or a
+    claimed row that recovery continues.
+    """
+    fields = {"issueid": item.get("issueid"), "provider": item.get("provider")}
+    with db.get_engine().begin() as conn:
+        journal.stamp_resolution(key, journal.STATUS_IMPORTED, conn=conn)
+        journal.record_transition(key, journal.RESERVED, conn=conn, **fields)
+        return journal.record_transition(
+            key, journal.POST_PROCESSING, payload=_claim_payload(item), conn=conn, **fields
+        )
 
 
 def _quarantine(item, reason, release_key=None):
@@ -402,27 +464,16 @@ def run(request):
             step = "process"
             return _processed(_execute(item))
         try:
-            won = journal.record_transition(
-                key,
-                journal.POST_PROCESSING,
-                payload={
-                    k: item.get(k)
-                    for k in (
-                        "nzb_name",
-                        "nzb_folder",
-                        "failed",
-                        "issueid",
-                        "comicid",
-                        "provider",
-                        "apicall",
-                        "ddl",
-                        "download_info",
-                        "attention_release_key",
-                    )
-                },
-                issueid=item.get("issueid"),
-                provider=item.get("provider"),
-            )
+            if _failed_import_redrive(item, key):
+                won = _reopen_import(item, key)
+            else:
+                won = journal.record_transition(
+                    key,
+                    journal.POST_PROCESSING,
+                    payload=_claim_payload(item),
+                    issueid=item.get("issueid"),
+                    provider=item.get("provider"),
+                )
         except Exception as e:
             if item.get("journal_release_key"):
                 logger.error("[POST-PROCESSING] Claim unavailable for %s: %s", key, type(e).__name__)
@@ -434,7 +485,7 @@ def run(request):
             )
             key = None
             won = True
-        if not won and not _failed_import_redrive(item, key):
+        if not won:
             row = journal.read_one(key) if key else None
             if not is_stalled_stop(row):
                 return PostProcessResult("duplicate", outcome=NOTHING)
@@ -450,7 +501,7 @@ def run(request):
         step = "process"
         execution = _execute(item)
         _try_note_unfinished_claim(key, execution.value if execution else None)
-        _stamp_attention_import(item, succeeded=True)
+        _settle_attention_import(item, key)
         return _processed(execution)
     except MaintenanceBlocked:
         return PostProcessResult(

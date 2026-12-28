@@ -13,6 +13,7 @@ export interface ReadableConfig {
   multiple_dest_dirs?: string;
   additional_library_roots?: string;
   create_folders?: boolean;
+  rename_files?: boolean;
   folder_format?: string;
   file_format?: string;
   replace_spaces?: boolean;
@@ -186,6 +187,7 @@ export interface WritableConfig {
   multiple_dest_dirs?: string;
   additional_library_roots?: string;
   create_folders?: boolean;
+  rename_files?: boolean;
   folder_format?: string;
   file_format?: string;
   replace_spaces?: boolean;

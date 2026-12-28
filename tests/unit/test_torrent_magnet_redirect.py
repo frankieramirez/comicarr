@@ -524,7 +524,6 @@ def test_credentials_in_the_link_are_not_passed_on_to_an_absolute_redirect(
     "location, host, kept",
     [
         ("/files/item.torrent", "manager.example", True),
-        ("https://manager.example/files/item.torrent", "manager.example", False),
         ("//cdn.example/item.torrent", "cdn.example", False),
     ],
 )

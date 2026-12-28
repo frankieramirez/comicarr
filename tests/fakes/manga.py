@@ -48,7 +48,6 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 # chapters in one volume, linked to MAL 49017.
 MANGADEX_ID = "be7fd0c5-209a-440c-b20d-8b611be1310c"
 MAL_ID = "49017"
-SERIES = "Shino-chan wa Jibun no Namae ga Ienai"
 MISSING_MANGADEX_ID = "00000000-0000-4000-8000-000000000000"
 
 _GENUINE_REQUEST = requests.Session.request
@@ -99,7 +98,6 @@ class FakeMangaDex(_Fake):
 
     def __init__(self):
         self.calls: list[dict] = []
-        self.reachable = True
         details = recording("mangadex", "manga_details")["body"]
         chapters = recording("mangadex", "chapters_en")["body"]
         self.manga: dict[str, dict] = {MANGADEX_ID: details["data"]}
@@ -117,15 +115,9 @@ class FakeMangaDex(_Fake):
     def chapter_numbers(self, manga_id=MANGADEX_ID) -> list[str]:
         return [c["attributes"]["chapter"] for c in self.chapters.get(manga_id, [])]
 
-    def drop_chapters_after(self, number: int, manga_id=MANGADEX_ID) -> None:
-        """MangaDex lists only chapters up to ``number`` (a series earlier in its run)."""
-        self.chapters[manga_id] = [c for c in self.chapters[manga_id] if float(c["attributes"]["chapter"]) <= number]
-
     # -- the API ------------------------------------------------------------
 
     def handle(self, method, url, params, headers):
-        if not self.reachable:
-            raise requests.ConnectionError("Failed to establish a new connection: [Errno 111] Connection refused")
         path = urlsplit(url).path.rstrip("/")
         parts = path.split("/")[1:]
         if parts == ["manga"]:

@@ -64,7 +64,7 @@ def _initialize_ai_clients(ctx):
     Consumers read this bundle from the runtime context.
     """
     ai_config = ctx.config
-    if not ai_config or not getattr(ai_config, "AI_BASE_URL", None) or not getattr(ai_config, "AI_API_KEY", None):
+    if not ai_config or not getattr(ai_config, "AI_BASE_URL", None):
         return
 
     from comicarr.app.ai.circuit_breaker import CircuitBreaker

@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
-import { render, screen } from "../test-utils";
+import { createTestQueryClient, render, screen } from "../test-utils";
 import SeriesDetailPage from "@/pages/SeriesDetailPage";
 import { UNCONFIGURED_SEARCH_HEALTH } from "../mocks/searchHealth";
 
@@ -236,7 +236,6 @@ describe("SeriesDetailPage", () => {
     const fixes = await screen.findAllByRole("link", {
       name: "Add an indexer to search",
     });
-    expect(fixes.length).toBeGreaterThan(0);
     for (const fix of fixes)
       expect(fix.getAttribute("href")).toBe("/settings?section=search");
     expect(
@@ -275,6 +274,41 @@ describe("SeriesDetailPage", () => {
     expect(description.className.split(/\s+/)).toEqual(
       expect.arrayContaining(["max-h-40", "overflow-y-auto"]),
     );
+  });
+
+  it("opens before the cover and issues arrive and shows them when they do", async () => {
+    const early = {
+      ComicID: "1",
+      ComicName: "Spawn",
+      Status: "Loading",
+      LatestDate: null,
+    };
+    const answer = (comic: object, issues: object[]) =>
+      server.use(
+        http.get("/api/series/1", () =>
+          HttpResponse.json({ comic, issues, annuals: [] }),
+        ),
+      );
+    answer(early, []);
+    const queryClient = createTestQueryClient();
+    render(
+      <Routes>
+        <Route path="/library/:comicId" element={<SeriesDetailPage />} />
+      </Routes>,
+      { route: "/library/1", useMemoryRouter: true, queryClient },
+    );
+
+    expect(await screen.findByText(/Nothing here yet/)).toBeTruthy();
+    expect(screen.queryByRole("img", { name: "Spawn" })).toBeNull();
+
+    answer(
+      { ...early, LatestDate: "2025-04-01", ComicImageURL: "https://cv/1.jpg" },
+      canonicalIssues,
+    );
+    await queryClient.invalidateQueries({ queryKey: ["series", "1"] });
+
+    expect(await screen.findByRole("img", { name: "Spawn" })).toBeTruthy();
+    expect(screen.queryByText(/Nothing here yet/)).toBeNull();
   });
 
   it("keeps a long overview from expanding past the issue list", async () => {
@@ -440,13 +474,18 @@ describe("SeriesDetailPage", () => {
     );
     expect(issues.className.split(/\s+/)).not.toContain("overflow-x-auto");
     expect(issues.className.split(/\s+/)).not.toContain("flex-1");
-    expect(issues.querySelector(".md\\:min-w-\\[920px\\]")).toBeTruthy();
+    // Its own width picks the columns, so nothing may force it wider.
+    expect(issues.classList.contains("@container")).toBe(true);
+    expect(issues.innerHTML).not.toMatch(/(?:^|[\s":])min-w-\[/);
     const issueRow = issues.querySelector(".grid.items-center");
     expect(issueRow?.className).toMatch(
       /grid-cols-\[42px_minmax\(0,1fr\)_auto_36px\]/,
     );
     expect(issueRow?.className).toMatch(
-      /md:grid-cols-\[28px_72px_42px_minmax\(220px,1fr\)_/,
+      /@\[640px\]:grid-cols-\[28px_42px_minmax\(0,1fr\)_/,
+    );
+    expect(issueRow?.className).toMatch(
+      /@\[952px\]:grid-cols-\[28px_72px_42px_minmax\(0,1fr\)_/,
     );
 
     expect(body.contains(screen.getByTestId("series-description"))).toBe(true);
@@ -507,7 +546,6 @@ describe("SeriesDetailPage", () => {
     renderDetail();
     const cover = await screen.findByRole("img", { name: "One Piece" });
     expect(cover.getAttribute("src")).toBe("/api/metadata/art/md-onepiece");
-    expect(cover.getAttribute("src")).not.toContain("uploads.mangadex.org");
   });
 
   it("links out to the series page on its metadata provider", async () => {
@@ -747,7 +785,7 @@ describe("SeriesDetailPage", () => {
     expect(screen.getAllByText("Annual").length).toBeGreaterThan(0);
     const phoneAnnual = screen.getByTestId("phone-row-id");
     expect(phoneAnnual.textContent).toContain("Annual");
-    expect(phoneAnnual.className).toMatch(/md:hidden/);
+    expect(phoneAnnual.className).toMatch(/@\[952px\]:hidden/);
 
     for (const state of [
       "Unknown",
@@ -1527,6 +1565,24 @@ describe("SeriesDetailPage", () => {
       return calls;
     }
 
+    function captureBulkCalls(failing: string[] = []) {
+      const calls: { ids: string[] }[] = [];
+      server.use(
+        http.post("/api/series/issues/bulk-status", async ({ request }) => {
+          const body = (await request.json()) as { ids: string[] };
+          calls.push(body);
+          return HttpResponse.json({
+            results: body.ids.map((id) =>
+              failing.includes(id)
+                ? { id, success: false, error: `Issue not found: ${id}` }
+                : { id, success: true },
+            ),
+          });
+        }),
+      );
+      return calls;
+    }
+
     it("sets one row's status from its badge menu", async () => {
       const calls = captureStatusCalls();
       const user = userEvent.setup();
@@ -1568,7 +1624,7 @@ describe("SeriesDetailPage", () => {
     });
 
     it("applies a bulk status to selected rows and clears the selection", async () => {
-      const calls = captureStatusCalls();
+      const calls = captureBulkCalls();
       const user = userEvent.setup();
       renderDetail();
       await screen.findByRole("heading", { level: 1, name: "Absolute Batman" });
@@ -1592,18 +1648,40 @@ describe("SeriesDetailPage", () => {
 
       await waitFor(() => expect(calls).toHaveLength(2));
       expect(calls).toEqual([
-        {
-          issueId: "skipped",
-          body: { status: "Wanted", entity_type: "issue" },
-        },
-        {
-          issueId: "annual-1",
-          body: { status: "Wanted", entity_type: "annual" },
-        },
+        { ids: ["skipped"], status: "Wanted", entity_type: "issue" },
+        { ids: ["annual-1"], status: "Wanted", entity_type: "annual" },
       ]);
       await waitFor(() =>
         expect(screen.queryByTestId("issue-selection-count")).toBeNull(),
       );
+    });
+
+    it("keeps only the rows that failed selected", async () => {
+      captureBulkCalls(["annual-1"]);
+      const user = userEvent.setup();
+      renderDetail();
+      await screen.findByRole("heading", { level: 1, name: "Absolute Batman" });
+
+      for (const name of ["Select Explicitly skipped", "Select Annual event"])
+        await user.click(screen.getByRole("checkbox", { name }));
+      await user.click(
+        screen.getByRole("button", { name: "Set status on selected issues" }),
+      );
+      await user.click(await screen.findByRole("menuitem", { name: "Wanted" }));
+
+      expect(
+        await screen.findByText(
+          "1 of 2 issues marked wanted — 1 failed: Issue not found: annual-1",
+        ),
+      ).toBeTruthy();
+      expect(screen.getByTestId("issue-selection-count").textContent).toBe(
+        "1 selected",
+      );
+      expect(
+        screen
+          .getByRole("checkbox", { name: "Select Annual event" })
+          .getAttribute("aria-checked"),
+      ).toBe("true");
     });
 
     it("blocks row edits and selection changes while bulk status is pending", async () => {
@@ -1613,10 +1691,13 @@ describe("SeriesDetailPage", () => {
       });
       const calls: string[] = [];
       server.use(
-        http.put("/api/series/issues/:issueId/status", async ({ params }) => {
-          calls.push(String(params.issueId));
+        http.post("/api/series/issues/bulk-status", async ({ request }) => {
+          const { ids } = (await request.json()) as { ids: string[] };
+          calls.push(...ids);
           if (calls.length === 1) await firstRequest;
-          return HttpResponse.json({ success: true });
+          return HttpResponse.json({
+            results: ids.map((id) => ({ id, success: true })),
+          });
         }),
       );
       const user = userEvent.setup();

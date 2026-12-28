@@ -55,24 +55,26 @@ def weekly_refresh_lock():
     return _weekly_refresh_lock
 
 
-def read(job_name):
-    """Read one durable scheduler outcome without making diagnostics fail."""
+def read_many(job_names):
+    """Read durable outcomes by job name without making diagnostics fail."""
+    names = {str(name) for name in job_names}
+    if not names:
+        return {}
     try:
-        return (
-            db.select_one(
-                select(
-                    jobhistory.c.status,
-                    jobhistory.c.prev_run_timestamp,
-                    jobhistory.c.last_success_timestamp,
-                    jobhistory.c.last_failure_timestamp,
-                    jobhistory.c.last_error,
-                ).where(jobhistory.c.JobName == str(job_name))
-            )
-            or {}
+        rows = db.select_all(
+            select(
+                jobhistory.c.JobName,
+                jobhistory.c.status,
+                jobhistory.c.prev_run_timestamp,
+                jobhistory.c.last_success_timestamp,
+                jobhistory.c.last_failure_timestamp,
+                jobhistory.c.last_error,
+            ).where(jobhistory.c.JobName.in_(names))
         )
     except Exception as e:
-        logger.warn("[SCHEDULER] Could not read durable status for %s: %s" % (job_name, e))
+        logger.warn("[SCHEDULER] Could not read durable job statuses: %s" % e)
         return {}
+    return {row["JobName"]: row for row in rows}
 
 
 def sanitize_job_error(error):
@@ -183,10 +185,11 @@ def restore_at_startup():
         switch = _SWITCHES.get(job_id)
         if switch is not None:
             enabled = getattr(ctx.config, switch)
-            if status == "Paused" and enabled:
-                status = "Waiting"
-            elif status == "Waiting" and enabled is False:
+            if not enabled:
+                # Whatever the last run left behind: "accepted", "error", "missed", ...
                 status = "Paused"
+            elif status == "Paused":
+                status = "Waiting"
 
         last_field, status_field = _RUNTIME_FIELDS[job_id]
         if getattr(ctx, last_field) is None:
@@ -194,6 +197,23 @@ def restore_at_startup():
                 last_run = row["last_success_timestamp"] or last_run
             setattr(ctx, last_field, last_run)
         setattr(ctx, status_field, status)
+
+
+def planned_from(job_id, interval_minutes):
+    """The timestamp to plan the first run of a job that never ran from.
+
+    The first run is due one interval after the first start. It is stored, so
+    a restart before then does not start the wait again.
+    """
+    name = JOBS[job_id].name
+    interval = int(interval_minutes) * 60
+    latest = common_dates.utctimestamp() + interval
+    row = db.select_one(select(jobhistory.c.next_run_timestamp).where(jobhistory.c.JobName == name))
+    due = (row or {}).get("next_run_timestamp")
+    if due is None or due > latest:
+        due = latest
+        db.upsert("jobhistory", {"next_run_timestamp": due, "next_run_datetime": _isoformat(due)}, {"JobName": name})
+    return due - interval
 
 
 def job_management(job, status, current_run=None, last_run_completed=None, failure=False, failure_message=None):

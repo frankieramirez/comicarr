@@ -27,6 +27,7 @@ from wsgiref.handlers import format_date_time
 
 from comicarr.app.common import configured as configured
 from comicarr.app.common import numbers as common_numbers
+from comicarr.app.common import series_kind
 from comicarr.app.core import logger, runtime
 from comicarr.app.library import filechecker
 from comicarr.app.search import _pack_membership, _release_title
@@ -115,6 +116,14 @@ class EvaluationBatch:
         return list(self._selected)
 
 
+def _year_before(year, series_year):
+    """True when ``year`` is more than a year before the series began; a book can be out a little early."""
+    try:
+        return int(year) < int(series_year) - 1
+    except (TypeError, ValueError):
+        return False
+
+
 def manga_volume_satisfies(found_volume, wanted_number):
     """Does a matched manga volume satisfy the ledger row being searched?
 
@@ -131,21 +140,82 @@ def manga_volume_satisfies(found_volume, wanted_number):
     return volume_numbers_match(found_volume, wanted_number)
 
 
+# "Example.v19.2025" reads as volume 19.2025. "v01.5" is a real half volume.
+_VOLUME_THEN_YEAR = re.compile(r"(v?\d+)\.((?:19|20)\d{2})", re.IGNORECASE)
+
+
+_PUBLISHER_GENERIC = "Media|Comics|Manga|Press|Entertainment"
+
+
+def without_publisher(title, publisher):
+    """``title`` without the series' own publisher in front ("VIZ Media - ", "VIZ Media-"), each way it reads.
+
+    The words before the publisher's first generic one are required: "Seven
+    Seas" for "Seven Seas Entertainment". The rest is optional, and a generic
+    word may be the title's own unless " - " ends it: "VIZ Media-Example" is
+    "Example", then "Media-Example".
+    """
+    words = str(publisher or "").split()
+    if not words:
+        return [title]
+    generic = re.compile(_PUBLISHER_GENERIC, re.IGNORECASE)
+    end = next((n for n, word in enumerate(words) if n and generic.fullmatch(word)), len(words))
+    name, rest = (r"\s+".join(map(re.escape, part)) for part in (words[:end], words[end:]))
+    optional = "%s|%s" % (rest, _PUBLISHER_GENERIC) if rest else _PUBLISHER_GENERIC
+    prefixes = (r"%s(?:\s+(?:%s))?" % (name, optional), r"%s(?!\s+(?:%s)\s+-\s)" % (name, optional))
+    titles = [
+        re.sub(r"^%s(?:\s*-\s*|\s+)(?=\S)" % prefix, "", title, count=1, flags=re.IGNORECASE) for prefix in prefixes
+    ]
+    return list(dict.fromkeys(titles))
+
+
+# Books that number their volumes differently from the ordinary edition.
+_EDITIONS = [re.compile(words, re.IGNORECASE) for words in ("omnibus", "colossal", r"\d[\W_]*in[\W_]*\d")]
+
+
+def _other_edition(title, names):
+    """Whether ``title`` is an omnibus, colossal or "3-in-1" edition that no series name mentions."""
+    return any(words.search(title) and not any(words.search(name) for name in names) for words in _EDITIONS)
+
+
+def _same_release(left, right):
+    identity = "provider_item_id"
+    return (
+        left.candidate["provider"] == right.candidate["provider"]
+        and left.candidate["title"] == right.candidate["title"]
+        and left.reconstruction_hint.get(identity) == right.reconstruction_hint.get(identity)
+    )
+
+
+def _add_once(listed, outcomes):
+    """Add verdicts, keeping one per release: the accepted one if there is one."""
+    for outcome in outcomes:
+        at = next((n for n, known in enumerate(listed) if _same_release(known, outcome)), None)
+        if at is None:
+            listed.append(outcome)
+        elif outcome.verdict["accepted"] and not listed[at].verdict["accepted"]:
+            listed[at] = outcome
+
+
 class EvaluationSession:
     """Evaluate one search's candidates without shared match state.
 
     Batch evaluation resets duplicate history. Preferred selection retains
     the preceding batch's history, as GetComics did, and only consumes as
     much of a provider iterator as its search mode requires.
+
+    ``override_reason`` lets a rejection pass. With ``overridden``, a function
+    of the provider's item id, it does so only for the releases it names.
     """
 
-    def __init__(self, *, review=False, override_reason=None, searched_item=None, eligible=None):
+    def __init__(self, *, review=False, override_reason=None, overridden=None, searched_item=None, eligible=None):
         if override_reason is not None:
             definition = _REASON_DEFINITIONS.get(str(override_reason))
             if definition is None or not definition[1]:
                 raise ValueError("release candidate rejection is not overrideable")
         self.review = review
-        self._override_reason = override_reason
+        self._override_reason = self._requested_override = override_reason
+        self._overridden = overridden
         self._accepted = []
         self.matches = []
         self.evaluations = []
@@ -216,7 +286,12 @@ class EvaluationSession:
             elif not selected and fallback is not None:
                 selected = [fallback]
         if self.review and error is None:
-            self.evaluations.extend(outcomes)
+            if (is_info or {}).get("manga_match_name"):
+                # The "vNN" and "vol NN" queries can return the same release,
+                # and a grab needs exactly one match.
+                _add_once(self.evaluations, outcomes)
+            else:
+                self.evaluations.extend(outcomes)
         room = OBSERVED_LIMIT - len(self._observed)
         if room > 0:
             self._observed.extend(outcomes[:room])
@@ -345,9 +420,15 @@ class EvaluationSession:
 
         candidate = self._normalized_candidate(entry, is_info)
         reconstruction_hint = self._reconstruction_hint(entry, is_info)
+        if self._overridden is not None:
+            chosen = self._overridden(reconstruction_hint["provider_item_id"])
+            self._override_reason = self._requested_override if chosen else None
         try:
             accepted = self._match_entry(entry, is_info)
         except _EntryRejected as rejection:
+            # An indexer's pack is only recognised as one by the match.
+            if self._entry_value(entry, "pack", False):
+                reconstruction_hint["pack"] = True
             return ReleaseCandidateEvaluation(
                 candidate,
                 self._verdict(rejection.reason_code),
@@ -448,11 +529,6 @@ class EvaluationSession:
                             pass
                         else:
                             continue
-                        logger.fdebug(
-                            "Detected crap within header. Ignoring this portion"
-                            " of the result in order to see if it's a valid"
-                            " match."
-                        )
                     ComicTitle = subs
                     break
             except Exception:
@@ -558,8 +634,6 @@ class EvaluationSession:
                 )
             else:
                 logger.fdebug("Year has been fuzzied for this series, ignoring store date comparison entirely.")
-            postdate_int = None
-            issuedate_int = None
         else:
             if StoreDate is None or StoreDate == "0000-00-00":
                 if IssueDate is None or IssueDate == "0000-00-00":
@@ -766,6 +840,10 @@ class EvaluationSession:
                     parsed_comic["issue_year"] = post_year
                 if parsed_comic["issue_year"] is None:
                     parsed_comic["issue_year"] = _release_title.bracketed_year(ComicTitle)
+                if manga_volume_pass:
+                    dated = _VOLUME_THEN_YEAR.fullmatch(parsed_comic["series_volume"] or "")
+                    if dated:
+                        parsed_comic = dict(parsed_comic, series_volume=dated[1], issue_year=dated[2])
 
         logger.fdebug("parsed_info: %s" % parsed_comic)
         logger.fdebug(
@@ -794,6 +872,13 @@ class EvaluationSession:
             try:
                 fcomic = filechecker.FileChecker(watchcomic=match_name)
                 filecomic = fcomic.matchIT(parsed_comic)
+                if manga_volume_pass and filecomic["process_status"] == "fail":
+                    for title in without_publisher(parsed_comic["series_name"], is_info.get("Publisher")):
+                        filecomic = fcomic.matchIT(
+                            dict(parsed_comic, series_name=title, series_name_decoded=title, alt_series=None)
+                        )
+                        if filecomic["process_status"] != "fail":
+                            break
             except Exception as e:
                 logger.error("[PARSE-ERROR]: %s" % e)
                 self._reject("error.matcher_exception", cause=e)
@@ -844,10 +929,13 @@ class EvaluationSession:
         # the series is v2 or later, drop it: the year check decides instead,
         # which keeps other runs of the same name out. A v1 series keeps the
         # default, so its matching is unchanged. Without a year there is
-        # nothing to tell the runs apart, so that release still fails.
+        # nothing to tell the runs apart, so that release still fails. A
+        # collected edition keeps the default as its book number; its year is
+        # checked below.
         if (
             parsed_comic.get("series_volume_implied")
             and ComVersChk != 0
+            and booktype not in ("TPB", "HC", "GN", "TPB/GN/HC/One-Shot")
             and parsed_comic["issue_year"] is not None
             and manga_volume_pass is False
         ):
@@ -884,22 +972,23 @@ class EvaluationSession:
                 elif len(parsed_comic["series_volume"]) == 1:
                     vers4vol = parsed_comic["series_volume"]
                     fndcomicversion = parsed_comic["series_volume"]
-                elif len(parsed_comic["series_volume"]) < 4:
-                    vers4vol = parsed_comic["series_volume"]
-                    fndcomicversion = parsed_comic["series_volume"]
-                else:
-                    logger.fdebug("error - unknown length for : %s" % parsed_comic["series_volume"])
 
         # Every first run is "v1", so against a series with no later volume a
         # stated v1 does not say which run this is. A year in the name does,
-        # and either the issue's year or the run's start year is fine. A
-        # collected edition's or a manga's v1 is the book number instead.
+        # and either the issue's year or the run's start year is fine. A manga's
+        # v1 is the book number. So is a collected edition's, whose file often
+        # carries the later year of a digital edition: only a year from before
+        # the series counts against it, unless the name states no volume.
+        if booktype in ("TPB", "HC", "GN", "TPB/GN/HC/One-Shot"):
+            v1_needs_year = bool(parsed_comic.get("series_volume_implied")) or _year_before(
+                parsed_comic["issue_year"], SeriesYear
+            )
+        else:
+            v1_needs_year = ComVersChk == 0 and parsed_comic["booktype"] == "issue" and booktype in (None, "Print")
         ambiguous_v1 = (
-            ComVersChk == 0
+            v1_needs_year
             and vers4vol != "no"
             and int(re.sub("[^0-9]", "", vers4vol)) == 1
-            and parsed_comic["booktype"] == "issue"
-            and booktype in (None, "Print")
             and parsed_comic["issue_year"] is not None
             and manga_volume_pass is False
             and "annual" not in ComicName.lower()
@@ -1083,27 +1172,16 @@ class EvaluationSession:
                         "%s detected - reassigning volume %s to match as the"
                         " issue number based on Volume" % (booktype, fndcomicversion)
                     )
-                elif all(
-                    [
-                        booktype == "TPB",
-                        booktype == "HC",
-                        booktype == "GN",
-                        booktype == "TPB/GN/HC/One-Shot",
-                    ]
-                ) and all(
-                    [
-                        int(F_ComicVersion) == int(findcomiciss),
-                        fndcomicversion is not None,
-                        booktype in filecomic["booktype"],
-                        filecomic["justthedigits"] is None,
-                    ]
-                ):
-                    logger.fdebug(
-                        "%s detected - reassigning volume %s to match as the issue number" % (booktype, fndcomicversion)
-                    )
                 else:
                     logger.fdebug("Versions wrong. Ignoring possible match.")
                     self._reject("rejected.volume_mismatch")
+
+        if (
+            manga_volume_pass
+            and series_kind.provider_of(ComicID) is series_kind.SeriesProvider.COMICVINE
+            and _other_edition(entry["title"], is_info.get("manga_names") or (match_name,))
+        ):
+            self._reject("rejected.book_type")
 
         downloadit = False
 
@@ -1114,6 +1192,22 @@ class EvaluationSession:
             issueid_info = None
             try:
                 if not entry["title"].startswith("0-Day Comics Pack"):
+                    # Collected editions are left alone: their years are often those of the reprint.
+                    other_run = (
+                        self._override_reason is None
+                        and UseFuzzy not in ("1", "2")
+                        and booktype not in ("TPB", "HC", "GN", "One-Shot")
+                        and parsed_comic["booktype"] == "issue"
+                        and _pack_membership.is_other_run(
+                            parsed_comic["comicfilename"],
+                            entry.get("year"),
+                            ComicID,
+                            SeriesYear,
+                            StoreDate,
+                            IssueDate,
+                            digitaldate,
+                        )
+                    )
                     pack_issuelist = entry["issues"]
                     pack_kind = detected_pack["kind"] if detected_pack is not None else "issue"
                     pack_ref = entry["id"] if "id" in entry else entry["link"]
@@ -1125,12 +1219,19 @@ class EvaluationSession:
                         pack_ref,
                         kind=pack_kind,
                         span_end=(detected_pack or {}).get("year_end"),
+                        claim=not other_run,
                     )
-                    if issueid_info["valid"] is True:
-                        logger.info("Issue Number %s exists within pack. Continuing." % IssueNumber)
-                    else:
+                    if issueid_info["valid"] is not True:
                         logger.fdebug("Issue Number %s does NOT exist within this pack. Skipping" % IssueNumber)
                         self._reject("rejected.pack_issue_absent")
+                    elif other_run:
+                        logger.fdebug(
+                            "[PACK-YEARS] %s is a pack of another run than %s (%s)."
+                            % (parsed_comic["comicfilename"], ComicName, SeriesYear)
+                        )
+                        self._reject("rejected.year_mismatch")
+                    else:
+                        logger.info("Issue Number %s exists within pack. Continuing." % IssueNumber)
             except _EntryRejected:
                 raise
             except Exception as e:
@@ -1256,6 +1357,9 @@ class EvaluationSession:
                     pc_in = None
                 else:
                     pc_in = configured.issuedigits(filecomic["justthedigits"])
+                if manga_volume_pass and pc_in is not None:
+                    # "<series> 005" and "<series> v05 c005" are chapters; a volume has no issue number.
+                    self._reject("rejected.issue_mismatch")
                 if (
                     all([intIss is not None, comintIss is not None])
                     and int(intIss) == int(comintIss)
@@ -1323,8 +1427,6 @@ class EvaluationSession:
                                 entry["id"] = entry["link"]
                                 entry["link"] = "https://getcomics.info/?p=" + str(entry["id"])
                                 entry["filename"] = entry["title"]
-                            else:
-                                nzbid = entry["id"]
                             if "/cat/" in entry["link"]:
                                 entry["link"] = "https://getcomics.info/?p=%s" % entry["id"]
                         entry["title"] = entry["filename"]
@@ -1429,8 +1531,6 @@ class EvaluationSession:
                             "standard",
                         )
                     self._reject("blocked.duplicate")
-                else:
-                    downloadit = False
         if alt_match:
             self._reject("rejected.alternate_series")
         self._reject("rejected.issue_mismatch")

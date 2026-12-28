@@ -9,8 +9,10 @@
 
 import ast
 import datetime
+import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -24,12 +26,15 @@ from apscheduler.events import (
 )
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
+from sqlalchemy import select
 
 import comicarr
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common.dates import normalize_utc_datetime, utc_date_to_local
-from comicarr.app.core import job_history, lifecycle, runtime
+from comicarr.app.core import db, job_history, lifecycle, runtime
 from comicarr.app.core.jobs import JOBS
+from comicarr.app.core.scheduler import build_scheduler
+from comicarr.app.core.tables import jobhistory, metadata
 from comicarr.app.search import service as search_service
 from comicarr.app.system import service as system_service
 
@@ -159,6 +164,33 @@ def test_scheduler_events_persist_distinct_terminal_dispatch_states(monkeypatch)
     assert "secret" not in str(upsert.call_args_list)
 
 
+@pytest.mark.parametrize(
+    "error, status, last_error", [(None, "accepted", None), (RuntimeError("feed is down"), "error", "feed is down")]
+)
+def test_a_job_run_by_the_real_scheduler_leaves_a_history_row(tmp_path, monkeypatch, error, status, last_error):
+    """APScheduler swallows a listener's exception, so only the missing row shows that one failed."""
+    monkeypatch.setattr(runtime.current(), "data_dir", str(tmp_path))
+    monkeypatch.setattr(runtime.current(), "config", None, raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    db.shutdown_engine()
+    metadata.create_all(db.get_engine())
+    scheduler = build_scheduler()
+    finished = threading.Event()
+    # Listeners run in the order they were added, so the history row is due by now.
+    scheduler.add_listener(lambda _event: finished.set(), EVENT_JOB_EXECUTED | EVENT_JOB_ERROR)
+    scheduler.add_job(MagicMock(side_effect=error), id="search", name=JOBS["search"].name)
+    try:
+        scheduler.start()
+        assert finished.wait(10)
+        with db.get_engine().connect() as conn:
+            rows = conn.execute(select(jobhistory.c.JobName, jobhistory.c.status, jobhistory.c.last_error)).all()
+    finally:
+        scheduler.shutdown()
+        db.shutdown_engine()
+
+    assert [tuple(row) for row in rows] == [("Auto-Search", status, last_error)]
+
+
 def test_scheduled_search_failure_is_supervised_and_propagated(monkeypatch):
     job_management = MagicMock()
     monkeypatch.setattr(job_history, "job_management", job_management)
@@ -219,3 +251,56 @@ def test_shared_code_does_not_load_the_system_service(module):
     """Core and common sit below the domains; importing the service from them is how the old import cycle began."""
     code = "import sys, comicarr.app.%s; sys.exit('comicarr.app.system.service' in sys.modules)" % module
     assert subprocess.run([sys.executable, "-c", code], cwd=_LIFECYCLE_PATH.parents[3]).returncode == 0
+
+
+@pytest.mark.parametrize(
+    ("minutes_ago", "wait_minutes"),
+    [(None, 0), (600, 0), (15, 0), (5, 10), (0, 15), (-600, 15)],
+    ids=["never", "long ago", "at the limit", "recent", "just now", "clock moved back"],
+)
+def test_the_release_check_runs_at_start_but_not_twice_in_15_minutes(monkeypatch, minutes_ago, wait_minutes):
+    monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(CHECK_GITHUB=True))
+    job = MagicMock()
+    last_run = None if minutes_ago is None else common_dates.utctimestamp() - minutes_ago * 60
+
+    lifecycle._arm_release_check(job, last_run)
+
+    due = job.modify.call_args.kwargs["next_run_time"]
+    assert (due - datetime.datetime.utcnow()).total_seconds() == pytest.approx(wait_minutes * 60, abs=5)
+
+
+def test_the_release_check_stays_paused_while_it_is_off(monkeypatch):
+    monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(CHECK_GITHUB=False))
+    job = MagicMock()
+
+    lifecycle._arm_release_check(job, None)
+
+    assert job.mock_calls == []
+
+
+def test_a_restart_does_not_postpone_a_first_run(tmp_path, monkeypatch):
+    """#1799: the first run was planned two intervals ahead, again on every restart."""
+    monkeypatch.setattr(runtime.current(), "data_dir", str(tmp_path))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    db.shutdown_engine()
+    metadata.create_all(db.get_engine())
+    clock = SimpleNamespace(now=1_000_000.0)
+    monkeypatch.setattr(job_history.common_dates, "utctimestamp", lambda: clock.now)
+    try:
+        # A job planned from "now" runs one interval from now.
+        assert job_history.planned_from("search", 60) == clock.now
+        clock.now += 1800
+        assert job_history.planned_from("search", 60) == 1_000_000.0
+        clock.now += 3600
+        assert clock.now - job_history.planned_from("search", 60) > 3600  # overdue: runs at once
+        assert job_history.planned_from("search", 10) <= clock.now
+        assert db.select_one(select(jobhistory))["prev_run_timestamp"] is None
+    finally:
+        db.shutdown_engine()
+
+
+def test_startup_never_plans_a_first_run_from_the_future():
+    source = _LIFECYCLE_PATH.read_text(encoding="utf-8")
+
+    for job_id in ("dbupdater", "search", "rss"):
+        assert re.search(r'job_history\.planned_from\(\s*"%s"' % job_id, source), job_id

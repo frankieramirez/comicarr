@@ -14,7 +14,6 @@ from __future__ import annotations
 import threading
 import traceback
 from collections.abc import Callable
-from concurrent.futures import TimeoutError as FutureTimeoutError
 
 
 class _FutureWorker:
@@ -30,8 +29,6 @@ class _FutureWorker:
     def join(self, timeout=None):
         try:
             self.future.result(timeout=timeout)
-        except FutureTimeoutError:
-            pass
         except Exception:
             pass
 
@@ -44,8 +41,12 @@ class BackgroundWorkerRegistry:
         self._workers = set()
         self._accepting = True
 
-    def start(self, target: Callable, *, args=(), kwargs=None, name=None, daemon=None):
-        """Register a thread before starting it and retire it on completion."""
+    def start(self, target: Callable, *, args=(), kwargs=None, name=None, daemon=None, drain=True):
+        """Register a thread before starting it and retire it on completion.
+
+        ``drain=False`` lets shutdown go ahead without waiting for the thread.
+        Only for work that shutdown can cut off at any point: no database writes.
+        """
 
         def run():
             try:
@@ -64,7 +65,8 @@ class BackgroundWorkerRegistry:
         with self._lock:
             if not self._accepting:
                 raise RuntimeError("background worker registry is closed for shutdown")
-            self._workers.add(worker)
+            if drain:
+                self._workers.add(worker)
             try:
                 worker.start()
             except Exception:

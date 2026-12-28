@@ -31,7 +31,8 @@ interface AiTabProps {
 
 interface TestResult {
   success: boolean;
-  message: string;
+  response?: string;
+  error?: string;
   model?: string;
 }
 
@@ -64,7 +65,7 @@ export function AiTab({
     } catch (err) {
       setTestResult({
         success: false,
-        message: err instanceof Error ? err.message : t`Connection test failed`,
+        error: err instanceof Error ? err.message : t`Connection test failed`,
       });
     } finally {
       setIsTesting(false);
@@ -151,7 +152,7 @@ export function AiTab({
               <span
                 className={`text-sm ${testResult.success ? "text-foreground" : "text-destructive"}`}
               >
-                {testResult.message}
+                {testResult.success ? testResult.response : testResult.error}
               </span>
             </div>
           )}

@@ -25,7 +25,11 @@ from comicarr.app.search import interactive, progress
 from comicarr.app.search import service as search_service
 from comicarr.app.search.evaluation import ReleaseCandidateEvaluation
 from comicarr.app.search.interactive_sessions import create_session, read_server_candidate, read_session
+from comicarr.app.search.providers import ProviderCandidate
 from comicarr.app.search.router import router
+
+GETCOMICS = ProviderCandidate("DDL(GetComics)", "ddl", "DDL(GetComics)")
+INDEXER = ProviderCandidate("Indexer", "newznab", "newznab: Indexer", ("Indexer", "https://indexer.invalid/"))
 
 
 def _collect_evaluations(monkeypatch, session, evaluations):
@@ -394,17 +398,21 @@ def test_worker_collects_every_evaluation_without_auto_snatch(engine, monkeypatc
         provider_total=2,
     )
     calls = []
+    asked = []
 
     def manual_search(**kwargs):
         calls.append(kwargs)
-        kwargs["evaluator"].evaluations.extend([_evaluation("First")])
-        progress.report_provider_complete("DDL(GetComics)")
-        progress.report_provider_failure(
-            "Indexer",
-            "request_error",
-            "https://user:pass@example.invalid/api?apikey=secret",
-        )
-        progress.report_provider_complete("Indexer")
+        provider = interactive.search._ONLY_PROVIDER.get()
+        asked.append(provider)
+        if provider == "DDL(GetComics)":
+            kwargs["evaluator"].evaluations.extend([_evaluation("First")])
+        else:
+            progress.report_provider_failure(
+                "Indexer",
+                "request_error",
+                "https://user:pass@example.invalid/api?apikey=secret",
+            )
+        progress.report_provider_complete(provider)
         return []
 
     monkeypatch.setattr(interactive.search, "searchforissue", manual_search)
@@ -414,6 +422,7 @@ def test_worker_collects_every_evaluation_without_auto_snatch(engine, monkeypatc
         entity={"entity_type": "issue", "entity_id": "tracked-1", "series_id": "series-1"},
         initial_failures=[],
         provider_total=2,
+        providers=[GETCOMICS, INDEXER],
     )
 
     result = read_session(
@@ -422,8 +431,9 @@ def test_worker_collects_every_evaluation_without_auto_snatch(engine, monkeypatc
         actor="alice",
         browser_session="browser-cookie",
     )
-    assert calls[0].pop("evaluator").review is True
-    assert calls == [{"issueid": "tracked-1", "manual": True, "entity_type": "issue"}]
+    assert all(call.pop("evaluator").review is True for call in calls)
+    assert calls == [{"issueid": "tracked-1", "manual": True, "entity_type": "issue"}] * 2
+    assert sorted(asked) == ["DDL(GetComics)", "Indexer"]
     assert result["state"] == "complete"
     assert result["progress"]["provider_completed"] == 2
     assert result["candidates"][0]["candidate"]["title"] == "First"
@@ -452,6 +462,7 @@ def test_worker_failure_is_terminal_and_credential_safe(engine, monkeypatch):
         entity={"entity_type": "issue", "entity_id": "tracked-1", "series_id": "series-1"},
         initial_failures=[],
         provider_total=1,
+        providers=[GETCOMICS],
     )
 
     with engine.connect() as conn:
@@ -564,6 +575,63 @@ def test_grab_fails_closed_when_candidate_identity_changes(engine, monkeypatch):
     assert result["code"] == "candidate_changed"
 
 
+def _indexer_evaluation(guid, title="Example 001 (2026)", size=1000):
+    evaluation = _handoff_evaluation(title)
+    evaluation.candidate.update(size_bytes=size, published_at="Wed, 10 Jun 2026 12:00:00 +0000")
+    evaluation.reconstruction_hint["provider_item_id"] = guid
+    return evaluation
+
+
+GUID = "https://indexer.invalid/dl/abc?tok=%s"
+
+
+@pytest.mark.parametrize(
+    "offered, grabbed",
+    [
+        ([_indexer_evaluation(GUID % 2)], True),
+        ([_indexer_evaluation(GUID % 2, size=2000)], False),
+        ([_indexer_evaluation(GUID % 2, title="Example 001 (2026) repack")], False),
+        ([_indexer_evaluation("https://indexer.invalid/dl/xyz?tok=2")], False),
+        ([_indexer_evaluation(GUID % 2), _indexer_evaluation(GUID % 3)], False),
+    ],
+    ids=["new token", "other size", "other title", "other release", "two alike"],
+)
+def test_a_new_token_in_the_guid_does_not_stop_the_grab(engine, monkeypatch, offered, grabbed):
+    """#1816"""
+    created = create_session(
+        engine,
+        actor="alice",
+        browser_session="browser-cookie",
+        entity_type="issue",
+        entity_id="tracked-1",
+        evaluations=[_indexer_evaluation(GUID % 1)],
+    )
+    monkeypatch.setattr(
+        interactive,
+        "_resolve_entity",
+        lambda entity_type, entity_id: (
+            {"entity_type": entity_type, "entity_id": entity_id, "series_id": "series-1"},
+            None,
+        ),
+    )
+    monkeypatch.setattr(interactive, "_candidate_eligibility", lambda _entity: {"status": True})
+    monkeypatch.setattr(
+        interactive.search, "searchforissue", lambda **kwargs: kwargs["evaluator"].evaluations.extend(offered) or []
+    )
+    monkeypatch.setattr(
+        interactive.search, "verification", lambda _matches, info: dict(info, foundc={"status": True, "info": {}})
+    )
+    result = interactive.grab_candidate(
+        AppContext(config=_config()),
+        session_id=created["session_id"],
+        candidate_id=created["candidates"][0]["candidate_id"],
+        actor="alice",
+        browser_session="browser-cookie",
+    )
+
+    assert result["success"] is grabbed, result
+
+
 def test_grab_requires_and_revalidates_explicit_candidate_override(engine, monkeypatch):
     rejected = _evaluation("Candidate REPACK")
     rejected.verdict.update(
@@ -605,7 +673,7 @@ def test_grab_requires_and_revalidates_explicit_candidate_override(engine, monke
 
     reasons = []
 
-    def revalidate(_entity, *, override_reason=None, unfiltered=False):
+    def revalidate(_entity, *, override_reason=None, **_kwargs):
         reasons.append(override_reason)
         return [_handoff_evaluation("Candidate REPACK")], []
 
@@ -807,6 +875,7 @@ def test_series_worker_searches_gap_starts_and_annotates_pack_coverage(engine, m
         },
         initial_failures=[],
         provider_total=1,
+        providers=[GETCOMICS],
     )
 
     result = read_session(
@@ -831,7 +900,8 @@ def test_series_worker_searches_gap_starts_and_annotates_pack_coverage(engine, m
     assert titles.count("Example 001-010") == 1
 
 
-def test_series_worker_keeps_the_accepted_verdict_when_a_target_rejected_the_same_pack(engine, monkeypatch):
+@pytest.mark.parametrize("rejected_first", [True, False])
+def test_series_worker_keeps_only_accepted_pack_coverage(engine, monkeypatch, rejected_first):
     pending = interactive.create_pending_session(
         engine,
         actor="alice",
@@ -863,6 +933,10 @@ def test_series_worker_keeps_the_accepted_verdict_when_a_target_rejected_the_sam
 
     monkeypatch.setattr(interactive.search, "searchforissue", manual_search)
 
+    targets = [
+        {"entity_type": "issue", "entity_id": "i10", "issue_number": "10"},
+        {"entity_type": "issue", "entity_id": "i1", "issue_number": "1"},
+    ]
     interactive._collect(
         session_id=pending["session_id"],
         entity={
@@ -870,13 +944,11 @@ def test_series_worker_keeps_the_accepted_verdict_when_a_target_rejected_the_sam
             "entity_id": "series-1",
             "series_id": "series-1",
             "missing": _missing_items(),
-            "targets": [
-                {"entity_type": "issue", "entity_id": "i10", "issue_number": "10"},
-                {"entity_type": "issue", "entity_id": "i1", "issue_number": "1"},
-            ],
+            "targets": targets if rejected_first else targets[::-1],
         },
         initial_failures=[],
         provider_total=1,
+        providers=[GETCOMICS],
     )
 
     result = read_session(
@@ -888,14 +960,11 @@ def test_series_worker_keeps_the_accepted_verdict_when_a_target_rejected_the_sam
     assert result["state"] == "complete"
     packs = [candidate for candidate in result["candidates"] if candidate["candidate"]["pack"]]
     assert len(packs) == 1
-    # i10 rejected the pack first; i1's accepted evaluation must still win,
-    # and its own coverage must lead so the grab anchor is a covered issue.
     assert packs[0]["verdict"]["accepted"] is True
     assert packs[0]["satisfies"] == [
         {"entity_type": "issue", "entity_id": "i1", "issue_number": "1"},
         {"entity_type": "issue", "entity_id": "i2", "issue_number": "2"},
         {"entity_type": "issue", "entity_id": "i3", "issue_number": "3"},
-        {"entity_type": "issue", "entity_id": "i10", "issue_number": "10"},
     ]
 
 
@@ -953,6 +1022,97 @@ def test_series_grab_revalidates_against_the_pack_anchor_issue(engine, monkeypat
     assert searches == [{"issueid": "i1", "manual": True, "entity_type": "issue"}]
 
 
+@pytest.mark.parametrize("pack, reason, target", [(True, "year_mismatch", "i2"), (False, "issue_mismatch", "i1")])
+def test_a_pack_refused_for_its_years_is_tied_to_an_issue_it_lists(pack, reason, target):
+    collected = {}
+    for searched_id, code in (("i1", "issue_mismatch"), ("i2", "year_mismatch"), ("i3", "issue_mismatch")):
+        refused = _evaluation()
+        refused.verdict.update(accepted=False, overrideable=True, reason_code=f"rejected.{code}")
+        refused.satisfies = [item for item in _missing_items() if item["entity_id"] == searched_id]
+        refused.reconstruction_hint.update(searched_id=searched_id, pack=pack)
+        interactive._merge_series_evaluation(collected, refused)
+
+    [merged] = collected.values()
+
+    assert merged.verdict["reason_code"] == f"rejected.{reason}"
+    assert interactive.evaluation_reconstruction(merged)["anchor_entity_id"] == target
+
+
+def test_a_pack_accepted_for_an_annual_first_keeps_an_issue_that_accepted_it_too():
+    collected = {}
+    for searched_id in ("ann-1", "i2", "i3"):
+        pack = _pack_evaluation()
+        pack.satisfies = _missing_items()[:3]
+        pack.reconstruction_hint["searched_id"] = searched_id
+        interactive._merge_series_evaluation(collected, pack)
+
+    [merged] = collected.values()
+
+    assert interactive.evaluation_reconstruction(merged)["anchor_entity_id"] == "i2"
+
+
+def test_series_grab_revalidates_against_the_issue_whose_search_accepted_the_pack(engine, monkeypatch):
+    # The pack lists issue 1 first, but only the search for issue 2 accepted it.
+    pending = interactive.create_pending_session(
+        engine,
+        actor="alice",
+        browser_session="browser-cookie",
+        entity_type="series",
+        entity_id="series-1",
+        series_id="series-1",
+        provider_total=1,
+    )
+    searched = []
+
+    def manual_search(**kwargs):
+        searched.append(kwargs["issueid"])
+        evaluations = [_pack_evaluation()] if kwargs["issueid"] == "i2" else []
+        _collect_evaluations(monkeypatch, kwargs["evaluator"], evaluations)
+        return []
+
+    monkeypatch.setattr(interactive.search, "searchforissue", manual_search)
+    interactive._collect(
+        session_id=pending["session_id"],
+        entity={
+            "entity_type": "series",
+            "entity_id": "series-1",
+            "series_id": "series-1",
+            "missing": _missing_items(),
+            "targets": [{"entity_type": "issue", "entity_id": i, "issue_number": i[1:]} for i in ("i1", "i2")],
+        },
+        initial_failures=[],
+        provider_total=1,
+        providers=[GETCOMICS],
+    )
+    session = read_session(engine, session_id=pending["session_id"], actor="alice", browser_session="browser-cookie")
+    [found] = session["candidates"]
+    assert [item["entity_id"] for item in found["satisfies"]] == ["i1", "i2", "i3"]
+
+    monkeypatch.setattr(
+        interactive,
+        "_resolve_entity",
+        lambda kind, item: ({"entity_type": kind, "entity_id": item, "series_id": "series-1"}, None),
+    )
+    monkeypatch.setattr(interactive, "_candidate_eligibility", lambda _entity: {"status": True})
+    monkeypatch.setattr(
+        interactive.search,
+        "verification",
+        lambda _matches, wanted: dict(wanted, foundc={"status": True, "info": {}}),
+    )
+    searched.clear()
+
+    result = interactive.grab_candidate(
+        AppContext(config=_config()),
+        session_id=pending["session_id"],
+        candidate_id=found["candidate_id"],
+        actor="alice",
+        browser_session="browser-cookie",
+    )
+
+    assert searched == ["i2"]
+    assert result["status"] == "submitted"
+
+
 def test_series_worker_scales_the_blocked_provider_offset_across_targets(engine, monkeypatch):
     initial_failures = [
         {"provider": "Indexer", "code": "temporarily_blocked", "detail": "Provider is temporarily blocked"}
@@ -1008,6 +1168,7 @@ def test_series_worker_scales_the_blocked_provider_offset_across_targets(engine,
         },
         initial_failures=initial_failures,
         provider_total=provider_total,
+        providers=[GETCOMICS],
     )
 
     result = read_session(
@@ -1060,6 +1221,7 @@ def test_series_worker_marks_the_session_failed_when_every_target_fails(engine, 
         },
         initial_failures=initial_failures,
         provider_total=provider_total,
+        providers=[GETCOMICS],
     )
 
     result = read_session(
@@ -1235,6 +1397,7 @@ def test_unfiltered_worker_runs_the_bare_pass_and_tags_reconstruction(engine, mo
         },
         initial_failures=[],
         provider_total=1,
+        providers=[GETCOMICS],
     )
 
     assert observed == {"unfiltered": True, "issueid": "i1"}

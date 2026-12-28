@@ -10,8 +10,6 @@
 """
 System domain router — auth, SSE, config, admin endpoints.
 
-Auth and SSE are prerequisites for every other domain, so they
-migrate first (Phase 1).
 """
 
 import asyncio
@@ -20,6 +18,7 @@ import threading
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from sse_starlette.sse import EventSourceResponse, ServerSentEvent
 
@@ -135,13 +134,15 @@ def get_cover_wall(ctx: AppContext = Depends(get_context)):
 
 
 @router.get("/auth/cover-wall/{slot}")
-def get_cover_wall_tile(slot: int, ctx: AppContext = Depends(get_context)):
+async def get_cover_wall_tile(slot: int, ctx: AppContext = Depends(get_context)):
     """Public: one cached cover for the sign-in wall, by slot number."""
+    from comicarr.app.metadata.cover_thumbs import CoverWidth, sized_cover
     from comicarr.app.system import cover_wall
 
-    path = cover_wall.cover_path(ctx.config, slot)
+    path = await run_in_threadpool(cover_wall.cover_path, ctx.config, slot)
     if path is None:
         return JSONResponse(status_code=404, content={"detail": "No cover in that slot."})
+    path = await sized_cover(path, CoverWidth.CARD)
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
 
@@ -817,16 +818,6 @@ def create_support_bundle(ctx: AppContext = Depends(get_context)):
             status_code=409,
             content=body,
             headers={"Retry-After": "2"},
-        )
-    except support_bundle_module.SupportBundleUnavailable:
-        return JSONResponse(
-            status_code=503,
-            content=support_bundle_module.error_body("support_bundle_unavailable"),
-        )
-    except support_bundle_module.SupportBundleValidationFailed:
-        return JSONResponse(
-            status_code=500,
-            content=support_bundle_module.error_body("support_bundle_validation_failed"),
         )
     except support_bundle_module.SupportBundleError as exc:
         status = 503 if exc.code == "support_bundle_unavailable" else 500

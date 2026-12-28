@@ -15,6 +15,24 @@ as a parameter to stay free of global state.
 """
 
 import os
+import re
+
+_TORRENT_COPY_FOLDER = re.compile(r"[0-9a-f]{40}\.copy")
+
+
+def torrent_copy_folder(torrent_hash):
+    """Name the folder that holds the copy of a finished one-file torrent."""
+    # A 32-character hash arrives here as bytes.
+    return "%s.copy" % os.fsdecode(torrent_hash).lower()
+
+
+def without_torrent_copies(dirnames):
+    """Leave out the copy folders of one-file torrents from a walk's subfolders.
+
+    Each copy belongs to its own torrent's import, which gets that folder as
+    the one to walk. A walk of the folder above it must not pick up the copy.
+    """
+    return [name for name in dirnames if not _TORRENT_COPY_FOLDER.fullmatch(name)]
 
 
 def is_path_within_allowed_dirs(path, allowed_dirs, *, strict=False):
@@ -30,14 +48,13 @@ def is_path_within_allowed_dirs(path, allowed_dirs, *, strict=False):
     the filesystem root are ignored in strict mode so they cannot authorize
     arbitrary absolute paths.
     """
-    real_path = os.path.realpath(path)
-    for root in allowed_dirs:
-        if not root:
-            continue
-        real_root = os.path.realpath(root)
-        if strict and real_root == os.sep:
-            continue
-        if strict and real_path == real_root:
+    real_path = os.path.normcase(os.path.realpath(path))
+    roots = {os.path.normcase(os.path.realpath(root)) for root in allowed_dirs if root}
+    # A nested root must never be authorized through its parent.
+    if strict and real_path in roots:
+        return False
+    for real_root in roots:
+        if strict and os.path.dirname(real_root) == real_root:
             continue
         try:
             if os.path.commonpath([real_root, real_path]) == real_root:

@@ -87,7 +87,6 @@ class FakeNzbget:
         self.password = password
         self.category = category
         self.main_dir = main_dir
-        self.reachable = True
         self.jobs: dict[int, dict] = {}
         self.calls: list[dict] = []
         self._next_id = 1
@@ -156,8 +155,6 @@ class FakeNzbget:
     # -- the API ------------------------------------------------------------
 
     def handle_xmlrpc(self, auth: str, handler: str, request_body: bytes):
-        if not self.reachable:
-            raise ConnectionRefusedError(111, "Connection refused")
         params, method = xmlrpc.client.loads(request_body)
         self.calls.append({"method": method, "params": list(params)})
         # NZBGet takes credentials in the URL's user info or, as nzbget.py
@@ -174,8 +171,6 @@ class FakeNzbget:
         return xmlrpc.client.loads(xmlrpc.client.dumps((result,), methodresponse=True))[0]
 
     def handle_http(self, method: str, path: str, auth):
-        if not self.reachable:
-            raise requests.ConnectionError("Failed to establish a new connection: [Errno 111] Connection refused")
         self.calls.append({"method": "HTTP %s" % method.upper(), "path": path})
         if path.rstrip("/").endswith("/jsonrpc/version") and tuple(auth or ()) == (self.username, self.password):
             recorded = recording("http_version")
@@ -190,9 +185,6 @@ class FakeNzbget:
         response.encoding = "utf-8"
         response.url = self.host + path
         return response
-
-    def _rpc_version(self):
-        return recording("version")["result"]
 
     def _rpc_config(self):
         options = recording("config")["result"]
@@ -264,14 +256,3 @@ class FakeNzbget:
                 entry["ScriptStatuses"] = [{"Name": job["failed_script"], "Status": "FAILURE"}]
             entries.append(entry)
         return sorted(entries, key=lambda entry: -entry["NZBID"])
-
-    def _rpc_editqueue(self, command, param, ids):
-        ids = ids if isinstance(ids, list) else [ids]
-        if command in ("HistoryDelete", "HistoryFinalDelete", "GroupFinalDelete"):
-            for nzbid in ids:
-                self.jobs.pop(nzbid, None)
-            return recording("editqueue_history_delete")["result"]
-        raise AssertionError("FakeNzbget has no recording for editqueue %s" % command)
-
-    def _rpc_status(self):
-        return recording("status_paused")["result"]

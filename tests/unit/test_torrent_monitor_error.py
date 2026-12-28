@@ -14,11 +14,12 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import select
 
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema, maintenance_retry_delay
 from comicarr.app.attention import Failure, ManualReview
 from comicarr.app.core import db, runtime
-from comicarr.app.core.tables import metadata
+from comicarr.app.core.tables import issues, metadata
 from comicarr.app.downloads import journal, service
 
 
@@ -155,7 +156,6 @@ def test_worker_main_invalid_hash_is_not_client_unreachable(monkeypatch):
     assert len(recorded) == 1
     assert isinstance(recorded[0], Failure)
     assert recorded[0].reason == "torrent_invalid_hash"
-    assert recorded[0].reason != "torrent_monitor_unreachable"
 
 
 def test_script_error_is_not_client_unreachable(monkeypatch):
@@ -171,7 +171,6 @@ def test_script_error_is_not_client_unreachable(monkeypatch):
     assert len(recorded) == 1
     assert isinstance(recorded[0], ManualReview)
     assert recorded[0].reason == "torrent_autosnatch_script_error"
-    assert recorded[0].reason != "torrent_monitor_unreachable"
 
 
 def test_monitor_error_without_unreachable_flag_does_not_retry(monkeypatch):
@@ -229,3 +228,45 @@ def test_monitor_error_then_progress_then_complete_reaches_pp(sqlite_ddl_db, mon
     assert journal.read_one(key)["stage"] == journal.DOWNLOADED
     assert pp_queue.qsize() == 1
     assert pp_queue.get_nowait()["journal_release_key"] == key
+
+
+@pytest.mark.parametrize("client", ["qbittorrent", "torrent"])
+@pytest.mark.parametrize(
+    "result, stage, reason, status",
+    [
+        ({"snatch_status": "NOT FOUND"}, journal.FAILED, "torrent_hash_not_in_client", "Wanted"),
+        (_unreachable(), journal.MANUAL_REVIEW, "torrent_monitor_unreachable", "Snatched"),
+    ],
+)
+def test_monitor_trouble_keeps_its_reason_whichever_client_has_the_torrent(
+    sqlite_ddl_db, monkeypatch, client, result, stage, reason, status
+):
+    """#1785: the fixed client name conflicted with the journal row, which hid the reason and re-wanted the issue."""
+    item = _item(_monitor_error_started=-service.MONITOR_OUTAGE_BUDGET_SECONDS - 1)
+    monkeypatch.setattr(service.time, "monotonic", lambda: 0.0)
+    with sqlite_ddl_db.begin() as conn:
+        conn.execute(issues.insert().values(IssueID=item["issueid"], ComicID="comic-1", Status="Snatched"))
+    journal.record_transition(
+        item["journal_release_key"],
+        journal.SNATCHED,
+        issueid=item["issueid"],
+        provider=item["provider"],
+        downloader_type=client,
+    )
+
+    service._handle_torrent_monitor_result(item, result)
+
+    row = journal.read_one(item["journal_release_key"])
+    assert (row["stage"], row["fail_reason"], row["downloader_type"]) == (stage, reason, client)
+    assert db.select_one(select(issues.c.Status))["Status"] == status
+
+
+def test_a_torrent_that_could_not_be_copied_goes_to_needs_you(monkeypatch):
+    recorded = []
+    monkeypatch.setattr(service, "record", lambda entry, **_kwargs: recorded.append(entry))
+
+    delay = service._handle_torrent_monitor_result(_item(), {"snatch_status": "COPY FAILED", "error": "disk full"})
+
+    assert delay is None
+    assert [type(entry) for entry in recorded] == [ManualReview]
+    assert recorded[0].reason == "torrent_copy_failed"

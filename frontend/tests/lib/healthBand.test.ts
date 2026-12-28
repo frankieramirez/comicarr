@@ -182,7 +182,6 @@ describe("healthBandView", () => {
       expect(signal(result, "gate")!.text).toBe(
         "Paused for maintenance: repair token=[redacted]",
       );
-      expect(signal(result, "gate")!.text).not.toContain("do-not-render");
     });
 
     it("reports deferred producers even while the gate is open", () => {

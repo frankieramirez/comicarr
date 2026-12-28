@@ -30,6 +30,7 @@ from comicarr.app.core.tables import comics, issues, metadata, rssdb
 from comicarr.app.manga import mangadex
 from comicarr.app.search import rss
 from comicarr.app.search import rss_feeds as rsscheck
+from tests.query_count import count_statements
 
 # A newznab /rss response as an indexer returns it (trimmed to two items).
 NEWZNAB_RSS_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
@@ -78,6 +79,18 @@ def rss_db(tmp_path, monkeypatch):
 def _rows(engine, stmt):
     with engine.connect() as conn:
         return [dict(row._mapping) for row in conn.execute(stmt)]
+
+
+def test_empty_wanted_batch_skips_sql_but_single_issue_lookup_still_searches(rss_db):
+    with rss_db.begin() as conn:
+        conn.execute(rssdb.insert().values(Title="Saga 070", Site="nzb.example"))
+
+    with count_statements(rss_db) as sql:
+        assert rsscheck.nzbdbsearch(None, None, rsslist=[]) == {"entries": []}
+    assert sql.count == 0
+
+    result = rsscheck.nzbdbsearch("Saga", "070", nzbprov="nzb.example")
+    assert [entry["title"] for entry in result["entries"]] == ["Saga 070"]
 
 
 class TestRunFeedCheck:
@@ -141,10 +154,10 @@ class TestRunFeedCheck:
         assert batman["Site"] == "nzb.example"
         assert str(batman["Size"]) == "52428800"
         assert batman["ComicName"] == "Absolute Batman"
-        assert batman["Issue_Number"] == "012"
+        assert batman["Issue_Number"] == "12"
         saga = stored["Saga 070 (2025) (Digital)"]
         assert saga["ComicName"] == "Saga"
-        assert saga["Issue_Number"] == "070"
+        assert saga["Issue_Number"] == "70"
 
         assert feed_env.searches == [{"rsschecker": "yes"}]
         assert [job.get("status") for job in feed_env.jobs] == ["Running", "Waiting"]

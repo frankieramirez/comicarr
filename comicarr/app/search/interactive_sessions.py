@@ -79,6 +79,29 @@ def _digest(value):
     return hashlib.sha256(str(value).encode("utf-8", "replace")).hexdigest()
 
 
+def provider_item_digest(raw_identity):
+    return _digest(raw_identity or "")
+
+
+def _stable_identity(raw_identity):
+    """The GUID without its query, which some indexers fill with a new token each time; None without one."""
+    base, query, _ = str(raw_identity or "").partition("?")
+    return base if query and base.lower().startswith(("http://", "https://")) else None
+
+
+def provider_item_stable_digest(raw_identity):
+    """Digest of the part of the GUID that no token can change, or None when it has no query."""
+    base = _stable_identity(raw_identity)
+    return None if base is None else _digest(base)
+
+
+def _release_digest(raw_identity, candidate):
+    """What names a release when only its GUID's query changed: the rest, its title, size and date."""
+    parts = [_stable_identity(raw_identity)]
+    parts += [candidate.get(key) for key in ("title", "size_bytes", "published_at")]
+    return None if any(part in (None, "") for part in parts) else _digest("\0".join(map(str, parts)))
+
+
 def _slot_digest(actor, browser_session, entity_type, entity_id):
     return _digest("\0".join((str(actor), _digest(browser_session), entity_type, entity_id)))
 
@@ -149,7 +172,9 @@ def _candidate_reconstruction(evaluation, public):
         "provider_name": str(candidate.get("provider") or "Search provider")[:255],
         "source_kind": str(candidate.get("source_kind") or "unknown")[:32],
         "provider_item_id": _safe_identifier(raw_identity),
-        "provider_item_digest": _digest(raw_identity or ""),
+        "provider_item_digest": provider_item_digest(raw_identity),
+        "provider_item_stable_digest": provider_item_stable_digest(raw_identity),
+        "release_digest": _release_digest(raw_identity, candidate),
         "match_kind": str(verdict.get("match_kind") or "none")[:32],
         "pack": bool(candidate.get("pack")),
     }
@@ -157,8 +182,11 @@ def _candidate_reconstruction(evaluation, public):
         reconstruction["search_mode"] = "unfiltered"
     satisfies = getattr(evaluation, "satisfies", None) or public.get("satisfies")
     if isinstance(satisfies, list) and satisfies and isinstance(satisfies[0], Mapping):
-        anchor_type = str(satisfies[0].get("entity_type") or "").strip().lower()
-        anchor_id = str(satisfies[0].get("entity_id") or "").strip()
+        # A grab evaluates the release again for this item, so prefer the one that was searched for.
+        searched = [item for item in satisfies if str(item.get("entity_id")) == hint.get("searched_id")]
+        anchor = (searched or satisfies)[0]
+        anchor_type = str(anchor.get("entity_type") or "").strip().lower()
+        anchor_id = str(anchor.get("entity_id") or "").strip()
         if anchor_type in {"issue", "annual", "story_arc_issue"} and anchor_id:
             reconstruction["anchor_entity_type"] = anchor_type
             reconstruction["anchor_entity_id"] = anchor_id[:255]
@@ -172,7 +200,7 @@ def evaluation_reconstruction(evaluation):
     return _candidate_reconstruction(evaluation, public)
 
 
-def _evaluation_record(evaluation, ordinal, expires_at, created_at):
+def _evaluation_record(evaluation, ordinal, expires_at, created_at, candidate_id=None):
     public = _sanitize_public(evaluation.as_dict())
     if not isinstance(public, dict) or not isinstance(public.get("candidate"), dict):
         raise InteractiveSearchSessionError("release candidate public projection is malformed")
@@ -185,7 +213,7 @@ def _evaluation_record(evaluation, ordinal, expires_at, created_at):
     verdict = public["verdict"]
     available = bool(verdict.get("accepted") or verdict.get("overrideable"))
     return {
-        "candidate_id": secrets.token_urlsafe(24),
+        "candidate_id": candidate_id or secrets.token_urlsafe(24),
         "ordinal": ordinal,
         "state": "available" if available else "unavailable",
         "public_json": public_json,
@@ -347,6 +375,18 @@ def create_pending_session(
     return result
 
 
+def search_is_wanted(engine, session_id, *, now=None):
+    """Whether the session still exists: it has not expired, and no newer search replaced it."""
+
+    with engine.connect() as conn:
+        found = conn.execute(
+            select(interactive_search_sessions.c.session_id)
+            .where(interactive_search_sessions.c.session_id == str(session_id))
+            .where(interactive_search_sessions.c.expires_at > _now(now).isoformat())
+        ).first()
+    return found is not None
+
+
 def update_search_progress(
     engine,
     *,
@@ -387,8 +427,16 @@ def complete_search_session(
     provider_completed,
     provider_failures=None,
     now=None,
+    places=None,
+    state="complete",
+    current_provider=None,
 ):
-    """Atomically publish all collected candidates and terminal progress."""
+    """Atomically publish the collected candidates and progress.
+
+    ``state="running"`` publishes what has arrived so far; the next call adds
+    to it. ``places`` holds the ``(candidate_id, ordinal)`` of each evaluation.
+    A row already published under its id is left alone, as is any claimed row.
+    """
 
     completed = _now(now)
     completed_at = completed.isoformat()
@@ -408,8 +456,9 @@ def complete_search_session(
             return False
         records = []
         total_bytes = 0
-        for evaluation in evaluations[:MAX_CANDIDATES]:
-            record = _evaluation_record(evaluation, len(records), session["expires_at"], completed_at)
+        for index, evaluation in enumerate(evaluations[:MAX_CANDIDATES]):
+            candidate_id, ordinal = places[index] if places else (None, index)
+            record = _evaluation_record(evaluation, ordinal, session["expires_at"], completed_at, candidate_id)
             record_bytes = len(record["public_json"].encode("utf-8")) + len(
                 record["reconstruction_json"].encode("utf-8")
             )
@@ -432,19 +481,25 @@ def complete_search_session(
             .where(interactive_search_sessions.c.session_id == str(session_id))
             .where(interactive_search_sessions.c.state.in_(("queued", "running")))
             .values(
-                state="complete",
+                state=state,
                 candidate_count=len(records),
                 provider_completed=max(0, int(provider_completed)),
-                current_provider=None,
+                current_provider=_sanitize_public(current_provider)[:255] if current_provider else None,
                 provider_failures_json=_bounded_json(safe_failures, label="provider failures"),
                 updated_at=completed_at,
             )
         )
         if not result.rowcount:
             return False
+        in_session = interactive_search_candidates.c.session_id == str(session_id)
         conn.execute(
-            delete(interactive_search_candidates).where(interactive_search_candidates.c.session_id == str(session_id))
+            delete(interactive_search_candidates)
+            .where(in_session)
+            .where(interactive_search_candidates.c.state.in_(("available", "unavailable")))
+            .where(interactive_search_candidates.c.candidate_id.not_in([record["candidate_id"] for record in records]))
         )
+        published = set(conn.execute(select(interactive_search_candidates.c.candidate_id).where(in_session)).scalars())
+        records = [record for record in records if record["candidate_id"] not in published]
         if records:
             conn.execute(
                 insert(interactive_search_candidates),

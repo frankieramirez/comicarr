@@ -36,6 +36,19 @@ from comicarr.app.storyarcs import service as storyarcs_service
 ALLOWED_ARC_STATUSES = {"Wanted", "Read", "Skipped"}
 
 
+def arc_image(cv_arc_id):
+    """The picture saved for an arc when it was added, or None."""
+    cache = runtime.current().config.CACHE_DIR
+    try:
+        number = int(cv_arc_id)
+    except (TypeError, ValueError):
+        return None
+    if not cache:
+        return None
+    path = os.path.join(cache, "storyarcs", "%d-banner.jpg" % number)
+    return path if os.path.isfile(path) else None
+
+
 def _build_arc_summary(row):
     """Build a summary dict from an arc row with aggregated stats."""
     total = row["Total"] or 0
@@ -64,7 +77,7 @@ def _build_arc_summary(row):
         "SpanYears": span_years,
         "CV_ArcID": row["CV_ArcID"],
         "Publisher": row["Publisher"],
-        "ArcImage": row["ArcImage"],
+        "ArcImage": os.path.basename(image) if (image := arc_image(row["CV_ArcID"])) else None,
     }
 
 
@@ -102,7 +115,11 @@ def delete_arc_issue(issue_arc_id, manual=None):
 
 
 def set_issue_status(issue_arc_id, status):
-    """Update the status of a single arc issue."""
+    """Update the status of a single arc issue. "Unread" brings back what it was before it was read."""
+    if status == "Unread":
+        if not arc_queries.set_issue_unread(issue_arc_id):
+            return {"success": False, "status_code": 404, "error": "Arc issue not found: %s" % issue_arc_id}
+        return {"success": True}
     if status not in ALLOWED_ARC_STATUSES:
         return {"success": False, "error": "Invalid status"}
 
@@ -415,17 +432,32 @@ def add_arc(params):
     The arc search page posted here for a long time with no route behind it,
     so adding an arc always failed (#1503).
     """
+    from comicarr.app.search import mb
+
     cvarcid = str(params.get("cvarcid") or params.get("arcid") or "").strip()
     name = str(params.get("storyarcname") or "").strip()
     arclist = str(params.get("arclist") or "").strip()
     if not cvarcid or not name:
         return {"success": False, "error": "Story arc ID and name are required"}
+    # Search does not know which arcs are tracked. A refresh keeps their issues
+    # as they are; a second add would list each issue twice.
+    tracked = arc_queries.get_arc_id_by_comicvine_id(cvarcid)
+    if tracked:
+        return refresh_arc(tracked)
+    if not arclist:
+        # Arc search results never carry the issue list; ComicVine gives it per arc.
+        arcinfo = mb.storyarcinfo(cvarcid)
+        if arcinfo is None:
+            return {"success": False, "error": "ComicVine did not return this story arc. Try again later."}
+        arclist = arcinfo["arclist"]
     if not arclist:
         return {"success": False, "error": "ComicVine lists no issues for this story arc"}
     try:
         issues = int(params.get("storyarcissues") or 0)
     except (TypeError, ValueError):
         issues = 0
+    # The worker reads no more issues than this count.
+    issues = issues or len(arclist.split("|"))
 
     start_background_thread(
         _add_story_arc,
@@ -435,9 +467,7 @@ def add_arc(params):
             "storyarcname": name,
             "storyarcissues": issues,
             "arclist": arclist,
-            "storyarcyear": params.get("storyarcyear"),
             "storyarcpublisher": params.get("storyarcpublisher"),
-            "desc": params.get("description"),
             "image": params.get("image"),
         },
         name="StoryArcAdd",
@@ -455,7 +485,7 @@ def _read_get_wanted(StoryArcID, audit_identity):
     stupdate = []
     add_to_search_queue = []
     wantedlist = db.raw_select_all(
-        "SELECT * FROM storyarcs WHERE StoryArcID=? AND COALESCE(Manual, '') != 'deleted' AND Status != 'Downloaded' AND Status !='Archived' AND Status !='Snatched'",
+        "SELECT * FROM storyarcs WHERE StoryArcID=? AND COALESCE(Manual, '') != 'deleted' AND Status NOT IN ('Downloaded', 'Archived', 'Snatched', 'Read')",
         [StoryArcID],
     )
     if wantedlist is not None:
@@ -664,10 +694,8 @@ def _add_story_arc(
     cvarcid=None,
     arclist=None,
     storyarcname=None,
-    storyarcyear=None,
     storyarcpublisher=None,
     storyarcissues=None,
-    desc=None,
     image=None,
 ):
     """Add or refresh a story arc from ComicVine.
@@ -715,7 +743,7 @@ def _add_story_arc(
                     {"IssueArcID": issarc["IssueArcID"], "IssueID": issarc["IssueID"], "Manual": issarc["Manual"]}
                 )
             arcinfo = mb.storyarcinfo(cvarcid)
-            if len(arcinfo) > 1:
+            if arcinfo:
                 arclist = arcinfo["arclist"]
             else:
                 logger.warn(module + " Unable to retrieve issue details at this time. Something is probably wrong.")
@@ -777,6 +805,9 @@ def _add_story_arc(
                             f.flush()
 
     arc_results = cv.getComic(comicid=None, rtype="issue", arcid=arcid, arclist=arclist)
+    if not arc_results:
+        logger.warn("%s ComicVine did not return the full issue list for %s" % (module, storyarcname))
+        return
     logger.fdebug("%s Arcresults: %s" % (module, arc_results))
     logger.fdebug("%s Arclist: %s" % (module, arclist))
     if len(arc_results) > 0:
@@ -831,7 +862,7 @@ def _add_story_arc(
                         break
 
             if st_issueid is None:
-                st_issueid = str(storyarcid) + "_" + str(random.randint(1000, 9999))
+                st_issueid = str(storyarcid) + "_" + issid
             issnum = arcval["Issue_Number"]
             issdate = str(arcval["Issue_Date"])
             digitaldate = str(arcval["Digital_Date"])
@@ -983,7 +1014,7 @@ def get_current_week(today=None):
     return today.strftime("%U"), today.strftime("%Y")
 
 
-def get_upcoming(include_downloaded=False, week=None, year=None):
+def get_upcoming(include_downloaded=False, week=None, year=None, *, preview_limit=None):
     """Get upcoming issues for one Sunday-based week, the current one by default.
 
     Each row carries ``attention``: the Needs attention reason for that issue,
@@ -994,14 +1025,20 @@ def get_upcoming(include_downloaded=False, week=None, year=None):
         week, year = get_current_week()
 
     rows = [dict(row) for row in arc_queries.get_upcoming(week, year, include_downloaded=include_downloaded)]
-    rows.extend(_library_releases(rows, week, year, include_downloaded))
+    # Library rows only append. If a visible download needs progress, keep
+    # the full week's ID set to share the queue cache with Releases.
+    if preview_limit is None or len(rows) < preview_limit or _snatched_ids(rows[:preview_limit]):
+        rows.extend(_library_releases(rows, week, year, include_downloaded))
+    if preview_limit is not None and not _snatched_ids(rows[:preview_limit]):
+        rows = rows[:preview_limit]
+
     reasons = _attention_reasons() if rows else {}
     for row in rows:
         reason = reasons.get(str(row.get("IssueID") or ""))
         row["attention"] = reason[0] if reason else None
         row["attention_reason"] = reason[1] if reason else None
     _attach_progress(rows)
-    return rows
+    return rows if preview_limit is None else rows[:preview_limit]
 
 
 def _library_releases(pull_rows, week, year, include_downloaded):
@@ -1033,6 +1070,10 @@ def _library_releases(pull_rows, week, year, include_downloaded):
     return extra
 
 
+def _snatched_ids(rows):
+    return [row.get("IssueID") for row in rows if str(row.get("Status") or "").lower() == "snatched"]
+
+
 def _attach_progress(rows):
     """Stamp in-flight rows with download progress and finished rows with when.
 
@@ -1042,7 +1083,7 @@ def _attach_progress(rows):
     """
     from comicarr.app.downloads.progress import progress_by_issue
 
-    in_flight = [row.get("IssueID") for row in rows if str(row.get("Status") or "").lower() == "snatched"]
+    in_flight = _snatched_ids(rows)
     progress = progress_by_issue(in_flight) if in_flight else {}
     done = [
         str(row.get("IssueID")) for row in rows if str(row.get("Status") or "").lower() in ("downloaded", "archived")
@@ -1261,8 +1302,6 @@ def spantheyears(storyarcid):
         .where(func.coalesce(storyarcs.c.Manual, "") != "deleted")
     )
     row = db.select_one(stmt)
-    if row is None:
-        return None
 
     min_year = row["min_year"]
     max_year = row["max_year"]
@@ -1301,12 +1340,10 @@ def arcformat(arc, spanyears, publisher, config=None):
         arcpath = replace_all(tmp_folderformat, values)
 
     if config.REPLACE_SPACES:
-        arcpath = arcpath.replace(" ", config.REPLACE_CHAR)
+        arcpath = arcpath.replace(" ", config.REPLACE_CHAR or "_")
 
     if arcpath.startswith("/"):
         arcpath = arcpath[1:]
-    elif arcpath.startswith("//"):
-        arcpath = arcpath[2:]
 
     if config.STORYARCDIR is True:
         if config.STORYARC_LOCATION is None:

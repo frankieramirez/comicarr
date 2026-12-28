@@ -478,7 +478,6 @@ export default function ImportPage() {
       <div className="flex-1 min-h-0 overflow-auto px-8 pb-8 space-y-8">
         <ImportSourcesStrip />
 
-        {/* Review queue */}
         <section aria-label={t`Files awaiting review`}>
           <h2 className="sr-only">
             <Trans>Files awaiting review</Trans>
@@ -679,7 +678,6 @@ export default function ImportPage() {
           />
         </section>
 
-        {/* Sources and scans */}
         <section>
           <SectionHeader title={t`Sources and scans`} />
           <p className="mb-4 text-[13px] text-foreground-2">

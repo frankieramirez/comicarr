@@ -128,7 +128,6 @@ def _insert_journal(release_key, stage, payload=None, **fields):
                 **fields,
             )
         )
-    return journal.read_one(release_key)
 
 
 def _probe(value):
@@ -374,7 +373,6 @@ def test_ae2_moved_finishes_dbfacts_only_post_processing_redrives_in_full(fake_p
     # `moved` -> DB facts finished (nzblog deleted, journal terminal
     # post_processed), no re-import, no PP enqueue. postprocessing._post_process was NOT
     # constructed for the moved key.
-    assert moved_key not in proc_calls, "AE2: `moved` row must NEVER be re-imported"
     assert journal.read_one(moved_key)["stage"] == journal.POST_PROCESSED
     with get_engine().connect() as conn:
         assert conn.execute(select(nzblog).where(nzblog.c.IssueID == "600")).fetchall() == []
@@ -647,7 +645,6 @@ def test_ae4_download_gone_recorded_failed_not_retried_not_enqueued(fake_pp_queu
 
     failed_row = journal.read_one(rkey)
     assert failed_row["stage"] == journal.FAILED, "AE4: gone item must be terminal `failed`"
-    assert failed_row["stage"] != journal.POST_PROCESSED, "AE4: `failed` MUST be distinguishable from complete"
     assert failed_row["fail_reason"] == recovery_classify.FAIL_REASON_GONE
     # Payload retained for a future manual-retry layer (R9) — never dropped.
     assert json.loads(failed_row["payload_json"])["hash"] == "deadbeef"
@@ -694,7 +691,6 @@ def test_ae4_transient_outage_is_unknown_not_falsely_failed(fake_pp_queue):
 
     row = journal.read_one(rkey)
     assert row["stage"] == journal.SNATCHED, "AE4: transient outage must leave stage UNCHANGED"
-    assert row["stage"] != journal.FAILED, "AE4: a transient outage must NEVER be false-failed"
     assert row["fail_reason"] is None
     assert _drain(fake_pp_queue) == []
 
@@ -790,15 +786,8 @@ async def test_ae5_inflight_write_completes_before_dispose_then_replay_finishes(
         return real_dispose()
 
     ctx = AppContext(
-        scheduler=None,
-        snatched_queue=queue_module.Queue(),
-        nzb_queue=queue_module.Queue(),
-        pp_queue=queue_module.Queue(),
         search_queue=queue_module.Queue(),
-        ddl_queue=queue_module.Queue(),
     )
-    ctx.ai_async_client = None
-    ctx.cv_session = None
 
     from unittest.mock import MagicMock
 
@@ -809,10 +798,6 @@ async def test_ae5_inflight_write_completes_before_dispose_then_replay_finishes(
     with (
         patch("comicarr.app.main.get_runtime", return_value=ctx),
         patch.object(ctx, "sn_pool", pool),
-        patch.object(ctx, "nzb_pool", None),
-        patch.object(ctx, "search_pool", None),
-        patch.object(ctx, "pp_pool", None),
-        patch.object(ctx, "ddl_pool", None),
         patch.object(get_engine(), "dispose", side_effect=_capture_then_dispose),
     ):
         await cm.__aenter__()

@@ -56,7 +56,9 @@ SKIP_DIR_NAMES = {"_vendor", "__pycache__", ".venv", "node_modules"}
 
 # upsert(table, values, controls) — table is arg 0.
 # upsert_conn(conn, table, values, controls) — table is arg 1.
-TABLE_ARG_INDEX = {"upsert": 0, "upsert_conn": 1}
+# upsert_many_conn(conn, table, pairs) — table is arg 1.
+# UpsertBatch(table) — table is arg 0.
+TABLE_ARG_INDEX = {"upsert": 0, "upsert_conn": 1, "upsert_many_conn": 1, "UpsertBatch": 0}
 
 
 def _table_map_keys() -> set[str]:
@@ -73,16 +75,12 @@ def _table_map_keys() -> set[str]:
 
 
 def _iter_source_files():
-    seen = set()
     for glob in SCAN_GLOBS:
         for path in sorted(ROOT.glob(glob)):
             if not path.is_file() or path.suffix != ".py":
                 continue
             if SKIP_DIR_NAMES.intersection(path.parts):
                 continue
-            if path in seen:
-                continue
-            seen.add(path)
             yield path
 
 

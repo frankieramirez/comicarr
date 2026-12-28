@@ -1,3 +1,4 @@
+import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { ph, plural, t } from "@lingui/core/macro";
 import { errorText } from "@/lib/api";
 import { Trans } from "@lingui/react/macro";
@@ -9,10 +10,10 @@ import { Button } from "@/components/ui/button";
 import {
   useWanted,
   useForceSearch,
-  useBulkUnqueueIssues,
   useSearchWantedIssue,
   describeBulkResult,
 } from "@/hooks/useQueue";
+import { useBulkSetIssueStatus } from "@/hooks/useSeries";
 import { useToast } from "@/components/ui/toast";
 import { Skeleton } from "@/components/ui/skeleton";
 import WantedTable from "@/components/queue/WantedTable";
@@ -56,6 +57,9 @@ export default function WantedPage() {
     [resetPage],
   );
 
+  const queryClient = useQueryClient();
+  // Either view's list, whichever is shown.
+  const refreshing = useIsFetching({ queryKey: ["wanted"] }) > 0;
   const { data, isLoading, isFetching, error, refetch } = useWanted(
     limit,
     offset,
@@ -68,7 +72,7 @@ export default function WantedPage() {
   const forceSearch = useForceSearch();
   const { pausedReason } = useSearchBlockers();
   const searchWantedIssue = useSearchWantedIssue();
-  const bulkUnqueue = useBulkUnqueueIssues();
+  const bulkSkip = useBulkSetIssueStatus();
   const { addToast } = useToast();
   const confirm = useConfirm();
 
@@ -81,14 +85,23 @@ export default function WantedPage() {
     initialSorting: [{ id: "DateAdded", desc: true }],
   });
 
-  const handleBulkUnqueue = async () => {
+  const handleBulkSkip = async () => {
     try {
       const { type, message, keep } = describeBulkResult(
-        await bulkUnqueue.mutateAsync(selectedIds),
+        await bulkSkip.mutateAsync({
+          // Every row here is a library issue. Saying so keeps an annual or
+          // story arc entry that shares its id out of the write.
+          targets: selectedIds.map((issueId) => ({ issueId, annual: false })),
+          status: "Skipped",
+        }),
         "skip",
       );
       addToast({ type, message });
-      table.setRowSelection(Object.fromEntries(keep.map((id) => [id, true])));
+      table.setRowSelection(
+        Object.fromEntries(
+          keep.map((key) => [key.replace(/^issue:/, ""), true]),
+        ),
+      );
     } catch (err) {
       addToast({
         type: "error",
@@ -223,12 +236,14 @@ export default function WantedPage() {
               type="button"
               variant="ghost"
               size="icon-sm"
-              onClick={() => refetch()}
-              disabled={isFetching}
+              onClick={() =>
+                queryClient.invalidateQueries({ queryKey: ["wanted"] })
+              }
+              disabled={refreshing}
               aria-label={t`Refresh`}
               title={t`Refresh`}
             >
-              <RefreshCw className={isFetching ? "animate-spin" : ""} />
+              <RefreshCw className={refreshing ? "animate-spin" : ""} />
             </Button>
             <Button variant="ghost" size="toolbar" asChild>
               <Link to="/settings?section=search">
@@ -351,10 +366,10 @@ export default function WantedPage() {
 
       <BulkActionBar
         selectedCount={selectedIds.length}
-        onSkip={handleBulkUnqueue}
+        onSkip={handleBulkSkip}
         onClear={clearSelection}
         onSearch={() => void handleSearchSelected()}
-        isLoading={bulkUnqueue.isPending || searchWantedIssue.isPending}
+        isLoading={bulkSkip.isPending || searchWantedIssue.isPending}
       />
     </PageShell>
   );

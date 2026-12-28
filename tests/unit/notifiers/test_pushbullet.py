@@ -27,7 +27,6 @@ class TestPushbulletInit:
         """Session should be configured with API key auth."""
         pushbullet = notifiers_module.PUSHBULLET()
 
-        # Session auth is set to (apikey, "")
         assert pushbullet._session.auth == ("test_pushbullet_apikey", "")
 
     def test_init_json_headers_set(self, notifiers_module, mock_notifier_config):
@@ -60,7 +59,6 @@ class TestPushbulletGetDevices:
         pushbullet = notifiers_module.PUSHBULLET()
         result = pushbullet.get_devices()
 
-        assert "devices" in result
         assert len(result["devices"]) == 2
 
 
@@ -95,7 +93,7 @@ class TestPushbulletNotify:
         )
 
         pushbullet = notifiers_module.PUSHBULLET()
-        result = pushbullet.notify(prline="Test Comic", prline2="Issue downloaded")
+        pushbullet.notify(prline="Test Comic", prline2="Issue downloaded")
 
         request_body = json.loads(responses.calls[0].request.body)
         assert request_body["type"] == "note"
@@ -159,7 +157,6 @@ class TestPushbulletNotify:
         )
 
         pushbullet = notifiers_module.PUSHBULLET()
-        pushbullet.channel_tag = "comicarr_channel"
         result = pushbullet.notify(prline="Test Comic", prline2="Issue downloaded")
 
         assert result["status"] is True

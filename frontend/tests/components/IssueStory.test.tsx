@@ -37,7 +37,8 @@ const event = (
 const cause = {
   cause_key: "sab_completed_file_not_found|failed",
   base_reason: "sab_completed_file_not_found",
-  reason_phrase: "completed download file was not found",
+  reason_phrase:
+    "completed download file was not found (path or storage mapping)",
   headline: "A finished download wasn't found on disk",
   hint: "Usually a path mapping between Comicarr and the client.",
   icon: "file",
@@ -123,9 +124,8 @@ describe("Issue story", () => {
       expect.stringContaining("Downloaded Absolute Flash #18"),
       expect.stringContaining("Couldn't import Absolute Flash #18"),
     ]);
-    // The server's own phrase replaces the generic "something went wrong".
     expect(steps[2].textContent).toContain(
-      "Completed download file was not found",
+      "Completed download file was not found (path or storage mapping).",
     );
     expect(scopes[0]).toContain("scope_type=issue");
     expect(scopes[0]).toContain("scope_id=iss-18");

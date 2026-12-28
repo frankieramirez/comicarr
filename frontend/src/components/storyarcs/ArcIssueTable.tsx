@@ -42,6 +42,7 @@ const columnHelper = createColumnHelper<ComicarrTableFeatures, ArcIssue>();
 const STATUS_COLUMN = "Status";
 const WANTED = "Wanted";
 const READ = "Read";
+const UNREAD = "Unread";
 const SKIPPED = "Skipped";
 
 /** Read issues are held issues; the dot says so while the word stays "Read". */
@@ -56,7 +57,10 @@ function ArcIssueRowMenu({
   onInteractiveSearch,
 }: {
   issue: ArcIssue;
-  onStatusChange: (issueArcId: string, status: ArcIssueStatus) => void;
+  onStatusChange: (
+    issueArcId: string,
+    status: ArcIssueStatus | "Unread",
+  ) => void;
   onRemove: (issueArcId: string) => void;
   onInteractiveSearch: (issue: ArcIssue) => void;
 }) {
@@ -90,7 +94,7 @@ function ArcIssueRowMenu({
         </DropdownMenuItem>
         {issue.Status === "Read" ? (
           <DropdownMenuItem
-            onClick={() => onStatusChange(issue.IssueArcID, WANTED)}
+            onClick={() => onStatusChange(issue.IssueArcID, UNREAD)}
           >
             <EyeOff className="h-4 w-4" />
             <Trans>Mark as Unread</Trans>
@@ -172,7 +176,10 @@ export default function ArcIssueTable({
   const setStatusMutation = useSetArcIssueStatus(storyArcId);
   const delIssueMutation = useDelArcIssue();
 
-  const handleStatusChange = (issueArcId: string, status: ArcIssueStatus) => {
+  const handleStatusChange = (
+    issueArcId: string,
+    status: ArcIssueStatus | "Unread",
+  ) => {
     setStatusMutation.mutate(
       { issueArcId, status },
       {

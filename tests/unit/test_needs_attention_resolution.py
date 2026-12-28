@@ -514,6 +514,49 @@ def test_search_again_manual_review(monkeypatch):
     assert _journal_row(key)["stage"] == journal.MANUAL_REVIEW
 
 
+def _imports_into(processed):
+    """A processor that places its file, so the journal row closes as a real import's does."""
+
+    def execute(item):
+        processed.append(dict(item))
+        assert journal.mark_done(item["journal_release_key"])
+
+    return execute
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_an_import_that_places_nothing_stays_under_needs_you(tmp_path, monkeypatch, again):
+    """#1784: the entry read as imported while the issue stayed Snatched."""
+    _seed_issue()
+    root = tmp_path / "pp"
+    folder = root / "job"
+    folder.mkdir(parents=True)
+    key = _seed_manual_review_row(nzb_folder=str(folder), nzb_name="Saga.001.cbz")
+    monkeypatch.setattr(runtime.current(), "config", _manual_pp_config(tmp_path, root), raising=False)
+    monkeypatch.setattr("comicarr.app.downloads.postprocessing._execute", lambda item: None)
+    ctx = AppContext(config=runtime.current().config, provider_blocklist={})
+
+    assert _resolve_one(ctx, key, "import").ok is True
+    attempt_key = runtime.current().pp_queue.queue[0]["journal_release_key"]
+    _drain_pp()
+
+    attempt = _journal_row(attempt_key)
+    assert (attempt["stage"], attempt["fail_reason"]) == (
+        journal.MANUAL_REVIEW,
+        "done_signal_without_library_placement",
+    )
+    on_band = _attention_release_keys()
+    assert attempt_key in on_band and key not in on_band
+
+    if again:
+        processed = []
+        monkeypatch.setattr("comicarr.app.downloads.postprocessing._execute", _imports_into(processed))
+        assert _resolve_one(ctx, attempt_key, "import").ok is True
+        _drain_pp()
+        assert len(processed) == 1
+        assert not _attention_release_keys()
+
+
 def test_import_stamps_only_on_success(tmp_path, monkeypatch):
     _seed_issue()
     root = tmp_path / "pp"
@@ -526,13 +569,12 @@ def test_import_stamps_only_on_success(tmp_path, monkeypatch):
     processed = []
     monkeypatch.setattr(
         "comicarr.app.downloads.postprocessing._execute",
-        lambda item: processed.append(item),
+        _imports_into(processed),
     )
 
     result = _resolve_one(ctx, key, "import")
     assert result.ok is True
     assert result.status == "queued"
-    assert _status_code(result) not in (500, 409)
     assert _journal_row(key).get("status") != journal.STATUS_IMPORTED
     assert not runtime.current().pp_queue.empty()
     queued = runtime.current().pp_queue.queue[0]
@@ -547,7 +589,7 @@ def test_import_stamps_only_on_success(tmp_path, monkeypatch):
     attempt_key = processed[0]["journal_release_key"]
     assert attempt_key.startswith("%s|import:" % key)
     attempt = _journal_row(attempt_key)
-    assert attempt["stage"] == journal.POST_PROCESSING
+    assert attempt["stage"] == journal.POST_PROCESSED
     payload = journal.load_payload(attempt.get("payload_json"))
     assert payload["attention_release_key"] == key
 
@@ -642,7 +684,7 @@ def test_import_uses_row_scoped_key_despite_prior_keyless_post_processed(tmp_pat
     processed = []
     monkeypatch.setattr(
         "comicarr.app.downloads.postprocessing._execute",
-        lambda item: processed.append(item),
+        _imports_into(processed),
     )
     ctx = AppContext(config=runtime.current().config, provider_blocklist={})
 
@@ -652,11 +694,10 @@ def test_import_uses_row_scoped_key_despite_prior_keyless_post_processed(tmp_pat
     assert processed == []
     _drain_pp()
 
-    assert result.ok is True
     assert len(processed) == 1
     attempt_key = processed[0]["journal_release_key"]
     assert attempt_key.startswith("123|nzbgeek|import:")
-    assert _journal_row(attempt_key)["stage"] == journal.POST_PROCESSING
+    assert _journal_row(attempt_key)["stage"] == journal.POST_PROCESSED
     assert _journal_row(key)["status"] == journal.STATUS_IMPORTED
     assert _journal_row(prior)["stage"] == journal.POST_PROCESSED
 
@@ -677,7 +718,6 @@ def test_import_refused_claim_does_not_stamp_band_row(tmp_path, monkeypatch):
         return original(release_key, stage, *args, **kwargs)
 
     monkeypatch.setattr("comicarr.app.downloads.journal.record_transition", refuse_import_claim)
-    monkeypatch.setattr("comicarr.app.downloads.postprocessing.journal.record_transition", refuse_import_claim)
     processed = []
     monkeypatch.setattr(
         "comicarr.app.downloads.postprocessing._execute",
@@ -714,7 +754,6 @@ def test_force_process_stays_unjournaled(tmp_path, monkeypatch):
         ),
         raising=False,
     )
-    monkeypatch.setattr(runtime.current(), "pp_queue", queuelib.Queue(), raising=False)
     processed = []
     monkeypatch.setattr(
         "comicarr.app.downloads.postprocessing._execute",
@@ -760,7 +799,6 @@ def test_import_busy_lock_does_not_fail_http(tmp_path, monkeypatch):
         result = _resolve_one(ctx, key, "import")
         assert result.ok is True
         assert result.status == "queued"
-        assert _status_code(result) not in (500, 409)
         assert _journal_row(key).get("status") != journal.STATUS_IMPORTED
         item = runtime.current().pp_queue.get_nowait()
         outcome = postprocessing.run(item)
@@ -796,8 +834,6 @@ def test_failed_import_does_not_leave_two_band_rows(tmp_path, monkeypatch):
 
     attempt_key = journal.import_attempt_key("1001", "ddl", attempt_id=key)
     assert _journal_row(key)["status"] == journal.STATUS_IMPORTED
-    assert key not in _attention_release_keys()
-    assert attempt_key in _attention_release_keys()
     assert _journal_row(attempt_key)["stage"] == journal.MANUAL_REVIEW
     band = _attention_release_keys()
     assert band == {attempt_key}
@@ -814,7 +850,7 @@ def test_double_import_reuses_attempt_key(tmp_path, monkeypatch):
     processed = []
     monkeypatch.setattr(
         "comicarr.app.downloads.postprocessing._execute",
-        lambda item: processed.append(dict(item)),
+        _imports_into(processed),
     )
     ctx = AppContext(config=runtime.current().config, provider_blocklist={})
     first = _resolve_one(ctx, key, "import")
@@ -856,7 +892,6 @@ def test_force_process_failure_does_not_write_shared_key(tmp_path, monkeypatch):
     )
     assert queued["success"] is True
     _drain_pp()
-    assert journal.read_one("1001|") is None
     with get_engine().connect() as conn:
         rows = list(conn.execute(select(pipeline_journal)))
     assert rows == []
@@ -1478,3 +1513,52 @@ def test_reconcile_excluded_rewants_annual_and_story_arc_without_phantoms():
     arc = db.select_one(select(storyarcs).where(storyarcs.c.IssueArcID == "SA1"))
     assert arc["Status"] == "Wanted"
     assert db.select_one(select(issues).where(issues.c.IssueID.in_(("A1", "SA1")))) is None
+
+
+def test_reconcile_excluded_keeps_a_skipped_annual_and_story_arc():
+    from comicarr.app.attention import _reconciliation as band_reconcile
+
+    _seed_comic()
+    _seed_annual_row(issueid="A1", status="Skipped")
+    _seed_story_arc_row(arcid="SA1", status="Skipped")
+
+    annual_result = band_reconcile.reconcile_excluded(
+        "ddl-worker-rejected",
+        issueid="A1",
+        payload={"mode": "want_ann"},
+        strict=True,
+    )
+    arc_result = band_reconcile.reconcile_excluded(
+        "ddl-worker-rejected",
+        issueid="SA1",
+        payload={"mode": "story_arc"},
+        strict=True,
+    )
+
+    assert annual_result == "status_kept"
+    assert arc_result == "status_kept"
+    annual = db.select_one(select(annuals).where(annuals.c.IssueID == "A1"))
+    assert annual["Status"] == "Skipped"
+    assert annual["AcquisitionIntent"] is None
+    assert db.select_one(select(storyarcs).where(storyarcs.c.IssueArcID == "SA1"))["Status"] == "Skipped"
+    assert db.select_one(select(issues).where(issues.c.IssueID.in_(("A1", "SA1")))) is None
+
+
+def test_retry_still_rewants_an_annual_the_operator_skipped(monkeypatch):
+    _seed_comic()
+    _seed_annual_row(status="Skipped")
+    key = _seed_failed_row(
+        key="A1|nzbgeek",
+        issueid="A1",
+        payload={"issueid": "A1", "provider": "nzbgeek", "nzbname": "Saga.Annual.001", "mode": "want_ann"},
+    )
+    ctx = AppContext(config=runtime.current().config, provider_blocklist={})
+    _ready_search(monkeypatch)
+    with patch(
+        "comicarr.app.search.commands.enqueue_search_command",
+        return_value=SimpleNamespace(run_id="ann-1", issueid="A1"),
+    ):
+        result = _resolve_one(ctx, key, "retry")
+
+    assert result.ok is True
+    assert db.select_one(select(annuals).where(annuals.c.IssueID == "A1"))["Status"] == "Wanted"

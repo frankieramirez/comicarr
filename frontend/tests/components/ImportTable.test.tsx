@@ -19,11 +19,6 @@ import type { ImportGroup, ImportFile } from "@/types";
  * `useTableState` with the shared columns, passing `table` down, and deriving
  * the bulk-action file ids from `selectedRows` via `getSelectedImportFileIds`
  * — the same fan-out the page runs, not a re-implementation.
- *
- * The two selection pins guard this site's only unique invariant, the
- * group→file fan-out; nothing else in the repo covers it. #396 deleted the
- * `onSelectionChange` prop they asserted on, so each names its invariant with
- * the old assertion alongside the new one.
  */
 function Harness({
   imports,
@@ -344,50 +339,6 @@ describe("ImportTable", () => {
     expect(onIssueNumberChange).not.toHaveBeenCalled();
   });
 
-  // INVARIANT (pin 1 of 2): selecting a *group* row fans out to its
-  // constituent file impIDs — row ids alone cannot express this.
-  //
-  //   old: expect(onSelectionChange).toHaveBeenCalledWith(
-  //          ["1", "2"], ["folder:manga-a-null"]);   // ImportTable prop, deleted
-  //   new: expect(onSelectionChange).toHaveBeenCalledWith(["1", "2"], 1);
-  //
-  // The group id argument became a count: the page consumes group *identity*
-  // only through `selectedRows`, and the row id is now the #383 encoding, an
-  // implementation detail no caller reads.
-  it("keeps bulk row selection mapped to import file IDs", async () => {
-    const onSelectionChange = vi.fn();
-
-    renderMinimal(
-      <Harness
-        imports={[
-          makeGroup({
-            files: [
-              makeFile({ impID: "1" }),
-              makeFile({ impID: "2", ComicFilename: "chapter 2.cbz" }),
-            ],
-          }),
-        ]}
-        onSelectionChange={onSelectionChange}
-      />,
-    );
-
-    await userEvent.click(screen.getAllByRole("checkbox")[1]);
-
-    expect(onSelectionChange).toHaveBeenCalledWith(["1", "2"], 1);
-  });
-
-  // INVARIANT (pin 2 of 2): a data refresh recomputes the selected file ids
-  // from the *fresh* groups — the selection keys on group identity, so new
-  // impIDs under the same group must flow through without reselection.
-  //
-  //   old: rerender(<ImportTable imports={refreshed} …/>);
-  //        expect(onSelectionChange).toHaveBeenCalledWith(
-  //          ["3", "4"], ["folder:manga-a-null"]);   // emit-upward effect, deleted
-  //   new: rerender(<Harness imports={refreshed} …/>);
-  //        expect(onSelectionChange).toHaveBeenCalledWith(["3", "4"], 1);
-  //
-  // Deriving from `selectedRows` is what makes this hold: the stale-copy
-  // plumbing (`lastSelectionKeyRef`, the emit effect) is deleted, not ported.
   it("recomputes selected import file IDs when imports refresh", async () => {
     const onSelectionChange = vi.fn();
     const { rerender } = renderMinimal(

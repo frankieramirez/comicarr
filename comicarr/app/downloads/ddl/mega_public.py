@@ -41,6 +41,8 @@ from pathlib import Path
 import requests
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from comicarr.app.common.remote_artifacts import resumable_chunks
+
 API_URL = "https://g.api.mega.co.nz/cs"
 TIMEOUT_SECONDS = 60
 READ_SIZE = 64 * 1024
@@ -95,7 +97,7 @@ def parse_link(link):
             raw_key = _b64url(match.group(2))
             if len(raw_key) == 32:
                 return match.group(1), raw_key
-    raise MegaDownloadError("bad_link", "not a Mega public file link: %s" % link)
+    raise MegaDownloadError("bad_link", "not a Mega public file link: %s" % (link or "").partition("#")[0])
 
 
 def _api_error(code):
@@ -215,7 +217,8 @@ def download(info, destination, progress=None, session=None):
                 raise MegaDownloadError("over_quota", "Mega transfer quota exceeded (HTTP 509)")
             response.raise_for_status()
             with open(partial, "wb") as handle:
-                for block in response.iter_content(READ_SIZE):
+                # The meta-MAC below covers the whole file, so no validator is needed.
+                for block in resumable_chunks(session, response, READ_SIZE, verified=True, timeout=TIMEOUT_SECONDS):
                     plain = decryptor.update(block)
                     mac.update(plain)
                     handle.write(plain)

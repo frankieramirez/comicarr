@@ -25,6 +25,7 @@ import re
 import unicodedata
 
 from comicarr.app.common import configured as configured
+from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
 from comicarr.app.common.series_names import DYNAMIC_HANDLERS, DYNAMIC_REPLACEMENTS, dynamic_series_name
 from comicarr.app.common.series_names import dynamic_series_key as dynamic_series_key
@@ -101,8 +102,6 @@ class FileChecker(object):
             self.watchcomic = re.sub(r"\?", "", watchcomic).strip()
             self.watchcomic = re.sub(r"[\u2014|\u2013|\u2e3a|\u2e3b]", " - ", self.watchcomic).strip()
             self.watchcomic = re.sub(r"\u2019", " ' ", self.watchcomic).strip()
-            if type(self.watchcomic) != str:
-                self.watchcomic = unicodedata.normalize("NFKD", self.watchcomic).encode("ASCII", "ignore")
         else:
             self.watchcomic = None
 
@@ -181,7 +180,6 @@ class FileChecker(object):
             for files in filelist:
                 filedir = files["directory"]
                 filename = files["filename"]
-                files["comicsize"]
                 if filename.startswith("."):
                     if self.watchcomic is None:
                         continue
@@ -271,10 +269,7 @@ class FileChecker(object):
 
     def parseit(self, path, filename, subpath=None):
 
-        path_list = None
         if subpath is None:
-            subpath = path
-            tmppath = None
             path_list = None
         else:
             logger.fdebug("[CORRECTION] Sub-directory found. Altering path configuration.")
@@ -421,7 +416,6 @@ class FileChecker(object):
                 if i != "":
                     tmpfilename = tmpfilename.replace(i, "XCV")
 
-        tmpfilename = "".join(tmpfilename)
         modfilename = tmpfilename
 
         sf3 = re.compile(r"[^,\s_]+", re.UNICODE)
@@ -709,7 +703,6 @@ class FileChecker(object):
 
             match2 = re.search(r"(\d+[\s])covers", sf, re.IGNORECASE)
             if match2:
-                re.sub("[^0-9]", "", match2.group()).strip()
                 continue
 
             if all(
@@ -1038,7 +1031,6 @@ class FileChecker(object):
 
                         volumeprior = False
                         sep_volume = False
-                        pass
 
             file_length += len(sf) + 1
             if file_length > len(modfilename):
@@ -1087,7 +1079,6 @@ class FileChecker(object):
                     logger.fdebug("date verified as: %s" % issue_year)
 
             if len(possible_years) == 1:
-                possible_years[0]["year"]
                 yearposition = possible_years[0]["yearposition"]
                 yearmodposition = possible_years[0]["yearmodposition"]
             else:
@@ -1138,75 +1129,65 @@ class FileChecker(object):
         issue_number_position = len(split_file)
         if len(possible_issuenumbers) > 0:
             logger.fdebug("possible_issuenumbers: %s" % possible_issuenumbers)
-            if len(possible_issuenumbers) >= 1:
-                p = 1
-                if "-" not in split_file[0]:
-                    finddash = modfilename.find("-")
-                    if finddash != -1:
-                        logger.fdebug("hyphen located at position: %s" % finddash)
-                        if yearposition:
-                            logger.fdebug("yearposition: %s" % yearposition)
-                else:
-                    finddash = -1
-                    logger.fdebug("dash is in first word, not considering for determing issue number.")
+            p = 1
+            if "-" not in split_file[0]:
+                finddash = modfilename.find("-")
+                if finddash != -1:
+                    logger.fdebug("hyphen located at position: %s" % finddash)
+                    if yearposition:
+                        logger.fdebug("yearposition: %s" % yearposition)
+            else:
+                finddash = -1
+                logger.fdebug("dash is in first word, not considering for determing issue number.")
 
-                for pis in sorted(possible_issuenumbers, key=operator.itemgetter("position"), reverse=True):
-                    a = " ".join(split_file)
-                    lenn = pis["mod_position"] + len(pis["number"])
-                    if lenn == len(a) and finddash != -1:
-                        logger.fdebug(
-                            "Numeric detected as the last digit after a hyphen. Typically this is the issue number."
-                        )
-                        if pis["position"] != yearposition:
-                            issue_number = pis["number"]
-                            issue_number_position = pis["position"]
-                            if highest_series_pos > pis["position"]:
-                                highest_series_pos = pis["position"]
-                    elif pis["validcountchk"]:
+            for pis in sorted(possible_issuenumbers, key=operator.itemgetter("position"), reverse=True):
+                a = " ".join(split_file)
+                lenn = pis["mod_position"] + len(pis["number"])
+                if lenn == len(a) and finddash != -1:
+                    logger.fdebug(
+                        "Numeric detected as the last digit after a hyphen. Typically this is the issue number."
+                    )
+                    if pis["position"] != yearposition:
                         issue_number = pis["number"]
                         issue_number_position = pis["position"]
-                        logger.fdebug(
-                            "Issue verified and detected as part of a numeric count sequnce: %s" % issue_number
-                        )
                         if highest_series_pos > pis["position"]:
                             highest_series_pos = pis["position"]
-                        break
-                    elif pis["mod_position"] > finddash and finddash != -1:
-                        if yearmodposition is not None:
-                            if finddash < yearmodposition and finddash > (
-                                yearmodposition + len(split_file[yearposition])
-                            ):
-                                logger.fdebug(
-                                    "issue number is positioned after a dash - probably not an issue number, but part of an issue title"
-                                )
-                                dash_numbers.append(
-                                    {
-                                        "mod_position": pis["mod_position"],
-                                        "number": pis["number"],
-                                        "position": pis["position"],
-                                    }
-                                )
-                                continue
-                            elif yearposition == pis["position"]:
-                                logger.fdebug(
-                                    "Already validated year, ignoring as possible issue number: %s" % pis["number"]
-                                )
-                                continue
-                    elif yearposition == pis["position"]:
-                        logger.fdebug("Already validated year, ignoring as possible issue number: %s" % pis["number"])
-                        continue
-                    if p == 1:
-                        issue_number = pis["number"]
-                        issue_number_position = pis["position"]
-                        logger.fdebug("issue number :%s" % issue_number)
-                        if highest_series_pos > pis["position"] and issue2year is False:
-                            highest_series_pos = pis["position"]
-                    p += 1
-            else:
-                issue_number = possible_issuenumbers[0]["number"]
-                issue_number_position = possible_issuenumbers[0]["position"]
-                if highest_series_pos > possible_issuenumbers[0]["position"]:
-                    highest_series_pos = possible_issuenumbers[0]["position"]
+                elif pis["validcountchk"]:
+                    issue_number = pis["number"]
+                    issue_number_position = pis["position"]
+                    logger.fdebug("Issue verified and detected as part of a numeric count sequnce: %s" % issue_number)
+                    if highest_series_pos > pis["position"]:
+                        highest_series_pos = pis["position"]
+                    break
+                elif pis["mod_position"] > finddash and finddash != -1:
+                    if yearmodposition is not None:
+                        if finddash < yearmodposition and finddash > (yearmodposition + len(split_file[yearposition])):
+                            logger.fdebug(
+                                "issue number is positioned after a dash - probably not an issue number, but part of an issue title"
+                            )
+                            dash_numbers.append(
+                                {
+                                    "mod_position": pis["mod_position"],
+                                    "number": pis["number"],
+                                    "position": pis["position"],
+                                }
+                            )
+                            continue
+                        elif yearposition == pis["position"]:
+                            logger.fdebug(
+                                "Already validated year, ignoring as possible issue number: %s" % pis["number"]
+                            )
+                            continue
+                elif yearposition == pis["position"]:
+                    logger.fdebug("Already validated year, ignoring as possible issue number: %s" % pis["number"])
+                    continue
+                if p == 1:
+                    issue_number = pis["number"]
+                    issue_number_position = pis["position"]
+                    logger.fdebug("issue number :%s" % issue_number)
+                    if highest_series_pos > pis["position"] and issue2year is False:
+                        highest_series_pos = pis["position"]
+                p += 1
 
         if issue_number:
             issue_number = re.sub("#", "", issue_number).strip()
@@ -1318,14 +1299,6 @@ class FileChecker(object):
                     issue_year = x["year"]
                     highest_series_pos = x["yearposition"]
                     break
-        else:
-            try:
-                if possible_years[0]["yearposition"] <= highest_series_pos and possible_years[0]["year_position"] != 0:
-                    highest_series_pos = possible_years[0]["yearposition"]
-                elif possible_years[0]["year_position"] == 0:
-                    yearposition = 1
-            except Exception:
-                pass
 
         splitvalue = None
         alt_series = None
@@ -1357,9 +1330,7 @@ class FileChecker(object):
                         booktype = "TPB/GN/HC/One-Shot"
                     issue_number = None
                 else:
-                    " ".join(split_file[issue_number_position:yearposition])
                     if split_file[issue_number_position + 1] == "-":
-                        " ".join(split_file[issue_number_position + 2 : yearposition])
                         splitv = split_file[issue_number_position + 2 : yearposition]
                     else:
                         splitv = split_file[issue_number_position:yearposition]
@@ -1613,7 +1584,6 @@ class FileChecker(object):
         if manga_chapter is not None and (issue_number is None or booktype == "manga"):
             final_issue_number = manga_chapter
 
-        series_info = {}
         series_info = {
             "sub": path_list,
             "type": re.sub(r"\.", "", filetype).strip(),
@@ -1645,12 +1615,9 @@ class FileChecker(object):
         mod_seriesname = mod_dynamicinfo["mod_seriesname"]
         mod_watchcomic = mod_dynamicinfo["mod_watchcomic"]
         mod_altseriesname = None
-        mod_altseriesname_decoded = None
         if series_info["alt_series"] is not None:
             mod_dynamicalt = self.dynamic_replace(alt_series)
             mod_altseriesname = mod_dynamicalt["mod_seriesname"]
-            mod_alt_decoded = self.dynamic_replace(alt_series)
-            mod_altseriesname_decoded = mod_alt_decoded["mod_seriesname"]
         mod_series_decoded = self.dynamic_replace(series_info["series_name_decoded"])
         mod_seriesname_decoded = mod_series_decoded["mod_seriesname"]
         mod_watch_decoded = self.dynamic_replace(self.og_watchcomic)
@@ -1661,14 +1628,8 @@ class FileChecker(object):
         nspace_altseriesname = None
         if mod_altseriesname is not None:
             nspace_altseriesname = re.sub(" ", "", mod_altseriesname)
-            nspace_altseriesname_decoded = re.sub(" ", "", mod_altseriesname_decoded)
         nspace_seriesname_decoded = re.sub(" ", "", mod_seriesname_decoded)
         nspace_watchname_decoded = re.sub(" ", "", mod_watchname_decoded)
-        try:
-            if self.AS_ALT[0] != "127372873872871091383 abdkhjhskjhkjdhakajhf":
-                logger.fdebug("Possible Alternate Names to match against (if necessary): %s" % self.AS_Alt)
-        except Exception:
-            pass
         justthedigits = series_info["issue_number"]
 
         annualisation = False
@@ -1695,9 +1656,7 @@ class FileChecker(object):
                 if ann_year_check:
                     n_name = "%s%s" % (ann_year_check[0], "annual")
                     nspace_altseriesname = re.sub(n_name, "", nspace_altseriesname.lower()).strip()
-                    nspace_altseriesname_decoded = re.sub(n_name, "", nspace_altseriesname_decoded.lower()).strip()
                 nspace_altseriesname = re.sub("annual", "", nspace_altseriesname.lower()).strip()
-                nspace_altseriesname_decoded = re.sub("annual", "", nspace_altseriesname_decoded.lower()).strip()
         if runtime.current().config.ANNUALS_ON and "special" not in nspace_watchcomic.lower():
             if "special" in series_name.lower():
                 justthedigits = "Special"
@@ -1707,7 +1666,6 @@ class FileChecker(object):
                 nspace_seriesname_decoded = re.sub("special", "", nspace_seriesname_decoded.lower()).strip()
             if alt_series is not None and "special" in alt_series.lower():
                 nspace_altseriesname = re.sub("special", "", nspace_altseriesname.lower()).strip()
-                nspace_altseriesname_decoded = re.sub("special", "", nspace_altseriesname_decoded.lower()).strip()
 
         seriesalt = False
         if nspace_altseriesname is not None:
@@ -1759,15 +1717,11 @@ class FileChecker(object):
                     if any(["annual" in series_name.lower(), "special" in series_name.lower()]):
                         enable_annual = True
 
-                else:
-                    loopchk = []
-
                 if (
                     re.sub(r"\|", "", nspace_watchcomic.lower()).strip()
                     == re.sub(r"\|", "", nspace_seriesname.lower()).strip()
                     and enable_annual is False
                 ):
-                    loopchk.append(nspace_watchcomic)
                     if any(["annual" in nspace_seriesname.lower(), "special" in nspace_seriesname.lower()]):
                         if "biannual" in nspace_seriesname.lower():
                             nspace_seriesname = re.sub("biannual", "", nspace_seriesname).strip()
@@ -1850,15 +1804,14 @@ class FileChecker(object):
         comic_ext = (".cbr", ".cbz", ".cb7", ".pdf")
         comic_ext = tuple(x for x in comic_ext if x not in runtime.current().config.IGNORE_SEARCH_WORDS)
 
-        if all([runtime.current().config.ENABLE_TORRENTS is True, self.pp_mode is True]):
+        def processed_crcs():
             from sqlalchemy import and_, or_, select
 
             from comicarr.app.core import db
             from comicarr.app.core.tables import issues, snatched
 
-            pp_crclist = []
             stmt = (
-                select(snatched.c.crc, issues.c.IssueID)
+                select(snatched.c.crc)
                 .select_from(snatched.join(issues, snatched.c.IssueID == issues.c.IssueID))
                 .where(
                     and_(
@@ -1876,15 +1829,16 @@ class FileChecker(object):
                         ),
                     )
                 )
-                .group_by(snatched.c.crc)
-                .order_by(snatched.c.DateAdded)
+                .distinct()
             )
             with db.get_engine().connect() as conn:
-                pp_crc = [dict(row._mapping) for row in conn.execute(stmt)]
-            for pp in pp_crc:
-                pp_crclist.append({"IssueID": pp["IssueID"], "crc": pp["crc"]})
+                return set(conn.scalars(stmt))
 
-        for dirname, _subs, files in os.walk(dir):
+        # An empty or ignored-only folder needs no torrent history. A loaded
+        # empty set is still valid for every remaining directory in this scan.
+        processed = None
+        for dirname, subs, files in os.walk(dir):
+            subs[:] = without_torrent_copies(subs)
             for fname in files:
                 if dirname == dir:
                     direc = None
@@ -1896,15 +1850,15 @@ class FileChecker(object):
                 if fname.startswith("._"):
                     continue
 
-                if all([runtime.current().config.ENABLE_TORRENTS is True, self.pp_mode is True]):
-                    tcrc = configured.crc(os.path.join(dirname, fname))
-                    crcchk = [x for x in pp_crclist if tcrc == x["crc"]]
-                    if crcchk:
-                        continue
-
                 filename = fname
                 comicsize = 0
                 if os.path.splitext(filename)[1].lower().endswith(comic_ext):
+                    if runtime.current().config.ENABLE_TORRENTS is True and self.pp_mode is True:
+                        if processed is None:
+                            processed = processed_crcs()
+                        if configured.crc(os.path.join(dirname, fname)) in processed:
+                            continue
+
                     if direc is None:
                         try:
                             comicsize = os.path.getsize(os.path.join(dir, filename))

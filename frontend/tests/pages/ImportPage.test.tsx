@@ -55,6 +55,17 @@ function makeGroup(overrides: Partial<ImportGroup> = {}): ImportGroup {
   };
 }
 
+function libraryImport(overrides: Record<string, unknown> = {}) {
+  return HttpResponse.json({
+    waiting: 0,
+    added: 0,
+    stopped: 0,
+    failed: 0,
+    failures: [],
+    ...overrides,
+  });
+}
+
 describe("ImportPage", () => {
   it("hydrates and displays a comic scan started from another page", async () => {
     server.use(
@@ -99,13 +110,6 @@ describe("ImportPage", () => {
 
   it("shows when an existing comic series was reconciled from disk", async () => {
     server.use(
-      http.get("/api/import", () =>
-        HttpResponse.json({
-          imports: [],
-          pagination: { total: 0, limit: 50, offset: 0, has_more: false },
-          summary: { group_count: 0, file_count: 0 },
-        }),
-      ),
       http.get("/api/import/comic/progress", () =>
         HttpResponse.json({
           status: "completed",
@@ -138,18 +142,6 @@ describe("ImportPage", () => {
 
   it("puts matched scan candidates first and sorts each group alphabetically", async () => {
     server.use(
-      http.get("/api/import", () =>
-        HttpResponse.json({
-          imports: [],
-          pagination: {
-            total: 0,
-            limit: 50,
-            offset: 0,
-            has_more: false,
-          },
-          summary: { group_count: 0, file_count: 0 },
-        }),
-      ),
       http.get("/api/import/comic/progress", () =>
         HttpResponse.json({
           status: "completed",
@@ -204,7 +196,7 @@ describe("ImportPage", () => {
     ).toBeTruthy();
   });
 
-  it("clears imported manga results and keeps a durable success summary", async () => {
+  it("clears queued manga results and says the import runs in the background", async () => {
     let scanStarted = false;
     let confirmed = false;
     server.use(
@@ -236,9 +228,12 @@ describe("ImportPage", () => {
         scanStarted = true;
         return HttpResponse.json({ success: true, message: "started" });
       }),
+      http.get("/api/import/library", () =>
+        libraryImport({ waiting: confirmed ? 1 : 0 }),
+      ),
       http.post("/api/import/manga/confirm", () => {
         confirmed = true;
-        return HttpResponse.json({ success: true, imported: 1, errors: [] });
+        return HttpResponse.json({ success: true, queued: 1 });
       }),
     );
 
@@ -252,14 +247,14 @@ describe("ImportPage", () => {
     );
 
     expect((await screen.findByRole("status")).textContent).toContain(
-      "Imported 1 manga series",
+      "Importing in the background, 1 series left",
     );
     expect(
       screen.queryByRole("button", { name: "Import Selected (1)" }),
     ).toBeNull();
   });
 
-  it("clears imported comic results with the comic progress key", async () => {
+  it("clears queued comic results with the comic progress key", async () => {
     let confirmed = false;
     server.use(
       http.get("/api/import/comic/progress", () =>
@@ -285,9 +280,12 @@ describe("ImportPage", () => {
               ],
         }),
       ),
+      http.get("/api/import/library", () =>
+        libraryImport({ waiting: confirmed ? 1 : 0 }),
+      ),
       http.post("/api/import/comic/confirm", () => {
         confirmed = true;
-        return HttpResponse.json({ success: true, imported: 1, errors: [] });
+        return HttpResponse.json({ success: true, queued: 1 });
       }),
     );
 
@@ -299,8 +297,136 @@ describe("ImportPage", () => {
     );
 
     expect((await screen.findByRole("status")).textContent).toContain(
-      "Imported 1 comic series",
+      "Importing in the background, 1 series left",
     );
+    expect(
+      screen.queryByRole("button", { name: "Import Selected (1)" }),
+    ).toBeNull();
+  });
+
+  it("shows what the import could not add and why, and retries it", async () => {
+    let retried = false;
+    server.use(
+      http.get("/api/import/library", () =>
+        retried
+          ? libraryImport({ waiting: 23, added: 8 })
+          : libraryImport({
+              added: 8,
+              failed: 23,
+              failures: [
+                {
+                  comicid: "1",
+                  name: "Saga",
+                  reason: "metadata_fetch_failed",
+                },
+                { comicid: "2", name: null, reason: "Already in the library" },
+              ],
+            }),
+      ),
+      http.post("/api/import/library/retry", () => {
+        retried = true;
+        return HttpResponse.json({ queued: 23 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<ImportPage />);
+
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("Import finished");
+    expect(status.textContent).toContain(
+      "8 series added · 23 series could not be added",
+    );
+    const rows = within(status).getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "Saga The metadata provider did not return this series.",
+      "2 Already in the library",
+    ]);
+    expect(
+      within(status)
+        .getByRole("link", { name: "See each series in Activity" })
+        .getAttribute("href"),
+    ).toBe("/activity");
+    expect(
+      within(status).queryByRole("button", { name: "Stop import" }),
+    ).toBeNull();
+
+    await user.click(
+      within(status).getByRole("button", { name: "Retry failed" }),
+    );
+
+    await within(status).findByText(/23 series left/);
+    expect(
+      within(status).queryByRole("button", { name: "Retry failed" }),
+    ).toBeNull();
+  });
+
+  it("stops the series that are still waiting", async () => {
+    let stopped = false;
+    server.use(
+      http.get("/api/import/library", () =>
+        stopped
+          ? libraryImport({ added: 3, stopped: 97 })
+          : libraryImport({ added: 3, waiting: 97 }),
+      ),
+      http.post("/api/import/library/stop", () => {
+        stopped = true;
+        return HttpResponse.json({ stopped: 97 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<ImportPage />);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Stop import" }),
+    );
+
+    expect(
+      await screen.findByText("3 series added · 97 series stopped"),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Stop import" })).toBeNull();
+  });
+
+  it("drops the scan list when another tab already queued it", async () => {
+    let refused = false;
+    server.use(
+      http.get("/api/import/library", () =>
+        libraryImport({ waiting: refused ? 1 : 0 }),
+      ),
+      http.get("/api/import/comic/progress", () =>
+        HttpResponse.json({
+          status: "completed",
+          progress: {},
+          scan_id: refused ? null : "scan-1",
+          results: refused
+            ? null
+            : [
+                {
+                  series_name: "Saga",
+                  file_count: 2,
+                  matched: true,
+                  match: { comicid: "1", name: "Saga", year: "2012" },
+                },
+              ],
+        }),
+      ),
+      http.post("/api/import/comic/confirm", () => {
+        refused = true;
+        return HttpResponse.json(
+          { detail: "Scan results have changed" },
+          { status: 409 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<ImportPage />);
+    await user.click(
+      await screen.findByRole("button", { name: "Import Selected (1)" }),
+    );
+
+    expect(await screen.findByText(/1 series left/)).toBeTruthy();
     expect(
       screen.queryByRole("button", { name: "Import Selected (1)" }),
     ).toBeNull();
@@ -337,13 +463,6 @@ describe("ImportPage", () => {
 
   it("shows scan action in the empty pending state when inbox is configured", async () => {
     server.use(
-      http.get("/api/import", () =>
-        HttpResponse.json({
-          imports: [],
-          pagination: { total: 0, limit: 50, offset: 0, has_more: false },
-          summary: { group_count: 0, file_count: 0 },
-        }),
-      ),
       http.get("/api/config", () =>
         HttpResponse.json({
           comic_dir: "/comics",

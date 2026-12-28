@@ -132,8 +132,6 @@ class TestProviderPageLinks:
                 "url": "https://comicvine.gamespot.com/volume/4050-160294/",
             }
         ]
-        assert "volume/4050-160294" in links[0]["url"]
-        assert "/-/" not in links[0]["url"]
 
     def test_comicvine_volume_prefix_is_not_doubled(self):
         links = provider_page_links("4050-160294")

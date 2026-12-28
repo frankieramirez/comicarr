@@ -479,3 +479,113 @@ def test_every_href_in_every_feed_resolves_to_a_registered_route(reader, library
     assert feeds >= 14
     downloaded = {unquote(urlsplit(url).path.rsplit("/", 1)[1]) for url in visited if "/opds/issues/" in url}
     assert downloaded == set(library.downloadable)
+
+
+@pytest.fixture
+def manga_volumes(library, tmp_path):
+    from comicarr.app.manga import volumes
+
+    series_id = "md-volume-only"
+    config = runtime.current().config
+    config.OPDS_PAGESIZE = 2
+    config.MANGA_DESTINATION_DIR = str(tmp_path / "manga")
+    series_dir = tmp_path / "manga" / "Archive & Ink"
+    series_dir.mkdir(parents=True)
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            comics.insert(),
+            {
+                "ComicID": series_id,
+                "ComicName": "Archive & Ink",
+                "ComicSortName": "Archive & Ink",
+                "ComicPublished": "2021",
+                "ComicYear": "2021",
+                "ComicPublisher": "Manga Books",
+                "LatestDate": "2021-01-01",
+                "DateAdded": "2026-01-01",
+                "ComicLocation": str(series_dir),
+                "Have": 0,
+                "Total": 0,
+                "Kind": "manga",
+            },
+        )
+    payloads = {}
+    for number in (1, 2, 3, 4, 5, 10):
+        path = series_dir / f"Archive & Ink v{number}.cbz"
+        _cbz(path)
+        with zipfile.ZipFile(path, "a") as archive:
+            archive.writestr("volume.txt", str(number))
+        volumes.record_volume(series_id, number, volumes.DOWNLOADED, location=path.name)
+        payloads[number] = path.read_bytes()
+    volumes.record_volume(series_id, 11, volumes.DOWNLOADED, location="missing.cbz")
+    volumes.record_volume(series_id, 12, volumes.SNATCHED, location="Archive & Ink v10.cbz")
+    outside = tmp_path / "outside.cbz"
+    _cbz(outside)
+    (series_dir / "linked.cbz").symlink_to(outside)
+    volumes.record_volume(series_id, 13, volumes.DOWNLOADED, location="linked.cbz")
+    assert volumes.recount_have(series_id) == 0  # There are no chapter rows to count as owned.
+    return SimpleNamespace(series_id=series_id, series_dir=series_dir, payloads=payloads)
+
+
+def test_panels_reads_volume_only_manga_from_opds(library, manga_volumes):
+    panels = ReaderSession(library.client, READER_APPS[0])
+    root = panels.feed("/opds/")
+    titles = panels.feed(root.entry_href("All Titles (4)"))
+    series_url = titles.entry_href("Archive & Ink")
+    publisher_pages = _walk_pages(panels, root.entry_href("Publishers"))
+    publisher_href = next(
+        page.entry_href("Manga Books")
+        for page in publisher_pages
+        if any(entry.findtext(ATOM + "title").startswith("Manga Books") for entry in page.entries())
+    )
+    assert panels.feed(publisher_href).entry_href("Archive & Ink") == series_url
+    pages = _walk_pages(panels, series_url)
+    assert [len(page.entries()) for page in pages] == [2, 2, 2]
+    assert [page.url for page in _walk_back(panels, pages[-1])] == [page.url for page in reversed(pages)]
+    seen = []
+    for page in pages:
+        for entry in page.entries():
+            number = int(entry.findtext(ATOM + "title").split()[-1])
+            seen.append(number)
+            link = entry.find(f"{ATOM}link[@rel='{ACQUISITION}']")
+            assert link.get("type") == "application/x-cbz"
+            url = page.resolve(link.get("href"))
+            download = panels.request(url)
+            assert download.status_code == 200 and download.content == manga_volumes.payloads[number]
+            assert download.headers["Content-Type"] == "application/x-cbz"
+            assert f"Archive & Ink v{number}.cbz" in unquote(download.headers["Content-Disposition"])
+    assert seen == [10, 5, 4, 3, 2, 1]
+    assert len(panels.challenges) == 1
+    assert library.client.get(f"/opds/volumes/{manga_volumes.series_id}-v1").status_code == 401
+    for number in (11, 12, 13):
+        assert panels.request(f"/opds/volumes/{manga_volumes.series_id}-v{number}").status_code == 404
+
+
+def test_opds_manga_volumes_share_pagination_with_standalone_chapters(library, manga_volumes):
+    chapter_path = manga_volumes.series_dir / "Archive & Ink c101.cbz"
+    _cbz(chapter_path)
+    chapter_id = manga_volumes.series_id + "-ch101"
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            issues.insert(),
+            {
+                "IssueID": chapter_id,
+                "ComicID": manga_volumes.series_id,
+                "ComicName": "Archive & Ink",
+                "Issue_Number": "101",
+                "Int_IssueNumber": 101000,
+                "IssueName": "Bonus chapter",
+                "ReleaseDate": "2021-01-01",
+                "Location": chapter_path.name,
+                "Status": "Downloaded",
+            },
+        )
+    runtime.current().config.OPDS_PAGESIZE = 4
+    panels = ReaderSession(library.client, READER_APPS[0])
+    pages = _walk_pages(panels, f"/opds/comics/{manga_volumes.series_id}")
+    assert [len(page.entries()) for page in pages] == [4, 3]
+    assert pages[-1].entries()[-1].findtext(ATOM + "title").endswith("#101 - Bonus chapter")
+    assert (
+        panels.request(pages[-1].entry_href("Archive & Ink (2021) #101", ACQUISITION)).content
+        == chapter_path.read_bytes()
+    )

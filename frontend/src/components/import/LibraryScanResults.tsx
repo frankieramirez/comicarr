@@ -166,7 +166,8 @@ export default function LibraryScanResults({
                 aria-label={t`Select ${ph({ series_name: result.series_name })}`}
                 checked={isSelected}
                 disabled={!isSelectable}
-                onChange={() =>
+                onClick={(event) => event.stopPropagation()}
+                onCheckedChange={() =>
                   isSelectable && comicId && toggleSelection(comicId)
                 }
               />
@@ -202,7 +203,9 @@ export default function LibraryScanResults({
                 {result.error && (
                   <div className="text-sm text-destructive flex items-center gap-1 mt-0.5">
                     <X className="w-3 h-3" />
-                    {result.error}
+                    {result.error_code === "comicvine_refused"
+                      ? t`Comic Vine allows no more requests for now. Import the series that matched, then scan again in an hour.`
+                      : result.error}
                   </div>
                 )}
               </div>
@@ -211,7 +214,7 @@ export default function LibraryScanResults({
                 <ConfidenceBadge confidence={result.match.confidence} />
               ) : (
                 <span className="text-xs text-muted-foreground">
-                  <Trans>No match</Trans>
+                  {result.error ? t`Not checked` : t`No match`}
                 </span>
               )}
             </div>

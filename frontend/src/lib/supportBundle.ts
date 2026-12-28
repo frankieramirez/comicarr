@@ -28,10 +28,7 @@ function contentDispositionMatches(header: string | null): boolean {
   if (!header) return false;
   const lower = header.toLowerCase();
   if (!lower.includes("attachment")) return false;
-  return (
-    header.includes(SUPPORT_BUNDLE_FILENAME) ||
-    lower.includes(SUPPORT_BUNDLE_FILENAME.toLowerCase())
-  );
+  return lower.includes(SUPPORT_BUNDLE_FILENAME.toLowerCase());
 }
 
 function mediaTypeIsZip(header: string | null): boolean {
@@ -107,7 +104,6 @@ export async function downloadSupportBundle(
       (error instanceof DOMException && error.name === "AbortError")
     ) {
       const err = new ApiError(0, t`Support bundle download canceled.`);
-      err.isRetryable = false;
       return { ok: false, error: err };
     }
     const err = new ApiError(

@@ -11,8 +11,14 @@
 
 from __future__ import annotations
 
+import queue
+import secrets
 import threading
-from contextlib import nullcontext
+import time
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager, nullcontext
+from dataclasses import dataclass, field
 
 from sqlalchemy import select
 
@@ -21,10 +27,10 @@ from comicarr.app.core import db, logger
 from comicarr.app.core.tables import comics, storyarcs
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.search import engine as search
-from comicarr.app.search import progress
+from comicarr.app.search import progress, search_history
 from comicarr.app.search import routes as search_routes
 from comicarr.app.search import service as search_service
-from comicarr.app.search.evaluation import EvaluationSession
+from comicarr.app.search.evaluation import OBSERVED_LIMIT, EvaluationSession
 from comicarr.app.search.evaluation_handoff import handoff_matches
 from comicarr.app.search.interactive_sessions import (
     InteractiveCandidateConflict,
@@ -33,18 +39,31 @@ from comicarr.app.search.interactive_sessions import (
     create_pending_session,
     evaluation_reconstruction,
     finish_candidate_claim,
+    provider_item_digest,
+    provider_item_stable_digest,
     read_session,
     release_candidate_claim,
+    search_is_wanted,
     update_search_progress,
 )
-from comicarr.app.search.providers import effective_provider_plan
+from comicarr.app.search.providers import effective_provider_plan, provider_host
 from comicarr.app.series import queries as series_queries
 
 _ENTITY_TYPES = frozenset({"issue", "annual", "story_arc_issue", "series"})
 _SEARCH_MODES = frozenset({"review", "unfiltered"})
 _UNFILTERED_PROVIDER_KINDS = frozenset({"newznab", "torznab"})
-_WORKER_LOCK = threading.Lock()
+# At most 3 item searches ask 8 addresses each at once. A further one waits a
+# moment for its turn and then asks only 2, so searches that hang never stop it.
+MAX_PARALLEL_SEARCHES = 3
+MAX_PARALLEL_HOSTS = 8
+PARALLEL_HOSTS_WITHOUT_TURN = 2
+MAX_SEARCH_WAIT_SECONDS = 5
+# After this a search or grab goes ahead beside the one that is still asking the address.
+MAX_ADDRESS_WAIT_SECONDS = 30
+_SEARCH_SLOTS = threading.BoundedSemaphore(MAX_PARALLEL_SEARCHES)
+_ADDRESS_LOCKS = {}
 _GRAB_LOCK = threading.Lock()
+PLACES_PER_PROVIDER = 100_000
 MAX_SERIES_SEARCH_TARGETS = 8
 _ISSUE_NUMBER_STEP = 1000
 
@@ -135,6 +154,7 @@ def _resolve_entity(entity_type, entity_id):
     return {
         "entity_type": entity_type,
         "entity_id": entity_id,
+        "issue_id": row.get("IssueID") if entity_type == "story_arc_issue" else entity_id,
         "series_id": series_id,
         "release_date": row.get("ReleaseDate"),
         "issue_date": row.get("IssueDate"),
@@ -257,6 +277,7 @@ def start_search(ctx, *, actor, browser_session, entity_type, entity_id, mode=No
                 "entity": entity,
                 "initial_failures": initial_failures,
                 "provider_total": provider_total,
+                "providers": executable,
             },
             name="InteractiveReleaseSearch",
             registry=getattr(ctx, "background_workers", None),
@@ -306,8 +327,16 @@ def _verdict_rank(evaluation):
     if verdict.get("accepted"):
         return 0
     if verdict.get("overrideable"):
-        return 1
-    return 2
+        # A pack refused for its years does list the searched issue, so it is the better one to override.
+        hint = evaluation.reconstruction_hint or {}
+        return 1 if hint.get("pack") and verdict.get("reason_code") == "rejected.year_mismatch" else 2
+    return 3
+
+
+def _lists_searched_item(evaluation):
+    # An annual can accept a pack that lists only issues.
+    searched_id = (evaluation.reconstruction_hint or {}).get("searched_id")
+    return any(str(item["entity_id"]) == searched_id for item in evaluation.satisfies or [])
 
 
 def _merge_series_evaluation(collected, evaluation):
@@ -316,11 +345,15 @@ def _merge_series_evaluation(collected, evaluation):
     if existing is None:
         collected[identity] = evaluation
         return
-    if _verdict_rank(evaluation) < _verdict_rank(existing):
-        _union_satisfies(evaluation, existing)
+    # Rejected targets can supply an override anchor, but do not prove pack coverage.
+    rank = _verdict_rank(evaluation)
+    existing_rank = _verdict_rank(existing)
+    if rank < existing_rank:
         collected[identity] = evaluation
-        return
-    _union_satisfies(existing, evaluation)
+    elif rank == existing_rank == 0:
+        if not _lists_searched_item(existing) and _lists_searched_item(evaluation):
+            existing.reconstruction_hint = evaluation.reconstruction_hint
+        _union_satisfies(existing, evaluation)
 
 
 def _order_series_evaluations(collected):
@@ -348,78 +381,184 @@ def _record_failure(failures, provider, code, detail):
     return True
 
 
-def _collect(*, session_id, entity, initial_failures, provider_total):
+@contextmanager
+def _address_turns(providers):
+    """Wait until no other Interactive pass is asking an address of these providers.
+
+    Held for a whole pass, so the next one on that address reads the cooldown,
+    last request time and failure this one left behind. Sorted, so two passes
+    over several addresses cannot wait for each other. A provider that hangs
+    must not hold up later searches and grabs, so the wait has an end.
+    """
+    deadline = time.monotonic() + MAX_ADDRESS_WAIT_SECONDS
+    with ExitStack() as held:
+        for address in sorted({provider_host(provider) for provider in providers}):
+            turn = _ADDRESS_LOCKS.setdefault(address, threading.Lock())
+            if turn.acquire(timeout=max(0, deadline - time.monotonic())):
+                held.callback(turn.release)
+        yield
+
+
+@contextmanager
+def _parallel_hosts():
+    """How many addresses a search may ask at the same time."""
+    turn = _SEARCH_SLOTS.acquire(timeout=MAX_SEARCH_WAIT_SECONDS)
+    try:
+        yield MAX_PARALLEL_HOSTS if turn else PARALLEL_HOSTS_WITHOUT_TURN
+    finally:
+        if turn:
+            _SEARCH_SLOTS.release()
+
+
+@dataclass(eq=False)
+class _Share:
+    """What one provider contributes to an item search.
+
+    Only its worker writes it until the collector takes it from the queue.
+    """
+
+    position: int
+    name: str | None
+    providers: list
+    evaluator: EvaluationSession = field(default_factory=lambda: EvaluationSession(review=True))
+    failures: list = field(default_factory=list)
+    found: list = field(default_factory=list)
+    searched: bool = False
+    crashed: bool = False
+
+
+def _shares(providers):
+    """One share per provider, or a single one for all when two of them have the same name."""
+    names = [provider.name for provider in providers]
+    if len(set(names)) < len(names):
+        return [_Share(0, None, list(providers))]
+    return [_Share(position, provider.name, [provider]) for position, provider in enumerate(providers)]
+
+
+def _ask_share(entity, share, wanted):
+    """Run the ordinary item search against one share's provider.
+
+    ``wanted`` is asked once the address is free: the wait for it can be long
+    enough for the person to start the search again.
+    """
+    try:
+        with (
+            _address_turns(share.providers),
+            search.only_provider(share.name),
+            progress.report_progress(on_provider_failure=lambda *failure: share.failures.append(failure)),
+        ):
+            if not wanted():
+                return
+            result = search.searchforissue(
+                issueid=entity["entity_id"],
+                evaluator=share.evaluator,
+                manual=True,
+                entity_type=entity["entity_type"] if entity["entity_type"] != "story_arc_issue" else None,
+            )
+        share.searched = result is not None
+    except Exception as e:
+        logger.error("[INTERACTIVE-SEARCH] Collection failed: %s" % redact_sensitive_text(e))
+        share.failures.append((share.name or "Search", "collection_failed", str(e)))
+        share.crashed = True
+    # A release keeps the id and the place it is first published with.
+    share.found = [
+        (secrets.token_urlsafe(24), share.position * PLACES_PER_PROVIDER + index, evaluation)
+        for index, evaluation in enumerate(share.evaluator.evaluations)
+    ]
+
+
+def _collect(*, session_id, entity, initial_failures, provider_total, providers):
+    """Ask different addresses at the same time and publish what each provider found.
+
+    Providers on one address are asked by one worker, in provider order. A
+    series search asks for up to eight items, so it keeps asking its providers
+    one after another: at the same time, each would get those searches back to back.
+    """
     if entity.get("entity_type") == "series":
         _collect_series(
             session_id=session_id,
             entity=entity,
             initial_failures=initial_failures,
             provider_total=provider_total,
+            providers=providers,
         )
         return
-    evaluator = EvaluationSession(review=True)
-    failures = list(initial_failures)
-    completed = set()
     engine = db.get_engine()
+    shares = _shares(providers)
+    by_address = defaultdict(list)
+    for share in shares:
+        by_address[provider_host(share.providers[0])].append(share)
+    answers = queue.SimpleQueue()
+    answered = []
+    # Set when the session expired or the person started the search again.
+    unwanted = threading.Event()
 
-    def publish_progress(provider=None):
-        update_search_progress(
+    def wanted():
+        if not search_is_wanted(engine, session_id):
+            unwanted.set()
+        return not unwanted.is_set()
+
+    def ask_address(in_turn):
+        for share in in_turn:
+            try:
+                if not unwanted.is_set():
+                    _ask_share(entity, share, wanted)
+            finally:
+                answers.put(share)
+
+    def progress_so_far():
+        failures = list(initial_failures)
+        for share in answered:
+            for failure in share.failures:
+                _record_failure(failures, *failure)
+        return {
+            "session_id": session_id,
+            "provider_completed": min(provider_total, len(answered) + len(initial_failures)),
+            "provider_failures": failures,
+        }
+
+    def publish(**changes):
+        found = [item for share in answered for item in share.found]
+        return complete_search_session(
             engine,
-            session_id=session_id,
-            state="running",
-            provider_completed=min(provider_total, len(completed) + len(initial_failures)),
-            current_provider=provider,
-            provider_failures=failures,
+            **{
+                **progress_so_far(),
+                "evaluations": [evaluation for _id, _place, evaluation in found],
+                "places": [(candidate_id, place) for candidate_id, place, _evaluation in found],
+                **changes,
+            },
         )
 
-    def on_complete(provider):
-        completed.add(provider.casefold())
-        publish_progress(provider)
-
-    def on_failure(provider, code, detail):
-        if _record_failure(failures, provider, code, detail):
-            publish_progress(provider)
-
-    publish_progress()
-    try:
-        with (
-            _WORKER_LOCK,
-            progress.report_progress(
-                on_provider_complete=on_complete,
-                on_provider_failure=on_failure,
-            ),
-        ):
-            result = search.searchforissue(
-                issueid=entity["entity_id"],
-                evaluator=evaluator,
-                manual=True,
-                entity_type=entity["entity_type"] if entity["entity_type"] != "story_arc_issue" else None,
-            )
-        if isinstance(result, dict) and result.get("status") == "IN PROGRESS":
-            failures.append(
-                {"provider": "Search", "code": "search_busy", "detail": "Another search is already running"}
-            )
-    except Exception as e:
-        logger.error("[INTERACTIVE-SEARCH] Collection failed: %s" % redact_sensitive_text(e))
-        failures.append({"provider": "Search", "code": "collection_failed", "detail": redact_sensitive_text(e)})
-        update_search_progress(
-            engine,
-            session_id=session_id,
-            state="failed",
-            provider_completed=min(provider_total, len(completed) + len(initial_failures)),
-            provider_failures=failures,
-        )
+    update_search_progress(engine, state="running", **progress_so_far())
+    with (
+        _parallel_hosts() as at_once,
+        ThreadPoolExecutor(max_workers=min(at_once, len(by_address)), thread_name_prefix="InteractiveProvider") as pool,
+    ):
+        for in_turn in by_address.values():
+            pool.submit(ask_address, in_turn)
+        while len(answered) < len(shares):
+            share = answers.get()
+            answered.append(share)
+            answered.sort(key=lambda share: share.position)
+            if len(answered) < len(shares) and answers.empty():
+                try:
+                    if not publish(state="running", current_provider=share.providers[-1].execution_name):
+                        unwanted.set()
+                except Exception as e:
+                    logger.warn("[INTERACTIVE-SEARCH] Partial results not published: %s" % redact_sensitive_text(e))
+    if unwanted.is_set():
         return
-    complete_search_session(
-        engine,
-        session_id=session_id,
-        evaluations=evaluator.evaluations,
-        provider_completed=provider_total,
-        provider_failures=failures,
-    )
+    if all(share.crashed for share in shares):
+        update_search_progress(engine, state="failed", **progress_so_far())
+        return
+    observed = [item for share in shares for item in share.evaluator.take_observed()]
+    # A search over all providers at once has saved its own history.
+    if observed or any(share.searched and share.name is not None for share in shares):
+        search_history.record(entity.get("issue_id", entity["entity_id"]), observed[:OBSERVED_LIMIT])
+    publish(provider_completed=provider_total)
 
 
-def _collect_series(*, session_id, entity, initial_failures, provider_total):
+def _collect_series(*, session_id, entity, initial_failures, provider_total, providers):
     collected = {}
     failures = list(initial_failures)
     completed_count = 0
@@ -468,7 +607,7 @@ def _collect_series(*, session_id, entity, initial_failures, provider_total):
 
         try:
             with (
-                _WORKER_LOCK,
+                _address_turns(providers),
                 search.unfiltered_series_pass() if unfiltered else nullcontext(),
                 progress.report_progress(
                     on_provider_complete=on_complete,
@@ -491,6 +630,9 @@ def _collect_series(*, session_id, entity, initial_failures, provider_total):
             failures.append({"provider": "Search", "code": "collection_failed", "detail": redact_sensitive_text(e)})
             target_failures += 1
         for evaluation in evaluator.evaluations:
+            evaluation.reconstruction_hint = dict(
+                evaluation.reconstruction_hint or {}, searched_id=str(target["entity_id"])
+            )
             if unfiltered:
                 evaluation.reconstruction_hint = dict(evaluation.reconstruction_hint or {}, search_mode="unfiltered")
             _merge_series_evaluation(collected, evaluation)
@@ -522,27 +664,37 @@ def get_search(*, session_id, actor, browser_session):
     )
 
 
+def _same_provider(stored, current):
+    keys = ("provider_config_id", "provider_type", "provider_name", "source_kind", "pack")
+    return all(str(stored.get(key)) == str(current.get(key)) for key in keys)
+
+
+def _same_release(stored, current):
+    """The same release under a GUID whose query changed, as with a token that is new in each answer."""
+    digest = stored.get("release_digest")
+    return bool(digest) and digest == current.get("release_digest") and _same_provider(stored, current)
+
+
 def _same_candidate_identity(stored, current):
-    keys = (
-        "provider_config_id",
-        "provider_type",
-        "provider_name",
-        "source_kind",
-        "provider_item_digest",
-        "pack",
-    )
-    if any(str(stored.get(key)) != str(current.get(key)) for key in keys):
+    if not _same_provider(stored, current):
+        return False
+    if str(stored.get("provider_item_digest")) != str(current.get("provider_item_digest")):
         return False
     stored_id = stored.get("provider_item_id")
     return stored_id in (None, "") or str(stored_id) == str(current.get("provider_item_id"))
 
 
-def _revalidate_candidate(entity, *, override_reason=None, unfiltered=False):
-    evaluator = EvaluationSession(review=True, override_reason=override_reason)
-    with (
-        _WORKER_LOCK,
-        search.unfiltered_series_pass() if unfiltered else nullcontext(),
-    ):
+def _revalidate_candidate(entity, *, override_reason=None, item_digest=None, stable_digest=None, unfiltered=False):
+    # Overriding every release could accept another one first, and a GetComics search stops there.
+    evaluator = EvaluationSession(
+        review=True,
+        override_reason=override_reason,
+        overridden=lambda item_id: (
+            provider_item_digest(item_id) == item_digest
+            or (stable_digest is not None and provider_item_stable_digest(item_id) == stable_digest)
+        ),
+    )
+    with search.unfiltered_series_pass() if unfiltered else nullcontext():
         result = search.searchforissue(
             issueid=entity["entity_id"],
             evaluator=evaluator,
@@ -601,6 +753,15 @@ def _release_with_error(engine, candidate, *, error, status_code=409, code="cand
         "code": code,
         "error": error,
     }
+
+
+def _candidate_provider(plan, candidate):
+    """The planned provider a candidate came from, or None when the plan has no such name.
+
+    The name is part of the candidate's identity, so no other provider can hold it.
+    """
+    name = candidate["reconstruction"].get("provider_name")
+    return name if any(provider.name == name for provider in plan) else None
 
 
 def grab_candidate(
@@ -678,7 +839,8 @@ def grab_candidate(
                 error=route_health.get("error") or "No complete acquisition route is ready",
                 code="route_unavailable",
             )
-        if not any(not provider.blocked for provider in _provider_plan(ctx, entity["series_id"])):
+        plan = _provider_plan(ctx, entity["series_id"])
+        if not any(not provider.blocked for provider in plan):
             return _release_with_error(
                 engine,
                 candidate,
@@ -687,11 +849,18 @@ def grab_candidate(
             )
 
         try:
-            evaluations, search_result = _revalidate_candidate(
-                entity,
-                override_reason=override_reason,
-                unfiltered=(candidate.get("reconstruction") or {}).get("search_mode") == "unfiltered",
-            )
+            asked = _candidate_provider(plan, candidate)
+            with (
+                _address_turns([provider for provider in plan if asked in (None, provider.name)]),
+                search.only_provider(asked),
+            ):
+                evaluations, search_result = _revalidate_candidate(
+                    entity,
+                    override_reason=override_reason,
+                    item_digest=(candidate.get("reconstruction") or {}).get("provider_item_digest"),
+                    stable_digest=(candidate.get("reconstruction") or {}).get("provider_item_stable_digest"),
+                    unfiltered=(candidate.get("reconstruction") or {}).get("search_mode") == "unfiltered",
+                )
         except Exception as e:
             logger.error("[INTERACTIVE-GRAB] Candidate revalidation failed: %s" % redact_sensitive_text(e))
             return _release_with_error(
@@ -709,14 +878,11 @@ def grab_candidate(
                 code="search_busy",
             )
 
-        matches = [
-            evaluation
-            for evaluation in evaluations
-            if _same_candidate_identity(
-                candidate["reconstruction"],
-                evaluation_reconstruction(evaluation),
-            )
-        ]
+        offered = [(evaluation, evaluation_reconstruction(evaluation)) for evaluation in evaluations]
+        stored = candidate["reconstruction"]
+        matches = [evaluation for evaluation, current in offered if _same_candidate_identity(stored, current)]
+        if not matches:
+            matches = [evaluation for evaluation, current in offered if _same_release(stored, current)]
         handoff_candidates = handoff_matches(matches, manual_grab=True) if len(matches) == 1 else []
         if not handoff_candidates:
             return _release_with_error(

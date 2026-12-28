@@ -9,10 +9,12 @@
 
 """Metadata lookups, artwork, and comic archive access."""
 
+import errno
 import json
 import os
 import re
 import shutil
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -24,6 +26,7 @@ from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.library import filers, getimage
 from comicarr.app.metadata import cv
+from comicarr.app.metadata.comicinfo import is_rar_named_cbz
 from comicarr.app.series import rescan as series_rescan
 
 
@@ -91,12 +94,9 @@ def _is_safe_comic_id(comic_id):
     return bool(_SAFE_COMIC_ID_RE.fullmatch(comic_id))
 
 
-def get_artwork(ctx, comic_id):
-    """Get or cache comic artwork. Returns file path or None."""
-    from io import BytesIO
-
+def _artwork_cache_path(ctx, comic_id):
+    """Return where a series' cover is cached, or None when it cannot have one."""
     from comicarr.app.common.filesystem import is_path_within_allowed_dirs
-    from comicarr.app.metadata.image_fetch import fetch_allowed_image
 
     if not _is_safe_comic_id(comic_id):
         logger.fdebug("[METADATA-artwork] Rejected unsafe comic_id: %r" % (comic_id,))
@@ -111,14 +111,37 @@ def get_artwork(ctx, comic_id):
     if not is_path_within_allowed_dirs(image_path, [cache_dir]):
         logger.error("[METADATA-artwork] Cache path outside CACHE_DIR for comic_id=%s" % comic_id)
         return None
+    return image_path
 
-    if os.path.isfile(image_path):
+
+def cached_artwork(ctx, comic_id):
+    """Return the cached cover's path, or None. Never contacts a provider."""
+    image_path = _artwork_cache_path(ctx, comic_id)
+    if image_path and os.path.isfile(image_path):
         try:
-            img = Image.open(image_path)
-            if img.get_format_mimetype():
-                return image_path
+            with Image.open(image_path) as img:
+                if img.get_format_mimetype():
+                    return image_path
         except Exception as e:
             logger.fdebug("[METADATA-artwork] Cached image unreadable for %s: %s" % (comic_id, e))
+    return None
+
+
+def get_artwork(ctx, comic_id):
+    """Get or cache comic artwork. Returns file path or None."""
+    from io import BytesIO
+
+    from comicarr.app.common.filesystem import is_path_within_allowed_dirs
+    from comicarr.app.metadata.image_fetch import fetch_allowed_image
+
+    cached = cached_artwork(ctx, comic_id)
+    if cached:
+        return cached
+    image_path = _artwork_cache_path(ctx, comic_id)
+    if image_path is None:
+        return None
+    comic_id = str(comic_id)
+    cache_dir = ctx.config.CACHE_DIR
 
     from sqlalchemy import select
 
@@ -158,7 +181,8 @@ def get_artwork(ctx, comic_id):
 def manual_metatag(ctx, issue_id, comic_id=None):
     """Tag metadata for a single issue."""
     try:
-        _do_manual_metatag(issue_id, comicid=comic_id)
+        if not _do_manual_metatag(issue_id, comicid=comic_id):
+            return {"success": False, "error": "Could not tag the issue. Check the activity log for details."}
         return {"success": True}
     except Exception as e:
         logger.error("[METADATA] Metatag error: %s" % e)
@@ -216,6 +240,21 @@ def cmtag_series_arguments(issueid, comicid, comversion, seriesyear, agerating):
     return {"comversion": vol_label, "readingorder": readingorder, "agerating": agerating}
 
 
+def _publish_tagged_archive(tagged, destination, original):
+    """Only the issue's original file may be replaced by the tagger."""
+    with tempfile.NamedTemporaryFile(dir=os.path.dirname(destination), prefix=".comicarr-tag-", delete=False) as tmp:
+        staged = Path(tmp.name)
+    try:
+        shutil.copy(tagged, staged)
+        if os.path.normcase(destination) == os.path.normcase(original):
+            os.replace(staged, destination)
+        else:
+            # Publish the complete conversion only if this name is still free.
+            os.link(staged, destination)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def _do_manual_metatag(issueid, comicid=None, group=False):
     """Tag metadata for a single issue. Extracted from WebInterface.manual_metatag."""
     module = "[MANUAL META-TAGGING]"
@@ -244,7 +283,7 @@ def _do_manual_metatag(issueid, comicid=None, group=False):
                     )
                 except Exception as e:
                     logger.fdebug("[ACTIVITY] tag.failed emit skipped: %s" % e)
-                return
+                return False
 
         comversion = issuedata["ComicVersion"]
         dirName = issuedata["ComicLocation"]
@@ -299,7 +338,7 @@ def _do_manual_metatag(issueid, comicid=None, group=False):
                 )
             except Exception as e:
                 logger.fdebug("[ACTIVITY] tag.failed emit skipped: %s" % e)
-            return
+            return False
 
         comicid = issuedata["ComicID"]
         seriesyear = issuedata["ComicYear"]
@@ -319,8 +358,7 @@ def _do_manual_metatag(issueid, comicid=None, group=False):
         logger.warn(module + " the tagger could not be loaded.")
         metaresponse = "fail"
 
-    dst_filename = None
-    if metaresponse == "fail":
+    if metaresponse == "fail" or str(metaresponse).startswith("file not found||"):
         logger.fdebug(module + " Unable to write metadata successfully - check comicarr.log file.")
         try:
             from comicarr.app.activity.producers import emit_tag_activity
@@ -331,31 +369,11 @@ def _do_manual_metatag(issueid, comicid=None, group=False):
                 comicid=comicid,
                 comicname=comicname,
                 seriesyear=seriesyear,
-                reason_code="metadata_write_failed",
+                reason_code="rar_named_cbz" if is_rar_named_cbz(filename) else "metadata_write_failed",
             )
         except Exception as e:
             logger.fdebug("[ACTIVITY] tag.failed emit skipped: %s" % e)
-        return
-    elif metaresponse == "unrar error":
-        logger.error(
-            module
-            + " This is a corrupt archive - whether CRC errors or it is incomplete. Marking as BAD, and retrying a different copy."
-        )
-        try:
-            from comicarr.app.activity.producers import emit_tag_activity
-
-            emit_tag_activity(
-                "failed",
-                issueid=issueid,
-                comicid=comicid,
-                comicname=comicname,
-                seriesyear=seriesyear,
-                reason_code="bad_archive",
-                reason_detail="%s is a corrupt archive." % filename,
-            )
-        except Exception as e:
-            logger.fdebug("[ACTIVITY] tag.failed emit skipped: %s" % e)
-        return
+        return False
     elif metaresponse == "corrupt":
         logger.error(module + " This is a corrupt archive. The original file is left in place.")
         try:
@@ -372,71 +390,51 @@ def _do_manual_metatag(issueid, comicid=None, group=False):
             )
         except Exception as e:
             logger.fdebug("[ACTIVITY] tag.failed emit skipped: %s" % e)
-        return
+        return False
+    elif metaresponse == filename:
+        # Every selected tag is already in the file, so there is no copy to publish.
+        fail = False
     else:
-        dst_filename = os.path.split(metaresponse)[1]
+        dst_filename = os.path.basename(metaresponse)
+        converted = os.path.basename(filename).lower() != dst_filename.lower()
+        if not converted:
+            dst_filename = os.path.basename(filename)
         dst = os.path.join(dirName, dst_filename)
         fail = False
         try:
-            shutil.copy(metaresponse, dst)
-            logger.info("%s Sucessfully wrote metadata to .cbz (%s) - Continuing.." % (module, dst_filename))
-        except Exception as e:
-            if str(e.errno) == "2":
-                try:
-                    if all(
-                        [
-                            runtime.current().config.MULTIPLE_DEST_DIRS is not None,
-                            runtime.current().config.MULTIPLE_DEST_DIRS != "None",
-                        ]
-                    ):
-                        if os.path.exists(
-                            os.path.join(runtime.current().config.MULTIPLE_DEST_DIRS, os.path.basename(dirName))
-                        ):
-                            secondary_folder = os.path.join(
-                                runtime.current().config.MULTIPLE_DEST_DIRS, os.path.basename(dirName)
-                            )
-                        else:
-                            ff = filers.FileHandlers(ComicID=comicid)
-                            secondary_folder = ff.secondary_folders(dirName)
-
-                        shutil.copy(metaresponse, secondary_folder)
-                        logger.info(
-                            "%s Sucessfully wrote metadata to .cbz (%s) - Continuing.." % (module, dst_filename)
-                        )
-                    else:
-                        logger.warn("%s [%s] Unable to complete metatagging : %s [%s]" % (module, dst, e, e.errno))
-                        fail = True
-                except Exception as e:
-                    logger.warn(
-                        "%s [%s] Unable to complete metatagging : %s [%s]" % (module, secondary_folder, e, e.errno)
-                    )
-                    fail = True
-            else:
-                logger.warn("%s [%s] Unable to complete metatagging : %s [%s]" % (module, dst, e, e.errno))
-                fail = True
-        if not fail:
-            cache_dir = os.path.split(metaresponse)[0]
-            if os.path.isfile(metaresponse):
-                try:
-                    os.remove(metaresponse)
-                except OSError:
-                    pass
-
-            _remove_empty_cache_dir(module, cache_dir)
-
-            if filename is not None:
-                if os.path.isfile(filename) and os.path.split(filename)[1].lower() != dst_filename.lower():
-                    try:
-                        logger.fdebug("%s Removing original filename: %s" % (module, filename))
-                        os.remove(filename)
-                    except OSError:
-                        pass
-            if left_behind:
-                if dst != filename:
-                    db.upsert(holding_table, {"Location": dst}, {"IssueID": issueid})
-            elif os.path.split(filename)[1].lower() != dst_filename.lower():
-                # The rescan records a file name only for files it can match to the series.
+            try:
+                _publish_tagged_archive(metaresponse, dst, filename)
+            except FileNotFoundError:
+                secondary_root = runtime.current().config.MULTIPLE_DEST_DIRS
+                if not secondary_root or secondary_root == "None" or not os.path.isfile(metaresponse):
+                    raise
+                secondary_folder = os.path.join(secondary_root, os.path.basename(dirName))
+                if not os.path.isdir(secondary_folder):
+                    secondary_folder = filers.FileHandlers(ComicID=comicid).secondary_folders(dirName)
+                dst = os.path.join(secondary_folder, dst_filename)
+                _publish_tagged_archive(metaresponse, dst, filename)
+        except OSError as e:
+            logger.warn("%s [%s] Unable to complete metatagging: %s" % (module, dst, e))
+            fail = True
+        else:
+            if left_behind and dst != filename:
+                db.upsert(holding_table, {"Location": dst}, {"IssueID": issueid})
+            elif converted:
                 db.upsert(holding_table, {"Location": dst_filename}, {"IssueID": issueid})
+
+            # Keep the original until both publication and the location update succeeded.
+            if converted:
+                try:
+                    os.remove(filename)
+                except OSError as e:
+                    logger.warn("%s Unable to remove original archive %s: %s" % (module, filename, e))
+            logger.info("%s Successfully wrote metadata to %s" % (module, dst_filename))
+
+        try:
+            os.remove(metaresponse)
+        except OSError:
+            pass
+        _remove_empty_cache_dir(module, os.path.dirname(metaresponse))
 
     if fail is False:
         if group is False:
@@ -468,45 +466,41 @@ def _do_manual_metatag(issueid, comicid=None, group=False):
             )
         except Exception as e:
             logger.fdebug("[ACTIVITY] tag.failed emit skipped: %s" % e)
+    return not fail
 
 
 def _remove_empty_cache_dir(module, cache_dir):
-    """Delete the tagger's temporary directory once it is empty.
-
-    The directory may already be gone (the tagger or a concurrent cleanup removed
-    it); that is not an error and must not stop a bulk tagging run.
-    """
-    if not os.path.isdir(cache_dir):
-        logger.fdebug("%s Temporary cache directory already removed: %s" % (module, cache_dir))
-        return
     try:
-        entries = os.listdir(cache_dir)
+        os.rmdir(cache_dir)
     except FileNotFoundError:
-        # Removed between the isdir() check and here: already cleaned up.
-        logger.fdebug("%s Temporary cache directory already removed: %s" % (module, cache_dir))
         return
-    if entries:
-        logger.fdebug("%s Temporary cache directory not empty, leaving it: %s" % (module, cache_dir))
-        return
-    logger.fdebug("%s Tidying up. Deleting temporary cache directory: %s" % (module, cache_dir))
-    try:
-        shutil.rmtree(cache_dir)
-    except Exception as e:
-        logger.warn("%s Unable to remove temporary directory %s: %s" % (module, cache_dir, e))
+    except OSError as e:
+        if e.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+            logger.warn("%s Unable to remove temporary directory %s: %s" % (module, cache_dir, e))
 
 
 def _tag_each_issue(comicinfo, issueinfo):
     """Tag every issue in a bulk or group run; one that fails does not stop the rest."""
     failed = 0
-    for ginfo in issueinfo:
+    started = time.monotonic()
+    for position, ginfo in enumerate(issueinfo, start=1):
         try:
-            _do_manual_metatag(ginfo["IssueID"], group=True)
+            if not _do_manual_metatag(ginfo["IssueID"], group=True):
+                failed += 1
         except Exception as e:
             failed += 1
             logger.error(
                 "[SERIES-METATAGGER][%s (%s)] Issue %s could not be tagged, continuing with the rest: %s"
                 % (comicinfo["ComicName"], comicinfo["ComicYear"], ginfo["IssueID"], e)
             )
+        left = len(issueinfo) - position
+        if left and cv.limit_reached_since(started):
+            failed += left
+            logger.warn(
+                "[SERIES-METATAGGER][%s (%s)] ComicVine's request limit is reached, so %s more issues were not tried. "
+                "Tag them again later." % (comicinfo["ComicName"], comicinfo["ComicYear"], left)
+            )
+            break
     if failed:
         logger.warn(
             "[SERIES-METATAGGER][%s (%s)] %s of %s issues could not be tagged."
@@ -539,9 +533,6 @@ def _do_bulk_metatag(ComicID, IssueIDs, threaded=False, registry=None):
         "ComicID": ComicID,
         "ComicName": cinfo["ComicName"],
         "ComicYear": cinfo["ComicYear"],
-        "ComicVersion": cinfo["ComicVersion"],
-        "AgeRating": cinfo["AgeRating"],
-        "meta_dir": cinfo["ComicLocation"],
     }
 
     if not isinstance(IssueIDs, list):
@@ -629,9 +620,6 @@ def _do_group_metatag(ComicID, threaded=False, registry=None):
         "ComicID": ComicID,
         "ComicName": cinfo["ComicName"],
         "ComicYear": cinfo["ComicYear"],
-        "ComicVersion": cinfo["ComicVersion"],
-        "AgeRating": cinfo["AgeRating"],
-        "meta_dir": cinfo["ComicLocation"],
     }
 
     groupinfo = db.raw_select_all(
@@ -959,9 +947,6 @@ def IssueDetails(filelocation, IssueID=None, justinfo=False, comicname=None):
             pagecount = dt["pagecount"]
         except Exception:
             pagecount = "None"
-    else:
-        logger.warn("Unable to locate any metadata within cbz file. Tag this file and try again if necessary.")
-        return
 
     return {
         "metadata": {

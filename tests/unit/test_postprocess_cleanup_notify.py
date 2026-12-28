@@ -14,7 +14,7 @@ failure never undoes a completed release. Notification is sent once: only the
 call that wrote ``post_processed`` notifies, so a recovery re-run is silent.
 """
 
-import shutil
+import os
 import types
 
 import pytest
@@ -150,6 +150,28 @@ def test_metadata_cache_folder_goes_when_tagging_made_one(tmp_path):
     assert not cache.exists()
 
 
+def test_cleanup_preserves_the_placement_folder_but_removes_the_distinct_download(tmp_path, monkeypatch):
+    cache = tmp_path / "comicarr_tagged"
+    cache.mkdir()
+    sibling = cache / "Saga 002.cbz"
+    sibling.write_bytes(b"another book")
+    listdir = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda path: sorted(listdir(path), reverse=True))
+    placed = cache / "Saga 001.cbz"
+    placed.write_bytes(b"tagged")
+    download = tmp_path / "download"
+    download.mkdir()
+    (download / placed.name).write_bytes(b"original")
+    stage, _ = _stage()
+
+    context = _cleanup_context(download, enable_meta=True, cache_dir=str(tmp_path), placed_path=str(placed))
+    stage.tidy(context, odir=str(cache), del_nzbdir=True, filename=placed.name)
+
+    assert placed.read_bytes() == b"tagged"
+    assert sibling.read_bytes() == b"another book"
+    assert not download.exists()
+
+
 def test_a_folder_not_named_as_a_cache_is_never_emptied(tmp_path):
     library = tmp_path / "Saga (2012)"
     library.mkdir()
@@ -216,7 +238,7 @@ def test_cleanup_failure_is_narrated_not_raised(tmp_path, monkeypatch):
     def _boom(_path):
         raise OSError("device busy")
 
-    monkeypatch.setattr(shutil, "rmtree", _boom)
+    monkeypatch.setattr(os, "rmdir", _boom)
     stage, narrated = _stage()
 
     stage.tidy(_cleanup_context(folder), del_nzbdir=True, filename="Saga 001.cbz")
@@ -251,11 +273,18 @@ def _config(**enabled):
 
 
 class _Notifiers:
-    """Stands in for ``comicarr.app.notifications.service``."""
+    """Stands in for ``comicarr.app.notifications.service``, with an outbox that sends at once."""
 
-    def __init__(self, fail=False):
+    def __init__(self, fail=False, crowded=False):
         self.sent = []
         self._fail = fail
+        self._crowded = crowded
+
+    def crowded(self):
+        return self._crowded
+
+    def send_later(self, send, *args):
+        send(*args)
 
     def __getattr__(self, name):
         if not name.isupper():
@@ -285,12 +314,12 @@ def _item(**overrides):
 
 
 def _notify_stage(config, notifiers, covers=None):
-    def _extract(path, **kwargs):
+    def _read(path):
         if covers is not None:
             covers.append(path)
-        return {"ComicImage": "cover-bytes"}
+        return lambda: "cover-bytes"
 
-    return PostProcessNotifyStage(extract_cover=_extract, notifiers=notifiers, config=config, log=_Log())
+    return PostProcessNotifyStage(read_cover=_read, notifiers=notifiers, config=config, log=_Log())
 
 
 def test_completed_release_notifies_each_enabled_notifier_once():
@@ -346,7 +375,33 @@ def test_issue_number_already_marked_is_not_marked_twice():
 def test_notifier_failure_is_logged_not_raised():
     stage = _notify_stage(_config(SLACK_ENABLED=True), _Notifiers(fail=True))
 
-    assert stage.notify(_item(), completed=True) is False
+    assert stage.notify(_item(), completed=True) is True
+
+
+def test_a_failing_service_does_not_keep_the_message_from_the_others():
+    """#1789"""
+    notifiers = _Notifiers()
+
+    class Down:
+        def notify(self, *args, **kwargs):
+            raise OSError("unreachable")
+
+    notifiers.PROWL = Down
+    stage = _notify_stage(_config(PROWL_ENABLED=True, DISCORD_ENABLED=True), notifiers)
+
+    assert stage.notify(_item(), completed=True) is True
+    assert [name for name, _, _ in notifiers.sent] == ["DISCORD"]
+
+
+@pytest.mark.parametrize("crowded", [False, True])
+def test_a_message_holds_no_full_size_page_when_many_wait(crowded):
+    notifiers = _Notifiers(crowded=crowded)
+    handed_over = []
+    notifiers.send_later = lambda _send, _item, _config, cover: handed_over.append(cover)
+    _notify_stage(_config(DISCORD_ENABLED=True), notifiers).notify(_item(), completed=True)
+
+    assert callable(handed_over[0]) is not crowded
+    assert not crowded or handed_over == ["cover-bytes"]
 
 
 # ---------------------------------------------------------------------------
@@ -423,7 +478,7 @@ def test_cleanup_failure_leaves_the_release_completed(tmp_path, monkeypatch):
     def _boom(_path):
         raise OSError("device busy")
 
-    monkeypatch.setattr(shutil, "rmtree", _boom)
+    monkeypatch.setattr(os, "rmdir", _boom)
     cleanup, narrated = _stage()
     cleanup.tidy(_cleanup_context(folder), del_nzbdir=True, filename="Saga 001.cbz")
 

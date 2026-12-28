@@ -16,20 +16,26 @@ from comicarr.app.core import db
 
 def paginated_query(stmt, limit=None, offset=None):
     """Execute a statement with optional pagination. Returns dict with results/total/has_more."""
-    count_stmt = select(func.count()).select_from(stmt.order_by(None).subquery())
-    with db.get_engine().connect() as conn:
-        total = conn.execute(count_stmt).scalar() or 0
-
-    current_limit = int(limit) if limit is not None else total
+    current_limit = int(limit) if limit is not None else None
     current_offset = int(offset) if offset else 0
+    page = stmt
+    if current_limit is not None:
+        page = page.limit(current_limit)
+        if current_offset > 0:
+            page = page.offset(current_offset)
 
-    paginated_stmt = stmt
-    if limit is not None:
-        paginated_stmt = paginated_stmt.limit(int(limit))
-        if offset is not None and int(offset) > 0:
-            paginated_stmt = paginated_stmt.offset(int(offset))
+    with db.get_engine().connect() as conn:
+        results = db.fetch_at_once(conn, page)
+        # A short page reaches the end, except when an empty page may be
+        # past the end. In that case the offset cannot tell us the total.
+        if current_limit is None:
+            total = current_limit = len(results)
+        elif len(results) < current_limit and (results or current_offset <= 0):
+            total = max(0, current_offset) + len(results)
+        else:
+            count_stmt = select(func.count()).select_from(stmt.order_by(None).subquery())
+            total = conn.execute(count_stmt).scalar() or 0
 
-    results = db.select_all(paginated_stmt)
     has_more = (current_offset + len(results)) < total
 
     return {

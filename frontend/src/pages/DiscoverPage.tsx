@@ -75,6 +75,7 @@ export default function DiscoverPage() {
       } catch {
         return;
       }
+      if (detail.status === "started") return;
       const recommendation = pending.get(detail.comicid);
       if (!recommendation) return;
       pending.delete(detail.comicid);
@@ -177,7 +178,7 @@ export default function DiscoverPage() {
             eyebrow={t`DISCOVER · AI`}
             title={t`Connect an AI provider`}
             description={t`Comicarr can suggest series you might enjoy based on the library you already track. Configure an AI provider in Settings to enable recommendations.`}
-            action={{ label: t`AI settings`, to: "/settings?tab=ai" }}
+            action={{ label: t`AI settings`, to: "/settings?section=ai" }}
           />
         ) : refresh.isPending ? (
           <EmptyState
@@ -204,7 +205,6 @@ export default function DiscoverPage() {
               onClick={() =>
                 void (refresh.isError ? handleRefresh() : refetch())
               }
-              disabled={refresh.isPending}
               className="mt-3"
             >
               <Trans>Retry</Trans>

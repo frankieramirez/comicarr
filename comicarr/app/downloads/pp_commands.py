@@ -13,6 +13,8 @@ import os
 import re
 from pathlib import Path, PurePath
 
+from comicarr.app.common.filesystem import without_torrent_copies
+from comicarr.app.common.library_roots import absolute_folder_lines
 from comicarr.app.core import runtime
 
 
@@ -39,15 +41,7 @@ _ROOT_CONFIG_KEYS = (
 def additional_check_folders(config=None):
     """Return the absolute paths listed one per line in ADDITIONAL_CHECK_FOLDERS."""
     config = config if config is not None else runtime.current().config
-    raw = getattr(config, "ADDITIONAL_CHECK_FOLDERS", None) if config is not None else None
-    if not isinstance(raw, str) or raw.strip().lower() in {"", "none"}:
-        return []
-    folders = []
-    for line in raw.splitlines():
-        line = line.strip()
-        if line and os.path.isabs(line) and line not in folders:
-            folders.append(line)
-    return folders
+    return absolute_folder_lines(getattr(config, "ADDITIONAL_CHECK_FOLDERS", None))
 
 
 def monitored_folders(config=None):
@@ -210,7 +204,7 @@ def safe_walk(root):
             continue
         dirnames[:] = [
             name
-            for name in dirnames
+            for name in without_torrent_copies(dirnames)
             if not (Path(current) / name).is_symlink()
             and _contains(canonical_root, (Path(current) / name).resolve(strict=False))
         ]

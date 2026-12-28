@@ -57,6 +57,9 @@ from comicarr.app.weekly import pull_runner
 
 _INITIALIZED = False
 
+_IMPRINTS_URL = "https://mylar3.github.io/publisher_imprints/imprints.json"
+_RELEASE_CHECK_GAP = timedelta(minutes=15)
+
 # Each copy is a full database, so keep only enough to go back two upgrades.
 UPGRADE_BACKUPS_KEPT = 2
 
@@ -68,6 +71,23 @@ def _add_recurring_job(*, id, **kwargs):
         minutes = int(getattr(runtime.current().config, spec.interval_key))
         kwargs["trigger"] = IntervalTrigger(minutes=minutes, timezone="UTC")
     return runtime.current().scheduler.add_job(id=id, name=spec.name, max_instances=1, coalesce=True, **kwargs)
+
+
+def _arm_release_check(job, last_run):
+    """Ask GitHub for the latest release as soon as the scheduler starts.
+
+    It runs as a scheduler job so an unreachable GitHub cannot hold up the web
+    server. Restarts within 15 minutes of the last check wait out that time, so
+    a restart loop does not spend GitHub's hourly request limit.
+    """
+    if not runtime.current().config.CHECK_GITHUB:
+        return
+    now = datetime.datetime.utcnow()
+    due = now
+    if last_run is not None:
+        last_check = datetime.datetime.utcfromtimestamp(float(last_run))
+        due = min(max(now, last_check + _RELEASE_CHECK_GAP), now + _RELEASE_CHECK_GAP)
+    job.modify(next_run_time=due)
 
 
 def ensure_sab_completed_reconcile():
@@ -169,11 +189,17 @@ def _backup_before_upgrade():
         return
     backup_dir = os.path.join(runtime.current().data_dir, "backups", "upgrades")
     logger.info("[SCHEMA-MIGRATION] Backing up the database to %s before upgrading it" % backup_dir)
-    if not maintenance.auto_backup_db(db.get_engine().url.database, backup_dir, UPGRADE_BACKUPS_KEPT):
+    if not maintenance.auto_backup_db(maintenance.active_sqlite_path(), backup_dir, UPGRADE_BACKUPS_KEPT):
         logger.error(
             "[SCHEMA-MIGRATION] The database could not be backed up before the upgrade. "
             "Going back to the previous version will need a backup of your own."
         )
+
+
+def _backup_on_start():
+    backup_dir = os.path.join(runtime.current().data_dir, "backups")
+    retention = runtime.current().config.BACKUP_RETENTION or 4
+    maintenance.auto_backup_db(maintenance.active_sqlite_path(), backup_dir, retention)
 
 
 def initialize(config_file):
@@ -206,27 +232,23 @@ def initialize(config_file):
                 with db.get_engine().connect() as conn:
                     row = conn.execute(text("SELECT COUNT(*) FROM comics")).first()
                     comic_count = row[0] if row else 0
-                    if comic_count > 0:
-                        if runtime.current().config.BACKUP_ON_START:
-                            backup_dir = os.path.join(runtime.current().data_dir, "backups")
-                            retention = (
-                                runtime.current().config.BACKUP_RETENTION
-                                if runtime.current().config.BACKUP_RETENTION
-                                else 4
-                            )
-                            maintenance.auto_backup_db(runtime.current().db_file, backup_dir, retention)
-                    else:
+                    if comic_count == 0:
                         runtime.current().db_empty = True
+                    elif runtime.current().config.BACKUP_ON_START:
+                        _backup_on_start()
             except Exception as e:
                 logger.warn("[STARTUP] Startup diagnostics skipped: %s" % e)
 
             if runtime.current().maintenance is False:
                 cc.provider_sequence()
 
-            chk = maintenance.Maintenance(mode="db update")
-            chk.check_failed_update()
-
-            chk.db_update_check()
+            # Legacy RSS maintenance opens a SQLite file directly. It must use
+            # the same database that was upgraded and backed up above.
+            if sqlite_path := maintenance.active_sqlite_path():
+                runtime.current().db_file = sqlite_path
+                chk = maintenance.Maintenance(mode="db update")
+                chk.check_failed_update()
+                chk.db_update_check()
 
         try:
             from comicarr.app.acquisition.maintenance import refresh_runtime_state
@@ -350,65 +372,88 @@ def initialize(config_file):
 
         runtime.current().cv_url = "https://comicvine.gamespot.com/api/"
 
-        try:
-            pub_path = os.path.join(runtime.current().config.CACHE_DIR, "imprints.json")
-            update_imprints = True
-            if os.path.exists(pub_path):
-                filetime = max(os.path.getctime(pub_path), os.path.getmtime(pub_path))
-                pub_diff = (time.time() - filetime) / 3600
-                if pub_diff > 24:
-                    logger.info(
-                        "[IMPRINT_LOADS] Publisher imprint listing found, but possibly stale ( > 24hrs). Retrieving up-to-date listing"
-                    )
-                else:
-                    update_imprints = False
-                    logger.info("[IMPRINT_LOADS] Loading Publisher imprints data from local file.")
-                    with open(pub_path) as json_file:
-                        runtime.current().publisher_imprints = json.load(json_file)
-            else:
-                logger.info("[IMPRINT_LOADS] No data for publisher imprints locally. Retrieving up-to-date listing")
+        _load_local_imprints()
 
-            if update_imprints is True:
-                req_pub = requests.get("https://mylar3.github.io/publisher_imprints/imprints.json", verify=True)
-                try:
-                    json_pub = req_pub.json()
-                    with open(pub_path, "w", encoding="utf-8") as outfile:
-                        json.dump(json_pub, outfile, indent=4, ensure_ascii=False)
-                except Exception as e:
-                    logger.error("Unable to write imprints.json to %s. Error returned: %s" % (pub_path, e))
-                else:
-                    logger.fdebug("Successfully written imprints.json file to %s" % pub_path)
-                    runtime.current().publisher_imprints = json_pub
-
-        except requests.exceptions.RequestException as e:
-            logger.warn("[IMPRINT_LOADS] Unable to retrieve publisher imprints listing at this time. Error: %s" % e)
-            runtime.current().publisher_imprints = None
-        except Exception as e:
-            logger.warn("[IMPRINT_LOADS] Unable to load publisher -> imprint file. Error: %s" % e)
-            runtime.current().publisher_imprints = None
-        else:
-            if runtime.current().publisher_imprints is not None:
-                logger.info(
-                    "[IMPRINT_LOADS] Successfully loaded imprints for %s publishers"
-                    % (len(runtime.current().publisher_imprints["publishers"]))
-                )
-
-            logger.info("Remapping the sorting to allow for new additions.")
-            runtime.current().comic_sort = series_service.ComicSort(sequence="startup")
+        logger.info("Remapping the sorting to allow for new additions.")
+        runtime.current().comic_sort = series_service.ComicSort(sequence="startup")
 
         if runtime.current().config.LOCMOVE:
             series_service.updateComicLocation()
-
-        if all([runtime.current().use_sabnzbd is True, runtime.current().config.SAB_HOST is not None]):
-            s_to_the_ab = sabnzbd.SABnzbd(params=None)
-            s_to_the_ab.sab_versioncheck()
-            logger.info("[SAB-VERSION-CHECK] SABnzbd version detected as: %s" % runtime.current().config.SAB_VERSION)
 
         runtime.current().umask = os.umask(0)
         os.umask(runtime.current().umask)
 
         _INITIALIZED = True
         return True
+
+
+def _imprints_path():
+    return os.path.join(runtime.current().config.CACHE_DIR, "imprints.json")
+
+
+def _load_local_imprints():
+    """Load the saved publisher imprint listing, whatever its age. No network."""
+    runtime.current().publisher_imprints = None
+    pub_path = _imprints_path()
+    if not os.path.exists(pub_path):
+        logger.info("[IMPRINT_LOADS] No data for publisher imprints locally.")
+        return
+    logger.info("[IMPRINT_LOADS] Loading Publisher imprints data from local file.")
+    try:
+        with open(pub_path, encoding="utf-8") as json_file:
+            imprints = json.load(json_file)
+        count = len(imprints["publishers"])
+    except Exception as e:
+        logger.warn("[IMPRINT_LOADS] Unable to load publisher -> imprint file. Error: %s" % e)
+        return
+    runtime.current().publisher_imprints = imprints
+    logger.info("[IMPRINT_LOADS] Successfully loaded imprints for %s publishers" % count)
+
+
+def _refresh_imprints():
+    """Download the publisher imprint listing when none is loaded or it is over a day old."""
+    pub_path = _imprints_path()
+    if runtime.current().publisher_imprints and os.path.exists(pub_path):
+        filetime = max(os.path.getctime(pub_path), os.path.getmtime(pub_path))
+        if (time.time() - filetime) / 3600 <= 24:
+            return
+    logger.info("[IMPRINT_LOADS] Retrieving up-to-date publisher imprint listing")
+    try:
+        imprints = requests.get(_IMPRINTS_URL, verify=True, timeout=(10, 30)).json()
+        count = len(imprints["publishers"])
+    except Exception as e:
+        logger.warn("[IMPRINT_LOADS] Unable to retrieve publisher imprints listing at this time. Error: %s" % e)
+        return
+    runtime.current().publisher_imprints = imprints
+    logger.info("[IMPRINT_LOADS] Successfully loaded imprints for %s publishers" % count)
+    try:
+        # The process can exit at any point of this write; a cut-off file would not load at the next start.
+        with open(pub_path + ".tmp", "w", encoding="utf-8") as outfile:
+            json.dump(imprints, outfile, indent=4, ensure_ascii=False)
+        os.replace(pub_path + ".tmp", pub_path)
+    except Exception as e:
+        logger.error("Unable to write imprints.json to %s. Error returned: %s" % (pub_path, e))
+    else:
+        logger.fdebug("Successfully written imprints.json file to %s" % pub_path)
+
+
+def _check_sab_version():
+    if runtime.current().use_sabnzbd is not True or runtime.current().config.SAB_HOST is None:
+        return
+    sabnzbd.SABnzbd(params=None).sab_versioncheck()
+    logger.info("[SAB-VERSION-CHECK] SABnzbd version detected as: %s" % runtime.current().config.SAB_VERSION)
+
+
+def start_remote_checks():
+    """Send the start-up requests to outside services without delaying the web server.
+
+    Call it after ``daemonize()``, because a fork drops threads. None of these
+    touch the database, so a stop does not wait for a service that never answers.
+    """
+    start = runtime.current().background_workers.start
+    runtime.current().imprint_refresh = start(_refresh_imprints, name="IMPRINTS", daemon=True, drain=False)
+    start(_check_sab_version, name="SAB-VERSION", daemon=True, drain=False)
+    start(versioncheck.load_release_title, name="RELEASE-TITLE", daemon=True, drain=False)
 
 
 def daemonize():
@@ -445,9 +490,6 @@ def daemonize():
             os._exit(0)
     except OSError as e:
         sys.exit("2nd fork failed: %s [%d]" % (e.strerror, e.errno))
-
-    dev_null = open("/dev/null", "r")
-    os.dup2(dev_null.fileno(), sys.stdin.fileno())
 
     si = open("/dev/null", "r")
     so = open("/dev/null", "a+")
@@ -486,7 +528,10 @@ def replay_acquisition_obligations(ctx=None):
     refresh_count = add_workers.replay_refresh_obligations(start_worker=True)
     if search_count or refresh_count:
         logger.info("[ACQUISITION] Replayed %s search and %s refresh obligations" % (search_count, refresh_count))
-    return {"search": search_count, "refresh": refresh_count}
+    import_count = add_workers.resume_library_imports()
+    if import_count:
+        logger.info("[ACQUISITION] Resumed the library import of %s series" % import_count)
+    return {"search": search_count, "refresh": refresh_count, "library_import": import_count}
 
 
 def resume_acquisition_runtime(config=None):
@@ -784,8 +829,8 @@ def start(ctx):
                         % common_dates.utc_date_to_local(datetime.datetime.utcfromtimestamp(updater_timestamp))
                     )
                 else:
-                    updater_timestamp = common_dates.utctimestamp() + (
-                        int(runtime.current().config.DBUPDATE_INTERVAL) * 60
+                    updater_timestamp = job_history.planned_from(
+                        "dbupdater", runtime.current().config.DBUPDATE_INTERVAL
                     )
 
                 updater_diff = (common_dates.utctimestamp() - updater_timestamp) / 60
@@ -824,9 +869,7 @@ def start(ctx):
                             % common_dates.utc_date_to_local(datetime.datetime.utcfromtimestamp(search_timestamp))
                         )
                     else:
-                        search_timestamp = common_dates.utctimestamp() + (
-                            int(runtime.current().config.SEARCH_INTERVAL) * 60
-                        )
+                        search_timestamp = job_history.planned_from("search", runtime.current().config.SEARCH_INTERVAL)
 
                     duration_diff = (common_dates.utctimestamp() - search_timestamp) / 60
                     if duration_diff >= int(runtime.current().config.SEARCH_INTERVAL):
@@ -933,7 +976,7 @@ def start(ctx):
                         % common_dates.utc_date_to_local(datetime.datetime.utcfromtimestamp(rss_timestamp))
                     )
                 else:
-                    rss_timestamp = common_dates.utctimestamp() + (int(runtime.current().config.RSS_CHECKINTERVAL) * 60)
+                    rss_timestamp = job_history.planned_from("rss", runtime.current().config.RSS_CHECKINTERVAL)
                 duration_diff = (common_dates.utctimestamp() - rss_timestamp) / 60
                 if duration_diff >= int(runtime.current().config.RSS_CHECKINTERVAL):
                     rss_job.modify(next_run_time=datetime.datetime.utcnow())
@@ -967,8 +1010,7 @@ def start(ctx):
                     logger.fdebug("[IMPORT-INBOX] No IMPORT_DIR configured, disabling scheduled scanning")
                     importinbox_job.pause()
 
-            if ctx.version_status != "Paused":
-                version_job.resume()
+            _arm_release_check(version_job, ctx.sched_version_last)
 
             if ctx.monitor_status != "Paused":
                 if runtime.current().config.CHECK_FOLDER is not None:

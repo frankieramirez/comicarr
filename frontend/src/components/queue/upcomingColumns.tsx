@@ -51,9 +51,13 @@ export function useUpcomingColumns(
   /** The setup gap that stops every search ("no indexer"), if there is one. */
   searchPaused: string | null = null,
 ) {
-  const queueIssueMutation = useQueueIssue();
-  const unqueueIssueMutation = useUnqueueIssue();
+  // The parts by name: the mutation object itself is new on every render, and
+  // new columns render every row again.
+  const { mutate: queueIssue, isPending: queueing } = useQueueIssue();
+  const { mutate: unqueueIssue, isPending: unqueueing } = useUnqueueIssue();
   const { addToast } = useToast();
+  // New columns once a minute, so "12m ago" keeps moving in unchanged rows.
+  const minute = new Date().setSeconds(0, 0);
 
   return useMemo(() => {
     const reportMutationError = (err: unknown) => {
@@ -84,10 +88,7 @@ export function useUpcomingColumns(
         header: "",
         cell: ({ row }) => (
           <div className="[&>div]:h-9 [&>div]:w-[26px] [&>div]:rounded-[3px]">
-            <CoverCell
-              comicId={row.original.ComicID}
-              isManga={row.original.ContentType === "manga"}
-            />
+            <CoverCell comicId={row.original.ComicID} />
           </div>
         ),
         size: 44,
@@ -151,7 +152,7 @@ export function useUpcomingColumns(
           const state = releaseState(
             row.original,
             today,
-            undefined,
+            new Date(minute),
             searchPaused,
           );
           return (
@@ -228,13 +229,13 @@ export function useUpcomingColumns(
               status !== "snatched");
           const review = () => onReview?.(issue);
           const skip = () =>
-            unqueueIssueMutation.mutate(issueId, {
+            unqueueIssue(issueId, {
               onSuccess: () =>
                 addToast({ type: "success", message: t`1 issue skipped` }),
               onError: reportMutationError,
             });
           const want = () =>
-            queueIssueMutation.mutate(issueId, {
+            queueIssue(issueId, {
               onSuccess: () =>
                 addToast({ type: "success", message: t`1 issue queued` }),
               onError: reportMutationError,
@@ -284,7 +285,7 @@ export function useUpcomingColumns(
                       event.stopPropagation();
                       skip();
                     }}
-                    disabled={unqueueIssueMutation.isPending}
+                    disabled={unqueueing}
                     className="text-foreground-2"
                   >
                     <X />
@@ -299,7 +300,7 @@ export function useUpcomingColumns(
                       event.stopPropagation();
                       want();
                     }}
-                    disabled={queueIssueMutation.isPending}
+                    disabled={queueing}
                     className="text-foreground-2"
                   >
                     <Download />
@@ -333,19 +334,13 @@ export function useUpcomingColumns(
                     </DropdownMenuItem>
                   )}
                   {canWant && (
-                    <DropdownMenuItem
-                      onClick={want}
-                      disabled={queueIssueMutation.isPending}
-                    >
+                    <DropdownMenuItem onClick={want} disabled={queueing}>
                       <Download />
                       <Trans>Want</Trans>
                     </DropdownMenuItem>
                   )}
                   {canSkip && (
-                    <DropdownMenuItem
-                      onClick={skip}
-                      disabled={unqueueIssueMutation.isPending}
-                    >
+                    <DropdownMenuItem onClick={skip} disabled={unqueueing}>
                       <X />
                       <Trans>Skip</Trans>
                     </DropdownMenuItem>
@@ -366,10 +361,13 @@ export function useUpcomingColumns(
   }, [
     addToast,
     fixes,
+    minute,
     onReview,
-    queueIssueMutation,
+    queueIssue,
+    queueing,
     searchPaused,
     today,
-    unqueueIssueMutation,
+    unqueueIssue,
+    unqueueing,
   ]);
 }

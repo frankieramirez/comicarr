@@ -40,6 +40,20 @@ def _year_expr():
     )
 
 
+def _owned():
+    """An arc row whose file is there. "Read" replaces the status, so those go by the file or the library."""
+    held = (
+        select(t_issues.c.IssueID)
+        .where(t_issues.c.IssueID == t_storyarcs.c.IssueID, t_issues.c.Status.in_(["Downloaded", "Archived"]))
+        .correlate(t_storyarcs)
+        .exists()
+    )
+    has_file = func.coalesce(t_storyarcs.c.Location, "").notin_(["", "None"])
+    return or_(
+        t_storyarcs.c.Status.in_(["Downloaded", "Archived"]), and_(t_storyarcs.c.Status == "Read", or_(has_file, held))
+    )
+
+
 def _arc_stats_columns():
     """Reusable aggregate columns for arc summary queries."""
     return [
@@ -51,7 +65,7 @@ def _arc_stats_columns():
         func.count().label("Total"),
         func.sum(
             case(
-                (t_storyarcs.c.Status.in_(["Downloaded", "Archived"]), 1),
+                (_owned(), 1),
                 else_=0,
             )
         ).label("Have"),
@@ -67,12 +81,12 @@ def list_arcs(custom_only=False):
         .where(t_storyarcs.c.ComicName.isnot(None))
         .where(_not_deleted())
         .group_by(t_storyarcs.c.StoryArcID)
-        .order_by(t_storyarcs.c.StoryArc)
+        .order_by(func.max(t_storyarcs.c.StoryArc), t_storyarcs.c.StoryArcID)
     )
     if custom_only:
         stmt = stmt.where(t_storyarcs.c.StoryArcID.like("C%"))
 
-    return db.select_all(stmt)
+    return db.select_all_at_once(stmt)
 
 
 def get_arc_stats(arc_id):
@@ -117,6 +131,12 @@ def get_arc_for_refresh(arc_id):
     )
 
 
+def get_arc_id_by_comicvine_id(cv_arc_id):
+    """Return the StoryArcID tracking this ComicVine arc, or None."""
+    row = db.raw_select_one("SELECT StoryArcID FROM storyarcs WHERE CV_ArcID=? LIMIT 1", [cv_arc_id])
+    return row["StoryArcID"] if row else None
+
+
 def _update_one(stmt):
     """Run an UPDATE/DELETE and report whether exactly one row matched."""
     with db.get_engine().begin() as conn:
@@ -127,6 +147,13 @@ def set_issue_status(issue_arc_id, status):
     """Update status of a single arc issue. Returns False when no row exists."""
     stmt = update(t_storyarcs).where(t_storyarcs.c.IssueArcID == str(issue_arc_id)).values(Status=status)
     return _update_one(stmt)
+
+
+def set_issue_unread(issue_arc_id):
+    """Take "Read" off an arc issue: Downloaded when its file is there, else Wanted. False when no row exists."""
+    row = t_storyarcs.c.IssueArcID == str(issue_arc_id)
+    owned = db.select_one(select(t_storyarcs.c.IssueArcID).where(row, _owned())) is not None
+    return set_issue_status(issue_arc_id, "Downloaded" if owned else "Wanted")
 
 
 def soft_delete_arc_issue(issue_arc_id, manual=None):
@@ -163,7 +190,7 @@ def want_all_issues(arc_id):
 
     db.raw_execute(
         "UPDATE storyarcs SET Status='Wanted' WHERE StoryArcID=? AND COALESCE(Manual, '') != 'deleted' "
-        "AND Status NOT IN ('Downloaded', 'Archived', 'Snatched', 'Wanted')",
+        "AND Status NOT IN ('Downloaded', 'Archived', 'Snatched', 'Wanted', 'Read')",
         [arc_id],
     )
 
@@ -334,7 +361,7 @@ def get_upcoming(week, year, include_downloaded=False):
         .where(issue_status.in_(status_list))
         .order_by(t_comics.c.ComicSortName)
     )
-    return db.select_all(stmt)
+    return db.select_all_at_once(stmt)
 
 
 def get_library_releases(start, end, include_downloaded=False):

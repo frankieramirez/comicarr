@@ -184,3 +184,51 @@ def test_name_differing_only_in_case_is_not_rewritten(library):
     metadata_service._do_manual_metatag("hero-1")
 
     assert _location("issues", "hero-1") == UNMATCHED + ".CBZ"
+    assert [f.name for f in library.folder.iterdir()] == [UNMATCHED + ".CBZ"]
+    assert (library.folder / (UNMATCHED + ".CBZ")).read_text() == "tagged"
+
+
+def test_conversion_preserves_an_existing_sibling_and_reports_failure(library):
+    source = library.folder / (MATCHED + ".cbr")
+    sibling = source.with_suffix(".cbz")
+    source.write_bytes(b"rar")
+    sibling.write_bytes(b"another edition")
+    _add("issues", "hero-1", source.name)
+
+    result = metadata_service.manual_metatag(None, "hero-1")
+
+    assert result["success"] is False
+    assert source.read_bytes() == b"rar"
+    assert sibling.read_bytes() == b"another edition"
+    assert _location("issues", "hero-1") == source.name
+    assert set(library.folder.iterdir()) == {source, sibling}
+
+
+def test_a_file_that_keeps_its_tags_is_left_alone_and_succeeds(library, monkeypatch):
+    source = library.folder / (MATCHED + ".cbz")
+    source.write_bytes(b"original")
+    before = source.stat()
+    _add("issues", "hero-1", source.name)
+    monkeypatch.setattr(tagging, "run", lambda *a, filename, **k: filename)
+
+    assert metadata_service.manual_metatag(None, "hero-1")["success"] is True
+    after = source.stat()
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+    assert source.read_bytes() == b"original"
+    assert list(library.folder.iterdir()) == [source]
+    assert _location("issues", "hero-1") == source.name
+
+
+def test_failed_retag_does_not_truncate_the_original(library, monkeypatch):
+    source = library.folder / (MATCHED + ".cbz")
+    source.write_bytes(b"original")
+    _add("issues", "hero-1", source.name)
+
+    def interrupted_copy(src, dst):
+        dst.write_bytes(b"partial")
+        raise OSError("copy interrupted")
+
+    monkeypatch.setattr(metadata_service.shutil, "copy", interrupted_copy)
+    assert metadata_service.manual_metatag(None, "hero-1")["success"] is False
+    assert source.read_bytes() == b"original"
+    assert list(library.folder.iterdir()) == [source]

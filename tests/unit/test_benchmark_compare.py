@@ -9,16 +9,11 @@
 
 """The nightly benchmark fails only on a ceiling and warns on a slowdown."""
 
-import datetime
 import json
 
 import pytest
-from sqlalchemy import create_engine, text
 
-from comicarr.app.core import db, runtime
-from comicarr.app.core.schema import upgrade_database
 from tests.benchmark import __main__ as cli
-from tests.benchmark.library import Spec, generate
 from tests.benchmark.run import (
     BASELINE,
     KNOWN_MISSES,
@@ -26,7 +21,6 @@ from tests.benchmark.run import (
     compare,
     load_known_misses,
     markdown,
-    seed_upgrade_row,
 )
 
 ISSUE = "https://github.com/frankieramirez/comicarr/issues/9999"
@@ -114,37 +108,3 @@ def test_the_cli_warns_on_a_slowdown_and_fails_on_a_miss(monkeypatch, capsys, tm
     known = tmp_path / "known.json"
     known.write_text(json.dumps([{"key": "rescan", "issue": ISSUE}]))
     assert cli.main(["run", str(tmp_path), "--known-misses", str(known)]) == 0
-
-
-def test_the_0_2x_row_is_seeded_at_library_size_and_upgrades(tmp_path, monkeypatch):
-    spec = Spec(
-        comic_series=8,
-        manga_series=2,
-        issues=200,
-        files=120,
-        wanted=30,
-        story_arcs=2,
-        history=40,
-        largest_series=50,
-        pull_list=10,
-        pull_followed=4,
-    )
-    monkeypatch.setattr(runtime.current(), "data_dir", str(tmp_path))
-    monkeypatch.delenv("DATABASE_URL", raising=False)
-    try:
-        generate(tmp_path / "lib", seed=3, spec=spec, today=datetime.date(2026, 11, 13))
-    finally:
-        db.shutdown_engine()
-
-    database = seed_upgrade_row(tmp_path / "lib", tmp_path / "row.db")
-    engine = create_engine("sqlite:///%s" % database)
-    try:
-        upgrade_database(engine)
-        with engine.connect() as conn:
-            assert conn.execute(text("SELECT COUNT(*) FROM issues")).scalar() == 200
-            assert conn.execute(text("SELECT COUNT(*) FROM comics")).scalar() == 10
-            assert conn.execute(text("SELECT COUNT(*) FROM snatched")).scalar() == 40
-            # The fixture's own small library is gone.
-            assert conn.execute(text("SELECT COUNT(*) FROM comics WHERE ComicID = '900001'")).scalar() == 0
-    finally:
-        engine.dispose()

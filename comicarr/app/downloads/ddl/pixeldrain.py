@@ -24,7 +24,9 @@ import requests
 
 import comicarr
 from comicarr.app.common import numbers as common_numbers
+from comicarr.app.common.remote_artifacts import DOWNLOAD_READ_SIZE, resumable_chunks
 from comicarr.app.core import db, logger, runtime
+from comicarr.app.downloads import silent_hosts
 from comicarr.app.library import directories
 
 
@@ -63,7 +65,11 @@ class PixelDrain(object):
 
         logger.fdebug("[PixelDrain] retrieving info for file_id: %s" % file_id)
         f_info = self.session.get(
-            f"https://pixeldrain.com/api/file/{file_id}/info", verify=True, headers=self.headers, stream=True
+            f"https://pixeldrain.com/api/file/{file_id}/info",
+            verify=True,
+            headers=self.headers,
+            stream=True,
+            timeout=(30, 30),
         )
         if f_info.status_code == 200:
             info = f_info.json()
@@ -131,13 +137,16 @@ class PixelDrain(object):
 
             logger.fdebug("[PixelDrain] now writing....")
             with open(filepath, "wb") as f:
-                for chunk in response.iter_content(chunk_size=1024):
+                for chunk in resumable_chunks(
+                    self.session, response, DOWNLOAD_READ_SIZE, verify=True, headers=self.headers, timeout=(30, 30)
+                ):
                     if chunk:
                         f.write(chunk)
                         f.flush()
 
         except Exception as e:
             logger.warn("[PixelDrain][ERROR] %s" % e)
+            silent_hosts.note_failure("GC-Pixel", e)
             if "EBLOCKED" in str(e):
                 logger.warn("[PixelDrain] Content has been removed - we should move on to the next one at this point.")
             return {"success": False, "filename": filename, "path": None, "link_type_failure": "GC-Pixel"}
@@ -151,8 +160,3 @@ class PixelDrain(object):
             return ggc.zip_zip(self.id, str(filepath), filename)
         else:
             return {"success": True, "filename": filename, "path": str(filepath)}
-
-
-if __name__ == "__main__":
-    test = PixelDrain()
-    test.ddl_down()

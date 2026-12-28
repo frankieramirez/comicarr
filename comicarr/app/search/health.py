@@ -14,6 +14,7 @@ import math
 import os
 import re
 import time
+from dataclasses import replace
 
 from comicarr.app.core import db, runtime
 from comicarr.app.core.db import get_engine
@@ -236,13 +237,12 @@ def build_route_readiness(
         if active and site:
             active_blocks[site.casefold()] = site
 
-    def is_active_blocked(name):
-        return str(name).casefold() in active_blocks
+    def is_blocked(candidate):
+        # A failed search saves its block under the label it logs, not under the configured name.
+        label = "DDL" if candidate.name == "DDL(GetComics)" else "%s (%s)" % (candidate.name, candidate.kind)
+        return candidate.name.casefold() in active_blocks or label.casefold() in active_blocks
 
-    provider_plan = effective_provider_plan(
-        config,
-        is_blocked=is_active_blocked,
-    )
+    provider_plan = [replace(candidate, blocked=is_blocked(candidate)) for candidate in effective_provider_plan(config)]
     planned_by_route = {
         route: [candidate for candidate in provider_plan if candidate.route == route] for route in _ROUTES
     }
@@ -288,6 +288,11 @@ def build_route_readiness(
         history = route_history.get(route, {})
         blocked_until = _timestamp(history.get("next_run_timestamp"))
         history_blocked = bool(blocked_until and blocked_until > now and not route_blocks)
+        if history_blocked and any(not candidate.blocked for candidate in planned_by_route[route]):
+            # The saved row names no provider. The blocks of this run tell which one failed; after a
+            # restart they are gone, and the row can only speak for a route with a single provider.
+            booked_now = any(classify(site, config) == route for site in active_blocks.values())
+            history_blocked = len(planned_by_route[route]) == 1 and not booked_now
         all_blocked = all_blocked or history_blocked
         ready = bool(enabled and downstream_ready and restart_safe and not all_blocked and not maintenance_reason)
         if not enabled:
@@ -516,8 +521,8 @@ def get_maintenance_health(engine=None):
         }
 
 
-def get_search_health(config, *, engine=None, provider_blocklist=None):
-    """Return the stable provider, route, run, worker, and maintenance contract."""
+def get_search_health(config, *, engine=None, provider_blocklist=None, routes_only=False):
+    """Read live route readiness and, by default, all diagnostic summaries."""
     engine = engine or get_engine()
     try:
         raw_provider_stats = queries.get_provider_stats(engine)
@@ -547,6 +552,9 @@ def get_search_health(config, *, engine=None, provider_blocklist=None):
         maintenance=maintenance,
         route_history=route_history,
     )
+    if routes_only:
+        return {"routes": routes, "viable_route": has_viable_route(routes)}
+
     try:
         acquisition = get_acquisition_health(engine)
     except Exception as e:

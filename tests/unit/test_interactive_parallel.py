@@ -1,0 +1,487 @@
+#  Copyright (C) 2026 Comicarr contributors
+#
+#  This file is part of Comicarr.
+#
+#  Comicarr is free software: you can redistribute it and/or modify
+#  it under the terms of the GNU General Public License as published by
+#  the Free Software Foundation, either version 3 of the License, or
+#  (at your option) any later version.
+
+"""Interactive search asks different addresses at once and shows results as they arrive.
+
+The rules it must not bend: one request at a time per address, no request more
+than a one-after-another search sends, and the same final list.
+"""
+
+import random
+import threading
+import time
+
+import pytest
+import requests
+
+from comicarr.app.core import runtime
+from comicarr.app.search import engine as search
+from comicarr.app.search import interactive, progress, search_history
+from comicarr.app.search import service as search_service
+from comicarr.app.search.evaluation import EvaluationSession
+from comicarr.app.search.interactive_sessions import InteractiveSearchAuthorizationError
+from comicarr.app.search.providers import ProviderCandidate, provider_host
+from tests.fakes.indexers import FakeIndexers
+
+OWNER = {"actor": "alice", "browser_session": "browser-cookie"}
+WAIT = 10
+
+
+@pytest.fixture
+def build(monkeypatch, tmp_path):
+    """Return a function that installs indexers and runs collectors in real threads."""
+    fakes, threads = [], []
+
+    def start_thread(target, *, kwargs, **_options):
+        thread = threading.Thread(target=target, kwargs=kwargs, daemon=True)
+        threads.append(thread)
+        thread.start()
+
+    monkeypatch.setattr(interactive, "start_background_thread", start_thread)
+    monkeypatch.setattr(interactive, "_ADDRESS_LOCKS", {})
+
+    def make(hosts):
+        fake = FakeIndexers(monkeypatch, tmp_path, hosts)
+        fake.finish = lambda: [thread.join(WAIT) for thread in threads]
+        fakes.append(fake)
+        return fake
+
+    yield make
+    for fake in fakes:
+        fake.finish()
+        fake.engine.dispose()
+
+
+def _start(fake, entity_type="issue", entity_id="i1", owner=OWNER):
+    return interactive.start_search(fake.ctx, entity_type=entity_type, entity_id=entity_id, **owner)["session_id"]
+
+
+def _read(session_id):
+    return interactive.get_search(session_id=session_id, **OWNER)
+
+
+def _until(condition):
+    deadline = time.monotonic() + WAIT
+    while time.monotonic() < deadline:
+        value = condition()
+        if value:
+            return value
+        time.sleep(0.01)
+    pytest.fail("condition was not reached")
+
+
+def _providers(found):
+    return [item["candidate"]["provider"] for item in found["candidates"]]
+
+
+def _in_turn(entity_ids):
+    """What one engine search over all providers lists for each item."""
+    listed = []
+    for entity_id in entity_ids:
+        evaluator = EvaluationSession(review=True)
+        search.searchforissue(entity_id, manual=True, entity_type="issue", evaluator=evaluator)
+        listed.append([evaluation.as_dict() for evaluation in evaluator.evaluations])
+    return listed
+
+
+def _public(found):
+    return [{key: item[key] for key in ("candidate", "verdict")} for item in found["candidates"]]
+
+
+def test_results_show_while_a_slow_provider_is_still_searching(build):
+    fake = build({"Slow": "slow.test", "Beta": "beta.test", "Gamma": "gamma.test"})
+    release = threading.Event()
+    fake.before_answer = lambda host, _query: host != "slow.test" or release.wait(WAIT)
+
+    session_id = _start(fake)
+    partial = _until(lambda: (found := _read(session_id))["candidate_count"] == 2 and found)
+
+    assert partial["state"] == "running"
+    assert _providers(partial) == ["Beta", "Gamma"]
+    assert partial["progress"]["provider_completed"] == 2
+    ids = {item["candidate"]["provider"]: item["candidate_id"] for item in partial["candidates"]}
+
+    release.set()
+    fake.finish()
+    final = _read(session_id)
+    assert final["state"] == "complete"
+    assert _providers(final) == ["Slow", "Beta", "Gamma"]
+    assert {item["candidate"]["provider"]: item["candidate_id"] for item in final["candidates"][1:]} == ids
+    assert fake.asked() == {"slow.test": 1, "beta.test": 1, "gamma.test": 1}
+
+
+def test_the_final_list_and_requests_match_a_search_that_asks_in_turn(build):
+    fake = build({name: "%s.test" % name.lower() for name in ("Delta", "Alpha", "Echo", "Beta")})
+    fake.titles = lambda host, query: [
+        "%s (2024) (Digital) (%s)" % (query, host),
+        "%s (2024) (Digital) (%s)" % (query, host),
+        "Other Series 001 (2024) (%s)" % host,
+        "%s (1998) (%s)" % (query, host),
+    ]
+    in_turn = _in_turn(["i1"])[0]
+    history = search_history.read("i1")
+    sent = sorted(fake.requests)
+    fake.requests.clear()
+
+    # The first provider answers last, so arrival order is not provider order.
+    others = threading.Barrier(4)
+    fake.before_answer = lambda host, _query: others.wait(WAIT) and host == "delta.test" and time.sleep(0.05)
+    session_id = _start(fake)
+    fake.finish()
+
+    assert _public(_read(session_id)) == in_turn
+    assert sorted(fake.requests) == sent
+    saved = search_history.read("i1")
+    assert {**saved, "searched_at": None} == {**history, "searched_at": None}
+
+
+def _answer(status, **headers):
+    response = requests.Response()
+    response.status_code = status
+    response.headers.update(headers)
+    return response
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_odd_providers_give_the_same_answer_as_asking_in_turn(build, seed):
+    """Slow, refusing, rate limited, broken and empty providers, in any order and on any address."""
+    rng = random.Random(seed)
+    names = ["P%d" % number for number in range(rng.randint(2, 12))]
+    hosts = {name: "h%d.test/%s" % (rng.randrange(len(names)), name) for name in names}
+    fake = build(hosts)
+    kinds = {
+        host.split("/")[0]: rng.choice(["good", "good", "slow", "empty", "error", "limited", "refused"])
+        for host in hosts.values()
+    }
+    counts = {host: rng.randint(1, 70) for host in kinds}
+
+    def before_answer(host, _query):
+        if kinds[host] == "slow":
+            time.sleep(0.03)
+        elif kinds[host] == "error":
+            return _answer(500)
+        elif kinds[host] == "limited":
+            return _answer(429, **{"Retry-After": "600"})
+        elif kinds[host] == "refused":
+            raise requests.exceptions.ConnectionError("connection refused")
+
+    fake.before_answer = before_answer
+    fake.titles = lambda host, query: (
+        [] if kinds[host] == "empty" else ["%s (2024) (%s %d)" % (query, host, n // 2) for n in range(counts[host])]
+    )
+
+    def state_after():
+        blocks = sorted(entry["site"] for entry in runtime.current().provider_blocklist)
+        return sorted(fake.requests), blocks, sorted(search._indexer_cooldowns), search_history.read("i1")["reasons"]
+
+    failures = []
+    with progress.report_progress(on_provider_failure=lambda *failure: interactive._record_failure(failures, *failure)):
+        in_turn = _in_turn(["i1"])[0]
+    expected = state_after()
+    fake.forget()
+
+    session_id = _start(fake)
+    fake.finish()
+
+    found = _read(session_id)
+    assert found["state"] == "complete"
+    assert _public(found) == in_turn[:200]
+    listed = [item for item in found["provider_failures"] if item["code"] != "results_truncated"]
+    without_seconds = [[(item["provider"], item["code"]) for item in items] for items in (listed, failures)]
+    assert without_seconds[0] == without_seconds[1]
+    assert state_after() == expected
+    assert set(fake.busiest.values()) <= {1}
+
+
+def test_a_series_search_still_asks_one_provider_at_a_time(build):
+    """In parallel, each provider would get the searches for up to eight items back to back."""
+    fake = build({"Alpha": "alpha.test", "Beta": "beta.test"})
+    in_turn = [item for listed in _in_turn(["i1", "i5", "i2"]) for item in listed]
+    sent = list(fake.requests)
+    fake.requests.clear()
+
+    session_id = _start(fake, "series", "s1")
+    fake.finish()
+
+    found = _read(session_id)
+    assert _public(found) == in_turn
+    assert fake.requests == sent
+    assert found["progress"]["provider_completed"] == found["progress"]["provider_total"] == 6
+
+
+def test_two_providers_with_one_name_are_asked_in_turn(build):
+    fake = build({"Alpha": "alpha.test", "Beta": "beta.test", "Gamma": "gamma.test"})
+    fake.config.EXTRA_NEWZNABS[2] = ("Alpha", *fake.config.EXTRA_NEWZNABS[2][1:])
+    in_turn = _in_turn(["i1"])[0]
+    sent = list(fake.requests)
+    fake.requests.clear()
+
+    session_id = _start(fake)
+    fake.finish()
+
+    assert _public(_read(session_id)) == in_turn
+    assert fake.requests == sent
+    assert search_history.read("i1")["total"] == len(in_turn) > 0
+
+
+def test_an_address_is_never_asked_twice_at_once(build):
+    """Two entries on one address, two searches and a grab, all at the same time."""
+    fake = build({"Usenet": "prowlarr.test:9696/1", "Torrents": "prowlarr.test:9696/2", "Other": "other.test"})
+    fake.before_answer = lambda _host, _query: time.sleep(0.02)
+    first = _start(fake)
+    second = _start(fake, entity_id="i2")
+    started = _until(lambda: (found := _read(first))["candidates"] and found)
+    interactive.grab_candidate(
+        fake.ctx, session_id=first, candidate_id=started["candidates"][0]["candidate_id"], **OWNER
+    )
+    fake.finish()
+
+    assert _read(first)["state"] == _read(second)["state"] == "complete"
+    assert fake.busiest == {"prowlarr.test:9696": 1, "other.test": 1}
+
+
+def test_providers_on_one_address_are_asked_in_order_and_share_a_failure(build):
+    fake = build({"First": "nas.test:9696/1", "Between": "other.test", "Second": "nas.test:9696/2"})
+
+    def refuse(host, _query):
+        if host == "nas.test:9696":
+            raise requests.exceptions.ConnectionError("connection refused")
+
+    fake.before_answer = refuse
+    session_id = _start(fake)
+    fake.finish()
+
+    found = _read(session_id)
+    assert fake.asked() == {"nas.test:9696": 1, "other.test": 1}
+    assert [failure["provider"] for failure in found["provider_failures"]] == ["First", "Second"]
+    assert _providers(found) == ["Between"]
+
+
+def test_a_provider_that_raises_does_not_take_the_others_down(build, monkeypatch):
+    fake = build({"Alpha": "alpha.test", "Beta": "beta.test"})
+    ask = search.searchforissue
+
+    def ask_or_raise(**kwargs):
+        if search._ONLY_PROVIDER.get() == "Alpha":
+            raise RuntimeError("https://host/api?apikey=secret")
+        return ask(**kwargs)
+
+    monkeypatch.setattr(search, "searchforissue", ask_or_raise)
+    session_id = _start(fake)
+    fake.finish()
+
+    found = _read(session_id)
+    assert found["state"] == "complete"
+    assert _providers(found) == ["Beta"]
+    assert [(item["provider"], item["code"]) for item in found["provider_failures"]] == [("Alpha", "collection_failed")]
+    assert "secret" not in str(found)
+
+
+def test_a_grab_does_not_wait_for_a_provider_that_hangs(build, monkeypatch):
+    fake = build({"Hung": "hung.test", "Beta": "beta.test", "Gamma": "gamma.test"})
+    release = threading.Event()
+    fake.before_answer = lambda host, _query: host != "hung.test" or release.wait(WAIT)
+    session_id = _start(fake)
+    partial = _until(lambda: (found := _read(session_id))["candidate_count"] == 2 and found)
+    chosen = partial["candidates"][0]
+
+    def verification(matches, info):
+        if matches and isinstance(matches[0], dict):
+            info["foundc"] = {"status": True, "info": {"journal_release_key": "release-1", "journal_managed": True}}
+        return info
+
+    monkeypatch.setattr(search, "verification", verification)
+    outcome = interactive.grab_candidate(fake.ctx, session_id=session_id, candidate_id=chosen["candidate_id"], **OWNER)
+    assert outcome["status"] == "submitted"
+    assert _read(session_id)["state"] == "running"
+    second = _start(fake, entity_id="i2")
+    _until(lambda: _read(second)["candidate_count"] == 2)
+
+    release.set()
+    fake.finish()
+    final = _read(session_id)
+    assert final["state"] == "complete"
+    assert [(item["candidate"]["provider"], item["state"]) for item in final["candidates"]] == [
+        ("Hung", "available"),
+        ("Beta", "submitted"),
+        ("Gamma", "available"),
+    ]
+    assert final["candidates"][1]["candidate_id"] == chosen["candidate_id"]
+    assert fake.asked() == {"hung.test": 2, "beta.test": 3, "gamma.test": 2}
+
+
+def test_a_search_that_could_not_run_keeps_the_saved_history(build, monkeypatch):
+    fake = build({"Alpha": "alpha.test"})
+    _in_turn(["i1"])
+    saved = search_history.read("i1")
+    monkeypatch.setattr(search, "search_providers_available", lambda _config: False)
+
+    session_id = _start(fake)
+    fake.finish()
+
+    assert _read(session_id)["state"] == "complete"
+    assert search_history.read("i1") == saved
+
+
+def test_a_search_that_was_started_again_leaves_the_new_one_alone(build):
+    fake = build({"Slow": "slow.test", "Beta": "beta.test"})
+    release = threading.Event()
+    fake.before_answer = lambda host, _query: host != "slow.test" or release.wait(WAIT)
+    first = _start(fake)
+    _until(lambda: _read(first)["candidates"])
+    second = _start(fake)
+
+    with pytest.raises(InteractiveSearchAuthorizationError):
+        _read(first)
+    release.set()
+    fake.finish()
+
+    found = _read(second)
+    assert found["state"] == "complete"
+    assert _providers(found) == ["Slow", "Beta"]
+
+
+@pytest.mark.parametrize("publishing_takes", [0, 0.3])
+def test_a_search_that_was_started_again_asks_no_further_provider(build, monkeypatch, publishing_takes):
+    """Its answers have nowhere to go, and the new search waits for the same address."""
+    publish = interactive.complete_search_session
+
+    def publish_slowly(*args, **kwargs):
+        time.sleep(publishing_takes)
+        return publish(*args, **kwargs)
+
+    monkeypatch.setattr(interactive, "complete_search_session", publish_slowly)
+    fake = build({name: "prowlarr.test:9696/%s" % name for name in ("One", "Two", "Three", "Four")})
+    answers = threading.Semaphore(0)
+    fake.before_answer = lambda _host, _query: answers.acquire(timeout=WAIT)
+    first = _start(fake)
+    _until(lambda: fake.requests)
+    second = _start(fake)
+
+    for _ in range(8):
+        answers.release()
+    fake.finish()
+
+    assert first != second
+    assert _providers(_read(second)) == ["One", "Two", "Three", "Four"]
+    # The first one was asking its first provider, and asks no other once that answered.
+    assert len(fake.requests) == 4 + 1
+    assert search_history.read("i1")["total"] == 4
+
+
+def test_searches_that_hang_do_not_stop_the_next_one(build, monkeypatch):
+    monkeypatch.setattr(interactive, "MAX_SEARCH_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(interactive, "_SEARCH_SLOTS", threading.BoundedSemaphore(interactive.MAX_PARALLEL_SEARCHES))
+    fake = build({"Hung": "hung.test", "Beta": "beta.test", "Gamma": "gamma.test"})
+    release = threading.Event()
+    fake.before_answer = lambda host, _query: host != "hung.test" or release.wait(3 * WAIT)
+    for number in range(interactive.MAX_PARALLEL_SEARCHES):
+        _start(fake, owner={"actor": "bob", "browser_session": "tab-%d" % number})
+
+    session_id = _start(fake)
+    partial = _until(lambda: (found := _read(session_id))["candidate_count"] == 2 and found)
+
+    assert partial["state"] == "running"
+    assert _providers(partial) == ["Beta", "Gamma"]
+    release.set()
+    fake.finish()
+    assert _providers(_read(session_id)) == ["Hung", "Beta", "Gamma"]
+
+
+def test_an_address_that_hangs_holds_up_a_grab_only_for_a_while(build, monkeypatch):
+    monkeypatch.setattr(interactive, "MAX_ADDRESS_WAIT_SECONDS", 0.05)
+    fake = build({"Fast": "prowlarr.test:9696/1", "Hung": "prowlarr.test:9696/2"})
+    release = threading.Event()
+    hang = []
+
+    def before_answer(_host, _query):
+        if len(fake.requests) == 2:
+            hang.append(True)
+            release.wait(3 * WAIT)
+
+    fake.before_answer = before_answer
+    monkeypatch.setattr(search, "verification", lambda _matches, info: {**info, "foundc": {"status": True, "info": {}}})
+    session_id = _start(fake)
+    chosen = _until(lambda: hang and _read(session_id)["candidates"])[0]
+
+    outcome = interactive.grab_candidate(fake.ctx, session_id=session_id, candidate_id=chosen["candidate_id"], **OWNER)
+
+    assert not release.is_set()
+    assert outcome["status"] == "submitted"
+    assert fake.asked() == {"prowlarr.test:9696": 3}
+    release.set()
+    fake.finish()
+    assert _providers(_read(session_id)) == ["Fast", "Hung"]
+    assert not any(turn.locked() for turn in interactive._ADDRESS_LOCKS.values())
+
+
+def test_the_number_of_provider_threads_is_bounded(build):
+    hosts = {"P%02d" % number: "p%02d.test" % number for number in range(interactive.MAX_PARALLEL_HOSTS + 4)}
+    fake = build(hosts)
+    busy = []
+    lock = threading.Lock()
+
+    def before_answer(_host, _query):
+        with lock:
+            busy.append(sum(1 for thread in threading.enumerate() if thread.name.startswith("InteractiveProvider")))
+        time.sleep(0.02)
+
+    fake.before_answer = before_answer
+    session_id = _start(fake)
+    fake.finish()
+
+    assert _providers(_read(session_id)) == list(hosts)
+    assert 1 < max(busy) <= interactive.MAX_PARALLEL_HOSTS
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "shared"),
+    [
+        ("http://prowlarr:9696/1/api", "http://PROWLARR:9696/2/api", True),
+        ("https://api.example.test/", "http://api.example.test/api", True),
+        ("http://nas:9696/", "http://nas:9117/", False),
+        ("https://one.example.test/", "https://two.example.test/", False),
+    ],
+)
+def test_which_providers_share_an_address(first, second, shared):
+    one, two = (
+        provider_host(ProviderCandidate(name, "newznab", "newznab: %s" % name, (name, url)))
+        for name, url in (("One", first), ("Two", second))
+    )
+    assert (one == two) is shared
+
+
+def test_two_searches_can_both_find_a_provider_block_that_has_run_out(monkeypatch):
+    """Each one looks the entry up and then removes it."""
+    both_looking = threading.Barrier(2)
+
+    class RunOut(dict):
+        def __getitem__(self, key):
+            if key == "resume":
+                try:
+                    both_looking.wait(0.2)
+                except threading.BrokenBarrierError:
+                    pass
+            return super().__getitem__(key)
+
+    monkeypatch.setattr(runtime.current(), "provider_blocklist", [RunOut(site="Alpha", resume=0, reason="")])
+    answers = []
+
+    def check():
+        try:
+            answers.append(search_service.block_provider_check("Alpha"))
+        except ValueError as e:
+            answers.append(e)
+
+    threads = [threading.Thread(target=check) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(WAIT)
+    assert answers == [False, False]

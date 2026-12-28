@@ -93,7 +93,6 @@ class TestMattermostNotify:
         attachments = request_body["attachments"]
         assert len(attachments) == 1
 
-        # Verify fields
         fields = attachments[0]["fields"]
         field_titles = [f["title"] for f in fields]
         assert "Series" in field_titles
@@ -115,7 +114,6 @@ class TestMattermostNotify:
 
         assert result is True
         request_body = json.loads(responses.calls[0].request.body)
-        # Test mode should have empty attachments
         assert request_body["attachments"] == []
 
     @responses.activate

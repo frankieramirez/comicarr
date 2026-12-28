@@ -28,11 +28,14 @@ import requests
 import comicarr
 from comicarr.app.common import numbers as common_numbers
 from comicarr.app.common.remote_artifacts import (
+    DOWNLOAD_READ_SIZE,
     resolve_remote_artifact_path,
+    resumable_chunks,
     safe_remote_filename,
     write_chunks_atomically,
 )
 from comicarr.app.core import db, logger, runtime
+from comicarr.app.downloads import silent_hosts
 
 
 class MediaFire(object):
@@ -120,10 +123,14 @@ class MediaFire(object):
             response = self.session.get(url, verify=True, headers=self.headers, stream=True, timeout=(30, 30))
 
             logger.fdebug("[MediaFire] now writing....")
-            write_chunks_atomically(filepath, response.iter_content(chunk_size=4096))
+            chunks = resumable_chunks(
+                self.session, response, DOWNLOAD_READ_SIZE, verify=True, headers=self.headers, timeout=(30, 30)
+            )
+            write_chunks_atomically(filepath, chunks)
 
         except Exception as e:
             logger.fdebug("[MediaFire][ERROR] %s" % e)
+            silent_hosts.note_failure("GC-Media", e)
             if "EBLOCKED" in str(e):
                 logger.fdebug("[MediaFire] Content has been removed - we should move on to the next one at this point.")
             return {"success": False, "filename": None, "path": None, "link_type_failure": "GC-Media"}

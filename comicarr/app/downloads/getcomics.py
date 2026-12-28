@@ -35,14 +35,17 @@ from bs4 import BeautifulSoup
 import comicarr
 from comicarr.app.common import configured as configured
 from comicarr.app.common.remote_artifacts import (
+    DOWNLOAD_READ_SIZE,
     ensure_path_within_directory,
     extract_zip_atomically,
     resolve_remote_artifact_path,
+    resumable_chunks,
     safe_remote_filename,
     write_chunks_atomically,
 )
-from comicarr.app.core import db, logger, runtime
+from comicarr.app.core import db, logger, pacing, runtime
 from comicarr.app.downloads.ddl_commands import DDLCommand, DDLCommandError
+from comicarr.app.downloads.silent_hosts import note_failure
 from comicarr.app.library import directories
 from comicarr.app.search import diagnostics as search_diagnostics
 from comicarr.app.search import service as search_service
@@ -52,6 +55,14 @@ GC_URL = "https://getcomics.org"
 
 
 class GC(object):
+    # Which link labels on a GetComics post belong to each DDL_PRIORITY_ORDER mirror.
+    MIRROR_SITES = {
+        "mega": ("mega",),
+        "mediafire": ("mediafire",),
+        "pixeldrain": ("pixeldrain",),
+        "main": ("download now", "mirror download"),
+    }
+
     def cookie_receipt(self, main_url=None):
 
         flare_test = False
@@ -87,8 +98,6 @@ class GC(object):
                         for c in gc_cookie:
                             self.session.cookies.set(name=c["name"], value=c["value"])
                         test_success = True
-            else:
-                pass
 
         else:
             logger.fdebug("[GC_Cookie_Loader] GetComics Session cookie found. Attempting to load...")
@@ -108,8 +117,6 @@ class GC(object):
             return test_success
 
     def __init__(self, query=None, issueid=None, comicid=None, oneoff=False, session_path=None, provider_stat=None):
-
-        self.valreturn = []
 
         self.flare_headers = {"Content-type": "application/json"}
 
@@ -206,8 +213,6 @@ class GC(object):
                                 queryline = sf
                             elif sf_count == 2:
                                 queryline = sf % (self.query["comicname"], sf_issue)
-                            elif sf_count == 3:
-                                queryline = sf % (self.query["comicname"], sf_issue, self.query["year"])
                             else:
                                 queryline = sf % (self.query["comicname"])
 
@@ -225,7 +230,7 @@ class GC(object):
                     logger.fdebug("verified_matches: %s" % (verified_matches,))
                     break
                 logger.fdebug("sleep...%s%s" % (runtime.current().config.DDL_QUERY_DELAY, "s"))
-                time.sleep(runtime.current().config.DDL_QUERY_DELAY)
+                pacing.wait(runtime.current().config.DDL_QUERY_DELAY)
 
         except requests.exceptions.Timeout as e:
             logger.warn("Timeout occured fetching data from DDL: %s" % e)
@@ -277,11 +282,14 @@ class GC(object):
         self.cookie_receipt()
         t = self.session.get(link, verify=True, headers=self.headers, stream=True, timeout=(30, 30))
 
+        if t.status_code >= 400 and os.path.exists(title + ".html"):
+            logger.warn("[DDL] GetComics answered %s for id=%s; using the saved page" % (t.status_code, id))
+            t.close()
+            return
+        # Read all of it first: a page that breaks off must not replace a saved one.
+        page = t.content
         with open(title + ".html", "wb") as f:
-            for chunk in t.iter_content(chunk_size=1024):
-                if chunk:
-                    f.write(chunk)
-                    f.flush()
+            f.write(page)
 
     def perform_search_queries(self, queryline):
         page_no = 1
@@ -295,7 +303,7 @@ class GC(object):
                     "[PROVIDER-SEARCH-DELAY][DDL] Waiting %s seconds before we fetch a search page again..."
                     % (pause_the_search - int(diff))
                 )
-                time.sleep(pause_the_search - int(diff))
+                pacing.wait(pause_the_search - int(diff))
             else:
                 logger.fdebug(
                     "[PROVIDER-SEARCH-DELAY][DDL] Last search page fetch took place %s seconds ago. We're clear..."
@@ -452,13 +460,6 @@ class GC(object):
                             len(re.sub(r"[^0-9]", "", size).strip()) > 0,
                         ]
                     ):
-                        if all(
-                            [
-                                "-" in size,
-                                re.sub(r"[^0-9]", "", size).strip() == "",
-                            ]
-                        ):
-                            size = None
                         if "MB" in size:
                             size = re.sub("MB", "M", size).strip()
                         if "GB" in size:
@@ -514,7 +515,6 @@ class GC(object):
         except Exception:
             booktype = None
 
-        pack = None
         logger.fdebug("packinfo: %s" % (packinfo,))
 
         if packinfo is not None:
@@ -532,9 +532,14 @@ class GC(object):
         size = None
         title = os.path.join(runtime.current().config.CACHE_DIR, "html_cache", "getcomics-" + id)
 
-        if not os.path.exists(title):
-            logger.fdebug("Unable to locate local cached html file - attempting to retrieve page results again..")
-            self.loadsite(id, mainlink)
+        try:
+            if self.reload_page:
+                self.loadsite(id, mainlink)
+        except requests.RequestException as e:
+            # The page saved when the release was grabbed lists the same mirrors.
+            if not os.path.exists(title + ".html"):
+                raise
+            logger.warn("[DDL] Could not reload the page of id=%s (%s); using the saved one" % (id, type(e).__name__))
 
         soup = BeautifulSoup(open(title + ".html", encoding="utf-8"), "html.parser")
 
@@ -598,26 +603,10 @@ class GC(object):
                         elif "Year" in option_find:
                             year = option_find.findNext(text=True)
                             year = re.sub(r"\|", "", year).strip()
-                            if any(
-                                [
-                                    multiple_links == "HD-Upscaled",
-                                    multiple_links == "SD-Digital",
-                                    multiple_links == "HD-Digital",
-                                ]
-                            ):
-                                valid_links[multiple_links].update({"year": year})
                         else:
                             if "Size" in prev_option:
                                 size = option_find
                                 possible_more = f.next_sibling
-                                if any(
-                                    [
-                                        multiple_links == "HD-Upscaled",
-                                        multiple_links == "SD-Digital",
-                                        multiple_links == "HD-Digital",
-                                    ]
-                                ):
-                                    valid_links[multiple_links].update({"size": size})
 
                                 looped_thru_once = False
                                 break
@@ -639,7 +628,7 @@ class GC(object):
                             True
                             for tst in link_type_failure
                             if t_site[:4].lower() in tst.lower()
-                            or all(["main" in tst.lower(), "download" in t_site.lower()])
+                            or all(["main" in tst.lower(), "download now" in t_site.lower()])
                             or all(["mirror" in tst.lower(), "mirror" in t_site.lower()])
                         ]:
                             logger.fdebug(
@@ -813,9 +802,10 @@ class GC(object):
                                 logger.info("[MEGA] SD-Digital preference detected...attempting %s" % kk["series"])
                                 link_matched = True
                             except KeyError:
-                                kk = tmp_links[site_position["normal:mega"]]
-                                logger.info("[MEGA] mega preference detected...attempting %s" % kk["series"])
-                                link_matched = True
+                                if "normal:mega" in site_position:
+                                    kk = tmp_links[site_position["normal:mega"]]
+                                    logger.info("[MEGA] mega preference detected...attempting %s" % kk["series"])
+                                    link_matched = True
 
                     elif not link_matched and site_lp == "pixeldrain":
                         sub_site_chk = [y for y in tmp_sites if "pixel" in y]
@@ -827,11 +817,12 @@ class GC(object):
                                 )
                                 link_matched = True
                             except KeyError:
-                                kk = tmp_links[site_position["normal:pixeldrain"]]
-                                logger.info(
-                                    "[PixelDrain] PixelDrain preference detected...attempting %s" % kk["series"]
-                                )
-                                link_matched = True
+                                if "normal:pixeldrain" in site_position:
+                                    kk = tmp_links[site_position["normal:pixeldrain"]]
+                                    logger.info(
+                                        "[PixelDrain] PixelDrain preference detected...attempting %s" % kk["series"]
+                                    )
+                                    link_matched = True
 
                     elif not link_matched and site_lp == "mediafire":
                         sub_site_chk = [y for y in tmp_sites if "mediafire" in y]
@@ -841,9 +832,12 @@ class GC(object):
                                 logger.info("[mediafire] SD-Digital preference detected...attempting %s" % kk["series"])
                                 link_matched = True
                             except KeyError:
-                                kk = tmp_links[site_position["normal:mediafire"]]
-                                logger.info("[mediafire] mediafire preference detected...attempting %s" % kk["series"])
-                                link_matched = True
+                                if "normal:mediafire" in site_position:
+                                    kk = tmp_links[site_position["normal:mediafire"]]
+                                    logger.info(
+                                        "[mediafire] mediafire preference detected...attempting %s" % kk["series"]
+                                    )
+                                    link_matched = True
 
                     elif not link_matched and site_lp == "main":
                         try:
@@ -918,6 +912,24 @@ class GC(object):
                             if force_title:
                                 series = link["series"]
                             link_matched = True
+
+            if not link_matched:
+                # No mirror in the order had a preferred link: use the first one that has an HD link.
+                if runtime.current().config.DDL_PREFER_UPSCALED:
+                    qualities = ("HD-Upscaled", "HD-Digital")
+                else:
+                    qualities = ("HD-Digital", "HD-Upscaled")
+                fallbacks = [
+                    "%s:%s" % (quality, site)
+                    for mirror in runtime.current().config.DDL_PRIORITY_ORDER
+                    for quality in qualities
+                    for site in self.MIRROR_SITES.get(mirror, ())
+                ]
+                fallback = next((key for key in fallbacks if key in site_position), None)
+                if fallback is not None:
+                    link = tmp_links[site_position[fallback]]
+                    series = link["series"]
+                    logger.info("[DDL] No preferred link available, attempting %s for %s" % (fallback, series))
 
         else:
             logger.info("No valid items available that I am able to download from. Not downloading...")
@@ -1035,7 +1047,7 @@ class GC(object):
             logger.warn("Unable to retrieve any valid immediate download links. They might not exist.")
             return {"success": False, "links_exhausted": link_type_failure}
         if all([link is not None, len(links) == 0]):
-            logger.info("Only one item discovered, changing queue length to accomodate: %s [%s]" % (link, type(link)))
+            logger.info("[DDL] Only one item discovered, changing queue length to accomodate: %s" % link["series"])
             links = [link]
         elif len(links) > 0:
             if link is not None:
@@ -1047,6 +1059,11 @@ class GC(object):
                     " queueing each in sequence for your enjoyment." % len(links)
                 )
         return self._queue_download_batch(id, mainlink, links, tmp_filename, comicinfo, packinfo)
+
+    # The DDL worker turns this off to get the validated commands back instead of having them queued.
+    queue_commands = True
+    # Off: read the page that was saved when the release was grabbed, without asking GetComics.
+    reload_page = True
 
     def _queue_download_batch(self, item_id, mainlink, links, tmp_filename, comicinfo, packinfo):
         """Validate a GetComics batch completely before its first mutation."""
@@ -1109,6 +1126,9 @@ class GC(object):
                 }
             commands.append(command.to_queue_item())
             last_link_type = link_type
+
+        if not self.queue_commands:
+            return {"success": True, "commands": commands}
 
         from comicarr.app.downloads.service import queue_ddl_download
 
@@ -1208,7 +1228,6 @@ class GC(object):
                                     "[WARNING] Considering this particular download as"
                                     " invalid and will ignore this result."
                                 )
-                                remote_filesize = 0
                                 return {
                                     "success": False,
                                     "filename": filename,
@@ -1225,7 +1244,6 @@ class GC(object):
                             logger.warn(
                                 "[WARNING] Considering this particular download as invalid and will ignore this result."
                             )
-                            remote_filesize = 0
                             return {"success": False, "filename": filename, "path": None, "link_type": link_type}
 
                 db.upsert(
@@ -1259,15 +1277,20 @@ class GC(object):
                     if os.path.exists(dst_path):
                         logger.fdebug("%s already exists - replacing it after the download completes" % dst_path)
 
-                    write_chunks_atomically(dst_path, t.iter_content(chunk_size=1024))
+                    chunks = resumable_chunks(
+                        self.session, t, DOWNLOAD_READ_SIZE, verify=True, headers=self.headers, timeout=(30, 30)
+                    )
+                    write_chunks_atomically(dst_path, chunks)
             return self.zip_zip(id, dst_path, filename)
 
         except requests.exceptions.Timeout as e:
             logger.error("[ERROR] download has timed out due to inactivity...: %s", e)
+            note_failure(link_type, e)
             return {"success": False, "filename": filename, "path": None, "link_type": link_type}
 
         except Exception as e:
             logger.error("[ERROR] %s" % e)
+            note_failure(link_type, e)
             return {"success": False, "filename": filename, "path": None, "link_type": link_type}
         finally:
             ddl_lock.release()
@@ -1319,7 +1342,7 @@ class GC(object):
         gc_booktype = None
 
         volume_issues = None
-        len(title)
+        year = None
 
         year_check = re.search(r"(\d{4}-\d{4})", title, flags=re.I)
         if not year_check:
@@ -1331,8 +1354,6 @@ class GC(object):
                             year = yc
                             logger.fdebug("year: %s" % year)
                             break
-            else:
-                year = None
         else:
             year = year_check.group()
 
@@ -1433,19 +1454,11 @@ class GC(object):
                     if title[set_sp:space_beforedash].strip().isdigit():
                         issues = title[set_sp:iss_end].strip()
                         pack = True
-        if series is None:
-            series = title
         if pack is True or pack is False:
             logger.fdebug("pack_check: %s/ title: %s" % (pack, title))
-            if pack is False:
-                f_iss = title.find("#")
-                if f_iss != -1:
-                    series = "%s".strip() % (title[: f_iss - 1])
             issues = r"%s" % issues
             title = re.sub(issues, "", title).strip()
             issues = re.sub(r"[\(\)\[\]]", "", issues).strip()
-            if series.endswith("#"):
-                series = series[:-1].strip()
 
             crap = re.findall(r"\(.*?\)", title)
             for c in crap:

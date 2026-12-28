@@ -171,7 +171,6 @@ export default function DashboardPage() {
           className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_352px] lg:grid-rows-[auto_1fr]"
           data-testid="middle-columns"
         >
-          {/* Main column, top: what needs me. */}
           <div
             className="min-w-0 px-8 pb-8 pt-2 lg:col-start-1"
             data-testid="attention-inflight-row"
@@ -179,7 +178,6 @@ export default function DashboardPage() {
             <NeedsAttentionBand />
           </div>
 
-          {/* Right rail: is it working, what is coming, what just happened. */}
           <aside className="flex flex-col gap-7 border-border-subtle px-8 pb-8 pt-2 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:border-s">
             <InFlightLine />
             {/* On one column, health follows Needs you directly. */}
@@ -226,7 +224,6 @@ export default function DashboardPage() {
             <RecentActivity />
           </aside>
 
-          {/* Main column, below: the library at a glance. */}
           <div className="flex min-w-0 flex-col gap-8 px-8 pb-8 lg:col-start-1">
             <RecentlyAdded />
             <MostWanted />

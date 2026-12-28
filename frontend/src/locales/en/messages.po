@@ -367,6 +367,10 @@ msgstr "{action}…"
 msgid "{activeSeries, plural, one {# series} other {# series}}"
 msgstr "{activeSeries, plural, one {# series} other {# series}}"
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "{added, plural, one {# series added} other {# series added}}"
+msgstr "{added, plural, one {# series added} other {# series added}}"
+
 #: src/components/activity/timeline/sentences.ts
 msgid "{added, plural, one {Added {label} — # issue} other {Added {label} — # issues}}"
 msgstr "{added, plural, one {Added {label} — # issue} other {Added {label} — # issues}}"
@@ -642,6 +646,10 @@ msgstr "{estimated, plural, one {MangaDex doesn't list the chapters for # volume
 #: src/components/activity/timeline/attentionStage.ts
 msgid "{failed, plural, one {“{verb}” did not work for # issue.} other {“{verb}” did not work for # issues.}}"
 msgstr "{failed, plural, one {“{verb}” did not work for # issue.} other {“{verb}” did not work for # issues.}}"
+
+#: src/components/import/LibraryImportStatus.tsx
+msgid "{failed, plural, one {# series could not be added} other {# series could not be added}}"
+msgstr "{failed, plural, one {# series could not be added} other {# series could not be added}}"
 
 #: src/components/activity/health/HealthView.tsx
 msgid "{failing} of {length} failing"
@@ -1091,6 +1099,10 @@ msgstr "{start}–{end} of {total}"
 msgid "{startIndex}–{endIndex} of {total}"
 msgstr "{startIndex}–{endIndex} of {total}"
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "{stopped, plural, one {# series stopped} other {# series stopped}}"
+msgstr "{stopped, plural, one {# series stopped} other {# series stopped}}"
+
 #: src/components/storyarcs/ArcHeader.tsx
 msgid "{StoryArc} has been removed."
 msgstr "{StoryArc} has been removed."
@@ -1141,6 +1153,10 @@ msgstr "{volumesOwned} of {volumesTotal}"
 #: src/components/series/SeriesRowPopovers.tsx
 msgid "{volumesOwned} of {volumesTotal} volumes, {chapterFiles} chapter files"
 msgstr "{volumesOwned} of {volumesTotal} volumes, {chapterFiles} chapter files"
+
+#: src/components/import/LibraryImportStatus.tsx
+msgid "{waiting, plural, one {Importing in the background, # series left. You can leave this page.} other {Importing in the background, # series left. You can leave this page.}}"
+msgstr "{waiting, plural, one {Importing in the background, # series left. You can leave this page.} other {Importing in the background, # series left. You can leave this page.}}"
 
 #: src/components/dashboard/LibraryHighlights.tsx
 #: src/pages/SeriesDetailPage.tsx
@@ -1270,6 +1286,10 @@ msgstr "a file already exists at the destination"
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "A ready route has a configured provider, client, path, and restart-safe handoff correlation."
 msgstr "A ready route has a configured provider, client, path, and restart-safe handoff correlation."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "a restart interrupted the direct download"
+msgstr "a restart interrupted the direct download"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "A series can use its own folder inside any library root. The destination and manga destination directories are always roots."
@@ -1552,6 +1572,10 @@ msgstr "Added story arc {label}"
 msgid "Added unmonitored. No downloads will start. Files stay pending until metadata and every issue are matched."
 msgstr "Added unmonitored. No downloads will start. Files stay pending until metadata and every issue are matched."
 
+#: src/pages/ActivityPage.tsx
+msgid "Adding"
+msgstr "Adding"
+
 #: src/components/releases/IndustryReleasesView.tsx
 msgid "Adding {COMIC}"
 msgstr "Adding {COMIC}"
@@ -1689,6 +1713,10 @@ msgstr "All lines"
 msgid "All responding"
 msgstr "All responding"
 
+#: src/pages/SearchPage.tsx
+msgid "All results are read."
+msgstr "All results are read."
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "Allow packs"
 msgstr "Allow packs"
@@ -1718,6 +1746,10 @@ msgstr "An existing comic collection somewhere else. Imported series stay where 
 msgid "An existing manga collection somewhere else. Blank scans the manga library folder. Manga scans never use the comic library folder."
 msgstr "An existing manga collection somewhere else. Blank scans the manga library folder. Manga scans never use the comic library folder."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "an older download can't be matched to its release"
+msgstr "an older download can't be matched to its release"
+
 #: src/lib/api.ts
 msgid "An unexpected error occurred ({status}). Please try again."
 msgstr "An unexpected error occurred ({status}). Please try again."
@@ -1731,7 +1763,7 @@ msgid "Announce releases to notifiers"
 msgstr "Announce releases to notifiers"
 
 #: src/components/ai/ChatActionCard.tsx
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Annual"
 msgstr "Annual"
 
@@ -1739,7 +1771,7 @@ msgstr "Annual"
 msgid "Annual · {issueStatus}"
 msgstr "Annual · {issueStatus}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Annual {number}"
 msgstr "Annual {number}"
 
@@ -1933,6 +1965,10 @@ msgstr "Ask about your library, or drop a cover to identify it"
 #: src/pages/DashboardPage.tsx
 msgid "Ask Comicarr"
 msgstr "Ask Comicarr"
+
+#: src/components/settings/SearchTab.tsx
+msgid "At 60, the first few hundred searches of each indexer are only 5 seconds apart; any other value is always kept."
+msgstr "At 60, the first few hundred searches of each indexer are only 5 seconds apart; any other value is always kept."
 
 #: src/pages/SettingsPage.tsx
 msgid "At least one content source (Comics or Manga) must be enabled"
@@ -2297,7 +2333,7 @@ msgstr "Change providers"
 msgid "Change status"
 msgstr "Change status"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Change status for {rowLabel}"
 msgstr "Change status for {rowLabel}"
 
@@ -2318,7 +2354,7 @@ msgid "Channel Tag"
 msgstr "Channel Tag"
 
 #: src/lib/importUtils.ts
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Chapter"
 msgstr "Chapter"
 
@@ -2614,6 +2650,10 @@ msgstr "Comic search needs a Comic Vine API key. <0>Add it in Sources and keys</
 msgid "Comic Vine"
 msgstr "Comic Vine"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "Comic Vine allows no more requests for now. Import the series that matched, then scan again in an hour."
+msgstr "Comic Vine allows no more requests for now. Import the series that matched, then scan again in an hour."
+
 #: src/components/settings/ApiTab.tsx
 msgid "Comic Vine API Key"
 msgstr "Comic Vine API Key"
@@ -2680,6 +2720,10 @@ msgstr "Comicarr could not save the providers. Try again."
 msgid "Comicarr could not save this classification. Try again."
 msgstr "Comicarr could not save this classification. Try again."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr couldn't copy the finished torrent, so it left its files alone"
+msgstr "Comicarr couldn't copy the finished torrent, so it left its files alone"
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr couldn't finish this."
 msgstr "Comicarr couldn't finish this."
@@ -2731,6 +2775,10 @@ msgstr "Comicarr ran into a problem while rendering this page. Reload to start i
 #: src/hooks/useInteractiveSearch.ts
 msgid "Comicarr returned the existing handoff outcome."
 msgstr "Comicarr returned the existing handoff outcome."
+
+#: src/components/import/LibraryImportStatus.tsx
+msgid "Comicarr stopped several times while adding this series."
+msgstr "Comicarr stopped several times while adding this series."
 
 #: src/pages/SeriesDetailPage.tsx
 msgid "Comicarr stops tracking it. Files on disk are untouched."
@@ -2820,6 +2868,10 @@ msgstr "Complete matches"
 #: src/lib/statusTone.ts
 msgid "Completed"
 msgstr "Completed"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "completed download file was not found (path or storage mapping)"
+msgstr "completed download file was not found (path or storage mapping)"
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "Completed downloads"
@@ -3047,6 +3099,10 @@ msgstr "Copy results"
 msgid "Copy to clipboard"
 msgstr "Copy to clipboard"
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "Could not change the import: {error}"
+msgstr "Could not change the import: {error}"
+
 #: src/components/settings/AboutTab.tsx
 msgid "Could not check for updates"
 msgstr "Could not check for updates"
@@ -3098,6 +3154,18 @@ msgstr "Could not rename this chat."
 #: src/pages/ActivityPage.tsx
 msgid "Could not retry post-processing"
 msgstr "Could not retry post-processing"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "could not save download state (direct download)"
+msgstr "could not save download state (direct download)"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "could not save download state (NZB)"
+msgstr "could not save download state (NZB)"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "could not save download state (torrent)"
+msgstr "could not save download state (torrent)"
 
 #: src/pages/ActivityPage.tsx
 msgid "Could not stop this item"
@@ -3497,6 +3565,14 @@ msgstr "Download directory"
 msgid "Download events will appear here."
 msgstr "Download events will appear here."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "download failed and auto-handling is off"
+msgstr "download failed and auto-handling is off"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "download finished but was never imported into the library"
+msgstr "download finished but was never imported into the library"
+
 #: src/components/settings/LogsTab.tsx
 msgid "Download full file"
 msgstr "Download full file"
@@ -3508,6 +3584,10 @@ msgstr "Download full file saves all of <0>{selectedFileName}</0> as <1>{selecte
 #: src/components/settings/LogsTab.tsx
 msgid "Download full file saves the whole selected file with secrets redacted."
 msgstr "Download full file saves the whole selected file with secrets redacted."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "download reserved but never fully accepted"
+msgstr "download reserved but never fully accepted"
 
 #: src/lib/healthBand.ts
 msgid "Download route ready"
@@ -3529,6 +3609,10 @@ msgstr "Downloaded"
 #: src/components/activity/timeline/sentences.ts
 msgid "Downloaded {label}"
 msgstr "Downloaded {label}"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "downloaded file failed post-process checks"
+msgstr "downloaded file failed post-process checks"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "downloader unreachable"
@@ -3807,7 +3891,7 @@ msgstr "Errors only"
 msgid "estimated"
 msgstr "estimated"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Estimated: MangaDex doesn't list this volume's chapters"
 msgstr "Estimated: MangaDex doesn't list this volume's chapters"
 
@@ -4564,8 +4648,8 @@ msgid "How often to check RSS feeds (default: 20 min)"
 msgstr "How often to check RSS feeds (default: 20 min)"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "How often to search for wanted issues (default: 360 min)"
-msgstr "How often to search for wanted issues (default: 360 min)"
+msgid "How often to search for wanted issues (default: 1440 min)"
+msgstr "How often to search for wanted issues (default: 1440 min)"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "How often to update series metadata from providers, in minutes (default: 1440 = 24 hours)"
@@ -4692,6 +4776,10 @@ msgstr "Import failed: {error}"
 msgid "Import file operation"
 msgstr "Import file operation"
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "Import finished"
+msgstr "Import finished"
+
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Import folder"
 msgstr "Import folder"
@@ -4724,18 +4812,6 @@ msgstr "Import my library and settings."
 #: src/components/import/LibraryScanResults.tsx
 msgid "Import Selected ({count})"
 msgstr "Import Selected ({count})"
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} {type} series. The library has been refreshed."
-msgstr "Imported {imported} {type} series. The library has been refreshed."
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} comic series"
-msgstr "Imported {imported} comic series"
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} manga series"
-msgstr "Imported {imported} manga series"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Imported {label}"
@@ -4806,7 +4882,7 @@ msgstr "In Library"
 msgid "In progress"
 msgstr "In progress"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "in vol {holdingVolume}"
 msgstr "in vol {holdingVolume}"
 
@@ -4902,16 +4978,16 @@ msgstr "Inside a volume you have"
 msgid "Install identity and paths for this instance."
 msgstr "Install identity and paths for this instance."
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "intent: {separateIntent}"
 msgstr "intent: {separateIntent}"
 
+#: src/components/series/IssueRow.tsx
 #: src/components/storyarcs/ArcIssueTable.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Interactive Search"
 msgstr "Interactive Search"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Interactive Search for {name}"
 msgstr "Interactive Search for {name}"
 
@@ -4944,9 +5020,9 @@ msgstr "IP address the server listens on"
 #: src/components/releases/IndustryReleasesView.tsx
 #: src/components/storyarcs/ArcIssueTable.tsx
 #: src/lib/importUtils.ts
+#: src/lib/issueLedger.ts
 #: src/pages/ActivityPage.tsx
 #: src/pages/IssueDetailPage.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Issue"
 msgstr "Issue"
 
@@ -4958,7 +5034,7 @@ msgstr "Issue · {issueStatus}"
 msgid "Issue {first}"
 msgstr "Issue {first}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Issue {number}"
 msgstr "Issue {number}"
 
@@ -5010,6 +5086,10 @@ msgstr "It may have been deleted, or the link points to an arc this library neve
 #: src/pages/IssueDetailPage.tsx
 msgid "It may have been removed, or the link points to an issue this library never had."
 msgstr "It may have been removed, or the link points to an issue this library never had."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "it was stopped on request"
+msgstr "it was stopped on request"
 
 #: src/components/activity/timeline/TimelineView.tsx
 msgid "Items that need you stay above until you act on them."
@@ -5298,6 +5378,10 @@ msgstr "Loading update status…"
 #: src/components/releases/WeekBar.tsx
 msgid "Loading week…"
 msgstr "Loading week…"
+
+#: src/components/layout/CommandPalette.tsx
+msgid "Loading your library…"
+msgstr "Loading your library…"
 
 #: src/components/layout/AppStatusBar.tsx
 #: src/hooks/useLibrarySummary.ts
@@ -5904,6 +5988,10 @@ msgstr "Name (A-Z)"
 msgid "Name (Z-A)"
 msgstr "Name (Z-A)"
 
+#: src/components/settings/MediaManagementTab.tsx
+msgid "Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them. When on, downloaded manga is named like Example v05 or Example c012 if its file name is clear and no other file has that name."
+msgstr "Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them. When on, downloaded manga is named like Example v05 or Example c012 if its file name is clear and no other file has that name."
+
 #: src/pages/ImportPage.tsx
 msgid "Needs a pick"
 msgstr "Needs a pick"
@@ -5949,6 +6037,10 @@ msgstr "New comic day"
 #: src/components/settings/MediaManagementTab.tsx
 msgid "New comic series folders are created here. A folder that already exists on the server. In Docker, use the path inside the container, such as /comics."
 msgstr "New comic series folders are created here. A folder that already exists on the server. In Docker, use the path inside the container, such as /comics."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "new details for this download didn't match the saved ones"
+msgstr "new details for this download didn't match the saved ones"
 
 #: src/components/series/SeriesFolder.tsx
 msgid "New downloads and imports go to {location}."
@@ -6246,6 +6338,10 @@ msgstr "no results for {count}"
 msgid "No results for {label}"
 msgstr "No results for {label}"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "no results for any issue"
+msgstr "no results for any issue"
+
 #: src/components/ui/EmptyState.tsx
 msgid "No results found"
 msgstr "No results found"
@@ -6341,6 +6437,10 @@ msgstr "no volumes to display"
 msgid "No wanted issues"
 msgstr "No wanted issues"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "no wanted issues to search for"
+msgstr "no wanted issues to search for"
+
 #: src/components/queue/WantedBySeries.tsx
 msgid "No wanted series match."
 msgstr "No wanted series match."
@@ -6368,6 +6468,10 @@ msgstr "normal activity, warnings, errors"
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Not a match"
 msgstr "Not a match"
+
+#: src/components/import/LibraryScanResults.tsx
+msgid "Not checked"
+msgstr "Not checked"
 
 #: src/components/settings/DownloadClientsTab.tsx
 #: src/lib/healthRows.ts
@@ -6494,6 +6598,10 @@ msgstr "Nothing has happened yet"
 msgid "Nothing here yet"
 msgstr "Nothing here yet"
 
+#: src/pages/SeriesDetailPage.tsx
+msgid "Nothing here yet. If the list does not fill in within a few minutes, refresh the series."
+msgstr "Nothing here yet. If the list does not fill in within a few minutes, refresh the series."
+
 #: src/components/settings/LogsTab.tsx
 msgid "Nothing in {fileName} yet."
 msgstr "Nothing in {fileName} yet."
@@ -6596,6 +6704,10 @@ msgstr "Notify on post-processing"
 #: src/components/settings/NotificationsTab.tsx
 msgid "Notify on snatch"
 msgstr "Notify on snatch"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "NZB monitor hit an unexpected error on this download"
+msgstr "NZB monitor hit an unexpected error on this download"
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "Off"
@@ -6942,9 +7054,21 @@ msgstr "Port"
 msgid "Port number for web interface"
 msgstr "Port number for web interface"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "post-process command is invalid"
+msgstr "post-process command is invalid"
+
 #: src/lib/healthBand.ts
 msgid "Post-processing"
 msgstr "Post-processing"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "post-processing could not finish after several restarts"
+msgstr "post-processing could not finish after several restarts"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "post-processing failed"
+msgstr "post-processing failed"
 
 #: src/pages/ActivityPage.tsx
 msgid "Post-processing queued"
@@ -7155,6 +7279,14 @@ msgstr "Queue handoff retry completed"
 msgid "Queued"
 msgstr "Queued"
 
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} comic series to import"
+msgstr "Queued {queued} comic series to import"
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} manga series to import"
+msgstr "Queued {queued} manga series to import"
+
 #: src/pages/ActivityPage.tsx
 msgid "Queued and downloading direct downloads will appear here; failures stay visible for review."
 msgstr "Queued and downloading direct downloads will appear here; failures stay visible for review."
@@ -7248,6 +7380,14 @@ msgstr "Record limit"
 #: src/components/settings/InterfaceTab.tsx
 msgid "Record the physical books you own. Adds a shelf mark to issues and volumes, and a Shelf tab to the Library. It never changes what Comicarr searches for or downloads."
 msgstr "Record the physical books you own. Adds a shelf mark to issues and volumes, and a Shelf tab to the Library. It never changes what Comicarr searches for or downloads."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "recovered download failed post-processing"
+msgstr "recovered download failed post-processing"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "recovered download has a bad post-process command"
+msgstr "recovered download has a bad post-process command"
 
 #: src/components/ErrorBoundary.tsx
 msgid "RECOVERY"
@@ -7487,6 +7627,10 @@ msgid "Rename chat"
 msgstr "Rename chat"
 
 #: src/components/settings/MediaManagementTab.tsx
+msgid "Rename downloaded files"
+msgstr "Rename downloaded files"
+
+#: src/components/settings/MediaManagementTab.tsx
 msgid "Rename files on import"
 msgstr "Rename files on import"
 
@@ -7669,6 +7813,10 @@ msgstr "Retry {label}"
 msgid "Retry after fixing the pull source connection."
 msgstr "Retry after fixing the pull source connection."
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "Retry failed"
+msgstr "Retry failed"
+
 #: src/components/releases/MyReleasesView.tsx
 msgid "Retry failed: {error}"
 msgstr "Retry failed: {error}"
@@ -7791,6 +7939,10 @@ msgstr "route readiness"
 msgid "Route readiness"
 msgstr "Route readiness"
 
+#: src/components/data-table/DataTableFooter.tsx
+msgid "Rows per page"
+msgstr "Rows per page"
+
 #: src/components/settings/AiTab.tsx
 msgid "RPM Limit"
 msgstr "RPM Limit"
@@ -7854,6 +8006,10 @@ msgstr "Running…"
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "SABnzbd API key"
 msgstr "SABnzbd API key"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "SABnzbd no longer has this job (removed from queue or history)"
+msgstr "SABnzbd no longer has this job (removed from queue or history)"
 
 #: src/pages/SettingsPage.tsx
 msgid "SABnzbd URL must use HTTP or HTTPS"
@@ -8112,8 +8268,8 @@ msgid "Search by ID"
 msgstr "Search by ID"
 
 #: src/components/import/MatchModal.tsx
-msgid "Search by name, or paste a ComicVine volume ID (4050-12345), ComicVine volume URL, or Metron series URL."
-msgstr "Search by name, or paste a ComicVine volume ID (4050-12345), ComicVine volume URL, or Metron series URL."
+msgid "Search by name, or paste a ComicVine volume or issue ID (4050-12345 or 4000-12345), a link to either, or a Metron series URL."
+msgstr "Search by name, or paste a ComicVine volume or issue ID (4050-12345 or 4000-12345), a link to either, or a Metron series URL."
 
 #: src/components/ai/ChatThreadList.tsx
 msgid "Search chats"
@@ -8375,8 +8531,8 @@ msgid "Search your shelf"
 msgstr "Search your shelf"
 
 #: src/pages/SearchPage.tsx
-msgid "Searched ComicVine and Metron"
-msgstr "Searched ComicVine and Metron"
+msgid "Searched ComicVine"
+msgstr "Searched ComicVine"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Searched for {label}"
@@ -8385,6 +8541,14 @@ msgstr "Searched for {label}"
 #: src/pages/SearchPage.tsx
 msgid "Searched MangaDex"
 msgstr "Searched MangaDex"
+
+#: src/pages/SearchPage.tsx
+msgid "Searched Metron"
+msgstr "Searched Metron"
+
+#: src/pages/SearchPage.tsx
+msgid "Searched MyAnimeList"
+msgstr "Searched MyAnimeList"
 
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "Searches for this series try providers from the top down. Untick a provider to skip it for this series only."
@@ -8445,6 +8609,10 @@ msgstr "See all"
 msgid "See all {total} →"
 msgstr "See all {total} →"
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "See each series in Activity"
+msgstr "See each series in Activity"
+
 #: src/lib/updateGuidance.ts
 msgid "See the Release page for that version’s notes and packaging."
 msgstr "See the Release page for that version’s notes and packaging."
@@ -8457,7 +8625,7 @@ msgstr "Select {ComicName}"
 msgid "Select {issue_label}"
 msgstr "Select {issue_label}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Select {rowLabel}"
 msgstr "Select {rowLabel}"
 
@@ -8773,6 +8941,10 @@ msgstr "Show the full message"
 msgid "Show the whole week"
 msgstr "Show the whole week"
 
+#: src/pages/SearchPage.tsx
+msgid "Show them in order"
+msgstr "Show them in order"
+
 #: src/components/settings/InterfaceTab.tsx
 msgid "Show your library's covers behind the sign-in form. Anyone who can reach the sign-in page sees them. Series rated adult are always left out; unrated series can appear."
 msgstr "Show your library's covers behind the sign-in form. Anyone who can reach the sign-in page sees them. Series rated adult are always left out; unrated series can appear."
@@ -8886,6 +9058,10 @@ msgstr "Some changes could not be completed."
 msgid "Some Wanted issues were queued, but others need attention."
 msgstr "Some Wanted issues were queued, but others need attention."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "something went wrong"
+msgstr "something went wrong"
+
 #: src/components/ui/ErrorDisplay.tsx
 msgid "Something went wrong"
 msgstr "Something went wrong"
@@ -8906,6 +9082,14 @@ msgstr "Sort results"
 #: src/components/series/SeriesFilters.tsx
 msgid "sort: <0>{sortLabel}</0>"
 msgstr "sort: <0>{sortLabel}</0>"
+
+#: src/pages/SearchPage.tsx
+msgid "Sorted among the {read} of {total} results read so far."
+msgstr "Sorted among the {read} of {total} results read so far."
+
+#: src/pages/SearchPage.tsx
+msgid "Sorted among the {read} of {total} results that were read. {reason}"
+msgstr "Sorted among the {read} of {total} results that were read. {reason}"
 
 #: src/components/ai-elements/attachments.tsx
 msgid "Source"
@@ -8979,6 +9163,10 @@ msgstr "Stop"
 #: src/pages/ActivityPage.tsx
 msgid "Stop {label}"
 msgstr "Stop {label}"
+
+#: src/components/import/LibraryImportStatus.tsx
+msgid "Stop import"
+msgstr "Stop import"
 
 #: src/components/ai/ChatComposer.tsx
 msgid "Stop response"
@@ -9056,6 +9244,10 @@ msgstr "Story arcs"
 msgid "Stuck over 7 days"
 msgstr "Stuck over 7 days"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "submission result unknown — check the downloader"
+msgstr "submission result unknown — check the downloader"
+
 #: src/components/ai/ChatActionCard.tsx
 msgid "Suggested action"
 msgstr "Suggested action"
@@ -9112,6 +9304,10 @@ msgstr "Tagging {label}"
 #: src/components/activity/timeline/sentences.ts
 msgid "Tagging stopped on {label} — needs your decision"
 msgstr "Tagging stopped on {label} — needs your decision"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "tagging this many issues would go over the Comic Vine batch limit"
+msgstr "tagging this many issues would go over the Comic Vine batch limit"
 
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "Take me to the dashboard"
@@ -9179,6 +9375,10 @@ msgstr "The <0>i=</0> parameter of this indexer’s RSS URL. Leave as 1 unless y
 msgid "The action could not be applied."
 msgstr "The action could not be applied."
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "The add did not finish. See the server log for details."
+msgstr "The add did not finish. See the server log for details."
+
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "The address Comicarr can reach, including the port and any URL base."
 msgstr "The address Comicarr can reach, including the port and any URL base."
@@ -9186,6 +9386,10 @@ msgstr "The address Comicarr can reach, including the port and any URL base."
 #: src/components/activity/timeline/sentences.ts
 msgid "the archive wouldn't open"
 msgstr "the archive wouldn't open"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the auto-snatch script failed while retrieving a completed torrent"
+msgstr "the auto-snatch script failed while retrieving a completed torrent"
 
 #: src/lib/importPick.ts
 msgid "The best guess scored {best}%, under your {confidence_bar}% auto-import bar."
@@ -9198,6 +9402,10 @@ msgstr "The breakdown could not be loaded."
 #: src/components/releases/pullAttempts.ts
 msgid "The built-in release calendar could not be reached. It needs no setup, and Comicarr tries it again on the next refresh."
 msgstr "The built-in release calendar could not be reached. It needs no setup, and Comicarr tries it again on the next refresh."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the comic file wasn't found"
+msgstr "the comic file wasn't found"
 
 #: src/components/releases/MyReleasesView.tsx
 msgid "The comics pull list for this week isn’t available yet, so this shows your series’ own release dates. Some comics may be missing until it is."
@@ -9223,6 +9431,18 @@ msgstr "The connection was interrupted. No file was downloaded."
 msgid "The current log is kept as an archive. This page then shows only what happens from now on."
 msgstr "The current log is kept as an archive. This page then shows only what happens from now on."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the direct download failed or its file didn't pass the checks"
+msgstr "the direct download failed or its file didn't pass the checks"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the direct download hit an unexpected error"
+msgstr "the direct download hit an unexpected error"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the direct download stalled"
+msgstr "the direct download stalled"
+
 #: src/lib/healthBand.ts
 msgid "the download client is disabled"
 msgstr "the download client is disabled"
@@ -9243,6 +9463,10 @@ msgstr "the download directory is not reachable"
 msgid "the download failed"
 msgstr "the download failed"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the download failed, so Comicarr is searching for another copy"
+msgstr "the download failed, so Comicarr is searching for another copy"
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "The download folder is gone or outside your download folders. Search again, or use Import manually to choose another folder."
 msgstr "The download folder is gone or outside your download folders. Search again, or use Import manually to choose another folder."
@@ -9252,8 +9476,24 @@ msgid "the downloaded file failed its integrity check"
 msgstr "the downloaded file failed its integrity check"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the downloader accepted it without identifying it"
+msgstr "the downloader accepted it without identifying it"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the downloader no longer has this download"
+msgstr "the downloader no longer has this download"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the downloader rejected the submission"
+msgstr "the downloader rejected the submission"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the file carries no usable metadata"
 msgstr "the file carries no usable metadata"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the file is a RAR archive named .cbz — rename it to .cbr to tag it"
+msgstr "the file is a RAR archive named .cbz — rename it to .cbr to tag it"
 
 #: src/lib/importPick.ts
 msgid "The files name {years}, but {series} started in {year}. Files often carry the issue's cover year, so check it's the right volume."
@@ -9279,17 +9519,37 @@ msgstr "The import could not be queued."
 msgid "The issue is no longer in your library."
 msgstr "The issue is no longer in your library."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the issue isn't in the library"
+msgstr "the issue isn't in the library"
+
 #: src/pages/IssueDetailPage.tsx
 msgid "The last search found nothing for this issue."
 msgstr "The last search found nothing for this issue."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the metadata couldn't be written to the file"
+msgstr "the metadata couldn't be written to the file"
+
+#: src/components/import/LibraryImportStatus.tsx
+msgid "The metadata provider did not return this series."
+msgstr "The metadata provider did not return this series."
 
 #: src/components/queue/WantedPacingBanner.tsx
 msgid "The next round starts when the feeds bring something new. {fresh}"
 msgstr "The next round starts when the feeds bring something new. {fresh}"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the pack had no usable download link"
+msgstr "the pack had no usable download link"
+
 #: src/components/RouteLoader.tsx
 msgid "The page code did not load. Try again or choose another section."
 msgstr "The page code did not load. Try again or choose another section."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the refresh failed"
+msgstr "the refresh failed"
 
 #: src/components/ai/ChatMessage.tsx
 msgid "The response could not be completed."
@@ -9331,6 +9591,10 @@ msgstr "the selected log file"
 msgid "The selected release was handed to the configured download route."
 msgstr "The selected release was handed to the configured download route."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the series folder couldn't be scanned"
+msgstr "the series folder couldn't be scanned"
+
 #: src/components/releases/IndustryReleasesView.tsx
 #: src/components/releases/MangaAddDialog.tsx
 msgid "The series is being added to your library."
@@ -9347,6 +9611,18 @@ msgstr "The server took more than {seconds} seconds to answer. Try again."
 #: src/lib/shelf.ts
 msgid "The shelf could not be updated. Please try again."
 msgstr "The shelf could not be updated. Please try again."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the tagged file couldn't be copied to the library"
+msgstr "the tagged file couldn't be copied to the library"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent client no longer has this torrent"
+msgstr "the torrent client no longer has this torrent"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent's hash is invalid"
+msgstr "the torrent's hash is invalid"
 
 #: src/pages/SeriesDetailPage.tsx
 msgid "The Usenet download client is disabled. Choose one in Download client settings."
@@ -9436,6 +9712,10 @@ msgstr "This release comes from MangaUpdates, so Comicarr looks for the same ser
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "This repair owns the fence; wait for durable progress before another action."
 msgstr "This repair owns the fence; wait for durable progress before another action."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "this route can't resume after a restart"
+msgstr "this route can't resume after a restart"
 
 #: src/components/ErrorBoundary.tsx
 msgid "This screen needs a fresh start."
@@ -9563,9 +9843,17 @@ msgstr "Torrent"
 msgid "Torrent client"
 msgstr "Torrent client"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "torrent client was unreachable while the download was still in progress"
+msgstr "torrent client was unreachable while the download was still in progress"
+
 #: src/components/settings/SearchTab.tsx
 msgid "Torrent indexers"
 msgstr "Torrent indexers"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "torrent monitor hit an unexpected error on this download"
+msgstr "torrent monitor hit an unexpected error on this download"
 
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Torrent results come from a provider named Prowlarr. You can remove the separate Torznab indexers you copied from it."
@@ -9825,10 +10113,10 @@ msgstr "unknown"
 
 #: src/components/import/ConfidenceBadge.tsx
 #: src/components/import/ImportFileRow.tsx
+#: src/lib/issueLedger.ts
 #: src/lib/releaseState.ts
 #: src/lib/statusTone.ts
 #: src/pages/IssueDetailPage.tsx
-#: src/pages/SeriesDetailPage.tsx
 msgid "Unknown"
 msgstr "Unknown"
 
@@ -9911,6 +10199,10 @@ msgstr "Update check"
 #: src/components/ai/ChatActionCard.tsx
 msgid "Update failed"
 msgstr "Update failed"
+
+#: src/pages/SearchPage.tsx
+msgid "Update list"
+msgstr "Update list"
 
 #: src/lib/updateStatus.ts
 msgid "Update status is unavailable"
@@ -10146,7 +10438,7 @@ msgstr "Vol. {number}"
 msgid "Vol. {volume}"
 msgstr "Vol. {volume}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/issueLedger.ts
 msgid "Volume"
 msgstr "Volume"
 
@@ -10186,7 +10478,7 @@ msgstr "Waiting on your decision."
 
 #: src/components/queue/upcomingColumns.tsx
 #: src/components/releases/IndustryReleasesView.tsx
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Want"
 msgstr "Want"
 
@@ -10194,7 +10486,7 @@ msgstr "Want"
 msgid "Want {COMIC} {label}"
 msgstr "Want {COMIC} {label}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/components/series/IssueRow.tsx
 msgid "Want {rowLabel}"
 msgstr "Want {rowLabel}"
 
@@ -10214,6 +10506,7 @@ msgstr "wanted"
 #: src/components/series/MangaVolumes.tsx
 #: src/components/series/SeriesRowPopovers.tsx
 #: src/components/storyarcs/ArcIssueRow.tsx
+#: src/lib/issueLedger.ts
 #: src/lib/statusTone.ts
 #: src/pages/SeriesDetailPage.tsx
 #: src/pages/WantedPage.tsx

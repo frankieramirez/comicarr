@@ -235,7 +235,9 @@ def search_manga(name, limit=None, offset=None, sort=None):
         )
 
     has_next = "next" in paging
-    total_estimate = page_offset + len(comiclist) + (1 if has_next else 0)
+    # MAL gives no total. When it has more, count this page as full: entries filtered out above
+    # must not make it look like the last one.
+    total_estimate = page_offset + (page_limit + 1 if has_next else len(comiclist))
 
     search_duration = time.time() - search_start
     logger.info("[MAL] Search completed in %.2f seconds (%d results)" % (search_duration, len(comiclist)))

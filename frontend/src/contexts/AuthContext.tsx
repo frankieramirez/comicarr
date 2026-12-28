@@ -39,7 +39,6 @@ export function AuthProvider({ children }: AuthProviderProps) {
         const setupResult = await checkSetup({ initialLoad: true });
         if (setupResult.needs_setup) {
           setNeedsSetup(true);
-          setIsLoading(false);
           return;
         }
 
@@ -48,9 +47,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
           setUser({ username: result.username });
 
           try {
+            // The app waits for this answer. Acquisition health looks at the
+            // download folders, which may be on a share that does not answer.
             const diag = await apiRequest<StartupDiagnostics>(
               "GET",
-              "/api/system/diagnostics",
+              "/api/system/diagnostics?include_acquisition=false",
             );
             if (diag.db_empty && !diag.migration_dismissed) {
               setNeedsMigration(true);

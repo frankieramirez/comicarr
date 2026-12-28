@@ -27,9 +27,7 @@ import random
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from sqlalchemy import func, insert, select
-
-from comicarr.app.core import runtime
+from sqlalchemy import URL, create_engine, func, insert, select
 
 ADJECTIVES = (
     "Amber", "Broken", "Crimson", "Distant", "Electric", "Fallen", "Gilded", "Hollow", "Iron", "Jade",
@@ -356,7 +354,6 @@ def generate(root, seed=DEFAULT_SEED, spec=BENCHMARK, today=None):
     ``root/data`` holds ``comicarr.db`` and ``config.ini``; ``root/library``
     holds the one-byte files. ``root`` must be empty or absent.
     """
-    from comicarr.app.core import db
     from comicarr.app.core.schema import upgrade_database
     from comicarr.app.core.tables import activity_events, comics, issues, snatched, storyarcs, weekly
 
@@ -375,27 +372,29 @@ def generate(root, seed=DEFAULT_SEED, spec=BENCHMARK, today=None):
         # zero-byte files would never parse a name.
         (root / relative).write_bytes(b"\0")
 
-    runtime.current().data_dir = str(root / "data")
-    db.shutdown_engine()
-    engine = db.get_engine()
-    upgrade_database(engine)
-    with engine.begin() as conn:
-        conn.execute(insert(comics), rows["comics"])
-        conn.execute(insert(issues), rows["issues"])
-        conn.execute(insert(storyarcs), rows["storyarcs"])
-        conn.execute(insert(snatched), rows["snatched"])
-        conn.execute(insert(activity_events), rows["activity_events"])
-        conn.execute(insert(weekly), pull)
-    write_config(root)
+    # Generation owns this new file. Never consult the application's cached
+    # engine, DATABASE_URL or current config.
+    engine = create_engine(URL.create("sqlite", database=str(root / "data" / "comicarr.db")))
+    try:
+        upgrade_database(engine)
+        with engine.begin() as conn:
+            conn.execute(insert(comics), rows["comics"])
+            conn.execute(insert(issues), rows["issues"])
+            conn.execute(insert(storyarcs), rows["storyarcs"])
+            conn.execute(insert(snatched), rows["snatched"])
+            conn.execute(insert(activity_events), rows["activity_events"])
+            conn.execute(insert(weekly), pull)
+        write_config(root)
 
-    counts = {}
-    with engine.connect() as conn:
-        for table in (comics, issues, storyarcs, snatched, activity_events, weekly):
-            counts[table.name] = conn.execute(select(func.count()).select_from(table)).scalar_one()
-        counts["wanted"] = conn.execute(
-            select(func.count()).select_from(issues).where(issues.c.Status == "Wanted")
-        ).scalar_one()
-    db.shutdown_engine()
+        counts = {}
+        with engine.connect() as conn:
+            for table in (comics, issues, storyarcs, snatched, activity_events, weekly):
+                counts[table.name] = conn.execute(select(func.count()).select_from(table)).scalar_one()
+            counts["wanted"] = conn.execute(
+                select(func.count()).select_from(issues).where(issues.c.Status == "Wanted")
+            ).scalar_one()
+    finally:
+        engine.dispose()
     largest = max(rows["series"], key=lambda s: s["size"])
     summary = {
         "seed": seed,

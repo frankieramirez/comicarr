@@ -61,7 +61,6 @@ def handler_sigterm(signum, frame):
 
 def main():
 
-    # Fixed paths to comicarr
     if hasattr(sys, "frozen"):
         runtime.current().full_path = os.path.abspath(sys.executable)
     else:
@@ -83,11 +82,9 @@ def main():
     if not runtime.current().sys_encoding or runtime.current().sys_encoding in ("ANSI_X3.4-1968", "US-ASCII", "ASCII"):
         runtime.current().sys_encoding = "UTF-8"
 
-    # Set up and gather command line arguments
     parser = argparse.ArgumentParser(description="Automated Comic Book Downloader")
     subparsers = parser.add_subparsers(title="Subcommands", dest="maintenance")
 
-    # main parser
     parser.add_argument(
         "--log-level",
         dest="log_level",
@@ -206,7 +203,6 @@ def main():
 
     args = vars(parser.parse_args())
 
-    # these need to be set for things to register
     args_exportjson = args.get("exportjson")
     args_importdatabase = args.get("importdatabase")
     args_importjson = args.get("importjson")
@@ -288,11 +284,6 @@ def main():
         if resp["status"] == "success":
             print(
                 "%s[CAREPACKAGE] Successfully generated carepackage @ %s" % ("[MAINTENANCE-MODE]", resp["carepackage"])
-            )
-        else:
-            print(
-                "%s[CAREPACKAGE] Unable to generate carepackage. Error returned as : %s"
-                % ("[MAINTENANCE-MODE]", resp["carepackage"])
             )
         print("Exiting....")
         sys.exit()
@@ -386,13 +377,8 @@ def main():
     if runtime.current().maintenance is False:
         print("Initializing startup sequence....")
 
-    # try:
     lifecycle.initialize(runtime.current().config_file)
-    # except Exception as e:
-    #    print e
-    #    raise SystemExit('FATAL ERROR')
 
-    # check for clearprovidertable value after ini load
     if runtime.current().config.CLEAR_PROVIDER_TABLE is True:
         logger.info("[CLEAR_PROVIDER_TABLE] forcing over-ride value from config.ini")
         args_clearprovidertable = True
@@ -401,11 +387,9 @@ def main():
     if runtime.current().maintenance is False:
         filechecker.validateAndCreateDirectory(runtime.current().data_dir, True, dmode="DATA")
 
-        # Make sure the data directory is writeable
         if not os.access(runtime.current().data_dir, os.W_OK):
             raise SystemExit("Cannot write to the data directory: " + runtime.current().data_dir + ". Exiting...")
 
-    # backup the db and configs before they load.
     if (backup is True and any([backup_cfg is True, backup_db is True])) or runtime.current().config.BACKUP_ON_START:
         if runtime.current().config.BACKUP_ON_START:
             backup_cfg = True
@@ -430,7 +414,6 @@ def main():
         if successes:
             logger.info("[AUTO-BACKUP] Successful backup of %s files [%s]" % (len(successes), successes))
 
-    # Rename the main thread
     threading.current_thread().name = "MAIN"
 
     if runtime.current().daemon:
@@ -447,7 +430,6 @@ def main():
                 args_importstatus is True,
                 args_fixslashes is True,
                 args_clearprovidertable is True,
-                args_carepackage is True,
             ]
         )
     ):
@@ -477,13 +459,11 @@ def main():
                     sys.exit("%s Comicarr failed to update: %s" % (loggermode, e))
 
             elif args_importdatabase:
-                # for attempted db import.
                 maintenance_path = args_importdatabase
                 logger.info("%s db path accepted as %s" % (loggermode, maintenance_path))
                 di = maintenance.Maintenance("database-import", file=maintenance_path)
                 di.database_import()
             elif args_importjson:
-                # for attempted file re-import (json format)
                 maintenance_path = args_importjson
                 logger.info(
                     "%s file indicated as being in json format - path accepted as %s" % (loggermode, maintenance_path)
@@ -491,7 +471,6 @@ def main():
                 ij = maintenance.Maintenance("json-import", file=maintenance_path)
                 ij.json_import()
             elif args_exportjson:
-                # for export of db comicid's in json format
                 maintenance_path = args_exportjson
                 logger.info(
                     "%s file indicated as being written to json format - destination accepted as %s"
@@ -500,12 +479,10 @@ def main():
                 ej = maintenance.Maintenance("json-export", output=maintenance_path)
                 ej.json_export()
             elif args_fixslashes:
-                # for running the fix slashes on the db manually
                 logger.info("%s method indicated as fix slashes" % loggermode)
                 fs = maintenance.Maintenance("fixslashes")
                 fs.fix_slashes()
             elif args_clearprovidertable:
-                # for running the clearprovidertable on the db manually
                 logger.info("%s method indicated as fix clearprovidertable" % loggermode)
                 fs = maintenance.Maintenance("clearprovidertable")
                 fs.clear_provider_table()
@@ -518,14 +495,12 @@ def main():
 
         lifecycle.shutdown(restart=restart_method, maintenance=True)
 
-    # Force the http port if neccessary
     if args_port > 0:
         http_port = args_port
         logger.info("Starting Comicarr on forced port: %i" % http_port)
     else:
         http_port = int(runtime.current().config.HTTP_PORT)
 
-    # Generate setup token if first-run setup is needed
     if not runtime.current().config.HTTP_USERNAME or not runtime.current().config.HTTP_PASSWORD:
         import secrets
 
@@ -534,8 +509,6 @@ def main():
         runtime.current().setup_token = secrets.token_urlsafe(32)
         system_service.announce_setup_token(runtime.current().setup_token)
 
-    # check for version here after web server initialized so it doesn't try to repeatidly hit github
-    # for version info if it's already running
     versioncheck.versionload()
 
     from comicarr.app.system.dependency_check import RuntimeCapabilityDiagnostics
@@ -552,8 +525,8 @@ def main():
     if runtime.current().config.LAUNCH_BROWSER and not args_nolaunch:
         lifecycle.launch_browser(runtime.current().config.HTTP_HOST, http_port, runtime.current().config.HTTP_ROOT)
 
-    # Start the background threads
     lifecycle.start(ctx)
+    lifecycle.start_remote_checks()
 
     # Register the SIGTERM handler before startup replay: replay_pipeline()
     # below can spend real time probing downloaders and inline-redriving PP,
@@ -569,6 +542,8 @@ def main():
     # longer ciphertext), and before uvicorn.run() (workers are already running
     # so re-enqueued/STILL items are picked up by the live monitors). Idempotent
     # and re-runnable; a per-row failure is logged and skipped, never fatal.
+    # The wait for torrent and usenet clients is limited: an unreachable client
+    # must not keep the web server from starting.
     try:
         from comicarr.app.downloads import recovery
 
@@ -578,7 +553,9 @@ def main():
                 % runtime.current().acquisition_block_reason
             )
         else:
-            recovery.replay_pipeline()
+            recovery.replay_pipeline(
+                client_seconds=recovery.STARTUP_CLIENT_SECONDS if runtime.current().config.POST_PROCESSING else None
+            )
     except Exception as e:
         logger.error("[RECOVERY] Startup replay raised — continuing startup (resumable next start): %s" % e)
 

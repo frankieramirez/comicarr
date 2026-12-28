@@ -19,19 +19,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWLIST_PATH = ROOT / "scripts" / "support_bundle_legacy_terms_allowlist.txt"
 
-# User-facing / documentation surfaces and source trees.
-SCAN_GLOBS = (
-    ".github/**/*",
-    "SECURITY.md",
-    "CONTRIBUTING.md",
-    "README.md",
-    "CONTEXT.md",
-    "docs/**/*",
-    "frontend/src/**/*",
-    "comicarr/**/*",
-    "tests/**/*",
-    "scripts/**/*",
-)
 
 SKIP_DIR_NAMES = {
     ".git",

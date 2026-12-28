@@ -21,6 +21,7 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+import qbittorrentapi
 
 from comicarr.app.core import runtime
 from comicarr.app.downloads.torrent.clients import qbittorrent
@@ -67,8 +68,6 @@ def _handler(state):
             if path.endswith("torrents/files"):
                 return self._send(200, json.dumps([{"name": "Absolute Wonder Woman 001.cbz"}]), "application/json")
             return self._send(404, "")
-
-        do_POST_body = None
 
         def do_POST(self):
             path = urlparse(self.path).path
@@ -218,3 +217,115 @@ def test_torrent_missing_after_add_reports_clear_error(config, monkeypatch):
     result = adapter.load_torrent(MAGNET)
 
     assert result == {"status": False, "error": "Torrent not found on qBittorrent after adding it"}
+
+
+class _Clock:
+    """Time that only passes when the code waits, or when a slow client answers."""
+
+    def __init__(self):
+        self.now = 100.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class _ScriptedClient:
+    """Answers ``torrents_files`` from ``answers`` in order; the last one repeats."""
+
+    def __init__(self, clock, answers, seconds_per_answer=0):
+        self.clock = clock
+        self.answers = answers
+        self.seconds_per_answer = seconds_per_answer
+        self.asked = []
+        self.present = False
+
+    def torrents_add(self, **_kwargs):
+        self.present = True
+
+    def torrents_properties(self, torrent_hash):
+        if not self.present:
+            raise qbittorrentapi.NotFound404Error()
+        return {"save_path": "/downloads", "total_size": 1, "addition_date": 0}
+
+    def torrents_files(self, torrent_hash):
+        self.clock.now += self.seconds_per_answer
+        self.asked.append(self.clock.now)
+        answer = self.answers[min(len(self.asked), len(self.answers)) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+FILES = [{"name": "Absolute Wonder Woman 001.cbz"}]
+
+
+def _grab(monkeypatch, answers, **kwargs):
+    """Add ``MAGNET``; returns the result, the seconds it took and the client."""
+    clock = _Clock()
+    monkeypatch.setattr(qbittorrent, "time", clock)
+    adapter = qbittorrent.TorrentClient()
+    adapter.client = _ScriptedClient(clock, answers, **kwargs)
+    adapter.conn = adapter
+    result = adapter.load_torrent(MAGNET)
+    return result, clock.now - 100, adapter.client
+
+
+def test_an_add_ends_once_the_files_are_listed(config, monkeypatch):
+    result, waited, client = _grab(monkeypatch, [FILES])
+
+    assert result["files"] == FILES
+    assert result["name"] == FILES[0]["name"]
+    assert waited == qbittorrent.ADD_POLL
+    assert len(client.asked) == 2  # once to wait, once to read
+
+
+def test_an_add_waits_for_a_torrent_that_is_not_listed_or_has_no_files_yet(config, monkeypatch):
+    missing = qbittorrentapi.NotFound404Error()
+
+    result, waited, _ = _grab(monkeypatch, [missing, missing, [], [], FILES])
+
+    assert result["files"] == FILES
+    assert waited == 5 * qbittorrent.ADD_POLL
+
+
+def test_a_magnet_without_metadata_is_added_after_five_seconds_as_before(config, monkeypatch):
+    result, waited, client = _grab(monkeypatch, [[]])
+
+    assert result["status"] is True
+    assert result["files"] == []
+    assert result["name"] == result["folder"] == "/downloads"
+    assert waited == 5
+    assert len(client.asked) <= qbittorrent.ADD_CHECKS
+
+
+@pytest.mark.parametrize(
+    "error",
+    [qbittorrentapi.LoginFailed(), qbittorrentapi.Conflict409Error(), qbittorrentapi.APIConnectionError()],
+    ids=["login-refused", "conflict", "connection-refused"],
+)
+def test_an_unexpected_answer_is_not_asked_for_again(config, monkeypatch, error):
+    """Each question with an expired session is a login, and qBittorrent bans after five that fail."""
+    result, waited, client = _grab(monkeypatch, [error, FILES])
+
+    assert result["files"] == FILES
+    assert waited == 5
+    assert len(client.asked) == 2
+
+
+def test_a_slow_client_is_not_asked_after_five_seconds(config, monkeypatch):
+    result, _, client = _grab(monkeypatch, [[]], seconds_per_answer=1)
+
+    assert result["status"] is True
+    assert len(client.asked) == 5  # four checks in five seconds, then the read
+
+
+def test_a_client_that_stops_answering_fails_the_add_after_one_question(config, monkeypatch):
+    """The question has already waited out the client's timeout; a second one would double it."""
+    result, waited, client = _grab(monkeypatch, [qbittorrentapi.APIConnectionError()], seconds_per_answer=60)
+
+    assert result["status"] is False
+    assert waited == 60 + qbittorrent.ADD_POLL
+    assert len(client.asked) == 1

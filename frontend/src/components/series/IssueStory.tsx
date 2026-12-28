@@ -174,7 +174,6 @@ export default function IssueStory({
   });
   const events = (timeline.data?.pages ?? [])
     .flatMap((page) => page.results)
-    .slice()
     .reverse();
   const lastSearch = events.reduce<TimelineEvent["event_id"] | null>(
     (found, event) => (event.activity === "search" ? event.event_id : found),
@@ -206,15 +205,8 @@ export default function IssueStory({
               event.reason_code,
               event.reason_detail,
             );
-            // The timeline lexicon is short; the server's attention copy
-            // names this issue's own failure better than "something went
-            // wrong".
             const summarised = event.event_id === lastSearch && !!search;
-            const detail = summarised
-              ? { ...line, detail: "" }
-              : line.rawCode && cause?.base_reason === line.rawCode
-                ? { ...line, phrase: cause.reason_phrase }
-                : line;
+            const detail = summarised ? { ...line, detail: "" } : line;
             return (
               <li
                 key={event.event_id}

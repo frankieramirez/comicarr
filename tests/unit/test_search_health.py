@@ -20,8 +20,9 @@ from comicarr.app.acquisition.runs import RunLedger
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import metadata
-from comicarr.app.search import health
+from comicarr.app.search import health, routes
 from comicarr.app.search import service as search_service
+from tests.query_count import count_statements
 
 
 @pytest.fixture(autouse=True)
@@ -382,6 +383,81 @@ def test_route_outcome_round_trips_sanitized_failure_history(tmp_path):
     assert result["routes"]["nzb"]["blocked"] is True
     assert result["routes"]["nzb"]["reason"] == "providers_temporarily_blocked"
     assert "secret" not in result["routes"]["nzb"]["last_error"]
+
+
+def _second_indexer(config):
+    config.EXTRA_NEWZNABS.append(["Second", "https://second.test", "1", "key", "", "1"])
+    return config
+
+
+def _nzb_after(config, *sites):
+    """The Usenet route once a search has blocked ``sites``, as ``disable_provider`` saves it."""
+    resume = time.time() + 60
+    return health.build_route_readiness(
+        config,
+        provider_blocklist=[{"site": site, "resume": resume} for site in sites],
+        route_history={"nzb": {"next_run_timestamp": resume, "last_error": "Connection Refused."}},
+    )["nzb"]
+
+
+def test_one_dead_indexer_does_not_close_the_route_of_the_others(tmp_path):
+    config = _second_indexer(_config(tmp_path))
+
+    one = _nzb_after(config, "Indexer (newznab)")
+    both = _nzb_after(config, "Indexer (newznab)", "Second (newznab)")
+
+    assert (one["ready"], one["reason"]) == (True, "ready")
+    assert [item["blocked"] for item in one["providers"]] == [True, False]
+    assert (both["ready"], both["reason"]) == (False, "providers_temporarily_blocked")
+
+
+@pytest.mark.parametrize("site", ("Torrents (torznab)", "DDL"))
+def test_a_dead_torrent_indexer_or_getcomics_does_not_close_usenet(tmp_path, site):
+    """Both are booked on the Usenet route, because their label names no other one."""
+    route = _nzb_after(_config(tmp_path), site)
+
+    assert (route["ready"], route["blocked"]) == (True, False)
+
+
+def test_the_only_indexer_still_closes_its_route(tmp_path):
+    assert _nzb_after(_config(tmp_path), "Indexer (newznab)")["reason"] == "providers_temporarily_blocked"
+
+
+def test_after_a_restart_a_saved_block_only_closes_a_route_with_one_indexer(tmp_path):
+    config = _config(tmp_path)
+
+    alone = _nzb_after(config)
+    shared = _nzb_after(_second_indexer(config))
+
+    assert (alone["ready"], alone["reason"]) == (False, "providers_temporarily_blocked")
+    assert (shared["ready"], shared["blocked"]) == (True, False)
+
+
+def test_route_precheck_skips_summaries_and_rechecks_maintenance(tmp_path, monkeypatch):
+    ctx = SimpleNamespace(config=_config(tmp_path), provider_blocklist=[])
+    engine = get_engine()
+    RunLedger(engine).create_run("recent", command_kind="search", trigger="scheduler")
+    health.record_worker_heartbeat("search", state="idle", engine=engine)
+    health.record_route_outcome("nzb", success=False, blocked_until=time.time() + 60, engine=engine)
+
+    full = routes.route_health(ctx)
+    assert full["success"] is True
+    assert full["health"]["acquisition"]["search"]["run_id"] == "recent"
+    assert full["health"]["workers"]["search"]["state"] == "idle"
+    assert full["routes"]["nzb"]["blocked"] is True
+    with count_statements(engine) as reads:
+        check = routes.route_health(ctx, routes_only=True)
+    assert check["success"] is True
+    assert check["routes"] == full["routes"]
+    assert reads.count <= 5
+
+    monkeypatch.setattr(runtime.current(), "acquisition_workers_blocked", True)
+    monkeypatch.setattr(runtime.current(), "acquisition_block_reason", "persistent_maintenance")
+    with count_statements(engine) as reads:
+        blocked = search_service.search_issue(ctx, "1001")
+    assert blocked["status"] == "blocked"
+    assert blocked["error"] == "persistent_maintenance"
+    assert reads.count <= 5
 
 
 def test_provider_service_preserves_list_shape_and_exposes_full_health_separately(monkeypatch):

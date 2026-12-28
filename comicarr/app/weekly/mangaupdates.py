@@ -176,16 +176,16 @@ def _series_entry(record, now):
     }
 
 
-def _fetch_releases():
-    rows, page = [], 1
-    while page <= MAX_RELEASE_PAGES:
+def _release_pages():
+    """Yield the recent releases one page at a time."""
+    seen = 0
+    for page in range(1, MAX_RELEASE_PAGES + 1):
         payload = _request("GET", "/releases/days", params={"include_metadata": "true", "page": page})
         results = payload.get("results") or []
-        rows.extend(results)
-        if not results or len(rows) >= int(payload.get("total_hits") or 0):
+        yield results
+        seen += len(results)
+        if not results or seen >= int(payload.get("total_hits") or 0):
             break
-        page += 1
-    return rows
 
 
 def _fetch_popular(now):
@@ -226,27 +226,49 @@ def _release_entry(result):
     }
 
 
+def _save_progress(data):
+    """Show what a running refresh has so far.
+
+    ``fetched_at`` is still the last complete refresh, so a refresh that stops
+    half way is tried again. Readers get their own copy, because the refresh
+    goes on changing ``data``.
+    """
+    try:
+        _save({**data, "releases": dict(data["releases"]), "series": dict(data["series"])})
+    except OSError as e:
+        # The save at the end of the refresh decides whether it worked.
+        logger.fdebug("[MANGAUPDATES] Could not save the releases read so far: %s" % e)
+
+
 def refresh(now=None, today=None):
     """Fetch releases, popularity and missing series details into the cache.
 
     Raises :class:`SourceError` when MangaUpdates cannot be reached; the
-    cache keeps what it had.
+    cache keeps what it had, plus the releases read before the failure when
+    it never had a complete list.
     """
     now = now if now is not None else time.time()
     today = today or datetime.date.today()
     with _REFRESH_LOCK:
         data = json.loads(json.dumps(load()))
         releases = data["releases"]
-        for result in _fetch_releases():
-            entry = _release_entry(result)
-            if entry:
-                releases[entry[0]] = entry[1]
+        first_refresh = data["fetched_at"] is None
+        for page, results in enumerate(_release_pages()):
+            for result in results:
+                entry = _release_entry(result)
+                if entry:
+                    releases[entry[0]] = entry[1]
+            if page == 0:
+                # Releases shows only popular series by default, so their ranks come
+                # early. One page goes first: it tells whether MangaUpdates answers.
+                ranks, popular_series = _fetch_popular(now)
+                data["popular"] = ranks
+                data["series"].update(popular_series)
+            # An older list stays as it is until every page is in.
+            if first_refresh:
+                _save_progress(data)
         cutoff = (today - datetime.timedelta(days=KEEP_DAYS)).isoformat()
         data["releases"] = releases = {key: row for key, row in releases.items() if row.get("date", "") >= cutoff}
-
-        ranks, popular_series = _fetch_popular(now)
-        data["popular"] = ranks
-        data["series"].update(popular_series)
 
         # Newest releases first, so a capped run covers this week before older ones.
         missing = []
@@ -256,6 +278,9 @@ def refresh(now=None, today=None):
             if series_id in missing or (known and now - float(known.get("fetched_at") or 0) < SERIES_TTL_SECONDS):
                 continue
             missing.append(series_id)
+        if missing:
+            # The lookups only add types and covers, and take minutes.
+            _save_progress(data)
         looked_up = 0
         for series_id in missing[:DETAIL_LOOKUPS_PER_REFRESH]:
             try:

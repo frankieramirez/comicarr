@@ -48,6 +48,7 @@ import {
 import { DataTableFooter } from "@/components/data-table/DataTableFooter";
 import { useTableUrlStore } from "@/components/data-table/tableUrlStore";
 import {
+  COVER_WIDTH,
   getProgressPercentage,
   getProgressCategory,
   seriesCoverSrc,
@@ -347,26 +348,24 @@ export default function SeriesTable({
           />
         </div>
 
-        <div className="contents">
-          <SeriesFilters
-            hasMagazines={hasMagazines}
-            typeFilter={typeFilter}
-            progressFilter={progressFilter}
-            statusFilter={statusFilter}
-            typeCounts={typeCounts}
-            onTypeChange={(value) =>
-              setParams({ type: value === "all" ? null : value })
-            }
-            onProgressChange={(value) =>
-              setParams({ progress: value === "all" ? null : value })
-            }
-            onStatusChange={(value) =>
-              setParams({ status: value === "all" ? null : value })
-            }
-            resultCount={totalFiltered}
-            sortLabel={sortLabel}
-          />
-        </div>
+        <SeriesFilters
+          hasMagazines={hasMagazines}
+          typeFilter={typeFilter}
+          progressFilter={progressFilter}
+          statusFilter={statusFilter}
+          typeCounts={typeCounts}
+          onTypeChange={(value) =>
+            setParams({ type: value === "all" ? null : value })
+          }
+          onProgressChange={(value) =>
+            setParams({ progress: value === "all" ? null : value })
+          }
+          onStatusChange={(value) =>
+            setParams({ status: value === "all" ? null : value })
+          }
+          resultCount={totalFiltered}
+          sortLabel={sortLabel}
+        />
 
         <div
           role="group"
@@ -766,7 +765,7 @@ interface CoverThumbProps {
 }
 
 function CoverThumb({ comicId, alt }: CoverThumbProps) {
-  const src = seriesCoverSrc(comicId);
+  const src = seriesCoverSrc(comicId, COVER_WIDTH.ROW);
   const [erroredSrc, setErroredSrc] = useState<string | null>(null);
   const errored = erroredSrc !== null && erroredSrc === src;
 

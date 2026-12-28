@@ -16,7 +16,6 @@ import type { Comic, Issue, WantedIssue, SeriesStatus } from "@/types";
 interface MockCover {
   id: string;
   title: string;
-  author: string;
   publisher: string;
   year: number;
   kind: "comic" | "manga";
@@ -26,14 +25,12 @@ interface MockCover {
   total: number;
   status: SeriesStatus;
   description: string;
-  genres: string[];
 }
 
 const COVERS: MockCover[] = [
   {
     id: "absolute-flash",
     title: "Absolute Flash",
-    author: "Jeff Lemire",
     publisher: "DC Comics",
     year: 2024,
     kind: "comic",
@@ -44,12 +41,10 @@ const COVERS: MockCover[] = [
     status: "Active",
     description:
       "The Scarlet Speedster reinvented from the ground up — without the Justice League, without S.T.A.R. Labs, without a safety net.",
-    genres: ["Superhero", "Ongoing", "DC-Absolute"],
   },
   {
     id: "ultimate-wolverine",
     title: "Ultimate Wolverine",
-    author: "Christopher Cantwell",
     publisher: "Marvel Comics",
     year: 2024,
     kind: "comic",
@@ -60,12 +55,10 @@ const COVERS: MockCover[] = [
     status: "Active",
     description:
       "Logan wakes in a broken Ultimate universe with no memory, no home, and a whole lot of rage.",
-    genres: ["Superhero", "Ongoing", "Ultimate"],
   },
   {
     id: "tmnt",
     title: "Teenage Mutant Ninja Turtles",
-    author: "Jason Aaron",
     publisher: "IDW",
     year: 2023,
     kind: "comic",
@@ -76,12 +69,10 @@ const COVERS: MockCover[] = [
     status: "Active",
     description:
       "A new era for the turtles, beginning in the aftermath of the Armageddon Game.",
-    genres: ["Action", "Ongoing"],
   },
   {
     id: "transformers",
     title: "Transformers",
-    author: "Daniel Warren Johnson",
     publisher: "Image Comics",
     year: 2024,
     kind: "comic",
@@ -92,12 +83,10 @@ const COVERS: MockCover[] = [
     status: "Active",
     description:
       "Energon Universe — Optimus Prime crashes into 1980s Earth with the Decepticons already on his tail.",
-    genres: ["Sci-Fi", "Action", "Energon Universe"],
   },
   {
     id: "absolute-batman",
     title: "Absolute Batman",
-    author: "Scott Snyder",
     publisher: "DC Comics",
     year: 2024,
     kind: "comic",
@@ -108,12 +97,10 @@ const COVERS: MockCover[] = [
     status: "Active",
     description:
       "Without his parents' money, mansion, or butler — how does Bruce Wayne become the Batman?",
-    genres: ["Superhero", "Dark", "DC-Absolute"],
   },
   {
     id: "20cb",
     title: "20th Century Boys",
-    author: "Naoki Urasawa",
     publisher: "Viz",
     year: 1999,
     kind: "manga",
@@ -124,12 +111,10 @@ const COVERS: MockCover[] = [
     status: "Active",
     description:
       "A childhood prophecy returns to haunt Kenji Endo when the world starts ending on his birthday.",
-    genres: ["Thriller", "Mystery"],
   },
   {
     id: "chainsaw",
     title: "Chainsaw Man",
-    author: "Tatsuki Fujimoto",
     publisher: "Viz",
     year: 2018,
     kind: "manga",
@@ -140,12 +125,10 @@ const COVERS: MockCover[] = [
     status: "Active",
     description:
       "A young devil hunter with a chainsaw heart fights demons for rent money — and occasionally, love.",
-    genres: ["Action", "Horror", "Shonen"],
   },
   {
     id: "fujimoto",
     title: "17-21: Fujimoto Tatsuki Tanpenshuu",
-    author: "Tatsuki Fujimoto",
     publisher: "Viz",
     year: 2014,
     kind: "manga",
@@ -155,12 +138,10 @@ const COVERS: MockCover[] = [
     total: 1,
     status: "Active",
     description: "Short works by Fujimoto, collected.",
-    genres: ["Anthology"],
   },
   {
     id: "monster",
     title: "Monster",
-    author: "Naoki Urasawa",
     publisher: "Viz",
     year: 1994,
     kind: "manga",
@@ -171,12 +152,10 @@ const COVERS: MockCover[] = [
     status: "Active",
     description:
       "Dr. Tenma saves a boy's life — and spends the next decade learning why he shouldn't have.",
-    genres: ["Thriller", "Psychological"],
   },
   {
     id: "ark-m",
     title: "Absolute Batman: Ark-M",
-    author: "Dan Watters",
     publisher: "DC Comics",
     year: 2026,
     kind: "comic",
@@ -187,12 +166,10 @@ const COVERS: MockCover[] = [
     status: "Active",
     description:
       "A one-shot tie-in to Absolute Batman exploring the Ark-M facility.",
-    genres: ["Superhero", "One-Shot"],
   },
   {
     id: "annual-25",
     title: "Absolute Batman 2025 Annual",
-    author: "Various",
     publisher: "DC Comics",
     year: 2025,
     kind: "comic",
@@ -202,12 +179,10 @@ const COVERS: MockCover[] = [
     total: 1,
     status: "Active",
     description: "Absolute Batman annual — multiple stories, one volume.",
-    genres: ["Superhero", "Anthology"],
   },
   {
     id: "21cb",
     title: "21st Century Boys",
-    author: "Naoki Urasawa",
     publisher: "Viz",
     year: 2006,
     kind: "manga",
@@ -217,7 +192,6 @@ const COVERS: MockCover[] = [
     total: 2,
     status: "Active",
     description: "The two-volume sequel wrapping up 20th Century Boys.",
-    genres: ["Thriller", "Sequel"],
   },
 ];
 
@@ -1347,9 +1321,6 @@ export function mockApiResponse(
     mockAuthenticated = false;
     return { success: true };
   }
-  if (m === "GET" && url === "/api/migration/check") {
-    return { needs_migration: false };
-  }
   if (m === "GET" && url === "/api/system/diagnostics") {
     return { db_empty: false, migration_dismissed: true };
   }
@@ -1580,16 +1551,7 @@ export function mockApiResponse(
       member_count,
       newest_updated_at: "2026-11-11 09:00:00",
       oldest_updated_at: "2026-11-10 09:00:00",
-      stage: "failed",
       available_actions,
-      members: Array.from({ length: member_count }, (_, i) => ({
-        release_key: `${comicid}-rk-${i}`,
-        issue_label: `${series_label} #${i + 1}`,
-        issueid: `${comicid}-iss-${i}`,
-        stage: "failed",
-        available_actions,
-        updated_date: "2026-11-11 09:00:00",
-      })),
     });
     // Shaped like the v2 dashboard design: 13 series, 49 issues, three
     // causes on show and the rest folded into one line.
@@ -2352,11 +2314,6 @@ export function mockApiResponse(
     const detail = seriesDetail(detailMatch[1]);
     if (detail) return detail;
     return null;
-  }
-
-  const issuesMatch = url.match(/^\/api\/series\/([^/]+)\/issues$/);
-  if (m === "GET" && issuesMatch) {
-    return issuesFor(issuesMatch[1]);
   }
 
   const artMatch = url.match(/^\/api\/metadata\/art\/([^/]+)$/);

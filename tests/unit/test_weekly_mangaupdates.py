@@ -10,6 +10,7 @@
 """Weekly manga, manhwa and manhua releases from MangaUpdates (#1383)."""
 
 import datetime
+import json
 import threading
 from types import SimpleNamespace
 
@@ -20,6 +21,7 @@ from comicarr.app.core import db, runtime, workers
 from comicarr.app.core.tables import comics, issues, metadata
 from comicarr.app.weekly import mangaupdates
 from comicarr.app.weekly import service as weekly_service
+from tests.query_count import count_statements
 
 # Saturday closing the Sunday-based week of 2026-11-08 to 2026-11-14.
 TODAY = datetime.date(2026, 11, 14)
@@ -161,6 +163,125 @@ def test_failed_refresh_keeps_the_cache(cache_dir, monkeypatch):
     assert len(mangaupdates.load()["releases"]) == 6
 
 
+def _spy(monkeypatch, api, seen):
+    """Record what Releases would read just before each request of a refresh."""
+
+    def request(method, path, **kwargs):
+        data = mangaupdates.load()
+        ranked = {row["COMIC"] for row in mangaupdates.week_rows("2026-11-08", "2026-11-14") if row["popular_rank"]}
+        seen.append((path, len(data["releases"]), ranked, data["fetched_at"]))
+        return api(method, path, **kwargs)
+
+    monkeypatch.setattr(mangaupdates, "_request", request)
+
+
+def test_first_refresh_shows_popular_releases_after_the_first_page(cache_dir, monkeypatch):
+    seen = []
+    _spy(monkeypatch, _api(), seen)
+
+    mangaupdates.refresh(now=NOW, today=TODAY)
+
+    assert [path for path, *_ in seen] == [
+        "/releases/days",
+        "/series/search",
+        "/releases/days",
+        "/releases/days",
+        "/series/30",
+        "/series/20",
+        "/series/40",
+    ]
+    # Page by page, and all of them before the slow lookups start.
+    assert [count for _, count, *_ in seen] == [0, 0, 2, 4, 6, 6, 6]
+    assert [ranked for _, _, ranked, _ in seen][2:] == [{"Popular Manhwa"}] * 5
+    # Nothing counts as fresh until the refresh is complete.
+    assert {fetched_at for *_, fetched_at in seen} == {None}
+    assert mangaupdates.load()["fetched_at"] == NOW
+
+
+def test_a_refresh_never_shrinks_an_older_list(cache_dir, monkeypatch):
+    monkeypatch.setattr(mangaupdates, "_request", _api())
+    mangaupdates.refresh(now=NOW, today=TODAY)
+    api = _api()
+    api.releases = [_release(9, 50, "New Manga", "1", "2026-11-14")] + api.releases[:3]
+    api.popular = [_series(20, "Quiet Manga", "Manga")]
+    seen = []
+    _spy(monkeypatch, api, seen)
+
+    data = mangaupdates.refresh(now=NOW + 1, today=TODAY)
+
+    # The old list and its ranks stay together until every page is in.
+    assert [row[1:3] for row in seen[:-1]] == [(6, {"Popular Manhwa"})] * (len(seen) - 1)
+    assert seen[-1] == ("/series/50", 7, {"Quiet Manga"}, NOW)
+    assert len(data["releases"]) == 7
+
+
+def test_an_interrupted_first_refresh_keeps_its_rows_and_is_retried(cache_dir, monkeypatch):
+    api = _api()
+
+    def drops_on_page_two(method, path, *, params=None, body=None):
+        if params and params["page"] == 2:
+            raise mangaupdates.SourceError("unreachable")
+        return api(method, path, params=params, body=body)
+
+    monkeypatch.setattr(mangaupdates, "_request", drops_on_page_two)
+    with pytest.raises(mangaupdates.SourceError):
+        mangaupdates.refresh(now=NOW, today=TODAY)
+
+    # As after a restart: only the file is left.
+    monkeypatch.setattr(mangaupdates, "_cache", {"path": None, "mtime": None, "data": None})
+    assert [row["COMIC"] for row in mangaupdates.week_rows("2026-11-08", "2026-11-14")] == ["Popular Manhwa"]
+    ran = threading.Event()
+    monkeypatch.setattr(mangaupdates, "_run_refresh", ran.set)
+    monkeypatch.setattr(workers, "_runtime_registry", workers.BackgroundWorkerRegistry)
+    assert mangaupdates.ensure_fresh(now=NOW + 1) == "refreshing"
+    assert ran.wait(5)
+
+
+def test_an_outage_costs_one_request(cache_dir, monkeypatch):
+    calls = []
+
+    def down(method, path, **_kwargs):
+        calls.append(path)
+        raise mangaupdates.SourceError("unreachable")
+
+    monkeypatch.setattr(mangaupdates, "_request", down)
+    with pytest.raises(mangaupdates.SourceError):
+        mangaupdates.refresh(now=NOW, today=TODAY)
+
+    assert calls == ["/releases/days"]
+
+
+def test_a_failed_save_on_the_way_does_not_stop_the_refresh(cache_dir, monkeypatch):
+    save = mangaupdates._save
+
+    def locked_until_complete(data):
+        if data["fetched_at"] is None:
+            raise PermissionError("in use")
+        save(data)
+
+    monkeypatch.setattr(mangaupdates, "_request", _api())
+    monkeypatch.setattr(mangaupdates, "_save", locked_until_complete)
+
+    mangaupdates.refresh(now=NOW, today=TODAY)
+
+    assert len(mangaupdates.load()["releases"]) == 6
+
+
+def test_saved_progress_does_not_change_under_a_reader(cache_dir, monkeypatch):
+    api = _api()
+    held = []
+
+    def request(method, path, **kwargs):
+        data = mangaupdates.load()
+        held.append((data, json.dumps(data)))
+        return api(method, path, **kwargs)
+
+    monkeypatch.setattr(mangaupdates, "_request", request)
+    mangaupdates.refresh(now=NOW, today=TODAY)
+
+    assert all(json.dumps(data) == before for data, before in held)
+
+
 def test_ensure_fresh_starts_one_background_refresh(cache_dir, monkeypatch):
     started = threading.Event()
     release = threading.Event()
@@ -209,6 +330,19 @@ def library_db(cache_dir, monkeypatch):
     metadata.create_all(engine)
     yield engine
     db.shutdown_engine()
+
+
+@pytest.mark.parametrize("status", ["ok", "refreshing"])
+def test_empty_manga_week_keeps_source_state_without_reading_the_library(library_db, monkeypatch, status):
+    monkeypatch.setattr(mangaupdates, "ensure_fresh", lambda force=False: status)
+    monkeypatch.setitem(mangaupdates._state, "last_error", "previous error")
+    window = weekly_service.week_window(today=TODAY)
+
+    with count_statements(library_db) as queries:
+        manga = weekly_service._manga_week(window)
+
+    assert manga == {"status": status, "rows": [], "error": "previous error", "popular_rank": mangaupdates.POPULAR_RANK}
+    assert queries.count == 0
 
 
 def test_manga_rows_match_library_series_and_chapters(library_db, monkeypatch):

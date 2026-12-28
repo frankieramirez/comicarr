@@ -16,26 +16,24 @@ from comicarr.app.core.tables import comics as t_comics
 from comicarr.app.core.tables import issues as t_issues
 from comicarr.app.core.tables import weekly as t_weekly
 
+_WEEKLY_RELEASES = select(
+    t_weekly.c.COMIC,
+    t_weekly.c.ISSUE,
+    t_weekly.c.PUBLISHER,
+    t_weekly.c.SHIPDATE,
+    t_weekly.c.STATUS,
+    t_weekly.c.ComicID,
+    t_weekly.c.IssueID,
+    t_weekly.c.format,
+    t_weekly.c.rowid,
+).order_by(t_weekly.c.COMIC.asc())
+
 
 def get_weekly_releases(week, year):
     """Return one week's industry releases using the legacy unpadded week key."""
     normalized_week = str(int(week))
-    stmt = (
-        select(
-            t_weekly.c.COMIC,
-            t_weekly.c.ISSUE,
-            t_weekly.c.PUBLISHER,
-            t_weekly.c.SHIPDATE,
-            t_weekly.c.STATUS,
-            t_weekly.c.ComicID,
-            t_weekly.c.IssueID,
-            t_weekly.c.format,
-            t_weekly.c.rowid,
-        )
-        .where(t_weekly.c.weeknumber == normalized_week, t_weekly.c.year == year)
-        .order_by(t_weekly.c.COMIC.asc())
-    )
-    return db.select_all(stmt)
+    stmt = _WEEKLY_RELEASES.where(t_weekly.c.weeknumber == normalized_week, t_weekly.c.year == year)
+    return db.select_all_at_once(stmt)
 
 
 def get_weekly_row(rowid):
@@ -64,7 +62,7 @@ def get_library_series(comic_ids):
     if not ids:
         return {}
     stmt = select(t_comics.c.ComicID, t_comics.c.Status).where(t_comics.c.ComicID.in_(ids))
-    return {row["ComicID"]: row for row in db.select_all(stmt)}
+    return {row["ComicID"]: row for row in db.select_all_at_once(stmt)}
 
 
 def get_library_issues(comic_ids):
@@ -78,7 +76,7 @@ def get_library_issues(comic_ids):
         t_issues.c.Issue_Number,
         t_issues.c.Status,
     ).where(t_issues.c.ComicID.in_(ids))
-    return {row["IssueID"]: row for row in db.select_all(stmt)}
+    return {row["IssueID"]: row for row in db.select_all_at_once(stmt)}
 
 
 def get_library_manga():
@@ -89,7 +87,7 @@ def get_library_manga():
         t_comics.c.AlternateSearch,
         t_comics.c.Status,
     ).where(t_comics.c.ContentType == "manga")
-    return db.select_all(stmt)
+    return db.select_all_at_once(stmt)
 
 
 def get_library_comics():
@@ -100,4 +98,4 @@ def get_library_comics():
         t_comics.c.DynamicComicName,
         t_comics.c.ComicYear,
     ).where(or_(t_comics.c.ContentType.is_(None), t_comics.c.ContentType != "manga"))
-    return db.select_all(stmt)
+    return db.select_all_at_once(stmt)

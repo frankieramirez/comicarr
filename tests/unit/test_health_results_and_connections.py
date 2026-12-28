@@ -17,9 +17,18 @@ import requests
 from sqlalchemy import insert
 
 from comicarr.app.core import db, runtime
-from comicarr.app.core.tables import acquisition_runs, activity_events, comics, importresults, metadata, weekly
+from comicarr.app.core.tables import (
+    acquisition_run_items,
+    acquisition_runs,
+    activity_events,
+    comics,
+    importresults,
+    metadata,
+    weekly,
+)
 from comicarr.app.system import connections, job_results
 from comicarr.app.system import router as system_router
+from tests.query_count import count_statements
 
 T0 = datetime.datetime(2026, 11, 12, 6, 0, tzinfo=datetime.timezone.utc)
 
@@ -40,8 +49,26 @@ def _at(minutes):
     return (T0 + datetime.timedelta(minutes=minutes)).isoformat()
 
 
-def _run(engine, run_id, kind, trigger, minutes, accepted, succeeded, failed=0):
+def _run(engine, run_id, kind, trigger, minutes, accepted, succeeded, failed=0, waiting=0):
+    states = ["succeeded"] * succeeded + ["failed"] * failed + ["accepted"] * waiting
+    states += ["no_match"] * (accepted - len(states))
     with engine.begin() as conn:
+        conn.execute(
+            insert(acquisition_run_items),
+            [
+                {
+                    "run_id": run_id,
+                    "command_kind": kind,
+                    "entity_type": "issue",
+                    "entity_id": "%s-%s" % (run_id, position),
+                    "state": state,
+                    "created_at": _at(minutes),
+                    "updated_at": _at(minutes),
+                    "completed_at": None if state == "accepted" else _at(minutes),
+                }
+                for position, state in enumerate(states)
+            ],
+        )
         conn.execute(
             insert(acquisition_runs).values(
                 run_id=run_id,
@@ -102,6 +129,20 @@ def test_clean_runs_are_not_partial(health_db):
     assert getattr(job_results.summarize("search", T0.timestamp()), "partial", False) is False
 
 
+def test_search_counts_issues_still_waiting_from_an_earlier_scan(health_db):
+    """A scan that adds nothing because everything still waits did not find "nothing wanted"."""
+    _run(health_db, "earlier", "search", "wanted_scan", -60, 5, 1, failed=1, waiting=3)
+    assert job_results.summarize("search", T0.timestamp()) == "3 searched, nothing grabbed yet"
+
+    _run(health_db, "new", "search", "wanted_scan", 1, 2, 1, waiting=1)
+    assert job_results.summarize("search", T0.timestamp()) == "1 grabbed of 5 searched"
+
+
+def test_search_says_when_everything_waits_in_searches_someone_asked_for(health_db):
+    _run(health_db, "manual", "search", "manual_wanted_scan", -5, 2, 0, waiting=2)
+    assert job_results.summarize("search", T0.timestamp()) == "2 searches already waiting"
+
+
 def test_search_with_nothing_wanted_says_so(health_db):
     assert job_results.summarize("search", T0.timestamp()) == "Nothing wanted to search"
 
@@ -118,6 +159,23 @@ def test_rss_and_monitor_read_the_activity_log(health_db):
 
     assert job_results.summarize("rss", T0.timestamp()) == "1 grab"
     assert job_results.summarize("monitor", T0.timestamp()) == "2 imported, 1 failed"
+
+
+def test_job_event_totals_use_one_read_per_window(health_db):
+    _event(health_db, "grab", "failed", -1)
+    _event(health_db, "grab", "succeeded", 0)
+    _event(health_db, "grab", "failed", 1)
+    _event(health_db, "import", "failed", 1)
+    _event(health_db, "import", "succeeded", 2)
+
+    with count_statements(health_db) as sql:
+        rss = job_results.summarize("rss", T0.timestamp())
+        monitor = job_results.summarize("monitor", T0.timestamp() + 120)
+
+    assert rss == "1 grab, 1 failed"
+    assert rss.partial is True
+    assert monitor == "1 imported"
+    assert sql.count == 2
 
 
 def test_library_refresh_counts_series(health_db):

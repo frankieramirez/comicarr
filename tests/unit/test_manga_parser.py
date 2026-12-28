@@ -5,6 +5,8 @@ Tests cover all common naming conventions, user-specific filenames,
 and edge cases like decimal chapters, chapter ranges, and invalid inputs.
 """
 
+import pytest
+
 
 class TestUserFilenames:
     """Tests for the user's actual manga filenames from their NAS."""
@@ -335,12 +337,6 @@ class TestValidExtensions:
         result = parse_manga_filename("Bleach v1.cbr")
         assert result is not None
 
-    def test_cbz_accepted(self):
-        from comicarr.app.manga.manga_parser import parse_manga_filename
-
-        result = parse_manga_filename("Bleach v1.cbz")
-        assert result is not None
-
     def test_cb7_accepted(self):
         from comicarr.app.manga.manga_parser import parse_manga_filename
 
@@ -530,3 +526,46 @@ class TestTrailingReleaseTags:
 
         assert strip_trailing_tags("One-Punch Man v20") == "One-Punch Man v20"
         assert strip_trailing_tags("One-Punch Man v20 (2020) (LuCaZ)") == "One-Punch Man v20"
+
+
+class TestTitleAfterNumber:
+    """A chapter or volume title after a marked number (#1686)."""
+
+    @pytest.mark.parametrize(
+        ("filename", "chapter", "volume"),
+        [
+            ("Chapter 52 - Lord of the Demon's Lair.cbr", 52.0, None),
+            ("Chapter 12.5 - Extra (Digital).cbz", 12.5, None),
+            ("Chapter 12 - 24 Hours.cbz", 12.0, None),
+            ("Chapter 52 - Return of 3.cbz", 52.0, None),
+            ("Jojo's Bizarre Adventure Colored - Part 1 - v001 (v001) - Dio the Invader.cbz", None, 1),
+            ("Series v02 - Run (2020) (Digital).cbz", None, 2),
+            ("Series v01 - Part 2.cbz", None, 1),
+            ("Series - Chapter 052 - The Name.cbz", 52.0, None),
+            ("Series Chapter 52 - The Name.cbz", 52.0, None),
+            ("Series v01 c005 - The Name.cbz", 5.0, 1),
+            # The chapter, not the volume it is in.
+            ("Series v01 - c005 - The Name.cbz", 5.0, None),
+        ],
+    )
+    def test_reads_the_marked_number(self, filename, chapter, volume):
+        from comicarr.app.manga.manga_parser import parse_manga_filename
+
+        result = parse_manga_filename(filename, series_name="Series")
+        assert result is not None
+        assert (result["chapter_number"], result["volume_number"]) == (chapter, volume)
+
+    @pytest.mark.parametrize(
+        "filename",
+        ["Series 20 - The Name.cbz", "20 - The Name.cbz", "Series v01 - 05 - The Name.cbz"],
+    )
+    def test_an_unmarked_number_stays_unread(self, filename):
+        from comicarr.app.manga.manga_parser import parse_manga_filename
+
+        assert parse_manga_filename(filename, series_name="Series") is None
+
+    def test_a_number_after_the_dash_is_not_a_title(self):
+        from comicarr.app.manga.manga_parser import parse_manga_filename
+
+        assert parse_manga_filename("Series v01 - 05.cbz", series_name="Series")["chapter_number"] == 5.0
+        assert parse_manga_filename("Series v01 - v03.cbz", series_name="Series")["volume_number"] == 3

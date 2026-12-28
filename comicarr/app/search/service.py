@@ -10,14 +10,13 @@
 """
 Search domain service — provider search, RSS monitoring.
 
-Module-level functions wrapping existing search.py (~4300 lines) and
-rsscheck.py. Preserves ThreadPoolExecutor for parallel provider queries.
 """
 
 import errno
 import re
 import time
 import uuid
+from dataclasses import replace
 from operator import itemgetter
 from pathlib import Path
 
@@ -25,16 +24,15 @@ import requests
 
 import comicarr
 from comicarr.app.acquisition.models import DispatchState, ItemOutcome, RunState
-from comicarr.app.core import db, job_history, logger, runtime
+from comicarr.app.common.filesystem import torrent_copy_folder
+from comicarr.app.core import db, job_history, logger, pacing, runtime
 from comicarr.app.core.tables import issues
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
 from comicarr.app.library import filers
-from comicarr.app.search import rss
+from comicarr.app.search import fast_start, rss
 from comicarr.app.search.commands import SearchCommand, SearchCommandError
 from comicarr.app.search.routes import classify, route_health
-
-# Legacy torrent sites the RSS engine and the link resolver share.
 
 
 def find_comic(
@@ -77,6 +75,7 @@ def find_comic(
                 }
             return result
 
+    searched = "mangadex" if content_type == "manga" else mb.provider_of_series_search()
     if content_type == "manga":
         if not ctx.config or not getattr(ctx.config, "MANGADEX_ENABLED", False):
             return {"error": "MangaDex integration is not enabled"}
@@ -113,7 +112,7 @@ def find_comic(
         return {"error": searchresults["error"]}
     if isinstance(searchresults, dict) and "results" in searchresults:
         searchresults["results"] = [add_in_library(c) for c in searchresults["results"]]
-        return searchresults
+        return searchresults if type_ == "story_arc" else dict(searchresults, searched=searched)
     elif searchresults:
         searchresults = sorted(searchresults, key=itemgetter("comicyear", "issues"), reverse=True)
         searchresults = [add_in_library(c) for c in searchresults]
@@ -142,18 +141,18 @@ def find_manga(ctx, name, limit=None, offset=None, sort=None):
     mal_enabled = getattr(ctx.config, "MAL_ENABLED", False)
     mal_client_id = getattr(ctx.config, "MAL_CLIENT_ID", None)
 
-    if mal_enabled and mal_client_id:
+    from comicarr.app.manga import mangadex
+
+    if mal_enabled and mal_client_id and not (mdex_ok and mangadex.id_from(name)):
         from comicarr.app.manga import myanimelist
 
         try:
             searchresults = myanimelist.search_manga(name, limit=parsed_limit, offset=parsed_offset, sort=sort)
             if isinstance(searchresults, dict) and "results" in searchresults:
                 searchresults["results"] = [add_in_library(m) for m in searchresults["results"]]
-                return searchresults
+                return dict(searchresults, searched="myanimelist")
         except Exception as e:
             logger.error("[SEARCH] MAL search failed, falling back to MangaDex: %s" % e)
-
-    from comicarr.app.manga import mangadex
 
     searchresults = mangadex.search_manga(name, limit=parsed_limit, offset=parsed_offset, sort=sort)
 
@@ -162,12 +161,15 @@ def find_manga(ctx, name, limit=None, offset=None, sort=None):
         return {"error": searchresults["error"]}
     if isinstance(searchresults, dict) and "results" in searchresults:
         searchresults["results"] = [add_in_library(m) for m in searchresults["results"]]
-        return searchresults
+        return dict(searchresults, searched="mangadex")
     return {"error": "Search returned no results"}
 
 
-def add_comic(ctx, comic_id, folder=None, *, want=False):
-    """Add a comic to the watchlist via the Series add seam."""
+def add_comic(ctx, comic_id, folder=None, *, want=False, announce=False):
+    """Add a comic to the watchlist via the Series add seam.
+
+    ``announce`` narrates the add as soon as the series page has something to show.
+    """
     from comicarr.app.metadata import metron
     from comicarr.app.series import add as series_add
     from comicarr.app.series import location as series_location
@@ -194,6 +196,8 @@ def add_comic(ctx, comic_id, folder=None, *, want=False):
             watch["location"] = location
         if want:
             watch["want"] = True
+        if announce:
+            watch["announce"] = True
         series_add.queue_series_adds([watch])
     except Exception as e:
         logger.error("[SEARCH] Error adding comic %s: %s" % (comic_id, e))
@@ -219,7 +223,7 @@ def _mangadex_mal_id(comic_id):
     return str(mal_id) if mal_id else None
 
 
-def add_manga(ctx, manga_id, folder=None, *, want=False):
+def add_manga(ctx, manga_id, folder=None, *, want=False, announce=False):
     """Queue a manga add on the mass-add thread (same contract as add_comic)."""
     mal_ok = getattr(ctx.config, "MAL_ENABLED", False) and getattr(ctx.config, "MAL_CLIENT_ID", None)
     mdex_ok = getattr(ctx.config, "MANGADEX_ENABLED", False)
@@ -268,6 +272,8 @@ def add_manga(ctx, manga_id, folder=None, *, want=False):
             watch["location"] = location
         if want:
             watch["want"] = True
+        if announce:
+            watch["announce"] = True
         series_add.queue_series_adds([watch])
     except Exception as e:
         logger.error("[SEARCH] Error queueing manga %s: %s" % (manga_id, e))
@@ -365,7 +371,7 @@ def search_issue(ctx, issue_id, *, trigger="issue_retry", entity_type=None):
             "message": "Missing issue_id",
         }
 
-    precheck = route_health(ctx)
+    precheck = route_health(ctx, routes_only=True)
     if not precheck.get("success"):
         return {
             "success": False,
@@ -398,7 +404,7 @@ def force_search(ctx):
     from comicarr.app.acquisition.runs import RunLedger
     from comicarr.app.search import engine as search
 
-    precheck = route_health(ctx)
+    precheck = route_health(ctx, routes_only=True)
     if not precheck.get("success"):
         return {
             "success": False,
@@ -461,11 +467,14 @@ def force_search(ctx):
         handoff_errors = 0
     if accepted == 0:
         if handoff_errors:
-            ledger.complete_empty_run(
-                run_id,
-                completion_state=RunState.FAILED,
-                dispatch_state=DispatchState.ERROR,
-            )
+            # Items that were saved but not queued keep the run open for a
+            # handoff retry or the next restart.
+            if not (ledger.get_run(run_id) or {}).get("accepted_count"):
+                ledger.complete_empty_run(
+                    run_id,
+                    completion_state=RunState.FAILED,
+                    dispatch_state=DispatchState.ERROR,
+                )
             return {
                 "success": False,
                 "status": "failed",
@@ -597,8 +606,6 @@ def get_run(ctx, run_id, include_items=True):
                 }
                 for item in items
             ]
-            if include_items
-            else []
         ),
     }
 
@@ -653,8 +660,6 @@ def LoadAlternateSearchNames(seriesname_alt, comicid):
         return "no results"
     else:
         chkthealt = seriesname_alt.split("##")
-        if chkthealt == 0:
-            AS_Alt.append(seriesname_alt)
         for calt in chkthealt:
             AS_Alter = re.sub("##", "", calt)
             u_altsearchcomic = AS_Alter
@@ -673,10 +678,87 @@ def LoadAlternateSearchNames(seriesname_alt, comicid):
         return Alternate_Names
 
 
-def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False):
+class _NoCopyMade(Exception):
+    """A torrent of several files could not be copied, and its originals must stay where they are."""
+
+
+def _copy_files_for_post_processing(files, folder, torrent_hash):
+    """Copy the comics of a torrent with several files into one folder; return the folder.
+
+    The client's folder is often its save path, which also holds other
+    torrents, so only the files the client lists are copied. There is no
+    falling back to the originals: a Move import would take them away.
+    """
+    import contextlib
+    import os
+    import shutil
+
+    comics = [path for path in files if path.lower().endswith((".cbr", ".cbz", ".cb7", ".pdf"))]
+    if not folder or not comics:
+        raise _NoCopyMade("the torrent client lists no comics for this torrent")
+    copy_dir = os.path.join(folder, torrent_copy_folder(torrent_hash))
+    partial = os.path.join(copy_dir, "copy.part")
+    names = set()
+    try:
+        os.makedirs(copy_dir, exist_ok=True)
+        for path in comics:
+            # Post-processing removes the emptied folder, but not folders inside it.
+            name = os.path.basename(path)
+            if name.lower() in names:
+                name = "%s - %s" % (os.path.basename(os.path.dirname(path)), name)
+            if name.lower() in names:
+                raise _NoCopyMade("the torrent holds several files named %s" % name)
+            names.add(name.lower())
+            shutil.copy(path, partial)
+            os.replace(partial, os.path.join(copy_dir, name))
+    except OSError as e:
+        raise _NoCopyMade("its files could not be copied: %s" % e) from e
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(partial)
+        with contextlib.suppress(OSError):
+            os.rmdir(copy_dir)  # Only succeeds when nothing was copied.
+    return copy_dir
+
+
+def _copy_for_post_processing(torrent_path, torrent_hash):
+    """Copy a finished one-file torrent into a folder of its own; return the folder.
+
+    Post-processing only picks up files with a comic extension, so the copy
+    keeps its file name. The folder is named after the torrent's hash, so
+    another torrent with the same file name cannot replace a copy that still
+    waits for its import. A folder is not copied: it raises, and the caller
+    falls back to the torrent's own path.
+
+    The copy is written under another name and then renamed. A hardlink or
+    softlink import leaves the earlier copy tied to the library file, so a
+    later pass must not write into it, and a copy that was cut short must not
+    look like a comic.
+    """
+    import contextlib
+    import os
+    import shutil
+
+    folder, filename = os.path.split(torrent_path)
+    copy_dir = os.path.join(folder, torrent_copy_folder(torrent_hash))
+    partial = os.path.join(copy_dir, "copy.part")
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(copy_dir)
+    try:
+        shutil.copy(torrent_path, partial)
+        os.replace(partial, os.path.join(copy_dir, filename))
+    except Exception:
+        with contextlib.suppress(OSError):
+            os.remove(partial)
+        with contextlib.suppress(OSError):
+            os.rmdir(copy_dir)  # Fails, as it should, when an earlier copy is in it.
+        raise
+    return copy_dir
+
+
+def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False, waiting=()):
     import os
     import shlex
-    import shutil
     import subprocess
     import sys
     from base64 import b16encode, b32decode
@@ -717,8 +799,8 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False):
         logger.error("Torrent hash is missing, or an invalid hash value has been passed")
         return {"snatch_status": "INVALID HASH", "error": "invalid hash"}
 
-    snapshot = torrent_monitor.probe(torrent_hash)
-    logger.info("torrent_info: %s" % snapshot)
+    snapshot = torrent_monitor.probe(torrent_hash, waiting)
+    logger.fdebug("torrent_info: %s" % snapshot)
 
     if not snapshot.get("reachable"):
         logger.warn("torrent client unreachable for hash %s: %s" % (torrent_hash, snapshot.get("reason")))
@@ -742,14 +824,21 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False):
                 return torrent_files[0]
             return torrent_folder
 
+        def copy_torrent():
+            if len(torrent_files) == 1:
+                return _copy_for_post_processing(torrent_files[0], torrent_hash)
+            return _copy_files_for_post_processing(torrent_files, torrent_folder, torrent_hash)
+
+        def refuse_import(reason):
+            logger.error("[TORRENT] %s was not imported: %s" % (torrent_info.get("name"), reason))
+            torrent_info["error"] = str(reason)
+            torrent_info["copied_filepath"] = None
+
         auto_snatch_script = getattr(runtime.current().config, "AUTO_SNATCH_SCRIPT", None)
         auto_snatch_ready = bool(getattr(runtime.current().config, "AUTO_SNATCH", False)) and bool(auto_snatch_script)
         local_torrent_pp = bool(getattr(runtime.current().config, "LOCAL_TORRENT_PP", False))
 
         if all([torrent_status is True, download is True, auto_snatch_ready]):
-            if not issueid:
-                torrent_info["snatch_status"] = "MONITOR STARTING"
-
             logger.info("Torrent is completed and status is currently Snatched. Attempting to auto-retrieve.")
             with open(auto_snatch_script, "r") as f:
                 first_line = f.readline()
@@ -824,10 +913,12 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False):
                         torrent_path = torrent_folder
                         try:
                             torrent_path = resolve_torrent_path()
-                            new_filepath = torrent_path + ".copy"
+                            new_filepath = copy_torrent()
                             logger.fdebug("New_Filepath: %s" % new_filepath)
-                            shutil.copy(torrent_path, new_filepath)
                             torrent_info["copied_filepath"] = new_filepath
+                        except _NoCopyMade as e:
+                            refuse_import(e)
+                            snatch_status = "COPY FAILED"
                         except Exception:
                             logger.warn("Unexpected Error: %s" % sys.exc_info()[0])
                             logger.warn(
@@ -848,10 +939,12 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False):
                         )
                         try:
                             torrent_path = resolve_torrent_path()
-                            new_filepath = torrent_path + ".copy"
+                            new_filepath = copy_torrent()
                             logger.fdebug("New_Filepath: %s" % new_filepath)
-                            shutil.copy(torrent_path, new_filepath)
                             torrent_info["copied_filepath"] = new_filepath
+                        except _NoCopyMade as e:
+                            refuse_import(e)
+                            snatch_status = "COPY FAILED"
                         except Exception:
                             logger.warn("Unexpected Error: %s" % sys.exc_info()[0])
                             logger.warn(
@@ -876,12 +969,19 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False):
     return torrent_info
 
 
+def _forget_provider_block(entry):
+    try:
+        runtime.current().provider_blocklist.remove(entry)
+    except ValueError:
+        pass  # another search, running at the same time, removed it first
+
+
 def block_provider_check(site, simple=True, force=False):
     timenow = int(time.time())
-    for prov in runtime.current().provider_blocklist:
+    for prov in list(runtime.current().provider_blocklist):
         if prov["site"] == site:
             if force is True:
-                runtime.current().provider_blocklist.remove(prov)
+                _forget_provider_block(prov)
                 try:
                     from comicarr.app.search.health import clear_route_block
 
@@ -899,7 +999,7 @@ def block_provider_check(site, simple=True, force=False):
                     else:
                         return {"blocked": True, "remain": (int(prov["resume"]) - timenow) / 60}
                 else:
-                    runtime.current().provider_blocklist.remove(prov)
+                    _forget_provider_block(prov)
     if simple is True:
         return False
     else:
@@ -962,9 +1062,9 @@ def disable_provider(site, reason=None, delay=0):
             delay = 3600
     mins = int(delay / 60) + (delay % 60 > 0)
     logger.info("Temporarily blocking provider %s for %s minutes..." % (site, mins))
-    for entry in runtime.current().provider_blocklist:
+    for entry in list(runtime.current().provider_blocklist):
         if entry["site"] == site:
-            runtime.current().provider_blocklist.remove(entry)
+            _forget_provider_block(entry)
     newentry = {"site": site, "resume": int(time.time()) + delay, "reason": reason}
     runtime.current().provider_blocklist.append(newentry)
     try:
@@ -1054,7 +1154,7 @@ def _process_search_command(command):
     )
 
 
-def _search_outcome(result):
+def _search_outcome(result, held=False):
     if isinstance(result, dict):
         status = result.get("status")
         if isinstance(status, str) and status.strip().upper() == "IN PROGRESS":
@@ -1063,6 +1163,12 @@ def _search_outcome(result):
             return ItemOutcome.BLOCKED, str(result.get("reason") or "search blocked")
         if status is True:
             return ItemOutcome.SUCCEEDED, None
+        if status is False and held:
+            return None, fast_start.HOLD_REASON
+        if status is False and result.get("rate_limited"):
+            return ItemOutcome.BLOCKED, comicarr.app.search.engine.RATE_LIMITED_REASON
+        if status is False and result.get("providers_blocked"):
+            return ItemOutcome.BLOCKED, comicarr.app.search.engine.PROVIDERS_BLOCKED_REASON
         if status is False:
             return ItemOutcome.NO_MATCH, str(result.get("reason") or "provider returned no match")
     return ItemOutcome.FAILED, "search returned no explicit outcome"
@@ -1104,7 +1210,13 @@ def search_queue(queue, ledger=None, maintenance=None):
 
     while True:
         try:
-            item = queue.get(timeout=5)
+            if fast_start.holding():
+                item = queue.get_during_hold()
+                if item is None:
+                    pacing.wait(5)
+                    raise queue_module.Empty
+            else:
+                item = queue.get(timeout=5)
         except queue_module.Empty:
             if time.monotonic() - last_heartbeat >= 30:
                 _record_search_worker_health("idle")
@@ -1152,6 +1264,7 @@ def search_queue(queue, ledger=None, maintenance=None):
                     entity_id=command.issueid,
                 ) as lease:
                     worker_maintenance.assert_lease_current(lease)
+                    started = time.monotonic()
                     result = _process_search_command(command)
             except Exception as e:
                 if not isinstance(e, MaintenanceBlocked):
@@ -1168,13 +1281,18 @@ def search_queue(queue, ledger=None, maintenance=None):
                     continue
                 requeued = _requeue_search_command(queue, command, command_ledger, str(e))
                 _record_search_worker_health("blocked", e)
-                time.sleep(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
+                pacing.wait(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
                 continue
 
-            outcome, outcome_reason = _search_outcome(result)
+            held = fast_start.held_since(started)
+            if command.skips_hold:
+                # It asked every provider that is free. Only when there was none does it wait like the others.
+                held = isinstance(result, dict) and bool(result.get("rate_limited")) and fast_start.holding()
+                command = replace(command, skips_hold=not held)
+            outcome, outcome_reason = _search_outcome(result, held=held)
             if outcome is None:
                 requeued = _requeue_search_command(queue, command, command_ledger, outcome_reason)
-                time.sleep(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
+                pacing.wait(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
                 continue
             if command_ledger and command.run_id:
                 command_ledger.record_outcome(
@@ -1185,7 +1303,7 @@ def search_queue(queue, ledger=None, maintenance=None):
                     reason=outcome_reason,
                 )
             _record_search_worker_health("idle")
-            time.sleep(5)
+            pacing.wait(5)
         except SearchCommandError as e:
             logger.error("[SEARCH-QUEUE] Rejected malformed command: %s" % e)
             _record_search_worker_health("failed", e)

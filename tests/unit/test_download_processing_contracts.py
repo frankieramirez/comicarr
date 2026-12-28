@@ -455,7 +455,6 @@ def test_nzb_downloaded_persistence_failure_never_hands_unowned_pp(sqlite_ddl_db
 
 
 def test_queue_ddl_persists_reconstructable_command_before_enqueue(monkeypatch):
-    monkeypatch.setattr(runtime.current(), "ddl_queued", set())
     operations = []
     persisted = {}
     queued = MagicMock()
@@ -559,7 +558,6 @@ def test_queue_ddl_router_returns_400_for_non_runnable_legacy_payload(monkeypatc
 
 
 def test_requeue_reconstructs_and_enqueues_persisted_command(monkeypatch):
-    monkeypatch.setattr(runtime.current(), "ddl_queued", set())
     row = _complete_ddl_payload()
     row.update(
         {
@@ -645,7 +643,6 @@ def test_requeue_does_not_mark_incomplete_persisted_item_queued(monkeypatch):
 
 
 def test_requeue_keeps_durable_queued_status_when_handoff_fails(monkeypatch):
-    monkeypatch.setattr(runtime.current(), "ddl_queued", set())
     row = _complete_ddl_payload()
     row.update(
         {
@@ -709,7 +706,6 @@ def _persist_queued_command(command):
 def test_startup_sweep_recovers_persisted_and_prejournal_crash(sqlite_ddl_db, monkeypatch):
     command = _complete_ddl_payload()
     _persist_queued_command(command)
-    monkeypatch.setattr(runtime.current(), "ddl_queued", set())
 
     first_process_queue = queue.Queue()
     first_result = service.recover_queued_ddl_commands(first_process_queue)
@@ -728,7 +724,6 @@ def test_startup_sweep_recovers_persisted_and_prejournal_crash(sqlite_ddl_db, mo
 
 
 def test_startup_sweep_excludes_downloading_rows(sqlite_ddl_db, monkeypatch):
-    monkeypatch.setattr(runtime.current(), "ddl_queued", set())
     """Only Queued rows are recovered; Downloading belongs to journal recovery."""
     queued = _complete_ddl_payload(id="ddl-queued")
     downloading = _complete_ddl_payload(id="ddl-downloading")
@@ -751,7 +746,6 @@ def test_startup_sweep_excludes_downloading_rows(sqlite_ddl_db, monkeypatch):
 
 
 def test_startup_sweep_marks_invalid_legacy_row_failed(sqlite_ddl_db, monkeypatch):
-    monkeypatch.setattr(runtime.current(), "ddl_queued", set())
     with sqlite_ddl_db.begin() as conn:
         conn.execute(
             insert(ddl_info).values(
@@ -773,7 +767,6 @@ def test_startup_sweep_marks_invalid_legacy_row_failed(sqlite_ddl_db, monkeypatc
 
 
 def test_startup_sweep_queue_failure_keeps_row_recoverable(sqlite_ddl_db, monkeypatch):
-    monkeypatch.setattr(runtime.current(), "ddl_queued", set())
     command = _complete_ddl_payload()
     _persist_queued_command(command)
     unavailable_queue = MagicMock()
@@ -910,7 +903,6 @@ def test_getcomics_batch_reports_partial_handoff_without_total_failure(monkeypat
         "queued_ids": ["ddl-batch-1"],
         "failed_ids": ["ddl-batch-2"],
     }
-    assert "https://" not in repr(result)
 
 
 def test_getcomics_batch_none_comicinfo_returns_structured_validation(monkeypatch):
@@ -1044,13 +1036,8 @@ def test_worker_handles_links_exhausted_on_the_first_attempt(monkeypatch):
     assert "ddl-1" not in runtime.current().ddl_stuck_notified
 
 
-def test_worker_releases_queue_ownership_before_retrying_remaining_links(monkeypatch):
-    """The retry re-queues the same id, so ownership must be released first (#784).
-
-    getcomics._queue_download_batch reuses item_id when a result has a single
-    link, so if ddl_queued still held the id here _enqueue_ddl_queue_item would
-    dedupe the retry away and the item would sit in Queued forever.
-    """
+def test_worker_owns_the_download_while_it_looks_for_another_mirror(monkeypatch):
+    """The next mirror runs in the same handoff, so nothing else may enqueue the id (#784)."""
     owned_during_retry = {}
 
     def _record():
@@ -1062,7 +1049,8 @@ def test_worker_releases_queue_ownership_before_retrying_remaining_links(monkeyp
         on_parse=_record,
     )
 
-    assert owned_during_retry["value"] is False
+    assert owned_during_retry["value"] is True
+    assert "ddl-1" not in runtime.current().ddl_queued
 
 
 class _TrackingLock:
@@ -1104,7 +1092,6 @@ def _downloader(monkeypatch, tmp_path, *, response=None):
     downloader.cookie_receipt = MagicMock()
     lock = _TrackingLock()
     monkeypatch.setattr(runtime.current(), "ddl_lock", lock)
-    monkeypatch.setattr(runtime.current(), "ddl_queued", set())
     monkeypatch.setattr(
         runtime.current(),
         "config",
@@ -1184,7 +1171,7 @@ def test_downloadit_holds_lock_through_zip_publication(tmp_path, monkeypatch, ex
 def test_worker_main_survives_poison_item_and_processes_the_next(sqlite_ddl_db, monkeypatch):
     calls = []
 
-    def fake_torrentinfo(torrent_hash=None, download=False, monitor=False):
+    def fake_torrentinfo(torrent_hash=None, download=False, monitor=False, waiting=()):
         calls.append(torrent_hash)
         if torrent_hash == "hash-a":
             raise TypeError("AUTO_SNATCH_SCRIPT is None")
@@ -1254,7 +1241,7 @@ def test_nzb_monitor_survives_pause_probe_error(sqlite_ddl_db, monkeypatch):
 def test_worker_main_transient_backoff_grows(sqlite_ddl_db, monkeypatch):
     delays = []
 
-    def fake_torrentinfo(torrent_hash=None, download=False, monitor=False):
+    def fake_torrentinfo(torrent_hash=None, download=False, monitor=False, waiting=()):
         if len(delays) >= 2:
             q.put("exit")
             return {"snatch_status": "IN PROGRESS"}

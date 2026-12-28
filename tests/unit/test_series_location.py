@@ -18,6 +18,7 @@ from comicarr.app.core import db, runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import metadata
 from comicarr.app.imports import finalization
+from comicarr.app.manga import volumes
 from comicarr.app.series import location as series_location
 from comicarr.app.series import service as series_service
 
@@ -393,3 +394,42 @@ def test_cataloging_as_magazine_moves_to_the_magazine_root_and_keeps_files_reada
     assert json.loads(_series(WIZARD)["RetainedLocations"]) == [str(old_folder)]
     assert _issue_location("wiz-1") == str(old_folder / "Wizard 001.cbz")
     assert library.rescans == [WIZARD]
+
+
+def _manga_with_a_volume(library, *, folder="", issue_holds_it=False):
+    old_folder = library.comics / "Example Manga"
+    (old_folder / folder).mkdir(parents=True)
+    (old_folder / folder / "Example Manga v01.cbz").write_text("volume one")
+    (old_folder / "Example Manga c009.cbz").write_text("chapter nine")
+    _add_series("md-1", "Example Manga", old_folder, ContentType="manga")
+    _add_issue("md-1", "md-1-ch9", "Example Manga c009.cbz")
+    if issue_holds_it:
+        _add_issue("md-1", "md-1-v1", "Example Manga v01.cbz")
+    volumes.record_volume("md-1", "1", volumes.DOWNLOADED, location="Example Manga v01.cbz")
+    return old_folder
+
+
+@pytest.mark.parametrize("folder, issue_holds_it", [("", False), ("Volumes", False), ("", True)])
+def test_moving_a_manga_series_moves_its_volumes(library, folder, issue_holds_it):
+    """#1782: only chapter files moved, and the old folder was forgotten."""
+    old_folder = _manga_with_a_volume(library, folder=folder, issue_holds_it=issue_holds_it)
+    new_folder = library.magazines / "Example Manga"
+
+    result = series_location.change_series_location(library.ctx, "md-1", str(new_folder), move_files=True)
+
+    assert (result["success"], result["files_moved"], result["files_left"]) == (True, 2, 0)
+    assert (new_folder / "Example Manga v01.cbz").read_text() == "volume one"
+    assert not (old_folder / folder / "Example Manga v01.cbz").exists()
+    assert volumes.volume_rows("md-1")[0]["Location"] == "Example Manga v01.cbz"
+
+
+def test_a_volume_left_in_place_keeps_its_old_folder_on_record(library):
+    old_folder = _manga_with_a_volume(library)
+    new_folder = library.magazines / "Example Manga"
+
+    result = series_location.change_series_location(library.ctx, "md-1", str(new_folder))
+    assert (result["files_left"], result["retained_locations"]) == (2, [str(old_folder)])
+
+    result = series_location.change_series_location(library.ctx, "md-1", str(new_folder), move_files=True)
+    assert (result["files_moved"], result["retained_locations"]) == (2, [])
+    assert (new_folder / "Example Manga v01.cbz").is_file()

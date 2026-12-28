@@ -18,7 +18,6 @@ class TestProwlNotify:
 
     def test_notify_success(self, notifiers_module, mock_notifier_config, mock_https_connection):
         """Successful notification returns True."""
-        mock_https_connection["response"].status = 200
 
         prowl = notifiers_module.PROWL()
         result = prowl.notify("Test message", "Test Event")
@@ -28,12 +27,10 @@ class TestProwlNotify:
 
     def test_notify_request_format(self, notifiers_module, mock_notifier_config, mock_https_connection):
         """Verify request format is correct."""
-        mock_https_connection["response"].status = 200
 
         prowl = notifiers_module.PROWL()
-        result = prowl.notify("Test message", "Test Event")
+        prowl.notify("Test message", "Test Event")
 
-        # Verify the request was made with correct parameters
         call_args = mock_https_connection["connection"].request.call_args
         method, path = call_args[0][:2]
 
@@ -42,12 +39,10 @@ class TestProwlNotify:
 
     def test_notify_includes_apikey_and_message(self, notifiers_module, mock_notifier_config, mock_https_connection):
         """Request body should include API key and message."""
-        mock_https_connection["response"].status = 200
 
         prowl = notifiers_module.PROWL()
-        result = prowl.notify("Test message", "Test Event")
+        prowl.notify("Test message", "Test Event")
 
-        # Get the request body
         call_args = mock_https_connection["connection"].request.call_args
         body = call_args[1]["body"]
 
@@ -67,10 +62,8 @@ class TestProwlNotify:
 
     def test_notify_module_appended(self, notifiers_module, mock_notifier_config, mock_https_connection):
         """Module name should be appended for logging."""
-        mock_https_connection["response"].status = 200
 
         prowl = notifiers_module.PROWL()
-        # Should not raise any errors
         result = prowl.notify("Test message", "Test Event", module="[TEST]")
         assert result is True
 
@@ -104,12 +97,10 @@ class TestProwlTestNotify:
 
     def test_test_notify_sends_test_message(self, notifiers_module, mock_notifier_config, mock_https_connection):
         """test_notify sends the expected test message."""
-        mock_https_connection["response"].status = 200
 
         prowl = notifiers_module.PROWL()
         prowl.test_notify()
 
-        # Verify request was made
         call_args = mock_https_connection["connection"].request.call_args
         body = call_args[1]["body"]
 

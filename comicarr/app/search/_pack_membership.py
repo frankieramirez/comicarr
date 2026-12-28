@@ -11,8 +11,9 @@
 
 import re
 
+from comicarr.app.common import series_kind
 from comicarr.app.core import db, logger, runtime
-from comicarr.app.core.tables import issues
+from comicarr.app.core.tables import comics, issues
 from comicarr.app.manga.ledger import is_volume_target, volume_numbers_match
 
 
@@ -40,8 +41,11 @@ def _pack_row_matches(row, int_iss, iss_item, kind):
 
 def _register_pack_claims(write_valids, valid):
     if valid:
+        claims = runtime.current().pack_issueids_dont_queue
         for wv in write_valids:
-            runtime.current().pack_issueids_dont_queue[wv["issueid"]] = wv["pack_id"]
+            # A pack can be grabbed while slower providers still answer. Their packs must not take its claims.
+            if claims.get(wv["issueid"]) not in runtime.current().ddl_queued:
+                claims[wv["issueid"]] = wv["pack_id"]
 
 
 def _row_released_after(row, cutoff_year):
@@ -58,7 +62,68 @@ def _row_released_after(row, cutoff_year):
     return False
 
 
-def issue_find_ids(ComicName, ComicID, pack, IssueNumber, pack_id, kind="issue", span_end=None):
+_BRACKETED = re.compile(r"[(\[{]([^()\[\]{}]*)")
+# "1972-1976", "1972" or the start of "2011-Present".
+_YEARS = re.compile(r"\b((?:19|20)\d{2})\b(?:\s*[-–]\s*((?:19|20)\d{2})\b)?")
+
+
+def _issue_years(store_date, cover_date, digital_date=None):
+    """The years a release may give an issue: its year of sale and its cover year.
+
+    Covers are dated ahead, so the two differ around new year. If only one
+    date is known, the months next to new year allow the other year too. A
+    digital-first issue also has the year of its digital release.
+    """
+    sold, cover, digital = (
+        (int(date[1]), int(date[2])) if date else None
+        for date in (
+            re.match(r"((?:19|20)\d{2})-(\d{2})", str(date or "")) for date in (store_date, cover_date, digital_date)
+        )
+    )
+    years = {date[0] for date in (sold, cover) if date}
+    if cover is None and sold and sold[1] >= 10:
+        years.add(sold[0] + 1)
+    elif sold is None and cover and cover[1] <= 3:
+        years.add(cover[0] - 1)
+    if digital and digital[0] < min(years, default=9999):
+        years.add(digital[0])
+    return years
+
+
+def is_other_run(title, post_year, ComicID, series_year, store_date, cover_date, digital_date):
+    """Whether the years of an issue pack show that it holds another run of the series.
+
+    A pack of this run starts no earlier than the run itself, and its years
+    include the wanted issue's. The start is only checked if the start year of
+    the series is known, because the first dated issue may be a later one.
+    A lone year is taken as the first one. Without a year in the title only a
+    span in the post's Year field counts, because a lone year there can be the
+    year of the post. A pack without years can't be told apart and gets the
+    benefit of the doubt, and so does manga.
+    """
+    from sqlalchemy import select
+
+    spans = [span for part in _BRACKETED.findall(title) for span in _YEARS.findall(part)]
+    spans = spans or [span for span in _YEARS.findall(str(post_year)) if span[1]]
+    wanted = _issue_years(store_date, cover_date, digital_date)
+    if not spans or not wanted:
+        return False
+    if series_kind.is_manga(db.select_one(select(comics).where(comics.c.ComicID == ComicID)) or ComicID):
+        return False
+    first = min(_issue_years(series_year and "%s-06" % series_year, None), default=0)
+    if first:
+        rows = db.select_all(
+            select(issues.c.ReleaseDate, issues.c.IssueDate, issues.c.DigitalDate).where(issues.c.ComicID == ComicID)
+        )
+        first = min(
+            {first}.union(*(_issue_years(row["ReleaseDate"], row["IssueDate"], row["DigitalDate"]) for row in rows))
+        )
+    return not any(
+        int(start) >= first and any(int(start) <= year <= int(end or year) for year in wanted) for start, end in spans
+    )
+
+
+def issue_find_ids(ComicName, ComicID, pack, IssueNumber, pack_id, kind="issue", span_end=None, claim=True):
     from sqlalchemy import select
 
     from comicarr.app.common.configured import issuedigits
@@ -91,7 +156,7 @@ def issue_find_ids(ComicName, ComicID, pack, IssueNumber, pack_id, kind="issue",
                 }
             )
             write_valids.append({"issueid": xb["IssueID"], "pack_id": pack_id})
-        _register_pack_claims(write_valids, valid)
+        _register_pack_claims(write_valids, valid and claim)
         return {
             "issues": issueinfo,
             "issue_range": [x["issuenumber"] for x in issueinfo],
@@ -101,7 +166,6 @@ def issue_find_ids(ComicName, ComicID, pack, IssueNumber, pack_id, kind="issue",
     if "Annual" not in pack:
         if "," not in pack:
             packlist = pack.split()
-            pack = re.sub("#", "", pack).strip()
         else:
             packlist = [x.strip() for x in pack.split(",")]
         plist = []
@@ -135,7 +199,6 @@ def issue_find_ids(ComicName, ComicID, pack, IssueNumber, pack_id, kind="issue",
 
     Int_IssueNumber = issuedigits(IssueNumber)
     valid = False
-    ignores = []
     for iss_item in pack_issues:
         int_iss = issuedigits(str(iss_item))
         for xb in issuelist:
@@ -147,10 +210,8 @@ def issue_find_ids(ComicName, ComicID, pack, IssueNumber, pack_id, kind="issue",
                     write_valids.append({"issueid": xb["IssueID"], "pack_id": pack_id})
                     if kind != "volume":
                         break
-            else:
-                ignores.append(iss_item)
 
-    _register_pack_claims(write_valids, valid)
+    _register_pack_claims(write_valids, valid and claim)
 
     iss["issues"] = issueinfo
 

@@ -15,7 +15,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Callable, Iterable
 
-from comicarr.app.search import prowlarr
+from comicarr.app.search import failures, prowlarr
 from comicarr.app.search.provider_config import provider_enabled
 from comicarr.app.search.routes import classify
 
@@ -31,6 +31,14 @@ class ProviderCandidate:
     @property
     def route(self) -> str:
         return classify(self)
+
+
+def provider_host(candidate: ProviderCandidate) -> str:
+    """The address a provider's searches go to, which several providers can share."""
+    if candidate.entry is None:
+        return candidate.name
+    label = failures.host_label(candidate.entry[1])
+    return label.removesuffix(":443").removesuffix(":80") or candidate.name
 
 
 def enabled_provider_entries(entries: Iterable[object]):

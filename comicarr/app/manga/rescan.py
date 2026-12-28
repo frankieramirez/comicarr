@@ -17,11 +17,13 @@ import os
 
 from sqlalchemy import select
 
+from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.core import db, logger
 from comicarr.app.core.tables import comics as t_comics
 from comicarr.app.core.tables import issues as t_issues
 from comicarr.app.imports.scanutil import COMIC_EXTENSIONS
-from comicarr.app.manga.parse import parse_in_series_context
+from comicarr.app.manga.acquisition import comicvine_volume_number
+from comicarr.app.manga.parse import folder_context, parse_in_series_context
 
 MANGA_EXTENSIONS = COMIC_EXTENSIONS
 
@@ -31,7 +33,8 @@ def list_manga_files(directory):
     found = []
     if not directory or not os.path.isdir(directory):
         return found
-    for root, _dirs, names in os.walk(directory):
+    for root, dirs, names in os.walk(directory):
+        dirs[:] = without_torrent_copies(dirs)
         for name in names:
             if os.path.splitext(name)[1].lower() in MANGA_EXTENSIONS:
                 found.append(os.path.join(root, name))
@@ -42,18 +45,9 @@ def list_manga_files(directory):
 def parse_folder_files(series, filenames, *, issues=None, series_name=None):
     """Parse sibling files with the series BareNumberMode."""
     name = series_name or (series or {}).get("ComicName")
+    context = folder_context(series, filenames, issues)
     return [
-        (
-            path,
-            parse_in_series_context(
-                os.path.basename(path),
-                series=series,
-                filenames=filenames,
-                series_name=name,
-                issues=issues,
-            ),
-        )
-        for path in filenames
+        (path, parse_in_series_context(os.path.basename(path), series_name=name, context=context)) for path in filenames
     ]
 
 
@@ -135,6 +129,7 @@ def mark_parsed_files_downloaded(comic_id, files, *, directory=None):
 
     count = 0
     volume_files = {}
+    volume_paths = {}
     for filepath, parsed in files:
         if not parsed:
             continue
@@ -143,6 +138,7 @@ def mark_parsed_files_downloaded(comic_id, files, *, directory=None):
         volume_number = normalize_volume_number(parsed.get("volume_number"))
         if is_volume_target(chapter_number, volume_number):
             volume_files.setdefault(volume_number, filename)
+            volume_paths.setdefault(volume_number, []).append(filepath)
             continue
         if chapter_number is None:
             continue
@@ -178,6 +174,19 @@ def mark_parsed_files_downloaded(comic_id, files, *, directory=None):
                 count += 1
             manga_volumes.record_volume(comic_id, volume_number, manga_volumes.DOWNLOADED, location=filename)
             logger.fdebug("[MANGA-RESCAN] Volume %s is in the library: %s" % (volume_number, filename))
+        # A ComicVine row is the volume itself, so it is owned with its file.
+        series = db.select_one(select(t_comics).where(t_comics.c.ComicID == comic_id))
+        for issue in all_issues or ():
+            volume_number = comicvine_volume_number(series, issue)
+            filename = volume_files.get(volume_number)
+            if filename and issue.get("Status") not in manga_volumes.COVERING:
+                db.upsert("issues", {"Status": "Downloaded", "Location": filename}, {"IssueID": issue["IssueID"]})
+            elif filename and issue.get("Status") == "Downloaded":
+                # The row follows a renamed file, as a chapter row does.
+                for filepath in volume_paths[volume_number]:
+                    if _can_repoint_downloaded_location(series_dir, issue.get("Location"), filepath):
+                        issue["Location"] = os.path.basename(filepath)
+                        db.upsert("issues", {"Location": issue["Location"]}, {"IssueID": issue["IssueID"]})
         count += _release_chapters_held_by_volume_files(all_issues or (), volume_files.values())
 
     # Always recount: a refresh stores Have as 0, and a rescan that finds

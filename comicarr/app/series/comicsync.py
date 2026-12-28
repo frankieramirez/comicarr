@@ -29,15 +29,18 @@ import re
 import threading
 import time
 import traceback
+import zipfile
 
 from sqlalchemy import select
 
 from comicarr.app.common import series_kind
+from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.common.library_roots import library_scan_dir
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import comics
 from comicarr.app.imports.scanutil import COMIC_EXTENSIONS, find_best_match, normalize_title
-from comicarr.app.series.add import add_series
+from comicarr.app.metadata import comicinfo
+from comicarr.app.series.add import queue_library_import
 from comicarr.app.series.rescan import rescan_series
 
 COMIC_SCAN_STATUS = None
@@ -60,7 +63,11 @@ _SCAN_LOCK = threading.Lock()
 # exception and its traceback go to the server log instead.
 _SERIES_SCAN_ERROR = "Could not process this series. See the server log for details."
 _FATAL_SCAN_ERROR = "The scan stopped on an error. See the server log for details."
-_IMPORT_ERROR = "Import failed. See the server log for details."
+_REFUSED_ERROR = (
+    "Not checked: Comic Vine allows no more requests for now. "
+    "Import the series that matched, then scan again in an hour."
+)
+_IMPORT_ERROR = "Could not queue the import. See the server log for details."
 
 
 def comicScan(scan_dir=None):
@@ -121,14 +128,19 @@ def comicScan(scan_dir=None):
         logger.info("[COMIC-SCAN] Found %d series directories" % len(series_map))
 
         existing_series = _load_existing_series()
+        tagged_series = _tagged_series(series_map, existing_series)
 
         for series_key, files in series_map.items():
             series_name = os.path.basename(series_key)
             COMIC_SCAN_PROGRESS["current_series"] = series_name
 
             try:
-                match_result = _match_series(series_name, files, existing_series)
+                match_result = _match_series(series_name, files, existing_series, tagged_series.get(series_key))
                 results["scan_results"].append(match_result)
+                if match_result.get("error_code") == "comicvine_refused":
+                    results["errors"].append({"series": series_name, "error": _REFUSED_ERROR})
+                    if _REFUSED_ERROR not in COMIC_SCAN_PROGRESS["errors"]:
+                        COMIC_SCAN_PROGRESS["errors"].append(_REFUSED_ERROR)
                 if match_result.get("matched"):
                     results["series_matched"] += 1
                     COMIC_SCAN_PROGRESS["series_matched"] += 1
@@ -197,7 +209,8 @@ def _collect_series_files(comic_dir):
     series_map = {}
     depth = _series_folder_depth()
 
-    for root, _dirs, files in os.walk(comic_dir):
+    for root, dirs, files in os.walk(comic_dir):
+        dirs[:] = without_torrent_copies(dirs)
         for filename in files:
             if not any(filename.lower().endswith(ext) for ext in COMIC_EXTENSIONS):
                 continue
@@ -289,6 +302,13 @@ def _series_directory(files):
     return os.path.commonpath(files)
 
 
+def _not_checked(result):
+    """The result of a folder that ComicVine refused to search for."""
+    result["error"] = _REFUSED_ERROR
+    result["error_code"] = "comicvine_refused"
+    return result
+
+
 def _reconcile_existing_series(existing_series, files):
     """Point an existing series at scanned files, then reuse the issue rescan."""
     comic_id = existing_series["ComicID"]
@@ -309,10 +329,122 @@ def _reconcile_existing_series(existing_series, files):
         raise
 
 
-def _match_series(series_name, files, existing_series):
+_COMICVINE_BATCH = 100
+_MAX_COMICINFO_BYTES = 1024 * 1024
+# How Comicarr, Mylar3, ComicTagger and ComicRack write the issue's ComicVine id in Notes and Web.
+_TAGGED_ISSUE_ID = re.compile(r"\[(?:Issue ID |CVDB)([0-9]{1,10})\]|/4000-([0-9]{1,10})")
+
+
+def _tagged_issue_id(title, files):
+    """The ComicVine issue id in the tags of one CBZ file of a folder, or None.
+
+    None as well when the tags name another series than ``title``.
+    """
+    cbz = sorted(path for path in files if path.lower().endswith(".cbz"))
+    if not cbz:
+        return None
+    try:
+        # Annuals, specials and collected editions usually sort to an end.
+        with zipfile.ZipFile(cbz[len(cbz) // 2]) as archive:
+            member = next(
+                (m for m in archive.infolist() if m.filename.lower() == comicinfo.COMICINFO_MEMBER.lower()), None
+            )
+            # zipfile unpacks the other methods without a limit on the size.
+            if member is None or member.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                return None
+            with archive.open(member) as source:
+                # A longer file is cut off here, so it does not parse and gives no tags.
+                tags = comicinfo.parse_comicinfo(source.read(_MAX_COMICINFO_BYTES)).fields
+    except Exception as e:
+        logger.fdebug("[COMIC-SCAN] Could not read the tags of a file in '%s': %s" % (title, e))
+        return None
+    if normalize_title(tags.get("Series", "")) != normalize_title(title):
+        return None
+    text = "%s %s" % (tags.get("Notes", ""), tags.get("Web", ""))
+    if "comicvine" not in text.lower().replace(" ", ""):
+        # "[Issue ID n]" is also how ComicTagger writes a Metron id.
+        return None
+    ids = {notes_id or web_id for notes_id, web_id in _TAGGED_ISSUE_ID.findall(text)}
+    return ids.pop() if len(ids) == 1 else None
+
+
+def _is_tagged_series(title, year, files, row):
+    """True when title, year and number of files of a folder agree with a ComicVine series."""
+    return bool(
+        row
+        and normalize_title(title)
+        and normalize_title(row["name"]) == normalize_title(title)
+        and row["comicyear"] == year
+        # A collected edition can share title and year with the issues it collects.
+        and len(files) <= int(row["issues"])
+    )
+
+
+def _tagged_series(series_map, existing_series):
+    """The ComicVine series of new folders whose files are tagged, by folder.
+
+    Two requests identify up to 100 folders, where a search identifies one. A
+    folder is left out, and searched for, unless its title and year are those of
+    the series ComicVine names for the tagged issue.
+    """
+    from comicarr.app.metadata import cv
+    from comicarr.app.search import mb
+
+    config = runtime.current().config
+    if config.COMICVINE_API in (None, "None") or (config.USE_METRON_SEARCH and runtime.current().metron_api):
+        return {}
+
+    tagged = []
+    for series_key, files in series_map.items():
+        series_name = os.path.basename(series_key)
+        title, year = _split_trailing_year(series_name)
+        if year and not _find_existing_series(series_name, existing_series):
+            COMIC_SCAN_PROGRESS["current_series"] = series_name
+            issue_id = _tagged_issue_id(title, files)
+            if issue_id:
+                tagged.append((series_key, issue_id))
+
+    matches = {}
+    for start in range(0, len(tagged), _COMICVINE_BATCH):
+        batch = tagged[start : start + _COMICVINE_BATCH]
+        if len(batch) < 3:
+            # Searching takes no more requests.
+            break
+        COMIC_SCAN_PROGRESS["current_series"] = os.path.basename(batch[0][0])
+        try:
+            issues = cv.getComic(None, "import", comicidlist=[issue_id for _key, issue_id in batch])
+            series_ids = {issue["IssueID"]: issue["ComicID"] for issue in issues}
+            rows = mb.series_by_id(list(dict.fromkeys(series_ids.values()))) if series_ids else {}
+            if not rows:
+                break
+            for series_key, issue_id in batch:
+                row = rows.get(series_ids.get(issue_id))
+                title, year = _split_trailing_year(os.path.basename(series_key))
+                if _is_tagged_series(title, year, series_map[series_key], row):
+                    matches[series_key] = row
+        except Exception as e:
+            logger.warn("[COMIC-SCAN] Could not look up tagged files, searching by name: %s" % e)
+    logger.info("[COMIC-SCAN] Tagged files identify %d series" % len(matches))
+    return matches
+
+
+def _match_entry(series, confidence):
+    """What the scan results show of a ComicVine series."""
+    return {
+        "comicid": series.get("comicid"),
+        "name": series.get("name", ""),
+        "year": series.get("comicyear", ""),
+        "publisher": series.get("publisher", ""),
+        "issues": series.get("issues", "0"),
+        "image": series.get("comicthumb") or series.get("comicimage"),
+        "confidence": confidence,
+    }
+
+
+def _match_series(series_name, files, existing_series, tagged=None):
     """Match a series folder against ComicVine and return structured result.
 
-    Does NOT import — just returns match information for user selection.
+    ``tagged`` is the ComicVine series its files are tagged with, when known.
     """
     from comicarr.app.search import mb
 
@@ -333,9 +465,18 @@ def _match_series(series_name, files, existing_series):
         logger.info("[COMIC-SCAN] Reconciled existing series '%s'" % series_name)
         return result
 
+    if tagged:
+        logger.info("[COMIC-SCAN] The tags in '%s' name ComicVine series %s" % (series_name, tagged["comicid"]))
+        result["matched"] = True
+        result["match"] = _match_entry(tagged, 100)
+        return result
+
     # A "Series (2016)" folder searches ComicVine for "Series"; the year
     # then picks between volumes that share the title.
     search_title, folder_year = _split_trailing_year(series_name)
+    if _REFUSED_ERROR in COMIC_SCAN_PROGRESS["errors"]:
+        # ComicVine refused an earlier search of this scan, and its limit is counted by the hour.
+        return _not_checked(result)
     logger.info("[COMIC-SCAN] Searching ComicVine for: %s" % search_title)
     try:
         search_results = mb.findComic(
@@ -343,7 +484,11 @@ def _match_series(series_name, files, existing_series):
             "series",
             issue=None,
             limit=5,
+            strict=True,
         )
+    except mb.ComicVineRefused as e:
+        logger.warn("[COMIC-SCAN] ComicVine refused the search for '%s': %s" % (series_name, e))
+        return _not_checked(result)
     except Exception as e:
         logger.error("[COMIC-SCAN] ComicVine search failed for '%s': %s" % (series_name, e))
         result["error"] = "ComicVine search failed. See the server log for details."
@@ -376,15 +521,7 @@ def _match_series(series_name, files, existing_series):
 
     confidence = int(best_score * 100)
     result["matched"] = True
-    result["match"] = {
-        "comicid": best_match.get("comicid"),
-        "name": best_match.get("name", ""),
-        "year": best_match.get("comicyear", ""),
-        "publisher": best_match.get("publisher", ""),
-        "issues": best_match.get("issues", "0"),
-        "image": best_match.get("comicthumb") or best_match.get("comicimage"),
-        "confidence": confidence,
-    }
+    result["match"] = _match_entry(best_match, confidence)
 
     if best_score < 1.0:
         logger.info(
@@ -406,7 +543,7 @@ def import_selected_series(selected_ids, scan_id):
         selected_ids: List of ComicVine IDs to import
         scan_id: Timestamp of the scan these results came from
 
-    Returns dict with import results.
+    Queues them for the mass-add worker and returns how many were queued.
     """
     global COMIC_SCAN_RESULTS, COMIC_SCAN_ID
 
@@ -420,47 +557,35 @@ def import_selected_series(selected_ids, scan_id):
     if not selected_ids:
         return {"success": False, "error": "No series selected"}
 
-    if not COMIC_SCAN_RESULTS:
+    results = COMIC_SCAN_RESULTS
+    if not results:
         return {"success": False, "error": "No scan results available"}
 
-    allowed_ids = {r["match"]["comicid"] for r in COMIC_SCAN_RESULTS if r.get("matched") and r.get("match")}
+    matches = {r["match"]["comicid"]: r["match"] for r in results if r.get("matched") and r.get("match")}
+    selected = list(dict.fromkeys(selected_ids))
+    if not all(series_id in matches for series_id in selected):
+        return {"success": False, "error": "Some selected series are not in the scan results"}
 
-    imported = 0
-    errors = []
+    try:
+        queue_library_import(
+            [
+                {
+                    "comicid": series_id,
+                    "comicname": matches[series_id].get("name"),
+                    "seriesyear": matches[series_id].get("year"),
+                }
+                for series_id in selected
+            ]
+        )
+    except Exception as e:
+        logger.error("[COMIC-SCAN] Failed to queue the import: %s\n%s" % (e, traceback.format_exc()))
+        return {"success": False, "error": _IMPORT_ERROR}
 
-    for comic_id in selected_ids:
-        if comic_id not in allowed_ids:
-            logger.warning("[COMIC-SCAN] Rejected ID not in scan results: %s" % comic_id)
-            errors.append({"comicid": comic_id, "error": "ID not found in scan results"})
-            continue
-        try:
-            logger.info("[COMIC-SCAN] Importing series: %s" % comic_id)
-            result = add_series(comic_id)
-            if not isinstance(result, dict):
-                errors.append({"comicid": comic_id, "error": "import refused"})
-                continue
-            if result.get("status") != "complete":
-                errors.append(
-                    {
-                        "comicid": comic_id,
-                        "error": result.get("error") or result.get("status") or "import refused",
-                    }
-                )
-                continue
-            imported += 1
-        except Exception as e:
-            logger.error("[COMIC-SCAN] Failed to import %s: %s\n%s" % (comic_id, e, traceback.format_exc()))
-            errors.append({"comicid": comic_id, "error": _IMPORT_ERROR})
+    logger.info("[COMIC-SCAN] Queued %d series to import" % len(selected))
+    COMIC_SCAN_RESULTS = None
+    COMIC_SCAN_ID = None
 
-    if not errors:
-        COMIC_SCAN_RESULTS = None
-        COMIC_SCAN_ID = None
-
-    return {
-        "success": len(errors) == 0,
-        "imported": imported,
-        "errors": errors,
-    }
+    return {"success": True, "queued": len(selected)}
 
 
 def get_scan_progress():

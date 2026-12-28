@@ -143,6 +143,37 @@ def _file_not_found(expected_file):
     return {"status": "file not found", "failed": False, "expected_folder": folder or None}
 
 
+def _job_folder(slot):
+    """The job's own folder when SABnzbd reports a folder instead of a file.
+
+    SABnzbd's ``storage`` is the file only when the job left exactly one. With
+    more (a comic plus .nfo files) it is the folder. Only a folder named after
+    the job is taken: a category that makes no job folders reports the folder
+    it shares with other jobs. It must also hold a comic at its top level, or
+    completed-download handling would call a good download failed. Returns
+    None when there is no such folder here.
+    """
+    from comicarr.app.downloads.postprocess_pipeline import DEFAULT_EXTENSIONS
+
+    storage = str(slot.get("storage") or "").rstrip("/\\")
+    name = ntpath.basename(storage)
+    jobs = {normalize_release_name(slot.get(key)) for key in ("name", "nzb_name")} - {""}
+    # SABnzbd appends ".1", ".2" when the folder already exists.
+    if not jobs & {normalize_release_name(name), normalize_release_name(re.sub(r"\.\d{1,3}$", "", name))}:
+        return None
+    config = runtime.current().config
+    if config.SAB_DIRECT_UNPACK and config.SAB_DIRECTORY not in (None, "None"):
+        folder = os.path.join(config.SAB_DIRECTORY, name)
+    else:
+        folder = storage
+    try:
+        entries = os.listdir(folder)
+    except OSError:
+        return None
+    comics = (entry for entry in entries if entry.lower().endswith(DEFAULT_EXTENSIONS))
+    return folder if any(os.path.isfile(os.path.join(folder, comic)) for comic in comics) else None
+
+
 def _file_left_by_failed_script(slot):
     """The downloaded file of a job SABnzbd failed only because its script failed.
 
@@ -334,13 +365,7 @@ class SABnzbd(object):
                     )
                     and float(queueinfo["mbleft"]) > 0
                 ):
-                    no_findie = False
                     tmp_queue = self.params["queue"]
-                    try:
-                        tmp_queue.pop("nzo_ids")
-                    except Exception:
-                        logger.fdebug("unable to pop nzo_id - possibly already done/finished/does not exist")
-                        no_findie = True
                     tmp_queue["nzo_ids"] = self.params["nzo_id"]
                     queue_resp = requests.get(
                         self.sab_url, params=tmp_queue, verify=runtime.current().config.SAB_VERIFY, timeout=30
@@ -360,8 +385,6 @@ class SABnzbd(object):
                         % (queueinfo["status"], queueinfo["mbleft"], queueinfo["timeleft"])
                     )
                     time.sleep(5)
-                    if no_findie:
-                        break
             except Exception as e:
                 logger.warn("error: %s" % e)
 
@@ -439,12 +462,15 @@ class SABnzbd(object):
                     if retired is not None:
                         retired_scripts.note_seen(retired, "SABnzbd")
 
-                    if os.path.isfile(hq["storage"]):
-                        logger.fdebug("location found @ %s" % hq["storage"])
+                    landed = hq["storage"] if os.path.isfile(hq["storage"]) else _job_folder(hq)
+                    if landed is not None:
+                        logger.fdebug("location found @ %s" % landed)
                         found = {
                             "status": True,
-                            "name": ntpath.basename(hq["storage"]),
-                            "location": os.path.abspath(os.path.join(hq["storage"], os.pardir)),
+                            "name": ntpath.basename(landed),
+                            "location": landed
+                            if os.path.isdir(landed)
+                            else os.path.abspath(os.path.join(landed, os.pardir)),
                             "failed": False,
                             "issueid": nzbinfo["issueid"],
                             "comicid": nzbinfo["comicid"],
@@ -698,11 +724,9 @@ class SABnzbd(object):
         return match_completed_slot(slots + self.list_history_slots(limit=200), names)
 
     def remove_history(self, nzo_id, status):
-        logger.info("[Sabnzbd Completed History Removal] Download is complete - removing item from history..")
-        if (
-            all([status == "Failed", runtime.current().config.SAB_REMOVE_FAILED])
-            or runtime.current().config.SAB_REMOVE_COMPLETED
-        ):
+        config = runtime.current().config
+        if config.SAB_REMOVE_FAILED if status == "Failed" else config.SAB_REMOVE_COMPLETED:
+            logger.info("[Sabnzbd Completed History Removal] Download is complete - removing item from history..")
             hist_params = {
                 "mode": "history",
                 "name": "delete",
@@ -711,7 +735,7 @@ class SABnzbd(object):
                 "apikey": runtime.current().config.SAB_APIKEY,
             }
 
-            if status == "Failed" and runtime.current().config.SAB_REMOVE_FAILED:
+            if status == "Failed":
                 hist_params["del_files"] = 1
 
             try:

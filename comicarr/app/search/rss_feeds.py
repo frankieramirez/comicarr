@@ -129,7 +129,6 @@ def ddl(forcerss=False):
             # watchlist check ever ran.
             logger.fdebug("[RSS][DDL] Skipping %s: no release details in the post." % entry.get("title"))
             continue
-        i = 0
         option_find = orig_find
         size = None
         while True:
@@ -141,14 +140,12 @@ def ddl(forcerss=False):
                 year = option_find.findNext(text=True)
                 if year is None:
                     break
-                year = re.sub(r"\|", "", year).strip()
             else:
                 if "Size" in prev_option:
                     size = option_find
                     if "- MB" in size:
                         size = "0 MB"
                     break
-        i += 1
         if size is None:
             logger.fdebug("[RSS][DDL] Skipping %s: no size in the post." % entry.get("title"))
             continue
@@ -172,12 +169,10 @@ def ddl(forcerss=False):
 
         results.append({"Title": title, "Size": tsize, "Link": id, "Site": "DDL(GetComics)", "Pubdate": updated})
 
-    logger.info("[DDL][RSS-RESULTS] %s" % (results,))
-    if len(results) > 0:
-        logger.info(
-            "[RSS][DDL] %s entries have been indexed and are now going to be stored for caching." % len(results)
-        )
-        rssdbupdate(results, len(results), "ddl")
+    count = len(results)
+    logger.info("[RSS][DDL] indexed=%d" % count)
+    if results:
+        rssdbupdate(results, count, "ddl")
 
     return
 
@@ -412,10 +407,9 @@ def rssdbupdate(feeddata, i, type):
                 if seriesname[ck1 + 1 : ck2 - 1].strip().isdigit():
                     issuenumber = "%s %s" % (seriesname[ck1:].strip(), issuenumber)
                     seriesname = seriesname[: ck1 - 1].strip()
-                    issuenumber.strip()
 
         newVal["ComicName"] = seriesname
-        newVal["Issue_Number"] = issuenumber
+        newVal["Issue_Number"] = _issue_key(issuenumber)
 
         db.upsert("rssdb", newVal, ctrlVal)
 
@@ -518,6 +512,47 @@ def ddl_dbsearch(seriesname, issue, comicid=None, nzbprov=None, oneoff=False):
     return ddlinfo
 
 
+# One temporary table per database connection, one definition for the process:
+# SQLAlchemy caches compiled statements by table object, so a definition made
+# for each pass stays in that cache.
+_WANTED_TABLE = Table(
+    "VariableTable",
+    MetaData(),
+    Column("ComicName", Text),
+    Column("SQLquery_name", Text),
+    Column("Issue_Number", Text),
+    Column("IssueKey", Text),
+    Column("ComicYear", Text),
+    Column("SeriesYear", Text),
+    Column("Publisher", Text),
+    Column("IssueDate", Text),
+    Column("StoreDate", Text),
+    Column("IssueID", Text, unique=True, nullable=False),
+    Column("AlternateSearch", Text),
+    Column("UseFuzzy", Text),
+    Column("ComicVersion", Text),
+    Column("SARC", Text),
+    Column("IssueArcID", Text),
+    Column("searchmode", Text),
+    Column("RSS", Text),
+    Column("ComicID", Text),
+    Column("ComicName_Filesafe", Text),
+    Column("AllowPacks", Text),
+    Column("OneOff", Integer),
+    Column("DigitalDate", Text),
+    Column("BookType", Text),
+    Column("Ignore_Booktype", Text),
+    prefixes=["TEMPORARY"],
+)
+# IssueKey is worked out here; every other column is a field of the wanted tuple.
+_WANTED_FIELDS = len(_WANTED_TABLE.c) - 1
+
+
+def _issue_key(number):
+    """An issue number without leading zeros, so "001" and "1" compare equal as text."""
+    return re.sub(r"^0+(?=\d)", "", number) if isinstance(number, str) else number
+
+
 def nzbdbsearch(
     seriesname,
     issue,
@@ -548,35 +583,10 @@ def nzbdbsearch(
             seriesname_alt = snm["AlternateSearch"]
 
     if rsslist is not None:
-        _tmp_metadata = MetaData()
-        variable_table = Table(
-            "VariableTable",
-            _tmp_metadata,
-            Column("ComicName", Text),
-            Column("SQLquery_name", Text),
-            Column("Issue_Number", Text),
-            Column("ComicYear", Text),
-            Column("SeriesYear", Text),
-            Column("Publisher", Text),
-            Column("IssueDate", Text),
-            Column("StoreDate", Text),
-            Column("IssueID", Text, unique=True, nullable=False),
-            Column("AlternateSearch", Text),
-            Column("UseFuzzy", Text),
-            Column("ComicVersion", Text),
-            Column("SARC", Text),
-            Column("IssueArcID", Text),
-            Column("searchmode", Text),
-            Column("RSS", Text),
-            Column("ComicID", Text),
-            Column("ComicName_Filesafe", Text),
-            Column("AllowPacks", Text),
-            Column("OneOff", Integer),
-            Column("DigitalDate", Text),
-            Column("BookType", Text),
-            Column("Ignore_Booktype", Text),
-            prefixes=["TEMPORARY"],
-        )
+        if not rsslist:
+            return {"entries": []}
+
+        variable_table = _WANTED_TABLE
 
         with db.get_engine().connect() as conn:
             try:
@@ -587,18 +597,25 @@ def nzbdbsearch(
 
             dialect = db.get_dialect()
             try:
+                batch = []
                 if dialect == "sqlite":
-                    from sqlalchemy.dialects.sqlite import insert as dialect_insert
+                    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+                    stage = sqlite_insert(variable_table).on_conflict_do_nothing(index_elements=["IssueID"])
                 elif dialect == "postgresql":
                     from sqlalchemy.dialects.postgresql import insert as dialect_insert
-                else:
-                    dialect_insert = None
 
                 for row_tuple in rsslist:
+                    # Bound executemany even on uncapped scans. Flush before a short tuple
+                    # so the error path can still match the preceding valid candidates.
+                    if batch and (len(batch) == 250 or len(row_tuple) < _WANTED_FIELDS):
+                        conn.execute(stage, batch)
+                        batch = []
                     row_dict = {
                         "ComicName": row_tuple[0],
                         "SQLquery_name": row_tuple[1],
                         "Issue_Number": row_tuple[2],
+                        "IssueKey": _issue_key(row_tuple[2]),
                         "ComicYear": row_tuple[3],
                         "SeriesYear": row_tuple[4],
                         "Publisher": row_tuple[5],
@@ -620,16 +637,16 @@ def nzbdbsearch(
                         "BookType": row_tuple[21],
                         "Ignore_Booktype": row_tuple[22],
                     }
-                    if dialect_insert is not None:
+                    if dialect == "sqlite":
+                        batch.append(row_dict)
+                    elif dialect == "postgresql":
                         ins = dialect_insert(variable_table).values(**row_dict)
-                        if dialect == "sqlite":
-                            ins = ins.on_conflict_do_nothing(index_elements=["IssueID"])
-                        else:
-                            ins = ins.on_conflict_do_nothing(index_elements=["IssueID"])
-                        conn.execute(ins)
+                        conn.execute(ins.on_conflict_do_nothing(index_elements=["IssueID"]))
                     else:
                         ins = variable_table.insert().prefix_with("IGNORE").values(**row_dict)
                         conn.execute(ins)
+                if batch:
+                    conn.execute(stage, batch)
                 conn.commit()
             except Exception as e:
                 logger.warn("error: %s" % e)
@@ -638,7 +655,6 @@ def nzbdbsearch(
 
             cnt_stmt = select(func.count()).select_from(rssdb)
             totalcnt = conn.execute(cnt_stmt).scalar() or 0
-            cnt = 0
 
             r = rssdb
             v = variable_table
@@ -660,13 +676,12 @@ def nzbdbsearch(
                 .where(
                     r.c.ComicName.ilike(like_pattern),
                     v.c.SQLquery_name.isnot(None),
-                    v.c.Issue_Number == r.c.Issue_Number,
+                    v.c.IssueKey == r.c.Issue_Number,
                 )
                 .distinct()
             )
 
             for nzb in [dict(row) for row in conn.execute(join_stmt).mappings()]:
-                cnt += 1
                 nzbTITLE = re.sub("&amp;", "&", nzb["Title"]).strip()
                 nzbTITLE = re.sub("&#39;", "'", nzbTITLE).strip()
                 if runtime.current().config.PREFERRED_QUALITY == 1:
@@ -683,29 +698,23 @@ def nzbdbsearch(
 
                 else:
                     if nzbprov is not None:
-                        if nzbprov != nzb["Site"] or not runtime.current().config.ENABLE_NEWZNABS:
+                        if nzbprov != nzb["Site"]:
                             continue
 
                 fmod = comicarr.app.library.filechecker.FileChecker()
                 formatrem_seriesname = fmod.dynamic_replace(nzb["ComicName"])["mod_seriesname"]
                 formatrem_nzbsplit = fmod.dynamic_replace(nzbTITLE)["mod_seriesname"]
                 if formatrem_seriesname.lower() in formatrem_nzbsplit.lower():
-                    titleend = formatrem_nzbsplit[len(formatrem_seriesname) :]
-                    titleend = re.sub(r"\-", "", titleend)
-                    titleend = re.sub("cbr", "", titleend)
-                    titleend = re.sub("cbz", "", titleend)
-                    titleend = re.sub("none", "", titleend)
-
-                    titleend.split()
-
                     issues = None
                     pack = False
+                    pack_fields = {}
                     if nzb["Site"] == "DDL(GetComics)":
                         ddl_check = ddlrss_pack_detect(nzbTITLE, nzb["Link"])
                         if ddl_check is not None:
                             nzbTITLE = ddl_check["title"]
                             issues = ddl_check["issues"]
                             pack = ddl_check["pack"]
+                            pack_fields = {key: ddl_check[key] for key in ("series", "filename", "gc_booktype", "year")}
 
                     nzbtheinfo.append(
                         {
@@ -716,6 +725,7 @@ def nzbdbsearch(
                             "length": nzb["Size"],
                             "issues": issues,
                             "pack": pack,
+                            **pack_fields,
                             "info": {
                                 "ComicName": nzb["ComicName"],
                                 "Issue_Number": nzb["Issue_Number"],
@@ -759,8 +769,6 @@ def nzbdbsearch(
             logger.fdebug("[RSS-CACHE] hit for %s / %s" % (cache_key[1], nzbprov))
             return cached
 
-        formatrem_seriesname = re.sub("['\\!\\@\\#\\$\\%\\:\\;\\/\\=\\?\\.]", "", seriesname)
-
         nsearch = _nzb_name_pattern(seriesname)
 
         with db.get_engine().connect() as conn:
@@ -790,9 +798,6 @@ def nzbdbsearch(
                     logger.fdebug("nzb alternate name search returned no results.")
                     put_rss_provider_lookup(cache_key, "no results")
                     return "no results"
-
-        nzbtheinfo = []
-        nzbinfo = {}
 
         if nzbprov == "experimental":
             except_list = ["releases", "gold line", "distribution", "0-day", "0 day"]
@@ -1043,7 +1048,6 @@ def torsend2client(seriesname, issue, seriesyear, linkit, site, pubhash=None, co
                 return torrent_info
             else:
                 return "fail"
-                logger.info("Unable to connect to Deluge!")
         except Exception as e:
             logger.error(e)
             return "fail"
@@ -1095,6 +1099,7 @@ if __name__ == "__main__":
 
 
 def ddlrss_pack_detect(title, link):
+    full_title = title
     issues = None
     pack = False
     issfind_st = title.find("#")
@@ -1155,9 +1160,60 @@ def ddlrss_pack_detect(title, link):
             if title.endswith("#"):
                 title = title[:-1].strip()
 
-        return {"title": title, "issues": issues, "pack": pack, "link": link}
+        # The evaluator reads a pack from these fields, as the site search
+        # fills them, and never from its title.
+        years = re.search(r"\((\d{4}(?:\s*-\s*\d{4})?)\)", full_title)
+        return {
+            "title": title,
+            "issues": issues,
+            "pack": pack,
+            "link": link,
+            "series": re.sub(r"\s+", " ", re.sub(r"\(.*?\)|\[.*?\]|#", "", title)).strip(),
+            "filename": full_title,
+            "gc_booktype": "issue",
+            "year": years.group(1) if years else None,
+        }
     else:
         return
+
+
+def _manga_search_rows(comic_ids):
+    """Read the full chapter roster and volume coverage without a query per series."""
+    from comicarr.app.core.tables import issues as t_issues
+    from comicarr.app.core.tables import manga_volumes as t_volumes
+
+    issues_by_series = {}
+    volumes_by_series = {}
+    # Use the series key for grouping even when a database collation matches
+    # differently cased issue keys. Keep the old IS NULL lookup for legacy rows.
+    roster = select(
+        func.coalesce(comics.c.ComicID, t_issues.c.ComicID).label("ComicID"),
+        t_issues.c.IssueID,
+        t_issues.c.Issue_Number,
+        t_issues.c.ChapterNumber,
+        t_issues.c.VolumeNumber,
+        t_issues.c.Status,
+        t_issues.c.IssueDate,
+        t_issues.c.ReleaseDate,
+        t_issues.c.DigitalDate,
+    ).select_from(t_issues.outerjoin(comics, t_issues.c.ComicID == comics.c.ComicID))
+    # A grabbed or downloaded volume leaves the frontier. LastChapter also
+    # keeps the covered chapters in step with the series page (ADR-0004).
+    volumes = select(
+        t_volumes.c.ComicID,
+        t_volumes.c.VolumeNumber,
+        t_volumes.c.Status,
+        t_volumes.c.LastChapter,
+    )
+    for batch in common_utilities.chunker(comic_ids, 500):
+        matches = t_issues.c.ComicID.in_(batch)
+        if None in batch:
+            matches = or_(matches, t_issues.c.ComicID.is_(None))
+        for row in db.select_all(roster.where(matches)):
+            issues_by_series.setdefault(row["ComicID"], []).append(row)
+        for row in db.select_all(volumes.where(t_volumes.c.ComicID.in_(batch))):
+            volumes_by_series.setdefault(row["ComicID"], []).append(row)
+    return issues_by_series, volumes_by_series
 
 
 def mangaCheck():
@@ -1171,8 +1227,6 @@ def mangaCheck():
     search_init call, and identical rssdb lookups inside the pass run once.
     """
     from comicarr.app.core.tables import comics as t_comics
-    from comicarr.app.core.tables import issues as t_issues
-    from comicarr.app.core.tables import manga_volumes as t_volumes
     from comicarr.app.manga.acquisition import search_plan_for_series
     from comicarr.app.manga.ledger import volume_id
     from comicarr.app.manga.sync import active_manga_clause
@@ -1196,26 +1250,8 @@ def mangaCheck():
     total_searched = 0
     searched_series = 0
     skipped_series = 0
-    issues_by_series = {}
-
-    for series in manga_series:
-        comic_id = series["ComicID"]
-        issues_by_series[comic_id] = db.select_all(select(t_issues).where(t_issues.c.ComicID == comic_id))
-
-    # Volumes are not issues (ADR-0004): a grabbed or downloaded volume is
-    # owned from manga_volumes, so it leaves the frontier (#1278).
-    # The rows carry any operator-set end chapter, so search skips the same
-    # chapters the series page shows inside an owned volume.
-    volumes_by_series = {}
-    for row in db.select_all(
-        select(
-            t_volumes.c.ComicID,
-            t_volumes.c.VolumeNumber,
-            t_volumes.c.Status,
-            t_volumes.c.LastChapter,
-        ).where(t_volumes.c.ComicID.in_([series["ComicID"] for series in manga_series]))
-    ):
-        volumes_by_series.setdefault(row["ComicID"], []).append(dict(row))
+    comic_ids = list(dict.fromkeys(row["ComicID"] for row in manga_series))
+    issues_by_series, volumes_by_series = _manga_search_rows(comic_ids)
 
     with rss_lookup_memo():
         for series in manga_series:
@@ -1241,7 +1277,7 @@ def mangaCheck():
 
             for target in targets:
                 if target.get("kind") == "volume":
-                    issue_id = volume_id(comic_id, target.get("number"))
+                    issue_id = target.get("id") or volume_id(comic_id, target.get("number"))
                     issue_number = target.get("number")
                     chapter_number = None
                     volume_number = target.get("number")

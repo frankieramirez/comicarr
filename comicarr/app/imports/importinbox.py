@@ -30,9 +30,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from sqlalchemy import select
 
+from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import comics
-from comicarr.app.imports.scanutil import COMIC_EXTENSIONS, name_similarity, normalize_title
+from comicarr.app.imports.scanutil import COMIC_EXTENSIONS, name_similarity, normalize_title, normalized_similarity
 from comicarr.app.manga import manga_parser
 
 INBOX_SCAN_STATUS = None
@@ -106,11 +107,12 @@ def inboxScan():
             logger.info("[IMPORT-INBOX] No comic files found in import directory")
         else:
             series_list = _load_library_series()
+            matcher = _LibraryMatcher(series_list)
 
             with ThreadPoolExecutor(max_workers=4) as executor:
                 futures = {}
                 for group_key, group_info in file_groups.items():
-                    future = executor.submit(_match_group, group_key, group_info, series_list)
+                    future = executor.submit(_match_group, group_key, group_info, series_list, matcher)
                     futures[future] = group_key
 
                 for future in as_completed(futures):
@@ -155,7 +157,8 @@ def _collect_file_groups(import_dir):
     """
     file_groups = {}
 
-    for root, _dirs, files in os.walk(import_dir):
+    for root, dirs, files in os.walk(import_dir):
+        dirs[:] = without_torrent_copies(dirs)
         for filename in files:
             if not any(filename.lower().endswith(ext) for ext in COMIC_EXTENSIONS):
                 continue
@@ -201,7 +204,43 @@ def _load_library_series():
     return series_list
 
 
-def _match_group(group_key, group_info, series_list):
+class _LibraryMatcher:
+    """The best library series for a name and its years, worked out once each per scan.
+
+    Loose files are one group each, so a run of issues asks the same question
+    once per file.
+    """
+
+    def __init__(self, series_list):
+        self._library = [(series, _series_titles(series), _series_year(series)) for series in series_list]
+        self._best = {}
+        self._lock = threading.Lock()
+
+    def best(self, match_name, years):
+        """``(series, score, tied ComicIDs)``; ``(None, 0.0, set())`` when nothing fits."""
+        name = normalize_title(match_name)
+        key = (name, frozenset(years))
+        with self._lock:
+            if key not in self._best:
+                self._best[key] = self._search(name, years)
+            return self._best[key]
+
+    def _search(self, name, years):
+        best_match = None
+        best_score = 0.0
+        tied_ids = set()
+        for series, titles, series_year in self._library:
+            score = _score_titles(name, years, titles, series_year, floor=best_score)
+            if score > best_score:
+                best_score = score
+                best_match = series
+                tied_ids = {series["ComicID"]}
+            elif score == best_score and score > 0:
+                tied_ids.add(series["ComicID"])
+        return best_match, best_score, tied_ids
+
+
+def _match_group(group_key, group_info, series_list, matcher=None):
     """Match a file group against library series.
 
     If best match >= AUTO_IMPORT_CONFIDENCE, auto-import every file whose
@@ -221,21 +260,11 @@ def _match_group(group_key, group_info, series_list):
     if not pending_files:
         return result
 
-    best_match = None
-    best_score = 0.0
     match_name, years = match_terms(group_name, pending_files)
-    tied_ids = set()
-
-    for series in series_list:
-        score = score_series(match_name, years, series)
-        if score > best_score:
-            best_score = score
-            best_match = series
-            tied_ids = {series["ComicID"]}
-        elif score == best_score and score > 0:
-            tied_ids.add(series["ComicID"])
+    best_match, best_score, tied_ids = (matcher or _LibraryMatcher(series_list)).best(match_name, years)
 
     from comicarr.app.imports import folder_memory
+    from comicarr.app.manga.parse import folder_context
 
     remembered = folder_memory.recall(group_key)
     remembered_series = None
@@ -254,6 +283,7 @@ def _match_group(group_key, group_info, series_list):
         years = set()
 
     confidence = int(best_score * 100)
+    context = folder_context(best_match, files)
 
     if (
         getattr(runtime.current().config, "AUTO_IMPORT_ENABLED", True)
@@ -269,7 +299,7 @@ def _match_group(group_key, group_info, series_list):
         if not any(selected_titles):
             selected_titles = [best_match.get("DynamicName") or match_name]
         for filepath in pending_files:
-            issue_number = _series_issue_number(filepath, best_match, files)
+            issue_number = _series_issue_number(filepath, best_match, context)
             parsed = manga_parser.parse_manga_filename(
                 os.path.basename(filepath), series_name=best_match.get("ComicName") or match_name
             )
@@ -301,8 +331,7 @@ def _match_group(group_key, group_info, series_list):
                     best_match["ComicID"],
                     best_match.get("ComicName", ""),
                     confidence,
-                    filenames=files,
-                    series=best_match,
+                    context,
                 )
                 result["queued_for_review"] += 1
             else:
@@ -335,8 +364,7 @@ def _match_group(group_key, group_info, series_list):
                 suggested_id,
                 suggested_name,
                 confidence,
-                filenames=files,
-                series=best_match,
+                context,
             )
             result["queued_for_review"] += 1
 
@@ -360,22 +388,30 @@ def score_series(match_name, years, series):
     Titles must carry the same numbers, and a series whose start year is not
     the one year the files name scores zero.
     """
+    return _score_titles(normalize_title(match_name), years, _series_titles(series), _series_year(series))
+
+
+def _series_titles(series):
+    """The distinct normalized titles a series can match on."""
     names = [series.get("ComicName"), series.get("ComicSortName")]
     if not any(names):
         names = [series.get("DynamicName")]
-    normalized_group = normalize_title(match_name)
-    score = 0.0
-    for candidate in names:
-        if not candidate:
-            continue
-        normalized_candidate = normalize_title(candidate)
-        if re.findall(r"\d+", normalized_group) != re.findall(r"\d+", normalized_candidate):
-            continue
-        score = max(score, name_similarity(match_name, candidate))
-    series_year = str(series.get("ComicYear") or "").strip()
+    return list(dict.fromkeys(normalize_title(name) for name in names if name))
+
+
+def _series_year(series):
+    return str(series.get("ComicYear") or "").strip()
+
+
+def _score_titles(name, years, titles, series_year, floor=0.0):
+    """``score_series`` on normalized titles; ``floor`` as in ``normalized_similarity``."""
     if years and series_year and years != {series_year}:
-        score = 0.0
-    return score
+        return 0.0
+    numbers = re.findall(r"\d+", name)
+    return max(
+        (normalized_similarity(name, title, floor) for title in titles if re.findall(r"\d+", title) == numbers),
+        default=0.0,
+    )
 
 
 def _filepath_to_impid(filepath):
@@ -392,16 +428,11 @@ def _files_pending_import(files):
     return [filepath for filepath in files if _filepath_to_impid(filepath) not in imported]
 
 
-def _series_issue_number(filepath, series, filenames):
+def _series_issue_number(filepath, series, context):
     from comicarr.app.manga.parse import parse_in_series_context
 
     filename = os.path.basename(filepath)
-    parsed = parse_in_series_context(
-        filename,
-        series=series,
-        filenames=filenames,
-        series_name=series.get("ComicName"),
-    )
+    parsed = parse_in_series_context(filename, series_name=series.get("ComicName"), context=context)
     number = None
     if parsed:
         number = parsed.get("volume_number") if parsed.get("chapter_number") is None else parsed.get("chapter_number")
@@ -486,8 +517,7 @@ def _queue_for_review(
     suggested_id,
     suggested_name,
     confidence,
-    filenames=None,
-    series=None,
+    context,
 ):
     """Queue a file in importresults for manual review."""
     from comicarr.app.manga.parse import parse_in_series_context
@@ -495,12 +525,7 @@ def _queue_for_review(
     filename = os.path.basename(filepath)
     imp_id = _filepath_to_impid(filepath)
     import_date = time.strftime("%Y-%m-%d %H:%M:%S")
-    parsed = parse_in_series_context(
-        filename,
-        series=series,
-        filenames=filenames or [filepath],
-        series_name=group_name,
-    )
+    parsed = parse_in_series_context(filename, series_name=group_name, context=context)
     number = None
     if parsed:
         number = parsed.get("volume_number") if parsed.get("chapter_number") is None else parsed.get("chapter_number")

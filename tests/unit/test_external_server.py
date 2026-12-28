@@ -19,8 +19,6 @@ from comicarr.app.search import progress
 
 def test_search_imports_external_server_meganz():
     assert search.exs is exs
-    assert hasattr(exs, "MegaNZ")
-    assert exs.MegaNZ is not None
 
 
 def test_ddl_external_search_constructor_matches_search_py():

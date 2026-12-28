@@ -2,25 +2,30 @@ import { expect, test, type Page } from "@playwright/test";
 
 const ISSUE_COUNT = 30;
 
-const issues = Array.from({ length: ISSUE_COUNT }, (_, index) => {
-  const number = index + 1;
-  return {
-    IssueID: `scroll-${number}`,
-    ComicID: "991",
-    Issue_Number: String(number),
-    IssueName: `Scroll issue ${number}`,
-    IssueDate: "2025-01-01",
-    Status: "Wanted",
-    displayState: "Wanted",
-    acquisitionIntent: "policy",
-    fulfillment: "missing",
-    missing: true,
-    monitored: true,
-    eligible: true,
-  };
-});
+const makeIssues = (count: number) =>
+  Array.from({ length: count }, (_, index) => {
+    const number = index + 1;
+    return {
+      IssueID: `scroll-${number}`,
+      ComicID: "991",
+      Issue_Number: String(number),
+      IssueName: `Scroll issue ${number}`,
+      IssueDate: "2025-01-01",
+      Status: "Wanted",
+      displayState: "Wanted",
+      acquisitionIntent: "policy",
+      fulfillment: "missing",
+      missing: true,
+      monitored: true,
+      eligible: true,
+    };
+  });
 
-async function openSeries(page: Page, tallHeader = false) {
+async function openSeries(
+  page: Page,
+  tallHeader = false,
+  issueCount = ISSUE_COUNT,
+) {
   await page.route("**/api/series/991", async (route, request) => {
     if (request.method() !== "GET") {
       await route.fallback();
@@ -50,9 +55,9 @@ async function openSeries(page: Page, tallHeader = false) {
               },
             }
           : undefined,
-        issues,
+        issues: makeIssues(issueCount),
         annuals: [],
-        summary: { total: ISSUE_COUNT, owned: 0, missing: ISSUE_COUNT },
+        summary: { total: issueCount, owned: 0, missing: issueCount },
       },
     });
   });
@@ -85,6 +90,57 @@ for (const viewport of [
       .evaluate((node) => node.scrollTo(0, node.scrollHeight));
 
     await expect(lastIssue).toBeInViewport();
+  });
+}
+
+// The list's own width picks its columns: all eight from 952px, no type or arc
+// from 640px, the phone layout below. The open sidebar takes 224px.
+for (const { width, height, checkbox, type } of [
+  { width: 1196, height: 620, checkbox: true, type: true },
+  { width: 936, height: 471, checkbox: true, type: false },
+  { width: 894, height: 471, checkbox: true, type: false },
+  { width: 769, height: 471, checkbox: false, type: false },
+]) {
+  test(`series list fits its columns to its width (${width}x${height})`, async ({
+    page,
+  }) => {
+    // Rows only offer Interactive Search when a search route is ready.
+    await page.route("**/api/search/health", async (route) => {
+      const response = await route.fetch();
+      const json = (await response.json()) as Record<string, unknown>;
+      await route.fulfill({ json: { ...json, viable_route: true } });
+    });
+    await page.setViewportSize({ width, height });
+    await openSeries(page);
+
+    const list = page.getByTestId("series-issue-list");
+    await expect(
+      list.getByRole("columnheader", { name: "type", exact: true }),
+    ).toBeVisible({ visible: type });
+    await expect(
+      list.getByRole("checkbox", {
+        name: "Select Scroll issue 1",
+        exact: true,
+      }),
+    ).toBeVisible({ visible: checkbox });
+
+    const search = list.getByRole("button", {
+      name: "Interactive Search for Scroll issue 1",
+      exact: true,
+    });
+    await search.scrollIntoViewIfNeeded();
+    await expect(search).toBeInViewport({ ratio: 1 });
+    const listBox = (await list.boundingBox())!;
+    const searchBox = (await search.boundingBox())!;
+    const size = await list.evaluate((node) => ({
+      client: node.clientWidth,
+      scroll: node.scrollWidth,
+    }));
+    expect(searchBox.x).toBeGreaterThanOrEqual(listBox.x);
+    expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(
+      listBox.x + size.client,
+    );
+    expect(size.scroll).toBeLessThanOrEqual(size.client);
   });
 }
 
@@ -201,4 +257,27 @@ test("selection toolbar rechecks issue space when it appears and disappears", as
   await expect
     .poll(() => body.evaluate((node) => getComputedStyle(node).overflowY))
     .toBe("hidden");
+});
+
+// Rows past the first screen are added in the background. None may depend on
+// scrolling, or find-in-page and screen readers would miss it.
+test("every row of a long series is in the page without scrolling", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 1024 });
+  await openSeries(page, false, 1000);
+  const list = page.getByTestId("series-issue-list");
+  await expect(list.getByRole("row")).toHaveCount(1001);
+
+  // The browser's own find.
+  const found = await page.evaluate(() => {
+    const { find } = window as unknown as { find(text: string): boolean };
+    return find("Scroll issue 750") && String(window.getSelection());
+  });
+  expect(found).toBe("Scroll issue 750");
+
+  await list.evaluate((node) => node.scrollTo(0, node.scrollHeight));
+  await expect(
+    page.getByText("Scroll issue 1000", { exact: true }),
+  ).toBeInViewport();
 });

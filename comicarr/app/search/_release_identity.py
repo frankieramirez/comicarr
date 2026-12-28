@@ -15,10 +15,9 @@
 """Provider-specific identity derivation for release candidates."""
 
 import os
-import pathlib
 import re
 import urllib.parse
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from comicarr.app.core import logger
 from comicarr.app.search import prowlarr
@@ -67,20 +66,16 @@ def generate_id(nzbprov, link, comicname, guid=None):
                 tmpid = urlparse(link)[2]
                 nzbid = tmpid.rsplit("/", 1)[1]
     elif nzbprov == "torznab":
-        idtmp = urlparse(link)[4]
+        url = urlparse(link)
+        idtmp = url.query
         if idtmp == "":
-            idtmp = pathlib.PurePosixPath(unquote(urlparse(link).path))
-            for im in idtmp.parts:
-                if all(
-                    [
-                        comicname.lower() not in im.lower(),
-                        im != "/",
-                        ".cbz" not in im.lower(),
-                        ".cbr" not in im.lower(),
-                    ]
-                ):
-                    nzbid = im
-                    break
+            # Any single part, such as "details", can be the same for every release of an
+            # indexer, and the same number can stand for two releases of two indexers.
+            path = unquote(url.path).strip("/")
+            if path:
+                nzbid = "%s/%s" % (url.netloc, path) if url.netloc else path
+        elif parse_qs(idtmp).get("id"):
+            nzbid = parse_qs(idtmp)["id"][0]
         else:
             idpos = idtmp.find("&")
             token = idtmp if idpos == -1 else idtmp[:idpos]

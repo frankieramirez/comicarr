@@ -30,6 +30,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from contextlib import contextmanager
 from email.utils import parsedate_to_datetime
 from operator import itemgetter
@@ -52,7 +53,7 @@ from comicarr.app.common.remote_artifacts import (
     safe_remote_filename,
     write_chunks_atomically,
 )
-from comicarr.app.core import db, logger, runtime
+from comicarr.app.core import db, logger, pacing, runtime
 from comicarr.app.core import security as core_security
 from comicarr.app.core.tables import (
     annuals,
@@ -67,10 +68,11 @@ from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.ddl import external_server as exs
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
 from comicarr.app.library import filechecker
+from comicarr.app.manga import volumes as manga_volumes
 from comicarr.app.notifications import service as notifiers
 from comicarr.app.search import diagnostics as search_diagnostics
 from comicarr.app.search import failures as search_failures
-from comicarr.app.search import progress, prowlarr
+from comicarr.app.search import fast_start, progress, prowlarr
 from comicarr.app.search import rss_feeds as rsscheck
 from comicarr.app.search import service as search_service
 from comicarr.app.search.backlog import (
@@ -89,6 +91,27 @@ from comicarr.app.series import service as series_service
 _indexer_cooldowns = {}
 _indexer_cooldown_lock = Lock()
 
+# Recorded on a queued search that no provider answered because of a rate limit.
+RATE_LIMITED_REASON = "not searched: search providers are rate limited"
+# Recorded on a queued search while every provider is blocked after an error.
+PROVIDERS_BLOCKED_REASON = "not searched: search providers are blocked for now"
+
+# Newznab error 500 is "Request limit reached". Some servers use 500 for any
+# failure, so its text has to name the limit. 501 is the limit on downloads.
+_REQUEST_LIMIT_TEXT = re.compile(
+    r"too many requests|\b(?:requests?|api|hits?|calls?|rate|quer(?:y|ies)|search(?:es)?|hourly|daily) limit\b",
+    re.IGNORECASE,
+)
+
+
+def _request_limit_reached(error):
+    """Whether an error a search was answered with says that the request limit is reached."""
+    code = str(error.get("code") or "").strip()
+    text = str(error.get("description") or "").strip()
+    if re.search(r"download|grab", text, re.IGNORECASE):
+        return False
+    return code in ("429", "500") and (not text or bool(_REQUEST_LIMIT_TEXT.search(text)))
+
 
 def _indexer_cooling_down(key, provider):
     with _indexer_cooldown_lock:
@@ -103,7 +126,7 @@ def _indexer_cooling_down(key, provider):
     return True
 
 
-def _cool_down_indexer(key, provider, retry_after):
+def _cool_down_indexer(key, provider, retry_after, cause="HTTP 429"):
     seconds = 60
     value = str(retry_after or "").strip()
     try:
@@ -120,10 +143,40 @@ def _cool_down_indexer(key, provider, retry_after):
         seconds = 60
     with _indexer_cooldown_lock:
         _indexer_cooldowns[key] = max(_indexer_cooldowns.get(key, 0), time.monotonic() + seconds)
-    logger.warn("[PROVIDER-SEARCH-DELAY][%s] Rate limited (HTTP 429); cooldown for %.0f seconds." % (provider, seconds))
-    progress.report_provider_failure(
-        provider, "rate_limited", "HTTP 429; provider cooldown for %.0f seconds." % seconds
+    logger.warn(
+        "[PROVIDER-SEARCH-DELAY][%s] Rate limited (%s); cooldown for %.0f seconds." % (provider, cause, seconds)
     )
+    progress.report_provider_failure(
+        provider, "rate_limited", "%s; provider cooldown for %.0f seconds." % (cause, seconds)
+    )
+    fast_start.limited(key, provider, seconds)
+
+
+def _request_limit_answer(key, provider, retry_after):
+    """An indexer said in the body of an HTTP 200 that its request limit is reached."""
+    cause = "Request limit reached"
+    if retry_after or fast_start.can_hold(key):
+        _cool_down_indexer(key, provider, retry_after, cause)
+        return
+    # The search delay is cooldown enough. Skipping this indexer would use up
+    # the rest of the queue, unsearched, before a daily limit resets.
+    logger.warn("[PROVIDER-SEARCH-DELAY][%s] Rate limited (%s)." % (provider, cause))
+    progress.report_provider_failure(provider, "rate_limited", "%s." % cause)
+
+
+_WANTED_SERIES = select(
+    comics.c.ComicName,
+    comics.c.ComicName_Filesafe,
+    comics.c.ComicYear,
+    comics.c.ComicPublisher,
+    comics.c.AlternateSearch,
+    comics.c.UseFuzzy,
+    comics.c.ComicVersion,
+    comics.c.Type,
+    comics.c.Corrected_Type,
+    comics.c.IgnoreType,
+    comics.c.AllowPacks,
+)
 
 
 def _wanted_candidate_rows(table, statuses, *extra_conditions):
@@ -133,6 +186,9 @@ def _wanted_candidate_rows(table, statuses, *extra_conditions):
             table,
             comics.c.Status.label("SeriesStatus"),
             comics.c.ComicID.label("SeriesComicID"),
+            series_kind.manga_sql_clause(comics.c.ComicID, comics.c.ContentType, comics.c.ContentKindSetBy).label(
+                "SeriesIsManga"
+            ),
         )
         .select_from(table.outerjoin(comics, comics.c.ComicID == table.c.ComicID))
         .where(table.c.Status.in_(statuses), *extra_conditions)
@@ -153,7 +209,7 @@ def _rss_result_log_summary(result):
 
 
 def _issue_search_summary(
-    comic_name, issue_number, series_year, providers_tried, modes, names_tried=(), found_via=None
+    comic_name, issue_number, series_year, providers_tried, modes, names_tried=(), found_via=None, rate_limited=False
 ):
     """One INFO line for an issue search: outcome, modes, providers, and the alternate names searched."""
     year_bit = " (%s)" % series_year if series_year else ""
@@ -166,6 +222,8 @@ def _issue_search_summary(
     names_bit = "; names: %s" % ", ".join(alternates) if alternates else ""
     if found_via is not None:
         return "[SEARCH] %s: found via %s after %s%s" % (target, found_via, mode_bit, names_bit)
+    if rate_limited:
+        return "[SEARCH] %s: %s (%s)" % (target, RATE_LIMITED_REASON, ", ".join(providers_tried))
     if not providers_tried:
         return "[SEARCH] %s: no match after %s (no providers tried)%s" % (target, mode_bit, names_bit)
     return "[SEARCH] %s: no match after %s across %s provider(s) (%s)%s" % (
@@ -211,6 +269,23 @@ def get_http_session(*, indexer=False):
 _no_retry_http_session = None
 
 _UNFILTERED_SERIES_PASS = contextvars.ContextVar("unfiltered_series_pass", default=False)
+
+_ONLY_PROVIDER = contextvars.ContextVar("only_provider", default=None)
+
+
+@contextmanager
+def only_provider(name):
+    """Scope a search to the enabled provider called ``name``; None asks them all.
+
+    Such a search is one provider's share of a larger one, so it does not
+    replace the issue's search history.
+    """
+
+    token = _ONLY_PROVIDER.set(name)
+    try:
+        yield
+    finally:
+        _ONLY_PROVIDER.reset(token)
 
 
 def unfiltered_pass_active():
@@ -276,17 +351,24 @@ def search_init(*args, **kwargs):
     evaluator = kwargs.get("evaluator") or EvaluationSession()
     kwargs["evaluator"] = evaluator
     evaluator.take_observed()
+    not_searched = False
     try:
-        return _search_init(*args, **kwargs)
+        result = _search_init(*args, **kwargs)
+        not_searched = isinstance(result[0], dict) and bool(
+            result[0].get("rate_limited") or result[0].get("providers_blocked")
+        )
+        return result
     finally:
-        _record_search_history(args, kwargs, evaluator)
+        _record_search_history(args, kwargs, evaluator, not_searched)
 
 
-def _record_search_history(args, kwargs, evaluator):
+def _record_search_history(args, kwargs, evaluator, not_searched=False):
+    if _ONLY_PROVIDER.get() is not None:
+        return
     try:
         issue_id = kwargs.get("IssueID") if "IssueID" in kwargs else (args[7] if len(args) > 7 else None)
         observed = evaluator.take_observed()
-        if kwargs.get("rsschecker") and not observed:
+        if (kwargs.get("rsschecker") or not_searched) and not observed:
             return
         from comicarr.app.search import search_history
 
@@ -394,11 +476,17 @@ def _search_init(
     findit = {}
     findit["status"] = False
 
+    if provider_list["totalproviders"] == 0 and _ONLY_PROVIDER.get() is not None:
+        logger.fdebug("[SEARCH] %s cannot be asked for %s right now." % (_ONLY_PROVIDER.get(), ComicName))
+        return findit, None
+    if provider_list["totalproviders"] == 0 and provider_list.get("blocked"):
+        logger.info("[SEARCH] %s: %s" % (ComicName, PROVIDERS_BLOCKED_REASON))
+        findit["providers_blocked"] = True
+        return findit, None
     if provider_list["totalproviders"] == 0 and provider_list.get("series_override"):
         logger.warning(
             "[SEARCH] The provider override for %s excludes every enabled search provider. Aborting search." % ComicName
         )
-        findit["status"] = False
         nzbprov = None
         return findit, nzbprov
     if provider_list["totalproviders"] == 0:
@@ -406,7 +494,6 @@ def _search_init(
             "[WARNING] You have %s search providers enabled. I need at least ONE"
             " provider to work. Aborting search." % provider_list["totalproviders"]
         )
-        findit["status"] = False
         nzbprov = None
         return findit, nzbprov
 
@@ -431,7 +518,6 @@ def _search_init(
         if any([IssDt == "12", IssDt == "11", IssDt == "01", IssDt == "02", IssDt == "03"]):
             IssDateFix = IssDt
 
-    searchcnt = 0
     srchloop = 1
 
     interactive = evaluator.review
@@ -458,6 +544,8 @@ def _search_init(
     findcomiciss, c_number = get_findcomiciss(IssueNumber)
 
     providers_tried = []
+    provider_answered = False
+    rate_limited = False
     search_modes_used = []
     names_tried = []
 
@@ -542,7 +630,11 @@ def _search_init(
             ]
         else:
             altnames = gen_altnames(ComicName, AlternateSearch, filesafe, smode)
-        if manga_volume_target:
+        if manga_volume_target and unfiltered_pass_active():
+            # The query stays the bare title; its results are matched as volumes.
+            names = [ComicName, *(x["ComicName"] for x in gen_altnames(ComicName, AlternateSearch, filesafe, smode))]
+            manga_volume_terms = {name: name for name in names}
+        elif manga_volume_target:
             altnames, manga_volume_terms = manga_volume_altnames(altnames, volume_number)
 
         while tmp_prov_count > prov_count:
@@ -571,11 +663,7 @@ def _search_init(
 
                 searchprov = last_run_check(check=True)
 
-                if (
-                    prov_order[prov_count] == "DDL(GetComics)"
-                    and not provider_blocked
-                    and "DDL(GetComics)" not in checked_once
-                ):
+                if prov_order[prov_count] == "DDL(GetComics)":
                     if "DDL(GetComics)" not in searchprov.keys():
                         searchprov["DDL(GetComics)"] = {
                             "id": 200,
@@ -586,11 +674,7 @@ def _search_init(
                         }
                     else:
                         searchprov["DDL(GetComics)"]["active"] = True
-                elif (
-                    prov_order[prov_count] == "DDL(External)"
-                    and not provider_blocked
-                    and "DDL(External)" not in checked_once
-                ):
+                elif prov_order[prov_count] == "DDL(External)":
                     if "DDL(External)" not in searchprov.keys():
                         searchprov["DDL(External)"] = {
                             "id": 201,
@@ -611,7 +695,6 @@ def _search_init(
                         if all(
                             [
                                 nninfo["provider"] == prov_order[prov_count],
-                                not provider_blocked,
                                 torznab_host[0] not in searchprov.keys(),
                             ]
                         ):
@@ -626,7 +709,6 @@ def _search_init(
                         elif all(
                             [
                                 nninfo["provider"] == prov_order[prov_count],
-                                not provider_blocked,
                                 torznab_host[0] in searchprov.keys(),
                             ]
                         ):
@@ -644,7 +726,6 @@ def _search_init(
                         if all(
                             [
                                 nninfo["provider"] == prov_order[prov_count],
-                                not provider_blocked,
                                 newznab_host[0] not in searchprov.keys(),
                             ]
                         ):
@@ -659,7 +740,6 @@ def _search_init(
                         elif all(
                             [
                                 nninfo["provider"] == prov_order[prov_count],
-                                not provider_blocked,
                                 newznab_host[0] in searchprov.keys(),
                             ]
                         ):
@@ -685,12 +765,7 @@ def _search_init(
                 current_prov = get_current_prov(searchprov)
                 logger.fdebug("current_prov: %s" % (current_prov))
 
-                if all(
-                    [
-                        not provider_blocked,
-                        "".join(current_prov.keys()) in checked_once,
-                    ]
-                ):
+                if "".join(current_prov.keys()) in checked_once:
                     break
 
                 logger.fdebug("tmp_cmloopit: %s [Issue #:%s]" % (tmp_cmloopit, tmp_IssueNumber))
@@ -752,6 +827,12 @@ def _search_init(
                         scarios["unaltered_ComicName"] = xx["unaltered_ComicName"]
                         findit = search_the_matrix(scarios)
                         logger.fdebug("findit: %s" % (findit,))
+                        if searchmode == "api":
+                            # The rss pass reads stored entries, so it asks no provider.
+                            if findit.pop("rate_limited", False):
+                                rate_limited = True
+                            elif not findit.get("provider_failed"):
+                                provider_answered = True
                         if findit["status"] is True:
                             logger.fdebug("findit = found!")
                             break
@@ -767,18 +848,14 @@ def _search_init(
                     findit.pop("provider_failed", None)
                     break
 
-                if all(
-                    [
-                        not provider_blocked,
-                        "".join(current_prov.keys()) not in checked_once,
-                    ]
-                ) and "".join(current_prov.keys()) in (
+                provider_name = "".join(current_prov.keys())
+                if provider_name not in checked_once and provider_name in (
                     "DDL(GetComics)",
                     "DDL(External)",
                     "experimental",
                 ):
                     logger.fdebug("check_once check.")
-                    checked_once.append("".join(current_prov.keys()))
+                    checked_once.append(provider_name)
 
                 if current_prov.get("newznab"):
                     current_prov[newznab_host[0].rstrip()] = current_prov.pop("newznab")
@@ -812,15 +889,6 @@ def _search_init(
                                 searchmode,
                             )
                         )
-                if findit["status"] is True:
-                    if current_prov.get("newznab"):
-                        current_prov[newznab_host[0].rstrip() + " (newznab)"] = current_prov.pop("newznab")
-                    elif current_prov.get("torznab"):
-                        current_prov[torznab_host[0].rstrip() + " (torznab)"] = current_prov.pop("torznab")
-                    srchloop = 4
-                    break
-                elif srchloop == 2 and (tmp_cmloopit - 1 >= 1) and "".join(current_prov.keys()) not in checked_once:
-                    pass
 
                 if interactive:
                     tmp_cmloopit = 0 if (pack_title_pass and tmp_cmloopit > 0) else -1
@@ -830,7 +898,9 @@ def _search_init(
             progress.report_provider_complete(progress_provider)
             prov_count += 1
             logger.fdebug("attempting to set %s to not being the active provider." % (list(current_prov.keys())[0]))
-            if findit["lastrun"] != 0:
+            asked = "".join(current_prov.keys())
+            # After a find, findit still names the provider that had it, not the ones left over.
+            if findit["lastrun"] != 0 and findit.get("provider", asked) == asked:
                 logger.fdebug("setting last run to: %s" % (findit["lastrun"]))
                 last_run_check(
                     write={
@@ -872,15 +942,24 @@ def _search_init(
         return findit, found_prov
     else:
         logger.fdebug("findit: %s" % findit)
+        not_searched = rate_limited and not provider_answered
+        if not_searched:
+            findit["rate_limited"] = True
         if manualsearch is None:
             logger.info(
                 _issue_search_summary(
-                    ComicName, IssueNumber, SeriesYear, providers_tried, search_modes_used, names_tried
+                    ComicName,
+                    IssueNumber,
+                    SeriesYear,
+                    providers_tried,
+                    search_modes_used,
+                    names_tried,
+                    rate_limited=not_searched,
                 )
             )
         else:
             logger.fdebug("Could not find issue doing a manual search via : %s" % searchmode)
-        if not _ai_expanded and ComicID is not None:
+        if not _ai_expanded and ComicID is not None and not not_searched:
             try:
                 from comicarr.app.ai.search_expansion import (
                     expand_search_queries,
@@ -949,6 +1028,7 @@ def _providers_without_ddl(provider_list):
     """Copy a provider_order() result with comic DDL indexers removed."""
     filtered = dict(provider_list)
     filtered["prov_order"] = [name for name in provider_list.get("prov_order", []) if not str(name).startswith("DDL(")]
+    filtered["blocked"] = [name for name in provider_list.get("blocked", []) if not str(name).startswith("DDL(")]
     filtered["totalproviders"] = len(filtered["prov_order"])
     return filtered
 
@@ -961,6 +1041,9 @@ def provider_order(initial_run=False, comic_id=None):
     plan = effective_provider_plan(
         runtime.current().config, is_blocked=search_service.block_provider_check, override=override
     )
+    only = _ONLY_PROVIDER.get()
+    if only is not None:
+        plan = [candidate for candidate in plan if candidate.name == only]
     tor_candidates = [
         candidate for candidate in plan if candidate.kind in {"torznab", "torrent"} and not candidate.blocked
     ]
@@ -1006,6 +1089,7 @@ def provider_order(initial_run=False, comic_id=None):
         "torznab_info": torznab_info,
         "newznab_info": newznab_info,
         "totalproviders": totalproviders,
+        "blocked": [candidate.execution_name for candidate in plan if candidate.blocked],
         "series_override": override is not None,
     }
 
@@ -1120,8 +1204,6 @@ def NZB_SEARCH(
             % (ComicName, issuedisplay, ComicYear, tmpprov)
         )
 
-    comsearch = []
-    isssearch = []
     comyear = str(ComicYear)
     findcomic = ComicName
 
@@ -1166,7 +1248,6 @@ def NZB_SEARCH(
     foundc["status"] = False
     foundc["provider"] = nzbprov
     foundc["lastrun"] = provider_stat["lastrun"]
-    done = False
 
     indexer_key = None
     if RSS != "yes" and isinstance(provider_stat, dict):
@@ -1175,6 +1256,7 @@ def NZB_SEARCH(
         elif provider_stat["type"] == "newznab":
             indexer_key = ("newznab", host_newznab.rstrip("/"))
         if indexer_key is not None and _indexer_cooling_down(indexer_key, tmpprov):
+            foundc["rate_limited"] = True
             return foundc
         if indexer_key is not None:
             remembered = search_failures.unreachable(indexer_key[1])
@@ -1193,6 +1275,8 @@ def NZB_SEARCH(
     is_info = {
         "ComicName": ComicName,
         "manga_match_name": manga_match_name,
+        "manga_names": tuple((manga_volume_terms or {}).values()),
+        "Publisher": Publisher,
         "nzbprov": nzbprov,
         "RSS": RSS,
         "UseFuzzy": UseFuzzy,
@@ -1235,11 +1319,6 @@ def NZB_SEARCH(
         if "DDL" in nzbprov or nzbprov == "experimental":
             findloop = 99
 
-        if done is True:
-            logger.fdebug("we should break out now - sucessful search previous")
-            findloop = 99
-            break
-
         if IssueNumber is not None and ComicName in (manga_volume_terms or ()):
             # Manga VOLUME target. comsrc is already the volume search name
             # ("<series> v01"), and volume releases are published without an
@@ -1247,14 +1326,12 @@ def NZB_SEARCH(
             # appending one gives "<series> v01 001" and matches nothing.
             # Search the volume name as-is, the way the TPB pass does.
             comsearch = comsrc
-            issdig = ""
             mod_isssearch = ""
         elif IssueNumber is not None and ComicName in (manga_chapter_terms or ()):
             # Manga CHAPTER target. comsrc is already "<series> c002" or
             # "<series> chapter 002"; padding passes would append the number
             # again ("<series> c002 02"), which matches nothing.
             comsearch = comsrc
-            issdig = ""
             mod_isssearch = str(isssearch)
         elif IssueNumber is not None:
             if cmloopit == 3:
@@ -1268,17 +1345,14 @@ def NZB_SEARCH(
                 issdig = ""
                 if chktpb == 1:
                     comsearch = comsrc
-                    chktpb += 1
             elif cmloopit == 0:
                 if not _bare_pack_pass_allowed(provider_stat):
                     is_info["foundc"]["status"] = False
-                    done = True
                     break
                 comsearch = comsrc
                 issdig = ""
             else:
                 is_info["foundc"]["status"] = False
-                done = True
                 break
             mod_isssearch = str(issdig) + str(isssearch)
         else:
@@ -1291,13 +1365,8 @@ def NZB_SEARCH(
                 mod_isssearch = StoreDate
 
         if "DDL" in nzbprov and RSS == "no":
-            re.sub("%20", " ", str(comsrc))
             logger.fdebug("Sending request to %s site for : %s %s" % (nzbprov, findcomic, isssearch))
             if nzbprov == "DDL(GetComics)":
-                if any([isssearch == "None", isssearch is None]):
-                    pass
-                else:
-                    pass
                 fline = {"comicname": findcomic, "issue": isssearch, "year": comyear}
                 b = getcomics.GC(query=fline, provider_stat=provider_stat)
                 verified_matches = b.search(is_info=is_info, evaluator=evaluator)
@@ -1310,27 +1379,14 @@ def NZB_SEARCH(
                 logger.fdebug("Sending request to [%s] RSS for %s : %s" % (nzbprov, ComicName, mod_isssearch))
                 bb = rsscheck.ddl_dbsearch(ComicName, mod_isssearch, ComicID, nzbprov, oneoff)
                 if all([bb != "no results", bb is not None]):
-                    newddl = []
+                    entries = []
                     for bdb in bb["entries"]:
                         ddl_checkpack = rsscheck.ddlrss_pack_detect(bdb["title"], bdb["link"])
-                        if ddl_checkpack is not None:
-                            for dd in bb["entries"]:
-                                if dd["link"] == ddl_checkpack["link"]:
-                                    newddl.append(
-                                        {
-                                            "title": dd["title"],
-                                            "link": dd["link"],
-                                            "pubdate": dd["pubdate"],
-                                            "site": dd["site"],
-                                            "length": dd["length"],
-                                            "issues": ddl_checkpack["issues"],
-                                            "pack": ddl_checkpack["pack"],
-                                        }
-                                    )
-                                else:
-                                    newddl.append(dd)
-                    if len(newddl) > 0:
-                        bb["entries"] = newddl
+                        # A pack keeps its full title; the rest of what was read describes it.
+                        entries.append(
+                            bdb if ddl_checkpack is None else {**bdb, **ddl_checkpack, "title": bdb["title"]}
+                        )
+                    bb["entries"] = entries
             else:
                 logger.fdebug("Sending request to RSS for %s : %s (%s)" % (findcomic, mod_isssearch, ComicYear))
                 if untouched_name is not None:
@@ -1462,6 +1518,7 @@ def NZB_SEARCH(
                     logger.fdebug("[SSL: %s] Search URL: %s" % (verify, logsearch))
 
                     if localbypass is False:
+                        pause_the_search = fast_start.next_pause(indexer_key, pause_the_search, foundc["lastrun"])
                         _honour_search_delay(nzbprov, pause_the_search, foundc["lastrun"], review=evaluator.review)
 
                     try:
@@ -1470,6 +1527,7 @@ def NZB_SEARCH(
                         )
                         if r.status_code == 429:
                             _cool_down_indexer(indexer_key, tmpprov, r.headers.get("Retry-After"))
+                            is_info["foundc"]["rate_limited"] = True
                             break
                         r.raise_for_status()
                     except requests.exceptions.Timeout as e:
@@ -1539,16 +1597,6 @@ def NZB_SEARCH(
                                 "Unable to retrieve search results from %s"
                                 "[Status Code returned: %s]" % (tmpprov, r.status_code)
                             )
-                            if any(
-                                [
-                                    str(r.status_code) == "503",
-                                    str(r.status_code) == "404",
-                                ]
-                            ):
-                                logger.warn(
-                                    "Unavailable indexer detected. Disabling for a short duration and will try again."
-                                )
-                                search_service.disable_provider(tmpprov, "Unavailable Indexer")
                             data = False
                         else:
                             data = r.content
@@ -1579,8 +1627,15 @@ def NZB_SEARCH(
                     try:
                         if verified_matches == "no results":
                             logger.fdebug("No results for search query from %s" % tmpprov)
+                            fast_start.failed(indexer_key, tmpprov)
                             break
                         if verified_matches["feed"]["error"]:
+                            if _request_limit_reached(verified_matches["feed"]["error"]):
+                                _request_limit_answer(indexer_key, tmpprov, r.headers.get("Retry-After"))
+                                is_info["foundc"]["rate_limited"] = True
+                                verified_matches = "no results"
+                                break
+                            fast_start.failed(indexer_key, tmpprov)
                             logger.error(
                                 "[ERROR CODE: %s] %s"
                                 % (
@@ -1591,19 +1646,35 @@ def NZB_SEARCH(
                             if verified_matches["feed"]["error"]["code"] == "910":
                                 logger.warn("DAILY API limit reached. Disabling %s" % tmpprov)
                                 search_service.disable_provider(tmpprov, "API Limit reached")
+                                is_info["foundc"]["rate_limited"] = True
                                 verified_matches = "no results"
                                 is_info["foundc"]["status"] = False
-                                done = True
+                                progress.report_provider_failure(nzbprov, "rate_limited", "API limit reached.")
                             else:
                                 logger.warn("API Error. Check the error message and take action if required.")
+                                progress.report_provider_failure(
+                                    nzbprov,
+                                    "request_error",
+                                    redact_sensitive_text(
+                                        verified_matches["feed"]["error"]["description"], secrets=(apikey,)
+                                    ),
+                                )
                                 verified_matches = "no results"
                                 is_info["foundc"]["status"] = False
-                                done = True
                             break
                     except Exception:
                         logger.fdebug("no errors on data retrieval...proceeding")
                         entries = verified_matches["entries"]
                         returned = len(entries)
+                        if verified_matches.get("version") == "" and not entries:
+                            # A page instead of a feed, such as a login or a bot check.
+                            fast_start.failed(indexer_key, tmpprov)
+                            logger.warn("[NZB-SEARCH] %s answered with something other than a feed." % nzbprov)
+                            progress.report_provider_failure(
+                                nzbprov, "request_error", "The indexer answered with a page instead of search results."
+                            )
+                        else:
+                            fast_start.answered(indexer_key, tmpprov, returned)
                         if cmloopit == 0 and not unfiltered_pass_active():
                             from comicarr.app.search.packs import pack_shaped
 
@@ -1636,13 +1707,14 @@ def NZB_SEARCH(
         else:
             findloop += 1
 
+    if is_info["foundc"].get("provider_failed"):
+        fast_start.failed(indexer_key, tmpprov)
     return is_info["foundc"]
 
 
 def verification(verified_matches, is_info):
     if verified_matches != "no results":
         verified_matches = handoff_matches(verified_matches)
-    done = False
     verified_index = 0
     if verified_matches != "no results":
         # verified_index has to track the candidate actually in hand: the post-loop
@@ -1703,18 +1775,11 @@ def verification(verified_matches, is_info):
                     is_info["foundc"]["status"] = False
                     return is_info
 
-                searchresult["nzbid"]
                 nzbname = searchresult["nzbname"]
                 sent_to = searchresult["sent_to"]
                 alt_nzbname = searchresult["alt_nzbname"]
-                if searchresult["SARC"] is not None:
-                    searchresult["SARC"]
                 is_info["foundc"]["info"] = searchresult
                 is_info["foundc"]["status"] = True
-                done = True
-                break
-
-            if done is True:
                 break
 
     if is_info["foundc"]["status"] is True:
@@ -1874,6 +1939,34 @@ def _search_source_for_issue(issueid, entity_type=None):
     return db.select_one(select(weekly).where(weekly.c.IssueID == issueid)), "pullwant", True
 
 
+def _queue_run_commands(commands, run_id, trigger):
+    """Queue one Wanted run's searches together and return how many were refused."""
+    from comicarr.app.search.commands import enqueue_search_commands
+
+    try:
+        failures = enqueue_search_commands(
+            commands,
+            trigger=trigger or "wanted_scan",
+            run_id=run_id,
+            scope_type="wanted_backlog",
+            scope_id="all",
+        )
+    except Exception as e:
+        failures = [(command, e) for command in commands]
+
+    failures_by_cause = {}
+    for command, error in failures:
+        failures_by_cause.setdefault((type(error).__name__, str(error)), []).append((command, error))
+    for (error_type, message), group in failures_by_cause.items():
+        command, error = group[0]
+        logger.error(
+            "[SEARCH] %s Wanted issue(s) could not be queued, starting with %s #%s [IssueID: %s]: %s: %s"
+            % (len(group), command.comicname, command.issuenumber, command.issueid, error_type, message),
+            exc_info=(type(error), error, error.__traceback__),
+        )
+    return len(failures)
+
+
 def searchforissue(
     issueid=None,
     new=False,
@@ -1920,6 +2013,7 @@ def searchforissue(
 
                 stloop = 2
                 results = []
+                accepted_issue_ids = set()
                 search_skip = {}
                 rss_ineligible_ids = []
                 queued_count = 0
@@ -1940,7 +2034,15 @@ def searchforissue(
                             issues_1 = _wanted_candidate_rows(issues, ["Wanted", "Failed"])
                         else:
                             issues_1 = _wanted_candidate_rows(issues, ["Wanted"])
+                        covered_chapters = manga_volumes.covered_chapter_ids_for_series(
+                            row["ComicID"] for row in issues_1 if row["SeriesIsManga"]
+                        )
+
                         for iss in issues_1:
+                            if iss["IssueID"] in covered_chapters:
+                                if rsschecker:
+                                    rss_ineligible_ids.append(iss["IssueID"])
+                                continue
                             checkit = searchforissue_checker(
                                 iss["IssueID"],
                                 iss["ReleaseDate"],
@@ -1959,7 +2061,8 @@ def searchforissue(
                                 },
                             )
                             if _eligible_for_scan(checkit, iss["IssueID"]):
-                                if not any(r["IssueID"] == iss["IssueID"] for r in results):
+                                if iss["IssueID"] not in accepted_issue_ids:
+                                    accepted_issue_ids.add(iss["IssueID"])
                                     results.append(
                                         {
                                             "ComicID": iss["ComicID"],
@@ -1977,7 +2080,6 @@ def searchforissue(
                                         }
                                     )
                             else:
-                                iss["Issue_Number"]
                                 schk = False
                                 for s in search_skip:
                                     if s == iss["ComicID"]:
@@ -2022,7 +2124,8 @@ def searchforissue(
                                     },
                                 )
                                 if _eligible_for_scan(checkit, iss["IssueID"] or iss.get("IssueArcID")):
-                                    if not any(r["IssueID"] == iss["IssueID"] for r in results):
+                                    if iss["IssueID"] not in accepted_issue_ids:
+                                        accepted_issue_ids.add(iss["IssueID"])
                                         results.append(
                                             {
                                                 "ComicID": iss["ComicID"],
@@ -2041,7 +2144,6 @@ def searchforissue(
                                         )
                                     cnt += 1
                                 else:
-                                    iss["IssueNumber"]
                                     schk = False
                                     for s in search_skip:
                                         if s == iss["ComicID"]:
@@ -2097,7 +2199,8 @@ def searchforissue(
                                 },
                             )
                             if _eligible_for_scan(checkit, iss["IssueID"]):
-                                if not any(r["IssueID"] == iss["IssueID"] for r in results):
+                                if iss["IssueID"] not in accepted_issue_ids:
+                                    accepted_issue_ids.add(iss["IssueID"])
                                     results.append(
                                         {
                                             "ComicID": iss["ComicID"],
@@ -2115,7 +2218,6 @@ def searchforissue(
                                         }
                                     )
                             else:
-                                iss["Issue_Number"]
                                 schk = False
                                 for s in search_skip:
                                     if s == iss["ComicID"]:
@@ -2132,6 +2234,7 @@ def searchforissue(
 
                     stloop -= 1
 
+                accepted_issue_ids.clear()
                 rss_queue = []
                 if len(search_skip) > 0:
                     logger.info(
@@ -2140,6 +2243,14 @@ def searchforissue(
                         " Date-data in the database: %s" % (search_skip)
                     )
 
+                run_commands = []
+                waiting = set()
+                already_waiting = 0
+                if rsschecker is None and acquisition_run_id is None:
+                    from comicarr.app.search.commands import waiting_searches
+
+                    waiting = waiting_searches()
+                series_by_id = {}
                 scan_results = sorted(results, key=itemgetter("StoreDate"), reverse=True)
                 if rsschecker:
                     rss_budget = PassBudget(PASS_RSS_WANTED)
@@ -2166,11 +2277,13 @@ def searchforissue(
                     try:
                         OneOff = False
                         storyarc_watchlist = False
-                        comic = db.select_one(
-                            select(comics).where(
-                                (comics.c.ComicID == result["ComicID"]) & (comics.c.ComicName != "None")
+                        if result["ComicID"] not in series_by_id:
+                            series_by_id[result["ComicID"]] = db.select_one(
+                                _WANTED_SERIES.where(
+                                    (comics.c.ComicID == result["ComicID"]) & (comics.c.ComicName != "None")
+                                )
                             )
-                        )
+                        comic = series_by_id[result["ComicID"]]
                         if all([comic is None, result["mode"] == "story_arc"]):
                             comic = db.select_one(
                                 select(storyarcs).where(
@@ -2210,7 +2323,6 @@ def searchforissue(
                                 )
                                 continue
 
-                        foundNZB = "none"
                         AllowPacks = False
                         if result["mode"] == "want_ann" or "annual" in result["ComicName"]:
                             comicname = result["ComicName"]
@@ -2308,24 +2420,22 @@ def searchforissue(
                                     runtime.current().search_tier_date,
                                 )
                             )
-                            from comicarr.app.search.commands import enqueue_search_command
+                            from comicarr.app.search.commands import SearchCommand
 
-                            enqueue_search_command(
-                                {
-                                    "comicname": comicname,
-                                    "seriesyear": SeriesYear,
-                                    "issuenumber": result["Issue_Number"],
-                                    "issueid": result["IssueID"],
-                                    "comicid": result["ComicID"],
-                                    "booktype": booktype,
-                                    "entity_type": "annual" if result.get("mode") == "want_ann" else "issue",
-                                },
-                                trigger=acquisition_trigger or "wanted_scan",
-                                run_id=acquisition_run_id,
-                                scope_type="wanted_backlog" if acquisition_run_id else None,
-                                scope_id="all" if acquisition_run_id else None,
-                            )
-                            queued_count += 1
+                            search_values = {
+                                "comicname": comicname,
+                                "seriesyear": SeriesYear,
+                                "issuenumber": result["Issue_Number"],
+                                "issueid": result["IssueID"],
+                                "comicid": result["ComicID"],
+                                "booktype": booktype,
+                                "entity_type": "annual" if result.get("mode") == "want_ann" else "issue",
+                            }
+                            command = SearchCommand.from_mapping(search_values)
+                            if (command.entity_type, command.issueid) in waiting:
+                                already_waiting += 1
+                            else:
+                                run_commands.append(command)
                             continue
                         elif rsschecker:
                             if not [x for x in rss_queue if result["IssueID"] == x[8]]:
@@ -2395,9 +2505,16 @@ def searchforissue(
                         logger.exception(tracebackline)
                         continue
 
+                if run_commands:
+                    refused = _queue_run_commands(
+                        run_commands, acquisition_run_id or str(uuid.uuid4()), acquisition_trigger
+                    )
+                    queued_count += len(run_commands) - refused
+                    error_count += refused
+
                 if rsschecker:
                     provider_list = provider_order()
-                    # Prowlarr has no RSS feed, so a Prowlarr-only setup has no
+                    # Torznab and Prowlarr have no RSS feed, so such a setup has no
                     # RSS entries to match: skip the lookup instead of iterating
                     # the issue list as if it were lookup results (#1442).
                     results = {"entries": []}
@@ -2421,29 +2538,11 @@ def searchforissue(
                                 runtime.current().use_blackhole is True,
                             ]
                         )
-                        or all([runtime.current().config.TORZNAB is True, len(ens) > 0])
-                        and any(
-                            [
-                                runtime.current().config.ENABLE_TORRENTS is True,
-                                runtime.current().config.ENABLE_TORRENT_SEARCH is True,
-                            ]
-                        )
                     ):
                         results = comicarr.app.search.rss_feeds.nzbdbsearch(
                             None, None, rsslist=rss_queue, provider_list=provider_list
                         )
                     for x in results["entries"]:
-                        rs = {}
-                        rs["entries"] = [
-                            {
-                                "title": x["title"],
-                                "link": x["link"],
-                                "pubdate": x["pubdate"],
-                                "site": x["site"],
-                                "length": x["length"],
-                            }
-                        ]
-
                         logger.info(_rss_result_log_summary(x))
                         try:
                             foundc = {}
@@ -2586,7 +2685,6 @@ def searchforissue(
                                     xr["ignore_booktype"],
                                 )
                             )
-                            rs = {}
 
                             entries = [
                                 {
@@ -2638,6 +2736,8 @@ def searchforissue(
                     if rss_budget is not None:
                         rss_budget.log_summary()
                 else:
+                    if already_waiting:
+                        logger.info("%s Wanted item(s) are still waiting from an earlier scan" % already_waiting)
                     logger.info("Completed Queueing API Search scan")
                     if runtime.current().search_lock.locked():
                         runtime.current().search_lock.release()
@@ -2763,6 +2863,13 @@ def searchforissue(
                     ignore_booktype = bool(comic["IgnoreType"])
                     if any([comic["AllowPacks"] == 1, comic["AllowPacks"] == "1"]):
                         allow_packs = True
+                    if smode == "want":
+                        from comicarr.app.manga.acquisition import comicvine_volume_number
+
+                        comicvine_volume = comicvine_volume_number(comic, result)
+                        if comicvine_volume is not None:
+                            manga_volume_number = comicvine_volume
+                            booktype = "Manga"
 
                 if all([IssueDate == "0000-00-00", StoreDate == "0000-00-00"]):
                     IssueYear = SeriesYear
@@ -2770,12 +2877,6 @@ def searchforissue(
                     if StoreDate == "0000-00-00":
                         if IssueDate != "0000-00-00":
                             IssueYear = str(IssueDate)[:4]
-                        else:
-                            logger.fdebug(
-                                "No valid date found for %s issue %s - defaulting to series year."
-                                "You may want to edit the date to correct this." % (ComicName, IssueNumber)
-                            )
-                            IssueYear = SeriesYear
                     else:
                         IssueYear = str(StoreDate)[:4]
 
@@ -3067,20 +3168,6 @@ def searcher(
     )
     journal_managed = False
 
-    if runtime.current().config.SAB_PRIORITY:
-        if runtime.current().config.SAB_PRIORITY == "Default":
-            sabpriority = "-100"
-        elif runtime.current().config.SAB_PRIORITY == "Low":
-            sabpriority = "-1"
-        elif runtime.current().config.SAB_PRIORITY == "Normal":
-            sabpriority = "0"
-        elif runtime.current().config.SAB_PRIORITY == "High":
-            sabpriority = "1"
-        elif runtime.current().config.SAB_PRIORITY == "Paused":
-            sabpriority = "-2"
-    else:
-        sabpriority = "0"
-
     logger.info(
         "[nzbprov:%s] provider_stat:%s"
         % (
@@ -3162,8 +3249,6 @@ def searcher(
     ):
         logger.info("nzbprov: %s" % nzbprov)
         logger.info("provider_stat: %s" % (provider_stat,))
-        nzo_info = {}
-        filen = None
         nzbhydra = False
         payload = None
         headers = {"User-Agent": str(runtime.current().user_agent)}
@@ -3204,7 +3289,6 @@ def searcher(
             verify = False
 
         if payload is None:
-            tmp_line = down_url
             tmp_url = down_url
             tmp_url_st = tmp_url.find("apikey=")
             if tmp_url_st == -1:
@@ -3245,22 +3329,9 @@ def searcher(
 
         logger.fdebug("Status code returned: %s" % r.status_code)
         try:
-            nzo_info["filename"] = r.headers["x-dnzb-name"]
             filen = r.headers["x-dnzb-name"]
         except KeyError:
             filen = None
-        try:
-            nzo_info["propername"] = r.headers["x-dnzb-propername"]
-        except KeyError:
-            pass
-        try:
-            nzo_info["failure"] = r.headers["x-dnzb-failure"]
-        except KeyError:
-            pass
-        try:
-            nzo_info["details"] = r.headers["x-dnzb-details"]
-        except KeyError:
-            pass
 
         if filen is None:
             try:
@@ -3533,13 +3604,6 @@ def searcher(
                 )
                 return "torrent-fail"
         else:
-            """
-            Start the auto-snatch segway here (if rcheck isn't False, it contains the
-            info of the torrent). Since this is torrentspecific snatch, the vars will
-            be different than nzb snatches.
-            torrent_info{'folder','name','total_filesize','label','hash',
-                         'files','time_started'}
-            """
             t_hash = rcheck["hash"]
             rcheck.update({"torrent_filename": nzbname})
 
@@ -3791,7 +3855,6 @@ def searcher(
 
     nzbname = re.sub(".nzb", "", nzbname).strip()
 
-    return_val = {}
     return_val = {
         "nzbid": nzbid,
         "nzbname": nzbname,
@@ -3846,6 +3909,11 @@ def searcher(
 
 
 def notify_snatch(sent_to, comicname, comyear, IssueNumber, nzbprov, pack):
+    """Tell the enabled notifiers about a grab. The search worker does not wait for them."""
+    notifiers.send_later(_send_snatch, sent_to, comicname, comyear, IssueNumber, nzbprov, pack)
+
+
+def _send_snatch(sent_to, comicname, comyear, IssueNumber, nzbprov, pack):
 
     if pack is False:
         snline = "Issue snatched!"
@@ -3862,85 +3930,100 @@ def notify_snatch(sent_to, comicname, comyear, IssueNumber, nzbprov, pack):
 
     if runtime.current().config.PROWL_ENABLED and runtime.current().config.PROWL_ONSNATCH:
         logger.info("Sending Prowl notification")
-        prowl = notifiers.PROWL()
-        prowl.notify(snatched_name, "Download started using %s" % sent_to)
+        notifiers.attempt(
+            "Prowl", lambda: notifiers.PROWL().notify(snatched_name, "Download started using %s" % sent_to)
+        )
     if runtime.current().config.PUSHOVER_ENABLED and runtime.current().config.PUSHOVER_ONSNATCH:
         logger.info("Sending Pushover notification")
-        pushover = notifiers.PUSHOVER()
-        pushover.notify(snline, snatched_nzb=snatched_name, prov=nzbprov, sent_to=sent_to)
+        notifiers.attempt(
+            "Pushover",
+            lambda: notifiers.PUSHOVER().notify(snline, snatched_nzb=snatched_name, prov=nzbprov, sent_to=sent_to),
+        )
     if runtime.current().config.BOXCAR_ENABLED and runtime.current().config.BOXCAR_ONSNATCH:
         logger.info("Sending Boxcar notification")
-        boxcar = notifiers.BOXCAR()
-        boxcar.notify(snatched_nzb=snatched_name, sent_to=sent_to, snline=snline)
+        notifiers.attempt(
+            "Boxcar", lambda: notifiers.BOXCAR().notify(snatched_nzb=snatched_name, sent_to=sent_to, snline=snline)
+        )
     if runtime.current().config.PUSHBULLET_ENABLED and runtime.current().config.PUSHBULLET_ONSNATCH:
         logger.info("Sending Pushbullet notification")
-        pushbullet = notifiers.PUSHBULLET()
-        pushbullet.notify(
-            snline=snline,
-            snatched=snatched_name,
-            sent_to=sent_to,
-            prov=nzbprov,
-            method="POST",
+        notifiers.attempt(
+            "Pushbullet",
+            lambda: notifiers.PUSHBULLET().notify(
+                snline=snline,
+                snatched=snatched_name,
+                sent_to=sent_to,
+                prov=nzbprov,
+                method="POST",
+            ),
         )
     if runtime.current().config.TELEGRAM_ENABLED and runtime.current().config.TELEGRAM_ONSNATCH:
         logger.info("Sending Telegram notification")
-        telegram = notifiers.TELEGRAM()
-        telegram.notify("%s - %s - Comicarr %s" % (snline, snatched_name, sent_to))
+        notifiers.attempt(
+            "Telegram", lambda: notifiers.TELEGRAM().notify("%s - %s - Comicarr %s" % (snline, snatched_name, sent_to))
+        )
     if runtime.current().config.SLACK_ENABLED and runtime.current().config.SLACK_ONSNATCH:
         logger.info("Sending Slack notification")
-        slack = notifiers.SLACK()
-        slack.notify(
-            "Snatched",
-            snline,
-            snatched_nzb=snatched_name,
-            sent_to=sent_to,
-            prov=nzbprov,
+        notifiers.attempt(
+            "Slack",
+            lambda: notifiers.SLACK().notify(
+                "Snatched",
+                snline,
+                snatched_nzb=snatched_name,
+                sent_to=sent_to,
+                prov=nzbprov,
+            ),
         )
     if runtime.current().config.DISCORD_ENABLED and runtime.current().config.DISCORD_ONSNATCH:
         logger.info("Sending Discord notification")
-        discord = notifiers.DISCORD()
-        discord.notify(
-            "Snatched",
-            snline,
-            snatched_nzb=snatched_name,
-            sent_to=sent_to,
-            prov=nzbprov,
+        notifiers.attempt(
+            "Discord",
+            lambda: notifiers.DISCORD().notify(
+                "Snatched",
+                snline,
+                snatched_nzb=snatched_name,
+                sent_to=sent_to,
+                prov=nzbprov,
+            ),
         )
     if runtime.current().config.EMAIL_ENABLED and runtime.current().config.EMAIL_ONGRAB:
         logger.info("Sending email notification")
-        email = notifiers.EMAIL()
-        email.notify(
-            snline + " - " + snatched_name,
-            "Comicarr notification - Snatch",
-            module="[SEARCH]",
+        notifiers.attempt(
+            "Email",
+            lambda: notifiers.EMAIL().notify(
+                snline + " - " + snatched_name,
+                "Comicarr notification - Snatch",
+                module="[SEARCH]",
+            ),
         )
     if runtime.current().config.GOTIFY_ENABLED and runtime.current().config.GOTIFY_ONSNATCH:
         logger.info("Sending Gotify notification")
-        gotify = notifiers.GOTIFY()
-        gotify.notify(
-            "Snatched",
-            snline,
-            snatched_nzb=snatched_name,
-            sent_to=sent_to,
-            prov=nzbprov,
+        notifiers.attempt(
+            "Gotify",
+            lambda: notifiers.GOTIFY().notify(
+                "Snatched",
+                snline,
+                snatched_nzb=snatched_name,
+                sent_to=sent_to,
+                prov=nzbprov,
+            ),
         )
     if runtime.current().config.MATRIX_ENABLED and runtime.current().config.MATRIX_ONSNATCH:
         logger.info("Sending Matrix notification")
-        matrix = notifiers.MATRIX()
-        matrix.notify(
-            "Snatched",
-            snline,
-            snatched_nzb=snatched_name,
-            sent_to=sent_to,
-            prov=nzbprov,
+        notifiers.attempt(
+            "Matrix",
+            lambda: notifiers.MATRIX().notify(
+                "Snatched",
+                snline,
+                snatched_nzb=snatched_name,
+                sent_to=sent_to,
+                prov=nzbprov,
+            ),
         )
 
     return
 
 
 def FailedMark(IssueID, ComicID, id, nzbname, prov, oneoffinfo=None, journal_release_key=None):
-
-    from comicarr.app.downloads import failed
 
     FailProcess = failed.FailedProcessor(
         issueid=IssueID,
@@ -4054,7 +4137,7 @@ def _honour_search_delay(nzbprov, pause_the_search, lastrun, *, review=False):
         "[PROVIDER-SEARCH-DELAY][%s] Waiting %s seconds before we search again..."
         % (nzbprov, (pause_the_search - int(diff)))
     )
-    time.sleep(pause_the_search - int(diff))
+    pacing.wait(pause_the_search - int(diff))
 
 
 def search_the_matrix(scarios):
@@ -4117,14 +4200,6 @@ def gen_altnames(ComicName, AlternateSearch, filesafe, smode):
             ]
         ):
             AlternateSearch += "##%s Annual" % AlternateSearch
-        elif all(
-            [
-                AlternateSearch is None,
-                AlternateSearch == "None",
-                "special" not in ComicName.lower(),
-            ]
-        ):
-            AlternateSearch = "%s Annual" % AlternateSearch
 
     searchlist = []
     Altname = None
@@ -4207,7 +4282,7 @@ def searchforissue_checker(issueid, storedate, issuedate, digitaldate, info):
 def _build_manga_search_terms(series_name, chapter_num, volume_num):
     """Build manga-specific search query variations.
 
-    Volume targets search ``vNN`` only. Chapter targets search ``cNNN`` /
+    Volume targets search ``vNN`` and ``vol NN`` only. Chapter targets search ``cNNN`` /
     ``chapter NNN`` only. Never both — the blended frontier already chose
     which kind to look for.
     """
@@ -4249,7 +4324,7 @@ def manga_volume_altnames(altnames, volume_num):
     alternate, already split and de-duplicated -- and replaces each entry with
     its volume query, so no pass is left searching a bare name with an issue
     number appended. Alternate titles keep their coverage: each one gets its
-    own "<alt> vNN" rather than being dropped.
+    own "<alt> vNN" and "<alt> vol NN" rather than being dropped.
 
     Returns ``(entries, terms)`` where ``terms`` maps each query back to the
     name the release will actually parse as, which is what the matcher has to
@@ -4292,7 +4367,6 @@ def get_findcomiciss(IssueNumber):
     c_num_a4 = None
     while fcs < len(findcomiciss):
         if findcomiciss[fcs].isalpha():
-            findcomiciss[fcs:].rstrip()
             c_number = findcomiciss[:fcs].rstrip()
             break
         elif "." in findcomiciss[fcs]:

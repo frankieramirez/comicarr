@@ -57,11 +57,12 @@ def absent(torrent_hash):
     return {"reachable": True, "found": False, "hash": torrent_hash}
 
 
-def _found(torrent_hash, **fields):
+def _found(torrent_hash, finished_waiting=(), **fields):
     result = {"reachable": True, "found": True, "hash": torrent_hash}
+    if finished_waiting:
+        result["finished_waiting"] = finished_waiting
     for key in _TORRENT_FIELDS:
         result.setdefault(key, fields.get(key))
-    result["hash"] = torrent_hash
     return result
 
 
@@ -107,7 +108,24 @@ def configured_route():
     return None
 
 
-def _probe_rtorrent(torrent_hash):
+def _finished_among(waiting, rows, read):
+    """Which of ``waiting`` the client's own list shows as finished.
+
+    Good only for choosing what to probe next, so a row that cannot be read
+    counts as unfinished. ``read`` returns a row's hash and whether it is done.
+    """
+    finished = set()
+    for row in rows:
+        try:
+            torrent_hash, done = read(row)
+            if done:
+                finished.add(torrent_hash.lower())
+        except Exception:
+            continue
+    return finished.intersection(waiting)
+
+
+def _probe_rtorrent(torrent_hash, waiting):
     from comicarr.app.downloads.torrent.clients import rtorrent
 
     try:
@@ -128,10 +146,11 @@ def _probe_rtorrent(torrent_hash):
         download_total=info.get("download_total"),
         ratio=info.get("ratio"),
         time_started=info.get("time_started"),
+        finished_waiting=_finished_among(waiting, info.get("listed") or [], lambda row: (row[0], row[1])),
     )
 
 
-def _probe_deluge(torrent_hash):
+def _probe_deluge(torrent_hash, _waiting):
     from comicarr.app.downloads.torrent.clients import deluge
 
     client = deluge.TorrentClient()
@@ -170,7 +189,7 @@ def _probe_deluge(torrent_hash):
     )
 
 
-def _probe_qbittorrent(torrent_hash):
+def _probe_qbittorrent(torrent_hash, waiting):
     from comicarr.app.downloads.torrent.clients import qbittorrent
 
     client = qbittorrent.TorrentClient()
@@ -184,12 +203,21 @@ def _probe_qbittorrent(torrent_hash):
     if isinstance(conn, dict) and conn.get("status") is False:
         return unreachable(conn.get("error", "qbittorrent did not connect"))
 
-    try:
-        listing = client.list_torrents(torrent_hash)
-    except Exception as e:
-        return unreachable(e)
+    def entry_in(listing):
+        return next((t for t in listing or [] if str(t.get("hash", "")).lower() == torrent_hash.lower()), None)
 
-    entry = next((t for t in listing or [] if str(t.get("hash", "")).lower() == torrent_hash.lower()), None)
+    listing, entry = [], None
+    if waiting:
+        try:
+            listing = client.list_torrents("|".join([torrent_hash, *waiting]))
+            entry = entry_in(listing)
+        except Exception as e:
+            logger.fdebug("[TORRENT-MONITOR] qbittorrent did not list the waiting torrents: %s" % e)
+    if entry is None:
+        try:
+            entry = entry_in(client.list_torrents(torrent_hash))
+        except Exception as e:
+            return unreachable(e)
     if entry is None:
         return absent(torrent_hash)
 
@@ -211,10 +239,11 @@ def _probe_qbittorrent(torrent_hash):
         download_total=entry.get("downloaded"),
         ratio=entry.get("ratio"),
         time_started=entry.get("added_on"),
+        finished_waiting=_finished_among(waiting, listing, lambda t: (t["hash"], float(t["progress"]) >= 1)),
     )
 
 
-def _probe_transmission(torrent_hash):
+def _probe_transmission(torrent_hash, waiting):
     from comicarr.app.downloads.torrent.clients import transmission
 
     client = transmission.TorrentClient()
@@ -228,13 +257,24 @@ def _probe_transmission(torrent_hash):
     if isinstance(conn, dict) and conn.get("status") is False:
         return unreachable(conn.get("error", "transmission did not connect"))
 
-    torrent = client.find_torrent(torrent_hash)
+    listing, torrent = [], None
+    if waiting:
+        try:
+            listing = client.list_progress([torrent_hash, *waiting])
+            torrent = next((t for t in listing if t.hashString == torrent_hash), None)
+        except Exception as e:
+            logger.fdebug("[TORRENT-MONITOR] transmission did not list the waiting torrents: %s" % e)
+    torrent = torrent or client.find_torrent(torrent_hash)
     if not torrent:
         return absent(torrent_hash)
     info = client.get_torrent(torrent)
     if not info:
         return absent(torrent_hash)
-    return _found(torrent_hash, **{k: info.get(k) for k in _TORRENT_FIELDS if k in info})
+    return _found(
+        torrent_hash,
+        finished_waiting=_finished_among(waiting, listing, lambda t: (t.hashString, t.progress == 100)),
+        **{k: info.get(k) for k in _TORRENT_FIELDS if k in info},
+    )
 
 
 def utorrent_base_url(host):
@@ -257,7 +297,7 @@ def utorrent_base_url(host):
     return "%s/gui/" % host
 
 
-def _probe_utorrent(torrent_hash):
+def _probe_utorrent(torrent_hash, waiting):
     from comicarr.app.downloads.torrent.clients import utorrent
 
     client = utorrent.TorrentClient()
@@ -277,7 +317,11 @@ def _probe_utorrent(torrent_hash):
     info = client.get_torrent(torrent)
     if not info:
         return absent(torrent_hash)
-    return _found(torrent_hash, **{k: info.get(k) for k in _TORRENT_FIELDS if k in info})
+    return _found(
+        torrent_hash,
+        finished_waiting=_finished_among(waiting, client.listed, lambda row: (row[0], row[4] == 1000)),
+        **{k: info.get(k) for k in _TORRENT_FIELDS if k in info},
+    )
 
 
 _PROBES = {
@@ -395,8 +439,12 @@ def resume(torrent_hash):
         return False
 
 
-def probe(torrent_hash):
+def probe(torrent_hash, waiting=()):
     """Return a normalised view of ``torrent_hash`` from the configured client.
+
+    ``finished_waiting`` holds which of the ``waiting`` hashes (lower case) the
+    client showed as finished in the same answer. Deluge's answer holds only
+    ``torrent_hash``, so there it is always empty.
 
     Always returns a mapping carrying ``reachable`` and ``found``. Raises
     nothing: an adapter that throws is reported as unreachable, because a
@@ -407,7 +455,7 @@ def probe(torrent_hash):
         return unreachable("no monitorable torrent client is configured")
 
     try:
-        result = _PROBES[route](torrent_hash)
+        result = _PROBES[route](torrent_hash, waiting)
     except Exception as e:
         logger.warn("[TORRENT-MONITOR] %s probe failed for %s: %s" % (route, torrent_hash, e))
         return unreachable(e)

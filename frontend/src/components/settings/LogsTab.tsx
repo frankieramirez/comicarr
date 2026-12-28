@@ -175,11 +175,7 @@ export function LogsTab({ config, formData, onChange }: LogsTabProps) {
   const [selector, setSelector] = useState("current");
   // The issue page links here with ?logq= so the log opens on its lines.
   const [initialQuery] = useState(() => {
-    try {
-      return new URLSearchParams(window.location.search).get("logq") ?? "";
-    } catch {
-      return "";
-    }
+    return new URLSearchParams(window.location.search).get("logq") ?? "";
   });
   const [query, setQuery] = useState(initialQuery);
   const [component, setComponent] = useState("");

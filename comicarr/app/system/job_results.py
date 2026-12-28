@@ -27,10 +27,18 @@ from __future__ import annotations
 
 import datetime
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, case, func, or_, select
 
+from comicarr.app.acquisition.models import ItemOutcome
 from comicarr.app.core import db, logger, runtime
-from comicarr.app.core.tables import acquisition_runs, activity_events, comics, importresults, weekly
+from comicarr.app.core.tables import (
+    acquisition_run_items,
+    acquisition_runs,
+    activity_events,
+    comics,
+    importresults,
+    weekly,
+)
 
 
 class Summary(str):
@@ -56,10 +64,8 @@ def _plural(count, noun, plural=None) -> str:
     return "%s %s" % (count, noun if count == 1 else (plural or noun + "s"))
 
 
-def _run_totals(command_kind, since, triggers=None):
+def _run_totals(command_kind, since):
     clauses = [acquisition_runs.c.command_kind == command_kind, acquisition_runs.c.created_at >= since]
-    if triggers:
-        clauses.append(acquisition_runs.c.trigger.in_(triggers))
     row = db.select_one(
         select(
             func.count().label("runs"),
@@ -71,26 +77,40 @@ def _run_totals(command_kind, since, triggers=None):
     return row or {"runs": 0, "accepted": 0, "succeeded": 0, "failed": 0}
 
 
-def _event_count(activity, status, since):
+def _event_counts(activity, since):
     row = db.select_one(
-        select(func.count().label("n")).where(
-            and_(
-                activity_events.c.activity == activity,
-                activity_events.c.status == status,
-                activity_events.c.created_at >= since,
-            )
-        )
+        select(
+            func.count(case((activity_events.c.status == "succeeded", 1))).label("succeeded"),
+            func.count(case((activity_events.c.status == "failed", 1))).label("failed"),
+        ).where(activity_events.c.activity == activity, activity_events.c.created_at >= since)
     )
-    return int((row or {}).get("n") or 0)
+    return row["succeeded"], row["failed"]
 
 
 def _search(since):
-    totals = _run_totals("search", since, triggers=("wanted_scan",))
-    searched = int(totals["accepted"] or 0)
-    grabbed = int(totals["succeeded"] or 0)
-    failed = int(totals["failed"] or 0)
+    # A scan leaves issues that still wait from an earlier one where they are,
+    # so its work is every item that was open at some point since it started.
+    item = acquisition_run_items.c
+    still_open = item.state.in_([outcome.value for outcome in ItemOutcome if not outcome.terminal])
+    # Both halves name their states so that they can use the index on (state, completed_at).
+    closed_since = and_(
+        item.state.in_([outcome.value for outcome in ItemOutcome if outcome.terminal]), item.completed_at >= since
+    )
+    failures = [ItemOutcome.FAILED.value, ItemOutcome.QUARANTINED.value, ItemOutcome.CANCELLED.value]
+    totals = db.select_one(
+        select(
+            func.count(item.entity_id.distinct()).label("searched"),
+            func.count(case((item.state == ItemOutcome.SUCCEEDED.value, 1))).label("grabbed"),
+            func.count(case((item.state.in_(failures), 1))).label("failed"),
+        )
+        .select_from(acquisition_run_items.join(acquisition_runs, acquisition_runs.c.run_id == item.run_id))
+        .where(or_(still_open, closed_since))
+        .where(acquisition_runs.c.command_kind == "search", acquisition_runs.c.trigger == "wanted_scan")
+    )
+    searched, grabbed, failed = totals["searched"], totals["grabbed"], totals["failed"]
     if searched == 0:
-        return "Nothing wanted to search"
+        waiting = db.select_one(select(func.count().label("n")).where(item.command_kind == "search", still_open))["n"]
+        return "%s already waiting" % _plural(waiting, "search", "searches") if waiting else "Nothing wanted to search"
     if failed:
         return _partial("%s grabbed of %s searched, %s failed" % (grabbed, searched, failed))
     if grabbed:
@@ -99,8 +119,7 @@ def _search(since):
 
 
 def _rss(since):
-    grabbed = _event_count("grab", "succeeded", since)
-    failed = _event_count("grab", "failed", since)
+    grabbed, failed = _event_counts("grab", since)
     if failed:
         if grabbed:
             return _partial("%s, %s failed" % (_plural(grabbed, "grab"), failed))
@@ -109,8 +128,7 @@ def _rss(since):
 
 
 def _monitor(since):
-    imported = _event_count("import", "succeeded", since)
-    failed = _event_count("import", "failed", since)
+    imported, failed = _event_counts("import", since)
     if imported and failed:
         return _partial("%s imported, %s failed" % (imported, failed))
     if failed:

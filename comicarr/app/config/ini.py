@@ -20,6 +20,7 @@
 import codecs
 import configparser
 import copy
+import fnmatch
 import glob
 import json
 import os
@@ -34,6 +35,7 @@ from operator import itemgetter
 from pathlib import Path
 
 from comicarr.app.common import numbers as common_numbers
+from comicarr.app.common.library_roots import import_folder_overlap, protected_folders
 from comicarr.app.config.log_level import record_startup_argument, resolve_startup_log_level
 from comicarr.app.config.registry import REGISTRY, as_legacy_definitions
 from comicarr.app.core import db, encrypted, lifecycle, logger, runtime
@@ -50,6 +52,56 @@ _PROVIDER_CREDENTIAL_INDEX = provider_config.PROVIDER_CREDENTIAL_INDEX
 _canonical_provider_boolean = provider_config.canonical_provider_boolean
 parse_provider_extras = provider_config.parse_provider_extras
 serialize_provider_extras = provider_config.serialize_provider_extras
+
+
+def _cleanup_cache(settings):
+    """Clean cache files without following links or deleting a library or its ancestors."""
+    patterns = ["*.nzb", "*.torrent", "*.html", "mylar_*", "html_cache"]
+    locations = [settings.CACHE_DIR]
+    if settings.CLEANUP_STRAYS:
+        patterns.extend(("*.zip", "*.cbr", "*.cbz", "*[[]__*__]"))
+        if settings.DDL_LOCATION and settings.DESTINATION_DIR:
+            locations.append(settings.DDL_LOCATION)
+
+    roots = [*protected_folders(settings), settings.IMPORT_DIR]
+    try:
+        protected = {Path(path).resolve() for path in roots if path}
+        locations = {Path(path).resolve() for path in locations if path}
+    except (OSError, RuntimeError, ValueError) as e:
+        logger.warn("[Cache Cleanup] Cannot resolve configured paths, skipping cleanup: %s" % e)
+        return
+
+    removed = 0
+    for root in locations:
+        if root == root.parent or any(root.is_relative_to(path) for path in protected):
+            logger.warn("[Cache Cleanup] Skipping protected location: %s" % root)
+            continue
+        for directory, subdirs, files in os.walk(root):
+            folder = Path(directory)
+            # Prune before descending. Keep the hidden-file behavior of recursive glob.
+            subdirs[:] = [
+                name
+                for name in subdirs
+                if not name.startswith(".") and folder / name not in protected and not (folder / name).is_symlink()
+            ]
+            for name in [*subdirs, *files]:
+                if name.startswith(".") or not any(fnmatch.fnmatch(name, pattern) for pattern in patterns):
+                    continue
+                path = folder / name
+                try:
+                    if path.is_symlink() or path in protected:
+                        continue
+                    if name in subdirs:
+                        if path.stem in ("html_cache", "mega") or any(p.is_relative_to(path) for p in protected):
+                            continue
+                        subdirs.remove(name)
+                        shutil.rmtree(path)
+                    else:
+                        path.unlink()
+                    removed += 1
+                except OSError as e:
+                    logger.warn("[Cache Cleanup] Unable to remove %s: %s" % (path, e))
+    logger.fdebug("[Cache Cleanup] Items removed: %s" % removed)
 
 
 def config_transaction_lock():
@@ -232,24 +284,20 @@ class Config(object):
 
             self.newconfig = 19
 
-            OLDCONFIG_VERSION = 0
             if count == 0:
                 CONFIG_VERSION = 0
                 MINIMALINI = False
             else:
                 try:
                     CONFIG_VERSION = config.getint("General", "config_version")
-                    OLDCONFIG_VERSION = CONFIG_VERSION
                 except Exception:
                     CONFIG_VERSION = 0
-                    OLDCONFIG_VERSION = 0
                 try:
                     MINIMALINI = config.getboolean("General", "minimal_ini")
                 except Exception:
                     MINIMALINI = False
 
         self.CONFIG_VERSION = CONFIG_VERSION
-        self.OLDCONFIG_VERSION = OLDCONFIG_VERSION
         self.MINIMAL_INI = MINIMALINI
 
         self._search_delay_minutes_on_disk = None
@@ -275,7 +323,6 @@ class Config(object):
                             ckey = k
                         else:
                             ckey = bv[1]
-                        corevalues = [ckey if x == 0 else x for x in cvs]
                         corevalues = [bv[1] if x == b else x for x in cvs]
                         value = self.check_setting(corevalues)
                         if config.has_section(bv[0]):
@@ -323,12 +370,6 @@ class Config(object):
                         config.add_section(v[1])
                     except configparser.DuplicateSectionError:
                         pass
-                else:
-                    try:
-                        if config.has_section(v[1]):
-                            config.remove_option(v[1], k.lower())
-                    except configparser.NoSectionError:
-                        continue
 
                 if all([config.has_section(v[1]), self.MINIMAL_INI is False]) or all(
                     [self.MINIMAL_INI is True, str(value) != str(v[2]), config.has_section(v[1])]
@@ -460,13 +501,9 @@ class Config(object):
                 logger.info(
                     "[CONFIG] Search delay is now seconds: %s minute(s) is now %s seconds." % (stored_minutes, seconds)
                 )
-            self.OLDCONFIG_VERSION = str(self.CONFIG_VERSION)
             self.CONFIG_VERSION = self.newconfig
             config.set("General", "CONFIG_VERSION", str(self.newconfig))
             self.writeconfig(startup=startup)
-        else:
-            if self.OLDCONFIG_VERSION != self.CONFIG_VERSION:
-                self.OLDCONFIG_VERSION = str(self.CONFIG_VERSION)
 
         extra_newznabs, extra_torznabs = self.get_extras()
         self.EXTRA_NEWZNABS = extra_newznabs
@@ -613,7 +650,6 @@ class Config(object):
             config.remove_option("Torznab", "torznab_verify")
             config.remove_option("Torznab", "torznab_apikey")
             config.remove_option("Torznab", "torznab_category")
-            config.remove_option("Torznab", "torznab_verify")
             logger.info("Successfully removed outdated config entries.")
         if self.newconfig < 9:
             try:
@@ -794,7 +830,6 @@ class Config(object):
 
     def check_setting(self, key):
         """Cast any value in the config to the right type or use the default"""
-        key[0].upper()
         inikey = key[0].lower()
         definition_type = key[1]
         section = key[2]
@@ -818,8 +853,6 @@ class Config(object):
                     if myval["status"] is True:
                         config.remove_option("General", inikey)
 
-                    else:
-                        pass
             else:
                 myval = {"value": definition_type(default)}
         return myval["value"]
@@ -1200,9 +1233,6 @@ class Config(object):
                         config.set(section, ini_key, str(value))
                 else:
                     config.set(section, ini_key, str(self.MINIMAL_INI))
-
-            else:
-                pass
 
         if hasattr(self, "SEARCH_DELAY") and clamp_search_delay(self) and config.has_section("General"):
             config.set("General", "search_delay", str(self.SEARCH_DELAY))
@@ -1790,32 +1820,6 @@ class Config(object):
                     % self.BACKUP_LOCATION
                 )
 
-        if self.IMPORT_DIR:
-            if not os.path.isdir(self.IMPORT_DIR):
-                logger.warning("[CONFIG] Import directory does not exist: %s" % self.IMPORT_DIR)
-            else:
-                overlap_dirs = {
-                    "COMIC_DIR": self.COMIC_DIR,
-                    "MANGA_DIR": self.MANGA_DIR,
-                    "DESTINATION_DIR": self.DESTINATION_DIR,
-                    "CHECK_FOLDER": self.CHECK_FOLDER if hasattr(self, "CHECK_FOLDER") else None,
-                }
-                real_import = os.path.realpath(self.IMPORT_DIR)
-                for name, path in overlap_dirs.items():
-                    if not path:
-                        continue
-                    real_other = os.path.realpath(path)
-                    if (
-                        real_import == real_other
-                        or real_import.startswith(real_other + os.sep)
-                        or real_other.startswith(real_import + os.sep)
-                    ):
-                        logger.warning(
-                            "[CONFIG] IMPORT_DIR overlaps with %s (%s). Import Inbox disabled." % (name, path)
-                        )
-                        self.IMPORT_DIR = None
-                        break
-
         if all([self.STORYARCDIR is True, self.DESTINATION_DIR is not None]):
             if os.path.exists(self.DESTINATION_DIR):
                 if not self.STORYARC_LOCATION:
@@ -1844,51 +1848,6 @@ class Config(object):
                 )
                 sys.exit()
 
-        if self.CLEANUP_CACHE:
-            logger.fdebug(
-                "[Cache Cleanup] Cache Cleanup initiated. Will delete items from cache that are no longer needed."
-            )
-            cache_types = ["*.nzb", "*.torrent", "*.html", "mylar_*", "html_cache"]
-            dir_locations = []
-            dir_locations.append(self.CACHE_DIR)
-            if self.CLEANUP_STRAYS:
-                logger.fdebug(
-                    "[Cache Cleanup] cbr/cbz cache cleanup option detected. Will remove any detected cbr & cbz files from cache/ddl location."
-                )
-                cache_types.extend(("*.zip", "*.cbr", "*.cbz", "[__*__]"))
-                if all(
-                    [
-                        self.DDL_LOCATION is not None,
-                        self.DESTINATION_DIR is not None,
-                        self.CACHE_DIR != self.DDL_LOCATION,
-                        self.DDL_LOCATION != self.DESTINATION_DIR,
-                    ]
-                ):
-                    dir_locations.append(self.DDL_LOCATION)
-            cntr = 0
-            pathlimiter = "**"
-            for y in dir_locations:
-                for x in cache_types:
-                    tmp_path = os.path.join(y, pathlimiter, x)
-                    if x == "[__*__]":
-                        tmp_path = os.path.join(y, pathlimiter, "*" + glob.escape("[__") + "*" + glob.escape("__]"))
-                    for f in glob.glob(tmp_path, recursive=True):
-                        ff = Path(f)
-                        try:
-                            if os.path.isdir(f):
-                                if all([ff.stem != "html_cache", ff.stem != "mega"]):
-                                    shutil.rmtree(f)
-                            else:
-                                os.remove(f)
-                        except Exception as e:
-                            logger.warn("[ERROR] Unable to remove %s from cache. [%s]" % (f, e))
-                        cntr += 1
-
-            if cntr > 1:
-                logger.fdebug("[Cache Cleanup] Cache Cleanup finished. Cleaned %s items" % cntr)
-            else:
-                logger.fdebug("[Cache Cleanup] Cache Cleanup finished. Nothing to clean!")
-
         d_path = "/proc/self/cgroup"
         if (
             os.path.exists("/.dockerenv")
@@ -1912,6 +1871,18 @@ class Config(object):
         if all([self.GRABBAG_DIR is None, self.DESTINATION_DIR is not None]):
             self.GRABBAG_DIR = os.path.join(self.DESTINATION_DIR, "Grabbag")
             logger.fdebug("[Grabbag Directory] Setting One-Off directory to default location: %s" % self.GRABBAG_DIR)
+
+        # Protect the configured inbox even if overlap validation disables it below.
+        if self.CLEANUP_CACHE:
+            _cleanup_cache(self)
+
+        if self.IMPORT_DIR:
+            if not os.path.isdir(self.IMPORT_DIR):
+                logger.warning("[CONFIG] Import directory does not exist: %s" % self.IMPORT_DIR)
+            overlap = import_folder_overlap(self)
+            if overlap:
+                logger.warning("[CONFIG] IMPORT_DIR overlaps with %s. Import Inbox disabled." % overlap)
+                self.IMPORT_DIR = None
 
         if self.ARC_FOLDERFORMAT is None:
             self.ARC_FOLDERFORMAT = "$arc ($spanyears)"
@@ -1963,8 +1934,6 @@ class Config(object):
 
         if all([self.IGNORED_PUBLISHERS is not None, self.IGNORED_PUBLISHERS != ""]):
             logger.info("Ignored Publishers: %s" % self.IGNORED_PUBLISHERS)
-            if type(self.IGNORED_PUBLISHERS) == str:
-                self.ignored_PUBLISHERS = self.IGNORED_PUBLISHERS.split(", ")
 
         if all([self.AUTHENTICATION == 0, self.HTTP_USERNAME is not None, self.HTTP_PASSWORD is not None]):
             self.AUTHENTICATION = 1
@@ -2307,7 +2276,6 @@ class Config(object):
                 logger.fdebug("existing Order count does not match New Order count")
                 if PR_NUM > TMPPR_NUM:
                     logger.fdebug("%s New entries exist, appending to end as default ordering" % (PR_NUM - TMPPR_NUM))
-                    (TMPPR_NUM + PR_NUM)
                 else:
                     logger.fdebug("%s Disabled entries exist, removing from ordering sequence" % (TMPPR_NUM - PR_NUM))
                 if PR_NUM > 0:
@@ -2466,8 +2434,6 @@ class Config(object):
                             "type": provider_type,
                             "hits": hits,
                         }
-                        if provider_id not in (0, None):
-                            existing_by_id[provider_id] = existing[provider.lower()]
                         continue
                     conn.execute(
                         update(provider_searches)

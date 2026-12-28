@@ -25,13 +25,6 @@ const CAP_CLASS: Record<NonNullable<FilterFieldProps["widthCap"]>, string> = {
   full: "",
 };
 
-/**
- * Canonical Direction B filter/search input.
- *
- * 28px tall, 12px text, start-aligned 14px search icon, optional `/` kbd
- * hint on the right. Used across Library filter, Wanted filter, Story
- * Arcs search, etc. so every surface feels the same.
- */
 const FilterField = forwardRef<HTMLInputElement, FilterFieldProps>(
   function FilterField(
     {

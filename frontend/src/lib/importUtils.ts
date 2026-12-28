@@ -90,10 +90,7 @@ function hasFolderChapterContext(importGroup: ImportGroup): boolean {
       }
 
       const filenameStem = getFilenameStem(file.ComicFilename);
-      return (
-        MANGA_FILENAME_PATTERN.test(file.ComicFilename) ||
-        NUMERIC_CHAPTER_FILENAME_PATTERN.test(filenameStem)
-      );
+      return NUMERIC_CHAPTER_FILENAME_PATTERN.test(filenameStem);
     }),
   );
 }

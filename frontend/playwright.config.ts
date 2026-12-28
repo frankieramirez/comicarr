@@ -75,6 +75,7 @@ export default defineConfig({
         url: `${baseURL}/api/health`,
         timeout: 120_000,
         reuseExistingServer: false,
+        gracefulShutdown: { signal: "SIGTERM", timeout: 12_000 },
         env: {
           ...process.env,
           COMICARR_E2E_PORT: String(e2ePort),

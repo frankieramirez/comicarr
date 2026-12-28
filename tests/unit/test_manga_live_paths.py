@@ -151,8 +151,14 @@ def test_manga_check_searches_blended_targets_not_every_wanted_chapter():
         "MonitorMode": "blended",
     }
     issues = [
-        {"IssueID": "md-abc-ch1", "ChapterNumber": "1", "VolumeNumber": "1", "Status": "Wanted"},
-        {"IssueID": "md-abc-ch100", "ChapterNumber": "100", "VolumeNumber": None, "Status": "Wanted"},
+        {"ComicID": "md-abc", "IssueID": "md-abc-ch1", "ChapterNumber": "1", "VolumeNumber": "1", "Status": "Wanted"},
+        {
+            "ComicID": "md-abc",
+            "IssueID": "md-abc-ch100",
+            "ChapterNumber": "100",
+            "VolumeNumber": None,
+            "Status": "Wanted",
+        },
     ]
     with (
         patch.object(runtime.current(), "config", MagicMock(FAILED_DOWNLOAD_HANDLING=False, FAILED_AUTO=False)),
@@ -176,7 +182,7 @@ def test_manga_check_searches_blended_targets_not_every_wanted_chapter():
 
 def test_build_manga_search_terms_is_exclusive_volume_or_chapter():
     volume_terms = _build_manga_search_terms("One Piece", None, "10")
-    assert volume_terms == ["One Piece v10"]
+    assert volume_terms == ["One Piece v10", "One Piece vol 10"]
     chapter_terms = _build_manga_search_terms("One Piece", "1161", "103")
     assert "One Piece c1161" in chapter_terms
     assert "One Piece chapter 1161" in chapter_terms
@@ -203,6 +209,21 @@ def test_parse_kwargs_auto_passes_folder_bare_numbers():
     assert kwargs["bare_number_mode"] == "auto"
     assert kwargs["bare_numbers"] == ["1", "2"]
     assert kwargs["volume_count"] == 72
+
+
+def test_a_manga_rescan_reads_folder_siblings_and_the_ledger_once():
+    from comicarr.app.manga import parse, rescan
+
+    names = ["Naruto %d.cbr" % number for number in range(1, 21)]
+    issues = [{"VolumeNumber": str(number)} for number in range(1, 23)]
+    with (
+        patch.object(parse, "collect_folder_bare_numbers", wraps=parse.collect_folder_bare_numbers) as siblings,
+        patch.object(parse, "ledger_counts_from_issues", wraps=parse.ledger_counts_from_issues) as ledger,
+    ):
+        parsed = rescan.parse_folder_files({"ComicName": "Naruto"}, names, issues=issues)
+
+    assert [result["volume_number"] for _path, result in parsed] == list(range(1, 21))
+    assert (siblings.call_count, ledger.call_count) == (1, 1)
 
 
 def test_searchforissue_passes_manga_numbers_to_search_init():
@@ -293,11 +314,19 @@ def test_manga_volume_altnames_leaves_no_bare_name_to_search_by_issue_number():
 
     entries, terms = search.manga_volume_altnames(altnames, "30")
 
-    assert [x["ComicName"] for x in entries] == ["One-Punch Man v30", "Onepunchman v30"]
-    # the bare name is gone -- nothing left that would append an issue number
-    assert "One-Punch Man" not in [x["ComicName"] for x in entries]
+    assert [x["ComicName"] for x in entries] == [
+        "One-Punch Man v30",
+        "One-Punch Man vol 30",
+        "Onepunchman v30",
+        "Onepunchman vol 30",
+    ]
     # alternates keep their coverage rather than being dropped
-    assert terms == {"One-Punch Man v30": "One-Punch Man", "Onepunchman v30": "Onepunchman"}
+    assert terms == {
+        "One-Punch Man v30": "One-Punch Man",
+        "One-Punch Man vol 30": "One-Punch Man",
+        "Onepunchman v30": "Onepunchman",
+        "Onepunchman vol 30": "Onepunchman",
+    }
 
 
 def test_manga_volume_altnames_keeps_a_bang_title_unsplit():
@@ -312,7 +341,7 @@ def test_manga_volume_altnames_keeps_a_bang_title_unsplit():
 
     entries, terms = search.manga_volume_altnames(altnames, "1")
 
-    assert [x["ComicName"] for x in entries] == ["Gantz! v01"]
+    assert [x["ComicName"] for x in entries] == ["Gantz! v01", "Gantz! vol 01"]
     assert terms["Gantz! v01"] == "Gantz!"
 
 
@@ -333,9 +362,9 @@ def test_half_volume_keeps_its_fraction_through_search_and_match():
     "v01" and then failed the exact volume comparison (1 against 1.5) -- the
     row could never snatch.
     """
-    assert search_terms_for_target("Kanojo", {"kind": "volume", "number": "1.5"}) == ["Kanojo v01.5"]
+    assert search_terms_for_target("Kanojo", {"kind": "volume", "number": "1.5"}) == ["Kanojo v01.5", "Kanojo vol 01.5"]
     # whole volumes keep their existing zero-padded form
-    assert search_terms_for_target("Kanojo", {"kind": "volume", "number": "2"}) == ["Kanojo v02"]
+    assert search_terms_for_target("Kanojo", {"kind": "volume", "number": "2"}) == ["Kanojo v02", "Kanojo vol 02"]
 
     assert volume_numbers_match("v01.5", "1.5") is True
     # and the truncated form must NOT satisfy the half volume
@@ -404,9 +433,8 @@ def test_a_multi_digit_fraction_survives_padding():
 
 def test_a_fractional_volume_search_term_round_trips():
     """The term that is searched must satisfy the volume that was wanted."""
-    from comicarr.app.manga.ledger import volume_numbers_match
 
-    (term,) = search_terms_for_target("Kanojo", {"kind": "volume", "number": "1.25"})
+    (term, _vol_term) = search_terms_for_target("Kanojo", {"kind": "volume", "number": "1.25"})
 
     assert term == "Kanojo v01.25"
     assert volume_numbers_match("v01.25", "1.25") is True
@@ -436,7 +464,6 @@ def test_folder_scan_numbers_a_watchlisted_manga_series_by_volume():
     assert "manga_volume_rows" in called, (
         "the scan no longer resolves a manga volume on VolumeNumber, so v20 will attach to chapter 20 on MangaDex again"
     )
-    assert "volume_match_settles_year" in called, "the volume year gate is defined but never called"
 
     settles_year_args = [
         node.args

@@ -203,9 +203,19 @@ function RootRoutes({
   value: string;
   onChange: (value: string) => void;
 }) {
-  const routes = parseRootRoutes(value);
-  const update = (next: RootRoute[]) => onChange(formatRootRoutes(next));
-  const rows = routes.length ? routes : [];
+  // The rows as typed: the saved text drops the space at the end of a word.
+  const [rows, setRows] = useState(() => parseRootRoutes(value));
+  const [rowsText, setRowsText] = useState(value);
+  if (rowsText !== value) {
+    setRowsText(value);
+    setRows(parseRootRoutes(value));
+  }
+  const update = (next: RootRoute[]) => {
+    const text = formatRootRoutes(next);
+    setRows(next);
+    setRowsText(text);
+    onChange(text);
+  };
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between gap-2">

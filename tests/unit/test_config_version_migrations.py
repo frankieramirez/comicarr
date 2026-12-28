@@ -343,7 +343,6 @@ torznab_category = 8020
     reread.read(ini)
     entries = config_module.parse_provider_extras(reread.get("Torznab", "extra_torznabs"))
     assert entries[0][2] == "1"
-    assert bool(int(entries[0][2])) is True
 
 
 def test_stored_newznab_categories_reach_runtime_unmangled(tmp_path, monkeypatch):
@@ -373,9 +372,6 @@ extra_torznabs =
     assert cfg.read(startup=False) is cfg
 
     assert cfg.EXTRA_NEWZNABS[0][4] == "1#7030#7020"
-    uid, _, categories = cfg.EXTRA_NEWZNABS[0][4].partition("#")
-    assert uid == "1"
-    assert categories.replace("#", ",") == "7030,7020"
 
 
 def test_migration_converts_search_delay_minutes_to_seconds(tmp_path, monkeypatch):

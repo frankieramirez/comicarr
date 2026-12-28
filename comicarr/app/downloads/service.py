@@ -21,14 +21,16 @@ import time
 import zipfile
 
 import rarfile
+import requests
 
 import comicarr
 from comicarr.app.attention import Failure, ManualReview, record
 from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
 from comicarr.app.common.redaction import redacted_traceback
+from comicarr.app.common.solid_rar import unpack_once
 from comicarr.app.core import db, logger, runtime
-from comicarr.app.core.tables import annuals, comics, ddl_info, issues, storyarcs, weekly
-from comicarr.app.downloads import getcomics, nzbget, postprocessing, sabnzbd
+from comicarr.app.core.tables import annuals, comics, ddl_info, issues, nzblog, storyarcs, weekly
+from comicarr.app.downloads import getcomics, nzbget, postprocessing, sabnzbd, silent_hosts
 from comicarr.app.downloads import queries as dl_queries
 from comicarr.app.downloads.completed_path import resolve_completed_download_file
 from comicarr.app.downloads.ddl import mediafire, mega, pixeldrain
@@ -72,7 +74,6 @@ def _monitor_item_id(item):
 
 def _is_transient_monitor_error(exc):
     """True when the next pass might succeed without changing the item."""
-    import requests
 
     if isinstance(exc, (requests.RequestException, TimeoutError, ConnectionError)):
         return True
@@ -156,6 +157,22 @@ def _paginated_activity_response(key, query, **options):
     }
 
 
+def _nothing_imported(release_key):
+    """Why a finished post-processing run left this download unimported, or None.
+
+    ``processed`` only means that the run reached its end. The journal row
+    advances past ``post_processing`` when a file was placed.
+    """
+    from comicarr.app.downloads import journal
+
+    stage = (journal.read_one(release_key) or {}).get("stage")
+    if stage in (journal.MANUAL_REVIEW, journal.FAILED):
+        return "Nothing was imported. The download needs your attention."
+    if stage == journal.POST_PROCESSING:
+        return "Nothing was imported. No file in the download matched what was grabbed, or it could not be placed."
+    return None
+
+
 def retry_post_processing(release_key):
     """Retry post-processing of one journaled download, for an approved caller.
 
@@ -183,6 +200,9 @@ def retry_post_processing(release_key):
             paused = "maintenance" in str(result.detail or "")
             return {"success": False, "status": "maintenance" if paused else "busy", "detail": result.detail}
         if result.status == "processed":
+            unplaced = _nothing_imported(key)
+            if unplaced:
+                return {"success": False, "status": "failed", "detail": unplaced}
             return {"success": True, "status": "processed", "detail": result.action}
         if result.status == "ignored":
             return {"success": False, "status": "not_retryable", "detail": "This download is no longer in flight."}
@@ -583,14 +603,13 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
 
     if arc:
         issuenum = issuenzb["IssueNumber"]
-        issuedate = issuenzb["IssueDate"]
         publisher = issuenzb["IssuePublisher"]
         series = issuenzb["ComicName"]
         seriesfilename = series
         seriesyear = issuenzb["SeriesYear"]
         arcdir = filesafe(issuenzb["StoryArc"])
         if runtime.current().config.REPLACE_SPACES:
-            arcdir = arcdir.replace(" ", runtime.current().config.REPLACE_CHAR)
+            arcdir = arcdir.replace(" ", runtime.current().config.REPLACE_CHAR or "_")
         if runtime.current().config.STORYARCDIR:
             if runtime.current().config.STORYARC_LOCATION is None:
                 storyarcd = os.path.join(runtime.current().config.DESTINATION_DIR, "StoryArcs", arcdir)
@@ -604,7 +623,6 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
         comversion = None
     else:
         issuenum = issuenzb["Issue_Number"]
-        issuedate = issuenzb["IssueDate"]
         comicnzb = db.select_one(select(comics).where(comics.c.ComicID == comicid))
         publisher = comicnzb["ComicPublisher"]
         series = comicnzb["ComicName"]
@@ -630,7 +648,9 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
         vals = {"\xbd": ".5", "\xbc": ".25", "\xbe": ".75", "\\u221e": "9999999999", "\xe2": "9999999999"}
     x = [vals[key] for key in vals if key in issuenum]
     if x:
-        issuenum = x[0]
+        # Keep the whole number of "1\xbd", or it takes the file name of "\xbd".
+        whole = re.match(r"\d+", issuenum.strip()) if x[0].startswith(".") else None
+        issuenum = (whole.group() if whole else "") + x[0]
         logger.fdebug("issue number formatted: %s" % issuenum)
 
     issue_except = "None"
@@ -753,11 +773,20 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
     if runtime.current().config.UNICODE_ISSUENUMBER:
         prettycomiss = unicodeissue
 
-    issueyear = issuedate[:4]
-    month = issuedate[5:7].replace("-", "").strip()
-    month_name = fullmonth(month)
+    # The same date as an ordinary series download: cover, then release, then digital, then the series year.
+    from comicarr.app.downloads.postprocess_pipeline import _issue_naming_date
+
+    naming_date = _issue_naming_date(issuenzb)
+    if naming_date is None:
+        issueyear = str(seriesyear) if str(seriesyear)[:4].isdigit() else ""
+        month = ""
+    else:
+        issueyear = naming_date[:4]
+        month = naming_date[5:7].replace("-", "").strip()
+    month_name = fullmonth(month) if month.isdigit() else None
     if month_name is None:
-        month_name = "None"
+        # Empty, not "None": a skipped "$monthname" would be cut down to "name" by "$month".
+        month_name = ""
 
     if comversion is None:
         comversion = "None"
@@ -796,7 +825,6 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
                 if "$Annual" not in chunk_file_format:
                     prettycomiss = "Annual %s" % prettycomiss
 
-    seriesfilename = seriesfilename
     filebad = [":", ",", "/", "?", "!", "'", '"', r"\*"]
     for dbd in filebad:
         if dbd in seriesfilename:
@@ -822,19 +850,14 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
         "$Annual": "Annual",
     }
 
-    extensions = (".cbr", ".cbz", ".cb7")
-    if ofilename.lower().endswith(extensions):
-        path, ext = os.path.splitext(ofilename)
+    stem, ext = os.path.splitext(ofilename)
 
     if runtime.current().config.FILE_FORMAT == "":
-        if ofilename.lower().endswith(extensions):
-            nfilename = ofilename[:-4]
-        else:
-            nfilename = ofilename
+        nfilename = stem
     else:
         nfilename = replace_all(chunk_file_format, file_values)
         if runtime.current().config.REPLACE_SPACES:
-            nfilename = nfilename.replace(" ", runtime.current().config.REPLACE_CHAR)
+            nfilename = nfilename.replace(" ", runtime.current().config.REPLACE_CHAR or "_")
 
     nfilename = re.sub(r"[\,\:]", "", nfilename) + ext.lower()
 
@@ -934,20 +957,24 @@ def duplicate_filecheck(filename, ComicID=None, IssueID=None, StoryArcID=None, r
 
 
 def reverse_the_pack_snatch(pack_id, comicid):
+    from sqlalchemy import update
+
     logger.info(
         "[REVERSE UNO] Reversal of issues marked as Snatched via pack download reversing due to invalid link retrieval.."
     )
     reverselist = [
-        issueid for issueid, packid in runtime.current().pack_issueids_dont_queue.items() if pack_id == packid
+        issueid for issueid, packid in dict(runtime.current().pack_issueids_dont_queue).items() if pack_id == packid
     ]
-    for x in reverselist:
-        db.upsert("issues", {"Status": "Skipped"}, {"IssueID": x})
-    if reverselist:
-        logger.info("[REVERSE UNO] Reversal completed for %s issues" % len(reverselist))
+    # Only what is still Snatched: the issue that was searched for is Wanted again, others may be Downloaded by now.
+    still_snatched = issues.c.IssueID.in_(reverselist) & (issues.c.Status == "Snatched")
+    with db.get_engine().begin() as conn:
+        reversed_count = conn.execute(update(issues).where(still_snatched).values(Status="Skipped")).rowcount
+    if reversed_count:
+        logger.info("[REVERSE UNO] Reversal completed for %s issues" % reversed_count)
         try:
             from comicarr.app.activity.producers import emit_grab_cancelled_series
 
-            emit_grab_cancelled_series(comicid, count=len(reverselist))
+            emit_grab_cancelled_series(comicid, count=reversed_count)
         except Exception as e:
             logger.fdebug("[ACTIVITY] grab.cancelled @series emit skipped: %s" % e)
 
@@ -960,7 +987,6 @@ def _finalize_ddl_download(item, ddzstat, release_key):
     one owned side-effect window. It never re-runs the external download.
     """
     from comicarr.app.downloads import journal
-    from comicarr.app.downloads.service import check_file_condition
 
     if ddzstat.get("success") and ddzstat.get("filename") is not None:
         filecondition = check_file_condition(ddzstat.get("path"))
@@ -1154,10 +1180,95 @@ def ddl_downloader(queue):
             _ACTIVE_DDL_ITEM["id"] = None
 
 
+_DDL_MIRROR_NAMES = {
+    "GC-Main": "GetComics server",
+    "GC-Mirror": "GetComics mirror",
+    "GC-Mega": "Mega",
+    "GC-Media": "MediaFire",
+    "GC-Pixel": "Pixeldrain",
+}
+
+
+def _ddl_mirror_name(item):
+    if item["site"] != "DDL(GetComics)":
+        return "Mega"
+    return _DDL_MIRROR_NAMES.get(item["link_type"], "Pixeldrain")
+
+
+def _download_ddl_link(item):
+    if item["site"] == "DDL(GetComics)":
+        try:
+            remote_filesize = item["remote_filesize"]
+        except Exception:
+            try:
+                from comicarr.app.common.numbers import human2bytes
+
+                remote_filesize = human2bytes(re.sub("/s", "", item["size"][:-1]).strip())
+            except Exception:
+                remote_filesize = 0
+
+        if item["link_type"] in {"GC-Main", "GC-Mirror"}:
+            return getcomics.GC().downloadit(
+                id=item["id"],
+                link=item["link"],
+                mainlink=item["mainlink"],
+                resume=item["resume"],
+                issueid=item["issueid"],
+                remote_filesize=remote_filesize,
+                link_type=item["link_type"],
+            )
+        if item["link_type"] == "GC-Mega":
+            return mega.MegaNZ().ddl_download(item["link"], None, item["id"], item["issueid"], item["link_type"])
+        if item["link_type"] == "GC-Media":
+            return mediafire.MediaFire().ddl_download(item["link"], item["id"], item["issueid"])
+        return pixeldrain.PixelDrain().ddl_download(item["link"], item["id"], item["issueid"])
+    return mega.MegaNZ().ddl_download(item["link"], item["filename"], item["id"], item["issueid"], item["link_type"])
+
+
+def _next_getcomics_mirror(item, failed_types, reload_page=True):
+    """Return the command for the next untried link of this GetComics post, or None."""
+    try:
+        ggc = getcomics.GC(comicid=item["comicid"], issueid=item["issueid"], oneoff=item["oneoff"])
+        ggc.queue_commands = False
+        ggc.reload_page = reload_page
+        found = ggc.parse_downloadresults(
+            item["id"], item["mainlink"], item["comicinfo"], item["packinfo"], failed_types
+        )
+        commands = (found or {}).get("commands") or []
+        # A post split into several downloads has no single next link for this one.
+        if len(commands) != 1 or commands[0]["link_type"] in failed_types:
+            return None
+        following = commands[0]
+        # The journal and the blocklist know this download by the name it was grabbed under.
+        following["filename"] = item["filename"]
+        values = DDLCommand.from_mapping(following).to_persisted_values(status="Downloading")
+    except Exception as e:
+        logger.warn("[DOWNLOADS-DDL] Could not get the next mirror for id=%s: %s" % (item["id"], type(e).__name__))
+        return None
+    try:
+        db.upsert("ddl_info", values, {"ID": item["id"]})
+    except Exception as e:
+        # The row only shows which mirror is running: the download itself can go on.
+        logger.warn("[DOWNLOADS-DDL] Could not save the next mirror for id=%s: %s" % (item["id"], type(e).__name__))
+    return following
+
+
+def _mirror_before_silent_one(item, failed_types):
+    """Return the next untried link on a host that has been answering, or None to go on with ``item``."""
+    silent = silent_hosts.silent()
+    if item["link_type"] not in silent:
+        return None
+    following = _next_getcomics_mirror(item, failed_types + silent, reload_page=False)
+    if following is not None:
+        logger.info(
+            "[DOWNLOADS-DDL] %s did not answer lately; trying %s first for id=%s"
+            % (_ddl_mirror_name(item), _ddl_mirror_name(following), item["id"])
+        )
+    return following
+
+
 def _ddl_downloader_loop(queue, link_type_failure, active_item):
     from sqlalchemy import delete
-
-    from comicarr.app.downloads.service import check_file_condition
 
     while True:
         # Every path out of the previous item comes back here.
@@ -1216,42 +1327,53 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
             ddl_finalization = {"complete": False}
 
             def _run_ddl_side_effect(item=item, ddl_result=ddl_result):
-                if item["site"] == "DDL(GetComics)":
+                from_getcomics = item["site"] == "DDL(GetComics)"
+                tried = []
+                unanswered = None
+                while True:
+                    if from_getcomics:
+                        item.update(_mirror_before_silent_one(item, link_type_failure.get(item["id"], [])) or {})
+                    name = _ddl_mirror_name(item)
                     try:
-                        remote_filesize = item["remote_filesize"]
-                    except Exception:
-                        try:
-                            from comicarr.app.common.numbers import human2bytes
-
-                            remote_filesize = human2bytes(re.sub("/s", "", item["size"][:-1]).strip())
-                        except Exception:
-                            remote_filesize = 0
-
-                    if item["link_type"] in {"GC-Main", "GC-Mirror"}:
-                        ddz = getcomics.GC()
-                        result = ddz.downloadit(
-                            id=item["id"],
-                            link=item["link"],
-                            mainlink=item["mainlink"],
-                            resume=item["resume"],
-                            issueid=item["issueid"],
-                            remote_filesize=remote_filesize,
-                            link_type=item["link_type"],
-                        )
-                    elif item["link_type"] == "GC-Mega":
-                        result = mega.MegaNZ().ddl_download(
-                            item["link"], None, item["id"], item["issueid"], item["link_type"]
-                        )
-                    elif item["link_type"] == "GC-Media":
-                        result = mediafire.MediaFire().ddl_download(item["link"], item["id"], item["issueid"])
-                    else:
-                        result = pixeldrain.PixelDrain().ddl_download(item["link"], item["id"], item["issueid"])
-                else:
-                    result = mega.MegaNZ().ddl_download(
-                        item["link"], item["filename"], item["id"], item["issueid"], item["link_type"]
+                        result = _download_ddl_link(item)
+                        unanswered = False
+                    except requests.RequestException as e:
+                        if not from_getcomics:
+                            raise
+                        # Not the text of the error: it can hold a signed link.
+                        logger.warn("[DOWNLOADS-DDL] %s: %s for id=%s" % (name, type(e).__name__, item["id"]))
+                        result = {"success": False, "filename": None, "path": None}
+                        silent_hosts.note_failure(item["link_type"], e)
+                        if unanswered is not False:
+                            unanswered = e
+                    if from_getcomics and result.get("success") and result.get("filename") is not None:
+                        if not check_file_condition(result["path"])["status"]:
+                            logger.warn("[DOWNLOADS-DDL] %s: damaged file for id=%s" % (name, item["id"]))
+                            result["success"] = False
+                    if result.get("success"):
+                        silent_hosts.note_success(item["link_type"])
+                        detail = "%s failed, used %s" % (", ".join(tried), name) if tried else None
+                        break
+                    tried.append(name)
+                    detail = "tried %s" % ", ".join(tried)
+                    if not from_getcomics:
+                        break
+                    failed_types = link_type_failure.setdefault(item["id"], [])
+                    failed_types.append(item["link_type"])
+                    following = _next_getcomics_mirror(item, failed_types)
+                    if following is None:
+                        if unanswered:
+                            # Every request failed: that says nothing about the release.
+                            raise unanswered
+                        break
+                    logger.warn(
+                        "[DOWNLOADS-DDL] %s failed; trying %s for id=%s"
+                        % (name, _ddl_mirror_name(following), item["id"])
                     )
+                    # The finalizer and the rest of the worker read this same dict.
+                    item.update(following)
                 ddl_result["value"] = result
-                return {"status": bool(result.get("success")), "ddl_id": item["id"]}
+                return {"status": bool(result.get("success")), "ddl_id": item["id"], "handoff_detail": detail}
 
             def _finalize_ddl_handoff(
                 _response,
@@ -1312,6 +1434,7 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                         % (item.get("id"), type(status_error).__name__)
                     )
                 runtime.current().ddl_queued.discard(item["id"])
+                link_type_failure.pop(item["id"], None)
                 continue
             ddzstat = ddl_result["value"]
 
@@ -1463,30 +1586,15 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                 ddl_cleanup(item["id"])
             else:
                 if item["site"] == "DDL(GetComics)":
-                    try:
-                        ddzstat["links_exhausted"]
-                    except KeyError:
-                        try:
-                            link_type_failure[item["id"]].append(item["link_type"])
-                        except KeyError:
-                            link_type_failure[item["id"]] = [item["link_type"]]
-                        runtime.current().ddl_queued.discard(item["id"])
-                        ggc = getcomics.GC(comicid=item["comicid"], issueid=item["issueid"], oneoff=item["oneoff"])
-                        ggc.parse_downloadresults(
-                            item["id"],
-                            item["mainlink"],
-                            item["comicinfo"],
-                            item["packinfo"],
-                            link_type_failure[item["id"]],
-                        )
-                    else:
-                        nval = {"status": "Failed", "updated_date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
-                        db.upsert("ddl_info", nval, ctrlval)
-                        reverse_the_pack_snatch(item["id"], item["comicid"])
-                        runtime.current().ddl_queued.discard(item["id"])
-                        runtime.current().ddl_stuck_notified.discard(item["id"])
-                        link_type_failure.pop(item["id"], None)
-                        ddl_cleanup(item["id"])
+                    # The pack's claims are only in memory: a restart before this line leaves its issues Snatched.
+                    # Not for a post split into several downloads: its issues are claimed under the post's id.
+                    reverse_the_pack_snatch(item["id"], item["comicid"])
+                    nval = {"status": "Failed", "updated_date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
+                    db.upsert("ddl_info", nval, ctrlval)
+                    runtime.current().ddl_queued.discard(item["id"])
+                    runtime.current().ddl_stuck_notified.discard(item["id"])
+                    link_type_failure.pop(item["id"], None)
+                    ddl_cleanup(item["id"])
                 else:
                     with db.get_engine().begin() as conn:
                         conn.execute(delete(ddl_info).where(ddl_info.c.ID == item["id"]))
@@ -1706,7 +1814,7 @@ def worker_main(queue):
                 entity_id=item.get("journal_release_key") or item.get("hash"),
             ) as lease:
                 controller.assert_lease_current(lease)
-                snstat = torrentinfo(torrent_hash=item["hash"], download=True)
+                snstat = torrentinfo(torrent_hash=item["hash"], download=True, waiting=_waiting_torrents(queue))
                 delay = _handle_torrent_monitor_result(item, snstat)
                 item.pop("_maintenance_retry_attempt", None)
         except MaintenanceBlocked:
@@ -1725,9 +1833,54 @@ def worker_main(queue):
             else:
                 _record_poison_monitor_item("torrent", item, e)
             continue
+        if snstat.get("completed"):
+            item["_had_early_turn"] = True
+        if snstat.get("finished_waiting"):
+            _bring_forward_finished(queue, snstat["finished_waiting"])
         if delay is not None:
             queue.put(item)
             time.sleep(delay)
+
+
+def _waiting_torrents(queue):
+    """Hashes in ``queue`` that may still go before their turn, in lower case."""
+    with queue.mutex:
+        waiting = [work for work in queue.queue if isinstance(work, dict) and not work.get("_had_early_turn")]
+    hashes = {str(work.get("hash")).lower() for work in waiting}
+    return sorted(torrent_hash for torrent_hash in hashes if len(torrent_hash) == 40)
+
+
+def _bring_forward_finished(queue, finished):
+    """Move the torrents that the client showed as finished to the front of ``queue``.
+
+    Each gets one early turn, so a client that is wrong about a torrent cannot
+    hold up the others, and a finished one that is sent round again, as when
+    its script did not find the file yet, waits its turn as before.
+    """
+    first, rest = [], []
+    with queue.mutex:
+        if not all(isinstance(work, dict) for work in queue.queue):
+            return  # Shutting down.
+        for work in queue.queue:
+            early = str(work.get("hash")).lower() in finished and not work.get("_had_early_turn")
+            if early:
+                work["_had_early_turn"] = True
+            (first if early else rest).append(work)
+        queue.queue.clear()
+        queue.queue.extend(first + rest)
+
+
+def _monitored_downloader_type(item, release_key):
+    """The torrent client the journal row names. The journal refuses to change it."""
+    from comicarr.app.downloads import journal
+
+    try:
+        existing = journal.read_one(release_key)
+    except Exception as e:
+        # Leaving the client out changes nothing on the row; a wrong one is a conflict.
+        logger.warn("[DOWNLOADS-WORKER] Unable to read the journal for %s: %s" % (release_key, type(e).__name__))
+        return None
+    return (existing or {}).get("downloader_type") or item.get("clientmode") or "torrent"
 
 
 def _handle_torrent_monitor_result(item, snstat):
@@ -1737,7 +1890,7 @@ def _handle_torrent_monitor_result(item, snstat):
     if status == "IN PROGRESS":
         item.pop("_monitor_error_attempt", None)
         item.pop("_monitor_error_started", None)
-        logger.info("Torrent is still downloading; scheduling another monitor pass.")
+        logger.fdebug("Torrent is still downloading; scheduling another monitor pass.")
         return IN_PROGRESS_POLL_SECONDS
 
     payload = {
@@ -1768,7 +1921,7 @@ def _handle_torrent_monitor_result(item, snstat):
                 payload=payload,
                 issue_id=item.get("issueid"),
                 provider=item.get("provider"),
-                downloader_type="torrent",
+                downloader_type=_monitored_downloader_type(item, rkey),
                 nzb_name=item.get("nzbname"),
                 download_hash=item.get("hash"),
                 comic_id=item.get("comicid"),
@@ -1789,7 +1942,24 @@ def _handle_torrent_monitor_result(item, snstat):
                 payload=payload,
                 issue_id=item.get("issueid"),
                 provider=item.get("provider"),
-                downloader_type="torrent",
+                downloader_type=_monitored_downloader_type(item, rkey),
+                nzb_name=item.get("nzbname"),
+                download_hash=item.get("hash"),
+                comic_id=item.get("comicid"),
+            ),
+            rkey,
+        )
+        return None
+
+    if status == "COPY FAILED":
+        _record_monitor_trouble(
+            ManualReview(
+                release_key=rkey,
+                reason="torrent_copy_failed",
+                payload=payload,
+                issue_id=item.get("issueid"),
+                provider=item.get("provider"),
+                downloader_type=_monitored_downloader_type(item, rkey),
                 nzb_name=item.get("nzbname"),
                 download_hash=item.get("hash"),
                 comic_id=item.get("comicid"),
@@ -1831,7 +2001,7 @@ def _handle_torrent_monitor_result(item, snstat):
                     payload=payload,
                     issue_id=item.get("issueid"),
                     provider=item.get("provider"),
-                    downloader_type="torrent",
+                    downloader_type=_monitored_downloader_type(item, rkey),
                     nzb_name=item.get("nzbname"),
                     download_hash=item.get("hash"),
                     comic_id=item.get("comicid"),
@@ -1858,7 +2028,7 @@ def _handle_torrent_monitor_result(item, snstat):
                     payload=payload,
                     issue_id=item.get("issueid"),
                     provider=item.get("provider"),
-                    downloader_type="torrent",
+                    downloader_type=_monitored_downloader_type(item, rkey),
                     nzb_name=item.get("nzbname"),
                     download_hash=item.get("hash"),
                     comic_id=item.get("comicid"),
@@ -1877,8 +2047,7 @@ def _handle_torrent_monitor_result(item, snstat):
     copied_path = snstat.get("copied_filepath")
     payload.update({"nzb_name": os.path.basename(copied_path or ""), "nzb_folder": copied_path})
     try:
-        existing = journal.read_one(rkey)
-        downloader_type = (existing or {}).get("downloader_type") or item.get("clientmode") or "torrent"
+        downloader_type = _monitored_downloader_type(item, rkey)
         won = journal.record_transition(
             rkey,
             journal.DOWNLOADED,
@@ -1997,7 +2166,7 @@ def nzb_monitor(queue):
                         nz = sabnzbd.SABnzbd(item)
                         nzstat = nz.processor()
                     elif route == "nzbget" or (not route and runtime.current().use_nzbget is True):
-                        nz = nzbget.NZBGet()
+                        nz = nzbget.NZBGet(timeout=nzbget.STATUS_TIMEOUT)
                         nzstat = nz.processor(item)
                     else:
                         logger.warn("There is no matching NZB completed-download handler for route=%s." % route)
@@ -2130,6 +2299,27 @@ def _cdh_terminalize_no_auto_handling(item, nzstat, known_nzb_id):
         return False
 
 
+def _grabbed_release(item):
+    """The indexer and release id that the download history has for this item's journal row, or {}."""
+    from sqlalchemy import select
+
+    from comicarr.app.downloads import journal
+
+    # The row's own provider is cleared when post-processing claims it; the payload keeps it.
+    row = journal.read_one(item.get("journal_release_key")) or {}
+    payload = journal.load_payload(row.get("payload_json")) or {}
+    provider = journal.normalize_provider(payload.get("provider"))
+    grabs = [
+        grab
+        for grab in db.select_all(select(nzblog).where(nzblog.c.IssueID == str(payload.get("issueid"))))
+        if provider and journal.normalize_provider(grab["PROVIDER"]) == provider
+    ]
+    # Two history rows for one indexer cannot be told apart, so neither is used.
+    if len(grabs) != 1 or not grabs[0]["ID"]:
+        return {}
+    return {"provider": grabs[0]["PROVIDER"], "id": grabs[0]["ID"]}
+
+
 def run_failed_processor(item):
     """Hand a failed download to ``FailedProcessor`` and return its message, or None."""
     import queue
@@ -2137,6 +2327,13 @@ def run_failed_processor(item):
     from comicarr.app.downloads import failed as failed_mod
 
     info = item["download_info"]
+    from_history = "id" not in info
+    if from_history:
+        # The SABnzbd sweep, startup recovery and "Retry post-processing" queue a
+        # journal row, which has no indexer id; the download history has it. Without
+        # exactly one history row for that indexer, the lookup below fails as before
+        # and the download goes to review.
+        info = _grabbed_release(item)
     messages = queue.Queue()
     failed_mod.FailedProcessor(
         nzb_name=item["nzb_name"],
@@ -2149,7 +2346,17 @@ def run_failed_processor(item):
         journal_release_key=item.get("journal_release_key"),
         fail_cause=item.get("fail_cause"),
     ).Process()
-    return None if messages.empty() else messages.get_nowait()
+    message = None if messages.empty() else messages.get_nowait()
+    if from_history and postprocessing._mode(message) != "retry":
+        from comicarr.app.downloads import journal
+
+        # FailedProcessor can stop without a result, for example when the issue is
+        # gone. Nothing follows the download on these routes, so it goes to review
+        # now, as before, instead of after the re-drives run out. A retry is only
+        # asked for once the failure is recorded, and is always passed on.
+        if not journal.is_terminal(journal.read_one(item["journal_release_key"])["stage"]):
+            raise LookupError("failed download handling stopped for %s" % item["journal_release_key"])
+    return message
 
 
 def terminalize_unhandled_failed_download(item):
@@ -2319,8 +2526,27 @@ def _cdh_record_terminal_outcome(item, nzstat, readd=False):
     return False
 
 
+def _bring_forward_unlisted(queue, unfinished):
+    """Move work that NZBGet did not list as unfinished to the front of ``queue``.
+
+    Returns whether there is any. A job that was in neither the queue nor the
+    history last time keeps its place, so jobs deleted in NZBGet do not add
+    requests. This only changes the order: the monitor still asks NZBGet about
+    each job before it acts on it.
+    """
+
+    def keeps_its_place(work):
+        return isinstance(work, dict) and (str(work.get("NZBID")) in unfinished or work.get("_not_found"))
+
+    with queue.mutex:
+        waiting = list(queue.queue)
+        first = [work for work in waiting if not keeps_its_place(work)]
+        queue.queue.clear()
+        queue.queue.extend(first + [work for work in waiting if keeps_its_place(work)])
+    return bool(first)
+
+
 def _cdh_monitor_owned(queue, item, nzstat, readd=False):
-    from comicarr.app.downloads.service import check_file_condition
 
     known_nzb_id = item.get("nzo_id") or item.get("NZBID")
     if _cdh_record_terminal_outcome(item, nzstat, readd=readd):
@@ -2329,11 +2555,15 @@ def _cdh_monitor_owned(queue, item, nzstat, readd=False):
         if runtime.current().use_sabnzbd is True:
             runtime.current().return_nzb_queue.put(item)
     elif nzstat["status"] == nzbget.STILL_DOWNLOADING:
-        # Back of the line: the monitor checks the other jobs, then this one again.
-        time.sleep(10)
+        # Back of the line. The answer lists every unfinished job, so go on
+        # without a wait when it shows that another one may have finished.
+        item.pop("_not_found", None)
+        if not _bring_forward_unlisted(queue, nzstat.get("unfinished", ())):
+            time.sleep(10)
         runtime.current().nzb_queue.put(item)
     elif nzstat["status"] is False:
         logger.info("Download %s failed. Requeue NZB to check later..." % known_nzb_id)
+        item["_not_found"] = not nzstat.get("unreachable")
         time.sleep(5)
         if item not in queue.queue:
             runtime.current().nzb_queue.put(item)
@@ -2471,10 +2701,8 @@ def lookupthebitches(
                 matchlist.append(
                     {
                         "comicname": check["COMIC"],
-                        "issue": check["ISSUE"],
                         "comicid": check["ComicID"],
                         "issueid": check["IssueID"],
-                        "dynamicname": check["DynamicName"],
                     }
                 )
 
@@ -2510,9 +2738,12 @@ magic_numbers = {
 }
 
 
+_RAR5_MAGIC = b"Rar!\x1a\x07\x01\x00"
+
+
 def check_file_condition(file_path):
     logger.fdebug(f"Checking file condition of {file_path}")
-    max_number_length = max(len(m) for m in magic_numbers.values())
+    max_number_length = max(len(m) for m in (_RAR5_MAGIC, *magic_numbers.values()))
     try:
         with open(file_path, "rb") as file:
             header = file.read(max_number_length)
@@ -2531,10 +2762,20 @@ def check_file_condition(file_path):
         return {"status": True, "type": "ZIP", "quality": "Good condition."}
     elif header.startswith(magic_numbers["RAR"]):
         try:
-            with rarfile.RarFile(file_path, mode="r") as rarf:
-                test_result = rarf.testrar()
-                if test_result is not None:
-                    return {"status": False, "type": "RAR", "quality": f"CRC error in file {test_result}."}
+            blocks = []
+            with rarfile.RarFile(file_path, mode="r", info_callback=blocks.append) as rarf:
+                members = [member for member in rarf.infolist() if member.is_file()]
+                if not members:
+                    return {"status": False, "type": "RAR", "quality": "No readable files in the archive."}
+                if header.startswith(_RAR5_MAGIC) and not any(
+                    block.type == rarfile.RAR_BLOCK_ENDARC for block in blocks
+                ):
+                    # Older RAR versions may leave the end marker out, so it says nothing there.
+                    return {"status": False, "type": "RAR", "quality": "The archive is cut off."}
+                if sum(1 for _ in unpack_once(rarf, file_path, members)) < len(members):
+                    test_result = rarf.testrar()
+                    if test_result is not None:
+                        return {"status": False, "type": "RAR", "quality": f"CRC error in file {test_result}."}
         except Exception as e:
             return {"status": False, "type": "RAR", "quality": f"Error processing rar compressed file: {e}."}
         return {"status": True, "type": "RAR", "quality": "Good condition."}
@@ -2544,3 +2785,48 @@ def check_file_condition(file_path):
         return {"status": True, "type": "PDF", "quality": "PDF file.  No quality checks performed."}
     else:
         return {"status": False, "type": "unknown", "quality": "Unknown file type, unknown condition"}
+
+
+# Least recently scanned files are forgotten past this many.
+_MAX_REMEMBERED_FILES = 20_000
+
+
+def _file_identity(file_path):
+    """What changes when a file's bytes do, as far as its metadata can tell."""
+    try:
+        info = os.stat(file_path)
+    except OSError:
+        return None
+    return info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino
+
+
+def check_and_remember(file_path):
+    """``check_file_condition``, remembering a pass for ``unchanged_since_it_passed``.
+
+    A failure is not remembered: it can be a disk or mount that recovers, and
+    is reported on every scan.
+    """
+    passed = runtime.current().passed_file_checks
+    passed.pop(file_path, None)
+    # Taken before the read, so a write during it makes the file count as changed.
+    identity = _file_identity(file_path)
+    condition = check_file_condition(file_path)
+    if condition["status"] and identity is not None:
+        passed[file_path] = identity
+        if len(passed) > _MAX_REMEMBERED_FILES:
+            passed.pop(next(iter(passed)), None)
+    return condition
+
+
+def unchanged_since_it_passed(file_path):
+    """True when a folder scan can leave out the full read this time.
+
+    Metadata does not show every damaged file, so what relies on this has to
+    check the file again before importing it.
+    """
+    passed = runtime.current().passed_file_checks
+    identity = passed.pop(file_path, None)
+    if identity is None or identity != _file_identity(file_path):
+        return False
+    passed[file_path] = identity
+    return True

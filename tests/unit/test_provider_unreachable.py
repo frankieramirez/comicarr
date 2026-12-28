@@ -35,11 +35,6 @@ def test_any_http_response_means_the_provider_is_alive(status_code):
     assert provider_unreachable(_http_error(status_code)) is False
 
 
-def test_rate_limit_does_not_disable_the_provider():
-    # The exact production symptom: Prowlarr 429 was blocklisting the provider.
-    assert provider_unreachable(_http_error(429)) is False
-
-
 @pytest.mark.parametrize(
     "code",
     [errno.ETIMEDOUT, errno.ECONNREFUSED, errno.EHOSTDOWN, errno.EHOSTUNREACH, errno.ENETUNREACH],

@@ -18,6 +18,7 @@ the pipeline, so they pin the inherited rules rather than describe new ones.
 import logging
 import pathlib
 import time
+import zipfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -80,13 +81,15 @@ def _download(tmp_path, name):
 def _scan(folder):
     """The matches a manual scan of ``folder`` hands on, by kind."""
     from comicarr.app.downloads import postprocess_match as postprocessor
+    from comicarr.app.downloads import postprocess_pipeline
 
+    deps = postprocessor.pipeline_deps()
     refreshed = []
     matches = postprocessor.match_folder(
         "Manual Run",
         str(folder),
         refresh_series=refreshed.extend,
-        rename=lambda src, dst: pathlib.Path(src).replace(dst),
+        rename=lambda src, dst: postprocess_pipeline._rename(deps, src, dst),
     )
     assert matches.exit is None
     if matches.find_snatched is not None:
@@ -109,6 +112,91 @@ def test_a_library_issue_matches_its_series_and_issue(tmp_path, library):
         "arc_only": [],
         "one_off": [],
     }
+
+
+def test_forced_tag_does_not_replace_an_existing_download(tmp_path, library):
+    original = _download(tmp_path, "Absolute Batman 001 (2024).cbz")
+    tagged = _download(tmp_path, "Absolute Batman 001 (2024) [__523814__].cbz")
+    with zipfile.ZipFile(tagged, "a") as archive:
+        archive.writestr("other.jpg", b"different edition")
+    before = {path: path.read_bytes() for path in (original, tagged)}
+
+    found = _scan(original.parent)
+
+    assert {path: path.read_bytes() for path in before} == before
+    assert found["library"] == [(pipeline.COMIC_ID, pipeline.ISSUE_ID, "1", str(original))]
+
+
+def test_forced_tag_is_removed_when_the_destination_is_free(tmp_path, library):
+    tagged = _download(tmp_path, "Absolute Batman 001 (2024) [__523814__].cbz")
+    original = tagged.read_bytes()
+    target = tagged.with_name("Absolute Batman 001 (2024).cbz")
+
+    found = _scan(tagged.parent)
+
+    assert found["library"] == [(pipeline.COMIC_ID, pipeline.ISSUE_ID, "1", str(target))]
+    assert not tagged.exists()
+    assert target.read_bytes() == original
+
+
+@pytest.mark.parametrize("collision", [True, False])
+def test_direct_folder_preserves_its_directory_when_stripping_a_tag(tmp_path, library, collision):
+    from comicarr.app.downloads import postprocess_match, postprocess_pipeline
+
+    tagged = _download(tmp_path, "Absolute Batman 001 (2024) [__523814__].cbz")
+    original = tagged.read_bytes()
+    target = tagged.with_name("Absolute Batman 001 (2024).cbz")
+    if collision:
+        target.write_bytes(b"different edition")
+    deps = postprocess_match.pipeline_deps()
+    found = postprocess_match.match_folder(
+        tagged.name,
+        str(tagged.parent),
+        issueid=pipeline.ISSUE_ID,
+        apicall=True,
+        refresh_series=list().extend,
+        rename=lambda src, dst: postprocess_pipeline._rename(deps, src, dst),
+    )
+
+    assert found.nzb_folder == str(tagged.parent)
+    if collision:
+        assert not found.library
+        assert target.read_bytes() == b"different edition"
+        assert tagged.read_bytes() == original
+    else:
+        assert [(m.issue_id, m.location) for m in found.library] == [(pipeline.ISSUE_ID, str(target))]
+        assert target.read_bytes() == original
+        assert not tagged.exists()
+
+
+def test_forced_rename_refuses_a_destination_created_after_the_check(tmp_path):
+    from comicarr.app.downloads.postprocess_match import pipeline_deps
+    from comicarr.app.downloads.postprocess_pipeline import _rename
+
+    source = tmp_path / "source.cbz"
+    target = tmp_path / "target.cbz"
+    source.write_bytes(b"incoming")
+    target.write_bytes(b"original")
+    with pytest.raises(OSError):
+        _rename(pipeline_deps(), source, target)
+    assert source.read_bytes() == b"incoming"
+    assert target.read_bytes() == b"original"
+
+
+def test_manga_chapter_cannot_fall_back_to_another_chapter_in_its_volume():
+    from comicarr.app.downloads.postprocess_pipeline import match_manga_issue
+    from comicarr.app.manga.manga_parser import parse_manga_filename
+
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            issues.insert().values(
+                IssueID="six", ComicID="series", Issue_Number="6", ChapterNumber="6", VolumeNumber="1", Status="Wanted"
+            )
+        )
+
+    assert match_manga_issue("series", parse_manga_filename("Series v1 c7.cbz")) is None
+    assert match_manga_issue("series", parse_manga_filename("Series v1 c6.cbz"))["IssueID"] == "six"
+    assert match_manga_issue("series", {"volume_number": 1})["IssueID"] == "six"
 
 
 def test_an_annual_matches_the_annual_row(tmp_path, library):
@@ -164,6 +252,40 @@ def test_an_owned_issue_still_matches_so_the_duplicate_check_can_see_it(tmp_path
         "arc_only": [],
         "one_off": [],
     }
+
+
+@pytest.fixture
+def full_reads(monkeypatch):
+    """The files read from start to finish, in order."""
+    from comicarr.app.downloads import service
+
+    monkeypatch.setattr(runtime.current(), "passed_file_checks", {})
+    read = []
+    check = service.check_file_condition
+    monkeypatch.setattr(
+        service, "check_file_condition", lambda path: read.append(pathlib.Path(path).name) or check(path)
+    )
+    return read
+
+
+def test_a_second_scan_reads_only_what_changed_and_matches_the_same(tmp_path, library, full_reads, caplog):
+    path = _download(tmp_path, pipeline.FILENAME)
+    unmatched = _download(tmp_path, "Saga 054 (2018).cbz")
+    damaged = _download(tmp_path, "Saga 055 (2018).cbz")
+    damaged.write_bytes(damaged.read_bytes()[:-30])
+
+    first = _scan(path.parent)
+    assert sorted(full_reads) == sorted((path.name, unmatched.name, damaged.name))
+    full_reads.clear()
+    second = _scan(path.parent)
+
+    assert first == second
+    assert first["library"] == [(pipeline.COMIC_ID, pipeline.ISSUE_ID, "1", str(path))]
+    assert full_reads == [damaged.name]
+    assert len([m for m in caplog.messages if "failed condition check" in m and str(damaged) in m]) == 2
+
+    path.write_bytes(path.read_bytes()[:-30])
+    assert _scan(path.parent)["library"] == []
 
 
 def test_a_file_in_a_watched_arc_and_no_watched_series_is_arc_only(tmp_path, library):
@@ -288,6 +410,143 @@ def test_a_manual_scan_copies_an_arc_only_file_into_its_arc_folder(tmp_path, lib
     assert placed.exists()
     assert placed.parent != path.parent
     assert "Zero Year" in str(placed.parent)
+
+
+def _damage_unseen(path):
+    """Damage a page the way a failing disk does: nothing in the metadata tells."""
+    content = bytearray(path.read_bytes())
+    content[200:206] = b"damage"
+    path.write_bytes(content)
+
+
+@pytest.fixture
+def blind_metadata(monkeypatch):
+    from comicarr.app.downloads import service
+
+    monkeypatch.setattr(service, "_file_identity", lambda path: "same")
+
+
+@pytest.mark.parametrize("folder", ["", "a subfolder"])
+@pytest.mark.parametrize("damaged", [True, False])
+def test_a_file_that_waited_in_the_folder_is_read_again_before_it_is_imported(
+    tmp_path, library, full_reads, blind_metadata, caplog, folder, damaged
+):
+    path = _download(tmp_path, pathlib.Path(folder, pipeline.FILENAME))
+    _scan(tmp_path / "downloads")
+    _scan(tmp_path / "downloads")
+    assert full_reads == [path.name]
+    if damaged:
+        _damage_unseen(path)
+
+    _processed(tmp_path / "downloads")
+
+    assert full_reads == [path.name] * 2
+    row = db.select_one(select(issues).where(issues.c.IssueID == pipeline.ISSUE_ID))
+    if damaged:
+        assert list(library.iterdir()) == []
+        assert row["Status"] == "Wanted"
+        assert "CRC Check: File %s failed condition check (CRC error in file 001.jpg.).  Ignoring file." % path in (
+            caplog.messages
+        )
+        assert _scan(tmp_path / "downloads")["library"] == []
+    else:
+        assert (library / pipeline.FILENAME).read_bytes() == path.read_bytes()
+        assert row["Status"] == "Downloaded"
+
+
+def test_a_damaged_file_does_not_push_out_the_copy_in_the_library(
+    tmp_path, library, full_reads, blind_metadata, monkeypatch
+):
+    dump = tmp_path / "duplicates"
+    monkeypatch.setattr(runtime.current().config, "FILE_OPTS", "move")
+    monkeypatch.setattr(runtime.current().config, "DDUMP", True)
+    monkeypatch.setattr(runtime.current().config, "DUPLICATE_DUMP", str(dump))
+    monkeypatch.setattr(runtime.current().config, "DUPECONSTRAINT", "filesize")
+    owned = library / pipeline.FILENAME
+    owned.write_bytes(b"smaller")
+    with db.get_engine().begin() as conn:
+        conn.execute(issues.update().values(Status="Downloaded", Location=pipeline.FILENAME, ComicSize="7"))
+    path = _download(tmp_path, pipeline.FILENAME)
+    _scan(path.parent)
+    _damage_unseen(path)
+
+    _processed(path.parent)
+
+    assert owned.read_bytes() == b"smaller"
+    assert path.exists() and not dump.exists()
+
+
+def test_a_damaged_arc_only_file_is_not_copied(tmp_path, library, full_reads, blind_metadata, monkeypatch):
+    _arc_folder_config(monkeypatch)
+    with db.get_engine().begin() as conn:
+        conn.execute(storyarcs.insert().values(**_arc_row()))
+    path = _download(tmp_path, "Batman 024 (2013).cbz")
+    _scan(path.parent)
+    _damage_unseen(path)
+
+    _processed(path.parent)
+
+    assert _arc_row_for("arc-1_issue")["Status"] == "Wanted"
+    assert [p for p in (tmp_path / "library").rglob("*") if p.is_file()] == []
+
+
+def test_a_damaged_one_off_is_not_moved(tmp_path, monkeypatch):
+    from comicarr.app.downloads import postprocess_match, postprocess_pipeline
+
+    good, bad = (str(_download(tmp_path, name)) for name in ("good.cbz", "bad.cbz"))
+    _damage_unseen(pathlib.Path(bad))
+    processed = []
+    monkeypatch.setattr(
+        postprocess_pipeline,
+        "process_snatched_match",
+        lambda run, deps, tinfo: processed.append(tinfo["comiclocation"]),
+    )
+    matches = postprocess_match.FolderMatches(
+        library=(),
+        arc_only=(),
+        snatched=({"comiclocation": bad}, {"comiclocation": good}, {"comiclocation": None}),
+        exit=None,
+        nzb_folder=str(tmp_path),
+        issue_id=None,
+        issue_arc_id=None,
+        comic_id=None,
+        log="",
+        unread=frozenset((good, bad)),
+    )
+
+    postprocess_pipeline.process_folder_matches(folder_request.folder_run("Manual Run", tmp_path), None, matches)
+
+    assert processed == [good, None]
+
+
+@pytest.mark.parametrize("tag", ["", " [__%s__]" % pipeline.ISSUE_ID])
+def test_a_download_is_read_once_when_it_is_imported_on_arrival(tmp_path, library, full_reads, caplog, tag):
+    path = _download(tmp_path, "Absolute Batman 001 (2024)%s.cbz" % tag)
+
+    _direct(path, caplog)
+
+    assert (library / pipeline.FILENAME).exists()
+    assert full_reads == [path.name]
+
+
+def test_a_new_file_is_read_once_when_a_folder_scan_imports_it(tmp_path, library, full_reads):
+    path = _download(tmp_path, pipeline.FILENAME)
+
+    _processed(path.parent)
+
+    assert (library / pipeline.FILENAME).exists()
+    assert full_reads == [path.name]
+
+
+def test_a_tagged_file_is_always_read_because_it_is_renamed(tmp_path, library, full_reads, blind_metadata):
+    path = _download(tmp_path, "Absolute Batman 001 (2024) [__%s__].cbz" % pipeline.ISSUE_ID)
+    runtime.current().passed_file_checks[str(path)] = "same"
+    _damage_unseen(path)
+
+    _processed(path.parent)
+
+    assert full_reads == [path.name]
+    assert list(library.iterdir()) == []
 
 
 def _direct(path, caplog):
@@ -674,3 +933,23 @@ def test_the_latest_date_of_a_series(newest_issue, series, expected):
     from comicarr.app.downloads.postprocess_match import latest_series_date
 
     assert latest_series_date(newest_issue, series) == expected
+
+
+@pytest.mark.parametrize("year", ["2026", "2025", "2024"])
+def test_a_manga_volume_matches_whatever_year_its_release_names(tmp_path, year):
+    """#1851: a 2026 digital release of a volume dated May 2025 was refused as the wrong series."""
+    _manga_series(tmp_path, name="Moon Garden", dynamic_name="moongarden")
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            issues.update().values(
+                Issue_Number="7",
+                Int_IssueNumber=7000,
+                ChapterNumber=None,
+                IssueDate="2025-05-02",
+                ReleaseDate="2025-05-02",
+                DigitalDate=None,
+            )
+        )
+    path = _download(tmp_path, "Moon Garden v07 (%s) (Digital) (Group).cbz" % year)
+
+    assert [match[2] for match in _scan(path.parent)["library"]] == ["7"]

@@ -16,6 +16,7 @@
 export interface ComicAddedDetail {
   comicid: string;
   comicname: string;
-  status: "success" | "failure";
+  /** `started`: the series page has something to show, its issues are on their way. */
+  status: "started" | "success" | "failure";
   message: string;
 }

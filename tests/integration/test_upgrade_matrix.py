@@ -15,7 +15,7 @@ section 6 of ``docs/architecture/foundations-plan.md``. A new row is one more
 ``Row`` in ``ROWS``. A check that exposes a migration bug gets an entry in
 the row's ``xfail`` (check name to issue link) until the fix lands.
 
-With ``DATABASE_URL`` naming PostgreSQL or MySQL, the dialect CI job runs the
+With ``COMICARR_TEST_DATABASE_URL`` naming PostgreSQL or MySQL, the dialect CI job runs the
 ``DIALECT_ROWS`` against that server instead. Their Comicarr rows are built
 there by the release's own code, and Mylar3 rows keep their SQLite source and
 import into it. An ``xfail`` key of ``check@dialect`` applies on that dialect only.
@@ -36,7 +36,7 @@ from unittest.mock import MagicMock
 import pytest
 from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
-from sqlalchemy import MetaData, create_engine, func, inspect, select, text
+from sqlalchemy import MetaData, create_engine, func, inspect, select
 from sqlalchemy.engine import make_url
 
 from alembic import command
@@ -52,11 +52,7 @@ from comicarr.app.core.schema import (
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "upgrade_matrix"
 
-# The dialect job points DATABASE_URL at PostgreSQL or MySQL; every other run is SQLite.
-MATRIX_URL = os.environ.get("DATABASE_URL") or None
-DIALECT = make_url(MATRIX_URL).get_backend_name() if MATRIX_URL else "sqlite"
-if DIALECT == "sqlite":
-    MATRIX_URL = None
+SERVER_MATRIX = bool(os.environ.get("COMICARR_TEST_DATABASE_URL"))
 # Section 6 of the Foundations plan: the rows that also run on PostgreSQL and MySQL.
 DIALECT_ROWS = ("Fresh", "0.2x", "0.5x", "Mylar3 current")
 
@@ -184,26 +180,6 @@ def _ini_values(path):
     return {(section, key): value for section in parser.sections() for key, value in parser.items(section)}
 
 
-def _reset_database(url):
-    """Empty the dialect job's database so each row starts from nothing."""
-
-    engine = create_engine(url)
-    try:
-        with engine.begin() as connection:
-            if engine.dialect.name == "postgresql":
-                connection.execute(text("DROP SCHEMA public CASCADE"))
-                connection.execute(text("CREATE SCHEMA public"))
-                return
-            if engine.dialect.name == "mysql":
-                connection.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
-            for table in inspect(connection).get_table_names():
-                connection.execute(text("DROP TABLE %s" % connection.dialect.identifier_preparer.quote(table)))
-            if engine.dialect.name == "mysql":
-                connection.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
-    finally:
-        engine.dispose()
-
-
 def _tables(engine):
     reflected = MetaData()
     reflected.reflect(bind=engine)
@@ -217,10 +193,10 @@ def _sortable(value):
 class Install:
     """One row materialized as a data directory, and on the dialect job a server database."""
 
-    def __init__(self, row, tmp_path, monkeypatch):
+    def __init__(self, row, tmp_path, monkeypatch, dialect_url):
         self.row = row
         self.data_dir = tmp_path / "data"
-        self.data_dir.mkdir()
+        self.data_dir.mkdir(exist_ok=True)
         self.database = self.data_dir / "comicarr.db"
         self.config_file = self.data_dir / "config.ini"
         self._monkeypatch = monkeypatch
@@ -229,14 +205,11 @@ class Install:
         self.source_dir = tmp_path / "mylar3" if row.mylar else self.data_dir
         self.source_dir.mkdir(exist_ok=True)
         self.source_config = self.source_dir / "config.ini"
-        if MATRIX_URL and not row.mylar:
+        if SERVER_MATRIX and not row.mylar:
             # The release's own code builds the row on the server.
-            _reset_database(MATRIX_URL)
             if row.sql:
-                build.build_release_database(row.name, MATRIX_URL)
+                build.build_release_database(row.name, dialect_url)
         else:
-            if MATRIX_URL:
-                _reset_database(MATRIX_URL)
             source = self.source_dir / ("mylar.db" if row.mylar else "comicarr.db")
             connection = sqlite3.connect(source)
             try:
@@ -247,10 +220,6 @@ class Install:
         if row.config:
             shutil.copyfile(FIXTURES / row.config, self.source_config)
 
-        if MATRIX_URL:
-            monkeypatch.setenv("DATABASE_URL", MATRIX_URL)
-        else:
-            monkeypatch.delenv("DATABASE_URL", raising=False)
         # An operator maintenance override would hold the gate shut in check 4.
         monkeypatch.delenv("COMICARR_ACQUISITION_MAINTENANCE", raising=False)
         # Lifespan shutdown puts "exit" on every worker queue the runtime
@@ -259,15 +228,12 @@ class Install:
         monkeypatch.setattr(runtime, "_bootstrap", runtime.new_bootstrap())
         monkeypatch.setattr(runtime.current(), "data_dir", str(self.data_dir), raising=False)
         monkeypatch.setattr(runtime.current(), "prog_dir", str(tmp_path), raising=False)
-        monkeypatch.setattr(runtime.current(), "config", None, raising=False)
         monkeypatch.setattr(runtime.current(), "db_file", str(self.database), raising=False)
-        monkeypatch.setattr(runtime, "_runtime", None)
         monkeypatch.setattr(
             "comicarr.app.system.maintenance.Maintenance.backup_files",
             lambda self, **kwargs: True,
             raising=False,
         )
-        db.shutdown_engine()
         self.engine = db.get_engine()
         # Where the row's data starts: the Mylar3 database, or the install itself.
         if row.mylar:
@@ -355,21 +321,21 @@ class Install:
 
 
 def _matrix_rows():
-    if MATRIX_URL is None:
+    if not SERVER_MATRIX:
         return ROWS
     return tuple(row for row in ROWS if row.name in DIALECT_ROWS)
 
 
 @pytest.fixture(params=[pytest.param(row, id=row.name) for row in _matrix_rows()])
-def install(request, tmp_path, monkeypatch):
+def install(request, tmp_path, monkeypatch, dialect_url):
+    dialect = make_url(dialect_url).get_backend_name()
     check = request.node.originalname
-    reason = request.param.xfail.get("%s@%s" % (check, DIALECT)) or request.param.xfail.get(check)
+    reason = request.param.xfail.get("%s@%s" % (check, dialect)) or request.param.xfail.get(check)
     if reason:
         request.applymarker(pytest.mark.xfail(reason=reason, strict=True))
-    item = Install(request.param, tmp_path, monkeypatch)
+    item = Install(request.param, tmp_path, monkeypatch, dialect_url)
     yield item
     item.close()
-    db.shutdown_engine()
 
 
 @pytest.fixture
@@ -498,7 +464,7 @@ def test_7_second_upgrade_changes_nothing(upgraded):
         assert upgraded.table_counts() == counts
 
 
-@pytest.mark.skipif(MATRIX_URL is not None, reason="committed fixtures are SQLite; the SQLite matrix rebuilds them")
+@pytest.mark.skipif(SERVER_MATRIX, reason="committed fixtures are SQLite; the SQLite matrix rebuilds them")
 @pytest.mark.parametrize(
     "name",
     [

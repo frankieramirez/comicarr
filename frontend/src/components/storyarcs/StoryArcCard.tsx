@@ -10,7 +10,9 @@ interface StoryArcCardProps {
 
 /** One story arc as a Library list row: art, name, held share, status. */
 export default function StoryArcCard({ arc }: StoryArcCardProps) {
-  const bannerUrl = arc.ArcImage ? `/cache/storyarcs/${arc.ArcImage}` : null;
+  const bannerUrl = arc.ArcImage
+    ? `/api/storyarcs/images/${arc.CV_ArcID}`
+    : null;
   const missing = Math.max(0, arc.Total - arc.Have);
   const complete = arc.Total > 0 && missing === 0;
   const sub = [arc.Publisher, arc.SpanYears].filter(Boolean).join(" · ");

@@ -12,8 +12,16 @@ import pytest
 from PIL import Image
 
 from comicarr.app.core.context import AppContext
+from comicarr.app.metadata import image_fetch
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.search import service as search_service
+
+
+@pytest.fixture(autouse=True)
+def _no_remembered_image_failures():
+    image_fetch.forget_failures()
+    yield
+    image_fetch.forget_failures()
 
 
 def _make_test_ctx(**overrides):
@@ -52,46 +60,32 @@ class TestSearchComics:
         result = search_service.find_comic(ctx, name="")
         assert "error" in result
 
-    @patch("comicarr.app.search.mb")
-    def test_comic_search_delegates_to_mb(self, mock_mb):
-        """Comic search delegates to mb.findComic."""
-        ctx = _make_test_ctx()
-        mock_mb.findComic.return_value = [
-            {"comicyear": "2020", "issues": 10, "haveit": "No"},
-        ]
-
-        result = search_service.find_comic(ctx, name="Batman")
-        mock_mb.findComic.assert_called_once()
-        assert "results" in result
-        assert result["results"][0]["in_library"] is False
-
-    @patch("comicarr.app.search.mb")
-    def test_search_adds_in_library_flag(self, mock_mb):
-        """Search adds in_library boolean based on haveit field."""
-        ctx = _make_test_ctx()
-        mock_mb.findComic.return_value = [
+    @patch("comicarr.app.search.mb.findComic")
+    def test_comic_search_sorts_results_and_marks_library_membership(self, find_comic):
+        find_comic.return_value = [
             {"comicyear": "2020", "issues": 5, "haveit": {"id": "123"}},
             {"comicyear": "2021", "issues": 3, "haveit": "No"},
         ]
 
-        result = search_service.find_comic(ctx, name="Spider-Man")
-        # Results are sorted by (comicyear, issues) descending — 2021 before 2020
-        in_lib_flags = [r["in_library"] for r in result["results"]]
-        assert True in in_lib_flags
-        assert False in in_lib_flags
+        result = search_service.find_comic(_make_test_ctx(), name="Spider-Man")
 
-    @patch("comicarr.app.search.mb")
-    def test_paginated_results_preserved(self, mock_mb):
-        """Paginated results (dict with 'results' key) are preserved."""
-        ctx = _make_test_ctx()
-        mock_mb.findComic.return_value = {
+        find_comic.assert_called_once()
+        assert [(book["comicyear"], book["in_library"]) for book in result["results"]] == [
+            ("2021", False),
+            ("2020", True),
+        ]
+
+    @patch("comicarr.app.search.mb.findComic")
+    def test_paginated_results_preserved(self, find_comic):
+        pagination = {"total": 100, "limit": 10, "offset": 0}
+        find_comic.return_value = {
             "results": [{"comicyear": "2020", "issues": 5, "haveit": "No"}],
-            "pagination": {"total": 100, "limit": 10, "offset": 0},
+            "pagination": pagination.copy(),
         }
 
-        result = search_service.find_comic(ctx, name="X-Men", limit=10, offset=0)
-        assert "pagination" in result
-        assert result["pagination"]["total"] == 100
+        result = search_service.find_comic(_make_test_ctx(), name="X-Men", limit=10, offset=0)
+
+        assert result["pagination"] == pagination
 
     def test_invalid_pagination_returns_error(self):
         """Invalid pagination params return error."""
@@ -259,7 +253,6 @@ class TestGetArtwork:
 
         result = metadata_service.get_artwork(ctx, comic_id)
         assert result == str(cache_file)
-        assert str(result).startswith(str(tmp_path))
 
     def test_md_comic_id_cache_hit(self, tmp_path):
         """MangaDex-style md-* ids are accepted for cache paths."""
@@ -414,6 +407,21 @@ class TestImageFetch:
         assert is_allowed_image_url("https://evil.comicvine.gamespot.com/x.jpg") is False
         assert is_allowed_image_url("http://127.0.0.1/secret") is False
 
+    def test_image_url_keeps_the_path_and_fixes_the_origin(self):
+        from comicarr.app.metadata.image_fetch import normalize_allowed_image_url
+
+        cases = {
+            "https://comicvine.gamespot.com/a/x;y%20z.jpg?w=1&h=2#top": (
+                "https://comicvine.gamespot.com/a/x;y%20z.jpg?w=1&h=2"
+            ),
+            "http://uploads.mangadex.org/covers/x.jpg": "http://uploads.mangadex.org/covers/x.jpg",
+            "https://ComicVine.gamespot.com:8443//evil.example/x.jpg": (
+                "https://comicvine.gamespot.com//evil.example/x.jpg"
+            ),
+            "http://myanimelist.net/images/m/1.jpg": "https://cdn.myanimelist.net/images/m/1.jpg",
+        }
+        assert {url: normalize_allowed_image_url(url) for url in cases} == cases
+
     def test_is_allowed_image_url_accepts_allowlisted(self):
         from comicarr.app.metadata.image_fetch import ALLOWED_IMAGE_DOMAINS, is_allowed_image_url
 
@@ -497,7 +505,7 @@ class TestImageProxy:
 
         response = image_proxy(url="https://evil.example/cover.jpg")
         assert response.status_code == 403
-        assert response.body  # JSONResponse
+        assert "cache-control" not in response.headers
         assert b"Domain not allowed" in response.body
 
     @patch("comicarr.app.metadata.router.fetch_allowed_image")
@@ -507,6 +515,8 @@ class TestImageProxy:
         mock_fetch.return_value = None
         response = image_proxy(url="https://comicvine.gamespot.com/c.jpg")
         assert response.status_code == 502
+        # A cover that failed once must be asked for again.
+        assert "cache-control" not in response.headers
         assert b"Failed to fetch image" in response.body
 
     @patch("comicarr.app.metadata.router.fetch_allowed_image")
@@ -519,3 +529,4 @@ class TestImageProxy:
         assert response.status_code == 200
         assert response.body == jpeg
         assert response.media_type == "image/jpeg"
+        assert response.headers["cache-control"] == "private, max-age=86400"

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { render, screen } from "../test-utils";
+import { focusManager } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "../test-utils";
 import SearchPage from "@/pages/SearchPage";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
@@ -143,6 +144,417 @@ describe("SearchPage result views", () => {
         .getByRole("link", { name: "Open Sources and keys" })
         .getAttribute("href"),
     ).toBe("/settings?section=api");
-    expect(screen.queryByText("Searched ComicVine and Metron")).toBeNull();
+    expect(screen.queryByText(/^Searched /)).toBeNull();
+  });
+});
+
+describe("SearchPage provider note", () => {
+  it.each([
+    ["comic", "comics", "comicvine", "Searched ComicVine"],
+    ["comic", "comics", "metron", "Searched Metron"],
+    ["manga", "manga", "myanimelist", "Searched MyAnimeList"],
+  ])(
+    "names the provider asked for %s: %s %s",
+    async (type, path, searched, note) => {
+      server.use(
+        http.post(`/api/search/${path}`, () =>
+          HttpResponse.json({
+            results: [{ comicid: "1", name: "Example Series", issues: "4" }],
+            pagination: { total: 1, limit: 20, offset: 0, returned: 1 },
+            searched,
+          }),
+        ),
+        http.get("/api/config", () =>
+          HttpResponse.json({
+            comicvine_enabled: true,
+            comicvine_api_set: true,
+            mangadex_enabled: true,
+          }),
+        ),
+      );
+      render(<SearchPage />, {
+        useMemoryRouter: true,
+        route: `/search?q=example&type=${type}`,
+      });
+
+      expect(await screen.findByText(note)).toBeTruthy();
+    },
+  );
+});
+
+describe("SearchPage page size", () => {
+  /** Answers every comic and manga search with one row and records its body. */
+  function recordSearches(total: number, emptyOffsets: number[] = []) {
+    const requests: Record<string, unknown>[] = [];
+    const answer = async ({ request }: { request: Request }) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      requests.push(body);
+      const results = emptyOffsets.includes(body.offset as number)
+        ? []
+        : [{ comicid: "1", name: "Example Series", issues: "4" }];
+      return HttpResponse.json({
+        results,
+        pagination: {
+          total,
+          limit: body.limit,
+          offset: body.offset,
+          returned: results.length,
+        },
+      });
+    };
+    server.use(
+      http.post("/api/search/comics", answer),
+      http.post("/api/search/manga", answer),
+      http.get("/api/config", () =>
+        HttpResponse.json({
+          comicvine_enabled: true,
+          comicvine_api_set: true,
+          mangadex_enabled: true,
+        }),
+      ),
+    );
+    return requests;
+  }
+
+  function openSearch(params: string) {
+    render(<SearchPage />, {
+      useMemoryRouter: true,
+      route: `/search?q=example&type=comic${params}`,
+    });
+  }
+
+  it("reads the page size from the URL", async () => {
+    const requests = recordSearches(120);
+    openSearch("&size=50&page=2");
+
+    await screen.findByText("Example Series");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ limit: 50, offset: 50 });
+    expect(screen.getByText("page 2 of 3")).toBeTruthy();
+  });
+
+  it.each(["0", "1000", "abc", "50abc", ""])(
+    "falls back to 20 for size=%s",
+    async (size) => {
+      const requests = recordSearches(120);
+      openSearch(`&size=${size}`);
+
+      await screen.findByText("Example Series");
+      expect(requests[0]).toMatchObject({ limit: 20, offset: 0 });
+    },
+  );
+
+  it("starts again from page 1 when the size changes", async () => {
+    const user = userEvent.setup();
+    const requests = recordSearches(120);
+    openSearch("&page=3");
+
+    await screen.findByText("Example Series");
+    const sizes = screen.getByRole("group", { name: "Rows per page" });
+    const active = within(sizes).getByRole("button", { name: "20" });
+    expect(active.getAttribute("aria-pressed")).toBe("true");
+
+    // The active size leaves the page alone.
+    await user.click(active);
+    expect(screen.getByText("page 3 of 6")).toBeTruthy();
+
+    await user.click(within(sizes).getByRole("button", { name: "50" }));
+    expect(await screen.findByText("page 1 of 3")).toBeTruthy();
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).toMatchObject({ limit: 50, offset: 0 });
+  });
+
+  it.each(["comic", "manga"])(
+    "loads the new size when already on page 1 of a %s search",
+    async (type) => {
+      const user = userEvent.setup();
+      const requests = recordSearches(120);
+      render(<SearchPage />, {
+        useMemoryRouter: true,
+        route: `/search?q=example&type=${type}`,
+      });
+
+      await screen.findByText("Example Series");
+      await user.click(screen.getByRole("button", { name: "100" }));
+      await waitFor(() => expect(requests).toHaveLength(2));
+      expect(requests[1]).toMatchObject({ limit: 100, offset: 0 });
+    },
+  );
+
+  it("offers the sizes when the results fit on one page", async () => {
+    recordSearches(1);
+    openSearch("&size=100");
+
+    expect(
+      await screen.findByRole("group", { name: "Rows per page" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Pagination" })).toBeNull();
+  });
+
+  it("can move on from a page whose results were all filtered out", async () => {
+    const user = userEvent.setup();
+    const requests = recordSearches(51, [0]);
+    openSearch("&size=50");
+
+    const next = await screen.findByRole("button", { name: "Next page" });
+    // Header and footer.
+    expect(screen.getAllByText("0–0 of 51")).toHaveLength(2);
+    await user.click(next);
+
+    expect(await screen.findByText("Example Series")).toBeTruthy();
+    expect(requests[1]).toMatchObject({ limit: 50, offset: 50 });
+  });
+
+  it.each([
+    ["an empty last page", 2, 50],
+    ["a page far past the end", 99, 50],
+  ])("can go back from %s", async (_name, page, total) => {
+    const user = userEvent.setup();
+    const requests = recordSearches(total, [(page - 1) * 50]);
+    openSearch(`&size=50&page=${page}`);
+
+    expect(await screen.findByText(`page ${page} of ${page}`)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Previous page" }));
+
+    expect(await screen.findByText("Example Series")).toBeTruthy();
+    expect(requests[1]).toMatchObject({ limit: 50, offset: 0 });
+  });
+
+  it("shows no pager when nothing matches", async () => {
+    recordSearches(0, [0]);
+    openSearch("");
+
+    expect(await screen.findByText(/No results for/)).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Pagination" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Rows per page" })).toBeNull();
+  });
+
+  it("keeps the size for a new search and for manga", async () => {
+    const user = userEvent.setup();
+    const requests = recordSearches(120);
+    openSearch("&size=50");
+
+    await screen.findByText("Example Series");
+    const box = screen.getByRole("textbox");
+    await user.clear(box);
+    await user.type(box, "another{Enter}");
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1]).toMatchObject({ name: "another", limit: 50 });
+
+    await user.click(await screen.findByRole("button", { name: /manga/i }));
+    await waitFor(() => expect(requests).toHaveLength(3));
+    expect(requests[2]).toMatchObject({ name: "another", limit: 50 });
+  });
+});
+
+describe("SearchPage sorting by year or issue count", () => {
+  const route = "/search?q=example&type=comic&sort=year_desc";
+  const rows = (names: string[]) =>
+    names.map((name) => ({
+      comicid: name.length + name,
+      name,
+      comicyear: "2024",
+      publisher: "Example House",
+      issues: "4",
+    }));
+  const reading = (read: number, names: string[], error?: string) => ({
+    results: rows(names),
+    pagination: { total: 240, limit: 20, offset: 0, returned: names.length },
+    sorting: { read, total: 240, error },
+  });
+  const whole = (names: string[]) => ({
+    results: rows(names),
+    pagination: { total: 238, limit: 20, offset: 0, returned: names.length },
+  });
+  const shown = () =>
+    screen.queryAllByText(/^(Alpha|Beta|Gamma)$/).map((e) => e.textContent);
+  const pager = () => screen.queryByRole("navigation", { name: "Pagination" });
+
+  /** Gives the answers one by one, each when the test asks for it. */
+  function answers() {
+    const asked: unknown[] = [];
+    const waiting: ((body: object) => void)[] = [];
+    server.use(
+      http.post("/api/search/comics", async ({ request }) => {
+        asked.push(((await request.json()) as { sort?: string }).sort);
+        const body = await new Promise<object>((resolve) =>
+          waiting.push(resolve),
+        );
+        return body instanceof Response
+          ? body
+          : HttpResponse.json(body as Record<string, unknown>);
+      }),
+    );
+    const answer = async (body: object) => {
+      await waitFor(() => expect(waiting.length).toBe(1), { timeout: 3000 });
+      waiting.shift()!(body);
+    };
+    return { asked, answer };
+  }
+
+  it("shows the best rows so far at once and follows until all are read", async () => {
+    const { asked, answer } = answers();
+    render(<SearchPage />, { useMemoryRouter: true, route });
+
+    await answer(reading(20, ["Beta", "Alpha"]));
+    expect(
+      await screen.findByText(
+        "Sorted among the 20 of 240 results read so far.",
+      ),
+    ).toBeTruthy();
+    expect(shown()).toEqual(["Beta", "Alpha"]);
+    // Nothing that claims an order or a count over all the results.
+    expect(pager()).toBeNull();
+    expect(screen.queryByText(/^\d+ results/)).toBeNull();
+    for (const count of screen.getAllByText(/^(240|1–2 of 240)$/)) {
+      expect(count.className).toContain("invisible");
+    }
+
+    await answer(reading(120, ["Gamma", "Beta"]));
+    await waitFor(() => expect(shown()).toEqual(["Gamma", "Beta"]));
+    expect(screen.queryByRole("button", { name: "Update list" })).toBeNull();
+
+    await answer(whole(["Gamma", "Beta"]));
+    expect(await screen.findByText("238 results")).toBeTruthy();
+    expect(document.querySelector(".invisible")).toBeNull();
+    expect(screen.queryByText(/Sorted among|All results are read/)).toBeNull();
+    expect(pager()).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(asked).toEqual(Array(3).fill("start_year:desc"));
+  });
+
+  it.each([
+    ["pointed at", (list: Element) => fireEvent.pointerMove(list)],
+    ["tapped", (list: Element) => fireEvent.pointerDown(list)],
+    ["scrolled", (list: Element) => fireEvent.scroll(list)],
+    ["tabbed into", (list: Element) => fireEvent.focus(list)],
+  ])("keeps the rows of a list that is %s", async (_how, touch) => {
+    const { answer } = answers();
+    render(<SearchPage />, { useMemoryRouter: true, route });
+    await answer(reading(20, ["Beta", "Alpha"]));
+    const list = (await screen.findByText("Alpha")).closest(".overflow-auto")!;
+    touch(list);
+
+    await answer(reading(120, ["Gamma", "Beta"]));
+    const update = await screen.findByRole("button", { name: "Update list" });
+    touch(list);
+    expect(shown()).toEqual(["Beta", "Alpha"]);
+    expect(screen.getByText(/Sorted among the 20 of 240/)).toBeTruthy();
+    await userEvent.click(update);
+    expect(shown()).toEqual(["Gamma", "Beta"]);
+    expect(screen.getByText(/Sorted among the 120 of 240/)).toBeTruthy();
+    expect(document.activeElement).toBe(list);
+    expect(list.getAttribute("tabindex")).toBe("-1");
+
+    touch(list);
+    await answer(whole(["Gamma", "Alpha"]));
+    await screen.findByRole("button", { name: "Show them in order" });
+    expect(screen.getByRole("status").textContent).toBe(
+      "All results are read.",
+    );
+    expect(shown()).toEqual(["Gamma", "Beta"]);
+    expect(pager()).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show them in order" }),
+    );
+    expect(shown()).toEqual(["Gamma", "Alpha"]);
+    expect(pager()).toBeTruthy();
+  });
+
+  it("keeps a series that was just added as it is when the same rows come again", async () => {
+    const { answer } = answers();
+    render(<SearchPage />, { useMemoryRouter: true, route });
+    await answer(reading(20, ["Beta", "Alpha"]));
+    fireEvent.pointerDown(await screen.findByText("Alpha"));
+
+    const added = whole(["Beta", "Alpha"]);
+    added.results = added.results.map((row) => ({ ...row, in_library: true }));
+    await answer(added);
+    expect(await screen.findByText("238 results")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Show them/ })).toBeNull();
+    expect(screen.queryByText(/In library/i)).toBeNull();
+  });
+
+  it("forgets the kept rows when another sort is chosen", async () => {
+    const { answer } = answers();
+    render(<SearchPage />, { useMemoryRouter: true, route });
+    await answer(reading(20, ["Beta", "Alpha"]));
+    fireEvent.pointerMove(await screen.findByText("Alpha"));
+    await answer(whole(["Gamma", "Beta"]));
+    await screen.findByRole("button", { name: "Show them in order" });
+
+    const choose = async (name: string) => {
+      await userEvent.click(
+        screen.getByRole("combobox", { name: "Sort results" }),
+      );
+      await userEvent.click(await screen.findByRole("option", { name }));
+    };
+    await choose("Year (Oldest)");
+    await answer(whole(["Alpha"]));
+    await waitFor(() => expect(shown()).toEqual(["Alpha"]));
+    await choose("Year (Newest)");
+    await answer(whole(["Gamma", "Beta"]));
+    await waitFor(() => expect(shown()).toEqual(["Gamma", "Beta"]));
+    expect(screen.queryByText("All results are read.")).toBeNull();
+  });
+
+  it.each([
+    [
+      "Comic Vine",
+      HttpResponse.json(
+        reading(20, ["Beta", "Alpha"], "Comic Vine did not answer."),
+      ),
+      "Comic Vine did not answer.",
+    ],
+    [
+      "Comicarr",
+      HttpResponse.json({ detail: "Bad gateway" }, { status: 502 }),
+      "Bad gateway",
+    ],
+  ])(
+    "keeps the rows and stops asking when %s fails",
+    async (_who, failed, reason) => {
+      const { asked, answer } = answers();
+      render(<SearchPage />, { useMemoryRouter: true, route });
+      await answer(reading(20, ["Beta", "Alpha"]));
+      await answer(failed);
+
+      const note = `Sorted among the 20 of 240 results that were read. ${reason}`;
+      await waitFor(() =>
+        expect(screen.getByRole("status").textContent).toBe(note),
+      );
+      expect(screen.getAllByText(note).length).toBe(2);
+      expect(shown()).toEqual(["Beta", "Alpha"]);
+      expect(pager()).toBeNull();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(asked.length).toBe(2);
+    },
+  );
+
+  it("doesn't say there are no results while it is still reading", async () => {
+    const { answer } = answers();
+    render(<SearchPage />, { useMemoryRouter: true, route });
+    await answer(reading(20, []));
+    expect(await screen.findByText(/Sorted among the 20/)).toBeTruthy();
+    expect(screen.queryByText(/No results for/)).toBeNull();
+    // There is nothing to keep yet.
+    fireEvent.pointerMove(document.querySelector(".overflow-auto.flex-1")!);
+    await answer(reading(120, ["Gamma"]));
+    expect(await screen.findByText("Gamma")).toBeTruthy();
+    await answer(whole([]));
+    expect(await screen.findByText(/No results for/)).toBeTruthy();
+  });
+
+  it("keeps asking in a tab that is in the background", async () => {
+    const { answer } = answers();
+    focusManager.setFocused(false);
+    try {
+      render(<SearchPage />, { useMemoryRouter: true, route });
+      await answer(reading(20, ["Beta"]));
+      await answer(whole(["Gamma"]));
+      expect(await screen.findByText("Gamma")).toBeTruthy();
+    } finally {
+      focusManager.setFocused(undefined);
+    }
   });
 });
