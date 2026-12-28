@@ -339,8 +339,26 @@ def _download(kind, host):
 
 
 @pytest.mark.parametrize("kind", ["main", "mediafire", "pixeldrain"])
-def test_each_host_publishes_the_whole_file_after_a_drop(host, downloads, kind):
-    host.script = [{"cut": CUT}, {}]
+def test_each_host_reads_a_file_in_few_large_pieces(host, downloads, monkeypatch, kind):
+    pieces = []
+    real_iter = requests.Response.iter_content
+
+    def counted(response, *args, **kwargs):
+        for piece in real_iter(response, *args, **kwargs):
+            pieces.append(len(piece))
+            yield piece
+
+    monkeypatch.setattr(requests.Response, "iter_content", counted)
+
+    assert _download(kind, host)["success"] is True
+    assert sum(pieces) == SIZE
+    assert len(pieces) <= SIZE // (64 * 1024) + 1
+
+
+@pytest.mark.parametrize("cuts", [(CUT,), (65_536,), (65_537,), (131_071, 65_537)])
+@pytest.mark.parametrize("kind", ["main", "mediafire", "pixeldrain"])
+def test_each_host_publishes_the_whole_file_after_a_drop(host, downloads, kind, cuts):
+    host.script = [*({"cut": cut} for cut in cuts), {}]
 
     result = _download(kind, host)
 
@@ -348,7 +366,7 @@ def test_each_host_publishes_the_whole_file_after_a_drop(host, downloads, kind):
     [published] = downloads.iterdir()
     assert published.name == "Example[__issue-1__].cbz"
     assert published.read_bytes() == BODY
-    assert len(host.ranges) == 2
+    assert len(host.ranges) == len(cuts) + 1
 
 
 @pytest.mark.parametrize("kind", ["main", "mediafire"])
