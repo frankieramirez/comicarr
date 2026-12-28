@@ -20,7 +20,7 @@ import subprocess
 import sys
 import zipfile
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from sqlalchemy import and_, or_, select, update
@@ -592,12 +592,21 @@ class PostProcessNotifyStage:
         config = self._config
         if config is None:
             config = runtime.current().config
-        cover = self._cover(item, config)
-        if self._notifiers.crowded():
-            # Do not pile up full-size pages in memory: make the small picture now.
-            cover = self._picture(cover)
-        self._notifiers.send_later(self._deliver, item, config, cover)
+        if self._notifiers.full():
+            # Not even small pictures: read the cover when the message goes out.
+            cover = self._cover_later(item, config)
+        else:
+            cover = self._cover(item, config)
+            if self._notifiers.crowded():
+                # Do not pile up full-size pages in memory: make the small picture now.
+                cover = self._picture(cover)
+        self._notifiers.send_later(self._deliver, item, config, cover, keep=("import", [asdict(item)]))
         return True
+
+    def send_kept(self, item):
+        """Send a message the last run left. Its cover comes from the library file, if that is still there."""
+        config = runtime.current().config
+        self._deliver(item, config, self._cover_later(item, config))
 
     def _deliver(self, item, config, cover):
         try:
@@ -620,6 +629,9 @@ class PostProcessNotifyStage:
         except Exception:
             self._log.info("[WARNING] Could not extract image from download in order to send notification")
             return None
+
+    def _cover_later(self, item, config):
+        return lambda: self._picture(self._cover(item, config))
 
     def _picture(self, cover):
         if not callable(cover):
@@ -684,6 +696,12 @@ class PostProcessNotifyStage:
             )
         if config.MATRIX_ENABLED:
             attempt("Matrix", lambda: n.MATRIX().notify(title, prline2, module=module))
+
+
+def send_kept_import(item):
+    from comicarr.app.library import getimage
+
+    PostProcessNotifyStage(read_cover=getimage.read_cover).send_kept(PostProcessNotification(**item))
 
 
 # ---------------------------------------------------------------------------
