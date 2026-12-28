@@ -71,7 +71,7 @@ from comicarr.app.manga import volumes as manga_volumes
 from comicarr.app.notifications import service as notifiers
 from comicarr.app.search import diagnostics as search_diagnostics
 from comicarr.app.search import failures as search_failures
-from comicarr.app.search import progress, prowlarr
+from comicarr.app.search import fast_start, progress, prowlarr
 from comicarr.app.search import rss_feeds as rsscheck
 from comicarr.app.search import service as search_service
 from comicarr.app.search.backlog import (
@@ -146,12 +146,13 @@ def _cool_down_indexer(key, provider, retry_after, cause="HTTP 429"):
     progress.report_provider_failure(
         provider, "rate_limited", "%s; provider cooldown for %.0f seconds." % (cause, seconds)
     )
+    fast_start.limited(key, provider, seconds)
 
 
 def _request_limit_answer(key, provider, retry_after):
     """An indexer said in the body of an HTTP 200 that its request limit is reached."""
     cause = "Request limit reached"
-    if retry_after:
+    if retry_after or fast_start.can_hold(key):
         _cool_down_indexer(key, provider, retry_after, cause)
         return
     # The search delay is cooldown enough. Skipping this indexer would use up
@@ -888,7 +889,9 @@ def _search_init(
             progress.report_provider_complete(progress_provider)
             prov_count += 1
             logger.fdebug("attempting to set %s to not being the active provider." % (list(current_prov.keys())[0]))
-            if findit["lastrun"] != 0:
+            asked = "".join(current_prov.keys())
+            # After a find, findit still names the provider that had it, not the ones left over.
+            if findit["lastrun"] != 0 and findit.get("provider", asked) == asked:
                 logger.fdebug("setting last run to: %s" % (findit["lastrun"]))
                 last_run_check(
                     write={
@@ -1517,6 +1520,7 @@ def NZB_SEARCH(
                     logger.fdebug("[SSL: %s] Search URL: %s" % (verify, logsearch))
 
                     if localbypass is False:
+                        pause_the_search = fast_start.next_pause(indexer_key, pause_the_search, foundc["lastrun"])
                         _honour_search_delay(nzbprov, pause_the_search, foundc["lastrun"], review=evaluator.review)
 
                     try:
@@ -1632,6 +1636,7 @@ def NZB_SEARCH(
                                 is_info["foundc"]["rate_limited"] = True
                                 verified_matches = "no results"
                                 break
+                            fast_start.keep_steady(indexer_key)
                             logger.error(
                                 "[ERROR CODE: %s] %s"
                                 % (
@@ -1686,6 +1691,8 @@ def NZB_SEARCH(
         else:
             findloop += 1
 
+    if is_info["foundc"].get("provider_failed"):
+        fast_start.keep_steady(indexer_key)
     return is_info["foundc"]
 
 
