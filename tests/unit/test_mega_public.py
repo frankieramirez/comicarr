@@ -80,6 +80,8 @@ API_OK = [{"s": len(PLAINTEXT), "at": _attributes(NAME), "g": DOWNLOAD_URL}]
 
 
 class _Response:
+    headers = {}
+
     def __init__(self, status=200, payload=None, chunks=(), fail_after=None):
         self.status_code = status
         self._payload = payload
@@ -98,6 +100,9 @@ class _Response:
             if self._fail_after is not None and index >= self._fail_after:
                 raise requests.ConnectionError("connection reset")
             yield chunk
+
+    def close(self):
+        pass
 
     def __enter__(self):
         return self
@@ -209,6 +214,34 @@ def test_connection_reset_is_interrupted_and_leaves_nothing(tmp_path):
 
     assert error.value.reason == "interrupted"
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_dropped_stream_goes_on_and_still_passes_the_integrity_check(tmp_path, monkeypatch):
+    monkeypatch.setattr("comicarr.app.common.remote_artifacts.RESUME_WAITS", (0,))
+    session = _Session(fail_after=2)
+    info = mega_public.resolve(LINK, session=session)
+    first_get, asked = session.get, []
+
+    def get(url, headers=None, **kwargs):
+        response = first_get(url, **kwargs)
+        response.url = url
+        response.headers = {"Content-Length": str(len(session.body))}
+        if headers:
+            asked.append(headers["Range"])
+            start = int(headers["Range"][len("bytes=") : -1])
+            size = len(session.body)
+            rest = _Response(status=206, chunks=[session.body[start:]])
+            rest.headers = {"Content-Range": "bytes %d-%d/%d" % (start, size - 1, size)}
+            return rest
+        return response
+
+    session.get = get
+
+    result = mega_public.download(info, tmp_path, session=session)
+
+    assert result.path.read_bytes() == PLAINTEXT
+    assert asked == ["bytes=50000-"]
+    assert list(tmp_path.iterdir()) == [result.path]
 
 
 def test_corrupted_stream_fails_integrity_check(tmp_path):

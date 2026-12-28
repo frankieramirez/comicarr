@@ -81,7 +81,15 @@ export function useSeriesDetail(
 ): UseQueryResult<SeriesDetail> {
   return useQuery({
     queryKey: ["series", comicId],
-    queryFn: () => apiRequest<SeriesDetail>("GET", `/api/series/${comicId}`),
+    // A dead network share never answers. Without the signal, each series left
+    // behind keeps one of the browser's few connections.
+    queryFn: ({ signal }) =>
+      apiRequest<SeriesDetail>(
+        "GET",
+        `/api/series/${comicId}`,
+        undefined,
+        signal,
+      ),
     enabled: !!comicId,
   });
 }

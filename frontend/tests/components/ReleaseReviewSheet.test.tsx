@@ -139,6 +139,81 @@ describe("ReleaseReviewSheet", () => {
     expect(onGrabbed).toHaveBeenCalledOnce();
   });
 
+  it("keeps the shown choice in place when an earlier provider answers late", async () => {
+    const user = userEvent.setup();
+    const named = (id: string) => {
+      const base = sessionCandidate(true, false);
+      return {
+        ...base,
+        candidate_id: id,
+        candidate: { ...base.candidate, title: `Release ${id}` },
+      };
+    };
+    let state = "running";
+    let ids = ["fast-1", "fast-2"];
+    server.use(
+      http.get("/api/search/interactive/session-1", () =>
+        HttpResponse.json({
+          session_id: "session-1",
+          entity_type: "issue",
+          entity_id: "issue-1",
+          state,
+          candidate_count: ids.length,
+          progress: {
+            provider_total: 2,
+            provider_completed: state === "running" ? 1 : 2,
+            current_provider: null,
+          },
+          provider_failures: [],
+          created_at: "2026-08-12T04:00:00Z",
+          expires_at: "2026-08-12T04:10:00Z",
+          candidates: ids.map(named),
+        }),
+      ),
+    );
+    // jsdom has no layout: give each row its place in the list.
+    const measure = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        const rows = [...(this.parentElement?.children ?? [])];
+        return new DOMRect(0, rows.indexOf(this) * 80, 400, 70);
+      });
+    render(
+      <ReleaseReviewSheet
+        issue={issue}
+        sessionId="session-1"
+        startPending={false}
+        startError={null}
+        onRetry={vi.fn()}
+        onClose={vi.fn()}
+        onGrabbed={vi.fn()}
+      />,
+    );
+
+    const first = await screen.findByRole("button", { name: /Release fast-1/ });
+    expect(first.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText("1 of 2 providers complete")).toBeTruthy();
+    screen.getByRole("button", { name: /Release fast-2/ }).focus();
+
+    state = "complete";
+    ids = ["slow-1", "fast-1", "fast-2"];
+    await screen.findByRole(
+      "button",
+      { name: /Release slow-1/ },
+      { timeout: 4_000 },
+    );
+
+    expect(first.getAttribute("aria-pressed")).toBe("true");
+    const list = first.closest(".overflow-y-auto");
+    expect(list?.scrollTop).toBe(80);
+    measure.mockRestore();
+    await user.click(screen.getByRole("button", { name: "Review grab" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Grab this release?",
+    });
+    expect(dialog.textContent).toContain("Release fast-1");
+  });
+
   it("shows one card for providers that fail the same way", async () => {
     const refused =
       "Couldn't connect to prowlarr:9696: nothing accepted the connection.";

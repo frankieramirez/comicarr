@@ -714,7 +714,22 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
     logger.fdebug("[haves] issue_status_generation took %s" % (datetime.datetime.now() - a_start))
 
     b_start = datetime.datetime.now()
-    _bulk_update_issue_rows(issues, d_issues, ("Status", "ComicSize", "Location"), comic_id=ComicID)
+    file_fields = ("Status", "ComicSize", "Location")
+    # Most files are where the last scan left them, and each update is a round
+    # trip on a database server. Read again: reading the folder can take minutes,
+    # and an issue changed meanwhile must still be set to what the scan found.
+    stored = {}
+    if d_issues:
+        stmt = select(issues.c.IssueID, *(issues.c[field] for field in file_fields)).where(issues.c.ComicID == ComicID)
+        for row in db.select_all(stmt):
+            stored.setdefault(row["IssueID"], []).append([row[field] for field in file_fields])
+    # An issue matched twice keeps its last match.
+    changed = [
+        row
+        for row in {row["IssueID"]: row for row in d_issues}.values()
+        if stored.get(row["IssueID"]) != [[row[field] for field in file_fields]]
+    ]
+    _bulk_update_issue_rows(issues, changed, file_fields, comic_id=ComicID)
     _bulk_update_issue_rows(annuals, d_annuals, ("Status", "ComicSize", "Location"), comic_id=ComicID)
     logger.fdebug("[haves] issue_status_writing took %s" % (datetime.datetime.now() - b_start))
 

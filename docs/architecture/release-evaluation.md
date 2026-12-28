@@ -25,6 +25,18 @@ collection error. A review session retains completed collections in
 `evaluations`. `start_search()` resets duplicate history without discarding
 already collected review results.
 
+An Interactive search for one item gives every provider its own session, by
+running the ordinary item search once per provider (`engine.only_provider`), and
+asks different addresses at the same time. `interactive._collect` joins the
+results in provider order, so the list is the one a single search would build, and
+publishes them while others are still being asked. A published row keeps its id
+and place and is never rewritten, so a grab can claim it at any time. Providers on
+one address are asked by one worker, in provider order, and
+`interactive._address_turns` holds a lock per address for a whole pass, across
+searches and grabs, so cooldowns and last-request times are read after the
+previous pass wrote them. A series search covers up to eight items and still asks
+one provider at a time, so that no provider gets those searches back to back.
+
 The searched item and eligible items supplied to a series review let evaluation
 compute `satisfies`. Series aggregation merges and ranks those results without
 decoding pack dictionaries. Single-target pack membership and series-wide
@@ -53,7 +65,8 @@ review results. GetComics review retains structured errors and continues, as
 the previous collect-all path did.
 
 Pack membership currently registers queue-suppression claims during evaluation,
-before handoff. The private adapter preserves that timing. Moving claims to
+before handoff. The private adapter preserves that timing, but leaves the claims
+of a pack that is already queued for download. Moving claims to
 handoff, changing duplicate scope, freezing a configuration snapshot, or changing
 matching rules would be separate behavior changes.
 

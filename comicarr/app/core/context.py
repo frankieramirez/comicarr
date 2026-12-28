@@ -87,8 +87,13 @@ class AppContext:
     ddl_pool: object = None
     mass_add_pool: object = None
     mass_refresh_pool: object = None
+    # time.monotonic() when the last queued series refresh ended.
+    last_refresh_ended: float = None
     # A library import may be waiting in the run ledger for the mass-add worker.
     library_import_open: bool = False
+    # The mass-add worker's current series, and when (monotonic) its last add ended.
+    series_being_added: str = None
+    last_series_add_ended: float = None
     background_workers: object = field(default_factory=BackgroundWorkerRegistry)
 
     event_bus: object = None
@@ -216,6 +221,9 @@ class AppContext:
     current_branch: str = None
 
     signal: str = None
+    # core/pacing.py: shutdown has begun, and the search worker waits for the exit.
+    stopping: threading.Event = field(default_factory=threading.Event)
+    search_parked: threading.Event = field(default_factory=threading.Event)
     started: bool = False
     start_up: bool = True
     update_value: dict = field(default_factory=dict)

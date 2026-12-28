@@ -99,6 +99,7 @@ export default function SearchResultsTable({
           <div
             key={encodeRowId([id, comic.name, comic.comicyear])}
             data-testid="search-result-row"
+            data-search-result
             className="grid min-h-[72px] grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-3 border-b border-border-subtle py-3 md:gap-4"
           >
             <CoverThumbnail comic={comic} />
