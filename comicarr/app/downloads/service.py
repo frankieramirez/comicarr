@@ -35,7 +35,6 @@ from comicarr.app.downloads import queries as dl_queries
 from comicarr.app.downloads.completed_path import resolve_completed_download_file
 from comicarr.app.downloads.ddl import mediafire, mega, pixeldrain
 from comicarr.app.downloads.ddl_commands import DDLCommand, DDLCommandError
-from comicarr.app.downloads.torrent import monitor as torrent_monitor
 from comicarr.app.series import refresh as series_refresh
 from comicarr.app.series import rescan as series_rescan
 
@@ -1794,7 +1793,7 @@ def worker_main(queue):
                 entity_id=item.get("journal_release_key") or item.get("hash"),
             ) as lease:
                 controller.assert_lease_current(lease)
-                snstat = torrentinfo(torrent_hash=item["hash"], download=True)
+                snstat = torrentinfo(torrent_hash=item["hash"], download=True, waiting=_waiting_torrents(queue))
                 delay = _handle_torrent_monitor_result(item, snstat)
                 item.pop("_maintenance_retry_attempt", None)
         except MaintenanceBlocked:
@@ -1813,36 +1812,41 @@ def worker_main(queue):
             else:
                 _record_poison_monitor_item("torrent", item, e)
             continue
-        if snstat.get("snatch_status") == "IN PROGRESS" and _bring_forward_finished(queue, item, snstat):
-            delay = 0
+        if snstat.get("completed"):
+            item["_had_early_turn"] = True
+        if snstat.get("finished_waiting"):
+            _bring_forward_finished(queue, snstat["finished_waiting"])
         if delay is not None:
             queue.put(item)
             time.sleep(delay)
 
 
-def _bring_forward_finished(queue, item, snstat):
-    """Move torrents that the client lists as finished to the front of ``queue``.
-
-    ``item`` was just probed and has to be checked again. Returns whether the
-    monitor can go on without a pause. This only changes the order: the monitor
-    still probes each torrent before it acts on it.
-    """
-    # Finished, but sent round again, as when its script did not find the file
-    # yet. It keeps its place, or the script would run every few seconds.
-    item["_keeps_its_place"] = bool(snstat.get("completed"))
+def _waiting_torrents(queue):
+    """Hashes in ``queue`` that may still go before their turn, in lower case."""
     with queue.mutex:
-        waiting = [work for work in queue.queue if isinstance(work, dict)]
-    if not waiting:
-        return False
-    finished = torrent_monitor.finished([work.get("hash") for work in (item, *waiting)])
+        waiting = [work for work in queue.queue if isinstance(work, dict) and not work.get("_had_early_turn")]
+    hashes = {str(work.get("hash")).lower() for work in waiting}
+    return sorted(torrent_hash for torrent_hash in hashes if len(torrent_hash) == 40)
 
-    def is_finished(work):
-        return str(work.get("hash")).lower() in finished
 
-    def goes_first(work):
-        return not isinstance(work, dict) or (is_finished(work) and not work.get("_keeps_its_place"))
+def _bring_forward_finished(queue, finished):
+    """Move the torrents that the client showed as finished to the front of ``queue``.
 
-    return _bring_forward(queue, goes_first) and not is_finished(item)
+    Each gets one early turn, so a client that is wrong about a torrent cannot
+    hold up the others, and a finished one that is sent round again, as when
+    its script did not find the file yet, waits its turn as before.
+    """
+    first, rest = [], []
+    with queue.mutex:
+        if not all(isinstance(work, dict) for work in queue.queue):
+            return  # Shutting down.
+        for work in queue.queue:
+            early = str(work.get("hash")).lower() in finished and not work.get("_had_early_turn")
+            if early:
+                work["_had_early_turn"] = True
+            (first if early else rest).append(work)
+        queue.queue.clear()
+        queue.queue.extend(first + rest)
 
 
 def _handle_torrent_monitor_result(item, snstat):
@@ -2472,16 +2476,6 @@ def _cdh_record_terminal_outcome(item, nzstat, readd=False):
     return False
 
 
-def _bring_forward(queue, goes_first):
-    """Move the work that ``goes_first`` picks to the front of ``queue``. Returns whether there is any."""
-    with queue.mutex:
-        waiting = list(queue.queue)
-        first = [work for work in waiting if goes_first(work)]
-        queue.queue.clear()
-        queue.queue.extend(first + [work for work in waiting if not goes_first(work)])
-    return bool(first)
-
-
 def _bring_forward_unlisted(queue, unfinished):
     """Move work that NZBGet did not list as unfinished to the front of ``queue``.
 
@@ -2494,7 +2488,12 @@ def _bring_forward_unlisted(queue, unfinished):
     def keeps_its_place(work):
         return isinstance(work, dict) and (str(work.get("NZBID")) in unfinished or work.get("_not_found"))
 
-    return _bring_forward(queue, lambda work: not keeps_its_place(work))
+    with queue.mutex:
+        waiting = list(queue.queue)
+        first = [work for work in waiting if not keeps_its_place(work)]
+        queue.queue.clear()
+        queue.queue.extend(first + [work for work in waiting if keeps_its_place(work)])
+    return bool(first)
 
 
 def _cdh_monitor_owned(queue, item, nzstat, readd=False):

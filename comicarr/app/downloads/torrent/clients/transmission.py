@@ -79,6 +79,9 @@ class TorrentClient(object):
 
         return self.conn
 
+    def list_progress(self, hashes):
+        return self.conn.get_torrents(hashes, arguments=["percentDone"])
+
     def find_torrent(self, hash):
         try:
             return self.conn.get_torrent(hash)
@@ -114,10 +117,6 @@ class TorrentClient(object):
         }
         logger.debug(torrent_info)
         return torrent_info if torrent_info else False
-
-    def finished_hashes(self, hashes):
-        torrents = self.conn.get_torrents(hashes, arguments=["percentDone"])
-        return [torrent.hashString for torrent in torrents if torrent.progress == 100]
 
     def start_torrent(self, torrent):
         return self.conn.start_torrent(torrent.hashString)

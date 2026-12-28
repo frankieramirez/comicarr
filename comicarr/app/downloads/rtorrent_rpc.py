@@ -189,6 +189,7 @@ class Session:
         else:
             raise RTorrentError("unsupported rTorrent URL scheme %r" % scheme)
         self.sleep = sleep
+        self.listed = []
         self.modern = True
         self.version_text = self.call("system.client_version")
         self.version = tuple(int(part) for part in str(self.version_text).split(".") if part.isdigit())
@@ -221,17 +222,11 @@ class Session:
 
     def hashes(self):
         if self.modern:
-            rows = self.call("d.multicall2", "", "main", "d.hash=")
-        else:
-            rows = self.call("d.multicall", "main", "d.get_hash=")
-        return [row[0].upper() for row in rows]
-
-    def complete_hashes(self):
-        if self.modern:
             rows = self.call("d.multicall2", "", "main", "d.hash=", "d.complete=")
         else:
             rows = self.call("d.multicall", "main", "d.get_hash=", "d.get_complete=")
-        return [row[0] for row in rows if row[1]]
+        self.listed = rows
+        return [row[0].upper() for row in rows]
 
     def find(self, info_hash):
         info_hash = info_hash.upper()

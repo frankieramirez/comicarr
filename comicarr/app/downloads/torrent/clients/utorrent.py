@@ -7,6 +7,7 @@ from comicarr.app.downloads.torrent.contracts import connection_failure
 class TorrentClient(object):
     def __init__(self):
         self.conn = None
+        self.listed = []
 
     def connect(self, host, username, password):
         if self.conn is not None:
@@ -26,6 +27,7 @@ class TorrentClient(object):
         torrent = False
         try:
             torrent_list = self.conn.list()[1]
+            self.listed = torrent_list["torrents"]
 
             for t in torrent_list["torrents"]:
                 if t[0] == hash:
@@ -69,9 +71,6 @@ class TorrentClient(object):
             raise
 
         return torrent_info
-
-    def finished_hashes(self, _hashes):
-        return [torrent[0] for torrent in self.conn.list()[1]["torrents"] if torrent[4] == 1000]
 
     def start_torrent(self, torrent_hash):
         return self.conn.start(torrent_hash)

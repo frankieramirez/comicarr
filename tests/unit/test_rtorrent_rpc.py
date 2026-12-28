@@ -228,11 +228,13 @@ def test_magnet_is_started_and_waits_for_its_name(http_daemon):
 
 
 @pytest.mark.parametrize("version", ["0.9.8", "0.9.6"])
-def test_complete_hashes_lists_only_finished_downloads(http_daemon, version):
+def test_the_hash_list_also_says_which_downloads_are_finished(http_daemon, version):
     daemon, url = http_daemon(version)
     daemon.downloads = {"A" * 40: daemon._download("Done"), "B" * 40: {**daemon._download("Half"), "complete": 0}}
+    session = rtorrent_rpc.Session(url, sleep=_no_sleep)
 
-    assert rtorrent_rpc.Session(url, sleep=_no_sleep).complete_hashes() == ["A" * 40]
+    assert session.hashes() == ["A" * 40, "B" * 40]
+    assert session.listed == [["A" * 40, 1], ["B" * 40, 0]]
 
 
 def test_missing_download_is_none(http_daemon):

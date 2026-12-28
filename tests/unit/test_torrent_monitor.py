@@ -422,50 +422,101 @@ class TestSnapshotShape:
         assert result["hash"] == "abc123"
 
 
-class TestFinished:
-    """``finished`` lists what each client calls complete, from one list call."""
+class TestFinishedWaiting:
+    """``probe`` also says which waiting torrents the client showed as finished.
 
-    DONE, HALF = "a" * 40, "b" * 40
+    ``PROBED`` is the torrent being probed; ``DONE`` and ``HALF`` wait.
+    """
+
+    PROBED, DONE, HALF = "c" * 40, "a" * 40, "b" * 40
+    ROWS = ((PROBED, 0.5), (DONE, 1), (HALF, 0.99))
 
     def _qbittorrent(self):
-        rows = [{"hash": self.DONE, "progress": 1}, {"hash": self.HALF, "progress": 0.99}]
-        return SimpleNamespace(auth_log_in=lambda **_login: None, torrents_info=lambda torrent_hashes: rows)
+        def torrents_info(torrent_hashes):
+            self.requests.append(torrent_hashes)
+            if "|" in torrent_hashes and self.list_error:
+                raise self.list_error
+            left_out = self.left_out if "|" in torrent_hashes else ()
+            return [
+                {"hash": h, "progress": done, "save_path": "/dl", "name": h}
+                for h, done in self.ROWS
+                if h in torrent_hashes and h not in left_out
+            ]
+
+        return SimpleNamespace(
+            auth_log_in=lambda **_login: None,
+            torrents_info=torrents_info,
+            torrents_files=lambda torrent_hash: [{"name": "one.cbz"}],
+        )
 
     def _transmission(self):
-        rows = [
-            transmission_rpc.Torrent(fields={"id": 1, "hashString": self.DONE, "percentDone": 1}),
-            transmission_rpc.Torrent(fields={"id": 2, "hashString": self.HALF, "percentDone": 0.99}),
-        ]
-        return SimpleNamespace(get_torrents=lambda ids, arguments: rows)
+        fields = {"downloadDir": "/dl", "files": [], "fileStats": [], "startDate": 1, "sizeWhenDone": 1}
+        fields.update({"uploadedEver": 0, "downloadedEver": 0, "uploadRatio": 0, "wanted": [], "priorities": []})
+        rows = {
+            h: transmission_rpc.Torrent(fields={"id": 1, "hashString": h, "name": h, "percentDone": done, **fields})
+            for h, done in self.ROWS
+        }
 
-    def _deluge(self):
-        rows = {self.DONE: {"is_finished": True}, self.HALF: {"is_finished": False}}
-        return SimpleNamespace(connect=lambda: None, call=lambda method, *_args: rows)
+        def get_torrents(ids, arguments):
+            self.requests.append(ids)
+            if self.list_error:
+                raise self.list_error
+            return [rows[h] for h in ids if h not in self.left_out]
 
-    def _utorrent(self):
-        rows = [[self.DONE.upper(), 201, "done", 9, 1000], [self.HALF.upper(), 201, "half", 9, 999]]
-        return SimpleNamespace(list=lambda: (200, {"torrents": rows}))
+        def get_torrent(torrent_hash):
+            self.requests.append(torrent_hash)
+            return rows[torrent_hash]
 
-    @pytest.fixture(params=["qbittorrent", "transmission", "deluge", "utorrent"])
+        return SimpleNamespace(get_torrents=get_torrents, get_torrent=get_torrent)
+
+    @pytest.fixture(params=["qbittorrent", "transmission"])
     def vendor(self, request, monkeypatch):
-        """The client library's class, replaced by one that answers with two torrents."""
+        """The client library's class, replaced by one that holds three torrents."""
+        self.requests, self.list_error, self.left_out = [], None, ()
         _use(monkeypatch, "use_" + request.param)
-        runtime.current().config.DELUGE_HOST = "deluge:58846"
         module = importlib.import_module("comicarr.app.downloads.torrent.clients." + request.param)
-        library = MagicMock(return_value=getattr(self, "_" + request.param)())
-        names = ("Client", "DelugeRPCClient", "UTorrentClient")
-        monkeypatch.setattr(module, next(name for name in names if hasattr(module, name)), library)
-        return library
+        monkeypatch.setattr(module, "Client", MagicMock(return_value=getattr(self, "_" + request.param)()))
 
-    def test_only_complete_torrents_are_listed(self, vendor):
-        assert monitor.finished([self.DONE.upper(), self.HALF.upper()]) == {self.DONE}
-        assert vendor.call_count == 1
+    def test_one_answer_covers_the_waiting_torrents(self, vendor):
+        alone = monitor.probe(self.PROBED)
+        requests_alone = len(self.requests)
 
-    def test_a_client_that_does_not_answer_lists_nothing(self, vendor):
-        vendor.side_effect = ConnectionError("refused")
+        result = monitor.probe(self.PROBED, [self.DONE, self.HALF])
 
-        assert monitor.finished([self.DONE]) == set()
+        assert result.pop("finished_waiting") == {self.DONE}
+        assert result == alone
+        assert len(self.requests) == 2 * requests_alone
 
-    def test_hashes_no_client_can_look_up_are_left_out(self, vendor):
-        assert monitor.finished([None, "", "short"]) == set()
-        assert vendor.call_count == 0
+    @pytest.mark.parametrize("error", [ConnectionError("reset"), KeyError("torrents"), ValueError("not json")])
+    def test_a_failed_list_leaves_the_probe_as_it_was(self, vendor, error):
+        self.list_error = error
+
+        assert monitor.probe(self.PROBED, [self.DONE]) == monitor.probe(self.PROBED)
+
+    def test_a_list_without_the_probed_torrent_does_not_mean_it_is_gone(self, vendor):
+        self.left_out = (self.PROBED,)
+
+        result = monitor.probe(self.PROBED, [self.DONE])
+
+        assert result.pop("finished_waiting") == {self.DONE}
+        assert result == monitor.probe(self.PROBED)
+
+    def test_rtorrent_and_utorrent_use_the_list_they_already_fetch(self, monkeypatch):
+        rows = [[h.upper(), 201, h, 9, int(done * 1000)] + [""] * 21 + ["/dl"] for h, done in self.ROWS]
+        client = SimpleNamespace(list=lambda: (200, {"torrents": rows}), getfiles=lambda _h: (200, {"files": ["", []]}))
+        module = importlib.import_module("comicarr.app.downloads.torrent.clients.utorrent")
+        monkeypatch.setattr(module, "UTorrentClient", lambda *_login: client)
+        _use(monkeypatch, "use_utorrent")
+        assert monitor.probe(self.PROBED.upper(), [self.DONE, self.HALF])["finished_waiting"] == {self.DONE}
+
+        module = importlib.import_module("comicarr.app.downloads.torrent.clients.rtorrent")
+        listed = [[h.upper(), int(done)] for h, done in self.ROWS]
+        monkeypatch.setattr(module, "send_or_check", lambda *_args, **_check: {"completed": False, "listed": listed})
+        _use(monkeypatch, "use_rtorrent")
+        assert monitor.probe(self.PROBED.upper(), [self.DONE, self.HALF])["finished_waiting"] == {self.DONE}
+
+    @pytest.mark.parametrize("row", [None, [], ["a" * 40], [None, 1], [7, 1], {}, "x"])
+    def test_a_row_that_cannot_be_read_counts_as_unfinished(self, row):
+        rows = [row, [self.DONE, 1]]
+
+        assert monitor._finished_among([self.DONE], rows, lambda row: (row[0], row[1])) == {self.DONE}
