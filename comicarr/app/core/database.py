@@ -25,7 +25,7 @@ def paginated_query(stmt, limit=None, offset=None):
             page = page.offset(current_offset)
 
     with db.get_engine().connect() as conn:
-        results = [dict(row._mapping) for row in conn.execute(page)]
+        results = db.fetch_at_once(conn, page)
         # A short page reaches the end, except when an empty page may be
         # past the end. In that case the offset cannot tell us the total.
         if current_limit is None:

@@ -72,7 +72,7 @@ def list_arcs(custom_only=False):
     if custom_only:
         stmt = stmt.where(t_storyarcs.c.StoryArcID.like("C%"))
 
-    return db.select_all(stmt)
+    return db.select_all_at_once(stmt)
 
 
 def get_arc_stats(arc_id):
@@ -340,7 +340,7 @@ def get_upcoming(week, year, include_downloaded=False):
         .where(issue_status.in_(status_list))
         .order_by(t_comics.c.ComicSortName)
     )
-    return db.select_all(stmt)
+    return db.select_all_at_once(stmt)
 
 
 def get_library_releases(start, end, include_downloaded=False):
