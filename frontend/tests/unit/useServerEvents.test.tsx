@@ -13,6 +13,7 @@ import {
   CATCH_UP_LIMIT,
   LIBRARY_REFRESH_MS,
 } from "@/lib/activityLive";
+import { ApiError } from "@/lib/api";
 import type { TimelineEvent } from "@/components/activity/timeline/types";
 
 const { addToast } = vi.hoisted(() => ({ addToast: vi.fn() }));
@@ -24,6 +25,7 @@ const {
   HIDDEN_RELEASE_MS,
   MAX_RECONNECT_DELAY_MS,
   PROLONGED_LOSS_MS,
+  REFUSED_RECONNECT_DELAY_MS,
   useServerEvents,
 } = await import("@/hooks/useServerEvents");
 
@@ -393,28 +395,147 @@ describe("enter-trouble toast latch", () => {
 });
 
 describe("reconnect", () => {
-  it("backs off exponentially up to the 64s ceiling", () => {
+  /** Drop the stream, then check that the next attempt comes at `delay`. */
+  async function expectRetryAfter(delay: number, drop: () => void) {
+    const before = MockEventSource.instances.length;
+    await act(async () => {
+      drop();
+      await vi.advanceTimersByTimeAsync(delay - 1);
+    });
+    expect(MockEventSource.instances).toHaveLength(before);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(MockEventSource.instances).toHaveLength(before + 1);
+  }
+
+  const lose = () => MockEventSource.latest.fail();
+  const refuse = () => MockEventSource.latest.refuse();
+
+  it("keeps asking a server that is away every few seconds", async () => {
     mount();
     act(() => MockEventSource.latest.open());
 
-    for (const delay of [1000, 2000, 4000, 8000, 16000, 32000]) {
-      const before = MockEventSource.instances.length;
-      act(() => MockEventSource.latest.fail());
-      act(() => vi.advanceTimersByTime(delay - 1));
-      expect(MockEventSource.instances).toHaveLength(before);
-      act(() => vi.advanceTimersByTime(1));
-      expect(MockEventSource.instances).toHaveLength(before + 1);
+    for (const delay of [1000, 2000, 4000, 4000, 4000]) {
+      await expectRetryAfter(delay, lose);
+    }
+    expect(MAX_RECONNECT_DELAY_MS).toBe(4000);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("backs off to the long ceiling when Comicarr is up but refuses", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({})));
+    mount();
+
+    for (const seconds of [1, 2, 4, 8, 16, 32, 64, 64]) {
+      await expectRetryAfter(seconds * 1000, refuse);
+    }
+    expect(REFUSED_RECONNECT_DELAY_MS).toBe(64_000);
+  });
+
+  it("keeps asking a proxy whose Comicarr is away", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(new Response("", { status: 502 }))),
+    );
+    mount();
+
+    for (const delay of [1000, 2000, 4000, 4000]) {
+      await expectRetryAfter(delay, refuse);
+    }
+  });
+
+  it("comes back after the server said it was shutting down", async () => {
+    const { result } = mount();
+    act(() => MockEventSource.latest.open());
+
+    await expectRetryAfter(1000, () =>
+      MockEventSource.latest.emit("shutdown", {}),
+    );
+    act(() => MockEventSource.latest.open());
+    expect(result.current.live).toBe("connected");
+    expect(addToast).toHaveBeenCalledTimes(1);
+  });
+
+  it("makes no attempt from a hidden tab", async () => {
+    serveTimeline([]);
+    mount();
+    act(() => MockEventSource.latest.open());
+    await show(true);
+    act(() => MockEventSource.latest.fail());
+    await act(() => vi.advanceTimersByTimeAsync(3_600_000));
+    expect(MockEventSource.instances).toHaveLength(1);
+  });
+
+  describe("a page that failed during the outage", () => {
+    /** An on-screen series page whose first load failed with this error. */
+    async function failedPage(error: Error, queryKey = ["series", "42"]) {
+      const queryFn = vi.fn().mockRejectedValueOnce(error);
+      queryFn.mockResolvedValue({ name: "Saga" });
+      const observer = new QueryObserver(queryClient, { queryKey, queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(observer.getCurrentResult().status).toBe("error");
+      return { observer, queryFn, unsubscribe };
     }
 
-    // Ladder has reached the ceiling and stays there.
-    for (let round = 0; round < 3; round += 1) {
-      const before = MockEventSource.instances.length;
-      act(() => MockEventSource.latest.fail());
-      act(() => vi.advanceTimersByTime(MAX_RECONNECT_DELAY_MS - 1));
-      expect(MockEventSource.instances).toHaveLength(before);
-      act(() => vi.advanceTimersByTime(1));
-      expect(MockEventSource.instances).toHaveLength(before + 1);
+    /** The stream drops and returns to a tab that knows its last event. */
+    async function dropAndReturn() {
+      serveTimeline([narrative({ event_id: 10 })]);
+      mount();
+      act(() => {
+        MockEventSource.latest.open();
+        MockEventSource.latest.emit("activity", narrative({ event_id: 10 }));
+        vi.advanceTimersByTime(ACTIVITY_COALESCE_MS);
+        MockEventSource.latest.fail();
+        vi.advanceTimersByTime(1000);
+      });
+      return async () => {
+        await act(async () => {
+          MockEventSource.latest.open();
+          await vi.advanceTimersByTimeAsync(0);
+        });
+      };
     }
+
+    const offline = () => new TypeError("Failed to fetch");
+
+    it.each([
+      ["the network", offline()],
+      ["a proxy without a Comicarr behind it", new ApiError(502)],
+    ])("loads by itself after %s failed it", async (_, error) => {
+      const comeBack = await dropAndReturn();
+      const { observer, queryFn } = await failedPage(error);
+      await comeBack();
+
+      expect(observer.getCurrentResult().status).toBe("success");
+      expect(queryFn).toHaveBeenCalledTimes(2);
+    });
+
+    it("is not asked again when Comicarr itself answered", async () => {
+      const comeBack = await dropAndReturn();
+      const { queryFn } = await failedPage(
+        new ApiError(504, "ComicVine timed out", {
+          detail: "ComicVine timed out",
+        }),
+      );
+      await comeBack();
+      expect(queryFn).toHaveBeenCalledTimes(1);
+    });
+
+    it("is not asked again once it is off the screen", async () => {
+      const comeBack = await dropAndReturn();
+      const { queryFn, unsubscribe } = await failedPage(offline());
+      unsubscribe();
+      await comeBack();
+      expect(queryFn).toHaveBeenCalledTimes(1);
+    });
+
+    it("is asked once when the catch-up already refetches it", async () => {
+      const comeBack = await dropAndReturn();
+      const { queryFn } = await failedPage(offline(), ["dashboard"]);
+      queryFn.mockReturnValue(new Promise(() => {}));
+      await comeBack();
+      expect(queryFn).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("retries immediately on focus instead of waiting out the ceiling", () => {

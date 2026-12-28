@@ -368,6 +368,10 @@ msgstr "{action}…"
 msgid "{activeSeries, plural, one {# series} other {# series}}"
 msgstr "{activeSeries, plural, other {# 个系列}}"
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "{added, plural, one {# series added} other {# series added}}"
+msgstr "{added, plural, other {已添加 # 个系列}}"
+
 #: src/components/activity/timeline/sentences.ts
 msgid "{added, plural, one {Added {label} — # issue} other {Added {label} — # issues}}"
 msgstr "{added, plural, other {已添加 {label} — # 期}}"
@@ -643,6 +647,10 @@ msgstr "{estimated, plural, other {MangaDex 未列出 # 卷包含的话，因此
 #: src/components/activity/timeline/attentionStage.ts
 msgid "{failed, plural, one {“{verb}” did not work for # issue.} other {“{verb}” did not work for # issues.}}"
 msgstr "{failed, plural, other {“{verb}”未能处理 # 期。}}"
+
+#: src/components/import/LibraryImportStatus.tsx
+msgid "{failed, plural, one {# series could not be added} other {# series could not be added}}"
+msgstr "{failed, plural, other {# 个系列无法添加}}"
 
 #: src/components/activity/health/HealthView.tsx
 msgid "{failing} of {length} failing"
@@ -1092,6 +1100,10 @@ msgstr "第 {start}–{end} 个，共 {total} 个"
 msgid "{startIndex}–{endIndex} of {total}"
 msgstr "第 {startIndex}–{endIndex} 个，共 {total} 个"
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "{stopped, plural, one {# series stopped} other {# series stopped}}"
+msgstr "{stopped, plural, other {已停止 # 个系列}}"
+
 #: src/components/storyarcs/ArcHeader.tsx
 msgid "{StoryArc} has been removed."
 msgstr "{StoryArc} 已移除。"
@@ -1142,6 +1154,10 @@ msgstr "{volumesOwned} / {volumesTotal}"
 #: src/components/series/SeriesRowPopovers.tsx
 msgid "{volumesOwned} of {volumesTotal} volumes, {chapterFiles} chapter files"
 msgstr "{volumesTotal} 卷中已有 {volumesOwned} 卷，{chapterFiles} 个单话文件"
+
+#: src/components/import/LibraryImportStatus.tsx
+msgid "{waiting, plural, one {Importing in the background, # series left. You can leave this page.} other {Importing in the background, # series left. You can leave this page.}}"
+msgstr "{waiting, plural, other {正在后台导入，还剩 # 个系列。您可以离开此页面。}}"
 
 #: src/components/dashboard/LibraryHighlights.tsx
 #: src/pages/SeriesDetailPage.tsx
@@ -1556,6 +1572,10 @@ msgstr "已添加故事线 {label}"
 #: src/components/import/MatchModal.tsx
 msgid "Added unmonitored. No downloads will start. Files stay pending until metadata and every issue are matched."
 msgstr "已添加但不监控。不会开始下载。在元数据和每一期都匹配之前，文件保持待处理。"
+
+#: src/pages/ActivityPage.tsx
+msgid "Adding"
+msgstr "添加中"
 
 #: src/components/releases/IndustryReleasesView.tsx
 msgid "Adding {COMIC}"
@@ -2741,6 +2761,10 @@ msgstr "Comicarr 在渲染此页面时遇到问题。重新加载即可重新开
 msgid "Comicarr returned the existing handoff outcome."
 msgstr "Comicarr 返回了现有的交接结果。"
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "Comicarr stopped several times while adding this series."
+msgstr "添加此系列时 Comicarr 多次停止运行。"
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "Comicarr stops tracking it. Files on disk are untouched."
 msgstr "Comicarr 将不再跟踪它。磁盘上的文件不受影响。"
@@ -3059,6 +3083,10 @@ msgstr "复制结果"
 #: src/components/settings/ApiTab.tsx
 msgid "Copy to clipboard"
 msgstr "复制到剪贴板"
+
+#: src/components/import/LibraryImportStatus.tsx
+msgid "Could not change the import: {error}"
+msgstr "无法更改导入：{error}"
 
 #: src/components/settings/AboutTab.tsx
 msgid "Could not check for updates"
@@ -4729,6 +4757,10 @@ msgstr "导入失败：{error}"
 msgid "Import file operation"
 msgstr "导入文件操作"
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "Import finished"
+msgstr "导入完成"
+
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Import folder"
 msgstr "导入文件夹"
@@ -4761,18 +4793,6 @@ msgstr "导入我的书库和设置。"
 #: src/components/import/LibraryScanResults.tsx
 msgid "Import Selected ({count})"
 msgstr "导入所选（{count}）"
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} {type} series. The library has been refreshed."
-msgstr "已导入 {imported} 个{type}系列。书库已刷新。"
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} comic series"
-msgstr "已导入 {imported} 个漫画系列"
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} manga series"
-msgstr "已导入 {imported} 个日漫系列"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Imported {label}"
@@ -7228,6 +7248,14 @@ msgstr "队列交接重试已完成"
 msgid "Queued"
 msgstr "已加入队列"
 
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} comic series to import"
+msgstr "已将 {queued} 个漫画系列加入导入队列"
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} manga series to import"
+msgstr "已将 {queued} 个日漫系列加入导入队列"
+
 #: src/pages/ActivityPage.tsx
 msgid "Queued and downloading direct downloads will appear here; failures stay visible for review."
 msgstr "排队中和下载中的直接下载会显示在这里；失败的会保留以便审核。"
@@ -7753,6 +7781,10 @@ msgstr "重试 {label}"
 #: src/pages/ReleasesPage.tsx
 msgid "Retry after fixing the pull source connection."
 msgstr "修复拉取来源的连接后重试。"
+
+#: src/components/import/LibraryImportStatus.tsx
+msgid "Retry failed"
+msgstr "重试失败的系列"
 
 #: src/components/releases/MyReleasesView.tsx
 msgid "Retry failed: {error}"
@@ -8534,6 +8566,10 @@ msgstr "查看全部"
 msgid "See all {total} →"
 msgstr "查看全部 {total} 项 →"
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "See each series in Activity"
+msgstr "在活动中查看每个系列"
+
 #: src/lib/updateGuidance.ts
 msgid "See the Release page for that version’s notes and packaging."
 msgstr "请查看该版本的发布页面了解其说明和安装包。"
@@ -9073,6 +9109,10 @@ msgstr "停止"
 msgid "Stop {label}"
 msgstr "停止 {label}"
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "Stop import"
+msgstr "停止导入"
+
 #: src/components/ai/ChatComposer.tsx
 msgid "Stop response"
 msgstr "停止响应"
@@ -9280,6 +9320,10 @@ msgstr "此索引器 RSS URL 中的 <0>i=</0> 参数。除非你的索引器另�
 msgid "The action could not be applied."
 msgstr "无法应用此操作。"
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "The add did not finish. See the server log for details."
+msgstr "添加未完成。详情请查看服务器日志。"
+
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "The address Comicarr can reach, including the port and any URL base."
 msgstr "Comicarr 能访问的地址，包括端口和 URL 基础路径（如有）。"
@@ -9427,6 +9471,10 @@ msgstr "上次搜索没有找到这一期的任何内容。"
 #: src/components/activity/timeline/sentences.ts
 msgid "the metadata couldn't be written to the file"
 msgstr "无法将元数据写入文件"
+
+#: src/components/import/LibraryImportStatus.tsx
+msgid "The metadata provider did not return this series."
+msgstr "元数据提供方未返回此系列。"
 
 #: src/components/queue/WantedPacingBanner.tsx
 msgid "The next round starts when the feeds bring something new. {fresh}"
