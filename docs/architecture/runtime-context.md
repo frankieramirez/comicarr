@@ -47,7 +47,7 @@ instance to `app.state.ctx`; it does not construct a second view.
 - Provider/version state: `backend_status_ws`, `backend_status_cv`,
   `current_version`, `current_version_name`, `current_release_name`,
   `latest_version`, `commits_behind`, `install_type`, `current_branch`.
-- Lifecycle state: `signal`, `started`, `start_up`, `disposed`.
+- Lifecycle state: `signal`, `stopping`, `search_parked`, `started`, `start_up`, `disposed`.
 - Durable-acquisition projection: `db_empty`, `acquisition_schema_ready`,
   `acquisition_schema_version`, `acquisition_schema_error`,
   `acquisition_workers_blocked`, `acquisition_block_reason`,
@@ -78,6 +78,9 @@ instance to `app.state.ctx`; it does not construct a second view.
    clients, the database, and the context intact for Comicarr.py's terminal
    exit rather than disposing them underneath live work. `get_context()` fails
    closed only after normal teardown.
+   The search worker is the one owner the drain does not wait out: once it is
+   in the gap between two requests (`comicarr/app/core/pacing.py`), it stays
+   there until the process exits, and its search runs again at the next start.
 
 ## Transitional boundary
 

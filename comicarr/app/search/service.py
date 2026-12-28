@@ -23,7 +23,7 @@ import requests
 
 import comicarr
 from comicarr.app.acquisition.models import DispatchState, ItemOutcome, RunState
-from comicarr.app.core import db, job_history, logger, runtime
+from comicarr.app.core import db, job_history, logger, pacing, runtime
 from comicarr.app.core.tables import issues
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
@@ -1162,13 +1162,13 @@ def search_queue(queue, ledger=None, maintenance=None):
                     continue
                 requeued = _requeue_search_command(queue, command, command_ledger, str(e))
                 _record_search_worker_health("blocked", e)
-                time.sleep(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
+                pacing.wait(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
                 continue
 
             outcome, outcome_reason = _search_outcome(result)
             if outcome is None:
                 requeued = _requeue_search_command(queue, command, command_ledger, outcome_reason)
-                time.sleep(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
+                pacing.wait(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
                 continue
             if command_ledger and command.run_id:
                 command_ledger.record_outcome(
@@ -1179,7 +1179,7 @@ def search_queue(queue, ledger=None, maintenance=None):
                     reason=outcome_reason,
                 )
             _record_search_worker_health("idle")
-            time.sleep(5)
+            pacing.wait(5)
         except SearchCommandError as e:
             logger.error("[SEARCH-QUEUE] Rejected malformed command: %s" % e)
             _record_search_worker_health("failed", e)

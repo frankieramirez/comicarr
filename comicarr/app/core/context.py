@@ -216,6 +216,9 @@ class AppContext:
     current_branch: str = None
 
     signal: str = None
+    # core/pacing.py: shutdown has begun, and the search worker waits for the exit.
+    stopping: threading.Event = field(default_factory=threading.Event)
+    search_parked: threading.Event = field(default_factory=threading.Event)
     started: bool = False
     start_up: bool = True
     update_value: dict = field(default_factory=dict)
