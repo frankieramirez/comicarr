@@ -47,7 +47,9 @@ remain server-side and are allowlisted and hashed by session persistence.
 Only `evaluation_handoff.py` translates private accepted data into the legacy
 dictionary used by acquisition. Revalidation still queries again, requires a
 unique identity match and accepted handoff data, and permits only the explicitly
-requested overrideable rejection to be bypassed.
+requested overrideable rejection to be bypassed. It asks only the provider the
+candidate came from (`engine.only_provider`): the provider name is part of the
+identity, so no other provider could match.
 
 ## Preserved behavior
 

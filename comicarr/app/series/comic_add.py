@@ -1131,7 +1131,7 @@ def add_manual_annual(
             "ComicName": ann["ComicName"],
             "ReleaseComicName": ann["ReleaseComicName"],
             "Status": ann["Status"],
-            "Deleted": ann["Deleted"],
+            "Deleted": 1 if ann["Deleted"] else 0,
         }
         db.upsert("annuals", newVals, newCtrl)
     if len(annchk) > 0:

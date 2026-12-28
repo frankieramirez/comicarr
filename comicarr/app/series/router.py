@@ -26,6 +26,7 @@ from comicarr.app.core.security import COOKIE_NAME, require_api_key, require_ses
 from comicarr.app.imports import candidates as import_picks
 from comicarr.app.imports import finalization as import_finalization
 from comicarr.app.imports import folder_memory
+from comicarr.app.series import add_workers
 from comicarr.app.series import location as series_locations
 from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
@@ -822,6 +823,24 @@ def comic_scan_confirm(
         status = 409 if result.get("stale") else 400
         return JSONResponse(status_code=status, content={"detail": result.get("error")})
     return result
+
+
+@router.get("/import/library", dependencies=[Depends(require_session)])
+def library_import_status():
+    """How far the background import of scanned series is, and what it could not add."""
+    return add_workers.library_import_status()
+
+
+@router.post("/import/library/stop", dependencies=[Depends(require_session)])
+def stop_library_import():
+    """Drop the scanned series that are still waiting to be added."""
+    return add_workers.stop_library_import()
+
+
+@router.post("/import/library/retry", dependencies=[Depends(require_session)])
+def retry_library_import():
+    """Queue the scanned series that could not be added once more."""
+    return add_workers.retry_library_import()
 
 
 @router.get("/watchlist", dependencies=[Depends(require_api_key("full"))])

@@ -74,7 +74,8 @@ def sweep(now=None):
                     break
                 summary["redriven"] += 1
                 logger.info("[INFLIGHT-SWEEP] re-drove stopped post-processing for %s: %s" % (rkey, result.action))
-            elif payload.get(recovery.RECHECK_FLAG):
+            elif payload.get(recovery.RECHECK_FLAG) and row.get("stage") == journal.SNATCHED:
+                # Past ``snatched``, whoever moved the row on has queued its import.
                 action = recovery.recheck(row)
                 summary["rechecked"] += 1
                 logger.info("[INFLIGHT-SWEEP] re-checked %s: %s" % (rkey, action))
