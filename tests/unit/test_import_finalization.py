@@ -1430,6 +1430,9 @@ def test_auto_archive_rescan_consumes_only_selected_files(tmp_path, unselected):
         incoming1.write_bytes(b"new one")
     incoming2 = inbox / "X-Men 002 (2024).cbz"
     incoming2.write_bytes(b"new two")
+    torrent_copy = inbox / ("a" * 40 + ".copy") / "X-Men 003 (2024).cbz"
+    torrent_copy.parent.mkdir()
+    torrent_copy.write_bytes(b"torrent copy")
     engine = create_engine("sqlite://")
     metadata.create_all(engine)
     with engine.begin() as conn:

@@ -85,7 +85,21 @@ def scale_image(img, iformat, new_width, algorithm=Image.LANCZOS):
         return output.getvalue()
 
 
-def extract_image(location, single=False, imquality=None, comicname=None):
+def read_cover(location):
+    """Read the cover page of *location* now; the function returned makes the picture from memory."""
+    page = extract_image(location, single=True, resize=False)["page"]
+
+    def picture():
+        try:
+            return str(base64.b64encode(scale_image(Image.open(BytesIO(page)), "JPEG", 600)), "utf-8")
+        except Exception as e:
+            logger.warn("[WARNING] Unable to resize existing image: %s" % e)
+            raise
+
+    return picture
+
+
+def extract_image(location, single=False, imquality=None, comicname=None, resize=True):
     if PIL_Found is False:
         return
     cover = "notfound"
@@ -164,7 +178,10 @@ def extract_image(location, single=False, imquality=None, comicname=None):
             ComicImage = local_filename + extension
             try:
                 insidefile = location_in.getinfo(cb_filename)
-                img = Image.open(BytesIO(location_in.read(insidefile)))
+                page = location_in.read(insidefile)
+                if not resize:
+                    return {"page": page}
+                img = Image.open(BytesIO(page))
                 imdata = scale_image(img, "JPEG", 600)
                 try:
                     ComicImage = str(base64.b64encode(imdata), "utf-8")

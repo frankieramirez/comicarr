@@ -13,7 +13,6 @@ These run the real queue worker, issue search and run ledger; only the HTTP
 session and the clock are fakes.
 """
 
-import queue
 import threading
 import types
 from urllib.parse import urlparse
@@ -30,6 +29,7 @@ from comicarr.app.core.tables import comics, issues, metadata
 from comicarr.app.search import engine as search
 from comicarr.app.search import failures, fast_start, search_history, service
 from comicarr.app.search.commands import SearchCommand, enqueue_search_commands
+from comicarr.app.search.queue import FairSearchQueue
 
 RETRY_AFTER = 3600
 EMPTY = b'<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>'
@@ -86,6 +86,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(search, "_indexer_cooldowns", {})
     monkeypatch.setattr(failures, "_unreachable", {})
     monkeypatch.setattr(fast_start, "_paces", {})
+    monkeypatch.setattr(fast_start, "_steady_until", 0)
     monkeypatch.setattr(
         service, "filers", types.SimpleNamespace(FileHandlers=lambda **_: types.SimpleNamespace(walk_the_walk=_no_file))
     )
@@ -142,10 +143,10 @@ def world(tmp_path, monkeypatch):
         state.answers = {"%s.example" % name: answer for name, answer in answers.items()}
         monkeypatch.setattr(runtime.current(), "config", Config(list(state.answers)), raising=False)
 
-    def run(run_id):
+    def run(run_id, work=None):
         state.calls.clear()
         state.sleeps.clear()
-        work = queue.Queue()
+        work = work or _UntilEmpty()
         enqueue_search_commands(
             [SearchCommand(comicid="900", issueid="i%s" % n) for n in (1, 2, 3)],
             run_id=run_id,
@@ -155,14 +156,19 @@ def world(tmp_path, monkeypatch):
             work_queue=work,
             ledger=ledger,
         )
-        while not work.empty():
-            work.put("exit")
-            service.search_queue(work, ledger=ledger)
+        service.search_queue(work, ledger=ledger)
         return [ledger.get_item(run_id, "issue", "i%s" % n) for n in (1, 2, 3)]
 
     state.use, state.run = use, run
     yield state
     shutdown_engine()
+
+
+class _UntilEmpty(FairSearchQueue):
+    """Stops the worker when no search is left."""
+
+    def get(self, block=True, timeout=None):
+        return "exit" if self.empty() else super().get(block, timeout)
 
 
 def _no_file():
@@ -370,6 +376,7 @@ def test_a_backlog_starts_fast_and_asks_the_same_as_before(paced):
     fast, fast_calls = paced.clock, list(paced.calls)
 
     fast_start._paces.clear()
+    fast_start._steady_until = 0
     paced.use(one=NOTHING, two=NOTHING)
     began = paced.clock
     runtime.current().config.SEARCH_DELAY = 61
@@ -388,12 +395,90 @@ def test_a_daily_limit_does_not_hold_the_queue(paced):
     assert paced.ledger.get_item("daily", "issue", "i1")["attempt_count"] == 1
 
 
-@pytest.mark.parametrize("answer", [(503, b""), _error(910, "API limit"), _error(900, "Unknown error")])
-def test_an_indexer_that_errors_gets_the_search_delay_back(paced, answer):
-    paced.use(one=[NOTHING, NOTHING, answer, NOTHING])
-    paced.run("errors")
+REFUSED = requests.exceptions.ConnectionError("Connection refused")
+FOUND_ONE = (
+    200,
+    b'<rss version="2.0"><channel><item><title>Other 001 (1999)</title><link>http://one.example/1</link>'
+    b"<pubDate>Wed, 06 Oct 2004 00:00:00 +0000</pubDate></item></channel></rss>",
+)
 
-    assert next(iter(fast_start._paces.values())).steady_until > paced.clock + 80000
+
+@pytest.mark.parametrize(
+    "answer",
+    [REFUSED, (503, b""), (200, b"<html>Are you a robot?</html>"), (200, b""), _error(910, "API limit"), _error(900)],
+)
+def test_an_error_that_the_fast_start_met_costs_no_search(paced, answer):
+    """The queue waits instead of asking the other indexer for the rest of the backlog on its own."""
+    paced.use(one=[NOTHING, NOTHING, NOTHING, answer, NOTHING], two=NOTHING)
+
+    items = paced.run("errors")
+
+    assert _states(items) == ["no_match"] * 3
+    # One search met the error and ran again, so the first indexer still answered every search.
+    assert sum(item["attempt_count"] for item in items) == 4
+    assert fast_start._steady_until > paced.clock + 80000
+
+
+def test_an_indexer_that_is_always_down_is_given_up(paced):
+    paced.use(one=REFUSED, two=NOTHING)
+
+    items = paced.run("down")
+
+    assert _states(items) == ["no_match"] * 3
+    assert sum(item["attempt_count"] for item in items) <= 8
+
+
+class _WhileHolding(_UntilEmpty):
+    """Adds a search that a person asks for as soon as the queue waits for a limit."""
+
+    asked = None
+
+    def get_during_hold(self):
+        if self.asked is None:
+            self.asked = service.search_issue(None, "i3", trigger="issue_retry")["run_id"]
+        return super().get_during_hold()
+
+
+@pytest.fixture
+def person(paced, monkeypatch):
+    """Runs a backlog that meets a limit, and "Search now" for issue 3 during the wait."""
+    work = _WhileHolding()
+    monkeypatch.setattr(service, "route_health", lambda *_args, **_kwargs: {"success": True})
+    monkeypatch.setattr(runtime.current(), "search_queue", work)
+    process = service._process_search_command
+    seen = []
+
+    def note(command):
+        result = process(command)
+        seen.append((command.run_id, command.issueid, fast_start.holding(), sorted(set(paced.calls))))
+        paced.calls.clear()
+        return result
+
+    monkeypatch.setattr(service, "_process_search_command", note)
+    paced.search = lambda: (paced.run("backlog", work), work.asked, seen)
+    return paced
+
+
+def test_a_search_that_a_person_starts_does_not_wait_for_the_limit(person):
+    # The third search of the backlog meets the limit; the queue then waits a minute for it.
+    person.use(one=[NOTHING] * 6 + [_error(500, "Request limit reached"), NOTHING], two=NOTHING)
+
+    items, run_id, seen = person.search()
+
+    held = [search for search in seen if search[0] == run_id]
+    assert held == [(run_id, "i3", True, ["two.example"])]
+    assert person.ledger.get_item(run_id, "issue", "i3")["state"] == "no_match"
+    assert _states(items) == ["no_match"] * 3
+
+
+def test_a_search_that_a_person_starts_runs_after_the_limit_when_nobody_could_answer(person):
+    person.use(one=[NOTHING] * 6 + [_error(500, "Request limit reached"), NOTHING])
+
+    _items, run_id, seen = person.search()
+
+    held = [search[2:] for search in seen if search[0] == run_id]
+    assert held == [(True, []), (False, ["one.example"])]
+    assert person.ledger.get_item(run_id, "issue", "i3")["state"] == "no_match"
 
 
 def test_the_issue_page_keeps_the_last_search_that_reached_an_indexer(world):
@@ -402,9 +487,6 @@ def test_the_issue_page_keeps_the_last_search_that_reached_an_indexer(world):
     world.run("limited")
 
     assert search_history.read("i2") is None
-
-
-REFUSED = requests.exceptions.ConnectionError("Connection refused")
 
 
 def test_a_search_that_no_indexer_may_answer_is_blocked_once_not_no_match(world):

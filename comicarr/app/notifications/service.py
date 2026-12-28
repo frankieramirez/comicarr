@@ -26,10 +26,12 @@ unchanged; ``tests/unit/notifiers/test_snatch_and_download.py`` pins the outgoin
 import base64
 import json
 import smtplib
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import deque
 from datetime import datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -40,6 +42,94 @@ from urllib.parse import urlencode
 import requests
 
 from comicarr.app.core import logger, runtime
+
+SERVICES = (
+    "PROWL",
+    "PUSHOVER",
+    "BOXCAR",
+    "PUSHBULLET",
+    "TELEGRAM",
+    "SLACK",
+    "MATTERMOST",
+    "DISCORD",
+    "EMAIL",
+    "GOTIFY",
+    "MATRIX",
+)
+
+# Seconds to wait for a service to connect or to answer. Without a limit a host
+# that drops packets holds a send for minutes, and a silent one for good.
+SEND_TIMEOUT = 30
+# Mail servers may greet late on purpose and scan a message before they accept it.
+EMAIL_TIMEOUT = 60
+
+# Above this many waiting messages, the caller waits for a send as it used to.
+MAX_WAITING = 200
+# From this many on, a message should not hold anything large, like a full-size cover page.
+CROWDED = 20
+# Seconds between two waiting messages: about what an import takes. Without it a
+# service would get a batch faster than when each import sent its own message.
+SEND_GAP = 0.05
+
+_outbox: deque = deque()
+_changed = threading.Condition()
+_sending = False
+
+
+def send_later(send, *args) -> None:
+    """Call ``send(*args)`` on a background thread, one call at a time in the order given.
+
+    An import and a grab hold up every download behind them, so they do not wait
+    for a notification service. Pass values, not a path or a row: both can be
+    gone by the time the message goes out.
+    """
+    global _sending
+    ctx = runtime.current()
+    if not any(getattr(ctx.config, "%s_ENABLED" % name, False) for name in SERVICES):
+        return
+    with _changed:
+        for _ in range(2 * SEND_TIMEOUT):
+            if len(_outbox) < MAX_WAITING or ctx.stopping.is_set():
+                break
+            _changed.wait(0.5)
+        _outbox.append((send, args))
+        if _sending:
+            return
+        _sending = True
+    try:
+        # Not drained with the workers: the shutdown gives the outbox a limit of its own.
+        ctx.background_workers.start(_send_outbox, name="NOTIFICATIONS", daemon=True, drain=False)
+    except RuntimeError:
+        # Stopping, or no thread to be had: send here and now.
+        _send_outbox()
+
+
+def pending() -> int:
+    """How many messages are not sent yet, the one being sent included."""
+    with _changed:
+        return len(_outbox) + _sending
+
+
+def crowded() -> bool:
+    """Whether so many messages wait that the next one should be small."""
+    return pending() >= CROWDED
+
+
+def _send_outbox() -> None:
+    global _sending
+    while True:
+        with _changed:
+            if not _outbox:
+                _sending = False
+                return
+            send, args = _outbox.popleft()
+            _changed.notify()
+        try:
+            send(*args)
+        except Exception as e:
+            logger.warn("[NOTIFICATION] Unable to send notification: %s" % e)
+        if _outbox:
+            time.sleep(SEND_GAP)
 
 
 class PROWL:
@@ -56,7 +146,7 @@ class PROWL:
             module = ""
         module += "[NOTIFIER]"
 
-        http_handler = HTTPSConnection("api.prowlapp.com")
+        http_handler = HTTPSConnection("api.prowlapp.com", timeout=SEND_TIMEOUT)
 
         data = {
             "apikey": runtime.current().config.PROWL_KEYS,
@@ -156,7 +246,7 @@ class PUSHOVER:
         if all([self.device is not None, self.device != "None"]):
             data.update({"device": self.device})
 
-        r = self._session.post(self.PUSHOVER_URL, data=data, files=files, verify=True)
+        r = self._session.post(self.PUSHOVER_URL, data=data, files=files, verify=True, timeout=SEND_TIMEOUT)
 
         if r.status_code == 200:
             try:
@@ -166,7 +256,9 @@ class PUSHOVER:
                     if any([self.device is None, self.device == "None"]):
                         self.device = "all available devices"
 
-                    r = self._session.post("https://api.pushover.net/1/messages.json", data=data, verify=True)
+                    r = self._session.post(
+                        "https://api.pushover.net/1/messages.json", data=data, verify=True, timeout=SEND_TIMEOUT
+                    )
                     if r.status_code == 200:
                         logger.info("%s PushOver notifications sent to %s." % (module, self.device))
                     elif r.status_code >= 400 and r.status_code < 500:
@@ -219,7 +311,7 @@ class BOXCAR:
             )
 
             req = urllib.request.Request(self.url)
-            handle = urllib.request.urlopen(req, data)
+            handle = urllib.request.urlopen(req, data, timeout=SEND_TIMEOUT)
             handle.close()
             return True
 
@@ -323,7 +415,7 @@ class PUSHBULLET:
             if self.channel_tag:
                 data["channel_tag"] = self.channel_tag
 
-        r = self._session.post(self.PUSH_URL, data=json.dumps(data))
+        r = self._session.post(self.PUSH_URL, data=json.dumps(data), timeout=SEND_TIMEOUT)
         dt = r.json()
         if r.status_code == 200:
             if method == "GET":
@@ -386,10 +478,16 @@ class TELEGRAM:
 
         try:
             if files is None:
-                response = requests.post(self.TELEGRAM_API % (self.token, sendMethod), json=payload, verify=True)
+                response = requests.post(
+                    self.TELEGRAM_API % (self.token, sendMethod), json=payload, verify=True, timeout=SEND_TIMEOUT
+                )
             else:
                 response = requests.post(
-                    self.TELEGRAM_API % (self.token, sendMethod), payload, files=files, verify=True
+                    self.TELEGRAM_API % (self.token, sendMethod),
+                    payload,
+                    files=files,
+                    verify=True,
+                    timeout=SEND_TIMEOUT,
                 )
             sent_successfully = True
         except Exception as e:
@@ -455,9 +553,9 @@ class EMAIL:
             msg.attach(MIMEText(message, "plain"))
 
             if self.emailenc == 1:
-                sock = smtplib.SMTP_SSL(self.emailsvr, str(self.emailport))
+                sock = smtplib.SMTP_SSL(self.emailsvr, str(self.emailport), timeout=EMAIL_TIMEOUT)
             else:
-                sock = smtplib.SMTP(self.emailsvr, str(self.emailport))
+                sock = smtplib.SMTP(self.emailsvr, str(self.emailport), timeout=EMAIL_TIMEOUT)
 
             if self.emailenc == 2:
                 sock.starttls()
@@ -506,7 +604,7 @@ class SLACK:
         payload = {"text": attachment_text}
 
         try:
-            response = requests.post(self.webhook_url, json=payload, verify=True)
+            response = requests.post(self.webhook_url, json=payload, verify=True, timeout=SEND_TIMEOUT)
         except Exception as e:
             logger.info(module + "Slack notify failed: " + str(e))
             return False
@@ -581,7 +679,7 @@ class MATTERMOST:
             "attachments": attachments,
         }
         try:
-            response = requests.post(self.webhook_url, json=payload, verify=True)
+            response = requests.post(self.webhook_url, json=payload, verify=True, timeout=SEND_TIMEOUT)
         except Exception as e:
             logger.info(module + "Mattermost notify failed: " + str(e))
             return False
@@ -720,7 +818,7 @@ class DISCORD:
         if imageFile is not None:
             files = {"payload_json": (None, json.dumps(payload)), "file1": ("image.jpg", base64.b64decode(imageFile))}
             try:
-                response = requests.post(self.webhook_url, files=files, verify=True)
+                response = requests.post(self.webhook_url, files=files, verify=True, timeout=SEND_TIMEOUT)
             except Exception as e:
                 logger.info(module + "Discord notify failed: " + str(e))
         else:
@@ -730,6 +828,7 @@ class DISCORD:
                     data=json.dumps(payload),
                     headers={"Content-Type": "application/json"},
                     verify=True,
+                    timeout=SEND_TIMEOUT,
                 )
             except Exception as e:
                 logger.info(module + "Discord notify failed: " + str(e))
@@ -799,7 +898,7 @@ class GOTIFY:
             }
 
         try:
-            response = requests.post(self.webhook_url, json=payload, verify=True)
+            response = requests.post(self.webhook_url, json=payload, verify=True, timeout=SEND_TIMEOUT)
         except Exception as e:
             logger.info(module + "Gotify notify failed: " + str(e))
             return False
@@ -863,7 +962,7 @@ class MATRIX:
 
         sent_successfuly = True
         try:
-            response = requests.put(url, json=payload, headers=headers, verify=True)
+            response = requests.put(url, json=payload, headers=headers, verify=True, timeout=SEND_TIMEOUT)
             if response.status_code not in [200, 201]:
                 logger.info(
                     module

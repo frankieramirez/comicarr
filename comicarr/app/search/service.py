@@ -16,6 +16,7 @@ import errno
 import re
 import time
 import uuid
+from dataclasses import replace
 from operator import itemgetter
 from pathlib import Path
 
@@ -23,6 +24,7 @@ import requests
 
 import comicarr
 from comicarr.app.acquisition.models import DispatchState, ItemOutcome, RunState
+from comicarr.app.common.filesystem import torrent_copy_folder
 from comicarr.app.core import db, job_history, logger, pacing, runtime
 from comicarr.app.core.tables import issues
 from comicarr.app.core.workers import start_background_thread
@@ -675,10 +677,44 @@ def LoadAlternateSearchNames(seriesname_alt, comicid):
         return Alternate_Names
 
 
+def _copy_for_post_processing(torrent_path, torrent_hash):
+    """Copy a finished one-file torrent into a folder of its own; return the folder.
+
+    Post-processing only picks up files with a comic extension, so the copy
+    keeps its file name. The folder is named after the torrent's hash, so
+    another torrent with the same file name cannot replace a copy that still
+    waits for its import. A folder is not copied: it raises, and the caller
+    falls back to the torrent's own path.
+
+    The copy is written under another name and then renamed. A hardlink or
+    softlink import leaves the earlier copy tied to the library file, so a
+    later pass must not write into it, and a copy that was cut short must not
+    look like a comic.
+    """
+    import contextlib
+    import os
+    import shutil
+
+    folder, filename = os.path.split(torrent_path)
+    copy_dir = os.path.join(folder, torrent_copy_folder(torrent_hash))
+    partial = os.path.join(copy_dir, "copy.part")
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(copy_dir)
+    try:
+        shutil.copy(torrent_path, partial)
+        os.replace(partial, os.path.join(copy_dir, filename))
+    except Exception:
+        with contextlib.suppress(OSError):
+            os.remove(partial)
+        with contextlib.suppress(OSError):
+            os.rmdir(copy_dir)  # Fails, as it should, when an earlier copy is in it.
+        raise
+    return copy_dir
+
+
 def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False, waiting=()):
     import os
     import shlex
-    import shutil
     import subprocess
     import sys
     from base64 import b16encode, b32decode
@@ -823,9 +859,8 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False, 
                         torrent_path = torrent_folder
                         try:
                             torrent_path = resolve_torrent_path()
-                            new_filepath = torrent_path + ".copy"
+                            new_filepath = _copy_for_post_processing(torrent_path, torrent_hash)
                             logger.fdebug("New_Filepath: %s" % new_filepath)
-                            shutil.copy(torrent_path, new_filepath)
                             torrent_info["copied_filepath"] = new_filepath
                         except Exception:
                             logger.warn("Unexpected Error: %s" % sys.exc_info()[0])
@@ -847,9 +882,8 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False, 
                         )
                         try:
                             torrent_path = resolve_torrent_path()
-                            new_filepath = torrent_path + ".copy"
+                            new_filepath = _copy_for_post_processing(torrent_path, torrent_hash)
                             logger.fdebug("New_Filepath: %s" % new_filepath)
-                            shutil.copy(torrent_path, new_filepath)
                             torrent_info["copied_filepath"] = new_filepath
                         except Exception:
                             logger.warn("Unexpected Error: %s" % sys.exc_info()[0])
@@ -1117,9 +1151,12 @@ def search_queue(queue, ledger=None, maintenance=None):
     while True:
         try:
             if fast_start.holding():
-                pacing.wait(5)
-                raise queue_module.Empty
-            item = queue.get(timeout=5)
+                item = queue.get_during_hold()
+                if item is None:
+                    pacing.wait(5)
+                    raise queue_module.Empty
+            else:
+                item = queue.get(timeout=5)
         except queue_module.Empty:
             if time.monotonic() - last_heartbeat >= 30:
                 _record_search_worker_health("idle")
@@ -1187,7 +1224,12 @@ def search_queue(queue, ledger=None, maintenance=None):
                 pacing.wait(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
                 continue
 
-            outcome, outcome_reason = _search_outcome(result, held=fast_start.held_since(started))
+            held = fast_start.held_since(started)
+            if command.skips_hold:
+                # It asked every provider that is free. Only when there was none does it wait like the others.
+                held = isinstance(result, dict) and bool(result.get("rate_limited")) and fast_start.holding()
+                command = replace(command, skips_hold=not held)
+            outcome, outcome_reason = _search_outcome(result, held=held)
             if outcome is None:
                 requeued = _requeue_search_command(queue, command, command_ledger, outcome_reason)
                 pacing.wait(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))

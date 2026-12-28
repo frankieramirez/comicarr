@@ -5978,8 +5978,8 @@ msgid "Name (Z-A)"
 msgstr "Nom (Z-A)"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them."
-msgstr "Nomme les numéros téléchargés des séries de comics de votre bibliothèque selon le modèle de Format de fichier. Si cette option est désactivée, le Format de fichier n’est pas utilisé pour eux."
+msgid "Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them. When on, downloaded manga is named like Example v05 or Example c012 if its file name is clear and no other file has that name."
+msgstr "Nomme les numéros téléchargés des séries de comics de votre bibliothèque selon le modèle de Format de fichier. Si cette option est désactivée, le Format de fichier n’est pas utilisé pour eux. Si elle est activée, les mangas téléchargés sont nommés comme Example v05 ou Example c012 si leur nom de fichier est clair et qu’aucun autre fichier ne porte ce nom."
 
 #: src/pages/ImportPage.tsx
 msgid "Needs a pick"

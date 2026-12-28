@@ -1627,6 +1627,7 @@ def NZB_SEARCH(
                     try:
                         if verified_matches == "no results":
                             logger.fdebug("No results for search query from %s" % tmpprov)
+                            fast_start.failed(indexer_key, tmpprov)
                             break
                         if verified_matches["feed"]["error"]:
                             if _request_limit_reached(verified_matches["feed"]["error"]):
@@ -1634,7 +1635,7 @@ def NZB_SEARCH(
                                 is_info["foundc"]["rate_limited"] = True
                                 verified_matches = "no results"
                                 break
-                            fast_start.keep_steady(indexer_key)
+                            fast_start.failed(indexer_key, tmpprov)
                             logger.error(
                                 "[ERROR CODE: %s] %s"
                                 % (
@@ -1657,6 +1658,11 @@ def NZB_SEARCH(
                         logger.fdebug("no errors on data retrieval...proceeding")
                         entries = verified_matches["entries"]
                         returned = len(entries)
+                        if verified_matches.get("version") == "" and not entries:
+                            # A page instead of a feed, such as a login or a bot check.
+                            fast_start.failed(indexer_key, tmpprov)
+                        else:
+                            fast_start.answered(indexer_key, tmpprov, returned)
                         if cmloopit == 0 and not unfiltered_pass_active():
                             from comicarr.app.search.packs import pack_shaped
 
@@ -1690,7 +1696,7 @@ def NZB_SEARCH(
             findloop += 1
 
     if is_info["foundc"].get("provider_failed"):
-        fast_start.keep_steady(indexer_key)
+        fast_start.failed(indexer_key, tmpprov)
     return is_info["foundc"]
 
 
@@ -3891,6 +3897,11 @@ def searcher(
 
 
 def notify_snatch(sent_to, comicname, comyear, IssueNumber, nzbprov, pack):
+    """Tell the enabled notifiers about a grab. The search worker does not wait for them."""
+    notifiers.send_later(_send_snatch, sent_to, comicname, comyear, IssueNumber, nzbprov, pack)
+
+
+def _send_snatch(sent_to, comicname, comyear, IssueNumber, nzbprov, pack):
 
     if pack is False:
         snline = "Issue snatched!"

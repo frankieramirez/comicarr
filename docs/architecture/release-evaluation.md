@@ -34,7 +34,10 @@ and place and is never rewritten, so a grab can claim it at any time. Providers 
 one address are asked by one worker, in provider order, and
 `interactive._address_turns` holds a lock per address for a whole pass, across
 searches and grabs, so cooldowns and last-request times are read after the
-previous pass wrote them. A series search covers up to eight items and still asks
+previous pass wrote them. A pass waits 30 seconds at most and then goes ahead,
+and a search that finds three others under way asks two addresses at a time, so a
+provider that hangs holds up neither later searches nor a grab. A search that
+expired or was started again asks no further provider. A series search covers up to eight items and still asks
 one provider at a time, so that no provider gets those searches back to back.
 
 The searched item and eligible items supplied to a series review let evaluation
@@ -47,9 +50,12 @@ remain server-side and are allowlisted and hashed by session persistence.
 Only `evaluation_handoff.py` translates private accepted data into the legacy
 dictionary used by acquisition. Revalidation still queries again, requires a
 unique identity match and accepted handoff data, and permits only the explicitly
-requested overrideable rejection to be bypassed. It asks only the provider the
-candidate came from (`engine.only_provider`): the provider name is part of the
-identity, so no other provider could match.
+requested overrideable rejection to be bypassed, and only for the chosen release.
+Pack years are the exception: for that release any requested bypass skips the check.
+A pack without the wanted issue is still rejected unless that rejection is the one
+bypassed.
+Revalidation asks only the provider the candidate came from (`engine.only_provider`):
+the provider name is part of the identity, so no other provider could match.
 
 ## Preserved behavior
 
@@ -69,6 +75,14 @@ before handoff. The private adapter preserves that timing, but leaves the claims
 of a pack that is already queued for download. Moving claims to
 handoff, changing duplicate scope, freezing a configuration snapshot, or changing
 matching rules would be separate behavior changes.
+
+A pack of single issues whose years belong to another run is rejected as
+`rejected.year_mismatch` and registers no claims. A pack that also lacks the wanted
+issue is rejected as `rejected.pack_issue_absent`, as before.
+
+The grab of a series review evaluates a pack again for an issue whose search accepted
+it, because the years can differ for the other items in `satisfies`. If the pack was
+only accepted for an item it doesn't list, such as an annual, it uses the first one.
 
 Provider progress callbacks remain in `progress.py`; they carry only completion
 and failure updates. They do not carry evaluations or determine review mode.
