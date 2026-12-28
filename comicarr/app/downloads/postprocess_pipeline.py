@@ -20,7 +20,7 @@ import subprocess
 import sys
 import zipfile
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from sqlalchemy import and_, or_, select, update
@@ -41,7 +41,7 @@ from comicarr.app.downloads import journal
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.pp_commands import safe_walk
 from comicarr.app.manga.acquisition import comicvine_volume_number
-from comicarr.app.manga.ledger import is_volume_target, normalize_volume_number
+from comicarr.app.manga.ledger import is_volume_target, normalize_volume_number, volume_id
 from comicarr.app.notifications.service import COMPLETION_PREFIX, attempt
 from comicarr.app.storyarcs import service as storyarcs_service
 
@@ -2176,8 +2176,8 @@ def _same_book(left, right):
     return filecmp.cmp(left, right, shallow=False)
 
 
-def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
-    """Post-process a downloaded manga release for ``run.context.comic_id``.
+def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only: str | None = None):
+    """Post-process a downloaded manga release for ``run.context.comic_id``, or ``only`` one file of its folder.
 
     Routes the files to the series folder under the manga destination,
     matches each to a chapter or volume through the manga filename parser,
@@ -2206,10 +2206,13 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
             return run.finish("stop")
 
     manga_files = []
-    for root, _dirs, files in safe_walk(nzb_dir):
-        for f in files:
-            if any(f.lower().endswith(ext) for ext in run.extensions):
-                manga_files.append(os.path.join(root, f))
+    if only is not None:
+        manga_files.append(only)
+    else:
+        for root, _dirs, files in safe_walk(nzb_dir):
+            for f in files:
+                if any(f.lower().endswith(ext) for ext in run.extensions):
+                    manga_files.append(os.path.join(root, f))
 
     manga_files.sort()
 
@@ -2630,6 +2633,21 @@ def _damaged_since_it_passed(run, path):
     return True
 
 
+def _import_scanned_volume(run, deps, volume):
+    """Import one manga volume file a folder scan found, unless the library has that volume."""
+    identity = volume_id(volume.comic_id, volume.number)
+    series = db.select_one(select(comics).where(comics.c.ComicID == volume.comic_id))
+    if series is None or _manga_target_in_library(series, identity):
+        logger.fdebug("%s Volume %s of %s is in the library already" % (run.module, volume.number, volume.comic_id))
+        return
+    if not os.path.isfile(volume.path) or _damaged_since_it_passed(run, volume.path):
+        return
+    context = replace(run.context, issue_id=identity, issue_arc_id=None, comic_id=volume.comic_id)
+    own = replace(run, context=context, log="", messages=[])
+    process_manga_download(own, deps, only=volume.path)
+    run.messages.extend(own.messages)
+
+
 def process_folder_matches(run: PostProcessRun, deps: PostProcessItemDeps, matches):
     """Place what a folder scan matched, in the order the legacy rules did.
 
@@ -2656,6 +2674,10 @@ def process_folder_matches(run: PostProcessRun, deps: PostProcessItemDeps, match
             continue
         logger.info("[PPINFO-POST-PROCESSING-ATTEMPT] %s" % pp)
         process_snatched_match(run, deps, tinfo=pp)
+    for volume in matches.volumes:
+        _import_scanned_volume(run, deps, volume)
+    if matches.volumes and not (library or arc_only):
+        return
     if run.nzb_name != "Manual Run" and not (library or arc_only or matches.snatched):
         logger.info("%s No matches for %s ... exiting." % (run.module, run.nzb_name))
     dispatch_library_matches(run, deps, library, arc_only)
