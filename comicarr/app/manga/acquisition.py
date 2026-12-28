@@ -129,6 +129,8 @@ def booktype_bypasses_format_gates(booktype):
 
 
 _OWNED_STATUSES = frozenset({"Downloaded", "Snatched", "Archived", "Have", "Reserved"})
+# Volumes no search looks for: owned or grabbed ones, and those the operator does not want.
+_SETTLED_VOLUME_STATUSES = _OWNED_STATUSES | {"Ignored"}
 _COVERED_STATUSES = frozenset({"Covered"})
 _PLACED_VOLUME_STATUSES = frozenset({"Downloaded", "Archived"})
 
@@ -170,7 +172,7 @@ def classify_series_issues(issues, volume_states=None):
             owned_volumes.add(volume)
     for number, status in (volume_states or {}).items():
         volume = normalize_volume_number(number)
-        if volume is not None and status in _OWNED_STATUSES:
+        if volume is not None and status in _SETTLED_VOLUME_STATUSES:
             owned_volumes.add(volume)
     # A volume whose file is here covers its chapters, so chapter-mode
     # searches skip them too. A Snatched volume covers nothing yet.
@@ -217,7 +219,11 @@ def search_plan_for_series(series, issues, volume_states=None):
         rows = list(volume_states or ())
     volume_issues = [(comicvine_volume_number(series, issue), issue) for issue in issues or ()]
     if any(number is not None for number, _issue in volume_issues):
-        owned = {normalize_volume_number(row["VolumeNumber"]) for row in rows if row.get("Status") in _OWNED_STATUSES}
+        owned = {
+            normalize_volume_number(row["VolumeNumber"])
+            for row in rows
+            if row.get("Status") in _SETTLED_VOLUME_STATUSES
+        }
         return [
             {"kind": "volume", "id": issue.get("IssueID"), "number": number}
             for number, issue in volume_issues

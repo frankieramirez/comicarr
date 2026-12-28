@@ -10479,9 +10479,17 @@ msgstr "Rechercher {COMIC} {label}"
 msgid "Want {rowLabel}"
 msgstr "Rechercher {rowLabel}"
 
+#: src/components/series/MangaVolumes.tsx
+msgid "Want again"
+msgstr "Rechercher à nouveau"
+
 #: src/components/storyarcs/ArcHeader.tsx
 msgid "Want all"
 msgstr "Tout rechercher"
+
+#: src/components/series/MangaVolumes.tsx
+msgid "Want volume {number} again"
+msgstr "Rechercher à nouveau le volume {number}"
 
 #: src/lib/releaseState.ts
 msgid "wanted"

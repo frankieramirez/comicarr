@@ -2232,6 +2232,17 @@ def issue_status(IssueID):
         return False
 
 
+def want_manga_volume(comic_id, volume_number):
+    """Let the searches look for a volume again after Stop wanting."""
+    from comicarr.app.manga import volumes
+
+    identity = volumes.volume_id(comic_id, volume_number)
+    if identity is None or volumes.find_volume(identity) is None:
+        return {"success": False, "error": "Volume not found", "code": "volume_not_found"}
+    volumes.want_volume(identity, True, only_from_status=[volumes.IGNORED])
+    return {"success": True}
+
+
 def set_manga_volume_end(comic_id, volume_number, last_chapter):
     """Record the chapter an operator says a manga volume ends at; None clears it."""
     from comicarr.app.manga.volumes import set_volume_end

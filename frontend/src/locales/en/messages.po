@@ -10478,9 +10478,17 @@ msgstr "Want {COMIC} {label}"
 msgid "Want {rowLabel}"
 msgstr "Want {rowLabel}"
 
+#: src/components/series/MangaVolumes.tsx
+msgid "Want again"
+msgstr "Want again"
+
 #: src/components/storyarcs/ArcHeader.tsx
 msgid "Want all"
 msgstr "Want all"
+
+#: src/components/series/MangaVolumes.tsx
+msgid "Want volume {number} again"
+msgstr "Want volume {number} again"
 
 #: src/lib/releaseState.ts
 msgid "wanted"

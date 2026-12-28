@@ -10479,9 +10479,17 @@ msgstr "待获取{COMIC} {label}"
 msgid "Want {rowLabel}"
 msgstr "待获取 {rowLabel}"
 
+#: src/components/series/MangaVolumes.tsx
+msgid "Want again"
+msgstr "重新获取"
+
 #: src/components/storyarcs/ArcHeader.tsx
 msgid "Want all"
 msgstr "全部待获取"
+
+#: src/components/series/MangaVolumes.tsx
+msgid "Want volume {number} again"
+msgstr "重新获取第 {number} 卷"
 
 #: src/lib/releaseState.ts
 msgid "wanted"

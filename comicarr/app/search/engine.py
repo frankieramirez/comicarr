@@ -1895,6 +1895,26 @@ def verification(verified_matches, is_info):
     return is_info
 
 
+def _manga_volume_source(issueid):
+    """A recorded manga volume in the shape of an issues row, or None. A volume has no dates."""
+    volume = manga_volumes.find_volume(issueid)
+    comic = volume and db.select_one(select(comics).where(comics.c.ComicID == volume["ComicID"]))
+    if not comic:
+        return None
+    return {
+        "IssueID": volume["VolumeID"],
+        "ComicID": volume["ComicID"],
+        "ComicName": comic["ComicName"],
+        "Issue_Number": volume["VolumeNumber"],
+        "VolumeNumber": volume["VolumeNumber"],
+        "Status": volume["Status"],
+        "SeriesStatus": comic["Status"],
+        "IssueDate": "0000-00-00",
+        "ReleaseDate": "0000-00-00",
+        "DigitalDate": "0000-00-00",
+    }
+
+
 def _search_source_for_issue(issueid, entity_type=None):
     """Resolve an explicit durable entity identity without table-order ambiguity."""
 
@@ -1913,7 +1933,8 @@ def _search_source_for_issue(issueid, entity_type=None):
     if normalized_type == "story_arc":
         return db.select_one(select(storyarcs).where(storyarcs.c.IssueArcID == issueid)), "story_arc", True
     if normalized_type == "issue":
-        return db.select_one(select(issues).where(issues.c.IssueID == issueid)), "want", False
+        result = db.select_one(select(issues).where(issues.c.IssueID == issueid))
+        return result or _manga_volume_source(issueid), "want", False
 
     result = db.select_one(select(issues).where(issues.c.IssueID == issueid, issues.c.ComicID.is_not(None)))
     if result is not None:
@@ -2759,7 +2780,12 @@ def searchforissue(
                     logger.fdebug("Unable to locate IssueID - you probably should delete/refresh the series.")
                     return
 
-                if not manual:
+                is_volume = "SeriesStatus" in result
+                if is_volume:
+                    if not manual and (result["Status"] or result["SeriesStatus"] == "Paused"):
+                        logger.fdebug("Volume %s is grabbed, here, ignored or paused: not searching it" % issueid)
+                        return {"status": "BLOCKED", "reason": "volume is not wanted"}
+                elif not manual:
                     if smode == "story_arc":
                         issnumb = result["IssueNumber"]
                     else:
@@ -2834,6 +2860,8 @@ def searchforissue(
                         # missing or does not carry these columns must still be
                         # searched (by issue number), never fail outright.
                         manga_keys = set(manga_row.keys()) if manga_row is not None else set()
+                        if is_volume:
+                            manga_volume_number = result["VolumeNumber"]
                         if "ChapterNumber" in manga_keys:
                             manga_chapter_number = manga_row["ChapterNumber"]
                         if "VolumeNumber" in manga_keys:

@@ -333,6 +333,27 @@ export function useSetMangaVolumeEnd(): UseMutationResult<
   });
 }
 
+/** Search for a manga volume again after Stop wanting. */
+export function useWantMangaVolume(): UseMutationResult<
+  unknown,
+  Error,
+  { comicId: string; volume: string }
+> {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ comicId, volume }) =>
+      apiRequest(
+        "PATCH",
+        `/api/series/${comicId}/volumes/${encodeURIComponent(volume)}`,
+        { wanted: true },
+      ),
+    onSuccess: (_, { comicId }) => {
+      queryClient.invalidateQueries({ queryKey: ["series", comicId] });
+    },
+  });
+}
+
 export function useUpdateSeriesSearchSettings(): UseMutationResult<
   unknown,
   Error,
