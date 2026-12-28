@@ -142,6 +142,42 @@ describe("Wanted by series", () => {
     ).toContain("249");
   });
 
+  it("returns to the first page when the search changes, and Refresh reads the list again", async () => {
+    const asked: string[] = [];
+    server.use(
+      http.get("/api/wanted/series", ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        asked.push(`${params.get("q") ?? ""}@${params.get("offset")}`);
+        const total = params.get("q") ? 1 : 80;
+        return HttpResponse.json({
+          series: [series()],
+          counts,
+          pagination: {
+            total,
+            limit: 50,
+            offset: Number(params.get("offset")),
+            has_more: total > 50,
+          },
+        });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<WantedPage />);
+
+    await user.click(await screen.findByRole("button", { name: /^Next/ }));
+    await waitFor(() => expect(asked).toContain("@50"));
+    await user.type(
+      screen.getByRole("textbox", { name: "Filter wanted issues" }),
+      "superman",
+    );
+    await waitFor(() => expect(asked).toContain("superman@0"));
+    expect(asked).not.toContain("superman@50");
+
+    const before = asked.length;
+    await user.click(screen.getByRole("button", { name: /^Refresh/ }));
+    await waitFor(() => expect(asked.length).toBeGreaterThan(before));
+  });
+
   it("opens a series to its issues", async () => {
     const asked: string[] = [];
     server.use(

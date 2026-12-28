@@ -40,8 +40,10 @@ from comicarr.app.search.interactive_sessions import (
     evaluation_reconstruction,
     finish_candidate_claim,
     provider_item_digest,
+    provider_item_stable_digest,
     read_session,
     release_candidate_claim,
+    search_is_wanted,
     update_search_progress,
 )
 from comicarr.app.search.providers import effective_provider_plan, provider_host
@@ -433,14 +435,20 @@ def _shares(providers):
     return [_Share(position, provider.name, [provider]) for position, provider in enumerate(providers)]
 
 
-def _ask_share(entity, share):
-    """Run the ordinary item search against one share's provider."""
+def _ask_share(entity, share, wanted):
+    """Run the ordinary item search against one share's provider.
+
+    ``wanted`` is asked once the address is free: the wait for it can be long
+    enough for the person to start the search again.
+    """
     try:
         with (
             _address_turns(share.providers),
             search.only_provider(share.name),
             progress.report_progress(on_provider_failure=lambda *failure: share.failures.append(failure)),
         ):
+            if not wanted():
+                return
             result = search.searchforissue(
                 issueid=entity["entity_id"],
                 evaluator=share.evaluator,
@@ -485,11 +493,16 @@ def _collect(*, session_id, entity, initial_failures, provider_total, providers)
     # Set when the session expired or the person started the search again.
     unwanted = threading.Event()
 
+    def wanted():
+        if not search_is_wanted(engine, session_id):
+            unwanted.set()
+        return not unwanted.is_set()
+
     def ask_address(in_turn):
         for share in in_turn:
             try:
                 if not unwanted.is_set():
-                    _ask_share(entity, share)
+                    _ask_share(entity, share, wanted)
             finally:
                 answers.put(share)
 
@@ -651,27 +664,35 @@ def get_search(*, session_id, actor, browser_session):
     )
 
 
+def _same_provider(stored, current):
+    keys = ("provider_config_id", "provider_type", "provider_name", "source_kind", "pack")
+    return all(str(stored.get(key)) == str(current.get(key)) for key in keys)
+
+
+def _same_release(stored, current):
+    """The same release under a GUID whose query changed, as with a token that is new in each answer."""
+    digest = stored.get("release_digest")
+    return bool(digest) and digest == current.get("release_digest") and _same_provider(stored, current)
+
+
 def _same_candidate_identity(stored, current):
-    keys = (
-        "provider_config_id",
-        "provider_type",
-        "provider_name",
-        "source_kind",
-        "provider_item_digest",
-        "pack",
-    )
-    if any(str(stored.get(key)) != str(current.get(key)) for key in keys):
+    if not _same_provider(stored, current):
+        return False
+    if str(stored.get("provider_item_digest")) != str(current.get("provider_item_digest")):
         return False
     stored_id = stored.get("provider_item_id")
     return stored_id in (None, "") or str(stored_id) == str(current.get("provider_item_id"))
 
 
-def _revalidate_candidate(entity, *, override_reason=None, item_digest=None, unfiltered=False):
+def _revalidate_candidate(entity, *, override_reason=None, item_digest=None, stable_digest=None, unfiltered=False):
     # Overriding every release could accept another one first, and a GetComics search stops there.
     evaluator = EvaluationSession(
         review=True,
         override_reason=override_reason,
-        overridden=lambda item_id: provider_item_digest(item_id) == item_digest,
+        overridden=lambda item_id: (
+            provider_item_digest(item_id) == item_digest
+            or (stable_digest is not None and provider_item_stable_digest(item_id) == stable_digest)
+        ),
     )
     with search.unfiltered_series_pass() if unfiltered else nullcontext():
         result = search.searchforissue(
@@ -837,6 +858,7 @@ def grab_candidate(
                     entity,
                     override_reason=override_reason,
                     item_digest=(candidate.get("reconstruction") or {}).get("provider_item_digest"),
+                    stable_digest=(candidate.get("reconstruction") or {}).get("provider_item_stable_digest"),
                     unfiltered=(candidate.get("reconstruction") or {}).get("search_mode") == "unfiltered",
                 )
         except Exception as e:
@@ -856,14 +878,11 @@ def grab_candidate(
                 code="search_busy",
             )
 
-        matches = [
-            evaluation
-            for evaluation in evaluations
-            if _same_candidate_identity(
-                candidate["reconstruction"],
-                evaluation_reconstruction(evaluation),
-            )
-        ]
+        offered = [(evaluation, evaluation_reconstruction(evaluation)) for evaluation in evaluations]
+        stored = candidate["reconstruction"]
+        matches = [evaluation for evaluation, current in offered if _same_candidate_identity(stored, current)]
+        if not matches:
+            matches = [evaluation for evaluation, current in offered if _same_release(stored, current)]
         handoff_candidates = handoff_matches(matches, manual_grab=True) if len(matches) == 1 else []
         if not handoff_candidates:
             return _release_with_error(

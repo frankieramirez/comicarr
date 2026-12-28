@@ -115,6 +115,36 @@ def test_a_request_limit_in_the_body_keeps_its_retry_after(indexer_env, monkeypa
 
 
 @pytest.mark.parametrize(
+    ("body", "detail"),
+    [
+        (
+            b'<?xml version="1.0"?><error code="100" description="Incorrect user credentials"/>',
+            "Incorrect user credentials",
+        ),
+        (
+            b"<!DOCTYPE html><html><body><form>Sign in</form></body></html>",
+            "The indexer answered with a page instead of search results.",
+        ),
+    ],
+)
+def test_an_answer_that_is_no_result_list_is_a_provider_failure(indexer_env, monkeypatch, body, detail):
+    """#1817"""
+    _, _, get = indexer_env
+    failures = []
+    monkeypatch.setattr(search.progress, "report_provider_failure", lambda *failure: failures.append(failure))
+
+    def answer(url, **kwargs):
+        response = get(url, **kwargs)
+        response.status_code = 200
+        response._content = body
+        return response
+
+    monkeypatch.setattr(search, "get_http_session", lambda **kwargs: types.SimpleNamespace(get=answer))
+    run_indexer("newznab", review=True)
+    assert failures == [("example", "request_error", detail)]
+
+
+@pytest.mark.parametrize(
     ("header", "duration"),
     [("Thu, 01 Jan 1970 00:18:20 GMT", 100), (None, 60), ("broken", 60), ("-5", 60), ("9" * 400, 60)],
 )

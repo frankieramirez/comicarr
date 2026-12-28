@@ -31,7 +31,9 @@ export default function ArcHeader({ arc }: ArcHeaderProps) {
     wantAllMutation.isPending ||
     refreshMutation.isPending;
 
-  const bannerUrl = arc.ArcImage ? `/cache/storyarcs/${arc.ArcImage}` : null;
+  const bannerUrl = arc.ArcImage
+    ? `/api/storyarcs/images/${arc.CV_ArcID}`
+    : null;
 
   const handleWantAll = () => {
     wantAllMutation.mutate(arc.StoryArcID, {

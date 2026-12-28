@@ -226,6 +226,11 @@ export function parseRootRoutes(value: string | null | undefined): RootRoute[] {
 
 export function formatRootRoutes(routes: RootRoute[]): string {
   return routes
+    .map(({ root, category, savePath }) => ({
+      root: root.trim(),
+      category: category.trim(),
+      savePath: savePath.trim(),
+    }))
     .filter((route) => route.root || route.category || route.savePath)
     .map((route) =>
       [route.root, route.category, route.savePath]

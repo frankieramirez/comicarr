@@ -1893,7 +1893,7 @@ def _handle_torrent_monitor_result(item, snstat):
     if status == "IN PROGRESS":
         item.pop("_monitor_error_attempt", None)
         item.pop("_monitor_error_started", None)
-        logger.info("Torrent is still downloading; scheduling another monitor pass.")
+        logger.fdebug("Torrent is still downloading; scheduling another monitor pass.")
         return IN_PROGRESS_POLL_SECONDS
 
     payload = {
@@ -1942,6 +1942,23 @@ def _handle_torrent_monitor_result(item, snstat):
             ManualReview(
                 release_key=rkey,
                 reason="torrent_autosnatch_script_error",
+                payload=payload,
+                issue_id=item.get("issueid"),
+                provider=item.get("provider"),
+                downloader_type=_monitored_downloader_type(item, rkey),
+                nzb_name=item.get("nzbname"),
+                download_hash=item.get("hash"),
+                comic_id=item.get("comicid"),
+            ),
+            rkey,
+        )
+        return None
+
+    if status == "COPY FAILED":
+        _record_monitor_trouble(
+            ManualReview(
+                release_key=rkey,
+                reason="torrent_copy_failed",
                 payload=payload,
                 issue_id=item.get("issueid"),
                 provider=item.get("provider"),
@@ -2724,9 +2741,12 @@ magic_numbers = {
 }
 
 
+_RAR5_MAGIC = b"Rar!\x1a\x07\x01\x00"
+
+
 def check_file_condition(file_path):
     logger.fdebug(f"Checking file condition of {file_path}")
-    max_number_length = max(len(m) for m in magic_numbers.values())
+    max_number_length = max(len(m) for m in (_RAR5_MAGIC, *magic_numbers.values()))
     try:
         with open(file_path, "rb") as file:
             header = file.read(max_number_length)
@@ -2745,8 +2765,16 @@ def check_file_condition(file_path):
         return {"status": True, "type": "ZIP", "quality": "Good condition."}
     elif header.startswith(magic_numbers["RAR"]):
         try:
-            with rarfile.RarFile(file_path, mode="r") as rarf:
+            blocks = []
+            with rarfile.RarFile(file_path, mode="r", info_callback=blocks.append) as rarf:
                 members = [member for member in rarf.infolist() if member.is_file()]
+                if not members:
+                    return {"status": False, "type": "RAR", "quality": "No readable files in the archive."}
+                if header.startswith(_RAR5_MAGIC) and not any(
+                    block.type == rarfile.RAR_BLOCK_ENDARC for block in blocks
+                ):
+                    # Older RAR versions may leave the end marker out, so it says nothing there.
+                    return {"status": False, "type": "RAR", "quality": "The archive is cut off."}
                 if sum(1 for _ in unpack_once(rarf, file_path, members)) < len(members):
                     test_result = rarf.testrar()
                     if test_result is not None:

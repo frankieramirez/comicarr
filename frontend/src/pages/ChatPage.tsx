@@ -547,7 +547,7 @@ export default function ChatPage() {
           <Button
             type="button"
             size="toolbar"
-            onClick={() => navigate("/settings?tab=ai")}
+            onClick={() => navigate("/settings?section=ai")}
           >
             <Settings />
             <Trans>Open AI Settings</Trans>

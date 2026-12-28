@@ -2721,6 +2721,10 @@ msgstr "Comicarr n’a pas pu enregistrer les fournisseurs. Réessayez."
 msgid "Comicarr could not save this classification. Try again."
 msgstr "Comicarr n’a pas pu enregistrer cette classification. Réessayez."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr couldn't copy the finished torrent, so it left its files alone"
+msgstr "Comicarr n'a pas pu copier le torrent terminé et a donc laissé ses fichiers intacts"
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr couldn't finish this."
 msgstr "Comicarr n’a pas pu terminer cette opération."
@@ -4641,8 +4645,8 @@ msgid "How often to check RSS feeds (default: 20 min)"
 msgstr "Fréquence de vérification des flux RSS (par défaut : 20 min)"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "How often to search for wanted issues (default: 360 min)"
-msgstr "Fréquence de recherche des numéros recherchés (par défaut : 360 min)"
+msgid "How often to search for wanted issues (default: 1440 min)"
+msgstr "Fréquence de recherche des numéros recherchés (par défaut : 1440 min)"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "How often to update series metadata from providers, in minutes (default: 1440 = 24 hours)"
@@ -6593,7 +6597,7 @@ msgstr "Rien ici pour l’instant"
 
 #: src/pages/SeriesDetailPage.tsx
 msgid "Nothing here yet. If the list does not fill in within a few minutes, refresh the series."
-msgstr ""
+msgstr "Rien ici pour l’instant. Si la liste ne se remplit pas d’ici quelques minutes, actualisez la série."
 
 #: src/components/settings/LogsTab.tsx
 msgid "Nothing in {fileName} yet."
@@ -8516,8 +8520,8 @@ msgid "Search your shelf"
 msgstr "Rechercher sur votre étagère"
 
 #: src/pages/SearchPage.tsx
-msgid "Searched ComicVine and Metron"
-msgstr "Recherche effectuée dans ComicVine et Metron"
+msgid "Searched ComicVine"
+msgstr "Recherche effectuée dans ComicVine"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Searched for {label}"
@@ -8526,6 +8530,14 @@ msgstr "{label} recherché"
 #: src/pages/SearchPage.tsx
 msgid "Searched MangaDex"
 msgstr "Recherche effectuée dans MangaDex"
+
+#: src/pages/SearchPage.tsx
+msgid "Searched Metron"
+msgstr "Recherche effectuée dans Metron"
+
+#: src/pages/SearchPage.tsx
+msgid "Searched MyAnimeList"
+msgstr "Recherche effectuée dans MyAnimeList"
 
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "Searches for this series try providers from the top down. Untick a provider to skip it for this series only."

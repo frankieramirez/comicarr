@@ -106,6 +106,8 @@ class AppContext:
     # Request timeout (seconds) for ComicVine calls. The CV_TIMEOUT setting
     # has never been wired to it; this keeps the long-standing fixed value.
     cv_timeout: int = 30
+    # time.monotonic() of the last answer that named the request limit.
+    cv_limit_reached_at: float | None = None
     metron_api: object = None
     fernet: object = None
 

@@ -57,6 +57,9 @@ SERVICES = (
     "MATRIX",
 )
 
+# What the message of a finished import begins with; Discord shows the rest as fields.
+COMPLETION_PREFIX = "Comicarr has downloaded and post-processed: "
+
 # Seconds to wait for a service to connect or to answer. Without a limit a host
 # that drops packets holds a send for minutes, and a silent one for good.
 SEND_TIMEOUT = 30
@@ -102,6 +105,14 @@ def send_later(send, *args) -> None:
     except RuntimeError:
         # Stopping, or no thread to be had: send here and now.
         _send_outbox()
+
+
+def attempt(name: str, send) -> None:
+    """Call ``send()``, so that an error in one service does not keep the message from the others."""
+    try:
+        send()
+    except Exception as e:
+        logger.warn("[NOTIFICATION] Unable to send the %s notification: %s" % (name, e))
 
 
 def pending() -> int:
@@ -191,7 +202,7 @@ class PUSHOVER:
         if test_apikey is None:
             if runtime.current().config.PUSHOVER_APIKEY is None or runtime.current().config.PUSHOVER_APIKEY == "None":
                 logger.warn("No Pushover Apikey is present. Fix it")
-                return False
+                self.apikey = None
             else:
                 self.apikey = runtime.current().config.PUSHOVER_APIKEY
         else:
@@ -311,7 +322,7 @@ class BOXCAR:
             )
 
             req = urllib.request.Request(self.url)
-            handle = urllib.request.urlopen(req, data, timeout=SEND_TIMEOUT)
+            handle = urllib.request.urlopen(req, data.encode("ascii"), timeout=SEND_TIMEOUT)
             handle.close()
             return True
 
@@ -593,7 +604,7 @@ class SLACK:
             module = ""
         module += "[NOTIFIER]"
 
-        if "snatched" in attachment_text.lower():
+        if snatched_nzb is not None:
             snatched_text = "%s: %s" % (attachment_text, snatched_nzb)
             if all([sent_to is not None, prov is not None]):
                 snatched_text += " from %s and %s" % (prov, sent_to)
@@ -648,7 +659,7 @@ class MATTERMOST:
             module = ""
         module += "[NOTIFIER]"
 
-        if "snatched" in attachment_text.lower():
+        if snatched_nzb is not None:
             snatched_text = "%s: %s" % (attachment_text, snatched_nzb)
             if all([sent_to is not None, prov is not None]):
                 snatched_text += " from %s and %s" % (prov, sent_to)
@@ -656,7 +667,7 @@ class MATTERMOST:
                 snatched_text += " from %s" % prov
             attachment_text = snatched_text
 
-        if not self.test_hook:
+        if not self.test_hook and metadata is not None:
             attachments = [
                 {
                     "title": f"{metadata['series']} ({metadata['year']}) - Issue {metadata['issue']}",
@@ -718,6 +729,7 @@ class DISCORD:
         sent_to: str | None = None,
         module: str | None = None,
         imageFile: str | None = None,
+        error: bool = False,
     ) -> bool:
         if module is None:
             module = ""
@@ -732,7 +744,7 @@ class DISCORD:
         if self.test:
             payload["content"] = attachment_text
         else:
-            if "snatched" in attachment_text.lower():
+            if snatched_nzb is not None:
                 snatched_text = "%s: %s" % (attachment_text, snatched_nzb)
                 if all([sent_to is not None, prov is not None]):
                     snatched_text += " from %s and %s" % (prov, sent_to)
@@ -765,7 +777,7 @@ class DISCORD:
                         "timestamp": timestamp,
                     }
                 ]
-            elif "error" in attachment_text.lower():
+            elif error:
                 payload["content"] = attachment_text
                 payload["embeds"] = [
                     {
@@ -776,9 +788,11 @@ class DISCORD:
                         "timestamp": timestamp,
                     }
                 ]
+            elif not attachment_text.startswith(COMPLETION_PREFIX):
+                payload["content"] = attachment_text
             else:
                 logger.info("attachment_text:%s" % (attachment_text,))
-                series_num = attachment_text[41:]
+                series_num = attachment_text.removeprefix(COMPLETION_PREFIX)
                 series_num_split = series_num.split()
                 issue = series_num_split[len(series_num_split) - 1]
                 series_num_split.pop()
@@ -874,7 +888,7 @@ class GOTIFY:
             module = ""
         module += "[NOTIFIER]"
 
-        if "snatched" in attachment_text.lower():
+        if snatched_nzb is not None:
             snatched_text = "%s: %s" % (attachment_text, snatched_nzb)
             if all([sent_to is not None, prov is not None]):
                 snatched_text += " from %s and %s" % (prov, sent_to)
@@ -945,7 +959,7 @@ class MATRIX:
             module = ""
         module += "[NOTIFIER]"
 
-        if "snatched" in attachment_text.lower():
+        if snatched_nzb is not None:
             snatched_text = "%s: %s" % (attachment_text, snatched_nzb)
             if all([sent_to is not None, prov is not None]):
                 snatched_text += " from %s and %s" % (prov, sent_to)

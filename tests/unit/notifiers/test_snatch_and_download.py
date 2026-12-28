@@ -105,7 +105,7 @@ def test_pushover_download(notifiers, session_post):
 def _boxcar_sent(mock_urllib):
     request, data = mock_urllib["urlopen"].call_args.args
     assert request.full_url == "https://new.boxcar.io/api/notifications"
-    return urllib.parse.parse_qs(data)
+    return urllib.parse.parse_qs(data.decode("ascii"))
 
 
 def test_boxcar_snatch(notifiers, mock_urllib):
@@ -256,9 +256,28 @@ def test_discord_download(notifiers, post):
     assert payload["content"] == PRLINE2
     embed = payload["embeds"][0]
     assert embed["author"] == {"name": "Downloaded by Comicarr"}
-    # The series is sliced from a fixed offset into prline2, which is three characters
-    # short of the real prefix. Pinned as is: this move must not change payloads.
-    assert [(f["name"], f["value"]) for f in embed["fields"]] == [("Series", "d: Spider-Man (2020)"), ("Issue", "1")]
+    assert [(f["name"], f["value"]) for f in embed["fields"]] == [("Series", "Spider-Man (2020)"), ("Issue", "1")]
+
+
+@pytest.mark.parametrize("series", ["Terror Tales (2024)", "Body Snatched (2024)"])
+def test_the_words_of_a_series_name_do_not_change_the_message(notifiers, post, series):
+    """#1805"""
+    message = "Comicarr has downloaded and post-processed: %s #1" % series
+    notifiers.DISCORD().notify("Download and Postprocessing completed", message, module=MODULE)
+    payload = json.loads(post.call_args.kwargs["data"])
+    assert payload["content"] == message
+    assert payload["embeds"][0]["author"] == {"name": "Downloaded by Comicarr"}
+    assert payload["embeds"][0]["fields"][0]["value"] == series
+
+    for service in (notifiers.SLACK, notifiers.MATTERMOST, notifiers.GOTIFY):
+        service().notify("Download and Postprocessing completed", message, module=MODULE)
+        body = post.call_args.kwargs["json"]
+        assert body.get("text", body.get("message")) == message
+
+
+def test_pushover_without_a_key_sends_nothing(notifiers):
+    notifiers.runtime.current().config.PUSHOVER_APIKEY = None
+    assert notifiers.PUSHOVER().notify("event", "message") is False
 
 
 # -- Gotify -----------------------------------------------------------------

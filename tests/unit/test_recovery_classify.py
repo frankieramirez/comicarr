@@ -1078,3 +1078,17 @@ def test_unhandled_repairing_does_not_enqueue_pp(monkeypatch):
     assert action == "still-reenqueued"
     assert pp.empty()
     assert nzb.qsize() == 1
+
+
+def test_ddl_queued_is_still():
+    with get_engine().begin() as conn:
+        conn.execute(ddl_info.insert().values(ID="ddl-q", issueid="Q1", status="Queued"))
+    row = _insert_journal(
+        "Q1|DDL|q",
+        journal.SNATCHED,
+        issueid="Q1",
+        provider="DDL",
+        downloader_type="ddl",
+        payload={"ddl": True, "download_info": {"provider": "DDL", "id": "ddl-q"}},
+    )
+    assert recovery_classify.classify(row) == recovery_classify.STILL
