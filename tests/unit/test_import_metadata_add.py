@@ -212,6 +212,21 @@ def test_rate_limiter_lock_wait_is_bounded():
         limiter.lock.release()
 
 
+def test_rate_limiter_spaces_every_call(monkeypatch):
+    from comicarr.app.metadata import rate_limiter
+
+    now = [1000.0]
+    monkeypatch.setattr(rate_limiter.time, "time", lambda: now[0])
+    monkeypatch.setattr(rate_limiter.time, "sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
+    limiter = rate_limiter.ComicVineRateLimiter(calls_per_second=0.5)
+    calls = []
+    for pause in (0, 0, 0, 0.5, 0, 10, 0):
+        now[0] += pause
+        limiter.acquire()
+        calls.append(now[0] - 1000)
+    assert calls == [0, 2, 4, 6, 8, 18, 20]
+
+
 def test_mangadex_metadata_add_is_unmonitored_without_placeholder_issues(metadata_environment, monkeypatch, tmp_path):
     monkeypatch.setattr(
         "comicarr.app.manga.mangadex.get_manga_details",

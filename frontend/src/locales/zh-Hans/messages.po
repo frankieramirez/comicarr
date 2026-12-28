@@ -2651,6 +2651,10 @@ msgstr "漫画搜索需要 Comic Vine API 密钥。<0>在“来源和密钥”�
 msgid "Comic Vine"
 msgstr "Comic Vine"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "Comic Vine allows no more requests for now. Import the series that matched, then scan again in an hour."
+msgstr "Comic Vine 暂时不再接受请求。请先导入已匹配的系列，一小时后再重新扫描。"
+
 #: src/components/settings/ApiTab.tsx
 msgid "Comic Vine API Key"
 msgstr "Comic Vine API 密钥"
@@ -6457,6 +6461,10 @@ msgstr "常规活动、警告、错误"
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Not a match"
 msgstr "不匹配"
+
+#: src/components/import/LibraryScanResults.tsx
+msgid "Not checked"
+msgstr "未检查"
 
 #: src/components/settings/DownloadClientsTab.tsx
 #: src/lib/healthRows.ts
