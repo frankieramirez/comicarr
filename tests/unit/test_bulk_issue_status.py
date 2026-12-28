@@ -21,7 +21,7 @@ from sqlalchemy.pool import StaticPool
 from comicarr.app.core import db
 from comicarr.app.core.context import AppContext, get_context
 from comicarr.app.core.security import require_session
-from comicarr.app.core.tables import annuals, issues
+from comicarr.app.core.tables import annuals, comics, issues, metadata, storyarcs
 from comicarr.app.series.router import MAX_BULK_IDS, router
 
 URL = "/api/series/issues/bulk-status"
@@ -92,6 +92,48 @@ def test_bulk_leaves_the_same_rows_and_errors_as_one_put_per_issue(client, new_l
     assert [row.get("error") for row in payload["results"]] == [single.json().get("detail") for single in singles]
     assert payload["total"] == len(IDS)
     assert payload["updated"] == sum(row["success"] for row in payload["results"]) > 0
+
+
+def test_skipping_the_wanted_list_in_bulk_writes_what_one_unqueue_per_issue_wrote(client, new_library):
+    """The Wanted page skips in bulk with entity_type "issue"; ids shared with other rows stay safe."""
+    shared = ("both", "leftover", "orphan")
+
+    def library():
+        engine = new_library()
+        metadata.create_all(engine)
+        with engine.begin() as conn:
+            conn.execute(comics.insert().values(ComicID="c-1", ComicName="Series"))
+            # What an old re-want left behind under an annual's id, and an issue without its series.
+            conn.execute(issues.insert().values(IssueID="leftover", Status="Wanted"))
+            conn.execute(issues.insert().values(IssueID="orphan", ComicID="gone", Status="Wanted"))
+            conn.execute(annuals.update().values(Status="Wanted", Deleted=0))
+            conn.execute(annuals.insert().values(IssueID="leftover", ComicID="c-1", Status="Wanted", Deleted=0))
+            conn.execute(
+                storyarcs.insert(), [{"IssueArcID": key, "IssueID": key, "Status": "Wanted"} for key in shared]
+            )
+        return engine
+
+    def everything(engine):
+        with engine.connect() as conn:
+            return _rows(engine) + [[tuple(row) for row in conn.execute(select(storyarcs))]]
+
+    def wanted(**params):
+        return [row["IssueID"] for row in client.get("/api/wanted", params=params).json()["issues"]]
+
+    engine = library()
+    listed = wanted(limit=50, offset=0)
+    # The leftover row is never listed, so its id cannot reach the bulk request.
+    assert sorted(listed) == ["both", "i-3", "untouched"]
+    for issue_id in listed:
+        assert client.put("/api/series/issues/%s/unqueue" % issue_id).status_code == 200
+    expected = everything(engine)
+
+    engine = library()
+    payload = client.post(URL, json={"ids": listed, "status": "Skipped", "entity_type": "issue"}).json()
+
+    assert payload["updated"] == len(listed)
+    assert everything(engine) == expected
+    assert wanted(limit=50, offset=0) == []
 
 
 def test_a_full_batch_is_one_transaction(client, new_library):

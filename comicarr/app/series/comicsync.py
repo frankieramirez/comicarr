@@ -43,7 +43,7 @@ from comicarr.app.imports.scanutil import (
     index_series_titles,
     split_trailing_year,
 )
-from comicarr.app.series.add import add_series
+from comicarr.app.series.add import queue_library_import
 from comicarr.app.series.rescan import rescan_series
 
 COMIC_SCAN_STATUS = None
@@ -66,7 +66,7 @@ _SCAN_LOCK = threading.Lock()
 # exception and its traceback go to the server log instead.
 _SERIES_SCAN_ERROR = "Could not process this series. See the server log for details."
 _FATAL_SCAN_ERROR = "The scan stopped on an error. See the server log for details."
-_IMPORT_ERROR = "Import failed. See the server log for details."
+_IMPORT_ERROR = "Could not queue the import. See the server log for details."
 
 
 def comicScan(scan_dir=None):
@@ -380,7 +380,7 @@ def import_selected_series(selected_ids, scan_id):
         selected_ids: List of ComicVine IDs to import
         scan_id: Timestamp of the scan these results came from
 
-    Returns dict with import results.
+    Queues them for the mass-add worker and returns how many were queued.
     """
     global COMIC_SCAN_RESULTS, COMIC_SCAN_ID
 
@@ -394,47 +394,35 @@ def import_selected_series(selected_ids, scan_id):
     if not selected_ids:
         return {"success": False, "error": "No series selected"}
 
-    if not COMIC_SCAN_RESULTS:
+    results = COMIC_SCAN_RESULTS
+    if not results:
         return {"success": False, "error": "No scan results available"}
 
-    allowed_ids = {r["match"]["comicid"] for r in COMIC_SCAN_RESULTS if r.get("matched") and r.get("match")}
+    matches = {r["match"]["comicid"]: r["match"] for r in results if r.get("matched") and r.get("match")}
+    selected = list(dict.fromkeys(selected_ids))
+    if not all(series_id in matches for series_id in selected):
+        return {"success": False, "error": "Some selected series are not in the scan results"}
 
-    imported = 0
-    errors = []
+    try:
+        queue_library_import(
+            [
+                {
+                    "comicid": series_id,
+                    "comicname": matches[series_id].get("name"),
+                    "seriesyear": matches[series_id].get("year"),
+                }
+                for series_id in selected
+            ]
+        )
+    except Exception as e:
+        logger.error("[COMIC-SCAN] Failed to queue the import: %s\n%s" % (e, traceback.format_exc()))
+        return {"success": False, "error": _IMPORT_ERROR}
 
-    for comic_id in selected_ids:
-        if comic_id not in allowed_ids:
-            logger.warning("[COMIC-SCAN] Rejected ID not in scan results: %s" % comic_id)
-            errors.append({"comicid": comic_id, "error": "ID not found in scan results"})
-            continue
-        try:
-            logger.info("[COMIC-SCAN] Importing series: %s" % comic_id)
-            result = add_series(comic_id)
-            if not isinstance(result, dict):
-                errors.append({"comicid": comic_id, "error": "import refused"})
-                continue
-            if result.get("status") != "complete":
-                errors.append(
-                    {
-                        "comicid": comic_id,
-                        "error": result.get("error") or result.get("status") or "import refused",
-                    }
-                )
-                continue
-            imported += 1
-        except Exception as e:
-            logger.error("[COMIC-SCAN] Failed to import %s: %s\n%s" % (comic_id, e, traceback.format_exc()))
-            errors.append({"comicid": comic_id, "error": _IMPORT_ERROR})
+    logger.info("[COMIC-SCAN] Queued %d series to import" % len(selected))
+    COMIC_SCAN_RESULTS = None
+    COMIC_SCAN_ID = None
 
-    if not errors:
-        COMIC_SCAN_RESULTS = None
-        COMIC_SCAN_ID = None
-
-    return {
-        "success": len(errors) == 0,
-        "imported": imported,
-        "errors": errors,
-    }
+    return {"success": True, "queued": len(selected)}
 
 
 def get_scan_progress():
