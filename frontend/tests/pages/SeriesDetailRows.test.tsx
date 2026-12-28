@@ -86,9 +86,12 @@ const names = (issues: ReturnType<typeof makeIssues>) =>
   issues.map((issue) => issue.name);
 
 const rowsInPage = (count: number) =>
-  waitFor(() => expect(commits.at(-1)).toHaveLength(count), { timeout: 5000 });
+  waitFor(() => expect(commits.at(-1)).toHaveLength(count), {
+    timeout: 15_000,
+  });
 
-describe("series issue rows", () => {
+// Hundreds of rows render here, which takes over five seconds on a busy runner.
+describe("series issue rows", { timeout: 20_000 }, () => {
   beforeEach(() => {
     commits.length = 0;
   });

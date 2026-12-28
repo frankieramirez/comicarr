@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.67.5
+
+### Patch Changes
+
+- 82e9be1: Setting the status of many selected issues on a series page now takes one request for every 100 issues instead of one for each issue, so large selections finish much sooner, most of all over a slow connection.
+- 76a6ae7: Import inbox scans finish much sooner when the inbox holds many loose files or the library has many series. Matches and the review queue stay the same.
+- 5f010eb: Adding or refreshing a series with hundreds of issues finishes sooner, and other pages respond faster while it runs.
+- 6262522: The Folder Monitor no longer reads every comic in the monitored folder from start to finish on every scan, so folders full of seeding downloads no longer keep a disk or NAS busy. A file that passed its damage check is read again when it changes, right before it is imported, or after a restart. Damaged files are still rejected and logged.
+- 8698497: Opening a large library, a long series, or the full Wanted or history list no longer holds up other pages and requests while the answer is prepared.
+- 216270b: A finished NZBGet download is now picked up within about ten seconds, however many other downloads are waiting in NZBGet. Comicarr used to wait ten seconds for each unfinished one first, so with 50 queued a finished download could sit for minutes. If NZBGet accepts a connection but never answers, Comicarr now gives up after 60 seconds and asks again; before, it could stop watching your usenet downloads until you restarted it.
+- 329bb00: Refreshing a series that ComicVine lists no issues for now finishes, so it no longer stays on Loading. If a refresh hits an unexpected error, the Timeline now shows it as failed and the log says where it went wrong.
+- 887f56d: Typing in the Releases filter box no longer freezes for a moment on each key in a busy week. The letters appear at once and the list follows.
+- c3321aa: Re-tagging a series no longer asks ComicVine about files whose existing tags are being kept, so an already tagged series finishes in seconds instead of over a minute. Those files also no longer count as failed when ComicVine cannot be reached.
+- 329bb00: The scheduled RSS search scan no longer fails on every run when Prowlarr's Usenet indexers are the only search provider. It used to stop with `'Config' object has no attribute 'TORZNAB'`.
+- c53db45: Search now on the Wanted page answers in about a second or two for thousands of wanted issues, instead of up to a minute or more.
+- 5f1e2ab: The series page opens and responds much faster for long series. The first issues show at once and the rest are added right after, and ticking an issue, selecting all or switching filters no longer freezes the page.
+- f20c209: An AI assistant that lists your series over MCP now gets each page quickly in a large library. The last pages could take more than ten seconds with 150,000 issues.
+- 570a422: Comicarr's web page now opens much sooner after a restart when you have a long download history. Before, every start looked up each past download again, one at a time, which could take a minute or more on a small server.
+
 ## 0.67.4
 
 ### Patch Changes

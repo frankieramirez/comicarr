@@ -8,7 +8,7 @@ import {
   ACTIVITY_STATUS_QUERY_KEY,
 } from "@/lib/activityKeys";
 import type { LiveConnectionState } from "@/lib/activityStatus";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, checkHealth, isUnreachableError } from "@/lib/api";
 import type {
   TimelineEvent,
   TimelinePage,
@@ -31,8 +31,11 @@ import {
 
 export type { LiveConnectionState };
 
-/** Reconnect backoff ceiling — a sleeping tab must not hammer the server. */
-export const MAX_RECONNECT_DELAY_MS = 64_000;
+/** Reconnect backoff ceiling. Only a visible tab retries. */
+export const MAX_RECONNECT_DELAY_MS = 4_000;
+
+/** The ceiling while Comicarr is up but refuses this tab (signed out, setup). */
+export const REFUSED_RECONNECT_DELAY_MS = 64_000;
 
 /**
  * How long the socket must stay down before the status chrome calls it.
@@ -217,6 +220,13 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
           queryClient.invalidateQueries({ queryKey });
         }
       }
+      // No missed event names a page that failed because the server was away.
+      void queryClient.refetchQueries({
+        type: "active",
+        fetchStatus: "idle",
+        predicate: ({ state }) =>
+          state.status === "error" && isUnreachableError(state.error),
+      });
 
       const trouble = openTrouble(events);
       if (!trouble || troubleToasts !== toastsBefore) return;
@@ -238,9 +248,9 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       }, ACTIVITY_COALESCE_MS);
     };
 
-    const markDisconnected = ({ retry }: { retry: boolean }) => {
+    const reconnectLater = () => {
       setIsConnected(false);
-      setIsReconnecting(retry);
+      setIsReconnecting(true);
 
       if (!lossTimeoutRef.current) {
         lossTimeoutRef.current = setTimeout(() => {
@@ -248,6 +258,12 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
           if (isMounted) setConnectionLost(true);
         }, PROLONGED_LOSS_MS);
       }
+
+      const delay = reconnectDelayRef.current;
+      console.log(`[SSE] Reconnecting in ${delay}ms...`);
+      reconnectTimeoutRef.current = setTimeout(setupEventSource, delay);
+      reconnectDelayRef.current = Math.min(delay * 2, MAX_RECONNECT_DELAY_MS);
+      return delay;
     };
 
     const setupEventSource = () => {
@@ -298,21 +314,20 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
 
       evtSource.onerror = () => {
         console.error("[SSE] Connection error");
+        // The browser gives up by itself only when it got an HTTP answer. That
+        // is Comicarr refusing the tab, or a proxy whose Comicarr is away.
+        const refused = evtSource.readyState === EventSource.CLOSED;
         evtSource.close();
-        markDisconnected({ retry: isMounted });
-
-        if (isMounted) {
-          const delay = reconnectDelayRef.current;
-          console.log(`[SSE] Reconnecting in ${delay}ms...`);
-          reconnectTimeoutRef.current = setTimeout(() => {
-            setupEventSource();
-          }, delay);
-
+        if (!isMounted) return;
+        const delay = reconnectLater();
+        if (!refused) return;
+        void checkHealth().then((up) => {
+          if (!up || eventSourceRef.current !== evtSource) return;
           reconnectDelayRef.current = Math.min(
             delay * 2,
-            MAX_RECONNECT_DELAY_MS,
+            REFUSED_RECONNECT_DELAY_MS,
           );
-        }
+        });
       };
 
       evtSource.addEventListener("activity", (e: MessageEvent) => {
@@ -362,15 +377,16 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
           description: t`The server is shutting down. Please wait...`,
         });
 
+        // Docker and systemd start a stopped server again.
         evtSource.close();
-        markDisconnected({ retry: false });
+        reconnectLater();
       });
     };
 
     /**
-     * A backgrounded tab can be parked on the 64s ceiling when the operator
-     * comes back. Returning to the tab is a signal the server may be up, so
-     * retry now and reset the ladder instead of serving stale data.
+     * A backgrounded tab has no retry pending when the operator comes back.
+     * Returning to the tab is a signal the server may be up, so retry now and
+     * reset the ladder instead of serving stale data.
      */
     const retryIfDisconnected = () => {
       if (!isMounted || document.hidden) return;

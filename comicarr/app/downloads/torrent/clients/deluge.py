@@ -7,6 +7,28 @@ from comicarr.app.core import logger, runtime
 from comicarr.app.downloads.torrent.contracts import connection_failure
 
 
+def _as_text(reply):
+    if isinstance(reply, bytes):
+        return reply.decode("utf-8", "surrogateescape")
+    if isinstance(reply, dict):
+        return {_as_text(key): _as_text(value) for key, value in reply.items()}
+    if isinstance(reply, (list, tuple)):
+        return type(reply)(_as_text(value) for value in reply)
+    return reply
+
+
+class Client(DelugeRPCClient):
+    """An RPC client whose replies hold text, not the bytes that Deluge sends.
+
+    The library's own ``decode_utf8=True`` rejects the whole reply when one
+    name in it is not UTF-8, and the torrent would then look deleted.
+    ``surrogateescape`` keeps such a path usable, as ``os.fsdecode`` does.
+    """
+
+    def call(self, method, *args, **kwargs):
+        return _as_text(super().call(method, *args, **kwargs))
+
+
 class TorrentClient(object):
     def __init__(self):
         self.conn = None
@@ -35,7 +57,7 @@ class TorrentClient(object):
             return connection_failure("invalid host; expected host:port")
 
         try:
-            self.client = DelugeRPCClient(host, int(portnr), username, password)
+            self.client = Client(host, int(portnr), username, password)
         except Exception as e:
             logger.error("Could not create DelugeRPCClient Object %s" % e)
             return connection_failure(e)
