@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from comicarr.app.core.context import AppContext, get_context
 from comicarr.app.core.security import require_session
 from comicarr.app.manga import mangasync
-from comicarr.app.series import comicsync
+from comicarr.app.series import add_workers, comicsync
 from comicarr.app.series.router import router
 
 
@@ -52,3 +52,20 @@ def test_scan_progress_route_returns_scanner_state(client, monkeypatch, path, mo
         "scan_id": "scan-1",
         "results": [],
     }
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "function"),
+    [
+        ("GET", "/api/import/library", "library_import_status"),
+        ("POST", "/api/import/library/stop", "stop_library_import"),
+        ("POST", "/api/import/library/retry", "retry_library_import"),
+    ],
+)
+def test_library_import_routes_need_a_session(client, monkeypatch, method, path, function):
+    monkeypatch.setattr(add_workers, function, lambda: {"called": function})
+
+    assert client.request(method, path).json() == {"called": function}
+
+    client.app.dependency_overrides.pop(require_session)
+    assert client.request(method, path).status_code == 401

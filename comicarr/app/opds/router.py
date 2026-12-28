@@ -31,7 +31,6 @@ from comicarr.app.core.security import require_opds_auth
 from comicarr.app.core.tables import annuals, comics, issues, manga_volumes, readlist, snatched, storyarcs
 from comicarr.app.imports.scanutil import COMIC_EXTENSIONS
 from comicarr.app.manga.volumes import COVERING
-from comicarr.app.metadata import service as metadata_service
 from comicarr.app.opds.service import comic_pages, mark_issue_read, open_archive, page_count, scale_image
 from comicarr.app.series import service as series_service
 from comicarr.app.storyarcs import service as storyarcs_service
@@ -83,8 +82,37 @@ def _page_links(segments, index, page_size, total):
     return links
 
 
+# About 4 MB of paths and counts, or more than 300 feed pages.
+_MAX_PAGE_COUNTS = 10_000
+
+
 def _pse_count(fileloc):
     """Page count for the OPDS-PSE stream link; 0 when the archive can't be read.
+
+    Counting reads the start of a CBZ's index, but one place per page in a CBR,
+    which has no index: about 1,000 for a feed of 30. So a count is kept until
+    the file's size or times change. A failure is not: the disk can recover.
+    """
+    counts = runtime.current().opds_page_counts
+    # Taken before the read, so a file replaced during it is counted again.
+    try:
+        info = os.stat(fileloc)
+    except OSError:
+        return 0
+    identity = info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    known = counts.get(fileloc)
+    if known and known[0] == identity:
+        return known[1]
+    count = _read_page_count(fileloc)
+    if count:
+        if len(counts) >= _MAX_PAGE_COUNTS:
+            counts.clear()
+        counts[fileloc] = identity, count
+    return count
+
+
+def _read_page_count(fileloc):
+    """Open an archive and count its pages; 0 when it can't be read.
 
     One missing or corrupt file must not take down the whole feed it is listed in.
     """
@@ -614,14 +642,6 @@ def opds_comic(
                 logger.debug("Missing File: %s" % fileloc)
                 continue
 
-            metainfo = None
-            if runtime.current().config.OPDS_METAINFO:
-                issuedetails = metadata_service.IssueDetails(fileloc).get("metadata", None)
-                if issuedetails is not None:
-                    metainfo = issuedetails.get("metadata", None)
-            if not metainfo:
-                metainfo = [{"writer": None, "summary": ""}]
-
             pse_count = _pse_count(fileloc)
 
             href, stream = _issue_links(issue["IssueID"], issue["Location"])
@@ -631,13 +651,11 @@ def opds_comic(
                     "id": "comic:%s (%s) [%s] - %s"
                     % (issue["ComicName"], comic["ComicYear"], comic["ComicID"], issue["Issue_Number"]),
                     "updated": updated,
-                    "content": "%s" % metainfo[0]["summary"],
                     "href": href,
                     "stream": stream,
                     "pse_count": pse_count,
                     "kind": "acquisition",
                     "rel": "file",
-                    "author": metainfo[0]["writer"],
                     "image": image,
                     "thumbnail": thumbnail,
                 }
@@ -766,15 +784,6 @@ def opds_recent(
                     logger.debug("Missing File: %s" % fileloc)
                     continue
 
-                metainfo = None
-                if runtime.current().config.OPDS_METAINFO:
-                    issuedetails = metadata_service.IssueDetails(fileloc).get("metadata", None)
-                    if issuedetails is not None:
-                        metainfo = issuedetails.get("metadata", None)
-                if not metainfo:
-                    metainfo = {}
-                    metainfo[0] = {"writer": None, "summary": ""}
-
                 pse_count = _pse_count(fileloc)
 
                 href, stream = _issue_links(issuebook["IssueID"], location)
@@ -784,13 +793,11 @@ def opds_recent(
                         "id": "comic:%s (%s) - %s"
                         % (issuebook["ComicName"], comic["ComicYear"], issuebook["Issue_Number"]),
                         "updated": updated,
-                        "content": "%s" % metainfo[0]["summary"],
                         "href": href,
                         "stream": stream,
                         "pse_count": pse_count,
                         "kind": "acquisition",
                         "rel": "file",
-                        "author": metainfo[0]["writer"],
                         "image": image,
                         "thumbnail": thumbnail,
                     }
@@ -1076,13 +1083,6 @@ def opds_storyarc(
         if index <= len(newarclist):
             subset = newarclist[index : (index + page_size)]
             for issue in subset:
-                metainfo = None
-                if runtime.current().config.OPDS_METAINFO:
-                    issuedetails = metadata_service.IssueDetails(issue["fileloc"]).get("metadata", None)
-                    if issuedetails is not None:
-                        metainfo = issuedetails.get("metadata", None)
-                if not metainfo:
-                    metainfo = [{"writer": None, "summary": ""}]
                 fileloc = issue["fileloc"]
                 pse_count = _pse_count(fileloc)
                 href, stream = _issue_links(issue["IssueID"], issue["filename"])
@@ -1091,13 +1091,11 @@ def opds_storyarc(
                         "title": "%s - %s" % (issue["ReadingOrder"], issue["Title"]),
                         "id": "comic:%s" % issue["IssueID"],
                         "updated": issue["updated"],
-                        "content": "%s" % metainfo[0]["summary"],
                         "href": href,
                         "stream": stream,
                         "pse_count": pse_count,
                         "kind": "acquisition",
                         "rel": "file",
-                        "author": metainfo[0]["writer"],
                         "image": issue["image"],
                         "thumbnail": issue["thumbnail"],
                     }
@@ -1201,13 +1199,6 @@ def opds_readlist(
         if index <= len(readlist_items):
             subset = readlist_items[index : (index + page_size)]
             for issue in subset:
-                metainfo = None
-                if runtime.current().config.OPDS_METAINFO:
-                    issuedetails = metadata_service.IssueDetails(issue["fileloc"]).get("metadata", None)
-                    if issuedetails is not None:
-                        metainfo = issuedetails.get("metadata", None)
-                if not metainfo:
-                    metainfo = [{"writer": None, "summary": ""}]
                 fileloc = issue["fileloc"]
                 if not os.path.isfile(fileloc):
                     logger.debug("Missing File: %s" % fileloc)
@@ -1219,13 +1210,11 @@ def opds_readlist(
                         "title": issue["Title"],
                         "id": "comic:%s" % issue["IssueID"],
                         "updated": issue["updated"],
-                        "content": "%s" % metainfo[0]["summary"],
                         "href": href,
                         "stream": stream,
                         "pse_count": pse_count,
                         "kind": "acquisition",
                         "rel": "file",
-                        "author": metainfo[0]["writer"],
                         "image": issue["image"],
                         "thumbnail": issue["thumbnail"],
                     }
