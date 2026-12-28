@@ -512,6 +512,39 @@ def ddl_dbsearch(seriesname, issue, comicid=None, nzbprov=None, oneoff=False):
     return ddlinfo
 
 
+# One temporary table per database connection, one definition for the process:
+# SQLAlchemy caches compiled statements by table object, so a definition made
+# for each pass stays in that cache.
+_WANTED_TABLE = Table(
+    "VariableTable",
+    MetaData(),
+    Column("ComicName", Text),
+    Column("SQLquery_name", Text),
+    Column("Issue_Number", Text),
+    Column("ComicYear", Text),
+    Column("SeriesYear", Text),
+    Column("Publisher", Text),
+    Column("IssueDate", Text),
+    Column("StoreDate", Text),
+    Column("IssueID", Text, unique=True, nullable=False),
+    Column("AlternateSearch", Text),
+    Column("UseFuzzy", Text),
+    Column("ComicVersion", Text),
+    Column("SARC", Text),
+    Column("IssueArcID", Text),
+    Column("searchmode", Text),
+    Column("RSS", Text),
+    Column("ComicID", Text),
+    Column("ComicName_Filesafe", Text),
+    Column("AllowPacks", Text),
+    Column("OneOff", Integer),
+    Column("DigitalDate", Text),
+    Column("BookType", Text),
+    Column("Ignore_Booktype", Text),
+    prefixes=["TEMPORARY"],
+)
+
+
 def nzbdbsearch(
     seriesname,
     issue,
@@ -545,35 +578,7 @@ def nzbdbsearch(
         if not rsslist:
             return {"entries": []}
 
-        _tmp_metadata = MetaData()
-        variable_table = Table(
-            "VariableTable",
-            _tmp_metadata,
-            Column("ComicName", Text),
-            Column("SQLquery_name", Text),
-            Column("Issue_Number", Text),
-            Column("ComicYear", Text),
-            Column("SeriesYear", Text),
-            Column("Publisher", Text),
-            Column("IssueDate", Text),
-            Column("StoreDate", Text),
-            Column("IssueID", Text, unique=True, nullable=False),
-            Column("AlternateSearch", Text),
-            Column("UseFuzzy", Text),
-            Column("ComicVersion", Text),
-            Column("SARC", Text),
-            Column("IssueArcID", Text),
-            Column("searchmode", Text),
-            Column("RSS", Text),
-            Column("ComicID", Text),
-            Column("ComicName_Filesafe", Text),
-            Column("AllowPacks", Text),
-            Column("OneOff", Integer),
-            Column("DigitalDate", Text),
-            Column("BookType", Text),
-            Column("Ignore_Booktype", Text),
-            prefixes=["TEMPORARY"],
-        )
+        variable_table = _WANTED_TABLE
 
         with db.get_engine().connect() as conn:
             try:
