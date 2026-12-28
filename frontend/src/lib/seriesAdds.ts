@@ -11,6 +11,8 @@ import type { SeriesDetail } from "@/types/entities";
  */
 export interface SeriesAdd {
   name: string;
+  /** Which click on Add this is: an answer to an earlier one doesn't count. */
+  attempt: number;
   /** The series' ID in the library. A Metron result gets it with the answer. */
   libraryId: string;
   /**
@@ -35,6 +37,9 @@ let adds: ReadonlyMap<string, SeriesAdd> = new Map();
 const listeners = new Set<() => void>();
 /** Library IDs of known failures: a retry finds the row of that attempt. */
 const failedIds = new Set<string>();
+/** Library IDs of failures a lookup found before their report came. */
+const lookedUpIds = new Set<string>();
+let lastAttempt = 0;
 /** Whether the user did something else while an add ran, since the page opened. */
 let hasMovedOn = false;
 
@@ -56,23 +61,37 @@ export function useSeriesAdd(resultId: string): SeriesAdd | undefined {
   return useSyncExternalStore(subscribe, () => adds.get(resultId));
 }
 
+/** Returns the attempt, for `acceptSeriesAdd` or `refuseSeriesAdd`. */
 export function startSeriesAdd(resultId: string, name: string) {
+  const attempt = ++lastAttempt;
   update((next) =>
     next.set(resultId, {
       name,
+      attempt,
       libraryId: resultId,
       heard: {},
       state: "adding",
     }),
   );
+  return attempt;
+}
+
+function findAttempt(resultId: string, attempt: number) {
+  const add = adds.get(resultId);
+  return add?.attempt === attempt ? add : undefined;
 }
 
 /** The server queued the add under `libraryId`. Returns the add as it is now. */
-export function acceptSeriesAdd(resultId: string, libraryId: string) {
-  const add = adds.get(resultId);
+export function acceptSeriesAdd(
+  resultId: string,
+  attempt: number,
+  libraryId: string,
+) {
+  const add = findAttempt(resultId, attempt);
   if (!add) return undefined;
   const accepted: SeriesAdd = {
     name: add.name,
+    attempt,
     libraryId,
     state: add.heard?.[libraryId] ?? add.state,
   };
@@ -80,13 +99,17 @@ export function acceptSeriesAdd(resultId: string, libraryId: string) {
   return accepted;
 }
 
-/** The server refused the add. */
-export function refuseSeriesAdd(resultId: string) {
-  const add = adds.get(resultId);
-  if (!add) return;
+/**
+ * The server refused the add. Returns whether that is news: not after a report
+ * of its failure, nor when a later one runs already.
+ */
+export function refuseSeriesAdd(resultId: string, attempt: number) {
+  const add = findAttempt(resultId, attempt);
+  if (!add) return !adds.has(resultId);
   update((next) =>
     next.set(resultId, { ...add, heard: undefined, state: "failed" }),
   );
+  return add.state !== "failed";
 }
 
 /** The user goes on with the results: from now on adds leave the page open. */
@@ -108,6 +131,7 @@ export function startSearchVisit() {
 export function clearSeriesAdds() {
   hasMovedOn = false;
   failedIds.clear();
+  lookedUpIds.clear();
   update((next) => next.clear());
 }
 
@@ -148,22 +172,30 @@ function markSeriesPage(comicid: string) {
   update((next) => {
     for (const [resultId, add] of next) {
       if (add.libraryId !== comicid) continue;
-      if (add.state !== "adding" && !add.isGuess) continue;
+      if (add.state === "added") continue;
       next.set(resultId, {
         ...add,
         state: "adding",
         isGuess: undefined,
+        doubtfulSince: undefined,
         hasPage: true,
       });
     }
   });
 }
 
-/** Apply the server's report. Returns the add when it has just failed. */
-export function settleSeriesAdd({ comicid, status }: ComicAddedDetail) {
+/**
+ * Apply the server's report. Returns the add when it has just failed, and
+ * whether the user knows that it failed, from this or from before.
+ */
+export function settleSeriesAdd({ comicid, status }: ComicAddedDetail): {
+  failed?: SeriesAdd;
+  isKnown: boolean;
+} {
+  let isKnown = lookedUpIds.delete(comicid) && status === "failure";
   if (status === "started") {
     markSeriesPage(comicid);
-    return undefined;
+    return { isKnown };
   }
   const state = status === "success" ? "added" : "failed";
   if (state === "failed") failedIds.add(comicid);
@@ -173,7 +205,10 @@ export function settleSeriesAdd({ comicid, status }: ComicAddedDetail) {
       const isMatch = add.libraryId === comicid;
       if (!isMatch && !add.heard) continue;
       const isNews = add.state !== state || add.isGuess;
-      if (isMatch && state === "failed" && isNews) failed = add;
+      if (isMatch && state === "failed") {
+        isKnown = true;
+        if (isNews) failed = add;
+      }
       next.set(resultId, {
         ...add,
         state: isMatch ? state : add.state,
@@ -182,7 +217,7 @@ export function settleSeriesAdd({ comicid, status }: ComicAddedDetail) {
       });
     }
   });
-  return failed;
+  return { failed, isKnown };
 }
 
 /**
@@ -229,6 +264,7 @@ export async function recheckSeriesAdds(wasLost: boolean) {
       update((next) => next.set(resultId, { ...add, ...found }));
       if (found.state === "failed" && !found.isGuess) {
         failedIds.add(add.libraryId);
+        lookedUpIds.add(add.libraryId);
         failed.push(add);
       }
     }),

@@ -437,6 +437,7 @@ def test_queue_series_adds_and_issue_wants_feed_the_mass_add_worker(monkeypatch)
         ({"status": "incomplete"}, None, 1),
         (None, None, 1),
         ({"status": "duplicate"}, None, 0),
+        ({"status": "incomplete", "reported": True}, {"ComicName": "Example", "Status": "Active"}, 0),
         # The metadata fetch failed, which was reported there.
         ({"status": "incomplete"}, {"ComicName": "Fetch failed, try refreshing. (123)", "Status": "Active"}, 0),
         # A retry that stopped later: the name is left over from the first attempt.
@@ -460,3 +461,26 @@ def test_the_mass_add_worker_reports_an_add_that_stopped_early(library, monkeypa
     if reports:
         assert emit.call_args.args == ("failed", "123")
         assert emit.call_args.kwargs["comicname"] == "Example"
+
+
+@pytest.mark.parametrize("known", [False, True])
+@pytest.mark.parametrize("comic_id", ["md-" + MD_UUID, "mal-" + MAL_ID])
+def test_a_failed_manga_fetch_is_reported_once(library, monkeypatch, comic_id, known):
+    import comicarr.app.manga.mangadex as mangadex
+    import comicarr.app.manga.myanimelist as myanimelist
+
+    if known:
+        db.upsert("comics", {"ComicName": "Example", "Status": "Active"}, {"ComicID": comic_id})
+    emit = MagicMock()
+    monkeypatch.setattr(add_workers, "emit_add_activity", emit)
+    monkeypatch.setattr(manga_add, "emit_add_activity", emit)
+    monkeypatch.setattr(add_workers.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(mangadex, "get_manga_details", lambda *a, **k: None)
+    monkeypatch.setattr(myanimelist, "get_manga_details", lambda *a, **k: None)
+    series_queue = queue.Queue()
+    series_queue.put({"comicid": comic_id, "comicname": "Example", "seriesyear": None})
+    series_queue.put("exit")
+
+    add_workers.run_mass_add_queue(series_queue, queue.Queue())
+
+    emit.assert_called_once()

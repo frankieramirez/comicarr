@@ -200,9 +200,14 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       }
     };
 
+    // The newest report about each series add since the stream opened. A
+    // timeline read may bring an older one after it.
+    const lastAddReports = new Map<string, number>();
+
     /**
      * What an event changes outside the activity surfaces, live or missed.
-     * Returns whether it said that an add from the Search page failed.
+     * Returns whether the user knows from here, or from before, that an add
+     * from the Search page failed.
      */
     const applyEvent = (event: TimelineEvent) => {
       for (const queryKey of collateralKeys(event)) {
@@ -210,9 +215,14 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       }
       const detail = comicAddedDetail(event);
       if (!detail) return false;
+      const reportId = Number(event.event_id);
+      if (reportId <= (lastAddReports.get(event.subject_id) ?? -1)) {
+        return event.status === "failed";
+      }
+      lastAddReports.set(event.subject_id, reportId);
       window.dispatchEvent(new CustomEvent("comic-added", { detail }));
-      const failed = settleSeriesAdd(JSON.parse(detail));
-      if (!failed) return false;
+      const { failed, isKnown } = settleSeriesAdd(JSON.parse(detail));
+      if (!failed) return isKnown;
       toastFailedAdd(failed);
       return true;
     };
@@ -236,9 +246,9 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         lastEventIdRef.current = recent[0].event_id;
       }
       const { events, complete } = eventsSince(recent, since);
-      const reported = new Set<string>();
+      const reported = new Set<TimelineEvent>();
       for (const event of events) {
-        if (applyEvent(event)) reported.add(event.subject_id);
+        if (applyEvent(event)) reported.add(event);
       }
       void recheckAdds(wasLost);
       if (complete) {
@@ -258,10 +268,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       });
 
       const trouble = openTrouble(
-        events.filter(
-          (event) =>
-            event.subject_type !== "series" || !reported.has(event.subject_id),
-        ),
+        events.filter((event) => !reported.has(event)),
       );
       if (!trouble || troubleToasts !== toastsBefore) return;
       const { latch: next, toast } = latchOnEvent(latch, trouble, Date.now());
@@ -320,6 +327,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
 
       evtSource.onopen = () => {
         console.log("[SSE] Connection established");
+        lastAddReports.clear();
         setIsConnected(true);
         setIsReconnecting(false);
         setConnectionLost(false);

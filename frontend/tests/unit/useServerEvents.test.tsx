@@ -870,8 +870,15 @@ describe("hidden tab", () => {
 });
 
 describe("adds from the Search page", () => {
+  let nextId = 100;
   const add = (status: string, subject_id: string) =>
-    narrative({ activity: "add", status, subject_type: "series", subject_id });
+    narrative({
+      event_id: nextId++,
+      activity: "add",
+      status,
+      subject_type: "series",
+      subject_id,
+    });
   const state = (id: string) =>
     renderHook(() => useSeriesAdd(id)).result.current?.state;
 
@@ -911,8 +918,7 @@ describe("adds from the Search page", () => {
     mount();
     act(() => MockEventSource.latest.open());
     for (const id of ["1", "2", "3", "4"]) {
-      startSeriesAdd(id, id);
-      acceptSeriesAdd(id, id);
+      acceptSeriesAdd(id, startSeriesAdd(id, id), id);
     }
     act(() => MockEventSource.latest.fail());
     await act(() => vi.advanceTimersByTimeAsync(1000));
@@ -961,8 +967,7 @@ describe("adds from the Search page", () => {
       MockEventSource.latest.emit("activity", narrative({ event_id: 10 })),
     );
     for (const id of ids) {
-      startSeriesAdd(id, `Series ${id}`);
-      acceptSeriesAdd(id, id);
+      acceptSeriesAdd(id, startSeriesAdd(id, `Series ${id}`), id);
     }
   }
 
@@ -1114,8 +1119,7 @@ describe("adds from the Search page", () => {
       });
       mount();
       for (const id of ["1", "2"]) {
-        startSeriesAdd(id, id);
-        acceptSeriesAdd(id, id);
+        acceptSeriesAdd(id, startSeriesAdd(id, id), id);
       }
       if (fails) act(() => MockEventSource.latest.fail());
       await act(() => vi.advanceTimersByTimeAsync(1000));
@@ -1164,8 +1168,7 @@ describe("adds from the Search page", () => {
   it("says nothing after the user signed out during a lookup", async () => {
     serve({ "1": fetchFailed });
     const { unmount } = mount();
-    startSeriesAdd("1", "Alpha");
-    acceptSeriesAdd("1", "1");
+    acceptSeriesAdd("1", startSeriesAdd("1", "Alpha"), "1");
     act(() => MockEventSource.latest.open());
     unmount();
     await act(() => vi.advanceTimersByTimeAsync(10));
@@ -1195,6 +1198,121 @@ describe("adds from the Search page", () => {
     run(["2"]);
     await hideAndShow();
     expect(addToast).toHaveBeenCalledTimes(2);
+  });
+
+  it("tells a failed refresh beside the failed add of the same series", async () => {
+    serve({}, [
+      {
+        ...add("failed", "2"),
+        activity: "refresh",
+        event_id: 12,
+      },
+      { ...add("failed", "2"), event_id: 11 },
+      narrative({ event_id: 10 }),
+    ]);
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["2"]);
+    await hideAndShow();
+    expect(addToast).toHaveBeenCalledTimes(2);
+    expect(addToast).toHaveBeenCalledWith(failure("2"));
+  });
+
+  it("tells two missed failures of one series once", async () => {
+    serve({}, [
+      { ...add("failed", "2"), event_id: 12 },
+      { ...add("failed", "2"), event_id: 11 },
+      narrative({ event_id: 10 }),
+    ]);
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["2"]);
+    await hideAndShow();
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("2"));
+  });
+
+  it("takes reports of a server that counts from the start again", async () => {
+    serve({}, []);
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1"]);
+    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
+    act(() => MockEventSource.latest.fail());
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await open();
+    run(["1"]);
+    act(() =>
+      MockEventSource.latest.emit("activity", {
+        ...add("succeeded", "1"),
+        event_id: 1,
+      }),
+    );
+    expect(state("1")).toBe("added");
+  });
+
+  it("does not tell a failure again that it looked up", async () => {
+    serve({ "1": fetchFailed });
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1"]);
+    await hideAndShow();
+    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
+  });
+
+  it("lets no older report overrule a newer one", async () => {
+    const failed = add("failed", "1");
+    let answer = (_: Response) => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: Request | URL | string) => {
+        const url = input instanceof Request ? input.url : String(input);
+        return url.includes("timeline")
+          ? new Promise<Response>((resolve) => (answer = resolve))
+          : Response.json({}, { status: 404 });
+      }),
+    );
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1"]);
+    act(() => MockEventSource.latest.fail());
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await open();
+    act(() => MockEventSource.latest.emit("activity", failed));
+    run(["1"]);
+    act(() => MockEventSource.latest.emit("activity", add("succeeded", "1")));
+
+    await act(async () => {
+      answer(Response.json({ results: [failed, narrative({ event_id: 10 })] }));
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(state("1")).toBe("added");
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
+  });
+
+  it("gives an add that begins after all a new time limit", async () => {
+    serve({});
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1", "2"]);
+    await hideAndShow();
+    await act(() => vi.advanceTimersByTimeAsync(DOUBTFUL_ADD_MS));
+    act(giveUpDoubtfulAdds);
+    expect(state("1")).toBe("failed");
+
+    act(() => MockEventSource.latest.emit("activity", add("started", "1")));
+    act(giveUpDoubtfulAdds);
+    expect(state("1")).toBe("adding");
+  });
+
+  it("follows a retry past the failure of the attempt before", () => {
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1"]);
+    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
+    expect(state("1")).toBe("failed");
+    act(() => MockEventSource.latest.emit("activity", add("started", "1")));
+    expect(state("1")).toBe("adding");
   });
 
   it("offers Add again after the server shut down", async () => {

@@ -81,13 +81,12 @@ export default function SearchAddButton({
 
     const noteMovedOn = (event: Event) => {
       if (!isWaitingRef.current) return;
-      const target = event.target as Node;
-      // An add from the folder dialog leaves the pointer anywhere.
-      if (
-        event.type === "pointermove" &&
-        (!resultRef.current || resultRef.current.contains(target))
-      ) {
-        return;
+      const target = event.target as Element;
+      if (event.type === "pointermove") {
+        // The folder dialog leaves the pointer on any result: that one counts
+        // as the own one.
+        resultRef.current ??= target.closest("[data-search-result]");
+        if (!resultRef.current || resultRef.current.contains(target)) return;
       }
       // The second half of a double click.
       if (event.type === "pointerdown" && buttonRef.current?.contains(target)) {
@@ -121,37 +120,41 @@ export default function SearchAddButton({
   }, [openableId, isUndecided, navigate]);
 
   const add = async (folder?: string) => {
-    startSeriesAdd(resultId, comic.name);
+    const attempt = startSeriesAdd(resultId, comic.name);
     isWaitingRef.current = true;
+    let response: { comicid?: string };
     try {
       const input = folder ? { id: resultId, folder } : resultId;
-      const response = (
+      response = (
         isManga
           ? await addMangaMutation.mutateAsync(input)
           : await addComicMutation.mutateAsync(input)
-      ) as {
-        comicid?: string;
-      };
-      const accepted = acceptSeriesAdd(resultId, response?.comicid ?? resultId);
-      // Forgotten: it failed, or was deleted, before the answer.
-      if (!accepted) return;
-      if (accepted.state === "failed") {
-        // Its failure was reported first; under its own ID it is shown already.
-        if (accepted.libraryId === resultId) return;
-        throw new Error(t`Couldn't add ${ph({ label: accepted.name })}`);
-      }
-      addToast({
-        type: "success",
-        title: isManga ? t`Adding manga...` : t`Adding comic...`,
-        description: folder
-          ? t`${ph({ name: comic.name })} is being added to ${folder}. Please wait...`
-          : t`${ph({ name: comic.name })} is being added to your library. Please wait...`,
-        duration: 5000,
-      });
+      ) as typeof response;
     } catch (err) {
-      refuseSeriesAdd(resultId);
-      throw err;
+      if (refuseSeriesAdd(resultId, attempt)) throw err;
+      return;
     }
+    const accepted = acceptSeriesAdd(
+      resultId,
+      attempt,
+      response?.comicid ?? resultId,
+    );
+    // Forgotten: it failed, or was deleted, before the answer. Or it was added
+    // again.
+    if (!accepted) return;
+    if (accepted.state === "failed") {
+      // Its failure was reported first; under its own ID it is shown already.
+      if (accepted.libraryId === resultId) return;
+      throw new Error(t`Couldn't add ${ph({ label: accepted.name })}`);
+    }
+    addToast({
+      type: "success",
+      title: isManga ? t`Adding manga...` : t`Adding comic...`,
+      description: folder
+        ? t`${ph({ name: comic.name })} is being added to ${folder}. Please wait...`
+        : t`${ph({ name: comic.name })} is being added to your library. Please wait...`,
+      duration: 5000,
+    });
   };
 
   const showFailure = (err: unknown) => {

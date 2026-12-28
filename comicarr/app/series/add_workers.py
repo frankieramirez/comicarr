@@ -201,7 +201,8 @@ def _report_unfinished_add(comicid, name, result):
     # A failed metadata fetch and a refused duplicate already told the operator.
     # A retry that stopped later still has the old name, but is "Loading".
     fetch_failed = is_failed_add_placeholder(comicid) and _status_of(comicid) != "Loading"
-    if status != "duplicate" and not fetch_failed:
+    is_reported = fetch_failed or status == "duplicate" or (status and result.get("reported"))
+    if not is_reported:
         detail = error or "The add did not finish. See the server log for details."
         emit_add_activity("failed", comicid, comicname=name, reason_detail=detail)
     return error or ("metadata_fetch_failed" if fetch_failed else "add_unfinished")
