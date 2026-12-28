@@ -27,6 +27,7 @@ import comicarr
 from comicarr.app.attention import Failure, ManualReview, record
 from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
 from comicarr.app.common.redaction import redacted_traceback
+from comicarr.app.common.solid_rar import unpack_once
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, ddl_info, issues, nzblog, storyarcs, weekly
 from comicarr.app.downloads import getcomics, nzbget, postprocessing, sabnzbd
@@ -2658,9 +2659,11 @@ def check_file_condition(file_path):
     elif header.startswith(magic_numbers["RAR"]):
         try:
             with rarfile.RarFile(file_path, mode="r") as rarf:
-                test_result = rarf.testrar()
-                if test_result is not None:
-                    return {"status": False, "type": "RAR", "quality": f"CRC error in file {test_result}."}
+                members = [member for member in rarf.infolist() if member.is_file()]
+                if sum(1 for _ in unpack_once(rarf, file_path, members)) < len(members):
+                    test_result = rarf.testrar()
+                    if test_result is not None:
+                        return {"status": False, "type": "RAR", "quality": f"CRC error in file {test_result}."}
         except Exception as e:
             return {"status": False, "type": "RAR", "quality": f"Error processing rar compressed file: {e}."}
         return {"status": True, "type": "RAR", "quality": "Good condition."}
