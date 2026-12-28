@@ -12,9 +12,13 @@
 """The folder monitor: scan each monitored folder for finished downloads."""
 
 import os
+import time
 
 from comicarr.app.common import dates as common_dates
 from comicarr.app.core import job_history, logger, runtime
+
+# After a run, no early run for this many times as long as it took.
+_REST = 10
 
 
 class FolderCheck:
@@ -22,8 +26,21 @@ class FolderCheck:
 
     def __init__(self):
         self.module = "[FOLDER-CHECK]"
+        # What the folder watch goes by before it asks for a run ahead of time.
+        self.running = False
+        self.rest_until = 0.0
 
     def run(self):
+        began = time.monotonic()
+        self.running = True
+        try:
+            return self._scan()
+        finally:
+            ended = time.monotonic()
+            self.rest_until = ended + _REST * (ended - began)
+            self.running = False
+
+    def _scan(self):
         if runtime.current().import_lock:
             logger.info(
                 "There is an import currently running. In order to ensure successful import - deferring this until the import is finished."
