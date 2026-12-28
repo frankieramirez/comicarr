@@ -528,7 +528,10 @@ def replay_acquisition_obligations(ctx=None):
     refresh_count = add_workers.replay_refresh_obligations(start_worker=True)
     if search_count or refresh_count:
         logger.info("[ACQUISITION] Replayed %s search and %s refresh obligations" % (search_count, refresh_count))
-    return {"search": search_count, "refresh": refresh_count}
+    import_count = add_workers.resume_library_imports()
+    if import_count:
+        logger.info("[ACQUISITION] Resumed the library import of %s series" % import_count)
+    return {"search": search_count, "refresh": refresh_count, "library_import": import_count}
 
 
 def resume_acquisition_runtime(config=None):
