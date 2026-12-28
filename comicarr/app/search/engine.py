@@ -3910,6 +3910,11 @@ def searcher(
 
 
 def notify_snatch(sent_to, comicname, comyear, IssueNumber, nzbprov, pack):
+    """Tell the enabled notifiers about a grab. The search worker does not wait for them."""
+    notifiers.send_later(_send_snatch, sent_to, comicname, comyear, IssueNumber, nzbprov, pack)
+
+
+def _send_snatch(sent_to, comicname, comyear, IssueNumber, nzbprov, pack):
 
     if pack is False:
         snline = "Issue snatched!"

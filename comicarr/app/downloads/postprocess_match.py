@@ -2566,7 +2566,7 @@ def pipeline_deps():
         weekly_check=weeklypull.weekly_check,
         totals=folder_rescan.totals,
         foundsearch=snatch_record.foundsearch,
-        extract_cover=getimage.extract_image,
+        read_cover=getimage.read_cover,
         manga_destination=get_manga_destination,
         settle=wait_until_settled,
         refresh_series=watchlist_refresh.refresh_series_list,

@@ -569,14 +569,17 @@ class PostProcessNotifyStage:
 
     Sends only when ``completed`` is true: the caller passes whether its own
     call wrote ``post_processed``, so a re-run after a restart, which finds the
-    release already completed, sends nothing. ``extract_cover`` is the legacy
-    cover reader, passed in by the facade.
+    release already completed, sends nothing. ``read_cover`` reads the cover
+    page of a file and returns the function that makes the picture from it.
+
+    The caller holds the post-processing lock, so the messages go out on the
+    notification thread. What they need from the file is read before that.
     """
 
-    def __init__(self, *, extract_cover, notifiers=None, config=None, log=logger):
+    def __init__(self, *, read_cover, notifiers=None, config=None, log=logger):
         if notifiers is None:
             from comicarr.app.notifications import service as notifiers
-        self._extract_cover = extract_cover
+        self._read_cover = read_cover
         self._notifiers = notifiers
         self._config = config
         self._log = log
@@ -588,12 +591,18 @@ class PostProcessNotifyStage:
         config = self._config
         if config is None:
             config = runtime.current().config
+        cover = self._cover(item, config)
+        if self._notifiers.crowded():
+            # Do not pile up full-size pages in memory: make the small picture now.
+            cover = self._picture(cover)
+        self._notifiers.send_later(self._deliver, item, config, cover)
+        return True
+
+    def _deliver(self, item, config, cover):
         try:
-            self._send(item, config, self._cover(item, config))
+            self._send(item, config, self._picture(cover))
         except Exception as e:
             self._log.warn("[NOTIFICATION] Unable to send notification: %s" % e)
-            return False
-        return True
 
     def _cover(self, item, config):
         wants_image = (
@@ -606,7 +615,16 @@ class PostProcessNotifyStage:
         if not wants_image:
             return None
         try:
-            return self._extract_cover(item.placed_path, single=True, imquality="notif")["ComicImage"]
+            return self._read_cover(item.placed_path)
+        except Exception:
+            self._log.info("[WARNING] Could not extract image from download in order to send notification")
+            return None
+
+    def _picture(self, cover):
+        if not callable(cover):
+            return cover
+        try:
+            return cover()
         except Exception:
             self._log.info("[WARNING] Could not extract image from download in order to send notification")
             return None
@@ -686,7 +704,7 @@ class PostProcessItemDeps:
     weekly_check: Callable
     totals: Callable
     foundsearch: Callable
-    extract_cover: Callable
+    read_cover: Callable
     manga_destination: Callable
     settle: Callable = lambda _path: None
     refresh_series: Callable = lambda _comic_ids: None
@@ -852,7 +870,7 @@ def run_script(kind, run, nzb_name, nzb_folder, filename, path, seriesmetadata):
 def _notify(run, deps, completion, *, series, issue_year, issue_number, placed_path, issue_id):
     # No completion attempt on this path means legacy behaviour: notify.
     completed = True if completion is None else bool(completion.recorded)
-    PostProcessNotifyStage(extract_cover=deps.extract_cover).notify(
+    PostProcessNotifyStage(read_cover=deps.read_cover).notify(
         PostProcessNotification(
             series=series,
             issue_year=issue_year,
