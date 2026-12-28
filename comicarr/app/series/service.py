@@ -24,7 +24,7 @@ from collections.abc import Mapping
 import sqlalchemy
 
 import comicarr
-from comicarr.app.acquisition.evidence import has_verified_library_file
+from comicarr.app.acquisition.evidence import has_verified_library_file, verified_library_files
 from comicarr.app.acquisition.models import AcquisitionIntent, Fulfillment
 from comicarr.app.acquisition.policy import (
     EligibilityInput,
@@ -93,17 +93,33 @@ def _display_state(projection, *, eligibility_reason=None):
     return "Unknown"
 
 
-def project_issue_state(row, *, series_status, today=None, annual=False, series_location=None, retained_locations=()):
-    """Return one canonical intent, fulfillment, eligibility, and UI projection."""
+def _stored_location(row):
+    return _optional_text(_row_value(row, "location", "Location"))
+
+
+def project_issue_state(
+    row,
+    *,
+    series_status,
+    today=None,
+    annual=False,
+    series_location=None,
+    retained_locations=(),
+    verified_file=None,
+):
+    """Return one canonical intent, fulfillment, eligibility, and UI projection.
+
+    ``verified_file`` is the file check's answer when the caller already has it.
+    """
     values = dict(row)
     legacy_status = _row_value(values, "status", "Status")
     acquisition_intent = _row_value(values, "acquisitionIntent", "AcquisitionIntent")
     projection = project_legacy_state(acquisition_intent, legacy_status)
     intent = effective_intent(projection, legacy_status)
-    location = _optional_text(_row_value(values, "location", "Location"))
 
     fulfillment = projection.fulfillment
-    verified_file = has_verified_library_file(series_location, location, retained_locations)
+    if verified_file is None:
+        verified_file = has_verified_library_file(series_location, _stored_location(values), retained_locations)
     if verified_file and fulfillment is not Fulfillment.ARCHIVED:
         fulfillment = Fulfillment.DOWNLOADED
         evidence = "verified_location"
@@ -208,6 +224,7 @@ def project_issue_collection(
     rows, *, series_status, today=None, annual=False, series_location=None, retained_locations=()
 ):
     """Project a homogeneous issue collection and its internally consistent summary."""
+    verified = verified_library_files(series_location, map(_stored_location, rows), retained_locations)
     projected = [
         project_issue_state(
             row,
@@ -216,6 +233,7 @@ def project_issue_collection(
             annual=annual,
             series_location=series_location,
             retained_locations=retained_locations,
+            verified_file=_stored_location(row) in verified,
         )
         for row in rows
     ]
