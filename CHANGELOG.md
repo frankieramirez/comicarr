@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.67.8
+
+### Patch Changes
+
+- aaf96b2: When a damaged copy of a manga volume arrives and the volume's own file is no longer in the library, the download is now shown in Needs you instead of being closed without a message. A damaged copy of a chapter whose file was left in the old folder when its series was moved no longer ends in Needs you.
+- d28af57: Sorting a Comic Vine search by year or number of issues now works, across every page of results. Comic Vine ignores these two sorts, so Comicarr shows the best of the first results at once and reads the rest while you look, which can take a minute or two for a search with thousands of results. The page says how many results the order covers so far. With more than 5,000 results it sorts only the first ones and asks you to narrow the search.
+- fd9b272: Torrents sent to qBittorrent, Transmission or uTorrent are watched again after Comicarr restarts. Until now a restart stopped Comicarr watching them, so they were not imported and could appear in Needs you as "download finished but was never imported into the library". A torrent that is still in the client, downloading or finished, now goes back to the torrent monitor, as it already did for Deluge and rTorrent. Entries already in Needs you are not changed.
+
 ## 0.67.7
 
 ### Patch Changes
