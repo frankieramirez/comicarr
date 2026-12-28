@@ -50,7 +50,12 @@ class _Archive:
         folder = SimpleNamespace(filename="sub/", is_dir=lambda: True, is_file=lambda: False)
         files = [
             SimpleNamespace(
-                filename=name, file_size=len(data), CRC=zlib.crc32(data), is_dir=lambda: False, is_file=lambda: True
+                filename=name,
+                file_size=len(data),
+                compress_size=len(data),
+                CRC=zlib.crc32(data),
+                is_dir=lambda: False,
+                is_file=lambda: True,
             )
             for name, data in PAGES.items()
         ]
