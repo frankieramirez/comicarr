@@ -30,6 +30,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from contextlib import contextmanager
 from email.utils import parsedate_to_datetime
 from operator import itemgetter
@@ -52,7 +53,7 @@ from comicarr.app.common.remote_artifacts import (
     safe_remote_filename,
     write_chunks_atomically,
 )
-from comicarr.app.core import db, logger, runtime
+from comicarr.app.core import db, logger, pacing, runtime
 from comicarr.app.core import security as core_security
 from comicarr.app.core.tables import (
     annuals,
@@ -92,6 +93,8 @@ _indexer_cooldown_lock = Lock()
 
 # Recorded on a queued search that no provider answered because of a rate limit.
 RATE_LIMITED_REASON = "not searched: search providers are rate limited"
+# Recorded on a queued search while every provider is blocked after an error.
+PROVIDERS_BLOCKED_REASON = "not searched: search providers are blocked for now"
 
 # Newznab error 500 is "Request limit reached". Some servers use 500 for any
 # failure, so its text has to name the limit. 501 is the limit on downloads.
@@ -351,7 +354,9 @@ def search_init(*args, **kwargs):
     not_searched = False
     try:
         result = _search_init(*args, **kwargs)
-        not_searched = isinstance(result[0], dict) and bool(result[0].get("rate_limited"))
+        not_searched = isinstance(result[0], dict) and bool(
+            result[0].get("rate_limited") or result[0].get("providers_blocked")
+        )
         return result
     finally:
         _record_search_history(args, kwargs, evaluator, not_searched)
@@ -473,6 +478,10 @@ def _search_init(
 
     if provider_list["totalproviders"] == 0 and _ONLY_PROVIDER.get() is not None:
         logger.fdebug("[SEARCH] %s cannot be asked for %s right now." % (_ONLY_PROVIDER.get(), ComicName))
+        return findit, None
+    if provider_list["totalproviders"] == 0 and provider_list.get("blocked"):
+        logger.info("[SEARCH] %s: %s" % (ComicName, PROVIDERS_BLOCKED_REASON))
+        findit["providers_blocked"] = True
         return findit, None
     if provider_list["totalproviders"] == 0 and provider_list.get("series_override"):
         logger.warning(
@@ -1019,6 +1028,7 @@ def _providers_without_ddl(provider_list):
     """Copy a provider_order() result with comic DDL indexers removed."""
     filtered = dict(provider_list)
     filtered["prov_order"] = [name for name in provider_list.get("prov_order", []) if not str(name).startswith("DDL(")]
+    filtered["blocked"] = [name for name in provider_list.get("blocked", []) if not str(name).startswith("DDL(")]
     filtered["totalproviders"] = len(filtered["prov_order"])
     return filtered
 
@@ -1079,6 +1089,7 @@ def provider_order(initial_run=False, comic_id=None):
         "torznab_info": torznab_info,
         "newznab_info": newznab_info,
         "totalproviders": totalproviders,
+        "blocked": [candidate.execution_name for candidate in plan if candidate.blocked],
         "series_override": override is not None,
     }
 
@@ -2228,6 +2239,12 @@ def searchforissue(
                     )
 
                 run_commands = []
+                waiting = set()
+                already_waiting = 0
+                if rsschecker is None and acquisition_run_id is None:
+                    from comicarr.app.search.commands import waiting_searches
+
+                    waiting = waiting_searches()
                 series_by_id = {}
                 scan_results = sorted(results, key=itemgetter("StoreDate"), reverse=True)
                 if rsschecker:
@@ -2398,7 +2415,7 @@ def searchforissue(
                                     runtime.current().search_tier_date,
                                 )
                             )
-                            from comicarr.app.search.commands import SearchCommand, enqueue_search_command
+                            from comicarr.app.search.commands import SearchCommand
 
                             search_values = {
                                 "comicname": comicname,
@@ -2409,11 +2426,11 @@ def searchforissue(
                                 "booktype": booktype,
                                 "entity_type": "annual" if result.get("mode") == "want_ann" else "issue",
                             }
-                            if acquisition_run_id is not None:
-                                run_commands.append(SearchCommand.from_mapping(search_values))
-                                continue
-                            enqueue_search_command(search_values, trigger=acquisition_trigger or "wanted_scan")
-                            queued_count += 1
+                            command = SearchCommand.from_mapping(search_values)
+                            if (command.entity_type, command.issueid) in waiting:
+                                already_waiting += 1
+                            else:
+                                run_commands.append(command)
                             continue
                         elif rsschecker:
                             if not [x for x in rss_queue if result["IssueID"] == x[8]]:
@@ -2484,7 +2501,9 @@ def searchforissue(
                         continue
 
                 if run_commands:
-                    refused = _queue_run_commands(run_commands, acquisition_run_id, acquisition_trigger)
+                    refused = _queue_run_commands(
+                        run_commands, acquisition_run_id or str(uuid.uuid4()), acquisition_trigger
+                    )
                     queued_count += len(run_commands) - refused
                     error_count += refused
 
@@ -2712,6 +2731,8 @@ def searchforissue(
                     if rss_budget is not None:
                         rss_budget.log_summary()
                 else:
+                    if already_waiting:
+                        logger.info("%s Wanted item(s) are still waiting from an earlier scan" % already_waiting)
                     logger.info("Completed Queueing API Search scan")
                     if runtime.current().search_lock.locked():
                         runtime.current().search_lock.release()
@@ -4089,7 +4110,7 @@ def _honour_search_delay(nzbprov, pause_the_search, lastrun, *, review=False):
         "[PROVIDER-SEARCH-DELAY][%s] Waiting %s seconds before we search again..."
         % (nzbprov, (pause_the_search - int(diff)))
     )
-    time.sleep(pause_the_search - int(diff))
+    pacing.wait(pause_the_search - int(diff))
 
 
 def search_the_matrix(scarios):

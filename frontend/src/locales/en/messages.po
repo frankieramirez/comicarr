@@ -6578,6 +6578,10 @@ msgstr "Nothing has happened yet"
 msgid "Nothing here yet"
 msgstr "Nothing here yet"
 
+#: src/pages/SeriesDetailPage.tsx
+msgid "Nothing here yet. If the list does not fill in within a few minutes, refresh the series."
+msgstr "Nothing here yet. If the list does not fill in within a few minutes, refresh the series."
+
 #: src/components/settings/LogsTab.tsx
 msgid "Nothing in {fileName} yet."
 msgstr "Nothing in {fileName} yet."

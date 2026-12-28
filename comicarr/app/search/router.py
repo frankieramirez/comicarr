@@ -15,6 +15,7 @@ Depends on series domain for cross-domain lookups (Phase 5).
 
 import asyncio
 
+from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
@@ -29,6 +30,12 @@ from comicarr.app.search.interactive_sessions import (
 )
 
 router = APIRouter(prefix="/api/search", tags=["search"])
+
+# Health looks at the download folders, and several pages poll it. On a
+# network share that stopped answering, that call does not return. These reads
+# have their own limit, so they cannot use up the worker threads that every
+# other request needs.
+_download_folder_reads = CapacityLimiter(40)
 
 
 def _session_identity(request: Request, username: str):
@@ -106,7 +113,7 @@ def add_comic(
     if not comic_id:
         return JSONResponse(status_code=400, content={"detail": "Missing comic id"})
 
-    result = search_service.add_comic(ctx, comic_id, folder=request_body.get("folder"))
+    result = search_service.add_comic(ctx, comic_id, folder=request_body.get("folder"), announce=True)
     if not result["success"]:
         return JSONResponse(status_code=result.get("status", 500), content={"detail": result.get("error")})
     return result
@@ -125,7 +132,7 @@ def add_manga(
     if not manga_id:
         return JSONResponse(status_code=400, content={"detail": "Missing manga id"})
 
-    result = search_service.add_manga(ctx, manga_id, folder=request_body.get("folder"))
+    result = search_service.add_manga(ctx, manga_id, folder=request_body.get("folder"), announce=True)
     if not result["success"]:
         return JSONResponse(status_code=result.get("status", 400), content={"detail": result.get("error")})
     return result
@@ -153,9 +160,9 @@ def get_provider_stats(ctx: AppContext = Depends(get_context)):
 
 
 @router.get("/health", dependencies=[Depends(require_session)])
-def get_search_health(ctx: AppContext = Depends(get_context)):
+async def get_search_health(ctx: AppContext = Depends(get_context)):
     """Get acquisition-route, durable run, worker, and maintenance health."""
-    return search_service.get_health(ctx)
+    return await to_thread.run_sync(search_service.get_health, ctx, limiter=_download_folder_reads)
 
 
 @router.post("/interactive", dependencies=[Depends(require_session)], status_code=202)

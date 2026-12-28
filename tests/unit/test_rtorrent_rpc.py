@@ -80,13 +80,15 @@ class FakeDaemon:
             return setter
 
         def multicall(*args):
-            return [[h] for h in self.downloads]
+            fields = [functions[command.rstrip("=")] for command in args if command.endswith("=")]
+            return [[field(h) for field in fields] for h in self.downloads]
 
         def files(info_hash, _empty, _cmd):
             return [[path] for path in self.downloads[info_hash]["files"]]
 
-        return {
+        functions = {
             "system.client_version": lambda: self.version,
+            get("d.hash", "d.get_hash"): lambda info_hash: info_hash,
             get("d.multicall2", "d.multicall"): multicall,
             get("d.name", "d.get_name"): field("name"),
             get("d.directory", "d.get_directory"): field("directory"),
@@ -107,6 +109,7 @@ class FakeDaemon:
             get("load.raw_start", "load_raw_start"): load_raw,
             get("load.normal", "load"): load_url,
         }
+        return functions
 
 
 def _register(dispatcher, daemon):
@@ -222,6 +225,16 @@ def test_magnet_is_started_and_waits_for_its_name(http_daemon):
     assert daemon.loaded == [("url", "magnet:?xt=urn:btih:" + HASH)]
     assert daemon.started == [HASH]
     assert download.name == "Saga 001"
+
+
+@pytest.mark.parametrize("version", ["0.9.8", "0.9.6"])
+def test_the_hash_list_also_says_which_downloads_are_finished(http_daemon, version):
+    daemon, url = http_daemon(version)
+    daemon.downloads = {"A" * 40: daemon._download("Done"), "B" * 40: {**daemon._download("Half"), "complete": 0}}
+    session = rtorrent_rpc.Session(url, sleep=_no_sleep)
+
+    assert session.hashes() == ["A" * 40, "B" * 40]
+    assert session.listed == [["A" * 40, 1], ["B" * 40, 0]]
 
 
 def test_missing_download_is_none(http_daemon):

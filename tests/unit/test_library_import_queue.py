@@ -261,7 +261,7 @@ def test_a_worker_waiting_for_the_database_still_adds_and_stops(ctx, adds, monke
     add_workers.run_mass_add_queue(ctx.add_list, ctx.issue_watch_list)
 
     assert adds.ran == ["single"]
-    assert len(naps) == 4
+    assert len(naps) == 3, "two waits for the database, one between the add and what follows it"
     assert _states() == [("1", "accepted")]
 
 

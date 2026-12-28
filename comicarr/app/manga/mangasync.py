@@ -136,6 +136,9 @@ def mangaScan(scan_dir=None, queue=None):
                     results["existing_updated"] += 1
                     results["chapters_marked_downloaded"] += existing_result.get("chapters_downloaded", 0)
                     MANGA_SCAN_PROGRESS["series_imported"] += 1
+                elif _is_library_folder(series_name, files, manga_dir):
+                    # Only the lookup is skipped: refreshing the series is what reads its files.
+                    logger.info("[MANGA-SCAN] Folder '%s' already belongs to a series in the library" % series_name)
                 else:
                     match_result = _match_series(series_name, files)
                     results["scan_results"].append(match_result)
@@ -275,6 +278,28 @@ def _check_existing_series(series_name, files):
         return {"chapters_downloaded": chapters_downloaded, "comic_id": existing["ComicID"]}
 
     return None
+
+
+def _is_library_folder(series_name, files, manga_dir):
+    """True when a manga series in the library is stored in exactly this folder.
+
+    Names are not compared, so a series with a similar title is never taken
+    for this one. Anything else is looked up as a new series.
+    """
+    root = os.path.normpath(manga_dir)
+    # Loose files in the scan root are grouped by the name in the file, not by a folder.
+    if any(os.path.normpath(os.path.dirname(path)) == root for path, _parsed in files):
+        return False
+    folder = os.path.join(root, series_name)
+    stmt = select(comics.c.ComicLocation).where(
+        comics.c.ComicLocation.in_((folder, folder + os.sep)),
+        # An add that stopped half way is offered again.
+        comics.c.Status != "Loading",
+        series_kind.manga_sql_clause(comics.c.ComicID, comics.c.ContentType, comics.c.ContentKindSetBy),
+    )
+    with db.get_engine().connect() as conn:
+        # Some databases also match other capitals or accents, which can be another folder.
+        return any(os.path.normpath(location) == folder for location in conn.execute(stmt).scalars())
 
 
 def _match_series(series_name, files):

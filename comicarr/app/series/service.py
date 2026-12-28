@@ -442,12 +442,20 @@ def add_comic(ctx, comic_id, folder=None):
 
 def delete_comic(ctx, comic_id, delete_directory=False):
     """Delete a comic series with optional directory deletion."""
+    from comicarr.app.series import add_workers
+
     if comic_id.startswith("4050-"):
         comic_id = re.sub("4050-", "", comic_id).strip()
 
     comic = series_queries.get_comic_for_delete(comic_id)
     if not comic:
         return {"success": False, "error": "ComicID %s not found in watchlist" % comic_id}
+    if add_workers.is_being_added(comic_id):
+        return {
+            "success": False,
+            "status": 409,
+            "error": "%s is still being added. Try again when it finishes." % comic["ComicName"],
+        }
 
     logger.fdebug("Deletion request received for %s (%s) [%s]" % (comic["ComicName"], comic["ComicYear"], comic_id))
 
@@ -797,6 +805,7 @@ def _refresh_queue_contains(comic_id):
 def refresh_comic(ctx, comic_id):
     """Refresh comic metadata in the background."""
     from comicarr.app.series import add as series_add
+    from comicarr.app.series import add_workers
 
     id_list = [cid.strip() for cid in comic_id.split(",") if cid.strip()]
 
@@ -811,7 +820,7 @@ def refresh_comic(ctx, comic_id):
         chkdb = series_queries.get_comic_for_refresh(cid)
         if not chkdb:
             notfound.append({"comicid": cid})
-        elif _refresh_queue_contains(cid):
+        elif _refresh_queue_contains(cid) or add_workers.is_being_added(cid):
             already_added.append({"comicid": cid, "comicname": chkdb["ComicName"]})
         else:
             watch.append(

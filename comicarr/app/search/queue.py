@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import queue
 from collections import OrderedDict, deque
+from collections.abc import Iterator
+from itertools import chain
 from typing import Any
 
 INTERACTIVE = "interactive"
@@ -36,6 +38,9 @@ class _RunTurns:
 
     def __bool__(self) -> bool:
         return bool(self._runs)
+
+    def __iter__(self) -> Iterator[Any]:
+        return chain.from_iterable(self._runs.values())
 
     def append(self, item: Any) -> None:
         self._runs.setdefault(item.get("run_id"), deque()).append(item)
@@ -105,3 +110,9 @@ class FairSearchQueue(queue.Queue):
                     self._non_recovery_streak += 1
                 return self.queue[priority].popleft()
         raise queue.Empty
+
+    def waiting(self) -> set:
+        """``(run_id, entity_type, issue id)`` of every search no worker has taken yet."""
+        with self.mutex:
+            items = [item for lane in self.queue.values() for item in lane if isinstance(item, dict)]
+        return {(item.get("run_id"), item.get("entity_type"), item.get("issueid")) for item in items}

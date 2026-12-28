@@ -133,6 +133,15 @@ def test_automatic_and_review_share_real_parser_verdicts():
     assert handoff_matches(review.selected)[0]["downloadit"] is False
 
 
+def test_a_pack_that_is_downloading_keeps_its_claims(monkeypatch):
+    """A slower provider can still list its own pack after another one was grabbed."""
+    claims = runtime.current().pack_issueids_dont_queue
+    monkeypatch.setattr(runtime.current(), "ddl_queued", {"grabbed"})
+    claims.update({"i1": "grabbed", "i2": "finished"})
+    EvaluationSession(review=True).evaluate([pack()], info())
+    assert claims == {"i1": "grabbed", "i2": "pack-1"}
+
+
 def test_pack_satisfaction_and_claim_timing_use_library_rows():
     target = {"entity_type": "issue", "entity_id": "i1", "issue_number": "1"}
     eligible = {
