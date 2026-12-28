@@ -25,6 +25,15 @@ interface SearchAddButtonProps {
   className?: string;
 }
 
+/** What people do on the page when they are not waiting for the series they added. */
+const MOVED_ON_EVENTS = [
+  "pointerdown",
+  "pointermove",
+  "keydown",
+  "wheel",
+  "touchmove",
+];
+
 /** The card is gone once the series page opens, so the rest of the add is followed from here. */
 function reportLateFailure(
   comicId: string,
@@ -53,11 +62,34 @@ export default function SearchAddButton({
   const { addToast } = useToast();
   const navigate = useNavigate();
   const comicIdRef = useRef<string | null>(null);
+  const resultRef = useRef<Element | null>(null);
+  const movedOnRef = useRef(false);
   const [folderOpen, setFolderOpen] = useState(false);
   const [folder, setFolder] = useState("");
   const [folderError, setFolderError] = useState<string | null>(null);
 
   const isManga = contentType === "manga";
+
+  useEffect(() => {
+    if (!isProcessing) return;
+
+    const noteMovedOn = (event: Event) => {
+      const stayedOnResult =
+        event.type === "pointermove" &&
+        resultRef.current?.contains(event.target as Node);
+      if (!stayedOnResult) movedOnRef.current = true;
+    };
+
+    const options = { capture: true, passive: true };
+    for (const type of MOVED_ON_EVENTS) {
+      window.addEventListener(type, noteMovedOn, options);
+    }
+    return () => {
+      for (const type of MOVED_ON_EVENTS) {
+        window.removeEventListener(type, noteMovedOn, options);
+      }
+    };
+  }, [isProcessing]);
 
   useEffect(() => {
     if (!isProcessing || !comicIdRef.current) return;
@@ -74,6 +106,8 @@ export default function SearchAddButton({
       try {
         const data: ComicAddedDetail = JSON.parse(event.detail);
         if (data.comicid === comicIdRef.current) {
+          // Someone picking the next result keeps the list until the add ends.
+          if (data.status === "started" && movedOnRef.current) return;
           if (data.status !== "failure") {
             if (data.status === "started") {
               reportLateFailure(data.comicid, reportFailure);
@@ -102,6 +136,7 @@ export default function SearchAddButton({
   const add = async (folder?: string) => {
     const id = comic.comicid ?? comic.id;
     comicIdRef.current = id ?? null;
+    movedOnRef.current = false;
     setIsProcessing(true);
     try {
       const input = folder ? { id, folder } : id;
@@ -134,6 +169,7 @@ export default function SearchAddButton({
 
   const handleAdd = async (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
+    resultRef.current = e.currentTarget.closest("[data-search-result]");
     try {
       await add();
     } catch (err) {

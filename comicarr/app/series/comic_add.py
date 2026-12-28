@@ -25,7 +25,7 @@ import re
 import shutil
 
 import sqlalchemy.exc
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from comicarr.app.common import configured as configured
 from comicarr.app.common import dates as common_dates
@@ -155,6 +155,22 @@ def mark_issue_wanted(issueId):
     logger.fdebug(f"Finished changing status of {comicname} [ID:{comicid}] issue #{issuenumber} to Wanted")
 
 
+def _end_loading(comicid):
+    """Make a series ``Active`` once its add is over, and return its status.
+
+    Its page is open while the issues are still on their way, so a series that
+    was paused meanwhile stays paused.
+    """
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            update(comics)
+            .where(comics.c.ComicID == comicid)
+            .where(comics.c.Status.is_(None) | (comics.c.Status == "Loading"))
+            .values(Status="Active")
+        )
+        return conn.execute(select(comics.c.Status).where(comics.c.ComicID == comicid)).scalar()
+
+
 def _abandon_add(comicid, dbcomic):
     """Undo the ``Loading`` status after ComicVine failed to answer an add or refresh.
 
@@ -164,13 +180,14 @@ def _abandon_add(comicid, dbcomic):
     if failed_add:
         # A retry of a failed add fails the same way: keep the marker so
         # the next add retries instead of finding the series "in the library".
-        values = {"ComicName": "Fetch failed, try refreshing. (%s)" % (comicid), "Status": "Active"}
+        values = {"ComicName": "Fetch failed, try refreshing. (%s)" % (comicid)}
     else:
         # Restore the status the series had before this run set it to
         # Loading, so a failed refresh does not un-pause it (#1346).
         values = {"Status": "Paused" if dbcomic.get("Status") == "Paused" else "Active"}
     db.upsert("comics", values, {"ComicID": comicid})
     if failed_add:
+        _end_loading(comicid)
         # Only a new (or still-placeholder) series is a failed add; a
         # failed refresh of a series already in the library is not.
         emit_add_activity("failed", comicid, reason_detail="Metadata provider fetch failed")
@@ -1577,13 +1594,9 @@ def update_issue_data(
             else:
                 publishfigure = "%s %s - %s" % (stmonth, styear, lastpubdate)
 
-    if series_status == "Loading":
-        series_status = "Active"
-
     controlValueStat = {"ComicID": comicid}
 
     newValueStat = {
-        "Status": series_status,
         "Total": comicIssues,
         "ComicPublished": publishfigure,
         "NewPublish": newpublish,
@@ -1594,7 +1607,12 @@ def update_issue_data(
         "LastUpdated": common_dates.now(),
     }
 
+    if series_status != "Loading":
+        newValueStat["Status"] = series_status
+
     db.upsert("comics", newValueStat, controlValueStat)
+    if series_status == "Loading":
+        series_status = _end_loading(comicid)
 
     importantdates = {}
     importantdates["LatestIssue"] = latestiss

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { act, waitFor } from "@testing-library/react";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { Route, Routes } from "react-router-dom";
@@ -12,6 +12,12 @@ const wizard = {
   comicid: "18692",
   id: "18692",
   name: "Wizard",
+} as SearchResult;
+
+const gargoyles = {
+  id: "2045",
+  comicid: "2045",
+  name: "Gargoyles",
 } as SearchResult;
 
 function narrate(status: string, comicid = "18692") {
@@ -31,16 +37,26 @@ function narrate(status: string, comicid = "18692") {
 
 async function addWizard() {
   server.use(
-    http.post("/api/search/add", () =>
-      HttpResponse.json({ success: true, comicid: "18692" }),
-    ),
+    http.post("/api/search/add", async ({ request }) => {
+      const { id } = (await request.json()) as { id: string };
+      return HttpResponse.json({ success: true, comicid: id });
+    }),
   );
   const user = userEvent.setup();
   render(
     <Routes>
       <Route
         path="/"
-        element={<SearchAddButton comic={wizard} contentType="comic" />}
+        element={
+          <>
+            <div data-search-result data-testid="own result">
+              <SearchAddButton comic={wizard} contentType="comic" />
+            </div>
+            <div data-search-result data-testid="other result">
+              <SearchAddButton comic={gargoyles} contentType="comic" />
+            </div>
+          </>
+        }
       />
       <Route path="/library/:comicId" element={<p>series page</p>} />
     </Routes>,
@@ -48,6 +64,7 @@ async function addWizard() {
   );
   await user.click(screen.getByRole("button", { name: "Add Wizard" }));
   await screen.findByRole("button", { name: "Wizard added" });
+  return user;
 }
 
 describe("SearchAddButton", () => {
@@ -61,6 +78,50 @@ describe("SearchAddButton", () => {
     expect(await screen.findByText("series page")).toBeTruthy();
     narrate("success");
     expect(screen.queryByText("Failed to Add Series")).toBeNull();
+  });
+
+  it.each([
+    ["clicks", () => fireEvent.pointerDown(document.body)],
+    ["types", () => fireEvent.keyDown(document.body, { key: "a" })],
+    ["scrolls", () => fireEvent.wheel(screen.getByTestId("own result"))],
+    ["swipes", () => fireEvent.touchMove(screen.getByTestId("own result"))],
+    [
+      "points at another result",
+      () => fireEvent.pointerMove(screen.getByTestId("other result")),
+    ],
+  ])(
+    "waits for the end of the add when the person %s meanwhile",
+    async (_, moveOn) => {
+      await addWizard();
+      moveOn();
+
+      narrate("started");
+      expect(screen.queryByText("series page")).toBeNull();
+
+      narrate("success");
+      expect(await screen.findByText("series page")).toBeTruthy();
+    },
+  );
+
+  it("does not take a pointer resting on the added result for moving on", async () => {
+    await addWizard();
+    fireEvent.pointerMove(screen.getByTestId("own result"));
+    narrate("started");
+    expect(await screen.findByText("series page")).toBeTruthy();
+  });
+
+  it("stays on the results while several are being added", async () => {
+    const user = await addWizard();
+    await user.click(screen.getByRole("button", { name: "Add Gargoyles" }));
+    await screen.findByRole("button", { name: "Gargoyles added" });
+
+    narrate("started");
+    expect(screen.queryByText("series page")).toBeNull();
+    narrate("failure");
+
+    expect(await screen.findAllByText("Failed to Add Series")).toHaveLength(1);
+    narrate("started", "2045");
+    expect(await screen.findByText("series page")).toBeTruthy();
   });
 
   it("reports an add that fails after its page opened, once", async () => {

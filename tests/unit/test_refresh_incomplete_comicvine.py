@@ -377,6 +377,65 @@ def test_an_announced_add_that_is_cut_short_still_says_it_failed(library):
     assert library.series_row()["ComicName"].startswith("Fetch failed")
 
 
+@pytest.mark.parametrize("moment", ["cover", "issues"])
+@pytest.mark.parametrize("cut_short", [False, True])
+def test_what_is_changed_on_the_open_page_outlasts_the_add(library, monkeypatch, tmp_path, moment, cut_short):
+    _forget_series(library)
+    changed = {
+        "Status": "Paused",
+        "AllowPacks": "1",
+        "IgnoreType": 1,
+        "ProviderOverride": '["newznab"]',
+        "ComicLocation": str(tmp_path / "elsewhere"),
+        "dirlocked": 1,
+    }
+
+    def cover(*_args, **_kwargs):
+        if moment == "cover":
+            library.set_series(**changed)
+        return {"coversize": 5, "status": "success"}
+
+    ask = library.comicvine.get
+
+    def get(url, **kwargs):
+        if moment == "issues" and "&offset=100" in url:
+            library.set_series(**changed)
+        return ask(url, **kwargs)
+
+    monkeypatch.setattr(metadata_service, "getImage", cover)
+    monkeypatch.setattr(library.comicvine, "get", get)
+    if cut_short:
+        library.comicvine.fail = {"issues:%s:200" % SERIES: ConnectionError("dropped")}
+
+    result = comic_add.add_comic(SERIES, announce=True)
+
+    assert result == {"status": "incomplete" if cut_short else "complete"}
+    row = library.series_row()
+    assert {column: row[column] for column in changed} == changed
+
+
+@pytest.mark.parametrize("paused", [True, False])
+def test_an_add_paused_meanwhile_searches_for_nothing(library, monkeypatch, paused):
+    _forget_series(library)
+    library.config.AUTOWANT_ALL = library.config.AUTOWANT_UPCOMING = True
+    searches = MagicMock()
+    monkeypatch.setattr(comic_add, "start_background_thread", searches)
+    monkeypatch.setattr(comic_add.pull, "match_new_series", MagicMock())
+    monkeypatch.setattr(series_service, "checkthepub", lambda _comicid: 10**6)
+
+    def cover(*_args, **_kwargs):
+        if paused:
+            library.set_series(Status="Paused")
+        return {"coversize": 5, "status": "success"}
+
+    monkeypatch.setattr(metadata_service, "getImage", cover)
+
+    comic_add.add_comic(SERIES, announce=True)
+
+    assert library.series_row()["Status"] == ("Paused" if paused else "Active")
+    assert searches.called is not paused
+
+
 @pytest.mark.parametrize("known", [True, False])
 def test_only_a_new_series_that_asked_is_announced(library, known):
     if not known:
