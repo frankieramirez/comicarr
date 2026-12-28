@@ -9,7 +9,10 @@
 
 """Durable acquisition run and item ledger tests."""
 
+import random
+
 import pytest
+from sqlalchemy import event, insert
 
 from comicarr.app.acquisition.models import DispatchState, ItemOutcome, RunState
 from comicarr.app.acquisition.runs import ITEM_BATCH_SIZE, RunLedger
@@ -271,3 +274,39 @@ def test_terminal_item_outcomes_reconcile_run_counts_and_close_exactly_once():
 
     ledger.record_outcome("run-3", "issue", "b", ItemOutcome.SUCCEEDED)
     assert ledger.get_run("run-3")["terminal_count"] == 2
+
+
+def test_recoverable_items_are_the_open_ones_of_the_kind_and_finished_searches_are_not_read():
+    rng = random.Random(7)
+    kinds = ("search", "refresh", "add")
+    rows = [
+        {
+            "run_id": "run-%s" % (index % 9),
+            "command_kind": rng.choice(kinds),
+            "entity_type": rng.choice(("issue", "annual", "series")),
+            "entity_id": str(index),
+            "state": rng.choice([outcome.value for outcome in ItemOutcome]),
+            "created_at": "2026-01-01",
+            "updated_at": "2026-01-01",
+        }
+        for index in range(600)
+    ]
+    with get_engine().begin() as conn:
+        conn.execute(insert(acquisition_run_items), rows)
+    ledger = RunLedger(get_engine())
+    statements = []
+    event.listen(get_engine(), "before_cursor_execute", lambda *args: statements.append((args[2], args[3])))
+
+    for kind in (*kinds, " Search ", "unknown", None):
+        wanted = None if kind is None else kind.strip().lower()
+        expected = [
+            row["entity_id"]
+            for row in rows
+            if row["state"] in ("accepted", "running") and wanted in (None, row["command_kind"])
+        ]
+        assert [item["entity_id"] for item in ledger.list_recoverable_items(kind)] == expected
+
+    for statement, parameters in list(statements):
+        with get_engine().connect() as conn:
+            plan = [row[3] for row in conn.exec_driver_sql("EXPLAIN QUERY PLAN " + statement, parameters)]
+        assert "acquisition_run_items_state_completed" in plan[0]
