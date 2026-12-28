@@ -24,7 +24,7 @@ import requests
 
 import comicarr
 from comicarr.app.common import numbers as common_numbers
-from comicarr.app.common.remote_artifacts import resumable_chunks
+from comicarr.app.common.remote_artifacts import DOWNLOAD_READ_SIZE, resumable_chunks
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.downloads import silent_hosts
 from comicarr.app.library import directories
@@ -138,7 +138,7 @@ class PixelDrain(object):
             logger.fdebug("[PixelDrain] now writing....")
             with open(filepath, "wb") as f:
                 for chunk in resumable_chunks(
-                    self.session, response, 1024, verify=True, headers=self.headers, timeout=(30, 30)
+                    self.session, response, DOWNLOAD_READ_SIZE, verify=True, headers=self.headers, timeout=(30, 30)
                 ):
                     if chunk:
                         f.write(chunk)

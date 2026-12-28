@@ -36,6 +36,8 @@ ZIP_STAGING_PREFIX = ".comicarr-extract-"
 ZIP_BACKUP_PREFIX = ".comicarr-backup-"
 # How long to wait before each new request for one file; their number is the limit.
 RESUME_WAITS = (2, 4, 8)
+# A read costs about the same whatever its size, so many small ones keep a core busy.
+DOWNLOAD_READ_SIZE = 64 * 1024
 
 _INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _LOGGER = logging.getLogger(__name__)
