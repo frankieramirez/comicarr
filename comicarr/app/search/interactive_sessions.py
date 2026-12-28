@@ -172,7 +172,7 @@ def evaluation_reconstruction(evaluation):
     return _candidate_reconstruction(evaluation, public)
 
 
-def _evaluation_record(evaluation, ordinal, expires_at, created_at):
+def _evaluation_record(evaluation, ordinal, expires_at, created_at, candidate_id=None):
     public = _sanitize_public(evaluation.as_dict())
     if not isinstance(public, dict) or not isinstance(public.get("candidate"), dict):
         raise InteractiveSearchSessionError("release candidate public projection is malformed")
@@ -185,7 +185,7 @@ def _evaluation_record(evaluation, ordinal, expires_at, created_at):
     verdict = public["verdict"]
     available = bool(verdict.get("accepted") or verdict.get("overrideable"))
     return {
-        "candidate_id": secrets.token_urlsafe(24),
+        "candidate_id": candidate_id or secrets.token_urlsafe(24),
         "ordinal": ordinal,
         "state": "available" if available else "unavailable",
         "public_json": public_json,
@@ -387,8 +387,16 @@ def complete_search_session(
     provider_completed,
     provider_failures=None,
     now=None,
+    places=None,
+    state="complete",
+    current_provider=None,
 ):
-    """Atomically publish all collected candidates and terminal progress."""
+    """Atomically publish the collected candidates and progress.
+
+    ``state="running"`` publishes what has arrived so far; the next call adds
+    to it. ``places`` holds the ``(candidate_id, ordinal)`` of each evaluation.
+    A row already published under its id is left alone, as is any claimed row.
+    """
 
     completed = _now(now)
     completed_at = completed.isoformat()
@@ -408,8 +416,9 @@ def complete_search_session(
             return False
         records = []
         total_bytes = 0
-        for evaluation in evaluations[:MAX_CANDIDATES]:
-            record = _evaluation_record(evaluation, len(records), session["expires_at"], completed_at)
+        for index, evaluation in enumerate(evaluations[:MAX_CANDIDATES]):
+            candidate_id, ordinal = places[index] if places else (None, index)
+            record = _evaluation_record(evaluation, ordinal, session["expires_at"], completed_at, candidate_id)
             record_bytes = len(record["public_json"].encode("utf-8")) + len(
                 record["reconstruction_json"].encode("utf-8")
             )
@@ -432,19 +441,25 @@ def complete_search_session(
             .where(interactive_search_sessions.c.session_id == str(session_id))
             .where(interactive_search_sessions.c.state.in_(("queued", "running")))
             .values(
-                state="complete",
+                state=state,
                 candidate_count=len(records),
                 provider_completed=max(0, int(provider_completed)),
-                current_provider=None,
+                current_provider=_sanitize_public(current_provider)[:255] if current_provider else None,
                 provider_failures_json=_bounded_json(safe_failures, label="provider failures"),
                 updated_at=completed_at,
             )
         )
         if not result.rowcount:
             return False
+        in_session = interactive_search_candidates.c.session_id == str(session_id)
         conn.execute(
-            delete(interactive_search_candidates).where(interactive_search_candidates.c.session_id == str(session_id))
+            delete(interactive_search_candidates)
+            .where(in_session)
+            .where(interactive_search_candidates.c.state.in_(("available", "unavailable")))
+            .where(interactive_search_candidates.c.candidate_id.not_in([record["candidate_id"] for record in records]))
         )
+        published = set(conn.execute(select(interactive_search_candidates.c.candidate_id).where(in_session)).scalars())
+        records = [record for record in records if record["candidate_id"] not in published]
         if records:
             conn.execute(
                 insert(interactive_search_candidates),

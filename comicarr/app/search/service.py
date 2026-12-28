@@ -875,12 +875,19 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False, 
     return torrent_info
 
 
+def _forget_provider_block(entry):
+    try:
+        runtime.current().provider_blocklist.remove(entry)
+    except ValueError:
+        pass  # another search, running at the same time, removed it first
+
+
 def block_provider_check(site, simple=True, force=False):
     timenow = int(time.time())
-    for prov in runtime.current().provider_blocklist:
+    for prov in list(runtime.current().provider_blocklist):
         if prov["site"] == site:
             if force is True:
-                runtime.current().provider_blocklist.remove(prov)
+                _forget_provider_block(prov)
                 try:
                     from comicarr.app.search.health import clear_route_block
 
@@ -898,7 +905,7 @@ def block_provider_check(site, simple=True, force=False):
                     else:
                         return {"blocked": True, "remain": (int(prov["resume"]) - timenow) / 60}
                 else:
-                    runtime.current().provider_blocklist.remove(prov)
+                    _forget_provider_block(prov)
     if simple is True:
         return False
     else:
@@ -961,9 +968,9 @@ def disable_provider(site, reason=None, delay=0):
             delay = 3600
     mins = int(delay / 60) + (delay % 60 > 0)
     logger.info("Temporarily blocking provider %s for %s minutes..." % (site, mins))
-    for entry in runtime.current().provider_blocklist:
+    for entry in list(runtime.current().provider_blocklist):
         if entry["site"] == site:
-            runtime.current().provider_blocklist.remove(entry)
+            _forget_provider_block(entry)
     newentry = {"site": site, "resume": int(time.time()) + delay, "reason": reason}
     runtime.current().provider_blocklist.append(newentry)
     try:

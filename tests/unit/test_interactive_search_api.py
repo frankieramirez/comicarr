@@ -25,7 +25,11 @@ from comicarr.app.search import interactive, progress
 from comicarr.app.search import service as search_service
 from comicarr.app.search.evaluation import ReleaseCandidateEvaluation
 from comicarr.app.search.interactive_sessions import create_session, read_server_candidate, read_session
+from comicarr.app.search.providers import ProviderCandidate
 from comicarr.app.search.router import router
+
+GETCOMICS = ProviderCandidate("DDL(GetComics)", "ddl", "DDL(GetComics)")
+INDEXER = ProviderCandidate("Indexer", "newznab", "newznab: Indexer", ("Indexer", "https://indexer.invalid/"))
 
 
 def _collect_evaluations(monkeypatch, session, evaluations):
@@ -394,17 +398,21 @@ def test_worker_collects_every_evaluation_without_auto_snatch(engine, monkeypatc
         provider_total=2,
     )
     calls = []
+    asked = []
 
     def manual_search(**kwargs):
         calls.append(kwargs)
-        kwargs["evaluator"].evaluations.extend([_evaluation("First")])
-        progress.report_provider_complete("DDL(GetComics)")
-        progress.report_provider_failure(
-            "Indexer",
-            "request_error",
-            "https://user:pass@example.invalid/api?apikey=secret",
-        )
-        progress.report_provider_complete("Indexer")
+        provider = interactive.search._ONLY_PROVIDER.get()
+        asked.append(provider)
+        if provider == "DDL(GetComics)":
+            kwargs["evaluator"].evaluations.extend([_evaluation("First")])
+        else:
+            progress.report_provider_failure(
+                "Indexer",
+                "request_error",
+                "https://user:pass@example.invalid/api?apikey=secret",
+            )
+        progress.report_provider_complete(provider)
         return []
 
     monkeypatch.setattr(interactive.search, "searchforissue", manual_search)
@@ -414,6 +422,7 @@ def test_worker_collects_every_evaluation_without_auto_snatch(engine, monkeypatc
         entity={"entity_type": "issue", "entity_id": "tracked-1", "series_id": "series-1"},
         initial_failures=[],
         provider_total=2,
+        providers=[GETCOMICS, INDEXER],
     )
 
     result = read_session(
@@ -422,8 +431,9 @@ def test_worker_collects_every_evaluation_without_auto_snatch(engine, monkeypatc
         actor="alice",
         browser_session="browser-cookie",
     )
-    assert calls[0].pop("evaluator").review is True
-    assert calls == [{"issueid": "tracked-1", "manual": True, "entity_type": "issue"}]
+    assert all(call.pop("evaluator").review is True for call in calls)
+    assert calls == [{"issueid": "tracked-1", "manual": True, "entity_type": "issue"}] * 2
+    assert sorted(asked) == ["DDL(GetComics)", "Indexer"]
     assert result["state"] == "complete"
     assert result["progress"]["provider_completed"] == 2
     assert result["candidates"][0]["candidate"]["title"] == "First"
@@ -452,6 +462,7 @@ def test_worker_failure_is_terminal_and_credential_safe(engine, monkeypatch):
         entity={"entity_type": "issue", "entity_id": "tracked-1", "series_id": "series-1"},
         initial_failures=[],
         provider_total=1,
+        providers=[GETCOMICS],
     )
 
     with engine.connect() as conn:
@@ -807,6 +818,7 @@ def test_series_worker_searches_gap_starts_and_annotates_pack_coverage(engine, m
         },
         initial_failures=[],
         provider_total=1,
+        providers=[GETCOMICS],
     )
 
     result = read_session(
@@ -879,6 +891,7 @@ def test_series_worker_keeps_only_accepted_pack_coverage(engine, monkeypatch, re
         },
         initial_failures=[],
         provider_total=1,
+        providers=[GETCOMICS],
     )
 
     result = read_session(
@@ -1007,6 +1020,7 @@ def test_series_worker_scales_the_blocked_provider_offset_across_targets(engine,
         },
         initial_failures=initial_failures,
         provider_total=provider_total,
+        providers=[GETCOMICS],
     )
 
     result = read_session(
@@ -1059,6 +1073,7 @@ def test_series_worker_marks_the_session_failed_when_every_target_fails(engine, 
         },
         initial_failures=initial_failures,
         provider_total=provider_total,
+        providers=[GETCOMICS],
     )
 
     result = read_session(
@@ -1234,6 +1249,7 @@ def test_unfiltered_worker_runs_the_bare_pass_and_tags_reconstruction(engine, mo
         },
         initial_failures=[],
         provider_total=1,
+        providers=[GETCOMICS],
     )
 
     assert observed == {"unfiltered": True, "issueid": "i1"}
