@@ -75,7 +75,8 @@ def get_activity(limit=50, offset=0):
     """Read recent activity log entries."""
     try:
         rows = ai_queries.get_activity(limit, offset)
-        return rows if rows else []
+        # Stored as text, and any text is true.
+        return [dict(row, success=row["success"] == "true") for row in rows or []]
     except Exception as e:
         logger.error("[AI-SERVICE] Failed to read activity log: %s" % e)
         return []
@@ -86,15 +87,9 @@ def get_ai_status():
     ctx = get_ai_runtime()
     config = ctx.config if ctx is not None else None
 
-    configured = (
-        bool(
-            getattr(config, "AI_BASE_URL", None)
-            and getattr(config, "AI_API_KEY", None)
-            and getattr(config, "AI_MODEL", None)
-        )
-        if config
-        else False
-    )
+    from comicarr.app.ai.client import is_configured
+
+    configured = is_configured(config)
 
     circuit_state = "closed"
     cb = ctx.ai_circuit_breaker if ctx is not None else None

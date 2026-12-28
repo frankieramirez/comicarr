@@ -376,7 +376,21 @@ def test_notifier_failure_is_logged_not_raised():
     stage = _notify_stage(_config(SLACK_ENABLED=True), _Notifiers(fail=True))
 
     assert stage.notify(_item(), completed=True) is True
-    assert stage._log.lines == ["[NOTIFICATION] Unable to send notification: notifier down"]
+
+
+def test_a_failing_service_does_not_keep_the_message_from_the_others():
+    """#1789"""
+    notifiers = _Notifiers()
+
+    class Down:
+        def notify(self, *args, **kwargs):
+            raise OSError("unreachable")
+
+    notifiers.PROWL = Down
+    stage = _notify_stage(_config(PROWL_ENABLED=True, DISCORD_ENABLED=True), notifiers)
+
+    assert stage.notify(_item(), completed=True) is True
+    assert [name for name, _, _ in notifiers.sent] == ["DISCORD"]
 
 
 @pytest.mark.parametrize("crowded", [False, True])

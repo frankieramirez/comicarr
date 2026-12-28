@@ -2302,3 +2302,18 @@ def test_startup_scans_check_every_row_when_the_hints_cannot_be_read(monkeypatch
     assert recovery._reconstruct_anchors() == 1
     assert _journal_row("742|nzb.su")["stage"] == journal.SNATCHED
     assert _journal_row("200|nzb.su")["stage"] == journal.SNATCHED
+
+
+@pytest.mark.parametrize("status, rebuilt", [("Queued", 0), ("Completed", 1)])
+def test_a_direct_download_still_in_the_queue_gets_no_second_journal_row(queues, status, rebuilt):
+    with get_engine().begin() as conn:
+        conn.execute(
+            snatched.insert().values(
+                IssueID="210", ComicID="C210", Issue_Number="1", Status="Snatched", Provider="DDL(GetComics)"
+            )
+        )
+        conn.execute(nzblog.insert().values(IssueID="210", PROVIDER="DDL(GetComics)"))
+        conn.execute(issues.insert().values(IssueID="210", Status="Snatched"))
+        conn.execute(ddl_info.insert().values(ID="4241", issueid="210", status=status))
+
+    assert recovery.replay_pipeline(probes=_probe("still"))["reconstructed"] == rebuilt

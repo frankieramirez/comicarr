@@ -1,3 +1,4 @@
+import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { ph, plural, t } from "@lingui/core/macro";
 import { errorText } from "@/lib/api";
 import { Trans } from "@lingui/react/macro";
@@ -56,6 +57,9 @@ export default function WantedPage() {
     [resetPage],
   );
 
+  const queryClient = useQueryClient();
+  // Either view's list, whichever is shown.
+  const refreshing = useIsFetching({ queryKey: ["wanted"] }) > 0;
   const { data, isLoading, isFetching, error, refetch } = useWanted(
     limit,
     offset,
@@ -232,12 +236,14 @@ export default function WantedPage() {
               type="button"
               variant="ghost"
               size="icon-sm"
-              onClick={() => refetch()}
-              disabled={isFetching}
+              onClick={() =>
+                queryClient.invalidateQueries({ queryKey: ["wanted"] })
+              }
+              disabled={refreshing}
               aria-label={t`Refresh`}
               title={t`Refresh`}
             >
-              <RefreshCw className={isFetching ? "animate-spin" : ""} />
+              <RefreshCw className={refreshing ? "animate-spin" : ""} />
             </Button>
             <Button variant="ghost" size="toolbar" asChild>
               <Link to="/settings?section=search">

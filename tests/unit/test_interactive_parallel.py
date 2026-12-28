@@ -347,8 +347,16 @@ def test_a_search_that_was_started_again_leaves_the_new_one_alone(build):
     assert _providers(found) == ["Slow", "Beta"]
 
 
-def test_a_search_that_was_started_again_asks_no_further_provider(build):
+@pytest.mark.parametrize("publishing_takes", [0, 0.3])
+def test_a_search_that_was_started_again_asks_no_further_provider(build, monkeypatch, publishing_takes):
     """Its answers have nowhere to go, and the new search waits for the same address."""
+    publish = interactive.complete_search_session
+
+    def publish_slowly(*args, **kwargs):
+        time.sleep(publishing_takes)
+        return publish(*args, **kwargs)
+
+    monkeypatch.setattr(interactive, "complete_search_session", publish_slowly)
     fake = build({name: "prowlarr.test:9696/%s" % name for name in ("One", "Two", "Three", "Four")})
     answers = threading.Semaphore(0)
     fake.before_answer = lambda _host, _query: answers.acquire(timeout=WAIT)
@@ -362,8 +370,8 @@ def test_a_search_that_was_started_again_asks_no_further_provider(build):
 
     assert first != second
     assert _providers(_read(second)) == ["One", "Two", "Three", "Four"]
-    # The first one was asking its first provider, and learned of its end when that answered.
-    assert len(fake.requests) <= 4 + 2
+    # The first one was asking its first provider, and asks no other once that answered.
+    assert len(fake.requests) == 4 + 1
     assert search_history.read("i1")["total"] == 4
 
 

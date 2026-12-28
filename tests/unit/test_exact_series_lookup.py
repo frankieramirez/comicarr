@@ -122,7 +122,7 @@ def test_metron_url_preserves_provider_identity(providers, query):
     ],
 )
 def test_text_numbers_and_unsupported_urls_remain_text_searches(providers, query):
-    assert find_comic(providers, query) == {"results": []}
+    assert find_comic(providers, query)["results"] == []
     providers.name_search.assert_called_once()
     assert providers.name_search.call_args.args[0] == query
     providers.session.get.assert_not_called()

@@ -60,6 +60,7 @@ const REASON_LEXICON = (): Record<string, string> => ({
   nzb_monitor_item_rejected: t`NZB monitor hit an unexpected error on this download`,
   torrent_monitor_unreachable: t`torrent client was unreachable while the download was still in progress`,
   torrent_autosnatch_script_error: t`the auto-snatch script failed while retrieving a completed torrent`,
+  torrent_copy_failed: t`Comicarr couldn't copy the finished torrent, so it left its files alone`,
   // Download failures Comicarr handles itself, so they never reach Needs you.
   download_gone: t`the downloader no longer has this download`,
   download_failed_researching: t`the download failed, so Comicarr is searching for another copy`,

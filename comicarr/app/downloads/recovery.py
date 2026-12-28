@@ -178,6 +178,15 @@ def _select_history(stmt, **hints):
         return db.select_all(stmt)
 
 
+def _in_ddl_queue(issueid):
+    row = db.select_one(
+        select(ddl_info.c.ID).where(
+            ddl_info.c.issueid == str(issueid), ddl_info.c.status.in_(("Queued", "Downloading"))
+        )
+    )
+    return row is not None
+
+
 def _reconstruct_anchors():
     """Rebuild a missing `snatched` journal row for the U2 residual window
     (snatch committed durably but the strictly-last journal write was lost).
@@ -302,6 +311,10 @@ def _reconstruct_anchors():
                 )
 
             is_ddl = "DDL" in str(provider or "").upper()
+            if is_ddl and _in_ddl_queue(issueid):
+                # The download worker journals it under the download's own ID.
+                logger.fdebug("[RECOVERY] anchor skip %s/%s: still in the download queue." % (issueid, provider))
+                continue
             if srow.get("Hash"):
                 downloader_type = "torrent"
             elif is_ddl:

@@ -524,6 +524,39 @@ def test_a_collected_edition_v1_is_a_book_number_and_keeps_its_year_free():
     assert verdict["reason_code"] != "rejected.year_mismatch"
 
 
+@pytest.mark.parametrize("version", [None, "v1", "v2"])
+@pytest.mark.parametrize(
+    "title,accepted",
+    [
+        ("Example Tales (2024)", True),
+        ("Example Tales (1994)", False),
+        ("Example Tales v1 (2024)", True),
+        ("Example Tales v1 (1994)", False),
+        ("Example Tales TPB (2024)", True),
+        ("Example Tales TPB (1994)", False),
+        # A digital edition can come out later.
+        ("Example Tales v01 (2025) (Digital)", True),
+    ],
+)
+def test_a_collected_edition_from_before_the_series_is_another_book(title, accepted, version):
+    """#1812"""
+    values = {
+        "ComicName": "Example Tales",
+        "ComicVersion": version,
+        "booktype": "TPB",
+        "UseFuzzy": None,
+        "chktpb": 1,
+        "cmloopit": 1,
+        "IssueNumber": "1",
+        "findcomiciss": "1",
+        "intIss": 1000,
+        "ComicYear": "2024",
+        "SeriesYear": "2024",
+    }
+    verdict = EvaluationSession().evaluate([entry(title=title, filename=title)], info(**values)).evaluations[0].verdict
+    assert verdict["accepted"] is accepted, verdict
+
+
 @pytest.mark.parametrize(
     "title,expected",
     [

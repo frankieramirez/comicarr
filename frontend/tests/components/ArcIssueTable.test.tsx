@@ -69,6 +69,33 @@ describe("ArcIssueTable", () => {
     ).toBeTruthy();
   });
 
+  it("asks the server to bring back the status from before when a read issue becomes unread", async () => {
+    let body: unknown;
+    server.use(
+      http.put(
+        "/api/storyarcs/arc-1/issues/:id/status",
+        async ({ request }) => {
+          body = await request.json();
+          return HttpResponse.json({ success: true });
+        },
+      ),
+    );
+    const user = userEvent.setup();
+    render(
+      <ArcIssueTable
+        issues={[{ ...arcIssue, Status: "Read" }]}
+        storyArcId="arc-1"
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Actions for Absolute Batman #9" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Mark as Unread" }));
+
+    await waitFor(() => expect(body).toMatchObject({ status: "Unread" }));
+  });
+
   it("moves keyboard focus through menu items and returns it to the trigger on Escape", async () => {
     const user = userEvent.setup();
     render(<ArcIssueTable issues={[arcIssue]} storyArcId="arc-1" />);
