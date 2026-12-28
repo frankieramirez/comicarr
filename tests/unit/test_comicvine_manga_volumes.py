@@ -16,7 +16,6 @@ these rows have to be searched, matched, imported and rescanned as volumes.
 import errno
 import os
 import re
-import shutil
 import threading
 import time
 import types
@@ -1490,7 +1489,7 @@ def test_a_copy_that_was_cut_off_is_replaced_by_the_whole_file(tmp_path, renamin
         raise _Stopped
 
     with monkeypatch.context() as patch:
-        patch.setattr(shutil, "copy2", cut_off)
+        patch.setattr(placement, "_copy2", cut_off)
         patch.setattr(os, "link", MagicMock(side_effect=OSError(errno.EXDEV, "another disk")))
         with pytest.raises(_Stopped):
             _import(download, tmp_path, tag_file=_to_cbz(tmp_path, "first"))
@@ -1533,57 +1532,136 @@ def book(tmp_path):
 
 
 def test_a_name_taken_during_the_copy_is_left_alone(tmp_path, book, monkeypatch):
-    copy, library = shutil.copy2, tmp_path / "library"
+    copy, library = placement._copy2, tmp_path / "library"
 
     def slow_copy(source, target):
         copy(source, target)
         (library / "a").write_bytes(b"another book")
 
     monkeypatch.setattr(os, "link", MagicMock(side_effect=OSError(errno.EPERM, "no hard links")))
-    monkeypatch.setattr(shutil, "copy2", slow_copy)
+    monkeypatch.setattr(placement, "_copy2", slow_copy)
 
     assert _place(tmp_path, "move", "a", "b") == "b"
     assert (library / "a").read_bytes() == b"another book" and (library / "b").read_bytes() == b"book"
 
 
 @pytest.mark.parametrize("has", [None, b"book"])
-@pytest.mark.parametrize("step", ["rename", "remove"])
 @pytest.mark.parametrize("worked", [False, True])
-def test_a_download_that_cannot_be_removed(tmp_path, book, monkeypatch, has, step, worked):
-    """An error although it worked, as on a network disk: the import is done. Otherwise nothing has changed."""
-    library, real, failed = tmp_path / "library", getattr(os, step), []
+def test_a_download_that_cannot_be_removed(tmp_path, book, monkeypatch, has, worked):
+    """The library has the book, so the import is done. A network disk can report an error although it worked."""
+    library, remove = tmp_path / "library", os.remove
     if has:
         (library / "a").write_bytes(has)
 
-    def refuse(path, *target):
-        if os.path.dirname(path) == str(tmp_path) and not failed:
-            failed.append(path)
-            if worked:
-                real(path, *target)
+    def refuse(path):
+        if path != str(book) or worked:
+            remove(path)
+        if path == str(book):
             raise PermissionError(errno.EACCES, "no")
-        return real(path, *target)
 
-    monkeypatch.setattr(os, step, refuse)
-    if worked:
-        assert _place(tmp_path, "move", "a") == "a"
-        assert not book.exists()
+    monkeypatch.setattr(os, "remove", refuse)
+    for _attempt in range(1 if worked else 2):
+        assert _place(tmp_path, "move", "a", "b") == "a"
+        assert os.listdir(library) == ["a"] and (library / "a").read_bytes() == b"book"
+        assert book.exists() is not worked
+
+
+@pytest.mark.parametrize("change", ["replaced", "removed"])
+@pytest.mark.parametrize("how, has", [("move", None), ("move", b"book"), ("softlink", None)])
+def test_another_program_changes_the_library_file(tmp_path, book, monkeypatch, how, change, has):
+    """The download is not given up for a file that is no longer there, and the other program's file stays."""
+    placed, other = tmp_path / "library" / "a", tmp_path / "other"
+    other.write_bytes(b"another book")
+
+    def interfere():
+        if change == "replaced":
+            os.replace(other, placed)
+        else:
+            placed.unlink()
+
+    if has:
+        placed.write_bytes(has)
+
+        def same_book(_source, _path):
+            interfere()
+            return True
     else:
-        with pytest.raises(PermissionError):
-            _place(tmp_path, "move", "a")
-        assert book.read_bytes() == b"book"
-    assert failed and os.listdir(library) == (["a"] if worked or has else [])
-    assert all((library / name).read_bytes() == b"book" for name in os.listdir(library))
+        same_book, publish = _same_book, placement._publish_if_free
+
+        def publish_and_interfere(fresh, path):
+            published = publish(fresh, path)
+            interfere()
+            return published
+
+        monkeypatch.setattr(placement, "_publish_if_free", publish_and_interfere)
+
+    def run():
+        config = types.SimpleNamespace(FILE_OPTS=how)
+        placement.place_under_free_name(str(book), str(placed.parent), ["a", "b"], same_book=same_book, config=config)
+
+    if change == "removed":
+        with pytest.raises(placement.PlacementError):
+            run()
+        assert os.listdir(placed.parent) == []
+    else:
+        run()
+        assert placed.read_bytes() == b"another book"
+    assert book.read_bytes() == b"book" and not book.is_symlink()
+
+
+def test_a_library_file_overwritten_during_the_comparison_keeps_the_download(tmp_path, book):
+    placed = tmp_path / "library" / "a"
+    placed.write_bytes(b"book")
+
+    def overwritten_after_it(_source, _path):
+        placed.write_bytes(b"BOOK")  # the same file and size
+        os.utime(placed, (1, 1))
+        return True
+
+    config = types.SimpleNamespace(FILE_OPTS="move")
+    placement.place_under_free_name(str(book), str(placed.parent), ["a"], same_book=overwritten_after_it, config=config)
+    assert book.read_bytes() == b"book" and placed.read_bytes() == b"BOOK"
+
+
+@pytest.mark.parametrize("how", ["move", "softlink"])
+def test_a_disk_that_numbers_files_by_name_finishes_the_download(tmp_path, book, monkeypatch, how):
+    stat = os.stat
+
+    def by_name(path, **options):
+        found = list(stat(path, **options))
+        found[1] = hash(str(path))
+        return os.stat_result(found)
+
+    monkeypatch.setattr(os, "stat", by_name)
+    assert _place(tmp_path, how, "a") == "a"
+    monkeypatch.undo()
+    assert (tmp_path / "library" / "a").read_bytes() == b"book"
+    assert book.is_symlink() if how == "softlink" else not book.exists()
+
+
+def test_a_library_file_that_cannot_be_checked_keeps_the_download(tmp_path, book, monkeypatch):
+    stat = os.stat
+
+    def unreadable(path, **options):
+        if path == str(tmp_path / "library" / "a"):
+            raise OSError(errno.EIO, "I/O error")
+        return stat(path, **options)
+
+    monkeypatch.setattr(os, "stat", unreadable)
+    assert _place(tmp_path, "move", "a") == "a"
+    monkeypatch.undo()
+    assert book.read_bytes() == (tmp_path / "library" / "a").read_bytes() == b"book"
 
 
 def test_a_download_that_has_gone_during_the_move_is_imported(tmp_path, book, monkeypatch):
-    rename = os.rename
+    remove = os.remove
 
-    def gone(path, target):
+    def gone(path):
+        remove(path)
         if path == str(book):
-            book.unlink()
-        rename(path, target)
+            raise FileNotFoundError(errno.ENOENT, "gone")
 
-    monkeypatch.setattr(os, "rename", gone)
+    monkeypatch.setattr(os, "remove", gone)
     assert _place(tmp_path, "move", "a") == "a"
     assert (tmp_path / "library" / "a").read_bytes() == b"book"
 
@@ -1701,6 +1779,22 @@ def test_a_copy_that_cannot_be_cleaned_up_is_not_placed_twice(tmp_path, book, mo
 
     assert _place(tmp_path, "copy", "a", "b") == "a"
     assert not (tmp_path / "library" / "b").exists()
+
+
+def test_a_name_that_cannot_be_checked_is_not_taken(tmp_path, book, monkeypatch):
+    placed, lstat = tmp_path / "library" / "a", os.lstat
+    placed.write_bytes(b"another book")
+
+    def unreadable(path, **options):
+        if str(path) == str(placed):
+            raise OSError(errno.EIO, "I/O error")
+        return lstat(path, **options)
+
+    monkeypatch.setattr(os, "link", MagicMock(side_effect=OSError(errno.EPERM, "no hard links")))
+    monkeypatch.setattr(os, "lstat", unreadable)
+    with pytest.raises(OSError):
+        _place(tmp_path, "move", "a")
+    assert placed.read_bytes() == b"another book" and book.read_bytes() == b"book"
 
 
 def test_a_hardlink_the_disk_refuses_does_not_become_a_copy(tmp_path, book, monkeypatch):
@@ -1976,6 +2070,9 @@ def test_a_failed_import_changes_nothing_and_can_be_repeated(tmp_path, renaming,
             patch.setattr(os, step, MagicMock(side_effect=OSError(errno.EIO, "I/O error")))
         _import(download, tmp_path)
     assert _library_files(tmp_path) == before
+    if how == "move" and has == b"%PDF-1.4":  # Only the download had to be removed.
+        assert not (download / "Example v05 (2004).pdf").exists()
+        return
     assert (download / "Example v05 (2004).pdf").read_bytes() == b"%PDF-1.4"
 
     _import(download, tmp_path)

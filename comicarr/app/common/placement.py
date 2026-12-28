@@ -541,8 +541,9 @@ def place_under_free_name(source, folder, names, *, same_book, config=None):
 
     Nothing in the library is replaced. If `same_book(source, path)` accepts a
     file that is there already, it stays and only the download is finished.
-    Returns the path and whether a file was placed. A failure leaves both sides
-    as they were.
+    Returns the path and whether a file was placed. Once the library has the
+    file, a download that can't be removed or linked just stays. Raises if that
+    file has gone again before the download is removed.
     """
     if config is None:
         from comicarr.app.core import runtime
@@ -559,21 +560,24 @@ def place_under_free_name(source, folder, names, *, same_book, config=None):
     for path in paths:
         if is_same_file(source, path):
             # Two names of one file: an earlier attempt was stopped before it finished the download.
-            if _is_hard_link(source, path) and not is_same_file(os.path.dirname(source), folder):
-                _finish_download(source, path, mode)
+            if _is_hard_link(source, path) and not _is_in_folder(source, folder):
+                _finish_download(source, path, mode, os.stat(source))
             return path, False
     for path in paths:
-        if os.path.isfile(path) and _is_same_book(source, path, same_book):
-            # A softlink would change what this download contains if only the pages are the same.
-            if mode == "move":
-                _remove_download(source, path)
-            return path, False
+        if os.path.isfile(path):
+            compared = os.stat(path)
+            if _is_same_book(source, path, same_book):
+                # A softlink would change what this download contains if only the pages are the same.
+                if mode == "move" and not _is_in_folder(source, folder):
+                    _finish_download(source, path, mode, compared)
+                return path, False
 
     _remove_unfinished_copies(folder)
     # Under this name the file is complete before it gets a real one.
     fresh = os.path.join(folder, UNFINISHED_PREFIX + uuid.uuid4().hex)
     try:
         _link_or_copy(source, fresh, mode)
+        complete = os.stat(fresh)
         placed = next((path for path in paths if _publish_if_free(fresh, path)), None)
         if placed is None:
             _fail("every name is taken", purpose=purpose, mode=mode, source=source, destination=paths[0])
@@ -584,12 +588,7 @@ def place_under_free_name(source, folder, names, *, same_book, config=None):
         except OSError as e:
             log.warning("Failed to clean up %s: %s" % (fresh, e))
 
-    try:
-        _finish_download(source, placed, mode)
-    except OSError:
-        if os.path.lexists(source):
-            os.remove(placed)
-        raise
+    _finish_download(source, placed, mode, complete)
     return placed, True
 
 
@@ -597,39 +596,52 @@ def _is_hard_link(source, path):
     return os.path.samestat(os.lstat(source), os.lstat(path))
 
 
-def _finish_download(source, placed, mode):
-    """What `mode` does with the download once the library has the file."""
-    if mode == "move":
-        _remove_download(source, placed)
-    elif mode == "softlink":
-        link = os.path.join(os.path.dirname(source), UNFINISHED_PREFIX + uuid.uuid4().hex)
-        try:
-            os.symlink(placed, link)
-            os.replace(link, source)
-        except OSError as e:
-            log.warning("Unable to link %s to %s, so it stays a file: %s" % (source, placed, e))
-            with contextlib.suppress(OSError):
-                os.remove(link)
-
-
-def _remove_download(source, placed):
-    """Remove `source`, unless it turns out to be `placed` itself, reached by another path."""
-    aside = os.path.join(os.path.dirname(source), ".comicarr-done-" + uuid.uuid4().hex)
+def _is_in_folder(source, folder):
+    """Whether `source` is a file of the library folder itself, also if that is reached through another mount."""
+    if is_same_file(os.path.dirname(source), folder):
+        return True
+    probe = UNFINISHED_PREFIX + uuid.uuid4().hex
     try:
-        os.rename(source, aside)
-    except OSError:
-        if os.path.lexists(source):
-            raise
-        # Gone already, or a network disk reported an error although it worked.
-    if not os.path.exists(placed):
-        os.rename(aside, source)
+        with open(os.path.join(folder, probe), "x"):
+            return os.path.lexists(os.path.join(os.path.dirname(source), probe))
+    except OSError as e:
+        log.warning("Unable to write to %s, so the download stays: %s [%s]" % (folder, source, e))
+        return True
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(os.path.join(folder, probe))
+
+
+def _finish_download(source, placed, mode, expected):
+    """What `mode` does with the download once the library has the file, which had the status `expected`."""
+    if mode not in ("move", "softlink"):
         return
     try:
-        os.remove(aside)
-    except OSError:
-        if os.path.lexists(aside):
-            os.rename(aside, source)
-            raise
+        found = os.stat(placed)
+    except FileNotFoundError as e:
+        _fail(
+            "the library file has gone", purpose=Purpose.SERIES, mode=mode, source=source, destination=placed, cause=e
+        )
+    except OSError as e:
+        log.warning("Unable to check %s, so the download stays: %s [%s]" % (placed, source, e))
+        return
+    # Not the inode, which can change with the name on network disks. Some disks keep times to 2 seconds only.
+    if found.st_size != expected.st_size or abs(found.st_mtime - expected.st_mtime) > 2:
+        log.warning("%s was changed by another program, so the download stays: %s" % (placed, source))
+        return
+    link = os.path.join(os.path.dirname(source), UNFINISHED_PREFIX + uuid.uuid4().hex)
+    try:
+        if mode == "move":
+            os.remove(source)
+        else:
+            os.symlink(placed, link)
+            os.replace(link, source)
+    except FileNotFoundError:
+        pass  # Gone already.
+    except OSError as e:
+        log.warning("%s is in the library, but the download stays a file: %s [%s]" % (placed, source, e))
+        with contextlib.suppress(OSError):
+            os.remove(link)
 
 
 def _is_same_book(source, path, same_book):
@@ -649,7 +661,7 @@ def _link_or_copy(source, fresh, mode):
             # As in `_apply_hardlink`, only another disk turns a hardlink into a copy.
             if mode == "hardlink" and e.errno != errno.EXDEV:
                 raise
-    shutil.copy2(source, fresh)
+    _copy2(source, fresh)
 
 
 def _publish_if_free(fresh, path):
@@ -659,10 +671,14 @@ def _publish_if_free(fresh, path):
     except OSError as e:
         if is_same_file(fresh, path):
             return True
-        if e.errno in (errno.EEXIST, errno.ENAMETOOLONG) or os.path.lexists(path):
+        if e.errno in (errno.EEXIST, errno.ENAMETOOLONG):
             return False
         # A file system without hard links has no such step that also proves the name is free.
-        os.rename(fresh, path)
+        try:
+            os.lstat(path)
+            return False
+        except FileNotFoundError:
+            os.rename(fresh, path)
     return True
 
 
