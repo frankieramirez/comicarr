@@ -16,16 +16,21 @@ Seams under test:
 """
 
 import datetime
+import random
+import sqlite3
+import threading
 
 import pytest
 from sqlalchemy import insert, select
 
 from comicarr.app.acquisition import retention
+from comicarr.app.acquisition.maintenance import MaintenanceController
 from comicarr.app.acquisition.models import ItemOutcome, RunState
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import (
     acquisition_maintenance_events,
+    acquisition_maintenance_leases,
     acquisition_run_items,
     acquisition_runs,
     ai_activity_log,
@@ -169,6 +174,7 @@ def test_constants_match_parameter_table():
     assert retention.JOURNAL_AGE_DAYS == 365
     assert retention.MAINTENANCE_AGE_DAYS == 90
     assert retention.MAINTENANCE_KEEP_NEWEST == 5_000
+    assert retention.LEASES_AGE_DAYS == 1
     assert retention.AI_AGE_DAYS == 90
     assert retention.AI_KEEP_NEWEST == 10_000
 
@@ -436,7 +442,7 @@ def test_soft_fail_logs_and_does_not_raise(monkeypatch, caplog):
     assert result is None
 
 
-def test_delete_order_items_runs_journal_maintenance_ai(monkeypatch):
+def test_delete_order_items_runs_journal_maintenance_ai_leases(monkeypatch):
     order = []
 
     def wrap(name, original):
@@ -472,8 +478,14 @@ def test_delete_order_items_runs_journal_maintenance_ai(monkeypatch):
         wrap("ai", retention._purge_ai_activity_log),
     )
 
+    monkeypatch.setattr(
+        retention,
+        "_purge_released_leases",
+        wrap("leases", retention._purge_released_leases),
+    )
+
     retention.run_ledger_retention(now=FIXED_NOW)
-    assert order == ["items", "runs", "journal", "maintenance", "ai"]
+    assert order == ["items", "runs", "journal", "maintenance", "ai", "leases"]
 
 
 def test_sweep_does_not_invoke_vacuum(monkeypatch):
@@ -524,3 +536,137 @@ def test_sweep_does_not_invoke_vacuum(monkeypatch):
 
     source = inspect.getsource(retention)
     assert "vacuum" not in source.lower()
+
+
+def _seed_random_items(rng, count):
+    """Items around the 90-day horizon, with many equal times and gaps in completed_at."""
+    rows = []
+    for index in range(count):
+        updated = _iso(rng.randint(80, 100), rng.choice((0, 0, 12)))
+        rows.append(
+            {
+                "run_id": "run",
+                "command_kind": "search",
+                "entity_type": "issue",
+                "entity_id": str(index),
+                "state": rng.choice([outcome.value for outcome in ItemOutcome]),
+                "created_at": updated,
+                "updated_at": updated,
+                "completed_at": rng.choice((None, updated, _iso(rng.randint(80, 100)))),
+            }
+        )
+    with get_engine().begin() as conn:
+        conn.execute(insert(acquisition_run_items), rows)
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_a_sweep_leaves_the_rows_the_documented_formula_keeps(monkeypatch, seed):
+    rng = random.Random(seed)
+    keep_newest = rng.choice((0, 1, 5, 40, 500))
+    monkeypatch.setattr(retention, "ITEMS_KEEP_NEWEST", keep_newest)
+    monkeypatch.setattr(retention, "DELETE_BATCH_SIZE", rng.choice((1, 3, 500)))
+    monkeypatch.setattr(retention, "PAUSE_SECONDS", 0)
+    _seed_random_items(rng, 150)
+    with get_engine().connect() as conn:
+        rows = conn.execute(select(acquisition_run_items)).all()
+    age = {row.item_id: (row.completed_at or row.updated_at, row.item_id) for row in rows}
+    finished = [row.item_id for row in rows if row.state not in ("accepted", "running")]
+    newest = set(sorted(finished, key=age.get, reverse=True)[:keep_newest])
+    doomed = {item for item in finished if age[item][0] < _iso(90) and item not in newest}
+
+    summary = retention.run_ledger_retention(now=FIXED_NOW)
+
+    with get_engine().connect() as conn:
+        left = set(conn.execute(select(acquisition_run_items.c.item_id)).scalars())
+    assert left == set(age) - doomed
+    assert summary["acquisition_run_items"] == len(doomed)
+
+
+class _Pauses:
+    """Stands in for ``ctx.stopping``: runs *step* in each pause between two batches."""
+
+    def __init__(self, step=lambda: None, stop_after=None):
+        self.step, self.stop_after, self.count = step, stop_after, 0
+
+    def is_set(self):
+        return self.stop_after is not None and self.count >= self.stop_after
+
+    def wait(self, _seconds):
+        self.count += 1
+        self.step()
+
+
+def _old_items(monkeypatch, count):
+    monkeypatch.setattr(retention, "DELETE_BATCH_SIZE", 2)
+    monkeypatch.setattr(retention, "ITEMS_KEEP_NEWEST", 0)
+    return [
+        _insert_item("r", ItemOutcome.FAILED.value, completed_at=_iso(120), entity_id=str(index))
+        for index in range(count)
+    ]
+
+
+def test_another_writer_gets_its_turn_between_two_batches(tmp_path, monkeypatch):
+    _old_items(monkeypatch, 7)
+
+    def write():
+        with sqlite3.connect(tmp_path / "comicarr.db", timeout=0) as conn:
+            conn.execute("INSERT INTO mylar_info (DatabaseVersion) VALUES (NULL)")
+
+    pauses = _Pauses(write)
+    monkeypatch.setattr(runtime.current(), "stopping", pauses)
+
+    assert retention.run_ledger_retention(now=FIXED_NOW)["acquisition_run_items"] == 7
+    assert pauses.count == 3
+
+
+def test_a_stop_ends_the_sweep_and_the_next_one_finishes_it(monkeypatch):
+    _old_items(monkeypatch, 9)
+    _insert_maintenance(_iso(200))
+    monkeypatch.setattr(retention, "MAINTENANCE_KEEP_NEWEST", 0)
+    monkeypatch.setattr(runtime.current(), "stopping", _Pauses(stop_after=2))
+
+    summary = retention.run_ledger_retention(now=FIXED_NOW)
+
+    assert summary["acquisition_run_items"] == 4
+    assert (_count(acquisition_run_items), _count(acquisition_maintenance_events)) == (5, 1)
+
+    monkeypatch.setattr(runtime.current(), "stopping", threading.Event())
+    retention.run_ledger_retention(now=FIXED_NOW)
+    assert (_count(acquisition_run_items), _count(acquisition_maintenance_events)) == (0, 0)
+
+
+def test_a_row_reopened_after_the_lookup_is_not_deleted(monkeypatch):
+    first, second = _old_items(monkeypatch, 2)
+    real_delete = retention.delete
+
+    def reopen_then_delete(table):
+        with sqlite3.connect(get_engine().url.database, timeout=0) as conn:
+            conn.execute(
+                "UPDATE acquisition_run_items SET state = 'accepted', completed_at = NULL WHERE item_id = ?", (first,)
+            )
+        return real_delete(table)
+
+    monkeypatch.setattr(retention, "delete", reopen_then_delete)
+
+    assert retention.run_ledger_retention(now=FIXED_NOW)["acquisition_run_items"] == 1
+    assert _item_states() == ["accepted"]
+
+
+def test_only_leases_released_over_a_day_ago_are_deleted():
+    controller = MaintenanceController(get_engine())
+    released = {"old": _iso(2), "limit": _iso(1), "fresh": _iso(0, 1), "open": None}
+    with get_engine().begin() as conn:
+        for lease_id, released_at in released.items():
+            values = {"owner": "torrent-monitor", "work_kind": "download-monitor", "acquired_at": _iso(400)}
+            conn.execute(
+                insert(acquisition_maintenance_leases).values(
+                    lease_id=lease_id, epoch=0, heartbeat_at=_iso(400), released_at=released_at, **values
+                )
+            )
+
+    assert retention.run_ledger_retention(now=FIXED_NOW)["acquisition_maintenance_leases"] == 1
+
+    with get_engine().connect() as conn:
+        left = set(conn.execute(select(acquisition_maintenance_leases.c.lease_id)).scalars())
+    assert left == {"limit", "fresh", "open"}
+    assert controller.status().active_leases == 1

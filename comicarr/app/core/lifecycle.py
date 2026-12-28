@@ -60,6 +60,7 @@ _INITIALIZED = False
 
 _IMPRINTS_URL = "https://mylar3.github.io/publisher_imprints/imprints.json"
 _RELEASE_CHECK_GAP = timedelta(minutes=15)
+_LEDGER_SWEEP_DELAY = timedelta(minutes=10)
 
 # Each copy is a full database, so keep only enough to go back two upgrades.
 UPGRADE_BACKUPS_KEPT = 2
@@ -88,6 +89,21 @@ def _arm_release_check(job, last_run):
     if last_run is not None:
         last_check = datetime.datetime.utcfromtimestamp(float(last_run))
         due = min(max(now, last_check + _RELEASE_CHECK_GAP), now + _RELEASE_CHECK_GAP)
+    job.modify(next_run_time=due)
+
+
+def _arm_ledger_sweep(job):
+    """Clean the ledgers up once the start has settled, if the last sweep is a day old.
+
+    The scheduler alone would wait a day from every start, so a server that is
+    restarted daily would never sweep.
+    """
+    last_sweep = job_history.read_many([job.name]).get(job.name, {}).get("last_success_timestamp")
+    now = datetime.datetime.utcnow()
+    due = now + _LEDGER_SWEEP_DELAY
+    if last_sweep is not None:
+        next_sweep = datetime.datetime.utcfromtimestamp(float(last_sweep)) + timedelta(days=1)
+        due = min(max(due, next_sweep), now + timedelta(days=1))
     job.modify(next_run_time=due)
 
 
@@ -741,7 +757,7 @@ def start(ctx):
 
             from comicarr.app.acquisition.retention import run_ledger_retention
 
-            _add_recurring_job(
+            ledger_job = _add_recurring_job(
                 func=run_ledger_retention,
                 id="ledger_retention",
                 trigger=IntervalTrigger(days=1, timezone="UTC"),
@@ -1013,6 +1029,7 @@ def start(ctx):
                     importinbox_job.pause()
 
             _arm_release_check(version_job, ctx.sched_version_last)
+            _arm_ledger_sweep(ledger_job)
 
             if ctx.monitor_status != "Paused":
                 if runtime.current().config.CHECK_FOLDER is not None:

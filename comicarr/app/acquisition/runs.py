@@ -612,7 +612,10 @@ class RunLedger:
             .order_by(acquisition_run_items.c.item_id)
         )
         if command_kind is not None:
-            stmt = stmt.where(acquisition_run_items.c.command_kind == str(command_kind).strip().lower())
+            # Compared as an expression, or SQLite takes the index on command_kind and
+            # reads every finished search ever made to find the few open ones.
+            kind = func.coalesce(acquisition_run_items.c.command_kind, "")
+            stmt = stmt.where(kind == str(command_kind).strip().lower())
         with self.engine.connect() as conn:
             rows = [dict(row._mapping) for row in conn.execute(stmt)]
         for row in rows:
