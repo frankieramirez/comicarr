@@ -43,6 +43,7 @@ from comicarr.app.search.interactive_sessions import (
     provider_item_stable_digest,
     read_session,
     release_candidate_claim,
+    search_is_wanted,
     update_search_progress,
 )
 from comicarr.app.search.providers import effective_provider_plan, provider_host
@@ -434,14 +435,20 @@ def _shares(providers):
     return [_Share(position, provider.name, [provider]) for position, provider in enumerate(providers)]
 
 
-def _ask_share(entity, share):
-    """Run the ordinary item search against one share's provider."""
+def _ask_share(entity, share, wanted):
+    """Run the ordinary item search against one share's provider.
+
+    ``wanted`` is asked once the address is free: the wait for it can be long
+    enough for the person to start the search again.
+    """
     try:
         with (
             _address_turns(share.providers),
             search.only_provider(share.name),
             progress.report_progress(on_provider_failure=lambda *failure: share.failures.append(failure)),
         ):
+            if not wanted():
+                return
             result = search.searchforissue(
                 issueid=entity["entity_id"],
                 evaluator=share.evaluator,
@@ -486,11 +493,16 @@ def _collect(*, session_id, entity, initial_failures, provider_total, providers)
     # Set when the session expired or the person started the search again.
     unwanted = threading.Event()
 
+    def wanted():
+        if not search_is_wanted(engine, session_id):
+            unwanted.set()
+        return not unwanted.is_set()
+
     def ask_address(in_turn):
         for share in in_turn:
             try:
                 if not unwanted.is_set():
-                    _ask_share(entity, share)
+                    _ask_share(entity, share, wanted)
             finally:
                 answers.put(share)
 

@@ -375,6 +375,18 @@ def create_pending_session(
     return result
 
 
+def search_is_wanted(engine, session_id, *, now=None):
+    """Whether the session still exists: it has not expired, and no newer search replaced it."""
+
+    with engine.connect() as conn:
+        found = conn.execute(
+            select(interactive_search_sessions.c.session_id)
+            .where(interactive_search_sessions.c.session_id == str(session_id))
+            .where(interactive_search_sessions.c.expires_at > _now(now).isoformat())
+        ).first()
+    return found is not None
+
+
 def update_search_progress(
     engine,
     *,
