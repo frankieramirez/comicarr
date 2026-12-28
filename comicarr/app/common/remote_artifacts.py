@@ -18,6 +18,7 @@ import tempfile
 import time
 import unicodedata
 import zipfile
+from email.utils import parsedate_to_datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import requests
@@ -232,38 +233,53 @@ def _replacement_file_metadata(destination):
     return file_mode, ownership
 
 
-def resumable_chunks(session, response, chunk_size, headers=None, **request):
+def resumable_chunks(session, response, chunk_size, headers=None, verified=False, **request):
     """Yield the body of ``response``; when its connection drops, ask only for the rest.
 
     ``headers`` and ``request`` are what the first request was sent with. Bytes
-    are added only when the host confirms that they continue the same file.
-    Otherwise the error of the dropped connection is raised.
+    are added only when the host's validator says that it is still the same
+    file and the last bytes received come again. ``verified`` is for a caller
+    that checks the whole file itself, and needs no validator. Otherwise the
+    error of the dropped connection is raised, as without this function.
     """
     first = response
-    total = received = 0
     dropped = None
+    total = received = 0
+    last = repeated = b""
     waits = list(RESUME_WAITS)
     while True:
         try:
             for chunk in response.iter_content(chunk_size):
+                if repeated:
+                    size = min(len(repeated), len(chunk))
+                    if chunk[:size] != repeated[:size]:
+                        break
+                    repeated, chunk = repeated[size:], chunk[size:]
+                    if not chunk:
+                        continue
                 received += len(chunk)
                 if dropped and received > total:
                     break
+                last = chunk
                 yield chunk
         except (requests.exceptions.ChunkedEncodingError, requests.exceptions.ConnectionError) as e:
-            dropped = e
             response.close()
             if any(isinstance(arg, ReadTimeoutError) for arg in e.args):
-                # A host that went silent can cost another timeout, so it gets one more request.
-                del waits[1:]
+                raise  # A silent host would only cost another timeout.
+            dropped = e
+            repeated = last
             total = _resumable_size(first)
-            response = _request_rest(session, first, received, total, waits, headers, request) if total else None
+            validator = _validator(first)
+            if not total or not last or not (validator or verified):
+                raise
+            start = received - len(repeated)
+            response = _request_rest(session, first, start, total, validator, waits, headers, request)
             if response is None:
                 raise
         else:
             if dropped is None or received == total:
                 return
-            # The host confirmed the rest of the file and then sent another number of bytes.
+            # Not the bytes that the host promised: another file, or another number of them.
             response.close()
             raise dropped
 
@@ -276,15 +292,26 @@ def _resumable_size(first):
     return int(size)
 
 
-def _request_rest(session, first, received, total, waits, headers, request):
-    etag = first.headers.get("ETag") or ""
-    # If-Range does not take a weak ETag.
-    unchanged = etag if etag and not etag.startswith("W/") else first.headers.get("Last-Modified")
-    headers = {**(headers or {}), "Range": "bytes=%d-" % received, "Accept-Encoding": "identity"}
-    if unchanged:
-        headers["If-Range"] = unchanged
+def _validator(first):
+    """Return the name and value of the header that proves a file unchanged, or None (RFC 9110, 8.8)."""
+    etag, modified = first.headers.get("ETag"), first.headers.get("Last-Modified")
+    if etag and etag.startswith('"'):
+        return "ETag", etag
+    try:
+        # A file changed in the second of the answer could change again without a new date.
+        if parsedate_to_datetime(modified) < parsedate_to_datetime(first.headers.get("Date")):
+            return "Last-Modified", modified
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def _request_rest(session, first, start, total, validator, waits, headers, request):
+    headers = {**(headers or {}), "Range": "bytes=%d-" % start, "Accept-Encoding": "identity"}
+    if validator:
+        headers["If-Range"] = validator[1]
     while waits:
-        _LOGGER.info("[DDL] The connection dropped at %d of %d bytes; asking for the rest", received, total)
+        _LOGGER.info("[DDL] The connection dropped; asking for the rest from byte %d of %d", start, total)
         time.sleep(waits.pop(0))
         try:
             rest = session.get(first.url, headers=headers, stream=True, **request)
@@ -294,21 +321,17 @@ def _request_rest(session, first, received, total, waits, headers, request):
             continue
         except requests.exceptions.RequestException:
             return None
-        if _continues(first, rest, received, total):
+        if (
+            rest.status_code == 206
+            and rest.headers.get("Content-Range") == "bytes %d-%d/%d" % (start, total - 1, total)
+            and not rest.headers.get("Content-Encoding")
+            and (validator is None or rest.headers.get(validator[0]) == validator[1])
+        ):
             return rest
         _LOGGER.info("[DDL] The host did not continue the same file (HTTP %s)", rest.status_code)
         rest.close()
         return None
     return None
-
-
-def _continues(first, rest, received, total):
-    return (
-        rest.status_code == 206
-        and rest.headers.get("Content-Range") == "bytes %d-%d/%d" % (received, total - 1, total)
-        and not rest.headers.get("Content-Encoding")
-        and all(rest.headers.get(name) in (None, first.headers.get(name)) for name in ("ETag", "Last-Modified"))
-    )
 
 
 def write_chunks_atomically(destination, chunks):

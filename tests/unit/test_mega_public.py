@@ -240,7 +240,7 @@ def test_a_dropped_stream_goes_on_and_still_passes_the_integrity_check(tmp_path,
     result = mega_public.download(info, tmp_path, session=session)
 
     assert result.path.read_bytes() == PLAINTEXT
-    assert asked == ["bytes=100000-"]
+    assert asked == ["bytes=50000-"]
     assert list(tmp_path.iterdir()) == [result.path]
 
 

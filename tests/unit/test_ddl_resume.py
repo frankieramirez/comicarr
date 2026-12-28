@@ -73,6 +73,8 @@ class _Host:
             return
         start = int(asked[len("bytes=") : -1]) if asked else 0
         body = answer.get("body", BODY[start:])
+        if callable(body):
+            body = body(start)
         headers = {"ETag": '"one"', "Content-Length": len(body)}
         if asked:
             headers["Content-Range"] = "bytes %d-%d/%d" % (start, SIZE - 1, SIZE)
@@ -100,10 +102,10 @@ def host(monkeypatch):
     scripted.close()
 
 
-def _fetch(host, timeout=10):
+def _fetch(host, timeout=10, **options):
     with requests.Session() as session:
         response = session.get(host.url, stream=True, timeout=timeout)
-        return b"".join(remote_artifacts.resumable_chunks(session, response, 1024, timeout=timeout))
+        return b"".join(remote_artifacts.resumable_chunks(session, response, 1024, timeout=timeout, **options))
 
 
 def test_a_healthy_host_gets_the_one_request_it_always_got(host):
@@ -119,9 +121,9 @@ def test_a_dropped_download_asks_only_for_the_rest(host):
 
     starts = [int(asked[len("bytes=") : -1]) for asked in host.ranges[1:]]
     assert host.ranges[0] is None and len(starts) == 2
-    # What a read of 1024 bytes had not handed over yet is asked for again, nothing else.
-    assert CUT - 1024 <= starts[0] <= CUT
-    assert SIZE <= host.sent <= SIZE + 2 * 1024
+    # The last read of 1024 bytes, to compare, and what was not handed over yet are asked for again.
+    assert CUT - 2 * 1024 <= starts[0] <= CUT - 1024
+    assert SIZE <= host.sent <= SIZE + 4 * 1024
     assert host.if_ranges == [None, '"one"', '"one"']
 
 
@@ -152,7 +154,9 @@ def test_a_host_that_refuses_for_a_moment_is_asked_again(host):
         {"headers": {"Content-Range": None}},
         {"headers": {"Content-Range": "bytes %d-%d/%d" % (CUT, SIZE, SIZE + 1)}},
         {"headers": {"ETag": '"two"'}},
-        {"headers": {"Last-Modified": "Sun, 27 Dec 2026 00:00:00 GMT"}},
+        {"headers": {"ETag": None}},
+        {"body": lambda start: BODY[: SIZE - start]},
+        {"body": lambda start: OTHER[start:]},
         {"headers": {"Content-Encoding": "gzip"}},
         {"chunked": True, "body": BODY[-1000:]},
         {"chunked": True, "body": BODY},
@@ -166,7 +170,9 @@ def test_a_host_that_refuses_for_a_moment_is_asked_again(host):
         "no-range",
         "other-size",
         "other-etag",
-        "new-date",
+        "etag-gone",
+        "bytes-from-the-start",
+        "bytes-of-another-file",
         "encoded",
         "too-few-bytes",
         "too-many-bytes",
@@ -199,29 +205,83 @@ def test_an_answer_whose_bytes_cannot_be_counted_is_not_resumed(host, first):
     assert host.ranges == [None]
 
 
+OLD = "Sun, 01 Feb 2026 00:00:00 GMT"
+NOW = "Sun, 01 Mar 2026 00:00:00 GMT"
+
+
 @pytest.mark.parametrize(
-    "headers, sent",
+    "headers, validator",
     [
+        ({"ETag": '"one"', "Last-Modified": OLD}, '"one"'),
+        ({"ETag": 'W/"one"', "Last-Modified": OLD}, OLD),
+        ({"ETag": None, "Last-Modified": OLD}, OLD),
         ({"ETag": 'W/"one"'}, None),
-        ({"ETag": 'W/"one"', "Last-Modified": "Sun, 27 Dec 2026 00:00:00 GMT"}, "Sun, 27 Dec 2026 00:00:00 GMT"),
+        ({"ETag": "one"}, None),
         ({"ETag": None}, None),
+        ({"ETag": None, "Last-Modified": NOW}, None),
+        ({"ETag": None, "Last-Modified": "yesterday"}, None),
     ],
-    ids=["weak-etag", "date", "nothing"],
+    ids=["etag", "weak-etag-and-date", "date", "weak-etag", "bad-etag", "nothing", "just-changed", "bad-date"],
 )
-def test_the_validator_that_is_offered_is_the_one_that_is_sent(host, headers, sent):
+def test_only_a_host_that_can_say_the_file_is_unchanged_is_asked_to_go_on(host, monkeypatch, headers, validator):
+    monkeypatch.setattr(BaseHTTPRequestHandler, "date_time_string", lambda _self: NOW)
     host.script = [{"cut": CUT, "headers": headers}, {"headers": headers}]
 
-    assert _fetch(host) == BODY
-    assert host.if_ranges == [None, sent]
+    if validator is None:
+        with pytest.raises(requests.exceptions.ChunkedEncodingError):
+            _fetch(host)
+        assert host.if_ranges == [None]
+    else:
+        assert _fetch(host) == BODY
+        assert host.if_ranges == [None, validator]
 
 
-def test_a_host_that_goes_silent_gets_one_more_request(host):
-    host.script = [{"cut": CUT, "stall": True}, {"cut": 10_000, "stall": True}]
+def test_an_answer_that_never_ends_is_cut_off(host):
+    endless = {"chunked": True, "body": lambda start: BODY[start:] + bytes(20_000_000)}
+    host.script = [{"cut": CUT}, endless]
+    received = 0
+
+    with requests.Session() as session, pytest.raises(requests.exceptions.ChunkedEncodingError):
+        response = session.get(host.url, stream=True, timeout=10)
+        for chunk in remote_artifacts.resumable_chunks(session, response, 1024, timeout=10):
+            received += len(chunk)
+
+    assert received <= SIZE
+
+
+def test_a_drop_before_the_first_bytes_leaves_nothing_to_compare_and_is_not_resumed(host):
+    host.script = [{"cut": 0}, {}]
+
+    with pytest.raises(requests.exceptions.ChunkedEncodingError):
+        _fetch(host)
+
+    assert host.ranges == [None]
+
+
+def test_a_new_date_ends_the_download(host):
+    host.script = [
+        {"cut": CUT, "headers": {"ETag": None, "Last-Modified": OLD}},
+        {"headers": {"ETag": None, "Last-Modified": NOW}},
+    ]
+
+    with pytest.raises(requests.exceptions.ChunkedEncodingError):
+        _fetch(host)
+
+
+def test_a_caller_that_checks_the_file_itself_needs_no_validator(host):
+    host.script = [{"cut": CUT, "headers": {"ETag": None}}, {"headers": {"ETag": None}}]
+
+    assert _fetch(host, verified=True) == BODY
+    assert host.if_ranges == [None, None]
+
+
+def test_a_host_that_goes_silent_is_not_asked_again(host):
+    host.script = [{"cut": CUT, "stall": True}]
 
     with pytest.raises(requests.exceptions.ConnectionError):
         _fetch(host, timeout=0.3)
 
-    assert len(host.ranges) == 2
+    assert host.ranges == [None]
 
 
 def test_a_host_that_does_not_answer_the_request_for_the_rest_is_not_asked_again(host):

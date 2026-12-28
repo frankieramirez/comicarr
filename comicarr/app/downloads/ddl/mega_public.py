@@ -217,7 +217,8 @@ def download(info, destination, progress=None, session=None):
                 raise MegaDownloadError("over_quota", "Mega transfer quota exceeded (HTTP 509)")
             response.raise_for_status()
             with open(partial, "wb") as handle:
-                for block in resumable_chunks(session, response, READ_SIZE, timeout=TIMEOUT_SECONDS):
+                # The meta-MAC below covers the whole file, so no validator is needed.
+                for block in resumable_chunks(session, response, READ_SIZE, verified=True, timeout=TIMEOUT_SECONDS):
                     plain = decryptor.update(block)
                     mac.update(plain)
                     handle.write(plain)
