@@ -38,6 +38,7 @@ from comicarr.app.common.remote_artifacts import (
     ensure_path_within_directory,
     extract_zip_atomically,
     resolve_remote_artifact_path,
+    resumable_chunks,
     safe_remote_filename,
     write_chunks_atomically,
 )
@@ -1275,7 +1276,10 @@ class GC(object):
                     if os.path.exists(dst_path):
                         logger.fdebug("%s already exists - replacing it after the download completes" % dst_path)
 
-                    write_chunks_atomically(dst_path, t.iter_content(chunk_size=1024))
+                    chunks = resumable_chunks(
+                        self.session, t, 1024, verify=True, headers=self.headers, timeout=(30, 30)
+                    )
+                    write_chunks_atomically(dst_path, chunks)
             return self.zip_zip(id, dst_path, filename)
 
         except requests.exceptions.Timeout as e:
