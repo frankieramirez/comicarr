@@ -1750,7 +1750,7 @@ def updateComicLocation():
 
 def publisher_recency_days(publisher):
     """How long a series stays on the weekly watchlist after its latest issue."""
-    name = publisher.lower()
+    name = (publisher or "").lower()
     if any(major in name for major in ("marvel", "dc", "darkhorse")):
         return runtime.current().config.BIGGIE_PUB
     return runtime.current().config.INDIE_PUB
