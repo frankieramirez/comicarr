@@ -87,6 +87,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(failures, "_unreachable", {})
     monkeypatch.setattr(fast_start, "_paces", {})
     monkeypatch.setattr(fast_start, "_steady_until", 0)
+    monkeypatch.setattr(fast_start, "_backlog_resumed", False)
     monkeypatch.setattr(
         service, "filers", types.SimpleNamespace(FileHandlers=lambda **_: types.SimpleNamespace(walk_the_walk=_no_file))
     )
@@ -426,6 +427,20 @@ def test_an_indexer_that_is_always_down_is_given_up(paced):
 
     assert _states(items) == ["no_match"] * 3
     assert sum(item["attempt_count"] for item in items) <= 8
+
+
+@pytest.mark.parametrize("answer", [REFUSED, LIMITED])
+def test_after_a_restart_a_new_search_does_not_wait_for_hours(paced, answer):
+    """The old backlog is done, so there is no lead over the search delay to wait off."""
+    paced.use(one=NOTHING, two=NOTHING)
+    paced.run("before")
+    fast_start._paces.clear()
+    paced.clock += 60
+    began = paced.clock
+    paced.use(one=answer, two=NOTHING)
+
+    assert _states(paced.run("after")) == ["no_match"] * 3
+    assert paced.clock - began < 3600
 
 
 class _WhileHolding(_UntilEmpty):
