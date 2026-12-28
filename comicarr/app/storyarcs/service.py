@@ -415,17 +415,32 @@ def add_arc(params):
     The arc search page posted here for a long time with no route behind it,
     so adding an arc always failed (#1503).
     """
+    from comicarr.app.search import mb
+
     cvarcid = str(params.get("cvarcid") or params.get("arcid") or "").strip()
     name = str(params.get("storyarcname") or "").strip()
     arclist = str(params.get("arclist") or "").strip()
     if not cvarcid or not name:
         return {"success": False, "error": "Story arc ID and name are required"}
+    # Search does not know which arcs are tracked. A refresh keeps their issues
+    # as they are; a second add would list each issue twice.
+    tracked = arc_queries.get_arc_id_by_comicvine_id(cvarcid)
+    if tracked:
+        return refresh_arc(tracked)
+    if not arclist:
+        # Arc search results never carry the issue list; ComicVine gives it per arc.
+        arcinfo = mb.storyarcinfo(cvarcid)
+        if arcinfo is None:
+            return {"success": False, "error": "ComicVine did not return this story arc. Try again later."}
+        arclist = arcinfo["arclist"]
     if not arclist:
         return {"success": False, "error": "ComicVine lists no issues for this story arc"}
     try:
         issues = int(params.get("storyarcissues") or 0)
     except (TypeError, ValueError):
         issues = 0
+    # The worker reads no more issues than this count.
+    issues = issues or len(arclist.split("|"))
 
     start_background_thread(
         _add_story_arc,
@@ -711,7 +726,7 @@ def _add_story_arc(
                     {"IssueArcID": issarc["IssueArcID"], "IssueID": issarc["IssueID"], "Manual": issarc["Manual"]}
                 )
             arcinfo = mb.storyarcinfo(cvarcid)
-            if len(arcinfo) > 1:
+            if arcinfo:
                 arclist = arcinfo["arclist"]
             else:
                 logger.warn(module + " Unable to retrieve issue details at this time. Something is probably wrong.")
@@ -830,7 +845,7 @@ def _add_story_arc(
                         break
 
             if st_issueid is None:
-                st_issueid = str(storyarcid) + "_" + str(random.randint(1000, 9999))
+                st_issueid = str(storyarcid) + "_" + issid
             issnum = arcval["Issue_Number"]
             issdate = str(arcval["Issue_Date"])
             digitaldate = str(arcval["Digital_Date"])
