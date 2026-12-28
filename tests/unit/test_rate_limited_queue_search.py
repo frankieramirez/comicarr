@@ -36,6 +36,11 @@ EMPTY = b'<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>'
 DAILY_LIMIT = b'<?xml version="1.0"?><error code="910" description="API limit"/>'
 
 
+def _error(code, description=None):
+    text = "" if description is None else ' description="%s"' % description
+    return (200, ('<?xml version="1.0"?><error code="%s"%s/>' % (code, text)).encode())
+
+
 class Config:
     """Real values for what these paths branch on; False for everything else."""
 
@@ -90,6 +95,8 @@ def world(tmp_path, monkeypatch):
         host = urlparse(url).hostname
         state.calls.append(host)
         answer = state.answers[host]
+        if isinstance(answer, list):
+            answer = answer.pop(0) if len(answer) > 1 else answer[0]
         if isinstance(answer, Exception):
             raise answer
         response = requests.Response()
@@ -227,9 +234,91 @@ def test_a_daily_limit_answer_is_a_rate_limit(world):
     assert _states(world.run("daily")) == ["blocked"] * 3
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _error(500, "Request limit reached"),
+        _error(500, "Request limit reached (101/100)"),
+        _error(500, "You have reached the daily API limit"),
+        _error(500),
+        _error(429, "Too Many Requests"),
+    ],
+)
+def test_a_request_limit_in_the_body_is_a_rate_limit(world, answer):
+    world.use(one=answer)
+
+    items = world.run("limit")
+
+    assert _states(items) == ["blocked"] * 3
+    assert {item["reason"] for item in items} == {search.RATE_LIMITED_REASON}
+
+
+def test_a_request_limit_without_retry_after_does_not_use_up_the_queue(world):
+    """The searches after the one that was refused still ask, so they find the limit lifted."""
+    world.use(one=_error(500, "Request limit reached"))
+    assert _states(world.run("limited")) == ["blocked"] * 3
+
+    asked = len(world.calls) // 3
+    world.use(one=[_error(500, "Request limit reached")] * asked + [NOTHING])
+
+    assert _states(world.run("lifted")) == ["blocked", "no_match", "no_match"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _error(501, "Download limit reached"),
+        _error(500, "Download limit reached"),
+        _error(500, "Daily API grab limit reached"),
+        _error(500, "Internal server error"),
+        _error(500, "Time limit exceeded"),
+        _error(100, "Incorrect user credentials"),
+        _error(201, "Incorrect parameter: request limit"),
+        _error(900, "Unknown error"),
+    ],
+)
+def test_other_errors_in_the_body_do_not_stop_searches(world, answer):
+    world.use(one=answer)
+
+    assert _states(world.run("error")) == ["no_match"] * 3
+    assert world.calls.count("one.example") >= 3
+
+
 def test_the_issue_page_keeps_the_last_search_that_reached_an_indexer(world):
     world.use(one=LIMITED)
 
     world.run("limited")
 
     assert search_history.read("i2") is None
+
+
+REFUSED = requests.exceptions.ConnectionError("Connection refused")
+
+
+def test_a_search_that_no_indexer_may_answer_is_blocked_once_not_no_match(world):
+    """The RSS check blocks an indexer under its own name, and the queue then skips it."""
+    world.use(one=NOTHING, two=NOTHING)
+    service.disable_provider("one.example", "down")
+
+    assert _states(world.run("one-left")) == ["no_match"] * 3
+    assert set(world.calls) == {"two.example"}
+    saved = search_history.read("i2")
+
+    service.disable_provider("two.example", "down")
+    items = world.run("none-left")
+
+    assert _states(items) == ["blocked"] * 3
+    assert {item["reason"] for item in items} == {search.PROVIDERS_BLOCKED_REASON}
+    assert [item["attempt_count"] for item in items] == [1, 1, 1]
+    assert world.calls == []
+    assert search_history.read("i2") == saved
+
+
+def test_queued_searches_ask_a_dead_indexer_again_as_before(world):
+    world.use(one=REFUSED, two=NOTHING)
+    world.run("refused")
+    assert [entry["site"] for entry in runtime.current().provider_blocklist] == ["one.example (newznab)"]
+    failures.clear()
+
+    assert _states(world.run("later")) == ["no_match"] * 3
+    assert world.calls.count("one.example") == 1

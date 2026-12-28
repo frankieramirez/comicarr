@@ -16,10 +16,14 @@ EXDEV hardlink drop to copy and the softlink OSError drop to copy.
 
 import errno
 import os
+import shutil
+import struct
+import sys
 from unittest.mock import patch
 
 import pytest
 
+from comicarr.app.common import placement
 from comicarr.app.common.placement import (
     OnExisting,
     Outcome,
@@ -387,6 +391,7 @@ class TestFallbacks:
 
         with (
             patch("comicarr.app.common.placement.os.link", side_effect=OSError(errno.EXDEV, "cross-device")),
+            patch("comicarr.app.common.placement._cloned", return_value=False),
             patch("comicarr.app.common.placement.shutil.copy", side_effect=OSError("disk full")),
         ):
             with pytest.raises(PlacementError):
@@ -514,7 +519,10 @@ class TestDisplace:
         with open(destination, "wb") as handle:
             handle.write(b"the copy the operator already had")
 
-        with patch("comicarr.app.common.placement.shutil.copy", side_effect=OSError("disk full")):
+        with (
+            patch("comicarr.app.common.placement._cloned", return_value=False),
+            patch("comicarr.app.common.placement.shutil.copy", side_effect=OSError("disk full")),
+        ):
             with pytest.raises(PlacementError):
                 place(
                     source,
@@ -803,3 +811,140 @@ class TestDestinationIsAlreadyTheSource:
 
         assert result.outcome is Outcome.ALREADY_PLACED
         assert os.path.exists(source) and os.path.exists(destination)
+
+
+# ---------------------------------------------------------------------------
+# Sharing blocks across two mounts of one filesystem
+# ---------------------------------------------------------------------------
+
+
+def _cross_device(*_args, **_kwargs):
+    raise OSError(errno.EXDEV, "cross-device")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux is asked to share blocks")
+class TestSharedBlocks:
+    """Two Docker volumes on one Btrfs or XFS disk: no rename, no hardlink, but a clone.
+
+    `ioctl` stands in for the filesystem, so the cases run on any disk.
+    """
+
+    @pytest.fixture
+    def volumes(self, paths):
+        source, destination = paths
+        with open(source, "wb") as handle:
+            handle.write(os.urandom(300_001))
+        os.chmod(source, 0o640)
+        os.utime(source, (1_000_000_000, 1_000_000_000))
+        real_link = os.link
+
+        def link(src, dst):
+            if os.path.dirname(src) != os.path.dirname(dst):
+                _cross_device()
+            real_link(src, dst)
+
+        with (
+            patch.object(placement.os, "link", link),
+            patch.object(placement.os, "rename", _cross_device),
+        ):
+            yield source, destination
+
+    @staticmethod
+    def _filesystem(share=1.0, before=None):
+        """A filesystem that clones the stated length, or only a `share` of it."""
+
+        def ioctl(target, request, argument):
+            assert request == 0x4020940D
+            source, start, length, offset = struct.unpack("=qQQQ", argument)
+            assert start == offset == 0
+            if before:
+                before()
+            os.pwrite(target.fileno(), os.pread(source, int(length * share), 0), 0)
+
+        return patch.object(placement.fcntl, "ioctl", side_effect=ioctl)
+
+    @pytest.mark.parametrize("policy", (OnExisting.UNGUARDED, OnExisting.DISPLACE, OnExisting.REFUSE))
+    @pytest.mark.parametrize("mode", ("copy", "move", "hardlink"))
+    def test_no_byte_is_copied_when_the_filesystem_shares_them(self, volumes, mode, policy):
+        source, destination = volumes
+        payload = open(source, "rb").read()
+
+        with (
+            self._filesystem() as ioctl,
+            patch.object(placement.shutil, "copyfile", side_effect=AssertionError("copied the bytes")),
+        ):
+            result = place(source, destination, Purpose.SERIES, on_existing=policy, config=FakeConfig(mode))
+
+        assert ioctl.call_count == 1
+        assert result.effective_mode == ("move" if mode == "move" else "copy")
+        assert os.path.exists(source) is (mode != "move")
+        assert open(destination, "rb").read() == payload
+        assert os.stat(destination).st_mode & 0o777 == 0o640
+        assert os.listdir(os.path.dirname(destination)) == [os.path.basename(destination)]
+        if mode == "move":
+            assert os.stat(destination).st_mtime == 1_000_000_000
+
+    @pytest.mark.parametrize(
+        "code", (errno.EXDEV, errno.EOPNOTSUPP, errno.EINVAL, errno.EPERM, errno.ENOSPC, errno.EIO)
+    )
+    @pytest.mark.parametrize("mode", ("copy", "move", "hardlink"))
+    def test_a_refusal_copies_the_bytes_as_before(self, volumes, mode, code):
+        source, destination = volumes
+        payload = open(source, "rb").read()
+
+        with patch.object(placement.fcntl, "ioctl", side_effect=OSError(code, "refused")):
+            place(source, destination, Purpose.SERIES, on_existing=OnExisting.UNGUARDED, config=FakeConfig(mode))
+
+        assert open(destination, "rb").read() == payload
+
+    @pytest.mark.parametrize("share", (0, 0.5))
+    def test_a_short_clone_reported_as_a_success_is_not_believed(self, volumes, share):
+        source, destination = volumes
+        payload = open(source, "rb").read()
+
+        with self._filesystem(share):
+            place(source, destination, Purpose.SERIES, on_existing=OnExisting.UNGUARDED, config=FakeConfig("move"))
+
+        assert not os.path.exists(source)
+        assert open(destination, "rb").read() == payload
+
+    def test_a_source_that_grows_meanwhile_is_copied_to_its_new_end(self, volumes):
+        source, destination = volumes
+
+        def grow():
+            with open(source, "ab") as handle:
+                handle.write(b"the last page")
+
+        with self._filesystem(before=grow):
+            place(source, destination, Purpose.SERIES, on_existing=OnExisting.UNGUARDED, config=FakeConfig("copy"))
+
+        assert open(destination, "rb").read() == open(source, "rb").read()
+        assert open(destination, "rb").read().endswith(b"the last page")
+
+    def test_a_shorter_file_replaces_a_longer_one_completely(self, volumes):
+        source, destination = volumes
+        with open(destination, "wb") as handle:
+            handle.write(b"x" * 900_000)
+
+        with self._filesystem():
+            place(source, destination, Purpose.SERIES, on_existing=OnExisting.UNGUARDED, config=FakeConfig("copy"))
+
+        assert open(destination, "rb").read() == open(source, "rb").read()
+
+    def test_a_destination_that_is_the_source_keeps_its_bytes(self, volumes):
+        source, destination = volumes
+        payload = open(source, "rb").read()
+        os.symlink(source, destination)
+
+        with self._filesystem() as ioctl, pytest.raises(shutil.SameFileError):
+            placement._copy2(source, destination)
+
+        ioctl.assert_not_called()
+        assert open(source, "rb").read() == payload
+
+    def test_a_named_pipe_is_not_waited_for(self, volumes):
+        source, destination = volumes
+        os.mkfifo(destination)
+
+        with pytest.raises(shutil.SpecialFileError):
+            placement._copy2(source, destination)

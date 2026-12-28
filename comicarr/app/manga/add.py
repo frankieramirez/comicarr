@@ -298,7 +298,7 @@ def _manga_series_folder(manga_dest, manga_name, manga_year):
     return formatted_path
 
 
-def add_mangadex(mangaid, imported=None, calledfrom=None, location=None):
+def add_mangadex(mangaid, imported=None, calledfrom=None, location=None, announce=False):
     """
     Add a manga from MangaDex to the database.
 
@@ -426,7 +426,12 @@ def add_mangadex(mangaid, imported=None, calledfrom=None, location=None):
     if alt_titles:
         comic_values["AlternateSearch"] = "##".join(alt_titles[:5])
 
+    # Stored once the cover is here: from ComicImageURL on, an open page would
+    # download the same cover a second time.
+    cover_values = {column: comic_values.pop(column) for column in ("ComicImage", "ComicImageURL")}
     db.upsert("comics", comic_values, controlValueDict)
+    if announce and dbmanga is None:
+        emit_add_activity("started", mangaid, comicname=manga_name)
 
     cover_url = manga.get("cover_url")
     if cover_url:
@@ -435,13 +440,12 @@ def add_mangadex(mangaid, imported=None, calledfrom=None, location=None):
             if covercheck["status"] == "retry":
                 logger.info("[MANGADEX] Retrying alternate cover image for: %s" % manga_name)
             elif covercheck["status"] == "success":
-                db.upsert(
-                    "comics",
-                    {"ComicImage": common_strings.replacetheslash(os.path.join("cache", str(mangaid) + ".jpg"))},
-                    controlValueDict,
+                cover_values["ComicImage"] = common_strings.replacetheslash(
+                    os.path.join("cache", str(mangaid) + ".jpg")
                 )
         except Exception as e:
             logger.warn("[MANGADEX] Failed to cache cover for %s: %s" % (manga_name, e))
+    db.upsert("comics", cover_values, controlValueDict)
 
     _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, None, controlValueDict)
 
@@ -453,7 +457,7 @@ def add_mangadex(mangaid, imported=None, calledfrom=None, location=None):
     return {"status": "complete", "comicid": mangaid, "comicname": manga_name, "content_type": "manga"}
 
 
-def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None):
+def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None, announce=False):
     """Add a manga from MyAnimeList to the database, with chapters from MangaDex.
 
     1. Fetch metadata from MAL (title, images, synopsis, status, authors)
@@ -602,7 +606,12 @@ def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None):
     if alt_titles:
         comic_values["AlternateSearch"] = "##".join(alt_titles[:5])
 
+    # Stored once the cover is here: from ComicImageURL on, an open page would
+    # download the same cover a second time.
+    cover_values = {column: comic_values.pop(column) for column in ("ComicImage", "ComicImageURL")}
     db.upsert("comics", comic_values, controlValueDict)
+    if announce and dbmanga is None:
+        emit_add_activity("started", mangaid, comicname=manga_name)
 
     cover_url = manga.get("cover_url")
     if cover_url:
@@ -611,13 +620,12 @@ def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None):
             if covercheck["status"] == "retry":
                 logger.info("[MAL] Retrying alternate cover image for: %s" % manga_name)
             elif covercheck["status"] == "success":
-                db.upsert(
-                    "comics",
-                    {"ComicImage": common_strings.replacetheslash(os.path.join("cache", str(mangaid) + ".jpg"))},
-                    controlValueDict,
+                cover_values["ComicImage"] = common_strings.replacetheslash(
+                    os.path.join("cache", str(mangaid) + ".jpg")
                 )
         except Exception as e:
             logger.warn("[MAL] Failed to cache cover for %s: %s" % (manga_name, e))
+    db.upsert("comics", cover_values, controlValueDict)
 
     mal_num_chapters = manga.get("last_chapter")
     _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapters, controlValueDict)

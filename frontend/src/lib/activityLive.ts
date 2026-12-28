@@ -74,6 +74,11 @@ export function parseActivityEvent(
  */
 export function collateralKeys(event: TimelineEvent): string[][] {
   if (event.subject_type === "series") {
+    // The page that opens now is the only one with news: the library waits for
+    // the cover, and an <img> that failed once does not try again.
+    if (event.activity === "add" && event.status === "started") {
+      return [["series", event.subject_id]];
+    }
     return [["series"], ["series", event.subject_id], ["wanted"]];
   }
   if (event.subject_type === "arc") {
@@ -111,18 +116,26 @@ export function openTrouble(events: TimelineEvent[]): TimelineEvent | null {
   );
 }
 
+const ADD_OUTCOMES: Partial<Record<string, ComicAddedDetail["status"]>> = {
+  started: "started",
+  succeeded: "success",
+  failed: "failure",
+};
+
 /**
  * Detail for the `comic-added` window event the search cards await to settle
- * their add button. Only a *completed* series add resolves a card, so
- * in-progress and non-series narration stays silent.
+ * their add button. Non-series narration stays silent, and so does a `started`
+ * with an actor: that one is written when the add is queued, before the series
+ * has a page.
  */
 export function comicAddedDetail(event: TimelineEvent): string | null {
   if (event.activity !== "add" || event.subject_type !== "series") return null;
-  if (event.status !== "succeeded" && event.status !== "failed") return null;
+  const status = ADD_OUTCOMES[event.status];
+  if (!status || (status === "started" && event.actor)) return null;
   const detail: ComicAddedDetail = {
     comicid: event.subject_id,
     comicname: event.subject_label,
-    status: event.status === "succeeded" ? "success" : "failure",
+    status,
     message: sentenceFor(event),
   };
   return JSON.stringify(detail);

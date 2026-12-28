@@ -38,10 +38,11 @@ from comicarr.app.common.remote_artifacts import (
     ensure_path_within_directory,
     extract_zip_atomically,
     resolve_remote_artifact_path,
+    resumable_chunks,
     safe_remote_filename,
     write_chunks_atomically,
 )
-from comicarr.app.core import db, logger, runtime
+from comicarr.app.core import db, logger, pacing, runtime
 from comicarr.app.downloads.ddl_commands import DDLCommand, DDLCommandError
 from comicarr.app.downloads.silent_hosts import note_failure
 from comicarr.app.library import directories
@@ -228,7 +229,7 @@ class GC(object):
                     logger.fdebug("verified_matches: %s" % (verified_matches,))
                     break
                 logger.fdebug("sleep...%s%s" % (runtime.current().config.DDL_QUERY_DELAY, "s"))
-                time.sleep(runtime.current().config.DDL_QUERY_DELAY)
+                pacing.wait(runtime.current().config.DDL_QUERY_DELAY)
 
         except requests.exceptions.Timeout as e:
             logger.warn("Timeout occured fetching data from DDL: %s" % e)
@@ -301,7 +302,7 @@ class GC(object):
                     "[PROVIDER-SEARCH-DELAY][DDL] Waiting %s seconds before we fetch a search page again..."
                     % (pause_the_search - int(diff))
                 )
-                time.sleep(pause_the_search - int(diff))
+                pacing.wait(pause_the_search - int(diff))
             else:
                 logger.fdebug(
                     "[PROVIDER-SEARCH-DELAY][DDL] Last search page fetch took place %s seconds ago. We're clear..."
@@ -1275,7 +1276,10 @@ class GC(object):
                     if os.path.exists(dst_path):
                         logger.fdebug("%s already exists - replacing it after the download completes" % dst_path)
 
-                    write_chunks_atomically(dst_path, t.iter_content(chunk_size=1024))
+                    chunks = resumable_chunks(
+                        self.session, t, 1024, verify=True, headers=self.headers, timeout=(30, 30)
+                    )
+                    write_chunks_atomically(dst_path, chunks)
             return self.zip_zip(id, dst_path, filename)
 
         except requests.exceptions.Timeout as e:

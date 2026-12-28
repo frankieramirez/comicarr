@@ -88,6 +88,32 @@ def test_rate_limited_indexer_is_skipped_until_deadline(indexer_env, monkeypatch
     assert len(calls) == 2
 
 
+@pytest.mark.parametrize("kind", ["torznab", "newznab"])
+@pytest.mark.parametrize("review", [False, True])
+def test_a_request_limit_in_the_body_keeps_its_retry_after(indexer_env, monkeypatch, kind, review):
+    calls, clock, get = indexer_env
+    failures = []
+    monkeypatch.setattr(search.progress, "report_provider_failure", lambda *failure: failures.append(failure))
+
+    def answer(url, **kwargs):
+        response = get(url, **kwargs)
+        response.status_code = 200
+        response._content = b'<?xml version="1.0"?><error code="500" description="Request limit reached"/>'
+        return response
+
+    monkeypatch.setattr(search, "get_http_session", lambda **kwargs: types.SimpleNamespace(get=answer))
+    assert run_indexer(kind, review=review)["rate_limited"] is True
+    assert failures == [
+        ("example (%s)" % kind, "rate_limited", "Request limit reached; provider cooldown for 70129 seconds.")
+    ]
+    clock[0] = 71128
+    assert run_indexer(kind, review=review)["rate_limited"] is True
+    assert len(calls) == 1
+    clock[0] = 71129
+    run_indexer(kind, review=review)
+    assert len(calls) == 2
+
+
 @pytest.mark.parametrize(
     ("header", "duration"),
     [("Thu, 01 Jan 1970 00:18:20 GMT", 100), (None, 60), ("broken", 60), ("-5", 60), ("9" * 400, 60)],

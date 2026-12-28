@@ -942,7 +942,7 @@ def reverse_the_pack_snatch(pack_id, comicid):
         "[REVERSE UNO] Reversal of issues marked as Snatched via pack download reversing due to invalid link retrieval.."
     )
     reverselist = [
-        issueid for issueid, packid in runtime.current().pack_issueids_dont_queue.items() if pack_id == packid
+        issueid for issueid, packid in dict(runtime.current().pack_issueids_dont_queue).items() if pack_id == packid
     ]
     # Only what is still Snatched: the issue that was searched for is Wanted again, others may be Downloaded by now.
     still_snatched = issues.c.IssueID.in_(reverselist) & (issues.c.Status == "Snatched")
@@ -1793,7 +1793,7 @@ def worker_main(queue):
                 entity_id=item.get("journal_release_key") or item.get("hash"),
             ) as lease:
                 controller.assert_lease_current(lease)
-                snstat = torrentinfo(torrent_hash=item["hash"], download=True)
+                snstat = torrentinfo(torrent_hash=item["hash"], download=True, waiting=_waiting_torrents(queue))
                 delay = _handle_torrent_monitor_result(item, snstat)
                 item.pop("_maintenance_retry_attempt", None)
         except MaintenanceBlocked:
@@ -1812,9 +1812,41 @@ def worker_main(queue):
             else:
                 _record_poison_monitor_item("torrent", item, e)
             continue
+        if snstat.get("completed"):
+            item["_had_early_turn"] = True
+        if snstat.get("finished_waiting"):
+            _bring_forward_finished(queue, snstat["finished_waiting"])
         if delay is not None:
             queue.put(item)
             time.sleep(delay)
+
+
+def _waiting_torrents(queue):
+    """Hashes in ``queue`` that may still go before their turn, in lower case."""
+    with queue.mutex:
+        waiting = [work for work in queue.queue if isinstance(work, dict) and not work.get("_had_early_turn")]
+    hashes = {str(work.get("hash")).lower() for work in waiting}
+    return sorted(torrent_hash for torrent_hash in hashes if len(torrent_hash) == 40)
+
+
+def _bring_forward_finished(queue, finished):
+    """Move the torrents that the client showed as finished to the front of ``queue``.
+
+    Each gets one early turn, so a client that is wrong about a torrent cannot
+    hold up the others, and a finished one that is sent round again, as when
+    its script did not find the file yet, waits its turn as before.
+    """
+    first, rest = [], []
+    with queue.mutex:
+        if not all(isinstance(work, dict) for work in queue.queue):
+            return  # Shutting down.
+        for work in queue.queue:
+            early = str(work.get("hash")).lower() in finished and not work.get("_had_early_turn")
+            if early:
+                work["_had_early_turn"] = True
+            (first if early else rest).append(work)
+        queue.queue.clear()
+        queue.queue.extend(first + rest)
 
 
 def _handle_torrent_monitor_result(item, snstat):

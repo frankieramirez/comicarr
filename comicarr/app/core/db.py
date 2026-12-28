@@ -25,15 +25,29 @@ queries with :param_N named parameters.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
 import time
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, create_engine, event, func, literal_column, text
+from sqlalchemy import (
+    BigInteger,
+    Integer,
+    String,
+    Text,
+    and_,
+    create_engine,
+    event,
+    func,
+    literal_column,
+    or_,
+    select,
+    text,
+)
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -157,6 +171,56 @@ def select_all(stmt):
     with get_engine().connect() as conn:
         result = conn.execute(stmt)
         return [dict(row._mapping) for row in result]
+
+
+def select_all_at_once(stmt):
+    """``select_all`` for the lists a page shows. See :func:`fetch_at_once`."""
+    with get_engine().connect() as conn:
+        return fetch_at_once(conn, stmt)
+
+
+def fetch_at_once(conn, stmt):
+    """Return every row as a dict, like ``select_all``, with one wait for the interpreter lock.
+
+    The SQLite driver gives the interpreter lock up for each row it steps to.
+    While another thread computes, each step can then wait 5 ms to get it back,
+    which is two seconds for a list of 400 rows. Here SQLite hands over the whole
+    list as one JSON row. Building that query costs up to a millisecond, so a
+    lookup of a few rows is better off with ``select_all``.
+    """
+    rows = _fetch_packed(conn, stmt) if conn.dialect.name == "sqlite" else None
+    if rows is None:
+        rows = [dict(row._mapping) for row in conn.execute(stmt)]
+    return rows
+
+
+def _fetch_packed(conn, stmt):
+    """Read ``stmt`` as one JSON row, or return None when JSON cannot carry its values exactly."""
+    if not stmt._order_by_clauses and stmt._limit_clause is None:
+        # An ORDER BY or a LIMIT keeps SQLite from merging the statement into the
+        # query around it, so the rows come in the order the statement gives alone.
+        stmt = stmt.limit(literal_column("-1"))
+    inner = stmt.subquery()
+    columns = list(inner.c)
+    if not all(type(column.type) in (String, Text, Integer, BigInteger) for column in columns):
+        return None
+    # Newer SQLite versions read some BLOBs as JSON instead of refusing them.
+    has_blob = func.max(or_(*(func.typeof(column) == literal_column("'blob'") for column in columns)))
+    packed = select(func.json_group_array(func.json_array(*columns)), has_blob).select_from(inner)
+    try:
+        text_rows, blob = conn.execute(packed).one()
+        if blob:
+            return None
+        values = json.loads(text_rows, parse_float=_refuse_number)
+    except (DBAPIError, ValueError):
+        return None
+    names = [column.name for column in columns]
+    return [dict(zip(names, row, strict=True)) for row in values]
+
+
+def _refuse_number(number):
+    """A REAL loses digits in the JSON of some SQLite versions."""
+    raise ValueError(number)
 
 
 def select_one(stmt):

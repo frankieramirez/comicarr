@@ -15,9 +15,9 @@ import os
 import re
 import shutil
 import uuid
-import warnings
 from pathlib import Path
 
+from anyio import CapacityLimiter, to_thread
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from comicarr.app.core import logger, runtime
@@ -28,6 +28,9 @@ MAX_IMAGE_PIXELS = 40_000_000
 MAX_LONG_EDGE = 2048
 MAX_FILENAME_LENGTH = 120
 ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP"}
+
+# A decoded photo can take 160 MB.
+_one_at_a_time = CapacityLimiter(1)
 
 _UNSAFE_FILENAME_CHARS = re.compile(r'[\x00-\x1f\x7f"]')
 
@@ -55,65 +58,75 @@ def resolve_relative_path(relative_path):
     """
     expected_root = os.path.realpath(attachment_root())
     candidate = os.path.realpath(os.path.join(os.path.realpath(runtime.current().data_dir), relative_path))
-    if candidate != expected_root and not candidate.startswith(expected_root + os.sep):
+    if not candidate.startswith(expected_root + os.sep):
         raise InvalidChatImage("Invalid attachment path")
     return Path(candidate)
+
+
+def _normalize(raw):
+    """Check and shrink one upload in memory; return its WebP bytes, width and height."""
+    try:
+        with Image.open(io.BytesIO(raw)) as probe:
+            if probe.format not in ALLOWED_FORMATS:
+                raise InvalidChatImage("Only JPEG, PNG, and WebP images are supported")
+            if probe.width * probe.height > MAX_IMAGE_PIXELS:
+                raise InvalidChatImage("Image dimensions are too large")
+            if getattr(probe, "n_frames", 1) != 1:
+                raise InvalidChatImage("Animated images are not supported")
+            probe.verify()
+        with Image.open(io.BytesIO(raw)) as source:
+            source.seek(0)
+            image = ImageOps.exif_transpose(source)
+            image.load()
+            image.thumbnail((MAX_LONG_EDGE, MAX_LONG_EDGE), Image.Resampling.LANCZOS)
+            if image.mode not in ("RGB", "RGBA"):
+                image = image.convert("RGBA" if "transparency" in image.info else "RGB")
+            normalized = image.copy()
+    except InvalidChatImage:
+        raise
+    except Image.DecompressionBombError:
+        raise InvalidChatImage("Image dimensions are too large") from None
+    except (UnidentifiedImageError, OSError, SyntaxError, ValueError):
+        raise InvalidChatImage("Image is corrupt or unsupported") from None
+    webp = io.BytesIO()
+    normalized.save(webp, format="WEBP", quality=88, method=4, exif=b"")
+    return webp.getvalue(), normalized.width, normalized.height
 
 
 async def save_uploads(thread_id, uploads):
     if len(uploads) > MAX_IMAGES:
         raise InvalidChatImage("A maximum of 4 images is allowed")
 
-    saved = []
-    written = []
-    try:
-        for upload in uploads:
+    prepared = []
+    for upload in uploads:
+        async with _one_at_a_time:
             raw = await upload.read(MAX_IMAGE_BYTES + 1)
             if len(raw) > MAX_IMAGE_BYTES:
                 raise InvalidChatImage("Each image must be 10 MB or smaller")
             if not raw:
                 raise InvalidChatImage("Images must not be empty")
+            prepared.append((upload.filename, *await to_thread.run_sync(_normalize, raw)))
 
-            try:
-                with warnings.catch_warnings():
-                    warnings.simplefilter("error", Image.DecompressionBombWarning)
-                    with Image.open(io.BytesIO(raw)) as probe:
-                        if probe.format not in ALLOWED_FORMATS:
-                            raise InvalidChatImage("Only JPEG, PNG, and WebP images are supported")
-                        if probe.width * probe.height > MAX_IMAGE_PIXELS:
-                            raise InvalidChatImage("Image dimensions are too large")
-                        if getattr(probe, "n_frames", 1) != 1:
-                            raise InvalidChatImage("Animated images are not supported")
-                        probe.verify()
-                    with Image.open(io.BytesIO(raw)) as source:
-                        source.seek(0)
-                        image = ImageOps.exif_transpose(source)
-                        image.load()
-                        image.thumbnail((MAX_LONG_EDGE, MAX_LONG_EDGE), Image.Resampling.LANCZOS)
-                        if image.mode not in ("RGB", "RGBA"):
-                            image = image.convert("RGBA" if "transparency" in image.info else "RGB")
-                        normalized = image.copy()
-            except InvalidChatImage:
-                raise
-            except (Image.DecompressionBombError, Image.DecompressionBombWarning):
-                raise InvalidChatImage("Image dimensions are too large") from None
-            except (UnidentifiedImageError, OSError, SyntaxError, ValueError):
-                raise InvalidChatImage("Image is corrupt or unsupported") from None
-
+    # No await from here until the caller has stored the message: a client that
+    # leaves cannot separate the files from it, and no other request runs between.
+    saved = []
+    written = []
+    try:
+        for filename, webp, width, height in prepared:
             attachment_id = uuid.uuid4().hex
             relative_path = Path("chat_attachments") / thread_id / (attachment_id + ".webp")
             path = resolve_relative_path(str(relative_path))
             path.parent.mkdir(parents=True, exist_ok=True)
             written.append(str(relative_path))
-            normalized.save(path, format="WEBP", quality=88, method=4, exif=b"")
+            path.write_bytes(webp)
             saved.append(
                 {
                     "id": attachment_id,
-                    "filename": safe_filename(upload.filename),
+                    "filename": safe_filename(filename),
                     "media_type": "image/webp",
-                    "byte_size": path.stat().st_size,
-                    "width": normalized.width,
-                    "height": normalized.height,
+                    "byte_size": len(webp),
+                    "width": width,
+                    "height": height,
                     "relative_path": str(relative_path),
                 }
             )

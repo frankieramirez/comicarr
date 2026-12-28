@@ -1,6 +1,6 @@
 import { ph, plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
-import { useState } from "react";
+import { Component, createRef, useState, type ReactNode } from "react";
 import {
   Ban,
   CheckCircle2,
@@ -394,6 +394,44 @@ function ConfirmationDialog({
   );
 }
 
+interface HeldRow {
+  row: Element;
+  top: number;
+}
+
+/**
+ * The scrolling results. A provider that answers late can add rows above the
+ * ones already shown, so the row under the pointer, or the focused one, is
+ * scrolled back to where it was.
+ */
+class SteadyResults extends Component<{ children: ReactNode }> {
+  root = createRef<HTMLDivElement>();
+
+  getSnapshotBeforeUpdate(): HeldRow | null {
+    const row =
+      this.root.current?.querySelector("button:hover") ??
+      this.root.current?.querySelector("button:focus");
+    return row ? { row, top: row.getBoundingClientRect().top } : null;
+  }
+
+  componentDidUpdate(_props: unknown, _state: unknown, held: HeldRow | null) {
+    const root = this.root.current;
+    if (!root || !held || !root.contains(held.row)) return;
+    root.scrollTop += held.row.getBoundingClientRect().top - held.top;
+  }
+
+  render() {
+    return (
+      <div
+        ref={this.root}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 [overflow-anchor:none]"
+      >
+        {this.props.children}
+      </div>
+    );
+  }
+}
+
 export function ReleaseReviewSheet({
   issue,
   sessionId,
@@ -415,6 +453,10 @@ export function ReleaseReviewSheet({
     candidates.find((candidate) => candidate.state === "available") ??
     candidates[0] ??
     null;
+  // Later results can sort above this one: keep the choice that is on screen.
+  if (selected?.state === "available" && selected.candidate_id !== selectedId) {
+    setSelectedId(selected.candidate_id);
+  }
   const expired = isInteractiveSessionExpired(session.error);
   const active =
     !expired &&
@@ -489,7 +531,7 @@ export function ReleaseReviewSheet({
                         : t`Preparing search…`}
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
+          <SteadyResults>
             {expired ? (
               <div className="grid min-h-52 place-items-center text-center">
                 <div className="max-w-sm">
@@ -649,7 +691,7 @@ export function ReleaseReviewSheet({
                 </div>
               </section>
             ) : null}
-          </div>
+          </SteadyResults>
 
           <div className="shrink-0 border-t border-border bg-card p-4">
             <Button

@@ -214,7 +214,7 @@ def send_or_check(torrent_hash=None, filepath=None, check=False):
 
     torrent_info = client.get_torrent(torrent)
     if check:
-        return torrent_info
+        return {**torrent_info, "listed": client.conn.listed}
 
     if torrent_info["completed"]:
         logger.fdebug("Directory: %s" % torrent_info["folder"])
