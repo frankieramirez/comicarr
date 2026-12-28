@@ -239,10 +239,11 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
 
     if runtime.current().config.ANNUALS_ON:
         mult_ann_check = db.select_all(
-            select(annuals)
+            select(annuals.c.Int_IssueNumber)
             .where((annuals.c.ComicID == ComicID) & (annuals.c.Deleted != 1))
             .group_by(annuals.c.Int_IssueNumber)
             .having(func.count(annuals.c.Int_IssueNumber) > 1)
+            .order_by(annuals.c.Int_IssueNumber)
         )
 
         if len(mult_ann_check) == 0:

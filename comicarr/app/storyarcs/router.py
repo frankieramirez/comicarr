@@ -75,7 +75,7 @@ async def add_story_arc(request: Request):
     body = await request.json()
     if not isinstance(body, dict):
         return JSONResponse(status_code=400, content={"detail": "Expected a JSON object"})
-    result = arc_service.add_arc(body)
+    result = await asyncio.to_thread(arc_service.add_arc, body)
     if not result["success"]:
         return JSONResponse(status_code=400, content={"detail": result.get("error")})
     return result

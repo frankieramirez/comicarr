@@ -26,6 +26,7 @@ string removes it, and credits are added to the ones already there.
 
 from __future__ import annotations
 
+import contextlib
 import html
 import json
 import os
@@ -34,10 +35,13 @@ import shutil
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from datetime import datetime
 
 import rarfile
+
+from comicarr.app.common.solid_rar import unpack_once
 
 COMICINFO_MEMBER = "ComicInfo.xml"
 CBL_KEY = "ComicBookInfo/1.0"
@@ -357,8 +361,21 @@ def archive_kind(path):
     return None
 
 
+def is_rar_named_cbz(path):
+    """True for a rar that already has the name its .cbz conversion would take."""
+    return path.lower().endswith(".cbz") and archive_kind(path) == "rar"
+
+
 def _is_image(name):
     return name.lower().endswith(IMAGE_EXTENSIONS) and not os.path.basename(name).startswith(".")
+
+
+def _is_incompressible(member):
+    """True when its archive barely shrank ``member``, as with page images, so deflating it again is wasted work.
+
+    Storing such a member makes it at most about 5% larger.
+    """
+    return member.compress_size > 0.95 * member.file_size
 
 
 def page_count(path):
@@ -379,8 +396,13 @@ def rar_to_cbz(path):
             members = [m for m in source.infolist() if not m.is_dir()]
             if not any(_is_image(m.filename) for m in members):
                 raise NotAComicArchive(path)
-            for member in members:
-                dest.writestr(member.filename, source.read(member))
+            with contextlib.closing(unpack_once(source, path, members)) as unpacked:
+                for member in members:
+                    data = next(unpacked, None)
+                    if data is None:
+                        data = source.read(member)
+                    method = zipfile.ZIP_STORED if _is_incompressible(member) else zipfile.ZIP_DEFLATED
+                    dest.writestr(member.filename, data, compress_type=method)
     except (rarfile.Error, OSError, zipfile.BadZipFile) as e:
         if os.path.exists(partial):
             os.remove(partial)
@@ -415,6 +437,10 @@ def check_archive(path):
             bad = archive.testzip()
     except zipfile.BadZipFile as e:
         raise NotAComicArchive(str(e)) from e
+    except (zlib.error, EOFError, RuntimeError) as e:
+        # testzip() reports a bad checksum, but raises on compressed data it
+        # cannot unpack and on a member that needs a password.
+        raise CorruptArchive(str(e)) from e
     if bad is not None:
         raise CorruptArchive("CRC check failed for %s" % bad)
 
@@ -433,8 +459,12 @@ def write_tags(path, comicinfo=None, comment=None):
             for member in source.infolist():
                 if comicinfo is not None and member.filename.lower() == COMICINFO_MEMBER.lower():
                     continue
-                with source.open(member) as src, dest.open(member, "w") as out:
-                    shutil.copyfileobj(src, out)
+                with source.open(member) as src:
+                    # zipfile repeats a huge member's old zip64 sizes in its new header, so those must not change.
+                    if _is_incompressible(member) and member.file_size <= zipfile.ZIP64_LIMIT:
+                        member.compress_type = zipfile.ZIP_STORED
+                    with dest.open(member, "w") as out:
+                        shutil.copyfileobj(src, out)
             if comicinfo is not None:
                 dest.writestr(COMICINFO_MEMBER, comicinfo)
             dest.comment = source.comment if comment is None else comment

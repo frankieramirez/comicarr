@@ -10,8 +10,10 @@
 """OPDS feeds a reader app can walk: auth challenge, route links, paging (#1148)."""
 
 import io
+import os
 import threading
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from xml.etree import ElementTree
@@ -23,6 +25,7 @@ from sqlalchemy.pool import StaticPool
 
 from comicarr.app.core import db, encrypted, runtime, security
 from comicarr.app.core.tables import comics, issues, metadata, storyarcs
+from comicarr.app.opds import router as opds_router
 from comicarr.app.series import service as series_service
 from tests.query_count import count_statements
 
@@ -39,11 +42,11 @@ def _png():
     )
 
 
-def _cbz(path):
+def _cbz(path, pages=2):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("001.png", _png())
-        zf.writestr("002.png", _png())
+        for n in range(1, pages + 1):
+            zf.writestr("%03d.png" % n, _png())
     path.write_bytes(buf.getvalue())
 
 
@@ -77,6 +80,7 @@ def opds(monkeypatch, tmp_path):
         STORYARC_LOCATION=None,
     )
     monkeypatch.setattr(runtime.current(), "config", config, raising=False)
+    monkeypatch.setattr(runtime.current(), "opds_page_counts", {}, raising=False)
 
     with engine.begin() as conn:
         for comic_id, name, publisher in (("2914", "Star Wars", "DC & Vertigo"), ("5000", "Other", "Image")):
@@ -449,3 +453,89 @@ def test_issue_download_marks_it_read_on_the_reading_list(opds, monkeypatch):
     response = opds.get("/opds/issues/i1", auth=AUTH)
     assert response.status_code == 200
     assert marked == ["i1"]
+
+
+@pytest.fixture
+def opened(opds, monkeypatch):
+    """List the name of each comic a feed opens."""
+    names = []
+    open_archive = opds_router.open_archive
+
+    def counted(path):
+        names.append(os.path.basename(path))
+        return open_archive(path)
+
+    monkeypatch.setattr(opds_router, "open_archive", counted)
+    return names
+
+
+def _comic_file(n):
+    return os.path.join(runtime.current().config.COMIC_DIR, "Star Wars (1977)", "Star Wars 00%d.cbz" % n)
+
+
+def _page_counts(feed):
+    return [
+        link.get("{http://vaemendis.net/opds-pse/ns}count")
+        for link in feed.iter(ATOM + "link")
+        if "stream" in link.get("rel")
+    ]
+
+
+def test_a_feed_opens_a_comic_only_the_first_time_it_lists_it(opds, opened):
+    first, feed = _feed(opds, "/opds/comics/2914")
+    assert opened == ["Star Wars 003.cbz", "Star Wars 002.cbz"]
+    assert _page_counts(feed) == ["2", "2"]
+
+    again, _ = _feed(opds, "/opds/comics/2914")
+    assert again == first
+    assert len(opened) == 2
+
+
+@pytest.mark.parametrize("keep_modified_time", [False, True])
+def test_a_replaced_comic_gets_its_new_page_count(opds, opened, keep_modified_time):
+    _feed(opds, "/opds/comics/2914")
+    before = os.stat(_comic_file(3))
+    _cbz(Path(_comic_file(3)), pages=5)
+    if keep_modified_time:
+        os.utime(_comic_file(3), ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    _, feed = _feed(opds, "/opds/comics/2914")
+    assert _page_counts(feed) == ["5", "2"]
+    assert opened[2:] == ["Star Wars 003.cbz"]
+
+
+def test_a_comic_that_could_not_be_read_is_tried_again(opds, monkeypatch):
+    def unplugged(path):
+        raise OSError("Input/output error")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(opds_router, "open_archive", unplugged)
+        _, feed = _feed(opds, "/opds/comics/2914")
+        assert _page_counts(feed) == ["0", "0"]
+
+    _, feed = _feed(opds, "/opds/comics/2914")
+    assert _page_counts(feed) == ["2", "2"]
+
+
+def test_remembered_page_counts_are_bounded(opds, monkeypatch):
+    monkeypatch.setattr(opds_router, "_MAX_PAGE_COUNTS", 2)
+    for index in (0, 2, 0):
+        _, feed = _feed(opds, "/opds/comics/2914?index=%d" % index)
+        assert set(_page_counts(feed)) == {"2"}
+        assert len(runtime.current().opds_page_counts) <= 2
+
+
+def test_feeds_never_read_the_pages_of_the_comics_they_list(opds, monkeypatch):
+    with open(_comic_file(3), "wb") as f:
+        f.write(b"not a zip archive")
+    plain, _ = _feed(opds, "/opds/comics/2914")
+    runtime.current().opds_page_counts.clear()
+
+    read = []
+    monkeypatch.setattr(zipfile.ZipFile, "read", lambda self, name, pwd=None: read.append(name))
+    monkeypatch.setattr(runtime.current().config, "OPDS_METAINFO", True)
+    monkeypatch.setattr(runtime.current().config, "CACHE_DIR", ".", raising=False)
+    text, feed = _feed(opds, "/opds/comics/2914")
+    assert read == []
+    assert _page_counts(feed) == ["0", "2"]
+    assert text == plain
