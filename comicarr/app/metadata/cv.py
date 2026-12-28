@@ -171,6 +171,18 @@ def pulldetails(comicid, rtype, issueid=None, offset=1, arclist=None, comicidlis
             + "&field_list=name,id,start_year,publisher,description,deck,aliases,count_of_issues&offset="
             + str(offset)
         )
+    elif rtype == "volumes":
+        # The fields of a search result, see mb.pullsearch.
+        PULLURL = (
+            runtime.current().cv_url
+            + "volumes/?api_key="
+            + str(comicapi)
+            + "&format=xml&filter=id:"
+            + str(comicidlist)
+            + "&field_list=id,name,start_year,site_detail_url,count_of_issues,image,publisher,deck,description,first_issue,last_issue"
+            + "&offset="
+            + str(offset)
+        )
     elif rtype == "import":
         PULLURL = (
             runtime.current().cv_url

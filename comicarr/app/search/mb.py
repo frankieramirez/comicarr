@@ -700,6 +700,18 @@ def _first_text(dom, tag):
     return nodes[0].firstChild.wholeText.strip() if nodes and nodes[0].firstChild else ""
 
 
+def series_by_id(comicids):
+    """The rows a ComicVine search gives for up to 100 series, by ComicVine ID.
+
+    Empty when ComicVine does not answer.
+    """
+    dom = cv.pulldetails(None, "volumes", offset=0, comicidlist="|".join(comicids))
+    if dom is None:
+        return {}
+    rows = findComic("", "series", None, limit=_CV_PAGE_SIZE, page=dom)["results"]
+    return {row["comicid"]: row for row in rows}
+
+
 def _read_more(listing, limit, name, mode, issue, limityear, comicapi, comicquery):
     """Read more results into the listing. Returns an error text, or None."""
     seen_ids = listing.ids
