@@ -62,7 +62,14 @@ export class MockEventSource {
     this.onopen?.();
   }
 
+  /** The network drops: a browser would reconnect by itself. */
   fail() {
+    this.readyState = MockEventSource.CONNECTING;
+    this.onerror?.();
+  }
+
+  /** The server answers with an HTTP error: a browser gives up. */
+  refuse() {
     this.readyState = MockEventSource.CLOSED;
     this.onerror?.();
   }

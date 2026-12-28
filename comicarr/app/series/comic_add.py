@@ -743,7 +743,7 @@ def add_comic(
         )
         statbefore = next((dict(row._mapping) for row in conn.execute(stmt)), None)
 
-    logger.fdebug("issue: " + latestiss + " status before chk :" + str(statbefore["Status"]))
+    logger.fdebug("issue: " + latestiss + " status before chk :" + str((statbefore or {}).get("Status")))
     rescan.rescan_series(comicid)
 
     with db.get_engine().connect() as conn:
@@ -754,7 +754,7 @@ def add_comic(
         )
         statafter = next((dict(row._mapping) for row in conn.execute(stmt)), None)
 
-    logger.fdebug("issue: " + latestiss + " status after chk :" + str(statafter["Status"]))
+    logger.fdebug("issue: " + latestiss + " status after chk :" + str((statafter or {}).get("Status")))
 
     logger.fdebug("pullupd: " + str(pullupd))
     logger.fdebug("lastpubdate: " + str(lastpubdate))
@@ -1596,15 +1596,13 @@ def update_issue_data(
     if calledfrom == "weeklycheck":
         return weeklyissue_check
 
-    if issuedata or calledfrom == "dbupdate":
-        return {
-            "issuedata": issuedata,
-            "annualchk": annualchk,
-            "importantdates": importantdates,
-            "json_updated": True,
-            "nostatus": calledfrom == "dbupdate",
-        }
-    return importantdates
+    return {
+        "issuedata": issuedata,
+        "annualchk": annualchk,
+        "importantdates": importantdates,
+        "json_updated": True,
+        "nostatus": calledfrom == "dbupdate",
+    }
 
 
 def check_annuals(ComicName, SeriesYear, comicid, issuetype, issuechk, annualslist, series_status, keep_known=False):

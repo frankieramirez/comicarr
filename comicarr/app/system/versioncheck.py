@@ -17,25 +17,19 @@
 #  You should have received a copy of the GNU General Public License
 #  along with Comicarr.  If not, see <http://www.gnu.org/licenses/>.
 
-import calendar
-import datetime
 import os
 import platform
 import re
 import subprocess
 import tarfile
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
 import requests
-from sqlalchemy import select
 
-import comicarr
 from comicarr.app.common import app_version
-from comicarr.app.core import db, logger, runtime
-from comicarr.app.core.tables import jobhistory
+from comicarr.app.core import logger, runtime
 
 _VERSION_FIELDS = frozenset(
     {
@@ -816,24 +810,3 @@ def versionload(cli_values=None, carepackage_call=False):
     logger.info(
         "Version information: %s [%s]" % (runtime.current().config.GIT_BRANCH, runtime.current().current_version)
     )
-
-    if runtime.current().config.CHECK_GITHUB:
-        stmt = select(jobhistory.c.prev_run_timestamp).where(jobhistory.c.JobName == "Check Version")
-        with db.get_engine().connect() as conn:
-            chk_last = conn.execute(stmt).mappings().fetchone()
-        prev_run = False
-        if chk_last:
-            if chk_last["prev_run_timestamp"] is not None:
-                rd = datetime.datetime.utcfromtimestamp(chk_last["prev_run_timestamp"])
-                rd_mins = rd + datetime.timedelta(seconds=900)
-                rd_now = datetime.datetime.utcfromtimestamp(time.time())
-                if calendar.timegm(rd_mins.utctimetuple()) > calendar.timegm(rd_now.utctimetuple()):
-                    prev_run = True
-                    logger.info("[CHECK_GITHUB] Version check ran  < 15 minutes ago. Not running.")
-
-        if prev_run is False:
-            try:
-                ac = comicarr.versioncheckit.CheckVersion()
-                ac.run(scheduled_job=False)
-            except Exception as e:
-                logger.warn("[CHECK_GITHUB] Startup release check failed: %s" % e)

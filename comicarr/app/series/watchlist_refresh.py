@@ -23,6 +23,7 @@ import queue as queue_module
 import re
 import sys
 import time
+import traceback
 from collections.abc import Mapping
 
 from sqlalchemy import select
@@ -66,6 +67,7 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
         command_ledger = None
         run_id = None
         comicid = None
+        refreshing = False
         try:
             if item == "exit":
                 break
@@ -144,6 +146,7 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
                         % (queue.qsize() + 1, comicname, display_year, comicid)
                     )
                     worker_maintenance.assert_lease_current(lease)
+                    refreshing = True
                     refresh_series_list([comicid], calledfrom="refresh")
             if command_ledger and run_id:
                 command_ledger.record_outcome(run_id, "series", comicid, ItemOutcome.SUCCEEDED)
@@ -157,7 +160,12 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
                 continue
             if command_ledger and run_id and comicid is not None:
                 command_ledger.record_outcome(run_id, "series", comicid, ItemOutcome.FAILED, reason=str(e))
-            logger.error("[MASS-REFRESH] Refresh command failed; continuing worker: %s" % e)
+            logger.error(
+                "[MASS-REFRESH] Refresh command for %s failed; continuing worker: %s\n%s"
+                % (comicid, e, traceback.format_exc())
+            )
+            if refreshing:
+                _report_refresh_failed(comicid, comicname, seriesyear)
         finally:
             try:
                 queue.task_done()
