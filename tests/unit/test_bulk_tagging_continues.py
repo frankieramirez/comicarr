@@ -162,7 +162,13 @@ def test_the_activity_names_why_a_file_was_not_tagged(tmp_path, monkeypatch, con
     cache = tmp_path / "cache"
     cache.mkdir()
     config = SimpleNamespace(
-        CACHE_DIR=str(cache), CBR2CBZ_ONLY=False, CT_TAG_CBL=False, CT_TAG_CR=True, FILE_OPTS="move"
+        CACHE_DIR=str(cache),
+        CBR2CBZ_ONLY=False,
+        COMICVINE_API="key",
+        CT_CBZ_OVERWRITE=False,
+        CT_TAG_CBL=False,
+        CT_TAG_CR=True,
+        FILE_OPTS="move",
     )
     issue = dict.fromkeys(("ComicVersion", "AgeRating"), None) | COMIC
     issue |= {"IssueID": "1", "ComicLocation": str(tmp_path), "Location": original.name}
