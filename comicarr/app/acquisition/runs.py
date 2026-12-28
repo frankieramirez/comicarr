@@ -682,6 +682,36 @@ class RunLedger:
             )
         return True
 
+    def hand_off_recoveries(self, items, queue_priority):
+        """Count one crash-recovery re-drive for a batch of accepted items and record their handoff.
+
+        All or nothing: when an item is no longer accepted, or its run is
+        missing or of another kind, it raises and leaves every row as it was.
+        """
+        run_ids = {item["run_id"] for item in items}
+        now = _utcnow()
+        with self.engine.begin() as conn:
+            counted = conn.execute(
+                update(acquisition_run_items)
+                .where(acquisition_run_items.c.item_id.in_([item["item_id"] for item in items]))
+                .where(acquisition_run_items.c.state == ItemOutcome.ACCEPTED.value)
+                .values(
+                    recovery_count=acquisition_run_items.c.recovery_count + 1,
+                    queue_priority=str(queue_priority),
+                    dispatch_state=DispatchState.ACCEPTED.value,
+                    reason=None,
+                    updated_at=now,
+                )
+            ).rowcount
+            dispatched = conn.execute(
+                update(acquisition_runs)
+                .where(acquisition_runs.c.run_id.in_(run_ids))
+                .where(acquisition_runs.c.command_kind == items[0]["command_kind"])
+                .values(dispatch_state=DispatchState.ACCEPTED.value, updated_at=now)
+            ).rowcount
+            if (counted, dispatched) != (len(items), len(run_ids)):
+                raise ValueError("recoverable items changed before their batch could be handed off")
+
     def count_recovery_pending(self):
         """Non-terminal items that have already survived at least one restart.
 

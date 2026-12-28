@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import event, insert, select, update
 
 import comicarr
 from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController, ensure_acquisition_schema
@@ -24,7 +24,15 @@ from comicarr.app.acquisition.models import ItemOutcome
 from comicarr.app.acquisition.runs import ITEM_BATCH_SIZE, MAX_RECOVERY_ATTEMPTS, RunLedger
 from comicarr.app.core import lifecycle, runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
-from comicarr.app.core.tables import annuals, comics, issues, metadata
+from comicarr.app.core.tables import (
+    acquisition_run_items,
+    acquisition_runs,
+    activity_events,
+    annuals,
+    comics,
+    issues,
+    metadata,
+)
 from comicarr.app.manga import volumes
 from comicarr.app.search import service
 from comicarr.app.search.commands import (
@@ -272,6 +280,254 @@ def test_replay_quarantines_an_item_that_survives_the_bound(acquisition_ledger):
     assert item["state"] == ItemOutcome.QUARANTINED.value
     assert item["reason"] == "recovery_attempts_exhausted"
     assert acquisition_ledger.list_recoverable_items("search") == []
+
+
+def _accept_searches(ledger, run_id, issue_ids):
+    ledger.create_run(run_id, "search", "wanted_scan")
+    ledger.accept_items(
+        run_id,
+        [("issue", issue_id, {"comicid": "comic-1", "issueid": issue_id}, "routine") for issue_id in issue_ids],
+    )
+
+
+def _set_item(issue_id, **values):
+    with get_engine().begin() as conn:
+        conn.execute(
+            update(acquisition_run_items).where(acquisition_run_items.c.entity_id == issue_id).values(**values)
+        )
+
+
+def test_replay_of_a_mixed_backlog_keeps_queue_order_and_closes_only_finished_runs(acquisition_ledger):
+    _accept_searches(acquisition_ledger, "run-a", ["a1", "a2-spent", "a3-malformed", "a4-running"])
+    _accept_searches(acquisition_ledger, "run-b", ["b1-spent", "b2-spent"])
+    _accept_searches(acquisition_ledger, "run-c", ["c1"])
+    for issue_id in ("a2-spent", "b1-spent", "b2-spent"):
+        _set_item(issue_id, recovery_count=MAX_RECOVERY_ATTEMPTS)
+    _set_item("a3-malformed", payload_json='{"comicid": "comic-1"}')
+    assert acquisition_ledger.claim_item("run-a", "issue", "a4-running")
+    work = queue.Queue()
+
+    assert replay_search_obligations(work_queue=work, ledger=acquisition_ledger) == 3
+
+    assert [work.get_nowait()["issueid"] for _ in range(3)] == ["a1", "a4-running", "c1"]
+    assert work.empty()
+    items = {
+        item["entity_id"]: (item["state"], item["reason"], item["recovery_count"], item["queue_priority"])
+        for run_id in ("run-a", "run-b", "run-c")
+        for item in acquisition_ledger.list_items(run_id)
+    }
+    spent = ("quarantined", "recovery_attempts_exhausted", MAX_RECOVERY_ATTEMPTS, "routine")
+    assert items == {
+        "a1": ("accepted", None, 1, "recovery"),
+        "a2-spent": spent,
+        "a3-malformed": ("quarantined", "Missing required search field: issueid", 1, "routine"),
+        "a4-running": ("accepted", None, 1, "recovery"),
+        "b1-spent": spent,
+        "b2-spent": spent,
+        "c1": ("accepted", None, 1, "recovery"),
+    }
+    runs = {run_id: acquisition_ledger.get_run(run_id) for run_id in ("run-a", "run-b", "run-c")}
+    assert [(run["completion_state"], run["terminal_count"], run["failed_count"]) for run in runs.values()] == [
+        ("running", 2, 2),
+        ("failed", 2, 2),
+        ("running", 0, 0),
+    ]
+    with get_engine().connect() as conn:
+        assert conn.execute(select(activity_events.c.run_id)).scalars().all() == ["run-b"]
+
+
+_ODD_SEARCHES = (
+    {},
+    {},
+    {},
+    {},
+    {"state": "running", "attempt_count": 1},
+    {"recovery_count": MAX_RECOVERY_ATTEMPTS - 1, "reason": "search lock held", "dispatch_state": "error"},
+    {"recovery_count": MAX_RECOVERY_ATTEMPTS},
+    {"recovery_count": -1, "dispatch_state": "pending", "queue_priority": "interactive"},
+    {"state": "no_match"},
+    {"state": "cancelled", "reason": "cancelled_by_operator"},
+    {"payload_json": None},
+    {"payload_json": '{"comicid": "comic-1"}'},
+    {"payload_json": '{"issueid": "another", "manual": true}'},
+    {"payload_json": '{"issueid": "1", "manual": "perhaps"}'},
+)
+# These stop a replay on the way: a payload that is not an object, an item
+# without its run, and an item whose run is of another kind.
+_BROKEN_SEARCHES = ({"payload_json": "[1]"}, {"run_id": "gone"}, {"run_id": "refresh-run"})
+
+
+def _random_ledger(seed):
+    """Fill the empty ledger, the same way for the same seed."""
+    rng = random.Random(seed)
+    with get_engine().begin() as conn:
+        for table in (acquisition_run_items, acquisition_runs, activity_events):
+            conn.execute(table.delete())
+    ledger = RunLedger()
+    ledger.create_run("refresh-run", "refresh", "test")
+    run_ids = ["run-%s" % number for number in range(rng.randint(1, 6))]
+    for run_id in run_ids:
+        ledger.create_run(run_id, "search", "wanted_scan")
+    issue_ids = ["%s-%s" % (rng.randint(1, 12), position) for position in range(rng.randint(1, 40))]
+    for issue_id in issue_ids:
+        payload = {"comicid": "comic-1", "issueid": issue_id, "comicname": "Ünï %s" % issue_id}
+        ledger.accept_item(rng.choice(run_ids), rng.choice(("issue", "issue", "annual")), issue_id, payload)
+    choices = _ODD_SEARCHES + (_BROKEN_SEARCHES if seed % 4 == 0 else ())
+    for issue_id in issue_ids:
+        changed = rng.choice(choices)
+        if changed:
+            _set_item(issue_id, **changed)
+    # The others keep the totals a crash left behind.
+    for run_id in run_ids:
+        if rng.random() < 0.7:
+            ledger.reconcile(run_id)
+
+
+def _rows(table):
+    with get_engine().connect() as conn:
+        return [dict(row._mapping) for row in conn.execute(select(table).order_by(*table.primary_key))]
+
+
+def _replay_and_describe():
+    """Everything one replay leaves behind, without its timestamps."""
+    work = queue.Queue()
+    try:
+        result = replay_search_obligations(work_queue=work)
+    except Exception as e:
+        result = (type(e).__name__, str(e))
+    tables = [
+        [{key: value for key, value in row.items() if not key.endswith("_at") and key != "event_id"} for row in rows]
+        for rows in map(_rows, (acquisition_run_items, acquisition_runs, activity_events))
+    ]
+    return result, [work.get_nowait() for _ in range(work.qsize())], tables
+
+
+@pytest.mark.parametrize("batch_size", (1, 3, ITEM_BATCH_SIZE))
+def test_batched_replay_matches_replaying_one_search_at_a_time(acquisition_ledger, monkeypatch, batch_size):
+    """Random ledgers through four restarts, which takes every search past the limit."""
+    monkeypatch.setattr("comicarr.app.acquisition.runs.ITEM_BATCH_SIZE", batch_size)
+    for seed in range(8):
+        outcomes = []
+        for batched in (False, True):
+            _random_ledger(seed)
+            first_id = min((row["item_id"] for row in _rows(acquisition_run_items)), default=0)
+            with monkeypatch.context() as patch:
+                if not batched:
+                    patch.setattr("comicarr.app.search.commands._waiting_command", lambda item: None)
+                restarts = [_replay_and_describe() for _ in range(MAX_RECOVERY_ATTEMPTS + 1)]
+            for _result, _queued, (items, _runs, _events) in restarts:
+                for row in items:
+                    row["item_id"] -= first_id
+            outcomes.append(restarts)
+        assert outcomes[0] == outcomes[1], "seed %s" % seed
+
+
+def _fail_on(statement_start, error):
+    def fail(_conn, _cursor, statement, *_args):
+        if statement.startswith(statement_start):
+            raise error
+
+    return fail
+
+
+def test_a_batch_that_cannot_be_recorded_is_replayed_one_search_at_a_time(acquisition_ledger):
+    _accept_searches(acquisition_ledger, "run-a", ["issue-1", "issue-2", "issue-3"])
+    work = queue.Queue()
+    refuse = _fail_on(
+        "UPDATE acquisition_runs SET dispatch_state=?, updated_at=? WHERE acquisition_runs.run_id IN",
+        RuntimeError("refused"),
+    )
+    event.listen(get_engine(), "before_cursor_execute", refuse)
+    try:
+        assert replay_search_obligations(work_queue=work) == 3
+    finally:
+        event.remove(get_engine(), "before_cursor_execute", refuse)
+
+    assert [work.get_nowait()["issueid"] for _ in range(3)] == ["issue-1", "issue-2", "issue-3"]
+    assert [item["recovery_count"] for item in acquisition_ledger.list_items("run-a")] == [1, 1, 1]
+
+
+def test_a_search_claimed_while_its_batch_is_replayed_costs_the_others_nothing(acquisition_ledger, monkeypatch):
+    _accept_searches(acquisition_ledger, "run-a", ["issue-1", "issue-2"])
+    hand_off = RunLedger.hand_off_recoveries
+
+    def claimed_first(ledger, items, queue_priority):
+        acquisition_ledger.record_outcome("run-a", "issue", "issue-2", ItemOutcome.NO_MATCH)
+        return hand_off(ledger, items, queue_priority)
+
+    monkeypatch.setattr(RunLedger, "hand_off_recoveries", claimed_first)
+    replay_search_obligations(work_queue=queue.Queue())
+
+    items = {item["entity_id"]: item for item in acquisition_ledger.list_items("run-a")}
+    assert (items["issue-1"]["state"], items["issue-1"]["recovery_count"]) == ("accepted", 1)
+    assert items["issue-2"]["state"] == "no_match"
+
+
+def test_a_crash_at_any_statement_of_a_replay_loses_no_search(acquisition_ledger):
+    """``BaseException`` ends the replay as a killed process would: open work rolls back."""
+
+    class Killed(BaseException):
+        pass
+
+    issue_ids = ["issue-%s" % number for number in range(5)]
+    crashes = 0
+    while True:
+        run_id = "crash-%s" % crashes
+        _accept_searches(acquisition_ledger, run_id, issue_ids)
+        remaining = [crashes]
+
+        def kill(*_args, remaining=remaining):
+            remaining[0] -= 1
+            if remaining[0] < 0:
+                raise Killed()
+
+        event.listen(get_engine(), "before_cursor_execute", kill)
+        try:
+            replay_search_obligations(work_queue=queue.Queue())
+            break
+        except Killed:
+            crashes += 1
+        finally:
+            event.remove(get_engine(), "before_cursor_execute", kill)
+
+        counts = {item["recovery_count"] for item in acquisition_ledger.list_items(run_id)}
+        assert counts in ({0}, {1})
+        work = queue.Queue()
+        assert replay_search_obligations(work_queue=work) == 5
+        assert [work.get_nowait()["issueid"] for _ in range(5)] == issue_ids
+        with get_engine().begin() as conn:
+            conn.execute(update(acquisition_run_items).values(state="no_match"))
+    assert crashes > 5
+
+
+def test_replay_refused_by_maintenance_keeps_every_obligation(acquisition_ledger):
+    _accept_searches(acquisition_ledger, "fenced-replay", ["issue-1", "issue-2"])
+    controller = MaintenanceController(get_engine())
+    controller.acquire_fence("owner", "repair-1", reason="repair apply")
+    work = FairSearchQueue()
+
+    with pytest.raises(MaintenanceBlocked):
+        replay_search_obligations(work_queue=work, ledger=acquisition_ledger, maintenance=controller)
+
+    assert work.empty()
+    assert [item["entity_id"] for item in acquisition_ledger.list_recoverable_items("search")] == ["issue-1", "issue-2"]
+
+
+def test_replay_statement_count_does_not_grow_with_the_backlog(acquisition_ledger):
+    counts = []
+    for size in (2, ITEM_BATCH_SIZE):
+        run_ids = ["wanted-%s-%s" % (size, number) for number in range(size)]
+        for run_id in run_ids[:2]:
+            _accept_searches(acquisition_ledger, run_id, [run_id])
+        _accept_searches(acquisition_ledger, "bulk-%s" % size, run_ids[2:])
+        with count_statements(get_engine()) as counter:
+            replay_search_obligations(work_queue=FairSearchQueue(), ledger=acquisition_ledger)
+        counts.append(counter.count)
+        with get_engine().begin() as conn:
+            conn.execute(update(acquisition_run_items).values(state="no_match"))
+
+    assert counts[0] == counts[1]
+    assert counts[1] < 15
 
 
 def test_unlocked_command_reaches_provider_search_once(monkeypatch):
