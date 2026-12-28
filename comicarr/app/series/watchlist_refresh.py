@@ -1037,10 +1037,8 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
             "[BACKFILL-UPDATE] [%s] series need to be updated due to previous"
             " failures: %s" % (len(prev_failed_updates), prev_failed_updates)
         )
-        try:
-            to_check = dict(to_check, **prev_failed_updates)
-        except Exception:
-            to_check = prev_failed_updates
+        changed = {x["comicid"] for x in to_check}
+        to_check += [x for x in prev_failed_updates if x["comicid"] not in changed]
     else:
         logger.info("[BACKFILL-UPDATE] No previous failures on updates detected (checked against %s items)" % (cntr))
 

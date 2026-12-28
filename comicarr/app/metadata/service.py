@@ -21,8 +21,10 @@ from pathlib import Path
 
 import requests
 from PIL import Image
+from sqlalchemy import select
 
 from comicarr.app.core import db, logger, runtime
+from comicarr.app.core.tables import annuals, comics, issues
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.library import filers, getimage
 from comicarr.app.metadata import cv
@@ -194,6 +196,8 @@ def bulk_metatag(ctx, comic_id, issue_ids):
     try:
         _do_bulk_metatag(comic_id, issue_ids, registry=ctx.background_workers)
         return {"success": True, "count": len(issue_ids)}
+    except TaggingRefused as e:
+        return {"success": False, "status_code": 409, "error": str(e)}
     except Exception as e:
         logger.error("[METADATA] Bulk metatag error: %s" % e)
         return {"success": False, "error": str(e)}
@@ -204,6 +208,8 @@ def group_metatag(ctx, comic_id):
     try:
         _do_group_metatag(comic_id, registry=ctx.background_workers)
         return {"success": True}
+    except TaggingRefused as e:
+        return {"success": False, "status_code": 409, "error": str(e)}
     except Exception as e:
         logger.error("[METADATA] Group metatag error: %s" % e)
         return {"success": False, "error": str(e)}
@@ -529,46 +535,35 @@ def _thread_bulk_meta(comicinfo, issueinfo):
     )
 
 
-def _do_bulk_metatag(ComicID, IssueIDs, threaded=False, registry=None):
-    """Tag metadata for selected issues. Extracted from WebInterface.bulk_metatag."""
-    cinfo = db.raw_select_one(
-        "SELECT ComicLocation, ComicVersion, ComicYear, ComicName, AgeRating FROM comics WHERE ComicID=?", [ComicID]
-    )
+class TaggingRefused(Exception):
+    """Nothing was tagged. The message tells the person why."""
 
-    comicinfo = {
-        "ComicID": ComicID,
-        "ComicName": cinfo["ComicName"],
-        "ComicYear": cinfo["ComicYear"],
-    }
 
-    if not isinstance(IssueIDs, list):
-        IssueIDs = [IssueIDs]
+def _tag_series_files(comicid, thread, name, threaded, registry, issue_ids=None):
+    """Tag the files of a series, or only those of ``issue_ids``."""
+    cinfo = db.select_one(select(comics.c.ComicName, comics.c.ComicYear).where(comics.c.ComicID == comicid))
+    if cinfo is None:
+        raise TaggingRefused("This series is no longer in the library.")
+    comicinfo = {"ComicID": comicid, **cinfo}
 
-    placeholders = ",".join(["?" for _ in IssueIDs])
-    query_params = [ComicID] + IssueIDs
-    groupinfo = db.raw_select_all(
-        "SELECT IssueID, Location FROM issues WHERE ComicID=? and IssueID IN (%s) and Location IS NOT NULL"
-        % placeholders,
-        query_params,
-    )
-    if runtime.current().config.ANNUALS_ON:
-        groupinfo += db.raw_select_all(
-            "SELECT IssueID, Location FROM annuals WHERE ComicID=? and IssueID IN (%s) and Location IS NOT NULL"
-            % placeholders,
-            query_params,
+    issueinfo = []
+    for table in (issues, annuals) if runtime.current().config.ANNUALS_ON else (issues,):
+        stmt = select(table.c.IssueID, table.c.Location).where(
+            table.c.ComicID == comicid, table.c.Location.is_not(None)
         )
+        if issue_ids is not None:
+            stmt = stmt.where(table.c.IssueID.in_(issue_ids))
+        issueinfo += db.select_all(stmt)
 
-    if len(groupinfo) == 0:
+    if not issueinfo:
         logger.warn("No issues physically exist for me to (re)-tag.")
-        return
+        raise TaggingRefused("There are no files to tag.")
 
-    if (
-        runtime.current().config.CV_BATCH_LIMIT_PROTECTION
-        and len(groupinfo) > runtime.current().config.CV_BATCH_LIMIT_THRESHOLD
-    ):
+    limit = runtime.current().config.CV_BATCH_LIMIT_THRESHOLD
+    if runtime.current().config.CV_BATCH_LIMIT_PROTECTION and len(issueinfo) > limit:
         warningMessage = (
-            "CV Batch Limit Protection (%s) has been triggered trying to tag %s issues.  This will likely breach ComicVine API Limits."
-            % (runtime.current().config.CV_BATCH_LIMIT_THRESHOLD, len(groupinfo))
+            "Tagging %s files at once would likely go over the ComicVine request limit. "
+            "Select up to %s issues at a time." % (len(issueinfo), limit)
         )
         logger.warn(
             "[SERIES-METATAGGER][%s (%s)] %s" % (comicinfo["ComicName"], comicinfo["ComicYear"], warningMessage)
@@ -578,7 +573,7 @@ def _do_bulk_metatag(ComicID, IssueIDs, threaded=False, registry=None):
 
             emit_tag_activity(
                 "failed",
-                comicid=ComicID,
+                comicid=comicid,
                 comicname=cinfo["ComicName"],
                 seriesyear=cinfo["ComicYear"],
                 reason_code="cv_batch_limit",
@@ -587,23 +582,20 @@ def _do_bulk_metatag(ComicID, IssueIDs, threaded=False, registry=None):
             )
         except Exception as e:
             logger.fdebug("[ACTIVITY] tag.failed @series emit skipped: %s" % e)
-        return
-
-    issueinfo = []
-    for ginfo in groupinfo:
-        issueinfo.append({"IssueID": ginfo["IssueID"], "Location": ginfo["Location"]})
+        raise TaggingRefused(warningMessage)
 
     if threaded is False:
-        start_background_thread(
-            _thread_bulk_meta,
-            args=(comicinfo, issueinfo),
-            name="BulkMetadata",
-            registry=registry,
-        )
-        return json.dumps({"status": "success"})
+        start_background_thread(thread, args=(comicinfo, issueinfo), name=name, registry=registry)
     else:
-        _thread_bulk_meta(comicinfo, issueinfo)
-        return json.dumps({"status": "success"})
+        thread(comicinfo, issueinfo)
+    return json.dumps({"status": "success"})
+
+
+def _do_bulk_metatag(ComicID, IssueIDs, threaded=False, registry=None):
+    """Tag metadata for selected issues. Extracted from WebInterface.bulk_metatag."""
+    if not isinstance(IssueIDs, list):
+        IssueIDs = [IssueIDs]
+    return _tag_series_files(ComicID, _thread_bulk_meta, "BulkMetadata", threaded, registry, IssueIDs)
 
 
 def _thread_group_meta(comicinfo, issueinfo):
@@ -618,70 +610,7 @@ def _thread_group_meta(comicinfo, issueinfo):
 
 def _do_group_metatag(ComicID, threaded=False, registry=None):
     """Tag metadata for all issues in a series. Extracted from WebInterface.group_metatag."""
-    cinfo = db.raw_select_one(
-        "SELECT ComicLocation, ComicVersion, ComicYear, ComicName, AgeRating FROM comics WHERE ComicID=?", [ComicID]
-    )
-
-    comicinfo = {
-        "ComicID": ComicID,
-        "ComicName": cinfo["ComicName"],
-        "ComicYear": cinfo["ComicYear"],
-    }
-
-    groupinfo = db.raw_select_all(
-        "SELECT IssueID, Location FROM issues WHERE ComicID=? and Location IS NOT NULL", [ComicID]
-    )
-    if runtime.current().config.ANNUALS_ON:
-        groupinfo += db.raw_select_all(
-            "SELECT IssueID, Location FROM annuals WHERE ComicID=? and Location IS NOT NULL", [ComicID]
-        )
-
-    if len(groupinfo) == 0:
-        logger.warn("No issues physically exist within the series directory for me to (re)-tag.")
-        return
-
-    if (
-        runtime.current().config.CV_BATCH_LIMIT_PROTECTION
-        and len(groupinfo) > runtime.current().config.CV_BATCH_LIMIT_THRESHOLD
-    ):
-        warningMessage = (
-            "CV Batch Limit Protection (%s) has been triggered trying to tag %s issues.  This will likely breach ComicVine API Limits."
-            % (runtime.current().config.CV_BATCH_LIMIT_THRESHOLD, len(groupinfo))
-        )
-        logger.warn(
-            "[SERIES-METATAGGER][%s (%s)] %s" % (comicinfo["ComicName"], comicinfo["ComicYear"], warningMessage)
-        )
-        try:
-            from comicarr.app.activity.producers import emit_tag_activity
-
-            emit_tag_activity(
-                "failed",
-                comicid=ComicID,
-                comicname=cinfo["ComicName"],
-                seriesyear=cinfo["ComicYear"],
-                reason_code="cv_batch_limit",
-                reason_detail=warningMessage,
-                subject_level="series",
-            )
-        except Exception as e:
-            logger.fdebug("[ACTIVITY] tag.failed @series emit skipped: %s" % e)
-        return
-
-    issueinfo = []
-    for ginfo in groupinfo:
-        issueinfo.append({"IssueID": ginfo["IssueID"], "Location": ginfo["Location"]})
-
-    if threaded is False:
-        start_background_thread(
-            _thread_group_meta,
-            args=(comicinfo, issueinfo),
-            name="GroupMetadata",
-            registry=registry,
-        )
-        return json.dumps({"status": "success"})
-    else:
-        _thread_group_meta(comicinfo, issueinfo)
-        return json.dumps({"status": "success"})
+    return _tag_series_files(ComicID, _thread_group_meta, "GroupMetadata", threaded, registry)
 
 
 def IssueDetails(filelocation, IssueID=None, justinfo=False, comicname=None):

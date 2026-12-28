@@ -1985,7 +1985,9 @@ def listPull(weeknumber, year):
     from sqlalchemy import select
 
     library = {}
-    rows = db.select_all(select(weekly.c.ComicID).where(weekly.c.weeknumber == weeknumber, weekly.c.year == year))
+    rows = db.select_all(
+        select(weekly.c.ComicID).where(weekly.c.weeknumber == str(weeknumber), weekly.c.year == str(year))
+    )
     for row in rows:
         library[row["ComicID"]] = row["ComicID"]
     return library

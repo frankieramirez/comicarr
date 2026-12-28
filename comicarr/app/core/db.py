@@ -231,19 +231,39 @@ def select_one(stmt):
         return dict(row._mapping) if row is not None else None
 
 
+# Column names that PostgreSQL would read in lower case without quotes.
+_CASED_COLUMNS = frozenset(
+    column.name for table in TABLE_MAP.values() for column in table.columns if column.name != column.name.lower()
+)
+# A string value or a quoted name is matched whole, so nothing inside it is quoted.
+_SQL_WORD = re.compile(r"""'(?:[^']|'')*'|"[^"]*"|:?[A-Za-z_][A-Za-z0-9_]*""")
+
+
+def _quote_cased_columns(sql):
+    """Quote column names with capitals, as PostgreSQL lower-cases a name without quotes."""
+    return _SQL_WORD.sub(lambda word: '"%s"' % word[0] if word[0] in _CASED_COLUMNS else word[0], sql)
+
+
+def raw_text(sql, engine):
+    """Raw SQL as a statement that finds the same columns on every database."""
+    return text(_quote_cased_columns(sql) if engine.dialect.name == "postgresql" else sql)
+
+
 def raw_select_all(sql, args=None):
     """Execute raw SQL with ? placeholders and return all rows as list of dicts."""
     converted, params = _convert_positional_to_named(sql, args)
-    with get_engine().connect() as conn:
-        result = conn.execute(text(converted), params)
+    engine = get_engine()
+    with engine.connect() as conn:
+        result = conn.execute(raw_text(converted, engine), params)
         return [dict(row._mapping) for row in result]
 
 
 def raw_select_one(sql, args=None):
     """Execute raw SQL with ? placeholders and return the first row as dict, or None."""
     converted, params = _convert_positional_to_named(sql, args)
-    with get_engine().connect() as conn:
-        result = conn.execute(text(converted), params)
+    engine = get_engine()
+    with engine.connect() as conn:
+        result = conn.execute(raw_text(converted, engine), params)
         row = result.fetchone()
         return dict(row._mapping) if row is not None else None
 
@@ -251,14 +271,16 @@ def raw_select_one(sql, args=None):
 def raw_execute(sql, args=None, executemany=False):
     """Execute a raw SQL write statement with ? placeholders inside a transaction."""
     converted, params = _convert_positional_to_named(sql, args)
-    with get_engine().begin() as conn:
+    engine = get_engine()
+    statement = raw_text(converted, engine)
+    with engine.begin() as conn:
         if executemany and args is not None:
             if isinstance(args, list) and args and isinstance(args[0], (list, tuple)):
                 params_list = [{f"param_{i}": v for i, v in enumerate(row)} for row in args]
             else:
                 params_list = args
-            return conn.execute(text(converted), params_list)
-        return conn.execute(text(converted), params)
+            return conn.execute(statement, params_list)
+        return conn.execute(statement, params)
 
 
 def ci_compare(column: Column, value: Any) -> BinaryExpression:

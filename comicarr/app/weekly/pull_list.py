@@ -29,7 +29,7 @@ import time
 import traceback
 
 import sqlalchemy
-from sqlalchemy import and_, delete, select, text, update
+from sqlalchemy import and_, delete, func, null, or_, select, text, update
 
 import comicarr
 from comicarr.app.common import configured as configured
@@ -86,14 +86,65 @@ def _weekly_pull_has_data(weeknumber, year):
     try:
         stmt = select(weekly.c.SHIPDATE).where(
             and_(
-                weekly.c.weeknumber == int(weeknumber),
-                weekly.c.year == int(year),
+                weekly.c.weeknumber == str(int(weeknumber)),
+                weekly.c.year == str(int(year)),
             )
         )
         return db.select_one(stmt) is not None
     except Exception as e:
         logger.warn("[PULL-LIST] Unable to check for cached pull-list data: %s" % e)
         return False
+
+
+def _watched_releases(weeknumber, year):
+    """The week's rows that could belong to a watched series or annual, one per name.
+
+    One row can match several series, and a name several rows. The lowest one
+    stands for the name, so every database gives the same answer.
+    """
+
+    def released(watched, series_year, publisher, belongs):
+        return (
+            select(
+                weekly.c.ComicID.label("comicid"),
+                func.coalesce(weekly.c.COMIC, watched.c.ComicName).label("ComicName"),
+                series_year.label("SeriesYear"),
+                weekly.c.rowid.label("rowid"),
+                weekly.c.ISSUE.label("issue"),
+                weekly.c.IssueID.label("issueid"),
+                publisher.label("ComicPublisher"),
+                weekly.c.weeknumber,
+                weekly.c.SHIPDATE.label("shipdate"),
+                weekly.c.DynamicName.label("dynamicname"),
+                weekly.c.annuallink,
+                weekly.c.format,
+            )
+            .select_from(weekly.join(watched, belongs))
+            .where(weekly.c.weeknumber == str(int(weeknumber)), weekly.c.year == str(year))
+        )
+
+    rows = db.select_all(released(annuals, null(), null(), annuals.c.ReleaseComicID == weekly.c.ComicID))
+    rows += db.select_all(
+        released(
+            comics,
+            comics.c.ComicYear,
+            comics.c.ComicPublisher,
+            or_(
+                comics.c.ComicID == weekly.c.ComicID,
+                comics.c.DynamicComicName == weekly.c.DynamicName,
+                weekly.c.annuallink == comics.c.ComicID,
+            ),
+        )
+    )
+
+    def none_first(*values):
+        return tuple((value is not None, value or "") for value in values)
+
+    rows.sort(key=lambda row: (none_first(row["comicid"], row["ComicName"], row["SeriesYear"]), row["rowid"]))
+    by_name = {}
+    for row in rows:
+        by_name.setdefault(row["dynamicname"], row)
+    return [by_name[name] for name in sorted(by_name, key=none_first)]
 
 
 def _published_now(published):
@@ -1092,14 +1143,7 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
         if not comic1off_id:
             logger.fdebug("[WALKSOFTLY] You are watching for: " + str(len(weeklylist)) + " comics")
 
-        with db.get_engine().connect() as conn:
-            result = conn.execute(
-                text(
-                    "SELECT * from(SELECT a.comicid,IFNULL(a.Comic, b.ComicName) as ComicName,NULL as SeriesYear,a.rowid,a.issue,a.issueid,NULL as ComicPublisher,a.weeknumber,a.shipdate,a.dynamicname,a.annuallink,a.format FROM weekly as a INNER JOIN annuals as b ON b.releasecomicid = a.comicid WHERE weeknumber = :wn1 AND year = :yr1 UNION SELECT a.comicid,IFNULL(a.Comic, c.ComicName) as ComicName,c.ComicYear as SeriesYear,a.rowid,a.issue,a.issueid,c.ComicPublisher,a.weeknumber,a.shipdate,a.dynamicname,a.annuallink,a.format FROM weekly as a INNER JOIN comics as c ON c.comicid = a.comicid OR c.DynamicComicName = a.dynamicname OR a.annuallink = c.comicid WHERE weeknumber = :wn2 AND year = :yr2  ) GROUP BY dynamicname"
-                ),
-                {"wn1": int(weeknumber), "yr1": pullyear, "wn2": int(weeknumber), "yr2": pullyear},
-            )
-            weekly_rows = [dict(row._mapping) for row in result]
+        weekly_rows = _watched_releases(weeknumber, pullyear)
 
         for week in weekly_rows:
             # Reported by the except block below, also when a row fails before they are set.

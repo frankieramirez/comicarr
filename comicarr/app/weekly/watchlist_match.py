@@ -411,8 +411,8 @@ def weekly_update(ComicName, IssueNumber, CStatus, CID, weeknumber, year, altiss
         select(weekly).where(
             (weekly.c.COMIC == ComicName)
             & (weekly.c.ISSUE == IssueNumber)
-            & (weekly.c.weeknumber == int(weeknumber))
-            & (weekly.c.year == year)
+            & (weekly.c.weeknumber == str(int(weeknumber)))
+            & (weekly.c.year == str(year))
         )
     )
 
