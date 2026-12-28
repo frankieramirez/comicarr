@@ -522,6 +522,8 @@ export interface MangaVolume {
   rangeSource: MangaRangeSource;
   owned: boolean;
   inFlight: boolean;
+  /** Stop wanting was chosen: no search looks for it. */
+  ignored?: boolean;
   location: string | null;
 }
 

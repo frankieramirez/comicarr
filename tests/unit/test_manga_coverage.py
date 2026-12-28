@@ -174,6 +174,7 @@ def test_series_view_marks_coverage_and_counts_the_run(isolated_db):
         "rangeSource": "mangadex",
         "owned": True,
         "inFlight": False,
+        "ignored": False,
         "location": "X v01.cbz",
     }
     assert {k: v for k, v in progress.items() if k != "segments"} == {

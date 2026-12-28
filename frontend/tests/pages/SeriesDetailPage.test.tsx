@@ -975,6 +975,40 @@ describe("SeriesDetailPage", () => {
     await waitFor(() => expect(bodies).toEqual([{ last_chapter: "28" }]));
   });
 
+  it("wants an ignored volume again", async () => {
+    serveLedger(
+      { ContentType: "manga" },
+      [ledgerRow("25", { chapterNumber: "25" })],
+      {
+        manga: {
+          ...mangaPayload.manga,
+          volumes: mangaPayload.manga.volumes.map((volume) =>
+            volume.number === "3" ? { ...volume, ignored: true } : volume,
+          ),
+        },
+      },
+    );
+    const bodies: unknown[] = [];
+    server.use(
+      http.patch("/api/series/1/volumes/3", async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    const user = userEvent.setup();
+    renderDetail();
+
+    await screen.findByRole("heading", { level: 1, name: "One-Punch Man" });
+    await user.click(screen.getByRole("button", { name: /^Volumes/ }));
+    const row = await screen.findByTestId("manga-volume-3");
+    expect(row.textContent).toContain("Ignored");
+    await user.click(
+      screen.getByRole("button", { name: "Want volume 3 again" }),
+    );
+
+    await waitFor(() => expect(bodies).toEqual([{ wanted: true }]));
+  });
+
   function ledgerRow(id: string, extra: Record<string, unknown>) {
     return {
       IssueID: id,

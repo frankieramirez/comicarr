@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import create_engine, func, select
 
-from comicarr.app.core.tables import annuals, comics, issues, storyarcs
+from comicarr.app.core.tables import annuals, comics, issues, manga_volumes, storyarcs
 from comicarr.app.series import queries as series_queries
 from comicarr.app.series import router as series_router
 from comicarr.app.storyarcs import queries as arc_queries
@@ -61,7 +61,7 @@ def test_pause_existing_series(monkeypatch):
 
 
 def test_queue_unqueue_missing_id_do_not_insert(monkeypatch):
-    engine = _engine(monkeypatch, issues, annuals, storyarcs)
+    engine = _engine(monkeypatch, issues, annuals, storyarcs, manga_volumes)
     assert series_queries.queue_issue("missing", "frankie") is False
     assert series_queries.unqueue_issue("missing", "frankie") is False
     assert _count(engine, issues) == 0
@@ -94,7 +94,7 @@ def test_pause_route_returns_404_for_unknown_series(monkeypatch):
 
 
 def test_queue_route_returns_404_for_unknown_issue(monkeypatch):
-    engine = _engine(monkeypatch, issues, annuals, storyarcs)
+    engine = _engine(monkeypatch, issues, annuals, storyarcs, manga_volumes)
     response = series_router.queue_issue("missing", "frankie", SimpleNamespace())
     assert response.status_code == 404
     assert _body(response) == {"detail": "Issue not found: missing"}
@@ -102,7 +102,7 @@ def test_queue_route_returns_404_for_unknown_issue(monkeypatch):
 
 
 def test_unqueue_route_returns_404_for_unknown_issue(monkeypatch):
-    engine = _engine(monkeypatch, issues, annuals, storyarcs)
+    engine = _engine(monkeypatch, issues, annuals, storyarcs, manga_volumes)
     response = series_router.unqueue_issue("missing", "frankie", SimpleNamespace())
     assert response.status_code == 404
     assert _body(response) == {"detail": "Issue not found: missing"}
