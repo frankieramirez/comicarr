@@ -36,6 +36,15 @@ from comicarr.app.storyarcs import service as storyarcs_service
 ALLOWED_ARC_STATUSES = {"Wanted", "Read", "Skipped"}
 
 
+def arc_image(cv_arc_id):
+    """The picture saved for an arc when it was added, or None."""
+    cache = runtime.current().config.CACHE_DIR
+    if not cache or not str(cv_arc_id or "").isdigit():
+        return None
+    path = os.path.join(cache, "storyarcs", "%s-banner.jpg" % cv_arc_id)
+    return path if os.path.isfile(path) else None
+
+
 def _build_arc_summary(row):
     """Build a summary dict from an arc row with aggregated stats."""
     total = row["Total"] or 0
@@ -64,7 +73,7 @@ def _build_arc_summary(row):
         "SpanYears": span_years,
         "CV_ArcID": row["CV_ArcID"],
         "Publisher": row["Publisher"],
-        "ArcImage": row["ArcImage"],
+        "ArcImage": os.path.basename(image) if (image := arc_image(row["CV_ArcID"])) else None,
     }
 
 
@@ -102,7 +111,11 @@ def delete_arc_issue(issue_arc_id, manual=None):
 
 
 def set_issue_status(issue_arc_id, status):
-    """Update the status of a single arc issue."""
+    """Update the status of a single arc issue. "Unread" brings back what it was before it was read."""
+    if status == "Unread":
+        if not arc_queries.set_issue_unread(issue_arc_id):
+            return {"success": False, "status_code": 404, "error": "Arc issue not found: %s" % issue_arc_id}
+        return {"success": True}
     if status not in ALLOWED_ARC_STATUSES:
         return {"success": False, "error": "Invalid status"}
 
@@ -468,7 +481,7 @@ def _read_get_wanted(StoryArcID, audit_identity):
     stupdate = []
     add_to_search_queue = []
     wantedlist = db.raw_select_all(
-        "SELECT * FROM storyarcs WHERE StoryArcID=? AND COALESCE(Manual, '') != 'deleted' AND Status != 'Downloaded' AND Status !='Archived' AND Status !='Snatched'",
+        "SELECT * FROM storyarcs WHERE StoryArcID=? AND COALESCE(Manual, '') != 'deleted' AND Status NOT IN ('Downloaded', 'Archived', 'Snatched', 'Read')",
         [StoryArcID],
     )
     if wantedlist is not None:

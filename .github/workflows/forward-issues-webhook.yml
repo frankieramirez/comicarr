@@ -23,8 +23,10 @@ jobs:
             const url = process.env.COMICARR_WEBHOOK_URL
             const key = process.env.COMICARR_WEBHOOK_KEY
             if (!url || !key) {
-              throw new Error('Missing COMICARR_WEBHOOK_URL or COMICARR_WEBHOOK_KEY repo secret')
+              core.warning('Missing COMICARR_WEBHOOK_URL or COMICARR_WEBHOOK_KEY repo secret')
+              return
             }
+            // A failed run emails the person who opened the issue, who can't fix it.
             const res = await fetch(url, {
               method: 'POST',
               headers: {
@@ -34,7 +36,7 @@ jobs:
                 'X-GitHub-Delivery': context.payload.issue?.node_id || context.runId.toString(),
               },
               body: JSON.stringify(context.payload),
-            })
+            }).catch((error) => ({ ok: false, status: error.message }))
             if (!res.ok) {
-              throw new Error(`Webhook responded ${res.status}`)
+              core.warning(`Webhook responded ${res.status}`)
             }

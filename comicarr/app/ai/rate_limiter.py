@@ -58,6 +58,25 @@ class AIRateLimiter:
             self._maybe_reset_daily()
             self._today_tokens += max(0, int(tokens or 0))
 
+    def record_response(self, response, prompt=""):
+        """Charge a reserved request what its answer says it used; return (prompt, completion) tokens."""
+        used = getattr(response, "usage", None)
+        if used is None:
+            # One UTF-8 byte per token is a conservative budget estimate for
+            # OpenAI-compatible tokenizers when a provider omits usage.
+            try:
+                raw = response.choices[0].message.content or ""
+            except (AttributeError, IndexError, TypeError):
+                raw = ""
+            tokens = len(prompt.encode("utf-8")), len(raw.encode("utf-8"))
+        else:
+            sent = int(getattr(used, "prompt_tokens", 0) or 0)
+            received = int(getattr(used, "completion_tokens", 0) or 0)
+            total = int(getattr(used, "total_tokens", 0) or 0)
+            tokens = sent, max(received, total - sent)
+        self.record_usage(sum(tokens))
+        return tokens
+
     def record_request(self, tokens):
         with self._lock:
             self._maybe_reset_daily()

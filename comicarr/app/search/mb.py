@@ -137,6 +137,12 @@ def haveit_for_comicvine(xmlid, comic_library):
     return haveit_for_series_id(comic_library, xmlid)
 
 
+def provider_of_series_search():
+    """Which one of the two a search for a series asks: "metron" or "comicvine"."""
+    ctx = runtime.current()
+    return "metron" if getattr(ctx.config, "USE_METRON_SEARCH", False) and ctx.metron_api else "comicvine"
+
+
 def findComic(
     name,
     mode,
@@ -172,13 +178,7 @@ def findComic(
 
         return mangadex.search_manga(name, limit=limit, offset=offset, sort=sort)
 
-    if (
-        search_type != "story_arc"
-        and not annual_check
-        and page is None
-        and runtime.current().config.USE_METRON_SEARCH
-        and runtime.current().metron_api
-    ):
+    if search_type != "story_arc" and not annual_check and page is None and provider_of_series_search() == "metron":
         logger.info("[METRON] Using Metron API for search")
         from comicarr.app.metadata import metron
 
