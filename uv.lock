@@ -353,7 +353,7 @@ wheels = [
 
 [[package]]
 name = "comicarr"
-version = "0.67.7"
+version = "0.67.8"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
