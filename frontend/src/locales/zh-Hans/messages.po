@@ -2721,6 +2721,10 @@ msgstr "Comicarr 无法保存提供方。请重试。"
 msgid "Comicarr could not save this classification. Try again."
 msgstr "Comicarr 无法保存此分类。请重试。"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr couldn't copy the finished torrent, so it left its files alone"
+msgstr "Comicarr 无法复制已完成的种子，因此未改动其文件"
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr couldn't finish this."
 msgstr "Comicarr 无法完成此操作。"
