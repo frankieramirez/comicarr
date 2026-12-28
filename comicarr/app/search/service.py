@@ -16,6 +16,7 @@ import errno
 import re
 import time
 import uuid
+from dataclasses import replace
 from operator import itemgetter
 from pathlib import Path
 
@@ -1117,9 +1118,12 @@ def search_queue(queue, ledger=None, maintenance=None):
     while True:
         try:
             if fast_start.holding():
-                pacing.wait(5)
-                raise queue_module.Empty
-            item = queue.get(timeout=5)
+                item = queue.get_during_hold()
+                if item is None:
+                    pacing.wait(5)
+                    raise queue_module.Empty
+            else:
+                item = queue.get(timeout=5)
         except queue_module.Empty:
             if time.monotonic() - last_heartbeat >= 30:
                 _record_search_worker_health("idle")
@@ -1187,7 +1191,12 @@ def search_queue(queue, ledger=None, maintenance=None):
                 pacing.wait(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
                 continue
 
-            outcome, outcome_reason = _search_outcome(result, held=fast_start.held_since(started))
+            held = fast_start.held_since(started)
+            if command.skips_hold:
+                # It asked every provider that is free. Only when there was none does it wait like the others.
+                held = isinstance(result, dict) and bool(result.get("rate_limited")) and fast_start.holding()
+                command = replace(command, skips_hold=not held)
+            outcome, outcome_reason = _search_outcome(result, held=held)
             if outcome is None:
                 requeued = _requeue_search_command(queue, command, command_ledger, outcome_reason)
                 pacing.wait(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))

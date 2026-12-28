@@ -16,6 +16,7 @@ import pytest
 from comicarr.app.search import fast_start
 
 KEY = ("newznab", "https://one.example")
+OTHER = ("torznab", "https://two.example")
 DAY = 86400
 FULL = fast_start.ALLOWANCE * 60
 
@@ -27,6 +28,7 @@ def clock(monkeypatch):
     fake = types.SimpleNamespace(monotonic=lambda: state.now, time=lambda: state.wall)
     monkeypatch.setattr(fast_start, "time", fake)
     monkeypatch.setattr(fast_start, "_paces", {})
+    monkeypatch.setattr(fast_start, "_steady_until", 0)
     return state
 
 
@@ -117,12 +119,65 @@ def test_a_last_search_in_the_future_keeps_the_search_delay(clock):
     assert fast_start.next_pause(KEY, 60, clock.wall + 10 * 365 * DAY) == 5
 
 
-def test_an_error_restores_the_search_delay_for_a_day(clock):
-    _search(clock, 10)
-    fast_start.keep_steady(KEY)
+def test_an_indexer_that_stays_down_slows_the_others_only_for_a_day(clock):
+    """It may be starting up together with this app. A day later it is just broken."""
+    fast_start.next_pause(KEY, 60, 0)
+    fast_start.failed(KEY, "one")
+    assert fast_start.holding()
+    assert fast_start.next_pause(OTHER, 60, 0) == 60
 
-    assert set(_pauses(clock, 1400)) == {60}
+    clock.now += DAY
+    fast_start.next_pause(KEY, 60, 0)
+    fast_start.failed(KEY, "one")
+
     assert not fast_start.holding()
+    assert fast_start.next_pause(OTHER, 60, 0) == 5
+    assert set(_pauses(clock, 1300)) == {60}
+
+
+def test_an_indexer_that_stops_answering_is_waited_for_like_a_limit(clock):
+    """A reset connection or an error page can be how it objects to the pace."""
+    start = clock.now
+    _search(clock, 100)
+    failures = 0
+    while True:
+        fast_start.failed(KEY, "one")
+        failures += 1
+        if not fast_start.holding():
+            break
+        while fast_start.holding():
+            clock.now += 5
+
+    assert 3 < failures <= 12
+    assert start + 100 * 60 <= clock.now <= start + 100 * 60 + fast_start.HOLD_MARGIN_SECONDS + 5
+    assert fast_start.next_pause(OTHER, 60, 0) == 60
+
+
+def _answers(releases):
+    for count in releases:
+        fast_start.answered(KEY, "one", count)
+
+
+def test_an_indexer_that_suddenly_finds_nothing_restores_the_search_delay(clock):
+    """Some do not say that they refuse; they answer with no results."""
+    _search(clock, 1)
+    fast_start.next_pause(OTHER, 60, 0)
+    _answers([2, 0, 1] * 20)
+    assert fast_start.next_pause(KEY, 60, 0) == 5
+
+    _answers([0] * 20)
+
+    assert fast_start.next_pause(KEY, 60, 0) == 60
+    assert fast_start.next_pause(OTHER, 60, 0) == 60
+    assert not fast_start.holding()
+
+
+@pytest.mark.parametrize("answers", [[0] * 1000, [1] + [0] * 80, ([1] + [0] * 19) * 5 + [0] * 100])
+def test_a_backlog_that_finds_little_stays_fast(clock, answers):
+    _search(clock, 1)
+    _answers(answers)
+
+    assert fast_start.next_pause(KEY, 60, 0) == 5
 
 
 def test_a_limit_is_waited_for_until_the_search_delay_would_have_got_this_far(clock):
@@ -139,12 +194,18 @@ def test_a_limit_is_waited_for_until_the_search_delay_would_have_got_this_far(cl
 
 
 @pytest.mark.parametrize("retry_after", [6200, 80000, 1e300])
-def test_a_longer_limit_is_not_waited_for(clock, retry_after):
-    """At the search delay the indexer would have refused these searches too."""
+def test_a_longer_limit_is_only_waited_for_until_the_search_delay_has_caught_up(clock, retry_after):
+    """Without the wait, the other indexers would search more of the backlog without this one than before."""
+    start = clock.now
     _search(clock, 100)
     fast_start.limited(KEY, "one", retry_after)
 
+    clock.now = start + 100 * 60 - 1
+    assert fast_start.holding()
+    clock.now += 1
     assert not fast_start.holding()
+    # It cannot answer after the wait, so the search that met the limit is not run again.
+    assert not fast_start.held_since(start)
     assert fast_start.next_pause(KEY, 60, 0) == 60
 
 
@@ -172,15 +233,16 @@ def test_an_indexer_that_keeps_refusing_is_asked_less_and_less_and_then_given_up
 def test_indexers_have_separate_allowances(clock):
     _search(clock, 400)
 
-    assert fast_start.next_pause(("torznab", "https://two.example"), 60, 0) == 5
+    assert fast_start.next_pause(OTHER, 60, 0) == 5
 
 
 def test_a_limit_slows_the_other_indexers_down_too(clock):
     """Otherwise the backlog is over before the limited indexer may answer again."""
-    other = ("torznab", "https://two.example")
-    fast_start.next_pause(other, 60, 0)
-    _search(clock, 10)
+    fast_start.next_pause(OTHER, 60, 0)
+    fast_start.next_pause(KEY, 60, 0)
     fast_start.limited(KEY, "one", 80000)
 
-    assert not fast_start.holding()
-    assert fast_start.next_pause(other, 60, 0) == 60
+    assert fast_start.next_pause(OTHER, 60, 0) == 60
+    assert fast_start.next_pause(("newznab", "https://not-asked-before.example"), 60, 0) == 60
+    clock.now += DAY
+    assert fast_start.next_pause(OTHER, 60, 0) == 5

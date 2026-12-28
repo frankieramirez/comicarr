@@ -170,6 +170,59 @@ def test_steady_one_issue_searches_do_not_starve_a_long_run():
     assert [issue_id for issue_id in served if issue_id.startswith("bulk")] == ["bulk-%s" % n for n in range(10)]
 
 
+def test_only_searches_that_do_not_wait_and_exit_are_served_during_a_hold():
+    work = FairSearchQueue()
+    work.put(_run_command("bulk", "bulk-1"))
+    work.put({**_run_command("click", "one"), "skips_hold": True})
+    work.put({**_command("scan"), "queue_priority": "routine"})
+
+    assert work.get_during_hold()["issueid"] == "one"
+    assert work.get_during_hold() is None
+    work.put("exit")
+    assert work.get_during_hold() == "exit"
+    assert [work.get_nowait()["issueid"] for _ in range(work.qsize())] == ["bulk-1", "scan"]
+
+
+@pytest.mark.parametrize(
+    ("trigger", "run_id", "skips"),
+    [
+        ("issue_wanted", None, True),
+        ("issue_retry", None, True),
+        ("band_retry", None, True),
+        ("issue_wanted", "a-run-of-many", False),
+        ("storyarc_wanted", None, False),
+        ("failed_download_retry", None, False),
+        ("wanted_scan", None, False),
+    ],
+)
+def test_only_a_one_issue_search_of_a_person_skips_the_hold(acquisition_ledger, trigger, run_id, skips):
+    work = FairSearchQueue()
+    enqueue_search_command(
+        _command(),
+        trigger=trigger,
+        run_id=run_id,
+        work_queue=work,
+        ledger=acquisition_ledger,
+        maintenance=_OpenMaintenance(),
+    )
+
+    assert SearchCommand.from_mapping(work.get_nowait()).skips_hold is skips
+
+
+@pytest.mark.parametrize(("trigger", "count"), [("issue_wanted", 1), ("issue_wanted", 2), ("search_all_missing", 1)])
+def test_a_confirmed_search_skips_the_hold_only_for_one_issue(acquisition_ledger, trigger, count):
+    """The Wanted page and "Search all missing" both persist the run first."""
+    work = FairSearchQueue()
+    acquisition_ledger.create_run("run", command_kind="search", trigger=trigger)
+    for number in range(count):
+        acquisition_ledger.accept_item("run", "issue", "i%s" % number, payload=_command("i%s" % number))
+
+    dispatch_pending_search_commands("run", work_queue=work, ledger=acquisition_ledger, maintenance=_OpenMaintenance())
+
+    skips = [work.get_nowait()["skips_hold"] for _ in range(count)]
+    assert skips == [trigger == "issue_wanted" and count == 1] * count
+
+
 def test_scheduled_searches_stay_first_in_first_out_across_runs():
     work = FairSearchQueue()
     order = [("scan-1", "a"), ("scan-1", "b"), ("scan-2", "c"), ("scan-1", "d")]

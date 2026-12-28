@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import queue
 from collections import OrderedDict, deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from itertools import chain
 from typing import Any
 
@@ -53,6 +53,16 @@ class _RunTurns:
         else:
             del self._runs[run_id]
         return item
+
+    def pop_first(self, wanted: Callable[[Any], bool]) -> Any:
+        """Take the item of the first run whose next item is *wanted*, or return None."""
+        for run_id, items in self._runs.items():
+            if wanted(items[0]):
+                item = items.popleft()
+                if not items:
+                    del self._runs[run_id]
+                return item
+        return None
 
 
 class FairSearchQueue(queue.Queue):
@@ -110,6 +120,13 @@ class FairSearchQueue(queue.Queue):
                     self._non_recovery_streak += 1
                 return self.queue[priority].popleft()
         raise queue.Empty
+
+    def get_during_hold(self) -> Any:
+        """Take ``exit`` or a search that does not wait for a provider's rate limit, or return None."""
+        with self.mutex:
+            if self.queue[CONTROL]:
+                return self.queue[CONTROL].popleft()
+            return self.queue[INTERACTIVE].pop_first(lambda item: item.get("skips_hold"))
 
     def waiting(self) -> set:
         """``(run_id, entity_type, issue id)`` of every search no worker has taken yet."""
