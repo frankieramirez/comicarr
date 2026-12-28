@@ -1055,6 +1055,8 @@ def _search_outcome(result):
             return ItemOutcome.BLOCKED, str(result.get("reason") or "search blocked")
         if status is True:
             return ItemOutcome.SUCCEEDED, None
+        if status is False and result.get("rate_limited"):
+            return ItemOutcome.BLOCKED, comicarr.app.search.engine.RATE_LIMITED_REASON
         if status is False:
             return ItemOutcome.NO_MATCH, str(result.get("reason") or "provider returned no match")
     return ItemOutcome.FAILED, "search returned no explicit outcome"
