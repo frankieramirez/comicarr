@@ -194,6 +194,7 @@ def add_comic(
     suppress_addall=None,
     location=None,
     metadata_only=False,
+    announce=False,
 ):
 
     if metadata_only:
@@ -203,9 +204,13 @@ def add_comic(
 
     provider = series_kind.provider_of(comicid)
     if provider is series_kind.SeriesProvider.MANGADEX:
-        return manga_add.add_mangadex(comicid, imported=imported, calledfrom=calledfrom, location=location)
+        return manga_add.add_mangadex(
+            comicid, imported=imported, calledfrom=calledfrom, location=location, announce=announce
+        )
     if provider is series_kind.SeriesProvider.MYANIMELIST:
-        return manga_add.add_myanimelist(comicid, imported=imported, calledfrom=calledfrom, location=location)
+        return manga_add.add_myanimelist(
+            comicid, imported=imported, calledfrom=calledfrom, location=location, announce=announce
+        )
 
     from comicarr.app.metadata import metron
 
@@ -486,6 +491,64 @@ def add_comic(
         )
         return {"status": "incomplete"}
 
+    as_d = filechecker.FileChecker(watchcomic=comic["ComicName"])
+    as_dinfo = as_d.dynamic_replace(comic["ComicName"])
+    tmpseriesname = as_dinfo["mod_seriesname"]
+    dynamic_seriesname = re.sub(r"[\|\s]", "", tmpseriesname.lower()).strip()
+
+    if comic["Issue_List"] != "None":
+        issue_list = json.dumps(comic["Issue_List"])
+    else:
+        issue_list = None
+
+    if comic["Aliases"] != "None":
+        if all([aliases is not None, aliases != "None"]):
+            for x in aliases.split("##"):
+                aliaschk = [x for y in comic["Aliases"].split("##") if y == x]
+                if aliaschk and x not in aliases.split("##"):
+                    aliases += "##" + "".join(x)
+                else:
+                    if x not in aliases.split("##"):
+                        aliases += "##" + x
+        else:
+            aliases = comic["Aliases"]
+
+    Cdesc = comic["ComicDescription"]
+    if Cdesc != "None":
+        cdes_find = Cdesc.find("Collected")
+        cdes_removed = Cdesc[:cdes_find]
+    else:
+        cdes_removed = None
+
+    newValueDict = {
+        "ComicName": comic["ComicName"],
+        "ComicSortName": sortname,
+        "ComicName_Filesafe": comicname_filesafe,
+        "DynamicComicName": dynamic_seriesname,
+        "ComicYear": SeriesYear,
+        "Total": comicIssues,
+        "ComicVersion": comicVol,
+        "ComicLocation": comlocation,
+        "dirlocked": 1 if location else (dbcomic or {}).get("dirlocked"),
+        "ComicPublisher": comic["ComicPublisher"],
+        "Description": cdes_removed,
+        "DescriptionEdit": old_description,
+        "PublisherImprint": comic["PublisherImprint"],
+        "DetailURL": comic["ComicURL"],
+        "AlternateSearch": aliases,
+        "ComicPublished": None,
+        "Type": booktype,
+        "Corrected_Type": comic["Corrected_Type"],
+        "Collects": issue_list,
+        "DateAdded": common_dates.today(),
+        "Status": "Loading",
+    }
+
+    db.upsert("comics", newValueDict, controlValueDict)
+
+    if announce and dbcomic is None:
+        emit_add_activity("started", comicid, comicname=comic["ComicName"])
+
     cimage = cover_cache_path(comicid)
     if runtime.current().config.ALTERNATE_LATEST_SERIES_COVERS is False or not os.path.isfile(cimage):
         cimage = cover_cache_path(comicid)
@@ -568,64 +631,18 @@ def add_comic(
         else:
             logger.fdebug("Thumbnail not present on CV. Not storing locallly.")
 
-    as_d = filechecker.FileChecker(watchcomic=comic["ComicName"])
-    as_dinfo = as_d.dynamic_replace(comic["ComicName"])
-    tmpseriesname = as_dinfo["mod_seriesname"]
-    dynamic_seriesname = re.sub(r"[\|\s]", "", tmpseriesname.lower()).strip()
-
-    if comic["Issue_List"] != "None":
-        issue_list = json.dumps(comic["Issue_List"])
-    else:
-        issue_list = None
-
-    if comic["Aliases"] != "None":
-        if all([aliases is not None, aliases != "None"]):
-            for x in aliases.split("##"):
-                aliaschk = [x for y in comic["Aliases"].split("##") if y == x]
-                if aliaschk and x not in aliases.split("##"):
-                    aliases += "##" + "".join(x)
-                else:
-                    if x not in aliases.split("##"):
-                        aliases += "##" + x
-        else:
-            aliases = comic["Aliases"]
-
-    Cdesc = comic["ComicDescription"]
-    if Cdesc != "None":
-        cdes_find = Cdesc.find("Collected")
-        cdes_removed = Cdesc[:cdes_find]
-    else:
-        cdes_removed = None
-
-    newValueDict = {
-        "ComicName": comic["ComicName"],
-        "ComicSortName": sortname,
-        "ComicName_Filesafe": comicname_filesafe,
-        "DynamicComicName": dynamic_seriesname,
-        "ComicYear": SeriesYear,
-        "ComicImage": ComicImage,
-        "FirstImageSize": FirstImageSize,
-        "ComicImageURL": comic.get("ComicImage", ""),
-        "ComicImageALTURL": comic.get("ComicImageALT", ""),
-        "Total": comicIssues,
-        "ComicVersion": comicVol,
-        "ComicLocation": comlocation,
-        "dirlocked": 1 if location else (dbcomic or {}).get("dirlocked"),
-        "ComicPublisher": comic["ComicPublisher"],
-        "Description": cdes_removed,
-        "DescriptionEdit": old_description,
-        "PublisherImprint": comic["PublisherImprint"],
-        "DetailURL": comic["ComicURL"],
-        "AlternateSearch": aliases,
-        "ComicPublished": None,
-        "Type": booktype,
-        "Corrected_Type": comic["Corrected_Type"],
-        "Collects": issue_list,
-        "DateAdded": common_dates.today(),
-        "Status": "Loading",
-    }
-
-    db.upsert("comics", newValueDict, controlValueDict)
+    # Stored once the cover is here: from ComicImageURL on, an open page would
+    # download the same cover a second time.
+    db.upsert(
+        "comics",
+        {
+            "ComicImage": ComicImage,
+            "FirstImageSize": FirstImageSize,
+            "ComicImageURL": comic.get("ComicImage", ""),
+            "ComicImageALTURL": comic.get("ComicImageALT", ""),
+        },
+        controlValueDict,
+    )
 
     if all([pullupd is None, calledfrom != "maintenance"]):
         series_service.ComicSort(sequence="update")

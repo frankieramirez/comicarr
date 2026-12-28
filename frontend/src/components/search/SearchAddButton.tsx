@@ -25,6 +25,22 @@ interface SearchAddButtonProps {
   className?: string;
 }
 
+/** The card is gone once the series page opens, so the rest of the add is followed from here. */
+function reportLateFailure(
+  comicId: string,
+  report: (detail: ComicAddedDetail) => void,
+) {
+  const follow = (event: Event) => {
+    const detail: ComicAddedDetail = JSON.parse(
+      (event as CustomEvent<string>).detail,
+    );
+    if (detail.comicid !== comicId || detail.status === "started") return;
+    window.removeEventListener("comic-added", follow);
+    if (detail.status === "failure") report(detail);
+  };
+  window.addEventListener("comic-added", follow);
+}
+
 export default function SearchAddButton({
   comic,
   contentType,
@@ -46,21 +62,27 @@ export default function SearchAddButton({
   useEffect(() => {
     if (!isProcessing || !comicIdRef.current) return;
 
+    const reportFailure = (data: ComicAddedDetail) =>
+      addToast({
+        type: "error",
+        title: t`Failed to Add Series`,
+        description:
+          data.message || t`An error occurred while adding the series.`,
+      });
+
     const handleAddById = (event: CustomEvent<string>) => {
       try {
         const data: ComicAddedDetail = JSON.parse(event.detail);
         if (data.comicid === comicIdRef.current) {
-          if (data.status === "success") {
+          if (data.status !== "failure") {
+            if (data.status === "started") {
+              reportLateFailure(data.comicid, reportFailure);
+            }
             navigate(`/library/${comicIdRef.current}`);
             setIsProcessing(false);
             comicIdRef.current = null;
-          } else if (data.status === "failure") {
-            addToast({
-              type: "error",
-              title: t`Failed to Add Series`,
-              description:
-                data.message || t`An error occurred while adding the series.`,
-            });
+          } else {
+            reportFailure(data);
             setIsProcessing(false);
             setIsAdded(false);
             comicIdRef.current = null;

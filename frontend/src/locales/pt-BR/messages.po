@@ -6575,6 +6575,10 @@ msgstr "Nada aconteceu ainda"
 msgid "Nothing here yet"
 msgstr "Nada aqui ainda"
 
+#: src/pages/SeriesDetailPage.tsx
+msgid "Nothing here yet. If the list does not fill in within a few minutes, refresh the series."
+msgstr ""
+
 #: src/components/settings/LogsTab.tsx
 msgid "Nothing in {fileName} yet."
 msgstr "Nada em {fileName} ainda."

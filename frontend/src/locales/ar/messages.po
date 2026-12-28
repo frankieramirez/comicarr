@@ -6575,6 +6575,10 @@ msgstr "لم يحدث شيء بعد"
 msgid "Nothing here yet"
 msgstr "لا شيء هنا بعد"
 
+#: src/pages/SeriesDetailPage.tsx
+msgid "Nothing here yet. If the list does not fill in within a few minutes, refresh the series."
+msgstr ""
+
 #: src/components/settings/LogsTab.tsx
 msgid "Nothing in {fileName} yet."
 msgstr "لا شيء في {fileName} بعد."

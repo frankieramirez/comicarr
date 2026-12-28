@@ -162,8 +162,11 @@ def find_manga(ctx, name, limit=None, offset=None, sort=None):
     return {"error": "Search returned no results"}
 
 
-def add_comic(ctx, comic_id, folder=None, *, want=False):
-    """Add a comic to the watchlist via the Series add seam."""
+def add_comic(ctx, comic_id, folder=None, *, want=False, announce=False):
+    """Add a comic to the watchlist via the Series add seam.
+
+    ``announce`` narrates the add as soon as the series page has something to show.
+    """
     from comicarr.app.metadata import metron
     from comicarr.app.series import add as series_add
     from comicarr.app.series import location as series_location
@@ -190,6 +193,8 @@ def add_comic(ctx, comic_id, folder=None, *, want=False):
             watch["location"] = location
         if want:
             watch["want"] = True
+        if announce:
+            watch["announce"] = True
         series_add.queue_series_adds([watch])
     except Exception as e:
         logger.error("[SEARCH] Error adding comic %s: %s" % (comic_id, e))
@@ -215,7 +220,7 @@ def _mangadex_mal_id(comic_id):
     return str(mal_id) if mal_id else None
 
 
-def add_manga(ctx, manga_id, folder=None, *, want=False):
+def add_manga(ctx, manga_id, folder=None, *, want=False, announce=False):
     """Queue a manga add on the mass-add thread (same contract as add_comic)."""
     mal_ok = getattr(ctx.config, "MAL_ENABLED", False) and getattr(ctx.config, "MAL_CLIENT_ID", None)
     mdex_ok = getattr(ctx.config, "MANGADEX_ENABLED", False)
@@ -264,6 +269,8 @@ def add_manga(ctx, manga_id, folder=None, *, want=False):
             watch["location"] = location
         if want:
             watch["want"] = True
+        if announce:
+            watch["announce"] = True
         series_add.queue_series_adds([watch])
     except Exception as e:
         logger.error("[SEARCH] Error queueing manga %s: %s" % (manga_id, e))
