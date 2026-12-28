@@ -56,19 +56,23 @@ def complete(
     propagates and rolls back the anchor deletion.
     """
     store = database or db
+    narrated = []
     with store.get_engine().begin() as conn:
         for anchor_id in anchor_ids:
             predicate = nzblog.c.IssueID == str(anchor_id)
             if arc_scope is not _UNSCOPED:
                 predicate = and_(predicate, nzblog.c.SARC == arc_scope)
             conn.execute(delete(nzblog).where(predicate))
-        return _JOURNAL_STAGE.transition(
+        result = _JOURNAL_STAGE.transition(
             context,
             journal.POST_PROCESSED,
             issue_id=issue_id,
             issue_arc_id=issue_arc_id,
             conn=conn,
+            activity_sink=narrated,
         )
+    journal.publish_committed(narrated)
+    return result
 
 
 def delete_anchor(conn, row, payload):
@@ -115,6 +119,7 @@ def delete_anchor(conn, row, payload):
 
 def finish_obligation(rkey, row, payload):
     """Finish a physically moved obligation without re-importing it."""
+    narrated = []
     with db.get_engine().begin() as conn:
         delete_anchor(conn, row, payload)
         journal.record_transition(
@@ -122,9 +127,11 @@ def finish_obligation(rkey, row, payload):
             journal.POST_PROCESSED,
             payload=payload,
             conn=conn,
+            _activity_sink=narrated,
             issueid=row.get("issueid"),
             provider=row.get("provider"),
         )
+    journal.publish_committed(narrated)
 
 
 def obligation_already_fulfilled(row, *, include_retained=False):

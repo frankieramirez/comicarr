@@ -484,6 +484,7 @@ Table name: **`activity_events`**.
 |---|---|
 | Gap recovery | Refetch only — no `Last-Event-ID` / stream resume. The timeline rows since the last seen event say which caches to refetch |
 | Invalidation | Coalesce/debounce all narrative **and** derived keys on `activity` |
+| Issue pages | An issue event also refetches the open pages that show the issue. A page has five refetches in hand and gets one back every 15 seconds, so a few events show at once and a pack import is folded |
 | Brief disconnect | Silent; keep last good query data |
 | Prolonged loss | Status chrome `unreachable` (wire existing `isConnected` / `isReconnecting`) |
 | Fallback poll | Permanent **30s** under SSE |

@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
 import { http, HttpResponse } from "msw";
+import { NuqsAdapter } from "nuqs/adapters/react-router/v7";
 import { server } from "../mocks/server";
+import { useQueryClient } from "@tanstack/react-query";
 import { render, screen, waitFor } from "../test-utils";
 import SeriesDetailPage from "@/pages/SeriesDetailPage";
+import SeriesListPage from "@/pages/SeriesListPage";
 import IssueDetailPage from "@/pages/IssueDetailPage";
 import StoryArcDetailPage from "@/pages/StoryArcDetailPage";
 import StoryArcsPage from "@/pages/StoryArcsPage";
@@ -219,5 +222,88 @@ describe("page load ErrorDisplay retry", () => {
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Try Again" })).toBeNull(),
     );
+  });
+});
+
+/** Asks for everything on the screen again, as an issue event does. */
+function Refetch() {
+  const queryClient = useQueryClient();
+  return (
+    <button onClick={() => void queryClient.invalidateQueries()}>
+      refetch
+    </button>
+  );
+}
+
+describe("a refetch that fails behind a loaded page", () => {
+  it.each([
+    {
+      page: (
+        <NuqsAdapter>
+          <SeriesListPage />
+        </NuqsAdapter>
+      ),
+      path: "/library",
+      route: "/library",
+      api: "/api/series",
+      title: "Library",
+    },
+    {
+      page: <SeriesDetailPage />,
+      path: "/library/:comicId",
+      route: "/library/1",
+      api: "/api/series/1",
+      title: "Absolute Batman",
+    },
+    {
+      page: <IssueDetailPage />,
+      path: "/library/:comicId/issue/:issueId",
+      route: "/library/1/issue/issue-23",
+      api: "/api/metadata/issue/issue-23",
+      title: "Absolute Batman #23",
+    },
+    {
+      page: <StoryArcDetailPage />,
+      path: "/story-arcs/:storyArcId",
+      route: "/story-arcs/arc-1",
+      api: "/api/storyarcs/arc-1",
+      title: "The Death of Superman",
+    },
+  ])("leaves $path as it was", async ({ page, path, route, api, title }) => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("/api/series", () => HttpResponse.json([seriesPayload.comic])),
+      http.get("/api/series/1", () => HttpResponse.json(seriesPayload)),
+      http.get("/api/metadata/issue/issue-23", () =>
+        HttpResponse.json(issuePayload),
+      ),
+      http.get("/api/storyarcs/arc-1", () =>
+        HttpResponse.json({ arc: arcPayload, issues: [], missing: [] }),
+      ),
+    );
+    render(
+      <>
+        <Refetch />
+        <Routes>
+          <Route path={path} element={page} />
+        </Routes>
+      </>,
+      { route, useMemoryRouter: true },
+    );
+    await screen.findByRole("heading", { level: 1, name: title });
+
+    let failed = 0;
+    server.use(
+      http.get(api, () => {
+        failed += 1;
+        return HttpResponse.json({ detail: "busy" }, { status: 503 });
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "refetch" }));
+    await waitFor(() => expect(failed).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(screen.getByRole("heading", { level: 1, name: title })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try Again" })).toBeNull();
   });
 });

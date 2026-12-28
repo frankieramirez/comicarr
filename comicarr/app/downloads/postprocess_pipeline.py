@@ -214,6 +214,7 @@ class PostProcessJournalStage:
         issue_arc_id: str | None = None,
         payload: dict[str, Any] | None = None,
         conn=None,
+        activity_sink: list | None = None,
     ) -> PostProcessTransitionResult:
         release_key = None
         try:
@@ -233,6 +234,7 @@ class PostProcessJournalStage:
                 stage,
                 payload=payload,
                 conn=conn,
+                _activity_sink=activity_sink,
                 issueid=issue_id if issue_id is not None else context.issue_id,
             )
             self._log.fdebug(f"{context.log_module} [JOURNAL] {stage} for {release_key}")

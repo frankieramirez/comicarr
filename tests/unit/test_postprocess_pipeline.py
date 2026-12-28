@@ -83,6 +83,7 @@ def test_transition_records_explicit_context_and_reports_success():
             "ddl": False,
         },
         conn=None,
+        _activity_sink=None,
         issueid="I1",
     )
 

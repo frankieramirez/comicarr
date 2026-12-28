@@ -37,7 +37,7 @@ export default function StoryArcDetailPage() {
     );
   }
 
-  if (error && !isNotFoundError(error)) {
+  if (error && !data && !isNotFoundError(error)) {
     return (
       <RouteError
         title={t`Story arc`}

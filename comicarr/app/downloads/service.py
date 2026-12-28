@@ -1033,6 +1033,7 @@ def _finalize_ddl_download(item, ddzstat, release_key):
         "download_info": {"provider": "DDL", "id": item.get("id")},
     }
     completed = {"status": "Completed", "updated_date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
+    narrated = []
     try:
         with db.get_engine().begin() as conn:
             db.upsert_conn(conn, "ddl_info", completed, {"ID": item["id"]})
@@ -1041,6 +1042,7 @@ def _finalize_ddl_download(item, ddzstat, release_key):
                 journal.DOWNLOADED,
                 payload=payload,
                 conn=conn,
+                _activity_sink=narrated,
                 issueid=item.get("issueid"),
                 provider="DDL",
                 downloader_type="ddl",
@@ -1071,6 +1073,7 @@ def _finalize_ddl_download(item, ddzstat, release_key):
             )
         raise
 
+    journal.publish_committed(narrated)
     if runtime.current().config.POST_PROCESSING is True:
         runtime.current().pp_queue.put(
             {
