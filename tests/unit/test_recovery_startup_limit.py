@@ -157,6 +157,23 @@ def test_a_silent_client_is_waited_for_once_and_everything_else_is_settled(tmp_p
     assert (_queued("nzb_queue"), _queued("snatched_queue")) == ([waiting], [torrent])
 
 
+def test_a_flagged_download_that_changes_during_the_question_stays_flagged(monkeypatch):
+    key = _add("1", kind="torrent", **{recovery.RECHECK_FLAG: True})
+    note = [{"handoff_detail": "noted"}]
+
+    def answer(_row):
+        journal.record_transition(key, journal.SNATCHED, payload=note.pop() if note else {})
+        return "still"
+
+    Client(monkeypatch, answer)
+    assert recovery.replay_pipeline(client_seconds=60)["actions"] == {"skip-changed": 1}
+    assert _queued("snatched_queue") == []
+
+    assert inflight_sweep.sweep()["rechecked"] == 1
+    assert inflight_sweep.sweep()["rechecked"] == 0
+    assert _queued("snatched_queue") == [key]
+
+
 def _snapshot():
     with get_engine().connect() as conn:
         rows = conn.execute(select(pipeline_journal).order_by(pipeline_journal.c.release_key)).mappings().all()

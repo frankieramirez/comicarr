@@ -707,9 +707,12 @@ def _set_recheck(release_key, stage, flag):
     neither queue, so without the flag nothing looks at it until the next
     restart. The journal merges payloads and never drops a key, so the flag is
     cleared by value.
+
+    Written only while the row is still at ``stage``: on a row that has since
+    failed, the write would count as a new submission and reopen it.
     """
     try:
-        journal.record_transition(release_key, stage, payload={RECHECK_FLAG: flag})
+        journal.record_transition(release_key, stage, payload={RECHECK_FLAG: flag}, only_at_stage=True)
     except Exception as e:
         logger.warn("[RECOVERY] could not flag %s for a later re-check: %s" % (release_key, type(e).__name__))
 
@@ -914,6 +917,10 @@ def _resolve_row(snapshot_row, probes=None, classify=None):
 
     if verdict == recovery_classify.STILL:
         kind, item = _resume_item_from_row(row, payload)
+        if (payload or {}).get(RECHECK_FLAG):
+            # Flagged by an earlier start. Its monitor has it from here on, and
+            # the sweep would queue it a second time.
+            _set_recheck(rkey, cur_stage, False)
         if kind == "torrent":
             runtime.current().snatched_queue.put(item)
             logger.info(
