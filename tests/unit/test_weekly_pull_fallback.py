@@ -253,6 +253,3 @@ def test_pullit_drops_origin_metadata_when_later_week_fails_without_origin(monke
         result = weeklypull.pullit()
 
     assert result == {"status": "failure"}
-    assert "origin_error" not in result
-    assert "cause" not in result
-    assert "retry_after" not in result

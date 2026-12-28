@@ -211,20 +211,6 @@ class FileHandlers(object):
             ddir = pathlib.PurePath(runtime.current().config.DESTINATION_DIR)
             dlc = pathlib.PurePath(self.comic["ComicLocation"])
             path_convert = True
-            i = 0
-            bb = []
-            while i < len(dlc.parts):
-                try:
-                    if dlc.parts[i] == ddir.parts[i]:
-                        i += 1
-                        continue
-                    else:
-                        bb.append(dlc.parts[i])
-                        i += 1
-                except IndexError:
-                    bb.append(dlc.parts[i])
-                    i += 1
-            bb_tuple = pathlib.PurePath(os.path.sep.join(bb))
             try:
                 com_base = pathlib.PurePath(dlc).relative_to(ddir)
             except ValueError:
@@ -423,9 +409,6 @@ class FileHandlers(object):
                 booktype = self.arc["Type"]
                 publisher = self.arc["Publisher"]
                 issuenumber = self.arc["IssueNumber"]
-                issuedate = self.arc["IssueDate"]
-                self.arc["IssueName"]
-                self.arc["Status"]
             elif self.comic is not None:
                 comicname = self.comic["ComicName"]
                 booktype = self.comic["Type"]
@@ -433,9 +416,6 @@ class FileHandlers(object):
                 alternatesearch = self.comic["AlternateSearch"]
                 publisher = self.comic["ComicPublisher"]
                 issuenumber = self.issue["Issue_Number"]
-                issuedate = self.issue["IssueDate"]
-                self.issue["IssueName"]
-                self.issue["Status"]
             else:
                 comicname = self.weekly["COMIC"]
                 booktype = self.weekly["format"]
@@ -443,8 +423,6 @@ class FileHandlers(object):
                 alternatesearch = None
                 publisher = self.weekly["PUBLISHER"]
                 issuenumber = self.weekly["ISSUE"]
-                issuedate = self.weekly["SHIPDATE"]
-                self.weekly["STATUS"]
 
             if booktype is not None:
                 if (
@@ -477,18 +455,10 @@ class FileHandlers(object):
                 if any([booktype == "TPB", booktype == "GN", booktype == "HC", booktype == "One-Shot"]):
                     temploc = "1"
                 else:
-                    temploc = None
                     continue
 
             int_iss = configured.issuedigits(issuenumber)
-            issuedate[:4]
-
-            if temploc is not None:
-                fcdigit = configured.issuedigits(temploc)
-            elif (
-                any([booktype == "TPB", booktype == "GN", booktype == "GC", booktype == "One-Shot"]) and temploc is None
-            ):
-                fcdigit = configured.issuedigits("1")
+            fcdigit = configured.issuedigits(temploc)
 
             if int(fcdigit) == int_iss:
                 logger.fdebug("[%s] Issue match - #%s" % (self.issueid, self.issue["Issue_Number"]))

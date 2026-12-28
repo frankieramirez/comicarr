@@ -5,7 +5,6 @@ import { version } from "../../package.json";
  *
  * Consumers (must import only from this module):
  * - VersionChip (sidebar header pill)
- * - LoginPage badge
  * - OnboardingDialog welcome label
  * - SettingsPage header + AboutTab
  *

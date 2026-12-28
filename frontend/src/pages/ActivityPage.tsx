@@ -168,6 +168,8 @@ function inFlightRowId(item: InFlightItem): string {
 }
 
 function inFlightHref(item: InFlightItem): string | null {
+  // The series page does not exist until the add has run.
+  if (item.kind === "run" && item.command_kind === "add") return null;
   if (item.comicid && item.issueid) {
     return `/library/${encodeURIComponent(item.comicid)}/issue/${encodeURIComponent(item.issueid)}`;
   }
@@ -181,6 +183,7 @@ function inFlightKindLabel(item: InFlightItem): string {
   if (item.kind === "run") {
     const command = (item.command_kind || "").toLowerCase();
     if (command.includes("refresh")) return t`Refreshing`;
+    if (command === "add") return t`Adding`;
     return t`Searching`;
   }
   switch (item.stage) {
@@ -422,10 +425,6 @@ function LoadingRows() {
  * React state which also resets the server page, because under
  * `manualPagination` TanStack's `autoResetPageIndex` is inert and the
  * reset-on-change rule has no other owner (#360).
- *
- * What is left here is wiring specific to this page. The table state itself —
- * sorting, selection, the row models — now lives in `useTableState`, which is
- * the generalisation of the `useActivityTableState` this replaces.
  */
 function useActivityTable(defaultSortId: string) {
   const { page, limit, offset, nextPage, prevPage, resetPage } =

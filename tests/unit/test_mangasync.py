@@ -26,10 +26,6 @@ def _mock_globals():
         patch("comicarr.app.manga.mangasync.logger") as mock_log,
         patch("comicarr.app.manga.mangasync.db") as mock_db,
     ):
-        mock_log.fdebug = lambda *a, **kw: None
-        mock_log.info = lambda *a, **kw: None
-        mock_log.warning = lambda *a, **kw: None
-        mock_log.error = lambda *a, **kw: None
         yield {"config": mock_config, "logger": mock_log, "db": mock_db}
 
 
@@ -72,7 +68,7 @@ class TestCheckExistingSeries:
     def test_existing_series_returns_result(self, mangasync, _mock_globals):
         mock_row = MagicMock()
         mock_row._mapping = {"ComicID": "md-123", "ComicName": "Bleach", "ContentType": "manga"}
-        mock_conn = _mock_db_engine(_mock_globals, rows=[mock_row])
+        _mock_db_engine(_mock_globals, rows=[mock_row])
 
         with patch.object(mangasync, "_mark_chapters_downloaded", return_value=5):
             result = mangasync._check_existing_series("Bleach", [])
@@ -219,30 +215,26 @@ class TestMangaScan:
 class TestImportSelectedManga:
     """Tests for the confirm/import flow."""
 
-    def test_import_selected(self, mangasync):
+    def test_queues_the_selected_series(self, mangasync):
         mangasync.MANGA_SCAN_ID = "12345"
         mangasync.MANGA_SCAN_RESULTS = [
-            {"series_name": "One Piece", "matched": True, "match": {"comicid": "md-100"}},
+            {"series_name": "One Piece", "matched": True, "match": {"comicid": "md-100", "name": "One Piece"}},
+            {"series_name": "Bleach", "matched": True, "match": {"comicid": "mal-200", "name": "Bleach", "year": 2001}},
+            {"series_name": "Naruto", "matched": True, "match": {"comicid": "md-300", "name": "Naruto"}},
         ]
 
-        with patch("comicarr.app.manga.add.add_mangadex") as mock_import:
-            result = mangasync.import_selected_manga(["md-100"], "12345")
+        with patch("comicarr.app.manga.mangasync.queue_library_import") as queue_import:
+            result = mangasync.import_selected_manga(["md-100", "mal-200"], "12345")
 
-        assert result["success"] is True
-        assert result["imported"] == 1
-        mock_import.assert_called_once_with("md-100")
-
-    def test_import_mal_series(self, mangasync):
-        mangasync.MANGA_SCAN_ID = "12345"
-        mangasync.MANGA_SCAN_RESULTS = [
-            {"series_name": "Bleach", "matched": True, "match": {"comicid": "mal-200"}},
-        ]
-
-        with patch("comicarr.app.manga.add.add_myanimelist") as mock_import:
-            result = mangasync.import_selected_manga(["mal-200"], "12345")
-
-        assert result["success"] is True
-        mock_import.assert_called_once_with("mal-200")
+        assert result == {"success": True, "queued": 2}
+        queue_import.assert_called_once_with(
+            [
+                {"comicid": "md-100", "comicname": "One Piece", "seriesyear": None},
+                {"comicid": "mal-200", "comicname": "Bleach", "seriesyear": 2001},
+            ]
+        )
+        assert mangasync.MANGA_SCAN_RESULTS is None
+        assert mangasync.MANGA_SCAN_ID is None
 
     def test_stale_scan_id_rejected(self, mangasync):
         mangasync.MANGA_SCAN_ID = "99999"
@@ -259,33 +251,16 @@ class TestImportSelectedManga:
         result = mangasync.import_selected_manga([], "12345")
         assert result["success"] is False
 
-    def test_results_cleared_after_import(self, mangasync):
+    def test_failure_to_queue_is_reported_and_results_kept(self, mangasync):
         mangasync.MANGA_SCAN_ID = "12345"
         mangasync.MANGA_SCAN_RESULTS = [
-            {"series_name": "Test", "matched": True, "match": {"comicid": "md-100"}},
+            {"series_name": "One Piece", "matched": True, "match": {"comicid": "mal-13", "name": "One Piece"}},
         ]
 
-        with patch("comicarr.app.manga.add.add_mangadex"):
-            mangasync.import_selected_manga(["md-100"], "12345")
-
-        assert mangasync.MANGA_SCAN_RESULTS is None
-        assert mangasync.MANGA_SCAN_ID is None
-
-    def test_duplicate_import_is_not_counted_as_imported(self, mangasync):
-        mangasync.MANGA_SCAN_ID = "12345"
-        mangasync.MANGA_SCAN_RESULTS = [
-            {"series_name": "One Piece", "matched": True, "match": {"comicid": "mal-13"}},
-        ]
-
-        with patch(
-            "comicarr.app.manga.add.add_myanimelist",
-            return_value={"status": "duplicate", "comicid": "md-100", "error": "already tracked as md-100"},
-        ):
+        with patch("comicarr.app.manga.mangasync.queue_library_import", side_effect=RuntimeError("no database")):
             result = mangasync.import_selected_manga(["mal-13"], "12345")
 
-        assert result["imported"] == 0
-        assert result["success"] is False
-        assert result["errors"][0]["comicid"] == "mal-13"
+        assert result == {"success": False, "error": mangasync._IMPORT_ERROR}
         assert mangasync.MANGA_SCAN_RESULTS is not None
 
 

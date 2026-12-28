@@ -31,8 +31,12 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from unittest.mock import patch
+
+from sqlalchemy.engine import make_url
 
 from comicarr.app.core import lifecycle, runtime
 
@@ -88,6 +92,14 @@ def _free_port():
         return sock.getsockname()[1]
 
 
+def _database_url(data_dir):
+    database = data_dir / "comicarr.db"
+    url = f"sqlite:///{database}"
+    if not database.is_file() or make_url(url).database != str(database):
+        raise ValueError("Expected a benchmark SQLite database in the scratch directory")
+    return url
+
+
 def start_once(data_dir):
     """Start Comicarr on a fresh copy of ``data_dir``; return seconds until it answers.
 
@@ -100,8 +112,9 @@ def start_once(data_dir):
         port = _free_port()
         url = "http://127.0.0.1:%d/api/auth/check-setup" % port
         command = [sys.executable, str(ROOT / "Comicarr.py"), "--nolaunch", "--datadir", str(copy), "--port", str(port)]
+        env = {**os.environ, "DATABASE_URL": _database_url(copy)}
         start = time.perf_counter()
-        process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             while time.perf_counter() - start < STARTUP_TIMEOUT:
                 if process.poll() is not None:
@@ -125,13 +138,29 @@ def measure_startup(data_dir, runs=RUNS):
     return [start_once(data_dir) for _ in range(runs)]
 
 
-def initialize(data_dir):
-    """Initialize Comicarr in this process against ``data_dir``, without the scheduler."""
+@contextmanager
+def _scratch_copy(source):
+    """Pin the in-process app to its own copy for the entire measurement."""
+    from comicarr.app.core import db
 
-    runtime.current().data_dir = str(data_dir)
-    runtime.current().config_file = str(Path(data_dir) / "config.ini")
-    runtime.current().db_file = str(Path(data_dir) / "comicarr.db")
-    lifecycle.initialize(runtime.current().config_file)
+    with tempfile.TemporaryDirectory(prefix="comicarr-bench-run-") as scratch:
+        data = Path(scratch) / "data"
+        shutil.copytree(source, data)
+        with (
+            patch.dict(os.environ, DATABASE_URL=_database_url(data)),
+            patch.object(db, "_engine", None),
+            patch.object(runtime, "_runtime", runtime.new_bootstrap()),
+            patch.object(lifecycle, "_INITIALIZED", False),
+        ):
+            ctx = runtime.current()
+            ctx.data_dir = str(data)
+            ctx.config_file = str(data / "config.ini")
+            ctx.db_file = str(data / "comicarr.db")
+            try:
+                lifecycle.initialize(ctx.config_file)
+                yield data
+            finally:
+                db.shutdown_engine()
 
 
 def api_client():
@@ -339,12 +368,9 @@ def run(library, only=None):
     summary = json.loads((library / "summary.json").read_text())
     wanted = set(only or [op.key for op in OPERATIONS])
     samples = {}
-    with tempfile.TemporaryDirectory(prefix="comicarr-bench-run-") as scratch:
-        data = Path(scratch) / "data"
-        shutil.copytree(library / "data", data)
-        if "startup" in wanted:
-            samples["startup"] = measure_startup(library / "data")
-        initialize(data)
+    if "startup" in wanted:
+        samples["startup"] = measure_startup(library / "data")
+    with _scratch_copy(library / "data") as data:
         largest = summary["largest_series"]
         with api_client() as client:
             reads = {
@@ -365,11 +391,8 @@ def run(library, only=None):
         if "release_evaluation" in wanted:
             samples["release_evaluation"] = time_it(release_evaluation(largest))
         if "schema_upgrade" in wanted:
-            action, setup = schema_upgrade(library, scratch)
+            action, setup = schema_upgrade(library, data.parent)
             samples["schema_upgrade"] = time_it(action, setup=setup)
-        from comicarr.app.core import db
-
-        db.shutdown_engine()
 
     operations = []
     for op in OPERATIONS:

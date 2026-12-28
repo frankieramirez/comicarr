@@ -66,12 +66,9 @@ class TestDiscordNotify:
         assert len(responses.calls) == 1
         request_body = json.loads(responses.calls[0].request.body)
 
-        # Verify embeds structure
-        assert "embeds" in request_body
         embeds = request_body["embeds"]
         assert len(embeds) == 1
 
-        # Verify fields
         fields = embeds[0]["fields"]
         field_names = [f["name"] for f in fields]
         assert "Series" in field_names
@@ -187,8 +184,6 @@ class TestDiscordNotify:
         )
 
         discord = notifiers_module.DISCORD()
-        # The format expects 41 characters prefix before series info
-        # "Comicarr has downloaded and post-processed: " is exactly 45 chars
         result = discord.notify(
             text="Comicarr Notification",
             attachment_text="Comicarr has downloaded and post-processed: Spider-Man 001",
@@ -219,7 +214,6 @@ class TestDiscordNotify:
 
         assert result is True
         assert len(responses.calls) == 1
-        # Multipart form data
         assert "multipart/form-data" in responses.calls[0].request.headers.get("Content-Type", "")
 
 

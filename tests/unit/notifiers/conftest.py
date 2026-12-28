@@ -25,10 +25,6 @@ def mock_notifier_config(monkeypatch):
     Returns a mock CONFIG object that can be modified in individual tests.
     """
 
-    # Mock LOG_LEVEL to prevent TypeError in logger.py
-    # The logger checks `runtime.current().log_level > 0` which fails if LOG_LEVEL is None
-    monkeypatch.setattr(runtime.current(), "log_level", 1)
-
     config = MagicMock()
 
     # PROWL settings
@@ -48,18 +44,15 @@ def mock_notifier_config(monkeypatch):
     config.BOXCAR_TOKEN = "test_boxcar_token"
 
     # PUSHBULLET settings
-    config.PUSHBULLET_ENABLED = True
     config.PUSHBULLET_APIKEY = "test_pushbullet_apikey"
     config.PUSHBULLET_DEVICEID = None
     config.PUSHBULLET_CHANNEL_TAG = None
 
     # TELEGRAM settings
-    config.TELEGRAM_ENABLED = True
     config.TELEGRAM_USERID = "123456789"
     config.TELEGRAM_TOKEN = "test_telegram_token"
 
     # EMAIL settings
-    config.EMAIL_ENABLED = True
     config.EMAIL_FROM = "comicarr@example.com"
     config.EMAIL_TO = "user@example.com"
     config.EMAIL_SERVER = "smtp.example.com"
@@ -69,24 +62,19 @@ def mock_notifier_config(monkeypatch):
     config.EMAIL_ENC = 2  # TLS
 
     # SLACK settings
-    config.SLACK_ENABLED = True
     config.SLACK_WEBHOOK_URL = "https://hooks.slack.com/services/test/webhook"
 
     # MATTERMOST settings
-    config.MATTERMOST_ENABLED = True
     config.MATTERMOST_WEBHOOK_URL = "https://mattermost.example.com/hooks/test"
 
     # DISCORD settings
-    config.DISCORD_ENABLED = True
     config.DISCORD_WEBHOOK_URL = "https://discord.com/api/webhooks/test/webhook"
 
     # GOTIFY settings
-    config.GOTIFY_ENABLED = True
     config.GOTIFY_SERVER_URL = "https://gotify.example.com/"
     config.GOTIFY_TOKEN = "test_gotify_token"
 
     # MATRIX settings
-    config.MATRIX_ENABLED = True
     config.MATRIX_HOMESERVER = "https://matrix.example.com"
     config.MATRIX_ACCESS_TOKEN = "test_matrix_token"
     config.MATRIX_ROOM_ID = "!test_room:example.com"
@@ -160,26 +148,6 @@ def mock_smtp(mocker):
 # =============================================================================
 # Test Data Fixtures
 # =============================================================================
-
-
-@pytest.fixture
-def snatched_notification_data():
-    """Standard data for snatched notification tests."""
-    return {
-        "snatched_nzb": "Spider-Man 001",
-        "prov": "NZBGeek",
-        "sent_to": "SABnzbd",
-    }
-
-
-@pytest.fixture
-def download_notification_data():
-    """Standard data for download completion notification tests."""
-    return {
-        "prline": "Spider-Man (2020)",
-        "prline2": "Issue 001 downloaded successfully",
-        "snline": "Comicarr Notification",
-    }
 
 
 @pytest.fixture

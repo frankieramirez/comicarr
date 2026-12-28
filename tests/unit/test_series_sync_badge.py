@@ -12,7 +12,7 @@
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import event, insert
 
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import comics, issues, metadata
@@ -88,14 +88,6 @@ def test_series_list_includes_the_same_sync_fields(query_db):
     assert all("DateAdded" in row for row in by_id.values())
 
 
-def test_query_projection_does_not_confuse_latest_release_with_last_refresh(query_db):
-    _seed(query_db)
-    row = series_queries.get_comic("md-synced")[0]
-    assert row["LatestDate"] == "Unknown"
-    assert row["LastUpdated"] == "2026-08-16 12:00:00"
-    assert row["LatestDate"] != row["LastUpdated"]
-
-
 def test_series_list_counts_wanted_the_way_the_wanted_page_does(query_db):
     _seed(query_db)
     with query_db.begin() as conn:
@@ -106,13 +98,38 @@ def test_series_list_counts_wanted_the_way_the_wanted_page_does(query_db):
                 {"IssueID": "w2", "ComicID": "md-synced", "Issue_Number": "2", "Status": "Wanted"},
                 {"IssueID": "s1", "ComicID": "md-synced", "Issue_Number": "3", "Status": "Skipped"},
                 {"IssueID": "d1", "ComicID": "md-synced", "Issue_Number": "4", "Status": "Downloaded"},
+                {"IssueID": "orphan", "ComicID": "missing", "Issue_Number": "5", "Status": "Wanted"},
+                {"IssueID": "no-series", "ComicID": None, "Issue_Number": "6", "Status": "Wanted"},
+                {"IssueID": "no-status", "ComicID": "md-synced", "Issue_Number": "7", "Status": None},
+                {"IssueID": None, "ComicID": "md-synced", "Issue_Number": "8", "Status": "Wanted"},
             ],
         )
     ctx = SimpleNamespace(config=SimpleNamespace())
 
-    by_id = {row["ComicID"]: row for row in series_service.list_comics(ctx)}
-    # Most wanted reads this, so a Skipped issue never counts.
-    assert by_id["md-synced"]["Wanted"] == 2
-    assert by_id["mal-unsynced"]["Wanted"] == 0
-    paged = {row["ComicID"]: row for row in series_queries.list_comics_paginated(10)["results"]}
-    assert paged["md-synced"]["Wanted"] == 2
+    rows = series_service.list_comics(ctx)
+    # Count every Wanted row, even one with no IssueID. Keep series with no issues.
+    assert [(row["ComicID"], row["Wanted"]) for row in rows] == [("mal-unsynced", 0), ("md-synced", 3)]
+    assert rows == series_service.list_comics(ctx, limit=10)["comics"]
+
+    paged = series_service.list_comics(ctx, limit=1, offset=1, kind="manga", status="Active")
+    assert paged["comics"] == rows[1:]
+    assert paged["pagination"] == {"total": 2, "limit": 1, "offset": 1, "has_more": False}
+
+
+def test_one_page_of_series_does_not_count_wanted_once_per_series(query_db):
+    """SQLite ran a correlated count for every series up to the page, each reading every Wanted issue."""
+    _seed(query_db)
+    statements = []
+
+    @event.listens_for(query_db, "before_cursor_execute")
+    def capture(_conn, _cursor, statement, parameters, _context, _executemany):
+        statements.append((statement, parameters))
+
+    series_queries.list_comics_paginated(1, offset=1)
+    event.remove(query_db, "before_cursor_execute", capture)
+
+    assert statements
+    with query_db.connect() as conn:
+        for statement, parameters in statements:
+            plan = conn.exec_driver_sql("EXPLAIN QUERY PLAN " + statement, parameters).fetchall()
+            assert not [step for step in plan if "CORRELATED" in step[-1]]

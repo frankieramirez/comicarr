@@ -20,6 +20,7 @@ from comicarr.app.core import db, runtime, workers
 from comicarr.app.core.tables import comics, issues, metadata
 from comicarr.app.weekly import mangaupdates
 from comicarr.app.weekly import service as weekly_service
+from tests.query_count import count_statements
 
 # Saturday closing the Sunday-based week of 2026-11-08 to 2026-11-14.
 TODAY = datetime.date(2026, 11, 14)
@@ -209,6 +210,19 @@ def library_db(cache_dir, monkeypatch):
     metadata.create_all(engine)
     yield engine
     db.shutdown_engine()
+
+
+@pytest.mark.parametrize("status", ["ok", "refreshing"])
+def test_empty_manga_week_keeps_source_state_without_reading_the_library(library_db, monkeypatch, status):
+    monkeypatch.setattr(mangaupdates, "ensure_fresh", lambda force=False: status)
+    monkeypatch.setitem(mangaupdates._state, "last_error", "previous error")
+    window = weekly_service.week_window(today=TODAY)
+
+    with count_statements(library_db) as queries:
+        manga = weekly_service._manga_week(window)
+
+    assert manga == {"status": status, "rows": [], "error": "previous error", "popular_rank": mangaupdates.POPULAR_RANK}
+    assert queries.count == 0
 
 
 def test_manga_rows_match_library_series_and_chapters(library_db, monkeypatch):

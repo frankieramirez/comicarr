@@ -108,12 +108,6 @@ export function formatQuietStatus(s: ActivityStatusSnapshot): QuietStatusMeta {
       unreachable: true,
       href: "/activity",
     });
-  } else if (s.inFlight === 0 && s.attention === 0) {
-    segments.push({
-      role: "idle",
-      text: t`idle`,
-      href: "/activity",
-    });
   } else {
     if (s.inFlight > 0) {
       segments.push({

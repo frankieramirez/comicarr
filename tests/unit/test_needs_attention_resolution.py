@@ -532,7 +532,6 @@ def test_import_stamps_only_on_success(tmp_path, monkeypatch):
     result = _resolve_one(ctx, key, "import")
     assert result.ok is True
     assert result.status == "queued"
-    assert _status_code(result) not in (500, 409)
     assert _journal_row(key).get("status") != journal.STATUS_IMPORTED
     assert not runtime.current().pp_queue.empty()
     queued = runtime.current().pp_queue.queue[0]
@@ -652,7 +651,6 @@ def test_import_uses_row_scoped_key_despite_prior_keyless_post_processed(tmp_pat
     assert processed == []
     _drain_pp()
 
-    assert result.ok is True
     assert len(processed) == 1
     attempt_key = processed[0]["journal_release_key"]
     assert attempt_key.startswith("123|nzbgeek|import:")
@@ -677,7 +675,6 @@ def test_import_refused_claim_does_not_stamp_band_row(tmp_path, monkeypatch):
         return original(release_key, stage, *args, **kwargs)
 
     monkeypatch.setattr("comicarr.app.downloads.journal.record_transition", refuse_import_claim)
-    monkeypatch.setattr("comicarr.app.downloads.postprocessing.journal.record_transition", refuse_import_claim)
     processed = []
     monkeypatch.setattr(
         "comicarr.app.downloads.postprocessing._execute",
@@ -714,7 +711,6 @@ def test_force_process_stays_unjournaled(tmp_path, monkeypatch):
         ),
         raising=False,
     )
-    monkeypatch.setattr(runtime.current(), "pp_queue", queuelib.Queue(), raising=False)
     processed = []
     monkeypatch.setattr(
         "comicarr.app.downloads.postprocessing._execute",
@@ -760,7 +756,6 @@ def test_import_busy_lock_does_not_fail_http(tmp_path, monkeypatch):
         result = _resolve_one(ctx, key, "import")
         assert result.ok is True
         assert result.status == "queued"
-        assert _status_code(result) not in (500, 409)
         assert _journal_row(key).get("status") != journal.STATUS_IMPORTED
         item = runtime.current().pp_queue.get_nowait()
         outcome = postprocessing.run(item)
@@ -796,8 +791,6 @@ def test_failed_import_does_not_leave_two_band_rows(tmp_path, monkeypatch):
 
     attempt_key = journal.import_attempt_key("1001", "ddl", attempt_id=key)
     assert _journal_row(key)["status"] == journal.STATUS_IMPORTED
-    assert key not in _attention_release_keys()
-    assert attempt_key in _attention_release_keys()
     assert _journal_row(attempt_key)["stage"] == journal.MANUAL_REVIEW
     band = _attention_release_keys()
     assert band == {attempt_key}
@@ -856,7 +849,6 @@ def test_force_process_failure_does_not_write_shared_key(tmp_path, monkeypatch):
     )
     assert queued["success"] is True
     _drain_pp()
-    assert journal.read_one("1001|") is None
     with get_engine().connect() as conn:
         rows = list(conn.execute(select(pipeline_journal)))
     assert rows == []

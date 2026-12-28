@@ -1,6 +1,13 @@
 import { ph, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  memo,
+  useDeferredValue,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, ExternalLink, ImageOff, Plus, X } from "lucide-react";
@@ -45,7 +52,7 @@ import { useAddFromWeek, useWeeklyPullList } from "@/hooks/useWeekly";
 import { FILTER_CHIP } from "@/lib/segmented";
 import { getErrorMessage } from "@/lib/api";
 import { dayHeading, isoDay, parseDay, weekDays } from "@/lib/releaseWeek";
-import { seriesCoverSrc } from "@/lib/series-utils";
+import { COVER_WIDTH, seriesCoverSrc } from "@/lib/series-utils";
 import { statusTone } from "@/lib/statusTone";
 import type { UpcomingIssue } from "@/types";
 import {
@@ -151,7 +158,10 @@ export default function IndustryReleasesView({
   const { data, isLoading, isFetching, error, refetch } =
     useWeeklyPullList(selectedWeek);
   const { data: aiStatus } = useAiStatus();
-  const [filter, setFilter] = useState("");
+  const [filterText, setFilterText] = useState("");
+  // Everything below reads the deferred text, so a key press repaints the box
+  // first and the list, counts and empty state then follow together.
+  const filter = useDeferredValue(filterText);
   const [sortKey, setSortKey] = useState<SortKey>("group");
   const [publisher, setPublisher] = useState<string>(ALL_PUBLISHERS);
   const [popularOnly, setPopularOnlyState] = useState(() =>
@@ -256,8 +266,8 @@ export default function IndustryReleasesView({
         <FilterField
           aria-label={t`Filter releases`}
           placeholder={t`Filter by title or publisher`}
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
+          value={filterText}
+          onChange={(event) => setFilterText(event.target.value)}
           widthCap="sm"
         />
         {!mangaFormat && (
@@ -544,7 +554,7 @@ function DayStrip({
 /** The library's own cover first, then the source's; a placeholder when both fail. */
 function Cover({ issue }: { issue: WeeklyIssue }) {
   const sources = [
-    issue.in_library ? seriesCoverSrc(issue.ComicID) : null,
+    issue.in_library ? seriesCoverSrc(issue.ComicID, COVER_WIDTH.ROW) : null,
     issue.cover,
   ].filter((src): src is string => Boolean(src));
   const [failed, setFailed] = useState(0);
@@ -569,7 +579,9 @@ function Cover({ issue }: { issue: WeeklyIssue }) {
   );
 }
 
-function WeeklyTable({
+// Memoized: without it the deferred filter saves nothing, because the key press
+// itself would still render every row.
+const WeeklyTable = memo(function WeeklyTable({
   rows,
   grouped,
 }: {
@@ -616,7 +628,6 @@ function WeeklyTable({
     try {
       await queueIssue.mutateAsync(issue.library_issue_id);
       queryClient.invalidateQueries({ queryKey: ["weekly"] });
-      queryClient.invalidateQueries({ queryKey: ["upcoming"] });
       addToast({
         type: "success",
         message: t`${ph({ series: issue.COMIC })} ${ph({ release: releaseLabel(issue) })} is Wanted.`,
@@ -820,7 +831,7 @@ function WeeklyTable({
       )}
     </div>
   );
-}
+});
 
 function ReleaseTitle({ issue }: { issue: WeeklyIssue }) {
   if (issue.in_library && issue.ComicID) {

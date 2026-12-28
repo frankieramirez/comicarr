@@ -279,7 +279,6 @@ def test_bulk_wanted_run_handoff_restart_and_owned_projection(monkeypatch, tmp_p
         )
     assert row is not None
     assert row["stage"] == journal.POST_PROCESSED
-    assert row["release_key"] == release_key
     assert run_row["succeeded_count"] == 1
     assert run_item["state"] == ItemOutcome.SUCCEEDED.value
 
@@ -390,7 +389,6 @@ def sab(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime.current(), "nzb_queue", queue.Queue(), raising=False)
     monkeypatch.setattr(runtime.current(), "return_nzb_queue", queue.Queue(), raising=False)
     monkeypatch.setattr("comicarr.app.downloads.sabnzbd.time.sleep", lambda _seconds: None)
-    monkeypatch.setattr("comicarr.app.downloads.service.time.sleep", lambda _seconds: None)
     # Post-processing waits for a file renamed in the last ten seconds to
     # settle. Its clock runs a minute ahead so the wait passes at once.
     monkeypatch.setattr(
@@ -647,7 +645,6 @@ def test_sab_category_routing(sab, monkeypatch):
     [upload] = [call for call in sab.calls if call["mode"] == "addfile"]
     assert upload["cat"] == "comics"
     [nzo_id] = sab.jobs
-    assert sab.jobs[nzo_id]["category"] == "comics"
     sab.jobs[nzo_id]["category"] = "sorted-elsewhere"
     sab.complete(nzo_id, str(_download_lands(sab, nzo_id)))
 
@@ -1514,7 +1511,6 @@ MAL_COMIC_ID = "mal-" + manga_fake.MAL_ID
 @pytest.fixture
 def recorded(tmp_path, monkeypatch):
     from comicarr.app.manga import mangadex
-    from comicarr.app.series import service as series_service
 
     sab = FakeSabnzbd().install(monkeypatch)
     mangadex_api = manga_fake.FakeMangaDex().install(monkeypatch)
@@ -1552,7 +1548,6 @@ def recorded(tmp_path, monkeypatch):
     monkeypatch.setattr("comicarr.app.manga.mangadex._rate_limit", lambda: None)
     monkeypatch.setattr("comicarr.app.manga.myanimelist._rate_limit", lambda: None)
     monkeypatch.setattr("comicarr.app.downloads.sabnzbd.time.sleep", lambda _seconds: None)
-    monkeypatch.setattr("comicarr.app.downloads.service.time.sleep", lambda _seconds: None)
     monkeypatch.setattr(
         "comicarr.app.downloads.postprocess_match.time",
         SimpleNamespace(time=lambda: time.time() + 60, sleep=lambda _seconds: None),
@@ -1725,7 +1720,6 @@ def test_manga_add_failure_is_narrated_in_activity(recorded, monkeypatch):
     """An add MangaDex cannot answer tells the operator why, through the activity channel."""
     from comicarr.app.search.service import add_manga
 
-    monkeypatch.setattr("comicarr.app.series.add_workers.time.sleep", lambda _seconds: None)
     monkeypatch.setattr(runtime.current(), "add_list", queue.Queue(), raising=False)
     monkeypatch.setattr(runtime.current(), "issue_watch_list", queue.Queue(), raising=False)
     monkeypatch.setattr(runtime.current(), "mass_add_pool", None, raising=False)

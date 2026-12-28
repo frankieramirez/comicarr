@@ -13,9 +13,6 @@ type ErrorDisplayProps = {
   | { onRetry: () => void; isRetrying: boolean }
 );
 
-/**
- * User-friendly error display component with retry functionality
- */
 export default function ErrorDisplay({
   error,
   title,

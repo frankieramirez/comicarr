@@ -84,7 +84,6 @@ function UpcomingHarness({
     columns,
     getRowId: (row) => row.IssueID,
     selection: { scope: "filtered" },
-    initialSorting: [{ id: "IssueDate", desc: false }],
   });
   useReportedSelection(selectedIds, onSelectionChange);
 
@@ -110,7 +109,6 @@ describe("queue table selection", () => {
 
     await user.click(rowCheckboxes()[0]);
 
-    expect(onSelectionChange).toHaveBeenCalled();
     expect(lastSelection(onSelectionChange)).toEqual(["issue-1"]);
 
     // The header checkbox is this table's own column wiring, not the hook's,
@@ -136,7 +134,6 @@ describe("queue table selection", () => {
 
     await user.click(rowCheckboxes()[0]);
 
-    expect(onSelectionChange).toHaveBeenCalled();
     expect(lastSelection(onSelectionChange)).toEqual(["issue-1"]);
 
     await user.click(screen.getAllByRole("checkbox")[0]);

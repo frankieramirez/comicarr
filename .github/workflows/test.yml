@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+# Release waits for the exact push SHA. Only supersede older PR runs.
+concurrency:
+  group: test-suite-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # ===========================================================================
   # Path detection (shared with CI)
@@ -38,7 +43,11 @@ jobs:
         python-version: ["3.11", "3.12"]
 
     steps:
+      # Upgrade fixtures read several release tags. Fetch them up front so
+      # workers never race to update the same shallow checkout.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v7
@@ -66,13 +75,12 @@ jobs:
       - name: Install Python dependencies
         run: uv sync --locked --extra dev
 
-      - name: Run unit tests
-        run: |
-          uv run pytest tests/unit -v --cov=comicarr --cov-report=xml --cov-report=term-missing -m "not slow"
-
-      - name: Run integration tests
-        run: |
-          uv run pytest tests/integration -v --cov=comicarr --cov-append --cov-report=xml --cov-report=term-missing -m "not slow"
+      # Use the four cores on the public Linux runner. Let idle workers take
+      # tests from slower batches and combine coverage once per Python version.
+      - name: Run unit and integration tests
+        run: >-
+          uv run --no-sync pytest tests/unit tests/integration -n 4 --dist=worksteal
+          --cov=comicarr --cov-report=xml --cov-report=term-missing -m "not slow"
 
       # Floors recorded in docs/testing/first-class-targets.md (#1214).
       - name: Check first-class target coverage floors
@@ -100,30 +108,30 @@ jobs:
         include:
           - dialect: sqlite
             extra: ""
-            database_url: sqlite:////tmp/comicarr-migrations.db
+            database_url: ""
           - dialect: postgresql
             extra: postgres
-            database_url: postgresql://comicarr:comicarr@127.0.0.1:5432/comicarr
+            database_url: postgresql://comicarr:comicarr@127.0.0.1:5432/comicarr_test
           - dialect: mysql
             extra: mysql-pure
-            database_url: mysql+pymysql://comicarr:comicarr@127.0.0.1:3306/comicarr
+            database_url: mysql+pymysql://comicarr:comicarr@127.0.0.1:3306/comicarr_test
 
     # An empty image disables the service. SQLite needs neither server.
     services:
       postgres:
         image: ${{ matrix.dialect == 'postgresql' && 'postgres:16' || '' }}
         env:
-          POSTGRES_DB: comicarr
+          POSTGRES_DB: comicarr_test
           POSTGRES_USER: comicarr
           POSTGRES_PASSWORD: comicarr
         ports: [5432:5432]
         options: >-
-          --health-cmd "pg_isready -U comicarr -d comicarr"
+          --health-cmd "pg_isready -U comicarr -d comicarr_test"
           --health-interval 10s --health-timeout 5s --health-retries 5
       mysql:
         image: ${{ matrix.dialect == 'mysql' && 'mysql:8.4' || '' }}
         env:
-          MYSQL_DATABASE: comicarr
+          MYSQL_DATABASE: comicarr_test
           MYSQL_USER: comicarr
           MYSQL_PASSWORD: comicarr
           MYSQL_ROOT_PASSWORD: root
@@ -149,29 +157,28 @@ jobs:
       - name: Install migration dependencies
         run: uv sync --locked --extra dev ${{ matrix.extra && format('--extra {0}', matrix.extra) || '' }}
 
+      # Check the adopted Alembic head and drift before its fixture is torn down.
       - name: Verify application fresh and legacy migration paths
         env:
-          DATABASE_URL: ${{ matrix.database_url }}
+          COMICARR_TEST_DATABASE_URL: ${{ matrix.database_url }}
         run: uv run pytest tests/integration/test_schema_migration_dialects.py -q
 
       - name: Support bundle dialect projection
         env:
-          DATABASE_URL: ${{ matrix.database_url }}
+          COMICARR_TEST_DATABASE_URL: ${{ matrix.database_url }}
         run: uv run pytest tests/integration/test_support_bundle_dialects.py -q
+
+      - name: Series queries
+        env:
+          COMICARR_TEST_DATABASE_URL: ${{ matrix.database_url }}
+        run: uv run pytest tests/integration/test_series_query_dialects.py -q
 
       # SQLite runs the whole matrix in Backend Tests; servers run the four dialect rows.
       - name: Upgrade matrix
         if: matrix.dialect != 'sqlite'
         env:
-          DATABASE_URL: ${{ matrix.database_url }}
+          COMICARR_TEST_DATABASE_URL: ${{ matrix.database_url }}
         run: uv run pytest tests/integration/test_upgrade_matrix.py -q -rx
-
-      - name: Check adopted schema
-        env:
-          DATABASE_URL: ${{ matrix.database_url }}
-        run: |
-          uv run alembic current --check-heads
-          uv run alembic check
 
   # ===========================================================================
   # Frontend Tests

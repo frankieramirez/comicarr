@@ -101,8 +101,6 @@ def test_get_lists_providers_in_search_order_without_secrets():
             {"name": "NZBgeek", "kind": "newznab", "route": "nzb"},
         ]
     }
-    assert "key-" not in str(result)
-    assert ".test" not in str(result)
 
 
 def test_saving_writes_the_canonical_names_in_the_new_order():

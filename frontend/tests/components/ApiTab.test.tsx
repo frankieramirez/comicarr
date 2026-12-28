@@ -42,8 +42,6 @@ function ApiTabHarness({
 
 describe("ApiTab", () => {
   it("shows saved state for a redacted Metron password", () => {
-    const onChange = vi.fn();
-
     render(
       <ApiTabHarness
         config={{
@@ -54,7 +52,6 @@ describe("ApiTab", () => {
           comicvine_enabled: true,
           metron_password: "",
         }}
-        onChange={onChange}
       />,
     );
 

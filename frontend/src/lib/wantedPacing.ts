@@ -15,7 +15,6 @@ export function approxDuration(hours: number): string {
   return plural(days, { one: "~# day", other: "~# days" });
 }
 
-/** "in 18 min" until an ISO time, or null when it is unknown or past. */
 export function untilLabel(
   iso: string | null | undefined,
   now: number = Date.now(),

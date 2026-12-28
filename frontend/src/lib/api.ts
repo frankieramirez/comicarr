@@ -150,6 +150,15 @@ export function isRetryableError(error: unknown): boolean {
   return false;
 }
 
+/**
+ * True when Comicarr itself gave no answer: the connection failed, or a reverse
+ * proxy sent its own 502 to 504 page. Comicarr's own errors carry a JSON body.
+ */
+export function isUnreachableError(error: unknown): boolean {
+  if (error instanceof ApiError) return error.status > 500 && !error.body;
+  return error instanceof TypeError;
+}
+
 /** True when the failure is a missing record, not a transient load error. */
 export function isNotFoundError(error: unknown): boolean {
   if (error instanceof ApiError) {
@@ -452,8 +461,8 @@ export async function apiRequest<T = unknown>(
       throw new ApiError(response.status, detail, body);
     }
 
-    const data = await response.json();
-    return data as T;
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
   } catch (error) {
     console.error("API request failed:", { method, path, error });
     throw error;

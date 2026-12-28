@@ -70,7 +70,6 @@ class TestTelegramNotify:
         assert result is True
         assert len(responses.calls) == 1
 
-        # Verify request payload
         import json
 
         request_body = json.loads(responses.calls[0].request.body)
@@ -110,7 +109,6 @@ class TestTelegramNotify:
 
         assert result is True
         assert len(responses.calls) == 1
-        # Verify it's a multipart form request
         assert "multipart/form-data" in responses.calls[0].request.headers.get("Content-Type", "")
 
     @responses.activate

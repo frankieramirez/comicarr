@@ -26,10 +26,6 @@ def _mock_globals():
         patch("comicarr.app.series.comicsync.logger") as mock_log,
         patch("comicarr.app.series.comicsync.db") as mock_db,
     ):
-        mock_log.fdebug = lambda *a, **kw: None
-        mock_log.info = lambda *a, **kw: None
-        mock_log.warning = lambda *a, **kw: None
-        mock_log.error = lambda *a, **kw: None
         yield {"config": mock_config, "logger": mock_log, "db": mock_db}
 
 
@@ -543,32 +539,23 @@ class TestComicScan:
 class TestImportSelectedSeries:
     """Tests for the confirm/import flow."""
 
-    def test_import_selected(self, comicsync):
+    def _scan(self, comicsync):
         comicsync.COMIC_SCAN_ID = "12345"
         comicsync.COMIC_SCAN_RESULTS = [
-            {"series_name": "Batman", "matched": True, "match": {"comicid": "cv-100"}},
-            {"series_name": "Superman", "matched": True, "match": {"comicid": "cv-200"}},
+            {"series_name": "Batman", "matched": True, "match": {"comicid": "100", "name": "Batman", "year": "2011"}},
+            {"series_name": "Superman", "matched": True, "match": {"comicid": "200", "name": "Superman"}},
         ]
 
-        with patch("comicarr.app.series.comicsync.add_series", return_value={"status": "complete"}) as mock_import:
-            result = comicsync.import_selected_series(["cv-100", "cv-200"], "12345")
+    def test_queues_only_the_selected_series(self, comicsync):
+        self._scan(comicsync)
 
-        assert result["success"] is True
-        assert result["imported"] == 2
-        assert mock_import.call_count == 2
+        with patch("comicarr.app.series.comicsync.queue_library_import") as queue_import:
+            result = comicsync.import_selected_series(["100", "100"], "12345")
 
-    def test_skips_unselected(self, comicsync):
-        comicsync.COMIC_SCAN_ID = "12345"
-        comicsync.COMIC_SCAN_RESULTS = [
-            {"series_name": "Batman", "matched": True, "match": {"comicid": "cv-100"}},
-            {"series_name": "Superman", "matched": True, "match": {"comicid": "cv-200"}},
-        ]
-
-        with patch("comicarr.app.series.comicsync.add_series", return_value={"status": "complete"}) as mock_import:
-            result = comicsync.import_selected_series(["cv-100"], "12345")
-
-        assert result["imported"] == 1
-        mock_import.assert_called_once_with("cv-100")
+        assert result == {"success": True, "queued": 1}
+        queue_import.assert_called_once_with([{"comicid": "100", "comicname": "Batman", "seriesyear": "2011"}])
+        assert comicsync.COMIC_SCAN_RESULTS is None
+        assert comicsync.COMIC_SCAN_ID is None
 
     def test_stale_scan_id_rejected(self, comicsync):
         comicsync.COMIC_SCAN_ID = "99999"
@@ -585,48 +572,24 @@ class TestImportSelectedSeries:
         result = comicsync.import_selected_series([], "12345")
         assert result["success"] is False
 
-    def test_results_cleared_after_import(self, comicsync):
-        comicsync.COMIC_SCAN_ID = "12345"
-        comicsync.COMIC_SCAN_RESULTS = [
-            {"series_name": "Batman", "matched": True, "match": {"comicid": "cv-100"}},
-        ]
+    def test_id_outside_the_scan_queues_nothing(self, comicsync):
+        self._scan(comicsync)
 
-        with patch("comicarr.app.series.comicsync.add_series", return_value={"status": "complete"}):
-            comicsync.import_selected_series(["cv-100"], "12345")
-
-        assert comicsync.COMIC_SCAN_RESULTS is None
-        assert comicsync.COMIC_SCAN_ID is None
-
-    def test_incomplete_add_is_reported_and_results_kept(self, comicsync):
-        comicsync.COMIC_SCAN_ID = "12345"
-        comicsync.COMIC_SCAN_RESULTS = [
-            {"series_name": "Batman", "matched": True, "match": {"comicid": "cv-100"}},
-            {"series_name": "Superman", "matched": True, "match": {"comicid": "cv-200"}},
-        ]
-
-        outcomes = {"cv-100": {"status": "incomplete"}, "cv-200": {"status": "complete"}}
-        with patch("comicarr.app.series.comicsync.add_series", side_effect=outcomes.get):
-            result = comicsync.import_selected_series(["cv-100", "cv-200"], "12345")
+        with patch("comicarr.app.series.comicsync.queue_library_import") as queue_import:
+            result = comicsync.import_selected_series(["100", "999"], "12345")
 
         assert result["success"] is False
-        assert result["imported"] == 1
-        assert result["errors"] == [{"comicid": "cv-100", "error": "incomplete"}]
-        assert comicsync.COMIC_SCAN_RESULTS is not None
+        assert result["error"]
+        queue_import.assert_not_called()
         assert comicsync.COMIC_SCAN_ID == "12345"
 
-    @pytest.mark.parametrize("refusal", [None, "true"])
-    def test_non_dict_add_result_is_reported_and_results_kept(self, comicsync, refusal):
-        comicsync.COMIC_SCAN_ID = "12345"
-        comicsync.COMIC_SCAN_RESULTS = [
-            {"series_name": "Batman", "matched": True, "match": {"comicid": "cv-100"}},
-        ]
+    def test_failure_to_queue_is_reported_and_results_kept(self, comicsync):
+        self._scan(comicsync)
 
-        with patch("comicarr.app.series.comicsync.add_series", return_value=refusal):
-            result = comicsync.import_selected_series(["cv-100"], "12345")
+        with patch("comicarr.app.series.comicsync.queue_library_import", side_effect=RuntimeError("/secret/path")):
+            result = comicsync.import_selected_series(["100"], "12345")
 
-        assert result["success"] is False
-        assert result["imported"] == 0
-        assert result["errors"] == [{"comicid": "cv-100", "error": "import refused"}]
+        assert result == {"success": False, "error": comicsync._IMPORT_ERROR}
         assert comicsync.COMIC_SCAN_RESULTS is not None
         assert comicsync.COMIC_SCAN_ID == "12345"
 

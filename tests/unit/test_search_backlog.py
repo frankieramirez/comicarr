@@ -20,7 +20,7 @@ from sqlalchemy import select
 import comicarr
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
-from comicarr.app.core.tables import comics, issues, metadata, rss_search_seen
+from comicarr.app.core.tables import annuals, comics, issues, metadata, rss_search_seen, storyarcs
 from comicarr.app.search.backlog import (
     PASS_RSS_WANTED,
     PassBudget,
@@ -33,6 +33,7 @@ from comicarr.app.search.backlog import (
     rss_provider_lookup_key,
     try_acquire_pass,
 )
+from tests.query_count import count_statements
 
 
 @pytest.fixture
@@ -226,7 +227,6 @@ def rss_watchlist(tmp_path, monkeypatch):
             ENABLE_EXTERNAL_SERVER=False,
             EXPERIMENTAL=False,
             NEWZNAB=False,
-            TORZNAB=False,
             ENABLE_TORRENT_SEARCH=False,
             ENABLE_TORRENTS=False,
             ENABLE_PUBLIC=False,
@@ -301,6 +301,34 @@ def _seen_ids():
         return {row.issue_id for row in conn.execute(select(rss_search_seen.c.issue_id))}
 
 
+def test_wanted_scan_keeps_first_eligible_source_per_issue_id(rss_watchlist, monkeypatch):
+    runtime.current().config.ANNUALS_ON = True
+    common = {"ComicID": "160294", "ComicName": "Absolute Batman", "Status": "Wanted"}
+    _seed_watchlist(
+        annuals.insert().values(**common, IssueID="1", ReleaseDate="2020-03-01"),
+        annuals.insert().values(**common, IssueID="2", ReleaseDate="2999-01-01"),
+        storyarcs.insert().values(**common, IssueID="1", IssueArcID="a", ReleaseDate="2020-02-01"),
+        storyarcs.insert().values(**common, IssueID="2", IssueArcID="b", ReleaseDate="2020-02-01"),
+        storyarcs.insert().values(**common, IssueID="", IssueArcID="c", ReleaseDate="2020-01-01"),
+        storyarcs.insert().values(**common, IssueID="", IssueArcID="d", ReleaseDate="2020-01-01"),
+        _wanted("1"),
+        _wanted("2"),
+        _wanted("3", release_date="2019-12-01"),
+    )
+    candidates = []
+
+    def capture(self, items, issue_id_of, recent=None):
+        candidates.extend((issue_id_of(row), row["mode"]) for row in items)
+        return []
+
+    monkeypatch.setattr(PassBudget, "select_candidates", capture)
+    rss_watchlist.search.searchforissue(rsschecker="yes")
+
+    # A future annual must not claim its ID before the released story arc.
+    assert candidates == [("1", "want_ann"), ("2", "story_arc"), ("", "story_arc"), ("3", "want")]
+    assert _seen_ids() == {"2"}
+
+
 def test_rss_scan_skips_when_a_pass_is_running_without_touching_searchlock(rss_watchlist):
     _seed_watchlist(_wanted("1"))
     assert try_acquire_pass() is True
@@ -310,6 +338,33 @@ def test_rss_scan_skips_when_a_pass_is_running_without_touching_searchlock(rss_w
     assert result == {"status": "IN PROGRESS"}
     assert rss_watchlist.rss_lookups == []
     rss_watchlist.search_lock.acquire.assert_not_called()
+
+
+def test_rss_scan_keeps_search_options_without_loading_series_descriptions(rss_watchlist, monkeypatch):
+    _seed_watchlist(
+        _wanted("1"),
+        comics.update().values(
+            Description="Long synopsis",
+            AlternateSearch="Alternate",
+            UseFuzzy="1",
+            ComicVersion="v2",
+            Corrected_Type="TPB",
+            IgnoreType=1,
+            AllowPacks="1",
+        ),
+    )
+    lookup = MagicMock(return_value={"entries": []})
+    monkeypatch.setattr(comicarr.app.search.rss_feeds, "nzbdbsearch", lookup)
+
+    with count_statements(get_engine()) as counter:
+        rss_watchlist.search.searchforissue(rsschecker="yes")
+
+    (row,) = lookup.call_args.kwargs["rsslist"]
+    assert row[4:6] == ("2024", "DC")
+    assert row[9:12] == ("Alternate", "1", "v2")
+    assert row[17:19] == ("Absolute_Batman", True)
+    assert row[-2:] == ("TPB", True)
+    assert not any("Description" in sql for sql in counter.statements)
 
 
 def test_rss_scan_does_not_lookup_ended_series(rss_watchlist):

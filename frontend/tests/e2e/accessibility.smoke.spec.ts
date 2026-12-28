@@ -14,7 +14,11 @@ const pages = [
   { path: "/releases", ready: "Releases" },
   { path: "/activity", ready: "Activity" },
   { path: "/settings", ready: "Settings" },
-  { path: "/settings?section=downloads", ready: "Settings" },
+  {
+    path: "/settings?section=clients",
+    ready: "Download clients",
+    heading: true,
+  },
   { path: "/series/a11y", ready: "Accessible Adventures", heading: true },
 ];
 

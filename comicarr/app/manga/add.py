@@ -385,8 +385,6 @@ def add_mangadex(mangaid, imported=None, calledfrom=None, location=None):
             checkdirectory = directories.validateAndCreateDirectory(comlocation, True)
             if not checkdirectory:
                 logger.warn("[MANGADEX] Error creating directory for %s" % manga_name)
-    elif comlocation is None:
-        comlocation = None
 
     md_status = manga.get("status", "unknown")
     status_mapping = {"ongoing": "Continuing", "completed": "Ended", "hiatus": "Continuing", "cancelled": "Ended"}
@@ -556,8 +554,6 @@ def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None):
             checkdirectory = directories.validateAndCreateDirectory(comlocation, True)
             if not checkdirectory:
                 logger.warn("[MAL] Error creating directory for %s" % manga_name)
-    elif comlocation is None:
-        comlocation = None
 
     md_status = manga.get("status", "unknown")
     status_mapping = {"ongoing": "Continuing", "completed": "Ended", "hiatus": "Continuing", "cancelled": "Ended"}

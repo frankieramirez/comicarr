@@ -303,9 +303,14 @@ class Mylar3Migration:
 
             real_path = self.real_path
 
-            logger.info("[MIGRATION] Creating pre-migration backup...")
-            backup_dir = os.path.join(runtime.current().data_dir, "backups")
-            maintenance.auto_backup_db(runtime.current().db_file, backup_dir)
+            if db.get_dialect() == "sqlite":
+                logger.info("[MIGRATION] Creating pre-migration backup...")
+                backup_dir = os.path.join(runtime.current().data_dir, "backups")
+                if not maintenance.auto_backup_db(maintenance.active_sqlite_path(), backup_dir):
+                    runtime.current().migration_status = "error"
+                    runtime.current().migration_error = "SQLite backup failed before import"
+                    _set_acquisition_reconciliation("failed", runtime.current().migration_error)
+                    return False
 
             logger.info("[MIGRATION] Upgrading destination to Alembic head...")
             from comicarr.app.core.schema import upgrade_database

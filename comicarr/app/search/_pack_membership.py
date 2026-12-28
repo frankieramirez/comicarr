@@ -101,7 +101,6 @@ def issue_find_ids(ComicName, ComicID, pack, IssueNumber, pack_id, kind="issue",
     if "Annual" not in pack:
         if "," not in pack:
             packlist = pack.split()
-            pack = re.sub("#", "", pack).strip()
         else:
             packlist = [x.strip() for x in pack.split(",")]
         plist = []
@@ -135,7 +134,6 @@ def issue_find_ids(ComicName, ComicID, pack, IssueNumber, pack_id, kind="issue",
 
     Int_IssueNumber = issuedigits(IssueNumber)
     valid = False
-    ignores = []
     for iss_item in pack_issues:
         int_iss = issuedigits(str(iss_item))
         for xb in issuelist:
@@ -147,8 +145,6 @@ def issue_find_ids(ComicName, ComicID, pack, IssueNumber, pack_id, kind="issue",
                     write_valids.append({"issueid": xb["IssueID"], "pack_id": pack_id})
                     if kind != "volume":
                         break
-            else:
-                ignores.append(iss_item)
 
     _register_pack_claims(write_valids, valid)
 

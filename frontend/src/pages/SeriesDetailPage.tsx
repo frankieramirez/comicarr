@@ -1,9 +1,8 @@
 import { ph, plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { StatusDot } from "@/components/ui/status-dot";
-import { isInFlightStatus, isOwnedStatus } from "@/lib/issueStatus";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
-import { useCallback, useRef, useState, type UIEvent } from "react";
+import { useCallback, useMemo, useRef, useState, type UIEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Activity,
@@ -21,13 +20,13 @@ import {
 } from "lucide-react";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import KindBadge from "@/components/ui/KindBadge";
-import { Badge } from "@/components/ui/badge";
 import {
   RouteError,
   RouteLoading,
   RouteNotFound,
 } from "@/components/layout/RouteState";
 import PageShell from "@/components/layout/PageShell";
+import IssueRows from "@/components/series/IssueRows";
 import IssueStatusMenu from "@/components/series/IssueStatusMenu";
 import {
   MangaCoverageBar,
@@ -91,112 +90,28 @@ import { describeBulkResult } from "@/hooks/useQueue";
 import type {
   ComicOrManga,
   Issue,
-  ReleaseReviewIssue,
   SearchMissingPreview,
   SearchMissingResult,
   SeriesKind,
   SettableIssueStatus,
 } from "@/types";
 import { isNotFoundError } from "@/lib/api";
-import { displayComicDate, pickComicDate } from "@/lib/format";
+import {
+  getLedgerKind,
+  isIssueInFlight,
+  isIssueNotWanted,
+  isIssueOwned,
+  isIssueWanted,
+  ISSUE_GRID_COLS,
+  issueRowKey,
+  MID_COL,
+  WIDE_COL,
+} from "@/lib/issueLedger";
 import { seriesCoverSrc, seriesSyncLabel } from "@/lib/series-utils";
 import { GRID_LIST_HEADER } from "@/components/data-table/gridColumns";
 
 type IssueFilter =
   "all" | "have" | "in_volume" | "wanted" | "not_wanted" | "not_on_shelf";
-
-function getIssueStatus(issue: Issue): string {
-  return issue.displayState ?? issue.status ?? issue.Status ?? t`Unknown`;
-}
-
-function isIssueOwned(issue: Issue): boolean {
-  if (typeof issue.owned === "boolean") return issue.owned;
-  return isOwnedStatus(getIssueStatus(issue));
-}
-
-function isIssueInFlight(issue: Issue): boolean {
-  if (typeof issue.inFlight === "boolean") return issue.inFlight;
-  return isInFlightStatus(getIssueStatus(issue));
-}
-
-function isIssueMissing(issue: Issue): boolean {
-  if (typeof issue.missing === "boolean") return issue.missing;
-  return !isIssueOwned(issue) && !isIssueInFlight(issue);
-}
-
-function isIssueMonitored(issue: Issue): boolean {
-  if (typeof issue.monitored === "boolean") return issue.monitored;
-  const intent = issue.acquisitionIntent?.toLowerCase();
-  return intent !== "skipped" && intent !== "ignored";
-}
-
-/** Missing, and auto-search goes after it: what the Wanted page lists. */
-function isIssueWanted(issue: Issue): boolean {
-  return isIssueMissing(issue) && isIssueMonitored(issue);
-}
-
-/** Missing, but skipped or ignored: auto-search leaves it alone. */
-function isIssueNotWanted(issue: Issue): boolean {
-  return isIssueMissing(issue) && !isIssueMonitored(issue);
-}
-
-/**
- * The ledger's word for an issue. "Missing" is the projection's name for a
- * wanted issue with no explicit intent; on screen it is simply Wanted, the
- * word the chips, Wanted page and dashboard use.
- */
-function issueLabel(issue: Issue): string {
-  const status = getIssueStatus(issue);
-  return status === "Missing" ? t`Wanted` : status;
-}
-
-type LedgerKind = "annual" | "chapter" | "volume";
-
-function hasLedgerNumber(value?: string | number | null): boolean {
-  return value !== null && value !== undefined && String(value).trim() !== "";
-}
-
-/**
- * What a ledger row actually is, read off the row rather than the series.
- *
- * The row shape is not implied by the content kind: a ComicVine manga models
- * the English volumes as its issues, so every row carries a volume number and
- * no chapter number, while a MangaDex ledger is chapters. Labelling anything
- * manga "Chapters" therefore told a volume ledger it was something it is not,
- * and the type column stayed blank for exactly the series that needed it.
- *
- * Chapter wins over volume because a chapter number is the more specific
- * claim: a MangaDex chapter row also carries the volume that contains it,
- * while a volume row has no chapter number to offer.
- *
- * A ComicVine manga writes neither: it models the English volumes as the
- * series' issues, so the volume lands in Issue_Number and VolumeNumber stays
- * null. On a manga ledger a bare number is therefore a volume, which is why
- * this needs the content kind — on a comic ledger the same row is an issue.
- */
-function getLedgerKind(issue: Issue, isManga: boolean): LedgerKind | null {
-  if (issue.annual) return "annual";
-  if (hasLedgerNumber(issue.chapterNumber)) return "chapter";
-  if (hasLedgerNumber(issue.volumeNumber)) return "volume";
-  if (isManga && hasLedgerNumber(issue.number ?? issue.Issue_Number)) {
-    return "volume";
-  }
-  return null;
-}
-
-const LEDGER_KIND_LABEL = (): Record<LedgerKind, string> => ({
-  annual: t`Annual`,
-  chapter: t`Chapter`,
-  volume: t`Volume`,
-});
-
-function getSeparateIntent(issue: Issue): string | null {
-  const intent = issue.acquisitionIntent?.toLowerCase();
-  if (!intent || intent === "policy" || issue.intentExplicit === false) {
-    return null;
-  }
-  return getIssueStatus(issue).toLowerCase() === intent ? null : intent;
-}
 
 const ROUTE_REASON_COPY = (): Record<string, string> => ({
   no_viable_acquisition_route: t`No download route is configured yet. Enable a DDL, Usenet, or torrent route in Settings.`,
@@ -305,56 +220,6 @@ function errorMessage(error: unknown): string {
     : t`Unable to load the search preview.`;
 }
 
-/** "Issue 12" / "Annual 3", or just the kind when there is no number. */
-function issueFallbackLabel(issue: Issue, number?: string | null): string {
-  if (!number) return issue.annual ? t`Annual` : t`Issue`;
-  return issue.annual ? t`Annual ${number}` : t`Issue ${number}`;
-}
-
-// The list's own width picks the columns, not the viewport's: the sidebar and
-// browser zoom both narrow it. All eight need 952px with their gutters. From
-// 640px the type and arc columns go, and below that only the phone columns stay.
-const ISSUE_GRID_COLS =
-  "grid-cols-[42px_minmax(0,1fr)_auto_36px] @[640px]:grid-cols-[28px_42px_minmax(0,1fr)_80px_190px_36px] @[952px]:grid-cols-[28px_72px_42px_minmax(0,1fr)_130px_110px_190px_36px]";
-const MID_COL = "@max-[640px]:hidden";
-const WIDE_COL = "@max-[952px]:hidden";
-
-/** The volume a manga chapter is in; "~" marks an estimate. */
-function MangaHoldingVolume({ issue }: { issue: Issue }) {
-  if (!issue.holdingVolume) return <>—</>;
-  return issue.holdingEstimated ? (
-    <span title={t`Estimated: MangaDex doesn't list this volume's chapters`}>
-      ~{issue.holdingVolume}
-    </span>
-  ) : (
-    <>{issue.holdingVolume}</>
-  );
-}
-
-function issueRowKey(issue: Issue): string {
-  return `${issue.annual ? "annual" : "issue"}:${issue.id ?? issue.IssueID}`;
-}
-
-function toReleaseReviewIssue(
-  issue: Issue,
-  seriesName: string,
-): ReleaseReviewIssue {
-  return {
-    IssueNumber: issue.number ?? issue.Issue_Number,
-    Issue_Number: issue.Issue_Number,
-    ComicName: issue.ComicName ?? issue.comicName ?? seriesName,
-    Status: issue.Status ?? issue.status,
-    annual: Boolean(issue.annual),
-  };
-}
-
-function interactiveSearchLabel(issue: Issue): string {
-  const issueName = issue.name ?? issue.IssueName;
-  const issueNumber = issue.number ?? issue.Issue_Number;
-  const name = issueName || issueFallbackLabel(issue, issueNumber);
-  return t`Interactive Search for ${name}`;
-}
-
 /** "3 matched · 1 no match · 1 failed". */
 function runCountsLine(run: {
   succeeded_count: number;
@@ -371,6 +236,10 @@ function runCountsLine(run: {
   if (run.blocked_count)
     parts.push(t`${ph({ count: run.blocked_count })} blocked`);
   return parts.join(" · ");
+}
+
+function withAnnual(issue: Issue, annual: boolean): Issue {
+  return issue.annual === annual ? issue : { ...issue, annual };
 }
 
 export default function SeriesDetailPage() {
@@ -520,6 +389,52 @@ export default function SeriesDetailPage() {
     }
   };
 
+  // An issue keeps its identity across refetches unless it changed, so only
+  // changed rows render again.
+  const allIssues = useMemo(
+    () => [
+      ...(seriesData?.issues ?? []).map((issue) =>
+        withAnnual(issue, Boolean(issue.annual)),
+      ),
+      ...(seriesData?.annuals ?? []).map((issue) => withAnnual(issue, true)),
+    ],
+    [seriesData],
+  );
+
+  const bulkPending = bulkSetIssueStatus.isPending;
+  const toggleRowSelected = useCallback(
+    (key: string) => {
+      if (bulkPending) return;
+      setSelectedRows((current) => {
+        const next = new Set(current);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+    },
+    [bulkPending],
+  );
+
+  const mutateIssueStatus = setIssueStatus.mutate;
+  const handleIssueStatusSelect = useCallback(
+    (issue: Issue, status: SettableIssueStatus) => {
+      const issueId = issue.id ?? issue.IssueID;
+      if (!issueId || bulkPending) return;
+      mutateIssueStatus(
+        { issueId: String(issueId), annual: Boolean(issue.annual), status },
+        {
+          onError: (statusError) =>
+            addToast({
+              type: "error",
+              title: t`Error`,
+              description: t`Failed to update status: ${ph({ message: statusError.message })}`,
+            }),
+        },
+      );
+    },
+    [addToast, bulkPending, mutateIssueStatus],
+  );
+
   if (isLoading) {
     return (
       <RouteLoading title={t`Series`}>
@@ -562,12 +477,6 @@ export default function SeriesDetailPage() {
   const comic: ComicOrManga = Array.isArray(seriesData.comic)
     ? seriesData.comic[0]
     : seriesData.comic;
-  const issues = seriesData.issues ?? [];
-  const annuals = seriesData.annuals ?? [];
-  const allIssues = [
-    ...issues.map((issue) => ({ ...issue, annual: Boolean(issue.annual) })),
-    ...annuals.map((issue) => ({ ...issue, annual: true })),
-  ];
   const summary = seriesData.summary;
   const total = summary?.total ?? allIssues.length;
   const have = summary?.owned ?? allIssues.filter(isIssueOwned).length;
@@ -636,8 +545,6 @@ export default function SeriesDetailPage() {
       });
     }
   };
-  // Boolean() because the optional chains make this boolean | undefined, and
-  // getLedgerKind takes it as a real argument rather than a truthiness test.
   const isManga = Boolean(
     comic.ContentType === "manga" ||
     comicId?.startsWith("md-") ||
@@ -784,16 +691,6 @@ export default function SeriesDetailPage() {
     }
   };
 
-  const toggleRowSelected = (key: string) => {
-    if (bulkSetIssueStatus.isPending) return;
-    setSelectedRows((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  };
-
   const toggleAllFiltered = (checked: boolean) => {
     if (bulkSetIssueStatus.isPending) return;
     setSelectedRows((current) => {
@@ -816,25 +713,6 @@ export default function SeriesDetailPage() {
   const allFilteredSelected =
     visibleKeys.length > 0 && visibleKeys.every((key) => selectedRows.has(key));
   const someFilteredSelected = visibleKeys.some((key) => selectedRows.has(key));
-
-  const handleIssueStatusSelect = (
-    issue: Issue,
-    status: SettableIssueStatus,
-  ) => {
-    const issueId = issue.id ?? issue.IssueID;
-    if (!issueId || bulkSetIssueStatus.isPending) return;
-    setIssueStatus.mutate(
-      { issueId: String(issueId), annual: Boolean(issue.annual), status },
-      {
-        onError: (statusError) =>
-          addToast({
-            type: "error",
-            title: t`Error`,
-            description: t`Failed to update status: ${ph({ message: statusError.message })}`,
-          }),
-      },
-    );
-  };
 
   const handleBulkSetStatus = async (status: SettableIssueStatus) => {
     if (
@@ -1440,180 +1318,25 @@ export default function SeriesDetailPage() {
                     </div>
                   </div>
                 ) : (
-                  filteredIssues.map((issue) => {
-                    const issueId = issue.id ?? issue.IssueID;
-                    const issueNumber = issue.number ?? issue.Issue_Number;
-                    const issueName = issue.name ?? issue.IssueName;
-                    const issueDate = pickComicDate(
-                      issue.releaseDate,
-                      issue.ReleaseDate,
-                      issue.issueDate,
-                      issue.IssueDate,
-                    );
-                    const status = issueLabel(issue);
-                    const separateIntent = getSeparateIntent(issue);
-                    const ledgerKind = getLedgerKind(issue, isManga);
-                    const holdingVolume = issue.holdingVolume;
-                    const rowKey = issueRowKey(issue);
-                    const rowLabel =
-                      issueName || issueFallbackLabel(issue, issueNumber);
-                    return (
-                      <div
-                        key={`${issue.annual ? "annual" : "issue"}-${issueId}`}
-                        role="row"
-                        className={`group/row grid ${ISSUE_GRID_COLS} min-h-9 items-center gap-3 border-b border-border-subtle mx-8 px-2 py-1 text-[13px] transition-colors hover:bg-surface-1`}
-                      >
-                        <div
-                          role="cell"
-                          className={`${MID_COL} flex items-center`}
-                        >
-                          <Checkbox
-                            checked={selectedRows.has(rowKey)}
-                            onCheckedChange={() => toggleRowSelected(rowKey)}
-                            aria-label={t`Select ${rowLabel}`}
-                            disabled={!issueId || bulkSetIssueStatus.isPending}
-                          />
-                        </div>
-                        <div role="cell" className={WIDE_COL}>
-                          {ledgerKind && (
-                            <Badge>{LEDGER_KIND_LABEL()[ledgerKind]}</Badge>
-                          )}
-                        </div>
-                        <div
-                          role="cell"
-                          className="font-mono text-muted-foreground"
-                        >
-                          #{String(issueNumber ?? "").padStart(2, "0")}
-                        </div>
-                        <div
-                          role="cell"
-                          className="min-w-0 truncate"
-                          data-grid-title=""
-                        >
-                          {ledgerKind ? (
-                            <Badge
-                              data-testid="phone-row-id"
-                              className="me-1.5 @[952px]:hidden"
-                            >
-                              {LEDGER_KIND_LABEL()[ledgerKind]}
-                            </Badge>
-                          ) : null}
-                          <Link
-                            to={`/library/${comicId}/issue/${issueId}`}
-                            className="underline-offset-2 hover:underline"
-                          >
-                            {issueName ||
-                              issueFallbackLabel(issue, issueNumber)}
-                          </Link>
-                        </div>
-                        <div
-                          role="cell"
-                          className={`text-muted-foreground ${WIDE_COL} truncate text-[11px]`}
-                        >
-                          {mangaView ? (
-                            <MangaHoldingVolume issue={issue} />
-                          ) : (
-                            issue.Arc || "—"
-                          )}
-                        </div>
-                        <div
-                          role="cell"
-                          className={`text-muted-foreground ${MID_COL} font-mono text-[10px]`}
-                        >
-                          {displayComicDate(issueDate)}
-                        </div>
-                        <div
-                          role="cell"
-                          className="flex min-w-0 flex-wrap items-center gap-1.5"
-                          data-grid-status=""
-                        >
-                          <IssueStatusMenu
-                            current={status}
-                            label={t`Change status for ${rowLabel}`}
-                            disabled={
-                              !issueId ||
-                              setIssueStatus.isPending ||
-                              bulkSetIssueStatus.isPending
-                            }
-                            onSelect={(next) =>
-                              handleIssueStatusSelect(issue, next)
-                            }
-                          />
-                          {shelfOnIssues && comicId && issueId ? (
-                            <ShelfChip
-                              count={shelfCount(issue)}
-                              label={rowLabel}
-                              onClick={() =>
-                                setShelfTarget({
-                                  item: {
-                                    ComicID: comicId,
-                                    ItemID: String(issueId),
-                                  },
-                                  title: `${comic.ComicName} #${issueNumber ?? ""}`,
-                                })
-                              }
-                            />
-                          ) : null}
-                          {isIssueNotWanted(issue) && issueId && (
-                            <button
-                              type="button"
-                              className="rounded-control px-1.5 text-[12px] text-foreground-2 underline-offset-2 opacity-0 transition-opacity hover:text-foreground hover:underline focus-visible:opacity-100 group-hover/row:opacity-100 max-md:opacity-100"
-                              aria-label={t`Want ${rowLabel}`}
-                              disabled={
-                                setIssueStatus.isPending ||
-                                bulkSetIssueStatus.isPending
-                              }
-                              onClick={() =>
-                                handleIssueStatusSelect(issue, "Wanted")
-                              }
-                            >
-                              <Trans>Want</Trans>
-                            </button>
-                          )}
-                          {issue.covered && holdingVolume && (
-                            <span
-                              className="text-[11px] text-foreground-2"
-                              data-testid="covered-by-volume"
-                            >
-                              <Trans>in vol {holdingVolume}</Trans>
-                            </span>
-                          )}
-                          {separateIntent && (
-                            <span className="font-mono text-[9px] lowercase text-muted-foreground">
-                              <Trans>intent: {separateIntent}</Trans>
-                            </span>
-                          )}
-                        </div>
-                        <div role="cell" className="flex justify-end">
-                          {!searchBlocker && (
-                            <button
-                              type="button"
-                              className="inline-flex size-7 items-center justify-center rounded-control transition-colors hover:bg-secondary/50 text-muted-foreground"
-                              aria-label={interactiveSearchLabel(issue)}
-                              title={t`Interactive Search`}
-                              disabled={!issueId}
-                              onClick={() =>
-                                void startReview(
-                                  toReleaseReviewIssue(issue, comic.ComicName),
-                                  {
-                                    entityType: issue.annual
-                                      ? "annual"
-                                      : "issue",
-                                    entityId: String(issueId ?? ""),
-                                  },
-                                )
-                              }
-                            >
-                              <Search
-                                className="h-3.5 w-3.5"
-                                aria-hidden="true"
-                              />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })
+                  <IssueRows
+                    key={comicId}
+                    issues={filteredIssues}
+                    selectedRows={selectedRows}
+                    shelfCount={shelfOnIssues ? shelfCount : null}
+                    row={{
+                      comicId: comicId ?? "",
+                      seriesName: comic.ComicName,
+                      isManga,
+                      showVolume: Boolean(mangaView),
+                      canSearch: !searchBlocker,
+                      statusPending: setIssueStatus.isPending,
+                      bulkPending,
+                      onToggle: toggleRowSelected,
+                      onSetStatus: handleIssueStatusSelect,
+                      onOpenShelf: setShelfTarget,
+                      onReview: startReview,
+                    }}
+                  />
                 )}
               </div>
             </div>

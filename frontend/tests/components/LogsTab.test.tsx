@@ -276,7 +276,6 @@ describe("LogsTab", () => {
   });
 
   it("refreshes missing rotated files and results without losing the search", async () => {
-    stubLogs(LINES, UNPINNED);
     let available = false;
     let lists = 0;
     server.use(

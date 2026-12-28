@@ -30,6 +30,8 @@ from comicarr.app.common.text_dates import parse_text_date
 from comicarr.app.core import logger, runtime
 from comicarr.app.metadata.series_type import resolve_series_edition
 
+IMPRINT_WAIT_SECONDS = 15
+
 # Publisher names ComicVine reports for an imprint, and the name to file under.
 IMPRINT_MAPPING = {
     "Homage Comics": "Homage",
@@ -57,10 +59,26 @@ def get_cache_ttl_for_rtype(rtype):
         return runtime.current().config.CV_CACHE_TTL_METADATA
     elif rtype == "storyarc":
         return runtime.current().config.CV_CACHE_TTL_ARC
-    elif rtype in ["issue", "single_issue", "db_updater"]:
-        return runtime.current().config.CV_CACHE_TTL_SEARCH
     else:
         return runtime.current().config.CV_CACHE_TTL_SEARCH
+
+
+def _first_text(dom, tag):
+    """Text of the first ``tag`` element, or None when it is missing or empty."""
+    nodes = dom.getElementsByTagName(tag)
+    if not nodes or nodes[0].firstChild is None:
+        return None
+    return nodes[0].firstChild.nodeValue
+
+
+def _error_in(dom):
+    """The error an XML answer carries instead of data, or None.
+
+    ComicVine reports a rate limit or a missing object in a well-formed
+    document with no results, which would otherwise read as an empty list.
+    """
+    error = _first_text(dom, "error")
+    return None if error in (None, "OK") else error
 
 
 def pulldetails(comicid, rtype, issueid=None, offset=1, arclist=None, comicidlist=None, dateinfo=None):
@@ -208,8 +226,9 @@ def pulldetails(comicid, rtype, issueid=None, offset=1, arclist=None, comicidlis
             try:
                 if rtype in _JSON_RTYPES:
                     return json.loads(cached_response)
-                else:
-                    return parseString(cached_response)
+                dom = parseString(cached_response)
+                if _error_in(dom) is None:
+                    return dom
             except Exception as e:
                 logger.warn("[CACHE] Error parsing cached response: %s" % e)
 
@@ -229,18 +248,21 @@ def pulldetails(comicid, rtype, issueid=None, offset=1, arclist=None, comicidlis
 
     runtime.current().backend_status_cv = "up"
 
-    if runtime.current().config.CV_CACHE_ENABLED and runtime.current().cv_cache and r.status_code == 200:
-        ttl = get_cache_ttl_for_rtype(rtype)
-        if rtype in _JSON_RTYPES:
-            runtime.current().cv_cache.set(PULLURL, r.text.encode("utf-8"), ttl)
-        else:
-            runtime.current().cv_cache.set(PULLURL, r.content, ttl)
+    cacheable = runtime.current().config.CV_CACHE_ENABLED and runtime.current().cv_cache and r.status_code == 200
 
     try:
         if rtype in _JSON_RTYPES:
+            if cacheable:
+                runtime.current().cv_cache.set(PULLURL, r.text.encode("utf-8"), get_cache_ttl_for_rtype(rtype))
             dom = r.json()
         else:
             dom = parseString(r.content)
+            error = _error_in(dom)
+            if error is not None:
+                logger.warn("[COMICVINE] ComicVine answered the %s request with an error: %s" % (rtype, error))
+                return
+            if cacheable:
+                runtime.current().cv_cache.set(PULLURL, r.content, get_cache_ttl_for_rtype(rtype))
     except ExpatError:
         if "<title>Abnormal Traffic Detected" in r.content.decode("utf-8"):
             logger.error("ComicVine has banned this server's IP address because it exceeded the API rate limit.")
@@ -267,7 +289,6 @@ def getComic(
     if rtype == "issue":
         issue = {}
         ndic = []
-        issuechoice = []
         firstdate = "2099-00-00"
         if comicid is None:
             id = arcid
@@ -299,8 +320,20 @@ def getComic(
                 offsetcount = countResults
                 searched = pulldetails(id, "issue", None, offsetcount, islist)
             if not searched:
-                break
+                logger.warn(
+                    "[COMICVINE] Only the first %s of %s issues for %s could be read. Discarding the incomplete list."
+                    % (countResults, totalResults, id)
+                )
+                return False
             issuechoice, tmpdate = GetIssuesInfo(id, searched, arcid)
+            # An empty page is the end only if ComicVine's own count, which can
+            # have shrunk since an earlier page was cached, says so.
+            if not issuechoice and int(_first_text(searched, "number_of_total_results") or 0) > countResults:
+                logger.warn(
+                    "[COMICVINE] No issues came back after the first %s of %s for %s. Discarding the incomplete list."
+                    % (countResults, totalResults, id)
+                )
+                return False
             if tmpdate < firstdate:
                 firstdate = tmpdate
             ndic = ndic + issuechoice
@@ -391,7 +424,6 @@ def getComic(
 
         if not dateline_range:
             p_zone = pytz.timezone("US/Pacific")
-            dtchk1 = datetime.datetime.strptime(dateinfo, "%Y-%m-%d %H:%M:%S")
             p_aware = pytz.utc.localize(dtchk1)
             p_start = p_aware.astimezone(p_zone)
 
@@ -403,7 +435,6 @@ def getComic(
                 }
             )
 
-        resultlist = {}
         theResults = []
         innerbreak = False
         for dateline in dateline_range:
@@ -480,13 +511,14 @@ def GetComicInfo(comicid, dom, safechk=None, series=False):
     comic = {}
     cntit = int(cntit)
     try:
-        names = len(dom.getElementsByTagName("name"))
+        name_nodes = dom.getElementsByTagName("name")
+        names = len(name_nodes)
         n = 0
         comic["ComicPublisher"] = "Unknown"
         while n < names:
-            if dom.getElementsByTagName("name")[n].parentNode.nodeName == "results":
+            if name_nodes[n].parentNode.nodeName == "results":
                 try:
-                    comic["ComicName"] = dom.getElementsByTagName("name")[n].firstChild.wholeText
+                    comic["ComicName"] = name_nodes[n].firstChild.wholeText
                     comic["ComicName"] = comic["ComicName"].strip()
                 except (AttributeError, IndexError) as e:
                     logger.error(
@@ -495,9 +527,9 @@ def GetComicInfo(comicid, dom, safechk=None, series=False):
                     )
                     return
 
-            elif dom.getElementsByTagName("name")[n].parentNode.nodeName == "publisher":
+            elif name_nodes[n].parentNode.nodeName == "publisher":
                 try:
-                    comic["ComicPublisher"] = dom.getElementsByTagName("name")[n].firstChild.wholeText
+                    comic["ComicPublisher"] = name_nodes[n].firstChild.wholeText
                 except Exception as e:
                     logger.error("error encountered: %s" % e)
                     comic["ComicPublisher"] = "Unknown"
@@ -509,7 +541,8 @@ def GetComicInfo(comicid, dom, safechk=None, series=False):
         )
         return
 
-    comic["FirstIssueID"] = dom.getElementsByTagName("id")[0].firstChild.wholeText
+    # A volume with no issues and no publisher holds no id at all.
+    comic["FirstIssueID"] = _first_text(dom, "id")
 
     try:
         comic["ComicYear"] = dom.getElementsByTagName("start_year")[0].firstChild.wholeText
@@ -518,8 +551,6 @@ def GetComicInfo(comicid, dom, safechk=None, series=False):
 
     if any([comic["ComicYear"][-1:] == "-", comic["ComicYear"][-1:] == "?"]):
         comic["ComicYear"] = comic["ComicYear"][:-1]
-
-    comic["ComicPublisher"]
 
     desc_soup = None
     try:
@@ -1336,6 +1367,12 @@ def get_imprint_volume_and_booktype(
     publisherImprint = None
 
     if series is True:
+        refresh = runtime.current().imprint_refresh
+        if not runtime.current().publisher_imprints and refresh is not None:
+            # First start: the list is still downloading, and a series saved
+            # without it would be filed under the wrong publisher. Wait once.
+            refresh.join(IMPRINT_WAIT_SECONDS)
+            runtime.current().imprint_refresh = None
         try:
             for k, v in runtime.current().publisher_imprints.items():
                 if k == "publishers":

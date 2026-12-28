@@ -37,6 +37,7 @@ from comicarr.app.core.tables import comics, issues
 from comicarr.app.imports.scanutil import COMIC_EXTENSIONS, find_best_match
 from comicarr.app.manga.manga_parser import parse_manga_filename
 from comicarr.app.manga.parse import parse_in_series_context
+from comicarr.app.series.add import queue_library_import
 
 MANGA_SCAN_STATUS = None
 MANGA_SCAN_PROGRESS = {
@@ -58,7 +59,7 @@ _SCAN_LOCK = threading.Lock()
 # exception and its traceback go to the server log instead.
 _SERIES_SCAN_ERROR = "Could not process this series. See the server log for details."
 _FATAL_SCAN_ERROR = "The scan stopped on an error. See the server log for details."
-_IMPORT_ERROR = "Import failed. See the server log for details."
+_IMPORT_ERROR = "Could not queue the import. See the server log for details."
 
 MANGA_EXTENSIONS = COMIC_EXTENSIONS
 
@@ -215,9 +216,6 @@ def _collect_series_files(manga_dir):
             if series_name not in series_map:
                 series_map[series_name] = []
             series_map[series_name].append((filepath, parsed))
-
-    for series_name, items in list(series_map.items()):
-        series_map[series_name] = _reparse_series_files(series_name, items)
 
     return series_map
 
@@ -383,11 +381,9 @@ def import_selected_manga(selected_ids, scan_id):
         selected_ids: List of provider IDs (md-xxx or mal-xxx) to import
         scan_id: Timestamp of the scan these results came from
 
-    Returns dict with import results.
+    Queues them for the mass-add worker and returns how many were queued.
     """
     global MANGA_SCAN_RESULTS, MANGA_SCAN_ID
-
-    from comicarr.app.series.add import add_manga
 
     if MANGA_SCAN_ID != scan_id:
         return {
@@ -399,44 +395,35 @@ def import_selected_manga(selected_ids, scan_id):
     if not selected_ids:
         return {"success": False, "error": "No series selected"}
 
-    if not MANGA_SCAN_RESULTS:
+    results = MANGA_SCAN_RESULTS
+    if not results:
         return {"success": False, "error": "No scan results available"}
 
-    allowed_ids = {r["match"]["comicid"] for r in MANGA_SCAN_RESULTS if r.get("matched") and r.get("match")}
+    matches = {r["match"]["comicid"]: r["match"] for r in results if r.get("matched") and r.get("match")}
+    selected = list(dict.fromkeys(selected_ids))
+    if not all(series_id in matches for series_id in selected):
+        return {"success": False, "error": "Some selected series are not in the scan results"}
 
-    imported = 0
-    errors = []
+    try:
+        queue_library_import(
+            [
+                {
+                    "comicid": series_id,
+                    "comicname": matches[series_id].get("name"),
+                    "seriesyear": matches[series_id].get("year"),
+                }
+                for series_id in selected
+            ]
+        )
+    except Exception as e:
+        logger.error("[MANGA-SCAN] Failed to queue the import: %s\n%s" % (e, traceback.format_exc()))
+        return {"success": False, "error": _IMPORT_ERROR}
 
-    for manga_id in selected_ids:
-        if manga_id not in allowed_ids:
-            logger.warning("[MANGA-SCAN] Rejected ID not in scan results: %s" % manga_id)
-            errors.append({"comicid": manga_id, "error": "ID not found in scan results"})
-            continue
-        try:
-            logger.info("[MANGA-SCAN] Importing series: %s" % manga_id)
-            result = add_manga(manga_id)
-            if isinstance(result, dict) and result.get("status") != "complete":
-                errors.append(
-                    {
-                        "comicid": manga_id,
-                        "error": result.get("error") or result.get("status") or "import refused",
-                    }
-                )
-                continue
-            imported += 1
-        except Exception as e:
-            logger.error("[MANGA-SCAN] Failed to import %s: %s\n%s" % (manga_id, e, traceback.format_exc()))
-            errors.append({"comicid": manga_id, "error": _IMPORT_ERROR})
+    logger.info("[MANGA-SCAN] Queued %d series to import" % len(selected))
+    MANGA_SCAN_RESULTS = None
+    MANGA_SCAN_ID = None
 
-    if not errors:
-        MANGA_SCAN_RESULTS = None
-        MANGA_SCAN_ID = None
-
-    return {
-        "success": len(errors) == 0,
-        "imported": imported,
-        "errors": errors,
-    }
+    return {"success": True, "queued": len(selected)}
 
 
 def get_scan_progress():

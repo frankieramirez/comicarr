@@ -1,4 +1,3 @@
-"use client";
 import { Trans } from "@lingui/react/macro";
 import * as React from "react";
 import { Dialog as SheetPrimitive } from "@base-ui/react/dialog";
@@ -8,22 +7,6 @@ import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const Sheet = SheetPrimitive.Root;
-
-const SheetTrigger = SheetPrimitive.Trigger;
-
-const SheetClose = React.forwardRef<
-  HTMLButtonElement,
-  Omit<SheetPrimitive.Close.Props, "render"> & { asChild?: boolean }
->(({ asChild, children, ...props }, ref) => (
-  <SheetPrimitive.Close
-    ref={ref}
-    render={asChild && React.isValidElement(children) ? children : undefined}
-    {...props}
-  >
-    {asChild ? undefined : children}
-  </SheetPrimitive.Close>
-));
-SheetClose.displayName = "SheetClose";
 
 const SheetPortal = SheetPrimitive.Portal;
 
@@ -100,20 +83,6 @@ const SheetHeader = ({
 );
 SheetHeader.displayName = "SheetHeader";
 
-const SheetFooter = ({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLDivElement>) => (
-  <div
-    className={cn(
-      "flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
-      className,
-    )}
-    {...props}
-  />
-);
-SheetFooter.displayName = "SheetFooter";
-
 const SheetTitle = React.forwardRef<
   HTMLHeadingElement,
   SheetPrimitive.Title.Props
@@ -138,15 +107,4 @@ const SheetDescription = React.forwardRef<
 ));
 SheetDescription.displayName = "SheetDescription";
 
-export {
-  Sheet,
-  SheetPortal,
-  SheetOverlay,
-  SheetTrigger,
-  SheetClose,
-  SheetContent,
-  SheetHeader,
-  SheetFooter,
-  SheetTitle,
-  SheetDescription,
-};
+export { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription };

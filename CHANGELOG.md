@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.67.5
+
+### Patch Changes
+
+- 82e9be1: Setting the status of many selected issues on a series page now takes one request for every 100 issues instead of one for each issue, so large selections finish much sooner, most of all over a slow connection.
+- 76a6ae7: Import inbox scans finish much sooner when the inbox holds many loose files or the library has many series. Matches and the review queue stay the same.
+- 5f010eb: Adding or refreshing a series with hundreds of issues finishes sooner, and other pages respond faster while it runs.
+- 6262522: The Folder Monitor no longer reads every comic in the monitored folder from start to finish on every scan, so folders full of seeding downloads no longer keep a disk or NAS busy. A file that passed its damage check is read again when it changes, right before it is imported, or after a restart. Damaged files are still rejected and logged.
+- 8698497: Opening a large library, a long series, or the full Wanted or history list no longer holds up other pages and requests while the answer is prepared.
+- 216270b: A finished NZBGet download is now picked up within about ten seconds, however many other downloads are waiting in NZBGet. Comicarr used to wait ten seconds for each unfinished one first, so with 50 queued a finished download could sit for minutes. If NZBGet accepts a connection but never answers, Comicarr now gives up after 60 seconds and asks again; before, it could stop watching your usenet downloads until you restarted it.
+- 329bb00: Refreshing a series that ComicVine lists no issues for now finishes, so it no longer stays on Loading. If a refresh hits an unexpected error, the Timeline now shows it as failed and the log says where it went wrong.
+- 887f56d: Typing in the Releases filter box no longer freezes for a moment on each key in a busy week. The letters appear at once and the list follows.
+- c3321aa: Re-tagging a series no longer asks ComicVine about files whose existing tags are being kept, so an already tagged series finishes in seconds instead of over a minute. Those files also no longer count as failed when ComicVine cannot be reached.
+- 329bb00: The scheduled RSS search scan no longer fails on every run when Prowlarr's Usenet indexers are the only search provider. It used to stop with `'Config' object has no attribute 'TORZNAB'`.
+- c53db45: Search now on the Wanted page answers in about a second or two for thousands of wanted issues, instead of up to a minute or more.
+- 5f1e2ab: The series page opens and responds much faster for long series. The first issues show at once and the rest are added right after, and ticking an issue, selecting all or switching filters no longer freezes the page.
+- f20c209: An AI assistant that lists your series over MCP now gets each page quickly in a large library. The last pages could take more than ten seconds with 150,000 issues.
+- 570a422: Comicarr's web page now opens much sooner after a restart when you have a long download history. Before, every start looked up each past download again, one at a time, which could take a minute or more on a small server.
+
+## 0.67.4
+
+### Patch Changes
+
+- 3286ee3: Issues from direct downloads now reach your library as soon as the download finishes. Each one used to wait 10 to 20 seconds, one after another, so a batch could sit for minutes. Files from a download client or a monitored folder still wait until they are ten seconds old, where they could wait up to twenty before.
+- 3a5aab3: Reading a comic page by page in an OPDS app is much faster when the app signs in with your Comicarr login. Comicarr used to repeat its slow password check for every page and every list; now it does that check once every five minutes per login. Changing your password, changing your username or turning OPDS off still takes effect at once, and wrong passwords still lock the address out.
+- f8d8f18: Library, Wanted, Releases and dashboard pages load much faster on slow connections, because Comicarr now sends small copies of covers instead of full-size ones. The copies are kept in the cache folder and are renewed when a cover changes. A cover site that is down no longer slows the rest of Comicarr.
+
+## 0.67.3
+
+### Patch Changes
+
+- 45026c9: Pages load much faster over a slow connection, such as a phone away from home: Comicarr now compresses its scripts and library data before sending them.
+- b1fd7b0: You can now keep more than five Comicarr tabs open in one browser. Before, the sixth tab never loaded and the others stopped responding. A tab you are not looking at now closes its live connection after five seconds, and catches up when you return to it. If something started to need your attention in the meantime, you see one message about it then. Six or more Comicarr windows visible at the same time still need a reverse proxy with HTTP/2.
+- b1fd7b0: Settings, Wanted, Activity, series pages and other pages that do not list your library no longer download all of it when they open. The command palette loads only the series names, the first time you open it, and shows a short loading message while it does. Refreshing one series no longer reloads another series page you have open, and a run of series updates refreshes the Library list at most every two seconds.
+- 0503def: Refreshing a series no longer loses issues when ComicVine stops answering partway or reports a rate limit. Comicarr used to save the part of the issue list it had received, which removed the other issues and their statuses. The refresh now fails and leaves the series as it was, including a paused one, so you can refresh again later.
+  
+  Annuals that ComicVine's annual search does not list also keep their place and status after a refresh.
+
+## 0.67.2
+
+### Patch Changes
+
+- 50750b3: Rescanning a manga series now recognises files with a title after the number, such as `Chapter 52 - The Name.cbr` or `Series - v001 - The Name.cbz`. Before, they were left out and the series showed nothing owned.
+- 26f0ef8: Converting a CBR to CBZ or adding a forced issue tag now stops if the destination file already exists. Both operations require a filesystem that supports hard links. Library cleanup also protects nested library folders and files just moved into place.
+  
+  SQLite backups now include the latest committed changes, and Mylar imports stop if the backup fails. Rescanning a series keeps issues and annuals with the right series, even in large libraries.
+  
+  In the import inbox, clicking a checkbox now changes the selection once. Deleting a shelf copy refreshes the list after a successful deletion.
+
+## 0.67.1
+
+### Patch Changes
+
+- b5947b7: GetComics RSS checks now log a single count of indexed posts, including empty feeds. The INFO log no longer lists every release title and link.
+
 ## 0.67.0
 
 ### Minor Changes

@@ -77,20 +77,12 @@ function PrimaryButton({
 function GhostButton({
   children,
   onClick,
-  disabled,
 }: {
   children: React.ReactNode;
   onClick?: () => void;
-  disabled?: boolean;
 }) {
   return (
-    <Button
-      type="button"
-      variant="outline"
-      size="toolbar"
-      onClick={onClick}
-      disabled={disabled}
-    >
+    <Button type="button" variant="outline" size="toolbar" onClick={onClick}>
       {children}
     </Button>
   );

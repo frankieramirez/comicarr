@@ -63,6 +63,19 @@ def test_override_survives_a_restart_and_appears_on_the_series_detail(query_db):
         "effective": ["MagIndex"],
     }
     assert "mag-secret" not in json.dumps(detail["searchProviders"])
+    assert "ProviderOverride" not in detail["comic"][0]
+    assert "ProviderOverride" not in series_service.list_comics(_ctx())[0]
+
+
+@pytest.mark.parametrize("stored", [None, "not json"])
+def test_missing_or_invalid_override_uses_global_plan_without_exposing_raw_data(query_db, stored):
+    with query_db.begin() as conn:
+        conn.execute(comics.update().where(comics.c.ComicID == "wizard").values(ProviderOverride=stored))
+
+    detail = series_service.get_comic_detail(_ctx(), "wizard")
+    assert "ProviderOverride" not in detail["comic"][0]
+    assert detail["searchProviders"]["override"] is None
+    assert detail["searchProviders"]["effective"] == ["DDL(GetComics)", "MagIndex"]
 
 
 def test_two_empty_lists_clear_the_override(query_db):

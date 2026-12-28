@@ -6,14 +6,8 @@ import { server } from "../mocks/server";
 import { render, screen } from "../test-utils";
 import WantedPage from "@/pages/WantedPage";
 
-const wantedResponse = {
-  issues: [],
-  pagination: { total: 0, limit: 50, offset: 0, has_more: false },
-};
-
 function renderWantedWithForceResult(result: Record<string, unknown>) {
   server.use(
-    http.get("/api/wanted", () => HttpResponse.json(wantedResponse)),
     // By series (the default view), "Search now" sits in the pacing banner.
     http.get("/api/wanted/series", () =>
       HttpResponse.json({
@@ -363,5 +357,111 @@ describe("WantedPage", () => {
     });
     await user.click(await screen.findByRole("button", { name: "Skip" }));
     expect(await screen.findByRole("alert")).toBeTruthy();
+  });
+
+  /** A Wanted list of `count` issues; `skip` answers each bulk request. */
+  function serveWanted(
+    count: number,
+    skip: (ids: string[]) => string[] | null,
+  ) {
+    let ids = Array.from({ length: count }, (_, i) => `saga-${i}`);
+    const requests: { method: string; body: unknown }[] = [];
+    server.use(
+      http.get("/api/wanted", () =>
+        HttpResponse.json({
+          issues: ids.map((id, i) => sagaIssue(id, String(i))),
+          pagination: {
+            total: ids.length,
+            limit: 50,
+            offset: 0,
+            has_more: false,
+          },
+        }),
+      ),
+      http.put("/api/series/issues/:issueId/unqueue", ({ params }) => {
+        requests.push({ method: "PUT", body: params.issueId });
+        return HttpResponse.json({ success: true });
+      }),
+      http.post("/api/series/issues/bulk-status", async ({ request }) => {
+        const body = (await request.json()) as { ids: string[] };
+        requests.push({ method: "POST", body });
+        const failed = skip(body.ids);
+        if (failed === null) return HttpResponse.error();
+        ids = ids.filter((id) => !body.ids.includes(id) || failed.includes(id));
+        return HttpResponse.json({
+          results: body.ids.map((id) =>
+            failed.includes(id)
+              ? { id, success: false, error: `Issue not found: ${id}` }
+              : { id, success: true },
+          ),
+        });
+      }),
+    );
+    return requests;
+  }
+
+  async function skipAll(user: ReturnType<typeof userEvent.setup>) {
+    render(<WantedPage />, {
+      useMemoryRouter: true,
+      route: "/wanted?view=issue",
+    });
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select all rows" }),
+    );
+    await clickBulkSkip(user);
+  }
+
+  async function clickBulkSkip(user: ReturnType<typeof userEvent.setup>) {
+    const clear = await screen.findByRole("button", {
+      name: "Clear Selection",
+    });
+    await user.click(
+      within(clear.parentElement!).getByRole("button", { name: "Skip" }),
+    );
+  }
+
+  it("skips every selected issue in one request that names issues only", async () => {
+    const requests = serveWanted(12, () => []);
+    await skipAll(userEvent.setup());
+
+    expect(await screen.findByText("12 issues skipped")).toBeTruthy();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      method: "POST",
+      body: { status: "Skipped", entity_type: "issue" },
+    });
+    await waitFor(() =>
+      expect(screen.queryByText(/issues? selected/)).toBeNull(),
+    );
+    expect(await screen.findByText("0 missing issues")).toBeTruthy();
+  });
+
+  it("keeps the issues that could not be skipped selected", async () => {
+    serveWanted(3, () => ["saga-1"]);
+    await skipAll(userEvent.setup());
+
+    expect(
+      await screen.findByText(
+        "2 of 3 issues skipped — 1 failed: Issue not found: saga-1",
+      ),
+    ).toBeTruthy();
+    expect(await screen.findByText("1 issue selected")).toBeTruthy();
+  });
+
+  it("keeps the selection when the connection drops, so Skip can be retried", async () => {
+    let online = false;
+    const requests = serveWanted(3, () => (online ? [] : null));
+    const user = userEvent.setup();
+    await skipAll(user);
+
+    expect(
+      await screen.findByText("Failed to skip issues: Failed to fetch"),
+    ).toBeTruthy();
+    expect(screen.getByText("3 issues selected")).toBeTruthy();
+
+    online = true;
+    await clickBulkSkip(user);
+    expect(await screen.findByText("3 issues skipped")).toBeTruthy();
+    expect(requests).toHaveLength(2);
   });
 });

@@ -53,10 +53,6 @@ def _now(value=None):
     return value.astimezone(datetime.timezone.utc)
 
 
-def _iso(value=None):
-    return _now(value).isoformat()
-
-
 def _digest(value):
     return hashlib.sha256(str(value).encode("utf-8", "replace")).hexdigest()
 

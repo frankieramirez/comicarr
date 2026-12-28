@@ -222,10 +222,7 @@ function SeriesRow({
           />
         </button>
         <div className="row-span-3 [&>div]:h-11 [&>div]:w-8 [&>div]:rounded-[3px] md:row-span-1 md:[&>div]:h-8 md:[&>div]:w-[22px]">
-          <CoverCell
-            comicId={series.comicid}
-            isManga={series.kind === "manga"}
-          />
+          <CoverCell comicId={series.comicid} />
         </div>
         <div className="flex min-w-0 items-center gap-2">
           <Link

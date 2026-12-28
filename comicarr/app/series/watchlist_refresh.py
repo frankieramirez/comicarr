@@ -23,6 +23,7 @@ import queue as queue_module
 import re
 import sys
 import time
+import traceback
 from collections.abc import Mapping
 
 from sqlalchemy import select
@@ -38,6 +39,7 @@ from comicarr.app.core.tables import (
 )
 from comicarr.app.metadata import cv, series_metadata
 from comicarr.app.series import add, rescan
+from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
 
 
@@ -66,6 +68,7 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
         command_ledger = None
         run_id = None
         comicid = None
+        refreshing = False
         try:
             if item == "exit":
                 break
@@ -144,6 +147,7 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
                         % (queue.qsize() + 1, comicname, display_year, comicid)
                     )
                     worker_maintenance.assert_lease_current(lease)
+                    refreshing = True
                     refresh_series_list([comicid], calledfrom="refresh")
             if command_ledger and run_id:
                 command_ledger.record_outcome(run_id, "series", comicid, ItemOutcome.SUCCEEDED)
@@ -157,13 +161,37 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
                 continue
             if command_ledger and run_id and comicid is not None:
                 command_ledger.record_outcome(run_id, "series", comicid, ItemOutcome.FAILED, reason=str(e))
-            logger.error("[MASS-REFRESH] Refresh command failed; continuing worker: %s" % e)
+            logger.error(
+                "[MASS-REFRESH] Refresh command for %s failed; continuing worker: %s\n%s"
+                % (comicid, e, traceback.format_exc())
+            )
+            if refreshing:
+                _report_refresh_failed(comicid, comicname, seriesyear)
         finally:
             try:
                 queue.task_done()
             except (AttributeError, ValueError):
                 pass
     return False
+
+
+def _report_refresh_failed(comicid, comicname, seriesyear):
+    logger.warn(
+        "There was an error when refreshing this series - Make sure directories are writable/exist, and check the logs for any errors/problems."
+    )
+    try:
+        from comicarr.app.activity.producers import emit_series_activity
+
+        emit_series_activity(
+            "refresh",
+            "failed",
+            comicid,
+            comicname=comicname,
+            seriesyear=seriesyear,
+            reason_code="refresh_failed",
+        )
+    except Exception as emit_err:
+        logger.fdebug("[ACTIVITY] refresh.failed emit skipped: %s" % emit_err)
 
 
 def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
@@ -198,11 +226,7 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
             for comlist in completelist:
                 if comlist["LatestDate"] is None:
                     recentstatus = "Loading"
-                elif (
-                    comlist["ComicPublished"] is None
-                    or comlist["ComicPublished"] == ""
-                    or comlist["LatestDate"] is None
-                ):
+                elif comlist["ComicPublished"] is None or comlist["ComicPublished"] == "":
                     recentstatus = "Unknown"
                 elif comlist["ForceContinuing"] == 1:
                     recentstatus = "Continuing"
@@ -336,22 +360,7 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
         if series_kind.provider_of(ComicID) in series_kind.MANGA_PROVIDERS or series_kind.is_manga(comic):
             chkstatus = add.reload_series(ComicID, mismatch)
             if chkstatus["status"] != "complete":
-                logger.warn(
-                    "There was an error when refreshing this series - Make sure directories are writable/exist, and check the logs for any errors/problems."
-                )
-                try:
-                    from comicarr.app.activity.producers import emit_series_activity
-
-                    emit_series_activity(
-                        "refresh",
-                        "failed",
-                        ComicID,
-                        comicname=ComicName,
-                        seriesyear=dspyear,
-                        reason_code="refresh_failed",
-                    )
-                except Exception as emit_err:
-                    logger.fdebug("[ACTIVITY] refresh.failed emit skipped: %s" % emit_err)
+                _report_refresh_failed(ComicID, ComicName, dspyear)
                 return
             try:
                 rescan.rescan_series(ComicID)
@@ -424,19 +433,6 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                     iss_list += annual_load
                 logger.fdebug("Refreshing the series and pulling in new data using only CV.")
 
-                lastissuedate = db.select_one(
-                    select(issues.c.IssueDate, issues.c.ReleaseDate)
-                    .where(issues.c.ComicID == ComicID)
-                    .order_by(issues.c.IssueDate.desc())
-                    .limit(1)
-                )
-                if not lastissuedate:
-                    last_issuedate = "0000-00-00"
-                else:
-                    last_issuedate = lastissuedate["IssueDate"]
-                    if any([last_issuedate is None, last_issuedate == "0000-00-00"]):
-                        last_issuedate = lastissuedate["ReleaseDate"]
-
                 if not whack:
                     chkstatus = add.reload_series(
                         ComicID, mismatch, calledfrom="dbupdate", annload=annload, csyear=csyear, fixed_type=fixed_type
@@ -450,22 +446,7 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                         if chkstatus["anndata"] is not None:
                             add.add_manual_annual(annchk=chkstatus["anndata"])
                     else:
-                        logger.warn(
-                            "There was an error when refreshing this series - Make sure directories are writable/exist, and check the logs for any errors/problems."
-                        )
-                        try:
-                            from comicarr.app.activity.producers import emit_series_activity
-
-                            emit_series_activity(
-                                "refresh",
-                                "failed",
-                                ComicID,
-                                comicname=ComicName,
-                                seriesyear=dspyear,
-                                reason_code="refresh_failed",
-                            )
-                        except Exception as emit_err:
-                            logger.fdebug("[ACTIVITY] refresh.failed emit skipped: %s" % emit_err)
+                        _report_refresh_failed(ComicID, ComicName, dspyear)
                         return
 
                     issues_new = db.select_all(select(issues).where(issues.c.ComicID == ComicID))
@@ -477,7 +458,6 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
 
                     logger.fdebug("Attempting to put the Status' back how they were.")
                     icount = 0
-                    fndissue = []
                     nowdate = datetime.datetime.now()
                     now_week = datetime.datetime.strftime(nowdate, "%Y%U")
                     for issue in iss_list:
@@ -539,9 +519,6 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                                             else:
                                                 if runtime.current().config.AUTOWANT_ALL:
                                                     newVAL = {"Status": "Wanted"}
-                                                elif lastupdated is None:
-                                                    logger.fdebug("serieslast_updated is None. Setting to Skipped")
-                                                    newVAL = {"Status": "Skipped"}
                                                 elif (
                                                     issue_week >= now_week
                                                     and runtime.current().config.AUTOWANT_UPCOMING
@@ -613,7 +590,6 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                                             db.upsert("annuals", newVAL, ctrlVAL)
                                         else:
                                             db.upsert("issues", newVAL, ctrlVAL)
-                                        fndissue.append({"IssueID": issue["IssueID"]})
                                         icount += 1
                                         break
                             except (RuntimeError, TypeError, ValueError, OSError) as e:
@@ -661,9 +637,6 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                                 if runtime.current().config.AUTOWANT_ALL:
                                     logger.fdebug("autowant all")
                                     newstatus = "Wanted"
-                                elif lastupdated is None:
-                                    logger.fdebug("serieslast_updated is None. Setting to Skipped")
-                                    newstatus = "Skipped"
                                 elif issue_week >= now_week and runtime.current().config.AUTOWANT_UPCOMING:
                                     logger.fdebug("Issue_week: %s -- now_week: %s" % (issue_week, now_week))
                                     logger.fdebug("Issue date [%s] is in/beyond current week - marking as Wanted." % dk)
@@ -719,9 +692,6 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                                     if runtime.current().config.AUTOWANT_ALL:
                                         logger.fdebug("autowant all")
                                         newstatus = "Wanted"
-                                    elif lastupdated is None:
-                                        logger.fdebug("serieslast_updated is None. Setting to Skipped")
-                                        newstatus = "Skipped"
                                     elif issue_week >= now_week and runtime.current().config.AUTOWANT_UPCOMING:
                                         logger.fdebug("Issue_week: %s -- now_week: %s" % (issue_week, now_week))
                                         logger.fdebug(
@@ -768,7 +738,9 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                 chkstatus = add.reload_series(ComicID, mismatch)
 
         cnt += 1
-        if calledfrom == "refresh":
+        if isinstance(chkstatus, Mapping) and chkstatus.get("status") == "incomplete":
+            _report_refresh_failed(ComicID, ComicName, dspyear)
+        elif calledfrom == "refresh":
             try:
                 from comicarr.app.activity.producers import emit_series_activity
 
@@ -905,9 +877,9 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
                 comics.c.Total,
             )
             .select_from(comics.outerjoin(annuals, comics.c.ComicID == annuals.c.ComicID))
-            .group_by(comics.c.ComicID)
+            .order_by(comics.c.ComicID)
         )
-        list_rows = db.select_all(ann_stmt)
+        list_rows = series_queries.first_row_per_series(db.select_all(ann_stmt))
     else:
         list_rows = db.select_all(
             select(
@@ -917,7 +889,7 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
                 comics.c.ComicYear,
                 comics.c.LastUpdated,
                 comics.c.Total,
-            ).group_by(comics.c.ComicID)
+            ).order_by(comics.c.ComicID)
         )
 
     prev_failed_updates = []
@@ -1013,7 +985,6 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
                 "[BACKFILL-UPDATE] Unable to properly determine item [%s] due to invalid CV entry"
                 " - ignoring (this should be fine)" % (x,)
             )
-            pass
 
     if len(to_check) > 0:
         logger.info("[BACKFILL-UPDATE] [%s] series to update: %s" % (len(to_check), to_check))

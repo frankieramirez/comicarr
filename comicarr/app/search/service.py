@@ -10,8 +10,6 @@
 """
 Search domain service — provider search, RSS monitoring.
 
-Module-level functions wrapping existing search.py (~4300 lines) and
-rsscheck.py. Preserves ThreadPoolExecutor for parallel provider queries.
 """
 
 import errno
@@ -33,8 +31,6 @@ from comicarr.app.library import filers
 from comicarr.app.search import rss
 from comicarr.app.search.commands import SearchCommand, SearchCommandError
 from comicarr.app.search.routes import classify, route_health
-
-# Legacy torrent sites the RSS engine and the link resolver share.
 
 
 def find_comic(
@@ -365,7 +361,7 @@ def search_issue(ctx, issue_id, *, trigger="issue_retry", entity_type=None):
             "message": "Missing issue_id",
         }
 
-    precheck = route_health(ctx)
+    precheck = route_health(ctx, routes_only=True)
     if not precheck.get("success"):
         return {
             "success": False,
@@ -398,7 +394,7 @@ def force_search(ctx):
     from comicarr.app.acquisition.runs import RunLedger
     from comicarr.app.search import engine as search
 
-    precheck = route_health(ctx)
+    precheck = route_health(ctx, routes_only=True)
     if not precheck.get("success"):
         return {
             "success": False,
@@ -461,11 +457,14 @@ def force_search(ctx):
         handoff_errors = 0
     if accepted == 0:
         if handoff_errors:
-            ledger.complete_empty_run(
-                run_id,
-                completion_state=RunState.FAILED,
-                dispatch_state=DispatchState.ERROR,
-            )
+            # Items that were saved but not queued keep the run open for a
+            # handoff retry or the next restart.
+            if not (ledger.get_run(run_id) or {}).get("accepted_count"):
+                ledger.complete_empty_run(
+                    run_id,
+                    completion_state=RunState.FAILED,
+                    dispatch_state=DispatchState.ERROR,
+                )
             return {
                 "success": False,
                 "status": "failed",
@@ -597,8 +596,6 @@ def get_run(ctx, run_id, include_items=True):
                 }
                 for item in items
             ]
-            if include_items
-            else []
         ),
     }
 
@@ -653,8 +650,6 @@ def LoadAlternateSearchNames(seriesname_alt, comicid):
         return "no results"
     else:
         chkthealt = seriesname_alt.split("##")
-        if chkthealt == 0:
-            AS_Alt.append(seriesname_alt)
         for calt in chkthealt:
             AS_Alter = re.sub("##", "", calt)
             u_altsearchcomic = AS_Alter
@@ -747,9 +742,6 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False):
         local_torrent_pp = bool(getattr(runtime.current().config, "LOCAL_TORRENT_PP", False))
 
         if all([torrent_status is True, download is True, auto_snatch_ready]):
-            if not issueid:
-                torrent_info["snatch_status"] = "MONITOR STARTING"
-
             logger.info("Torrent is completed and status is currently Snatched. Attempting to auto-retrieve.")
             with open(auto_snatch_script, "r") as f:
                 first_line = f.readline()
@@ -1063,6 +1055,8 @@ def _search_outcome(result):
             return ItemOutcome.BLOCKED, str(result.get("reason") or "search blocked")
         if status is True:
             return ItemOutcome.SUCCEEDED, None
+        if status is False and result.get("rate_limited"):
+            return ItemOutcome.BLOCKED, comicarr.app.search.engine.RATE_LIMITED_REASON
         if status is False:
             return ItemOutcome.NO_MATCH, str(result.get("reason") or "provider returned no match")
     return ItemOutcome.FAILED, "search returned no explicit outcome"

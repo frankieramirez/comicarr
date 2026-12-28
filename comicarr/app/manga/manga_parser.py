@@ -30,6 +30,9 @@ Handles common naming conventions found in manga libraries:
     Title v01.cbz              (volume only)
     Title Vol.01.2025.cbz      (release_names only; also Title.v01.2025.Digital)
     chapter 001.cbz            (when series_name is supplied)
+
+A title after the number is read past when the number is marked as a volume or
+chapter ("Title v01 - The Name.cbz", "Chapter 001 - The Name.cbz").
 """
 
 import os
@@ -159,26 +162,59 @@ def strip_trailing_tags(stem):
     return _PAT_TRAILING_TAGS.sub("", stem).strip()
 
 
+# A title after the number: "Title v01 - The Name". Only a marked number counts,
+# since "Title 20 - The Name" does not say what its number is.
+_PAT_TITLE_SEPARATOR = re.compile(r"\s*[-\u2013\u2014]\s+")
+_MAX_TITLE_SEPARATORS = 8
+
+# "Title Chapter 12" or "Title Ch. 12", with no dash before the label.
+_PAT_CHAPTER_WORD = re.compile(
+    r"^(?P<series>.+?)\s+ch(?:apter)?\.?\s*(?P<chapter>\d+(?:\.\d+)?)\s*$",
+    re.IGNORECASE,
+)
+
+_MARKED_PATTERNS = [*_PATTERNS[:-1], _PAT_CHAPTER_WORD]
+
+# Text that is a number of its own and so not a title: "05", "05 - Name", "v03".
+_NOT_A_TITLE = re.compile(r"^\d+(?:\.\d+)?\s*(?:-|$)|(?<![a-z0-9])v(?:ol(?:ume)?)?[\W_]*\d", re.IGNORECASE)
+
+
+def _match_before_title(stem, patterns):
+    """Match the part of ``stem`` before a title, returning ``(match, pattern)``."""
+    stem = strip_trailing_tags(stem)
+    for separator in list(_PAT_TITLE_SEPARATOR.finditer(stem))[:_MAX_TITLE_SEPARATORS]:
+        head, title = stem[: separator.start()], stem[separator.end() :]
+        if not title or _NOT_A_TITLE.search(title) or _CHAPTER_OR_ISSUE.search(title):
+            continue
+        for candidate in dict.fromkeys((head, strip_trailing_tags(head))):
+            for pattern in patterns:
+                m = pattern.match(candidate)
+                if m:
+                    return m, pattern
+    return None, None
+
+
 def _match_patterns(stem, patterns=_PATTERNS):
     """Match ``stem`` against ``patterns``, returning ``(match, pattern)``.
 
     The full stem is tried first, so any filename that already parsed keeps
     its existing result.  Only when nothing matches is the stem retried with
-    trailing release tags removed.
+    trailing release tags removed.  A marked number before a title wins over
+    a bare number that ends the title ("Title v01 - Part 2").
     """
-    for pattern in patterns:
-        m = pattern.match(stem)
-        if m:
-            return m, pattern
-
     stripped = strip_trailing_tags(stem)
-    if stripped and stripped != stem:
+    for candidate in dict.fromkeys((stem, stripped)):
+        if not candidate:
+            continue
         for pattern in patterns:
-            m = pattern.match(stripped)
+            m = pattern.match(candidate)
+            if m and pattern is _PAT_BARE_NUMBER:
+                titled = _match_before_title(stem, _MARKED_PATTERNS)
+                return titled if titled[0] else (m, pattern)
             if m:
                 return m, pattern
 
-    return None, None
+    return _match_before_title(stem, _MARKED_PATTERNS)
 
 
 def parse_manga_filename(
@@ -256,17 +292,6 @@ def parse_manga_filename(
             return apply_bare_number(result, resolved_mode)
         return result
 
-    if series_name:
-        chapter = parse_manga_chapter_number(filename)
-        if chapter is not None:
-            return {
-                "series_name": str(series_name).strip(),
-                "chapter_number": chapter,
-                "volume_number": None,
-                "group": None,
-                "quality": None,
-            }
-
     return None
 
 
@@ -294,7 +319,8 @@ def _parse_chapter_only_stem(stem):
         m = pattern.match(stem)
         if m:
             return _to_chapter_number(m.group("chapter"))
-    return None
+    m, _pattern = _match_before_title(stem, [_PAT_CHAPTER_ONLY_LABEL])
+    return _to_chapter_number(m.group("chapter")) if m else None
 
 
 def _build_context_result(series_name, chapter):

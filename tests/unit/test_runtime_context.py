@@ -55,8 +55,6 @@ RUNTIME_GLOBAL_ALLOWLIST = {
 @pytest.fixture(autouse=True)
 def _clear_runtime(monkeypatch):
     """Keep the process singleton isolated between factory tests."""
-    from comicarr.app.core import runtime
-
     monkeypatch.setattr(runtime, "_runtime", None)
     yield
     monkeypatch.setattr(runtime, "_runtime", None)
@@ -115,8 +113,6 @@ def _legacy_runtime_objects(monkeypatch):
 
 def test_runtime_factory_is_single_shot_and_adopts_identity_sensitive_objects(_legacy_runtime_objects):
     """The factory copies the bootstrap shallowly: mutable values keep their identity."""
-    from comicarr.app.core import runtime
-
     first = create_runtime()
     second = create_runtime()
 
@@ -184,15 +180,11 @@ def test_runtime_access_fails_closed_before_initialization():
 
 def test_current_returns_the_bootstrap_context_before_the_factory_runs():
     """``current()`` never raises: start-up code gets the bootstrap context."""
-    from comicarr.app.core import runtime
-
     assert runtime.current() is runtime._bootstrap
     assert runtime.current() is runtime.current()
 
 
 def test_current_returns_the_factory_context_once_it_exists(_legacy_runtime_objects):
-    from comicarr.app.core import runtime
-
     ctx = create_runtime()
 
     assert runtime.current() is ctx
@@ -205,8 +197,6 @@ def test_factory_carries_migrated_fields_over_from_the_bootstrap(_legacy_runtime
     The factory must take every field from the bootstrap context, by
     identity, and must not publish a ``comicarr`` global for it.
     """
-    from comicarr.app.core import runtime
-
     monkeypatch.setattr(runtime, "_bootstrap", AppContext(config=runtime.current().config))
     provider_status = {"search": "Running"}
     runtime.current().search_status = "Running"
@@ -231,8 +221,6 @@ def test_runtime_fields_have_no_package_alias():
 
 def test_runtime_module_has_no_legacy_projection():
     """The factory no longer adopts or projects ``comicarr`` globals."""
-    from comicarr.app.core import runtime
-
     for name in ("_CONTEXT_TO_LEGACY", "MIGRATED_FIELDS", "_adopt_legacy_runtime", "_project_context"):
         assert not hasattr(runtime, name), name
 
@@ -429,7 +417,6 @@ def test_start_migration_gate_refresh_failure_blocks_context_and_alias(_legacy_r
     assert result["status"] == "started"
     assert ctx.acquisition_workers_blocked is True
     assert runtime.current().acquisition_workers_blocked is True
-    assert ctx.acquisition_workers_blocked == runtime.current().acquisition_workers_blocked
     assert ctx.acquisition_block_reason == "migration_reconciliation_gate_unavailable"
     assert runtime.current().acquisition_block_reason == "migration_reconciliation_gate_unavailable"
 
@@ -459,7 +446,7 @@ def test_mylar3_migration_success_projects_db_empty(_legacy_runtime_objects, mon
     ctx = create_runtime()
     set_runtime_field(ctx, "db_empty", True)
 
-    monkeypatch.setattr("comicarr.app.system.maintenance.auto_backup_db", lambda *_a, **_k: None)
+    monkeypatch.setattr("comicarr.app.system.maintenance.auto_backup_db", lambda *_a, **_k: True)
     monkeypatch.setattr("comicarr.app.core.schema.upgrade_database", lambda: None)
     monkeypatch.setattr("comicarr.app.system.migration.migrate_mylar3_config", lambda *_a, **_k: None)
     monkeypatch.setattr("comicarr.app.system.migration._verify_migration", lambda *_a, **_k: None)
@@ -474,4 +461,3 @@ def test_mylar3_migration_success_projects_db_empty(_legacy_runtime_objects, mon
     assert migration.execute() is True
     assert ctx.db_empty is False
     assert runtime.current().db_empty is False
-    assert ctx.db_empty == runtime.current().db_empty

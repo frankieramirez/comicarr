@@ -31,7 +31,6 @@ export function NotificationsTab({
 
   return (
     <div className="space-y-6">
-      {/* Telegram */}
       <SettingGroup
         title={t`Telegram`}
         description={t`Receive notifications via Telegram bot`}
@@ -75,7 +74,6 @@ export function NotificationsTab({
         )}
       </SettingGroup>
 
-      {/* Discord */}
       <SettingGroup
         title={t`Discord`}
         description={t`Send notifications to a Discord channel via webhook`}
@@ -113,7 +111,6 @@ export function NotificationsTab({
         )}
       </SettingGroup>
 
-      {/* Slack */}
       <SettingGroup
         title={t`Slack`}
         description={t`Send notifications to a Slack channel via webhook`}
@@ -150,7 +147,6 @@ export function NotificationsTab({
         )}
       </SettingGroup>
 
-      {/* Mattermost */}
       <SettingGroup
         title={t`Mattermost`}
         description={t`Send notifications to Mattermost via webhook`}
@@ -188,7 +184,6 @@ export function NotificationsTab({
         )}
       </SettingGroup>
 
-      {/* Gotify */}
       <SettingGroup
         title={t`Gotify`}
         description={t`Self-hosted push notification server`}
@@ -225,7 +220,6 @@ export function NotificationsTab({
         )}
       </SettingGroup>
 
-      {/* Matrix */}
       <SettingGroup
         title={t`Matrix`}
         description={t`Send notifications to a Matrix room`}
@@ -266,7 +260,6 @@ export function NotificationsTab({
         )}
       </SettingGroup>
 
-      {/* Pushover */}
       <SettingGroup
         title={t`Pushover`}
         description={t`Push notifications via Pushover`}
@@ -315,7 +308,6 @@ export function NotificationsTab({
         )}
       </SettingGroup>
 
-      {/* Prowl */}
       <SettingGroup
         title={t`Prowl`}
         description={t`iOS push notifications via Prowl`}
@@ -353,7 +345,6 @@ export function NotificationsTab({
         )}
       </SettingGroup>
 
-      {/* Pushbullet */}
       <SettingGroup
         title={t`Pushbullet`}
         description={t`Push notifications via Pushbullet`}
@@ -394,7 +385,6 @@ export function NotificationsTab({
         )}
       </SettingGroup>
 
-      {/* Boxcar */}
       <SettingGroup
         title={t`Boxcar`}
         description={t`Push notifications via Boxcar`}
@@ -423,7 +413,6 @@ export function NotificationsTab({
         )}
       </SettingGroup>
 
-      {/* Email */}
       <SettingGroup
         title={t`Email`}
         description={t`Send notifications via email`}

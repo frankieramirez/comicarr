@@ -21,28 +21,6 @@ const queueItem = {
   submit_date: "2026-07-10 08:35",
 };
 
-function emptyTimelineHandlers() {
-  return [
-    http.get("/api/activity/timeline", () =>
-      HttpResponse.json({
-        results: [],
-        total: 0,
-        limit: 100,
-        offset: 0,
-        has_more: false,
-      }),
-    ),
-    http.get("/api/attention", () =>
-      HttpResponse.json({
-        results: [],
-        total: 0,
-        member_total: 0,
-        preview_cap: 5,
-      }),
-    ),
-  ];
-}
-
 function bandGroup(overrides = {}) {
   return {
     group_key: "42|download_failed",
@@ -70,7 +48,6 @@ function bandGroup(overrides = {}) {
 
 describe("ActivityPage", () => {
   it("defaults to the Timeline tab and renames Queue / History", async () => {
-    server.use(...emptyTimelineHandlers());
     render(<ActivityPage />, { route: "/activity", useMemoryRouter: true });
 
     expect(await screen.findByText("Nothing has happened yet")).toBeTruthy();
@@ -182,7 +159,6 @@ describe("ActivityPage", () => {
     // Ranking is the server's — the client shows the first `preview_cap` it is
     // given and never re-sorts, so the band and the triage route agree.
     const band = screen.getByLabelText("Needs attention");
-    expect(band).toBeTruthy();
     expect(screen.getByText("8 need attention")).toBeTruthy();
     expect(screen.getByText("36 issues · clears only by action")).toBeTruthy();
     expect(screen.getByText("Series 4")).toBeTruthy();
@@ -415,6 +391,40 @@ describe("ActivityPage", () => {
     await waitFor(() => {
       expect(requests.at(-1)?.searchParams.get("offset")).toBe("0");
     });
+  });
+
+  it("shows a series waiting to be added, without a link to a page that does not exist yet", async () => {
+    server.use(
+      http.get("/api/activity/in-flight", () =>
+        HttpResponse.json({
+          results: [
+            {
+              kind: "run",
+              item_id: 12,
+              run_id: "run-2",
+              state: "accepted",
+              label: "Absolute Batman",
+              entity_type: "series",
+              entity_id: "160294",
+              comicid: "160294",
+              issueid: null,
+              command_kind: "add",
+              updated_at: "2026-07-10 10:01:00",
+            },
+          ],
+          total: 1,
+        }),
+      ),
+    );
+
+    render(<ActivityPage />, {
+      route: "/activity?state=in_flight",
+      useMemoryRouter: true,
+    });
+
+    expect(await screen.findByText("Absolute Batman")).toBeTruthy();
+    expect(screen.getByText(/adding/i)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Absolute Batman" })).toBeNull();
   });
 
   it("renders the in-flight items from the dedicated endpoint when state=in_flight", async () => {

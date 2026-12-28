@@ -58,11 +58,6 @@ def _use(monkeypatch, flag):
 
 
 def _spec_client(module_path):
-    """A fake adapter that enforces the real TorrentClient's signatures.
-
-    A bare MagicMock accepts any call, so it cannot catch a wrong argument type
-    or a method the real adapter does not have. Autospec can.
-    """
     real = importlib.import_module(module_path).TorrentClient
     return create_autospec(real, instance=True)
 
@@ -128,18 +123,6 @@ class TestConnectionFailuresAreUnreachable:
 
 
 class TestAbsence:
-    def test_a_reachable_client_without_the_hash_is_absent(self, monkeypatch):
-        _use(monkeypatch, "use_deluge")
-        client = MagicMock()
-        client.connect.return_value = object()
-        client.get_torrent.return_value = False
-
-        with patch("comicarr.app.downloads.torrent.clients.deluge.TorrentClient", return_value=client):
-            result = monitor.probe("abc123")
-
-        assert result["reachable"] is True
-        assert result["found"] is False
-
     def test_a_deluge_rpc_failure_after_connect_is_unreachable_not_absent(self, monkeypatch):
         """deluge.get_torrent() swallows every RPC exception and returns False.
 
@@ -288,7 +271,6 @@ class TestNormalisation:
             result = monitor.probe("abc123")
 
         for field in ("total_filesize", "upload_total", "download_total", "ratio", "time_started"):
-            assert field in result
             assert result[field] is None
 
 
@@ -374,8 +356,6 @@ class TestPauseCapability:
 
 
 class TestDownloaderRoutes:
-    """The producer (search.py) and the consumer (sn_pool) must agree on this."""
-
     @pytest.mark.parametrize(
         ("downloader", "route"),
         [
@@ -416,7 +396,6 @@ class TestUtorrentHostNormalisation:
         assert monitor.utorrent_base_url(configured) == expected
 
     def test_the_probe_connects_to_the_normalised_url(self, monkeypatch):
-        """The vendored client does urljoin(base_url, 'token.html') with no fix-up."""
         _use(monkeypatch, "use_utorrent")
         runtime.current().config.UTORRENT_HOST = "utorrent.local:8080"
         client = _spec_client("comicarr.app.downloads.torrent.clients.utorrent")

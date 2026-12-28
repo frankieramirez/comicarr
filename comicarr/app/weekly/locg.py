@@ -169,7 +169,6 @@ def locg(pulldate=None, weeknumber=None, year=None):
                     "format": x["type"],
                 }
             )
-            x["shipdate"]
 
         if len(pull) == 0:
             logger.warn(

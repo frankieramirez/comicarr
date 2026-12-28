@@ -62,7 +62,6 @@ export default function SeriesListPage() {
       />
       <LibraryTabs />
 
-      {/* Table body */}
       <div className="flex-1 min-h-0 flex flex-col pt-4">
         <SeriesTable data={series} isLoading={isLoading} />
       </div>

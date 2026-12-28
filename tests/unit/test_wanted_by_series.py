@@ -30,7 +30,6 @@ def test_which_label_collapses_runs_and_folds_the_tail():
     assert wanted_groups.which_label(["5"]) == "#5"
     assert wanted_groups.which_label(["1", "2", "12.1", "AU"]) == "#1-2, #12.1, #AU"
     numbers = [str(n) for n in range(201, 263)] + [str(n) for n in range(321, 366)] + ["400", "402"] + ["500", "501"]
-    # Three segments shown, the remaining four issues folded.
     assert wanted_groups.which_label(numbers) == "#201-262, #321-365, #400, +3"
 
 
@@ -38,6 +37,7 @@ def test_bucket_of_reads_the_latest_search_state():
     assert wanted_groups.bucket_of(None) == "queued"
     assert wanted_groups.bucket_of({"state": "running"}) == "searching"
     assert wanted_groups.bucket_of({"state": "no_match"}) == "not_found"
+    assert wanted_groups.bucket_of({"state": "blocked"}) == "queued"
     assert wanted_groups.bucket_of({"state": "succeeded"}) == "queued"
 
 

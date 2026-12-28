@@ -1,5 +1,5 @@
 import { t } from "@lingui/core/macro";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/components/ui/toast";
 import { ApiError, apiRequest } from "@/lib/api";
@@ -98,26 +98,27 @@ export function useInteractiveReview() {
     useState<StartInteractiveSearchInput | null>(null);
   const startInFlight = useRef(false);
 
-  const startReview = async (
-    issue: ReleaseReviewIssue,
-    target: StartInteractiveSearchInput,
-  ) => {
-    if (!target.entityId) return;
-    if (startInFlight.current) return;
-    startInFlight.current = true;
-    setReviewIssue(issue);
-    setReviewTarget(target);
-    setReviewSessionId(null);
-    startInteractiveSearch.reset();
-    try {
-      const session = await startInteractiveSearch.mutateAsync(target);
-      setReviewSessionId(session.session_id);
-    } catch (ignored) {
-      void ignored;
-    } finally {
-      startInFlight.current = false;
-    }
-  };
+  const { mutateAsync, reset } = startInteractiveSearch;
+  const startReview = useCallback(
+    async (issue: ReleaseReviewIssue, target: StartInteractiveSearchInput) => {
+      if (!target.entityId) return;
+      if (startInFlight.current) return;
+      startInFlight.current = true;
+      setReviewIssue(issue);
+      setReviewTarget(target);
+      setReviewSessionId(null);
+      reset();
+      try {
+        const session = await mutateAsync(target);
+        setReviewSessionId(session.session_id);
+      } catch (ignored) {
+        void ignored;
+      } finally {
+        startInFlight.current = false;
+      }
+    },
+    [mutateAsync, reset],
+  );
 
   const closeReview = () => {
     setReviewIssue(null);

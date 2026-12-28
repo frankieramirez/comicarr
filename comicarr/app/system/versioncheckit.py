@@ -24,9 +24,6 @@ from comicarr.app.system import versioncheck
 
 
 class CheckVersion:
-    def __init__(self):
-        pass
-
     def run(self, scheduled_job=True):
         logger.info("[VersionCheck] Checking for new release on Github.")
         job_history.job_management(job="Check Version", current_run=common_dates.utctimestamp(), status="Running")

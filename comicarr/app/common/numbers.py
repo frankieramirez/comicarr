@@ -103,14 +103,11 @@ def decimal_issue(iss):
         iss_b4dec = iss[:iss_find]
         iss_decval = iss[iss_find + 1 :]
         if int(iss_decval) == 0:
-            iss = iss_b4dec
             issdec = int(iss_decval)
         else:
             if len(iss_decval) == 1:
-                iss = iss_b4dec + "." + iss_decval
                 issdec = int(iss_decval) * 10
             else:
-                iss = iss_b4dec + "." + iss_decval.rstrip("0")
                 issdec = int(iss_decval.rstrip("0")) * 10
         deciss = (int(iss_b4dec) * 1000) + issdec
     return deciss, dec_except
@@ -276,7 +273,6 @@ def issuedigits(issnum, issue_exceptions=None, log=None):
             elif all(["[" in issnum, "]" in issnum]):
                 issnum_tmp = issnum.find("[")
                 int_issnum = int(issnum[:issnum_tmp].strip()) * 1000
-                issnum[issnum_tmp + 1 : issnum.find("]")]
             else:
                 try:
                     x = float(issnum)
@@ -347,22 +343,6 @@ def issuedigits(issnum, issue_exceptions=None, log=None):
                                 int_issnum = (first_num * 1000) + int(((last_num - first_num) * 0.5) * 1000)
                             else:
                                 int_issnum = (first_num * 1000) + (0.5 * 1000)
-                        elif issnum == "9-5":
-                            issnum = "9\xbd"
-                            log.debug("issue: 9-5 is an invalid entry. Correcting to : " + issnum)
-                            int_issnum = (9 * 1000) + (0.5 * 1000)
-                        elif issnum == "2 & 3":
-                            log.debug("issue: 2 & 3 is an invalid entry. Ensuring things match up")
-                            int_issnum = (2 * 1000) + (0.5 * 1000)
-                        elif issnum == "4 & 5":
-                            log.debug("issue: 4 & 5 is an invalid entry. Ensuring things match up")
-                            int_issnum = (4 * 1000) + (0.5 * 1000)
-                        elif issnum == "112/113":
-                            int_issnum = (112 * 1000) + (0.5 * 1000)
-                        elif issnum == "14-16":
-                            int_issnum = (15 * 1000) + (0.5 * 1000)
-                        elif issnum == "380/381":
-                            int_issnum = (380 * 1000) + (0.5 * 1000)
                         elif issnum.lower() == "preview":
                             inu = 0
                             ordtot = 0

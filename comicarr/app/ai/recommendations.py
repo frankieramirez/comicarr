@@ -236,8 +236,6 @@ def _resolve_series(ctx, item):
         ]
     if item.comicyear:
         candidates = [c for c in candidates if str(c.get("comicyear") or "") == str(item.comicyear)]
-    if not candidates:
-        return None
     return candidates[0] if len(candidates) == 1 else None
 
 
