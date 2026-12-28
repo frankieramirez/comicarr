@@ -67,7 +67,7 @@ def list_arcs(custom_only=False):
         .where(t_storyarcs.c.ComicName.isnot(None))
         .where(_not_deleted())
         .group_by(t_storyarcs.c.StoryArcID)
-        .order_by(t_storyarcs.c.StoryArc)
+        .order_by(func.max(t_storyarcs.c.StoryArc), t_storyarcs.c.StoryArcID)
     )
     if custom_only:
         stmt = stmt.where(t_storyarcs.c.StoryArcID.like("C%"))

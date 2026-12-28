@@ -39,6 +39,7 @@ from comicarr.app.core.tables import (
 )
 from comicarr.app.metadata import cv, series_metadata
 from comicarr.app.series import add, rescan
+from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
 
 
@@ -876,9 +877,9 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
                 comics.c.Total,
             )
             .select_from(comics.outerjoin(annuals, comics.c.ComicID == annuals.c.ComicID))
-            .group_by(comics.c.ComicID)
+            .order_by(comics.c.ComicID)
         )
-        list_rows = db.select_all(ann_stmt)
+        list_rows = series_queries.first_row_per_series(db.select_all(ann_stmt))
     else:
         list_rows = db.select_all(
             select(
@@ -888,7 +889,7 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
                 comics.c.ComicYear,
                 comics.c.LastUpdated,
                 comics.c.Total,
-            ).group_by(comics.c.ComicID)
+            ).order_by(comics.c.ComicID)
         )
 
     prev_failed_updates = []

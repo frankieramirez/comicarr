@@ -125,6 +125,86 @@ def test_fair_search_queue_services_recovery_during_a_routine_backlog():
     ]
 
 
+def _run_command(run_id, issue_id, priority="interactive"):
+    return {**_command(issue_id), "run_id": run_id, "queue_priority": priority}
+
+
+def test_one_issue_search_waits_for_one_search_of_a_long_run():
+    work = FairSearchQueue()
+    bulk = ["bulk-%s" % number for number in range(100)]
+    for issue_id in bulk:
+        work.put(_run_command("bulk", issue_id))
+    work.get_nowait()
+    work.put(_run_command("click-1", "one"))
+    work.put(_run_command("click-2", "two"))
+
+    served = [work.get_nowait()["issueid"] for _ in range(work.qsize())]
+
+    assert served[:4] == ["bulk-1", "one", "two", "bulk-2"]
+    assert [issue_id for issue_id in served if issue_id in bulk] == bulk[1:]
+    assert work.empty()
+
+
+def test_steady_one_issue_searches_do_not_starve_a_long_run():
+    work = FairSearchQueue()
+    for number in range(10):
+        work.put(_run_command("bulk", "bulk-%s" % number))
+
+    served = []
+    for number in range(20):
+        if number % 2:
+            work.put(_run_command("click-%s" % number, "click-%s" % number))
+        served.append(work.get_nowait()["issueid"])
+
+    assert [issue_id for issue_id in served if issue_id.startswith("bulk")] == ["bulk-%s" % n for n in range(10)]
+
+
+def test_scheduled_searches_stay_first_in_first_out_across_runs():
+    work = FairSearchQueue()
+    order = [("scan-1", "a"), ("scan-1", "b"), ("scan-2", "c"), ("scan-1", "d")]
+    for run_id, issue_id in order:
+        work.put(_run_command(run_id, issue_id, priority="routine"))
+
+    assert [work.get_nowait()["issueid"] for _ in order] == ["a", "b", "c", "d"]
+
+
+def test_worker_serves_one_issue_searches_early_after_a_restart(monkeypatch, acquisition_ledger):
+    provider_search = _configure_worker(monkeypatch)
+    bulk = ["bulk-%s" % number for number in range(30)]
+
+    lost = FairSearchQueue()
+    enqueue_search_commands(
+        [SearchCommand.from_mapping(_command(issue_id)) for issue_id in bulk],
+        trigger="search_all_missing",
+        run_id="bulk",
+        scope_type="series",
+        scope_id="comic-1",
+        work_queue=lost,
+        ledger=acquisition_ledger,
+    )
+    enqueue_search_command(_command("click"), trigger="issue_retry", work_queue=lost, ledger=acquisition_ledger)
+
+    work = FairSearchQueue()
+    assert replay_search_obligations(work_queue=work, ledger=acquisition_ledger) == 31
+    searched = []
+
+    def search(issue_id, **_kwargs):
+        searched.append(issue_id)
+        if issue_id == "bulk-1":
+            enqueue_search_command(
+                _command("late-click"), trigger="issue_wanted", work_queue=work, ledger=acquisition_ledger
+            )
+        if len(searched) == 32:
+            work.put("exit")
+        return {"status": False}
+
+    provider_search.side_effect = search
+    service.search_queue(work, ledger=acquisition_ledger, maintenance=_OpenMaintenance())
+
+    assert searched[:4] == ["bulk-0", "click", "bulk-1", "late-click"]
+    assert [issue_id for issue_id in searched if issue_id in bulk] == bulk
+
+
 def test_fair_search_queue_prioritizes_shutdown_after_current_command():
     work = FairSearchQueue()
     work.put({**_command("requeued"), "queue_priority": "interactive"})
@@ -999,9 +1079,10 @@ def test_startup_replays_search_and_refresh_before_workers(monkeypatch):
     refresh_replay = MagicMock(return_value=3)
     monkeypatch.setattr(commands, "replay_search_obligations", search_replay)
     monkeypatch.setattr(add_workers, "replay_refresh_obligations", refresh_replay)
+    monkeypatch.setattr(add_workers, "resume_library_imports", lambda: 4)
 
     result = lifecycle.replay_acquisition_obligations()
 
-    assert result == {"search": 2, "refresh": 3}
+    assert result == {"search": 2, "refresh": 3, "library_import": 4}
     search_replay.assert_called_once_with(work_queue=runtime.current().search_queue)
     refresh_replay.assert_called_once_with(start_worker=True)

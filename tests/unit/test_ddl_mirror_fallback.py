@@ -21,12 +21,14 @@ from types import SimpleNamespace
 import pytest
 import requests
 from sqlalchemy import insert, select, update
+from urllib3.exceptions import ReadTimeoutError
 
 from comicarr.app.acquisition.maintenance import MaintenanceController, ensure_acquisition_schema
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import activity_events, comics, ddl_info, failed, issues, metadata, pipeline_journal
-from comicarr.app.downloads import getcomics, handoff, journal, service
+from comicarr.app.downloads import getcomics, handoff, journal, service, silent_hosts
+from comicarr.app.downloads.ddl import mediafire, mega, mega_public, pixeldrain
 from comicarr.app.search import _pack_membership
 
 SECRET = "s3cr3tkey"
@@ -93,13 +95,15 @@ class _Worker:
         self.page = _page("GC-Mega", "GC-Pixel")
         self.answers = {}
         self.tried = []
+        self.page_loads = 0
         self.queue = runtime.current().ddl_queue
         self.link_type_failure = {}
 
         def load_page(_gc, item_id, _link):
+            self.page_loads += 1
             if isinstance(self.page, Exception):
                 raise self.page
-            (tmp_path / "html_cache" / ("getcomics-%s.html" % item_id)).write_text(self.page, encoding="utf-8")
+            self.save_page(item_id)
 
         def mirror(link_type):
             return SimpleNamespace(ddl_download=lambda link, *args: self._answer(link_type, link))
@@ -111,6 +115,10 @@ class _Worker:
         monkeypatch.setattr(service.pixeldrain, "PixelDrain", lambda: mirror("GC-Pixel"))
         # An idle worker sleeps; that is when the test ends.
         monkeypatch.setattr(service, "time", SimpleNamespace(sleep=lambda _seconds: self.queue.put("exit")))
+
+    def save_page(self, item_id="post"):
+        path = self.tmp_path / "html_cache" / ("getcomics-%s.html" % item_id)
+        path.write_text(self.page, encoding="utf-8")
 
     def _answer(self, link_type, link):
         assert link == LINKS[link_type][1]
@@ -163,6 +171,7 @@ def worker(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime.current(), "ddl_queued", set())
     monkeypatch.setattr(runtime.current(), "ddl_stuck_notified", set())
     monkeypatch.setattr(runtime.current(), "pack_issueids_dont_queue", {})
+    monkeypatch.setattr(silent_hosts, "_silent_until", {})
     engine = get_engine()
     metadata.create_all(engine)
     assert ensure_acquisition_schema(engine).ready
@@ -645,3 +654,166 @@ def test_no_link_or_key_is_stored_or_logged(worker, caplog, pixel):
     stored = json.dumps([_rows(activity_events), _rows(pipeline_journal)], default=str)
     assert SECRET not in stored
     assert "://" not in stored
+
+
+SILENT = requests.ReadTimeout("Read timed out.")
+
+
+def test_a_host_that_did_not_answer_is_tried_last_for_the_next_release(worker):
+    worker.page = _page("GC-Mega", "GC-Media", "GC-Pixel")
+    worker.answers = {"GC-Mega": SILENT, "GC-Media": FAILS, "GC-Pixel": lambda: worker.file("Example.cbz")}
+    worker.run()
+    assert worker.tried == ["GC-Mega", "GC-Media", "GC-Pixel"]
+    worker.tried.clear()
+    worker.page_loads = 0
+    worker.save_page("second")
+
+    worker.run(id="second", issueid="issue-2")
+
+    assert worker.tried == ["GC-Media", "GC-Pixel"]
+    # One page for the mirror that failed, as always; passing over the silent host asks nobody.
+    assert worker.page_loads == 1
+    assert {row["ID"]: (row["status"], row["link_type"]) for row in _rows(ddl_info)} == {
+        "post": ("Completed", "GC-Pixel"),
+        "second": ("Completed", "GC-Pixel"),
+    }
+
+
+def test_a_silent_host_is_still_asked_once_the_others_have_failed(worker):
+    worker.page = _page("GC-Mega", "GC-Media", "GC-Pixel")
+    worker.save_page()
+    silent_hosts.note_failure("GC-Mega", SILENT)
+    silent_hosts.note_failure("GC-Media", SILENT)
+    worker.answers = {"GC-Mega": lambda: worker.file("Example.cbz"), "GC-Pixel": FAILS}
+
+    worker.run()
+
+    assert worker.tried == ["GC-Pixel", "GC-Mega"]
+    assert _rows(ddl_info)[0]["status"] == "Completed"
+    # It answered, so it is in its usual place again.
+    assert silent_hosts.silent() == ["GC-Media"]
+
+
+def test_a_silent_host_with_the_only_link_is_asked(worker):
+    worker.page = _page("GC-Mega")
+    worker.save_page()
+    silent_hosts.note_failure("GC-Mega", SILENT)
+    worker.answers = {"GC-Mega": lambda: worker.file("Example.cbz")}
+
+    worker.run()
+
+    assert worker.tried == ["GC-Mega"]
+    assert _events()[0] == ("grab", "succeeded", None, None)
+
+
+def test_a_silent_host_is_asked_when_the_page_was_not_saved(worker):
+    silent_hosts.note_failure("GC-Mega", SILENT)
+    worker.answers = {"GC-Mega": lambda: worker.file("Example.cbz")}
+
+    worker.run()
+
+    assert (worker.tried, worker.page_loads) == (["GC-Mega"], 0)
+
+
+def test_every_host_silent_asks_each_once_and_blames_no_release(worker):
+    worker.save_page()
+    silent_hosts.note_failure("GC-Mega", SILENT)
+    silent_hosts.note_failure("GC-Pixel", SILENT)
+    worker.answers = {"GC-Mega": SILENT, "GC-Pixel": SILENT}
+
+    worker.run()
+
+    assert worker.tried == ["GC-Mega", "GC-Pixel"]
+    assert _rows(pipeline_journal)[0]["stage"] == "manual_review"
+    assert _rows(failed) == []
+
+
+def test_a_silent_host_returns_to_its_place_after_a_while(worker, monkeypatch):
+    worker.save_page()
+    silent_hosts.note_failure("GC-Mega", SILENT)
+    later = silent_hosts.monotonic() + silent_hosts.SILENT_FOR_SECONDS + 1
+    monkeypatch.setattr(silent_hosts, "monotonic", lambda: later)
+    worker.answers = {"GC-Mega": lambda: worker.file("Example.cbz")}
+
+    worker.run()
+
+    assert worker.tried == ["GC-Mega"]
+
+
+def test_a_host_that_refuses_or_answers_keeps_its_place(worker):
+    worker.answers = {"GC-Mega": requests.ConnectionError("refused"), "GC-Pixel": FAILS}
+
+    worker.run()
+
+    assert silent_hosts.silent() == []
+
+
+def _download(link_type):
+    link = LINKS[link_type][1]
+    if link_type == "GC-Mega":
+        link = "https://mega.nz/file/handle#" + "A" * 43
+        return mega.MegaNZ().ddl_download(link, None, "post", "issue-1", link_type)
+    if link_type == "GC-Media":
+        return mediafire.MediaFire().ddl_download(link, "post", "issue-1")
+    if link_type == "GC-Pixel":
+        return pixeldrain.PixelDrain().ddl_download(link, "post", "issue-1")
+    return getcomics.GC().downloadit(id="post", link=link, mainlink=None, issueid="issue-1", link_type=link_type)
+
+
+@pytest.mark.parametrize("stalls", ["at once", "in the file"])
+@pytest.mark.parametrize("link_type", LINKS)
+def test_every_request_of_a_download_has_a_timeout_and_reports_it(tmp_path, monkeypatch, link_type, stalls):
+    config = SimpleNamespace(DDL_LOCATION=str(tmp_path), SECURE_DIR=str(tmp_path), CACHE_DIR=str(tmp_path))
+    config.ENABLE_PROXY = config.ENABLE_FLARESOLVERR = False
+    (tmp_path / "mega").mkdir()
+    monkeypatch.setattr(runtime.current(), "config", config, raising=False)
+    monkeypatch.setattr(silent_hosts, "_silent_until", {})
+    monkeypatch.setattr("comicarr.app.core.db.upsert", lambda *args, **kwargs: None)
+    timeouts = []
+
+    class Stalled:
+        status_code = 200
+        url = "https://host.example/Example.cbz"
+        headers = requests.structures.CaseInsensitiveDict(
+            {"Content-Disposition": "attachment; filename=Example.cbz", "Content-Length": "100"}
+        )
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def raise_for_status(self):
+            pass
+
+        def close(self):
+            pass
+
+        def json(self):
+            return {"availability": "", "name": "Example.cbz", "size": 100, "can_download": True}
+
+        def iter_content(self, *_args, **_kwargs):
+            yield b"page"
+            # What requests raises for a read timeout in the middle of a body.
+            raise requests.ConnectionError(ReadTimeoutError(None, None, "Read timed out."))
+
+    def request(_session, _method, _url, timeout=None, **_kwargs):
+        timeouts.append(timeout)
+        if stalls == "at once":
+            raise SILENT
+        return Stalled()
+
+    monkeypatch.setattr(requests.Session, "request", request)
+    if stalls == "in the file":
+        remote = mega_public.MegaFile("Example.cbz", 100, "https://host.example/x", b"k" * 16, b"n" * 8, b"m" * 8)
+        monkeypatch.setattr(mega_public, "resolve", lambda _link: remote)
+
+    try:
+        assert _download(link_type)["success"] is False
+    except requests.RequestException as e:
+        silent_hosts.note_failure(link_type, e)
+
+    assert timeouts and all(timeouts)
+    assert silent_hosts.silent() == [link_type]
+    assert not runtime.current().ddl_lock.locked()
