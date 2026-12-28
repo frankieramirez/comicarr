@@ -84,3 +84,16 @@ def test_staging_error_still_searches_the_valid_prefix(feed, bad):
     rows = [_candidate("1") + ("ignored extra field",), bad, _candidate("3")]
     entries = nzbdbsearch(None, None, rsslist=rows)["entries"]
     assert [entry["info"]["IssueID"] for entry in entries] == ["1"]
+
+
+def test_repeated_passes_reuse_the_compiled_statements(feed):
+    """SQLAlchemy's statement cache kept every pass's own staging table alive."""
+
+    def run_pass(number):
+        entries = nzbdbsearch(None, None, rsslist=[_candidate(str(number)), _candidate("again")])["entries"]
+        assert [entry["info"]["IssueID"] for entry in entries] == [str(number), "again"]
+        return len(feed._compiled_cache)
+
+    first = run_pass(0)
+
+    assert [run_pass(number) for number in range(1, 5)] == [first] * 4
