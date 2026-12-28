@@ -58,7 +58,7 @@ def resolve_relative_path(relative_path):
     """
     expected_root = os.path.realpath(attachment_root())
     candidate = os.path.realpath(os.path.join(os.path.realpath(runtime.current().data_dir), relative_path))
-    if candidate != expected_root and not candidate.startswith(expected_root + os.sep):
+    if not candidate.startswith(expected_root + os.sep):
         raise InvalidChatImage("Invalid attachment path")
     return Path(candidate)
 
