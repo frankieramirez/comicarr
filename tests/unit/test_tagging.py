@@ -282,6 +282,9 @@ class _FakeRar:
     def __exit__(self, *exc):
         return False
 
+    def is_solid(self):
+        return False
+
     def infolist(self):
         return [SimpleNamespace(filename=name, is_dir=lambda: False) for name in self.members]
 
@@ -322,6 +325,26 @@ def test_conversion_only_converts_and_writes_no_tags(tmp_path, rar):
     assert fetches == []
     with zipfile.ZipFile(result) as archive:
         assert archive.namelist() == ["page01.jpg", "page02.jpg"]
+
+
+def test_a_disk_that_fills_up_leaves_the_cbr_as_it_is(tmp_path, rar, monkeypatch):
+    source = tmp_path / "library" / "Saga 001.cbr"
+    source.parent.mkdir()
+    source.write_bytes(b"rar")
+    write = zipfile.ZipFile.writestr
+
+    def second_page_does_not_fit(archive, name, *args, **kwargs):
+        if name == "page02.jpg":
+            raise OSError(28, "No space left on device")
+        return write(archive, name, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "writestr", second_page_does_not_fit)
+
+    with pytest.raises(comicinfo.CorruptArchive, match="No space left"):
+        comicinfo.rar_to_cbz(str(source))
+
+    assert [path.name for path in source.parent.iterdir()] == ["Saga 001.cbr"]
+    assert source.read_bytes() == b"rar"
 
 
 def test_an_unreadable_cbr_is_corrupt(tmp_path, rar):
