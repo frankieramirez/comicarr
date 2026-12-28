@@ -505,6 +505,7 @@ class TestImageProxy:
 
         response = image_proxy(url="https://evil.example/cover.jpg")
         assert response.status_code == 403
+        assert "cache-control" not in response.headers
         assert b"Domain not allowed" in response.body
 
     @patch("comicarr.app.metadata.router.fetch_allowed_image")
@@ -514,6 +515,8 @@ class TestImageProxy:
         mock_fetch.return_value = None
         response = image_proxy(url="https://comicvine.gamespot.com/c.jpg")
         assert response.status_code == 502
+        # A cover that failed once must be asked for again.
+        assert "cache-control" not in response.headers
         assert b"Failed to fetch image" in response.body
 
     @patch("comicarr.app.metadata.router.fetch_allowed_image")
@@ -526,3 +529,4 @@ class TestImageProxy:
         assert response.status_code == 200
         assert response.body == jpeg
         assert response.media_type == "image/jpeg"
+        assert response.headers["cache-control"] == "private, max-age=86400"

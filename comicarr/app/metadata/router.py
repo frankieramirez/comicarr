@@ -97,7 +97,8 @@ def image_proxy(url: str = Query(..., description="External image URL to proxy")
         return JSONResponse({"error": "Failed to fetch image"}, status_code=502)
 
     content, content_type = result
-    return Response(content=content, media_type=content_type)
+    # A replaced cover normally gets a new address, and a day limits the wait when it does not.
+    return Response(content=content, media_type=content_type, headers={"Cache-Control": "private, max-age=86400"})
 
 
 @router.get("/series-image/{series_id}", dependencies=[Depends(require_session)])
