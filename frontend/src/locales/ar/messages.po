@@ -2651,6 +2651,10 @@ msgstr "يحتاج البحث عن القصص المصورة إلى مفتاح A
 msgid "Comic Vine"
 msgstr "Comic Vine"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "Comic Vine allows no more requests for now. Import the series that matched, then scan again in an hour."
+msgstr "لا يقبل Comic Vine مزيدًا من الطلبات حاليًا. استورد السلاسل المتطابقة، ثم أعد الفحص بعد ساعة."
+
 #: src/components/settings/ApiTab.tsx
 msgid "Comic Vine API Key"
 msgstr "مفتاح Comic Vine API"
@@ -6457,6 +6461,10 @@ msgstr "النشاط العادي والتحذيرات والأخطاء"
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Not a match"
 msgstr "ليس تطابقًا"
+
+#: src/components/import/LibraryScanResults.tsx
+msgid "Not checked"
+msgstr "لم يُفحص"
 
 #: src/components/settings/DownloadClientsTab.tsx
 #: src/lib/healthRows.ts
