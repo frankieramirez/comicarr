@@ -4,9 +4,6 @@ import { focusManager } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "../test-utils";
 import {
   acceptSeriesAdd,
-  DOUBTFUL_ADD_MS,
-  giveUpDoubtfulAdds,
-  recheckSeriesAdds,
   refuseSeriesAdd,
   SEEN_MS,
   settleSeriesAdd,
@@ -14,6 +11,7 @@ import {
 } from "@/lib/seriesAdds";
 import SearchPage from "@/pages/SearchPage";
 import { http, HttpResponse } from "msw";
+import { addEvent } from "../addEvent";
 import { server } from "../mocks/server";
 
 const SEARCH_VIEW_KEY = "comicarr-search-view";
@@ -504,12 +502,7 @@ describe("SearchPage sorting by year or issue count", () => {
     expect(shown()).toEqual(["Alpha", "Gamma"]);
     expect(screen.getByRole("button", { name: "Adding Alpha" })).toBeTruthy();
     act(() => {
-      settleSeriesAdd({
-        comicid: "5Alpha",
-        comicname: "Alpha",
-        status: "success",
-        message: "",
-      });
+      settleSeriesAdd(addEvent("5Alpha", "succeeded"));
     });
     expect(screen.getByRole("link", { name: "Open Alpha" })).toBeTruthy();
   });
@@ -521,14 +514,8 @@ describe("SearchPage sorting by year or issue count", () => {
       ...row,
       in_library: true,
     }));
+    // It failed after the page was left.
     refuseSeriesAdd("5Alpha", startSeriesAdd("5Alpha", "Alpha"));
-    const first = render(<SearchPage />, { useMemoryRouter: true, route });
-    await answer(listed);
-    expect(
-      await screen.findByRole("button", { name: "Add Alpha" }),
-    ).toBeTruthy();
-    first.unmount();
-
     render(<SearchPage />, { useMemoryRouter: true, route });
     await answer(listed);
     expect(
@@ -537,20 +524,19 @@ describe("SearchPage sorting by year or issue count", () => {
   });
 
   it.each([
-    ["was deleted elsewhere", SEEN_MS, [], "Add Alpha"],
-    ["is there after all", SEEN_MS, [{ ComicName: "Alpha" }], "Open Alpha"],
-    ["was only just added", SEEN_MS - 1, [], "Open Alpha"],
+    ["was deleted elsewhere", SEEN_MS, "missing", "Add Alpha"],
+    ["is there after all", SEEN_MS, "added", "Open Alpha"],
+    ["was only just added", SEEN_MS - 1, "missing", "Open Alpha"],
   ])(
     "looks up a series the search misses in the library: it %s",
-    async (_, later, comic, name) => {
+    async (_, later, status, name) => {
       const urls: string[] = [];
       server.use(
-        http.get("/api/series/:id", ({ request }) => {
+        http.get("/api/series/:id/add-status", ({ request }) => {
           urls.push(new URL(request.url).pathname);
-          return HttpResponse.json(
-            { comic },
-            { status: comic.length ? 200 : 404 },
-          );
+          return HttpResponse.json({
+            status: urls.length > 1 ? status : "added",
+          });
         }),
       );
       const { answer } = answers();
@@ -558,53 +544,19 @@ describe("SearchPage sorting by year or issue count", () => {
       const clock = vi.spyOn(Date, "now").mockReturnValue(now);
       // A Metron result has another ID in the library.
       const attempt = startSeriesAdd("5Alpha", "Alpha");
-      acceptSeriesAdd("5Alpha", attempt, "77");
-      settleSeriesAdd({
-        comicid: "77",
-        comicname: "",
-        status: "success",
-        message: "",
-      });
+      await acceptSeriesAdd("5Alpha", attempt, "77");
+      settleSeriesAdd(addEvent("77", "succeeded"));
       clock.mockReturnValue(now + later);
       render(<SearchPage />, { useMemoryRouter: true, route });
       await answer(whole(["Alpha"]));
       await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
       expect(screen.getByLabelText(name)).toBeTruthy();
-      expect(urls).toEqual(later < SEEN_MS ? [] : ["/api/series/77"]);
+      expect(urls).toEqual(
+        Array(later < SEEN_MS ? 1 : 2).fill("/api/series/77/add-status"),
+      );
       clock.mockRestore();
     },
   );
-
-  it("offers Add again for an add without news for long", async () => {
-    server.use(
-      http.get("/api/series/5Alpha", () =>
-        HttpResponse.json({ detail: "Not found" }, { status: 404 }),
-      ),
-    );
-    const { answer } = answers();
-    const now = Date.now();
-    const clock = vi.spyOn(Date, "now");
-    const attempt = startSeriesAdd("5Alpha", "Alpha");
-    acceptSeriesAdd("5Alpha", attempt, "5Alpha");
-    // Without a time of missing reports, it runs as long as it takes.
-    clock.mockReturnValue(now + DOUBTFUL_ADD_MS);
-    giveUpDoubtfulAdds();
-    await recheckSeriesAdds(false);
-    const first = render(<SearchPage />, { useMemoryRouter: true, route });
-    await answer(whole(["Alpha"]));
-    expect(
-      await screen.findByRole("button", { name: "Adding Alpha" }),
-    ).toBeTruthy();
-    first.unmount();
-
-    clock.mockReturnValue(now + DOUBTFUL_ADD_MS * 2);
-    render(<SearchPage />, { useMemoryRouter: true, route });
-    await answer(whole(["Alpha"]));
-    expect(
-      await screen.findByRole("button", { name: "Add Alpha" }),
-    ).toBeTruthy();
-    clock.mockRestore();
-  });
 
   it("forgets the kept rows when another sort is chosen", async () => {
     const { answer } = answers();

@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from "react";
-import { ApiError, apiRequest } from "@/lib/api";
-import type { ComicAddedDetail } from "@/types/events";
-import type { SeriesDetail } from "@/types/entities";
+import { apiGetWithTimeout } from "@/lib/api";
+import type { TimelineEvent } from "@/components/activity/timeline/types";
 
 /**
  * The series this tab added from the Search page, by the search result's ID.
@@ -15,36 +14,33 @@ export interface SeriesAdd {
   attempt: number;
   /** The series' ID in the library. A Metron result gets it with the answer. */
   libraryId: string;
+  /** The server answered the request: it queued the add. */
+  isQueued?: boolean;
   /**
-   * Until the server answers the request: the reports that came meanwhile, by
-   * library ID, as one of them may be for this add. The user knows of a `told`
-   * failure already.
+   * `failed` offers Add again, also when the server left a row behind. So does
+   * `unknown`, for an add the server knows nothing of, until a report says more.
    */
-  heard?: Record<string, "added" | "failed" | "told">;
-  /** `failed` offers Add again, also when the server left a row behind. */
-  state: "adding" | "added" | "failed";
+  state: "adding" | "added" | "failed" | "unknown";
   /** Its page has something to show, the rest is on its way. */
   hasPage?: boolean;
-  /** Since when reports may be missing: a restart may have emptied the queue. */
-  doubtfulSince?: number;
-  /** `failed` without a report, so that Add is offered again. */
-  isGuess?: boolean;
   /** When it was `added`, or last looked up since. */
   seenAt?: number;
 }
 
-/** How long a doubtful add counts as running. Most reports come much sooner. */
-export const DOUBTFUL_ADD_MS = 600_000;
-
 /** How long an added series counts as being in the library without a look. */
 export const SEEN_MS = 60_000;
 
+/** The server's answer about the last add of a series. */
+type AddStatus =
+  | { status: "adding" | "added" | "missing" }
+  | { status: "failed"; event: TimelineEvent };
+
+const STATUS_TIMEOUT_MS = 30_000;
+
 let adds: ReadonlyMap<string, SeriesAdd> = new Map();
 const listeners = new Set<() => void>();
-/** Library IDs of known failures: a retry finds the row of that attempt. */
-const failedIds = new Set<string>();
-/** Library IDs of failures a lookup found before their report came. */
-const lookedUpIds = new Set<string>();
+/** The newest report about each series, and whether the user knows it failed. */
+const reports = new Map<string, { event: TimelineEvent; isTold: boolean }>();
 let lastAttempt = 0;
 /** Whether the user did something else while an add ran, since the page opened. */
 let hasMovedOn = false;
@@ -75,7 +71,6 @@ export function startSeriesAdd(resultId: string, name: string) {
       name,
       attempt,
       libraryId: resultId,
-      heard: {},
       state: "adding",
     }),
   );
@@ -89,27 +84,20 @@ function findAttempt(resultId: string, attempt: number) {
 
 /**
  * The server queued the add under `libraryId`. Returns the add as it is now, and
- * whether the user was told already that it failed.
+ * whether it is news that it failed.
  */
-export function acceptSeriesAdd(
+export async function acceptSeriesAdd(
   resultId: string,
   attempt: number,
   libraryId: string,
 ) {
   const add = findAttempt(resultId, attempt);
   if (!add) return undefined;
-  const heard = add.heard?.[libraryId];
-  const isTold = heard === "told";
-  const state = isTold ? "failed" : (heard ?? add.state);
-  const accepted: SeriesAdd = {
-    name: add.name,
-    attempt,
-    libraryId,
-    state,
-    seenAt: state === "added" ? Date.now() : undefined,
-  };
-  update((next) => next.set(resultId, accepted));
-  return { ...accepted, isTold };
+  update((next) => next.set(resultId, { ...add, libraryId, isQueued: true }));
+  // Reports about a Metron result could not be told as such until now.
+  const isNews = libraryId !== resultId && !!(await checkSeriesAdd(resultId));
+  const accepted = findAttempt(resultId, attempt);
+  return accepted && { ...accepted, isNews };
 }
 
 /**
@@ -119,9 +107,7 @@ export function acceptSeriesAdd(
 export function refuseSeriesAdd(resultId: string, attempt: number) {
   const add = findAttempt(resultId, attempt);
   if (!add) return !adds.has(resultId);
-  update((next) =>
-    next.set(resultId, { ...add, heard: undefined, state: "failed" }),
-  );
+  update((next) => next.set(resultId, { ...add, state: "failed" }));
   return add.state !== "failed";
 }
 
@@ -134,34 +120,33 @@ export function mayOpenSeries() {
   return !hasMovedOn;
 }
 
-/** The Search page opens: the next add may open its series again. */
+/**
+ * The Search page opens: the next add may open its series again. After a failure
+ * the search shows what the server says.
+ */
 export function startSearchVisit() {
   hasMovedOn = false;
-  giveUpDoubtfulAdds();
+  update((next) => {
+    for (const [resultId, add] of next) {
+      if (add.state === "failed") next.delete(resultId);
+    }
+  });
 }
 
 /** Forget everything (tests). */
 export function clearSeriesAdds() {
   hasMovedOn = false;
-  failedIds.clear();
-  lookedUpIds.clear();
+  reports.clear();
   update((next) => next.clear());
 }
 
-/** The user was told of this failure as of any other trouble. */
+/** The user was told of the newest failure of this series as of other trouble. */
 export function noteToldFailure(comicid: string) {
-  update((next) => {
-    for (const [resultId, add] of next) {
-      if (add.heard?.[comicid] !== "failed") continue;
-      next.set(resultId, {
-        ...add,
-        heard: { ...add.heard, [comicid]: "told" },
-      });
-    }
-  });
+  const report = reports.get(comicid);
+  if (report) report.isTold = true;
 }
 
-/** For `forgetSeriesAdds`, read before the deletion is asked for. */
+/** For the functions with `until`, read before the request is sent. */
 export function getLastAttempt() {
   return lastAttempt;
 }
@@ -171,7 +156,6 @@ export function getLastAttempt() {
  * was started after `until`: the series was added again meanwhile.
  */
 export function forgetSeriesAdds(libraryIds: string[], until = lastAttempt) {
-  for (const id of libraryIds) failedIds.delete(id);
   update((next) => {
     for (const [resultId, add] of next) {
       if (add.attempt > until) continue;
@@ -180,16 +164,14 @@ export function forgetSeriesAdds(libraryIds: string[], until = lastAttempt) {
   });
 }
 
-/** Look up a series. `null`: the server says that it is not in the library. */
-async function readSeries(libraryId: string) {
+/** Ask the server. `undefined`: it did not answer. */
+async function readStatus(libraryId: string) {
   try {
-    const { comic } = await apiRequest<SeriesDetail>(
-      "GET",
-      `/api/series/${libraryId}`,
+    return await apiGetWithTimeout<AddStatus>(
+      `/api/series/${encodeURIComponent(libraryId)}/add-status`,
+      STATUS_TIMEOUT_MS,
     );
-    return (Array.isArray(comic) ? comic[0] : comic) ?? null;
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return null;
+  } catch {
     return undefined;
   }
 }
@@ -210,151 +192,95 @@ export async function forgetMissingAdds(
       if (!add?.seenAt || answeredAt - add.seenAt < SEEN_MS) return;
       const seen = { ...add, seenAt: Date.now() };
       update((next) => next.set(resultId, seen));
-      const series = await readSeries(add.libraryId);
-      if (series === null && adds.get(resultId) === seen) {
+      const answer = await readStatus(add.libraryId);
+      if (answer?.status === "missing" && adds.get(resultId) === seen) {
         forgetSeriesAdds([add.libraryId], add.attempt);
       }
     }),
   );
 }
 
-/**
- * Forget reported failures, so that a later search shows what the server says.
- * A guess stays: its report may still come.
- */
-export function forgetFailedAdds() {
-  update((next) => {
-    for (const [resultId, add] of next) {
-      if (add.state === "failed" && !add.isGuess) next.delete(resultId);
-    }
-  });
-}
-
-/** Offer Add again for adds that have been doubtful for long. */
-export function giveUpDoubtfulAdds() {
-  update((next) => {
-    for (const [resultId, add] of next) {
-      if (add.state !== "adding" || !add.doubtfulSince) continue;
-      if (Date.now() - add.doubtfulSince < DOUBTFUL_ADD_MS) continue;
-      next.set(resultId, { ...add, state: "failed", isGuess: true });
-    }
-  });
-}
-
-/** The server is on this add, and its page can be opened. */
-function markSeriesPage(comicid: string) {
-  update((next) => {
-    for (const [resultId, add] of next) {
-      // A failure heard before is about an earlier attempt.
-      const heard = add.heard && { ...add.heard };
-      delete heard?.[comicid];
-      if (add.libraryId !== comicid || add.state === "added") {
-        if (heard) next.set(resultId, { ...add, heard });
-        continue;
-      }
-      next.set(resultId, {
-        ...add,
-        heard,
-        state: "adding",
-        isGuess: undefined,
-        doubtfulSince: undefined,
-        hasPage: true,
-      });
-    }
-  });
-}
-
-/**
- * Apply the server's report. Returns the add when it has just failed, and
- * whether the user knows that it failed, from this or from a lookup.
- */
-export function settleSeriesAdd({ comicid, status }: ComicAddedDetail): {
-  failed?: SeriesAdd;
-  isKnown: boolean;
-} {
-  const isKnown = lookedUpIds.delete(comicid) && status === "failure";
-  if (status === "started") {
-    markSeriesPage(comicid);
-    return { isKnown };
+/** Whether no newer report about the series came before. */
+function noteReport(event: TimelineEvent) {
+  const last = reports.get(event.subject_id)?.event;
+  // Both, as a restored or emptied database counts from the start again.
+  if (
+    last &&
+    Number(event.event_id) <= Number(last.event_id) &&
+    event.created_at <= last.created_at
+  ) {
+    return false;
   }
-  const state = status === "success" ? "added" : "failed";
-  if (state === "failed") failedIds.add(comicid);
+  reports.set(event.subject_id, { event, isTold: false });
+  return true;
+}
+
+/**
+ * Apply a report about the add of a series, but to no attempt after `until`: one
+ * read from the timeline can be older. Returns the add when it has just failed,
+ * to tell the user, and whether they know of the failure then.
+ */
+export function settleSeriesAdd(
+  event: TimelineEvent,
+  until = lastAttempt,
+): { failed?: SeriesAdd; isKnown: boolean } {
+  if (!noteReport(event)) return { isKnown: event.status === "failed" };
   let failed: SeriesAdd | undefined;
   update((next) => {
     for (const [resultId, add] of next) {
-      const isMatch = add.libraryId === comicid;
-      if (!isMatch && !add.heard) continue;
-      const isNews = add.state !== state || add.isGuess;
-      if (isMatch && state === "failed" && isNews) failed = add;
-      next.set(resultId, {
-        ...add,
-        state: isMatch ? state : add.state,
-        isGuess: undefined,
-        seenAt:
-          isMatch && state === "added" ? (add.seenAt ?? Date.now()) : undefined,
-        heard: add.heard && { ...add.heard, [comicid]: state },
-      });
+      if (add.libraryId !== event.subject_id || add.attempt > until) continue;
+      if (event.status === "started") {
+        // The server is on this add, and its page can be opened.
+        if (add.state === "added") continue;
+        next.set(resultId, { ...add, state: "adding", hasPage: true });
+      } else if (event.status === "failed") {
+        if (add.state !== "failed") failed = add;
+        next.set(resultId, { ...add, state: "failed" });
+      } else {
+        next.set(resultId, {
+          ...add,
+          state: "added",
+          seenAt: add.seenAt ?? Date.now(),
+        });
+      }
     }
   });
-  return { failed, isKnown: isKnown || !!failed };
+  if (failed) noteToldFailure(event.subject_id);
+  return { failed, isKnown: !!failed };
 }
 
 /**
- * Look up what may still be running after a time without reports. A finished
- * series counts as added, and one without data as failed; those are returned.
- *
- * One the server has begun stays as it is, but not for ever, as a restart ends
- * it silently (`giveUpDoubtfulAdds`). One not begun may be waiting its turn, or
- * gone from the queue with a restart. A lost connection suggests the restart, so
- * it offers Add again until its report does come; after a hidden tab it stays.
+ * Ask the server what became of an add whose reports may have been missed.
+ * Returns the add when it failed and the user doesn't know yet.
  */
-export async function recheckSeriesAdds(wasLost: boolean) {
-  // An unanswered request still gets its answer.
-  const running = [...adds].filter(
-    ([, add]) => !add.heard && (add.state === "adding" || add.isGuess),
-  );
-  const until = lastAttempt;
-  const failed: SeriesAdd[] = [];
-  await Promise.all(
-    running.map(async ([resultId, add]) => {
-      const doubtful = { doubtfulSince: add.doubtfulSince ?? Date.now() };
-      let found: Partial<SeriesAdd> = wasLost
-        ? { state: "failed", isGuess: true }
-        : doubtful;
-      const series = await readSeries(add.libraryId);
-      if (series?.Status === "Loading") {
-        found = { state: "adding", isGuess: undefined, ...doubtful };
-      } else if (series) {
-        const hasFailed = series.ComicName.startsWith("Fetch failed");
-        if (!hasFailed) {
-          found = { state: "added", isGuess: undefined, seenAt: Date.now() };
-        } else if (!failedIds.has(add.libraryId)) {
-          found = { state: "failed", isGuess: undefined };
-        }
-      }
-      // Unless its report came, or it was added again, during the lookup.
-      if (adds.get(resultId) !== add) return;
-      if (found.state !== "failed" || found.isGuess) {
-        update((next) => next.set(resultId, { ...add, ...found }));
-        return;
-      }
-      failedIds.add(add.libraryId);
-      lookedUpIds.add(add.libraryId);
-      failed.push(add);
-      // Two results can be the same series.
-      update((next) => {
-        for (const [id, other] of next) {
-          if (other.libraryId !== add.libraryId || other.heard) continue;
-          if (other.attempt > until) continue;
-          next.set(id, { ...other, ...found });
-        }
-      });
+async function checkSeriesAdd(resultId: string) {
+  const asked = adds.get(resultId);
+  if (!asked) return undefined;
+  const answer = await readStatus(asked.libraryId);
+  const add = findAttempt(resultId, asked.attempt);
+  // Its report came meanwhile, or it was added again.
+  if (!add || add.state === "added" || add.state === "failed") return undefined;
+  const status = answer?.status ?? "missing";
+  update((next) =>
+    next.set(resultId, {
+      ...add,
+      state: status === "missing" ? "unknown" : status,
+      seenAt: status === "added" ? Date.now() : undefined,
     }),
   );
-  giveUpDoubtfulAdds();
-  // Also on a page that stays open. A little later, as timers can be early.
-  if (running.length > 0) {
-    setTimeout(giveUpDoubtfulAdds, DOUBTFUL_ADD_MS + 1000);
+  if (answer?.status !== "failed") return undefined;
+  noteReport(answer.event);
+  if (reports.get(add.libraryId)?.isTold) return undefined;
+  noteToldFailure(add.libraryId);
+  return add;
+}
+
+/** Check all adds that may still run, after a time without a connection. */
+export function checkSeriesAdds(onFailed: (add: SeriesAdd) => void) {
+  for (const [resultId, add] of adds) {
+    if (!add.isQueued || add.state === "added" || add.state === "failed") {
+      continue;
+    }
+    void checkSeriesAdd(resultId).then((failed) => failed && onFailed(failed));
   }
-  return failed;
 }

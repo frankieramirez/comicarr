@@ -119,6 +119,20 @@ def list_timeline_events(limit=None, offset=None, scope_type=None, scope_id=None
     return paginated_query(stmt, limit=page_limit, offset=page_offset)
 
 
+def get_last_series_add(comic_id):
+    """The newest event about an add of this series, or None."""
+    return db.select_one(
+        select(activity_events)
+        .where(
+            activity_events.c.activity == "add",
+            activity_events.c.subject_type == "series",
+            activity_events.c.subject_id == str(comic_id),
+        )
+        .order_by(activity_events.c.created_at.desc(), activity_events.c.event_id.desc())
+        .limit(1)
+    )
+
+
 def _text(value):
     if value in (None, ""):
         return None

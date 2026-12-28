@@ -73,11 +73,9 @@ export default function SearchAddButton({
   // From Add until the series opens, the add fails or the user goes on.
   const isWaitingRef = useRef(false);
   const isRunning = running?.state === "adding";
-  // A guessed failure may still turn out well, see `recheckSeriesAdds`.
-  const isUndecided = isRunning || !!running?.isGuess;
 
   useEffect(() => {
-    if (!isUndecided) return;
+    if (!isRunning) return;
 
     const noteMovedOn = (event: Event) => {
       if (!isWaitingRef.current) return;
@@ -92,9 +90,7 @@ export default function SearchAddButton({
       if (event.type === "pointerdown" && buttonRef.current?.contains(target)) {
         return;
       }
-      // Trying again after a guessed failure is a new start.
-      if (!isRunning) isWaitingRef.current = false;
-      else moveOn();
+      moveOn();
     };
 
     const options = { capture: true, passive: true };
@@ -106,7 +102,7 @@ export default function SearchAddButton({
         window.removeEventListener(type, noteMovedOn, options);
       }
     };
-  }, [isUndecided, isRunning]);
+  }, [isRunning]);
 
   // Open the series for someone who waits for it. Others get a link.
   const openableId =
@@ -114,10 +110,10 @@ export default function SearchAddButton({
       ? running.libraryId
       : null;
   useEffect(() => {
-    if (!isWaitingRef.current || (!openableId && isUndecided)) return;
+    if (!isWaitingRef.current || (!openableId && isRunning)) return;
     isWaitingRef.current = false;
     if (openableId && mayOpenSeries()) navigate(`/library/${openableId}`);
-  }, [openableId, isUndecided, navigate]);
+  }, [openableId, isRunning, navigate]);
 
   const add = async (folder?: string) => {
     const attempt = startSeriesAdd(resultId, comic.name);
@@ -134,7 +130,7 @@ export default function SearchAddButton({
       if (refuseSeriesAdd(resultId, attempt)) throw err;
       return;
     }
-    const accepted = acceptSeriesAdd(
+    const accepted = await acceptSeriesAdd(
       resultId,
       attempt,
       response?.comicid ?? resultId,
@@ -143,8 +139,8 @@ export default function SearchAddButton({
     // again.
     if (!accepted) return;
     if (accepted.state === "failed") {
-      // Its failure was reported first; under its own ID it is shown already.
-      if (accepted.libraryId === resultId || accepted.isTold) return;
+      // The report of its failure came first.
+      if (!accepted.isNews) return;
       throw new Error(t`Couldn't add ${ph({ label: accepted.name })}`);
     }
     addToast({

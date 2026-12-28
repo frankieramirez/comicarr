@@ -497,3 +497,72 @@ def test_a_failed_metron_add_is_reported_once(library, monkeypatch):
 
     emit.assert_called_once()
     assert emit.call_args.args == ("failed", "999")
+
+
+@pytest.fixture
+def activity_log(library, monkeypatch):
+    monkeypatch.setattr("comicarr.app.activity.events.get_engine", lambda: library)
+
+
+def test_the_add_status_tells_two_tries_of_one_series_apart(activity_log, monkeypatch):
+    add_list, seen = queue.Queue(), []
+    monkeypatch.setattr(add_workers, "_mass_add_runtime_context", lambda: None)
+    monkeypatch.setattr(runtime.current(), "add_list", add_list)
+    monkeypatch.setattr(add_workers.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(series_service, "ComicSort", lambda **k: None)
+
+    def no_answer(*args, **kwargs):
+        seen.append(series_service.get_add_status("999")["status"])
+
+    monkeypatch.setattr(comic_add.cv, "getComic", no_answer)
+
+    def queue_add():
+        add_list.put({"comicid": "999", "comicname": None, "seriesyear": None})
+        return series_service.get_add_status("999")
+
+    def work():
+        add_list.put("exit")
+        add_workers.run_mass_add_queue(add_list, queue.Queue())
+        return series_service.get_add_status("999")
+
+    assert series_service.get_add_status("999") == {"status": "missing"}
+    assert queue_add() == {"status": "adding"}
+    first = work()
+    # The failure of the first try is no answer about the second.
+    assert queue_add() == {"status": "adding"}
+    second = work()
+
+    assert seen == ["adding", "adding"]
+    assert (first["status"], second["status"]) == ("failed", "failed")
+    assert first["event"]["event_id"] < second["event"]["event_id"]
+
+
+@pytest.mark.parametrize(
+    ("row_status", "events", "expected"),
+    [
+        ("Active", ["started", "succeeded"], "added"),
+        ("Active", ["failed", "succeeded"], "added"),
+        ("Active", [], "added"),
+        # A refresh of a series in the library.
+        ("Loading", ["started", "succeeded"], "added"),
+        # The server stopped during the add.
+        ("Loading", ["started"], "missing"),
+        # Deleted.
+        (None, ["started", "succeeded"], "missing"),
+    ],
+)
+def test_the_add_status_of_a_series_that_is_not_being_added(activity_log, row_status, events, expected):
+    from comicarr.app.series.add_activity import emit_add_activity
+
+    for status in events:
+        emit_add_activity(status, "123", comicname="Example")
+    if row_status:
+        db.upsert("comics", {"ComicName": "Example", "Status": row_status}, {"ComicID": "123"})
+
+    assert series_service.get_add_status("123")["status"] == expected
+
+
+def test_the_add_status_of_an_add_that_a_restart_interrupted_before_its_first_answer(activity_log):
+    db.upsert("comics", {"ComicName": "Comic ID: 123", "Status": "Loading"}, {"ComicID": "123"})
+
+    assert series_service.get_add_status("123") == {"status": "missing"}

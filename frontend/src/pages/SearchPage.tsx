@@ -31,11 +31,7 @@ import SearchResultsGrid from "@/components/search/SearchResultsGrid";
 import { Skeleton } from "@/components/ui/skeleton";
 import EmptyState from "@/components/ui/EmptyState";
 import { cn } from "@/lib/utils";
-import {
-  forgetFailedAdds,
-  forgetMissingAdds,
-  startSearchVisit,
-} from "@/lib/seriesAdds";
+import { forgetMissingAdds, startSearchVisit } from "@/lib/seriesAdds";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
 import { DataTableFooter } from "@/components/data-table/DataTableFooter";
 import type { ContentType, SearchResult } from "@/types/entities";
@@ -139,10 +135,7 @@ export default function SearchPage() {
       ? "comic"
       : "manga";
 
-  useEffect(() => {
-    startSearchVisit();
-    return forgetFailedAdds;
-  }, []);
+  useEffect(startSearchVisit, []);
 
   const [searchQuery, setSearchQuery] = useState(urlQuery);
   const resultsRef = useRef<HTMLDivElement>(null);

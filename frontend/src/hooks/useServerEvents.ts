@@ -29,8 +29,9 @@ import {
   type TroubleToast,
 } from "@/lib/activityLive";
 import {
+  checkSeriesAdds,
+  getLastAttempt,
   noteToldFailure,
-  recheckSeriesAdds,
   settleSeriesAdd,
   type SeriesAdd,
 } from "@/lib/seriesAdds";
@@ -105,7 +106,6 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
   const libraryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const releaseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const needsCatchUpRef = useRef(false); // Data was read without a stream open
-  const streamLostRef = useRef(false); // By the server, not by hiding the tab
   const lastEventIdRef = useRef<TimelineEvent["event_id"] | null>(null);
   const latchRef = useRef<TroubleLatch>(NO_TROUBLE);
 
@@ -148,11 +148,6 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         title: t`Failed to Add Series`,
         description: t`Couldn't add ${ph({ label: name })}`,
       });
-    };
-
-    const recheckAdds = async (wasLost: boolean) => {
-      const failed = await recheckSeriesAdds(wasLost);
-      if (isMounted) failed.forEach(toastFailedAdd);
     };
 
     /** Refetch the library lists alone: `exact` spares open series pages. */
@@ -201,16 +196,12 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       }
     };
 
-    // The newest report about each series add. A timeline read may bring an
-    // older one after it.
-    const lastAddReports = new Map<string, TimelineEvent>();
-
     /**
      * What an event changes outside the activity surfaces, live or missed.
      * Returns whether the user knows from here, or from before, that an add
      * from the Search page failed.
      */
-    const applyEvent = (event: TimelineEvent) => {
+    const applyEvent = (event: TimelineEvent, lastAttempt?: number) => {
       for (const queryKey of collateralKeys(event)) {
         pendingCollateral.set(queryKey.join("/"), queryKey);
       }
@@ -218,20 +209,9 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       if (!detail) return false;
       // Discover waits for the end of its own add, however late that comes.
       window.dispatchEvent(new CustomEvent("comic-added", { detail }));
-      const last = lastAddReports.get(event.subject_id);
-      // Both, as a restored or emptied database counts from the start again.
-      if (
-        last &&
-        Number(event.event_id) <= Number(last.event_id) &&
-        event.created_at <= last.created_at
-      ) {
-        return event.status === "failed";
-      }
-      lastAddReports.set(event.subject_id, event);
-      const { failed, isKnown } = settleSeriesAdd(JSON.parse(detail));
-      if (!failed) return isKnown;
-      toastFailedAdd(failed);
-      return true;
+      const { failed, isKnown } = settleSeriesAdd(event, lastAttempt);
+      if (failed) toastFailedAdd(failed);
+      return isKnown;
     };
 
     /**
@@ -239,8 +219,9 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
      * timeline says which caches the missed events touched, so an idle server
      * costs no library download.
      */
-    const catchUp = async (wasLost: boolean) => {
+    const catchUp = async () => {
       const since = lastEventIdRef.current;
+      const lastAttempt = getLastAttempt();
       // Read before the refetched attention count can arm the latch.
       const latch = latchRef.current;
       const toastsBefore = troubleToasts;
@@ -253,18 +234,11 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         lastEventIdRef.current = recent[0].event_id;
       }
       const { events, complete } = eventsSince(recent, since);
-      const reported = new Set<TimelineEvent>();
-      const toldIds = new Set<string>();
-      for (const event of events) {
-        const isAgain =
-          event.activity === "add" &&
-          event.status === "failed" &&
-          toldIds.has(event.subject_id);
-        if (!applyEvent(event) && !isAgain) continue;
-        reported.add(event);
-        toldIds.add(event.subject_id);
-      }
-      void recheckAdds(wasLost);
+      const toldIds = new Set(
+        events
+          .filter((event) => applyEvent(event, lastAttempt))
+          .map((event) => event.subject_id),
+      );
       if (complete) {
         flushCollateral();
       } else {
@@ -282,7 +256,9 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       });
 
       const trouble = openTrouble(
-        events.filter((event) => !reported.has(event)),
+        events.filter(
+          (event) => event.activity !== "add" || !toldIds.has(event.subject_id),
+        ),
       );
       if (!trouble || troubleToasts !== toastsBefore) return;
       const { latch: next, toast } = latchOnEvent(latch, trouble, Date.now());
@@ -351,7 +327,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         }
 
         if (needsCatchUpRef.current) {
-          void catchUp(streamLostRef.current);
+          void catchUp();
 
           fetch("/api/auth/check-session")
             .then((r) => r.json())
@@ -362,13 +338,11 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
               }
             })
             .catch(() => {});
-        } else {
-          // An add may have finished before the stream first opened.
-          void recheckAdds(false);
         }
+        // An add may have finished without a stream.
+        checkSeriesAdds((add) => isMounted && toastFailedAdd(add));
 
         needsCatchUpRef.current = true;
-        streamLostRef.current = false;
         reconnectDelayRef.current = 1000;
       };
 
@@ -377,8 +351,6 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         // The browser gives up by itself only when it got an HTTP answer. That
         // is Comicarr refusing the tab, or a proxy whose Comicarr is away.
         const refused = evtSource.readyState === EventSource.CLOSED;
-        streamLostRef.current = true;
-        needsCatchUpRef.current = true;
         evtSource.close();
         if (!isMounted) return;
         const delay = reconnectLater();
@@ -444,7 +416,6 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
 
         // Docker and systemd start a stopped server again.
         evtSource.close();
-        streamLostRef.current = true;
         reconnectLater();
       });
     };

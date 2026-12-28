@@ -78,6 +78,15 @@ def is_being_added(comicid):
     return runtime.current().series_being_added == str(comicid)
 
 
+def is_add_pending(comicid):
+    """True while an add of this series waits for the mass-add worker or runs."""
+    ctx = _mass_add_runtime_context()
+    add_list = ctx.add_list if ctx is not None else runtime.current().add_list
+    with add_list.mutex:
+        waiting = [str(item["comicid"]) for item in add_list.queue if item != "exit"]
+    return str(comicid) in [re.sub("^4050-", "", waiting_id) for waiting_id in waiting] or is_being_added(comicid)
+
+
 def run_mass_add_queue(seriesQueue, issueWantQueue):
     while True:
         if seriesQueue.qsize() >= 1:

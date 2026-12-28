@@ -6,6 +6,7 @@ import {
   QueryObserver,
 } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import { addEvent } from "../addEvent";
 import { MockEventSource } from "../mocks/eventSource";
 import { ACTIVITY_STATUS_QUERY_KEY } from "@/lib/activityKeys";
 import {
@@ -16,10 +17,9 @@ import {
 import { ApiError } from "@/lib/api";
 import {
   acceptSeriesAdd,
-  DOUBTFUL_ADD_MS,
-  forgetFailedAdds,
   forgetSeriesAdds,
-  giveUpDoubtfulAdds,
+  getLastAttempt,
+  startSearchVisit,
   startSeriesAdd,
   useSeriesAdd,
 } from "@/lib/seriesAdds";
@@ -871,112 +871,63 @@ describe("hidden tab", () => {
 });
 
 describe("adds from the Search page", () => {
-  let nextId = 100;
-  const add = (status: string, subject_id: string) =>
-    narrative({
-      event_id: nextId++,
-      activity: "add",
-      status,
-      subject_type: "series",
-      subject_id,
-    });
   const state = (id: string) =>
     renderHook(() => useSeriesAdd(id)).result.current?.state;
-
-  it("settles them and names the one that failed", () => {
-    mount();
-    startSeriesAdd("1", "Alpha");
-    startSeriesAdd("2", "Beta");
-    act(() => MockEventSource.latest.open());
-    act(() => MockEventSource.latest.emit("activity", add("succeeded", "1")));
-    act(() => MockEventSource.latest.emit("activity", add("failed", "2")));
-
-    expect([state("1"), state("2")]).toEqual(["added", "failed"]);
-    // Once, not also as "Needs attention".
-    expect(addToast).toHaveBeenCalledExactlyOnceWith({
-      type: "error",
-      title: "Failed to Add Series",
-      description: "Couldn't add Beta",
-    });
+  const emit = (event: TimelineEvent) =>
+    act(() => MockEventSource.latest.emit("activity", event));
+  const seen = narrative({ event_id: 10 });
+  const failure = (id: string) => ({
+    type: "error",
+    title: "Failed to Add Series",
+    description: `Couldn't add Series ${id}`,
   });
 
-  it("looks up the running ones after a lost connection", async () => {
-    const series: Record<string, object> = {
-      "1": { Status: "Active", ComicName: "Alpha" },
-      "2": { Status: "Loading", ComicName: "Beta" },
-      "3": { Status: "Active", ComicName: "Fetch failed, try refreshing. (3)" },
-    };
+  /** What the server answers for each series, and its timeline, newest first. */
+  const answers: Record<string, object | Promise<object>> = {};
+  let timeline: TimelineEvent[] | Promise<TimelineEvent[]> = [];
+
+  beforeEach(() => {
+    for (const id of Object.keys(answers)) delete answers[id];
+    timeline = [seen];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: Request | URL | string) => {
-        const url = input instanceof Request ? input.url : String(input);
-        const row = series[url.split("/api/series/")[1]];
-        return Response.json(row ? { comic: [row] } : {}, {
-          status: row ? 200 : 404,
-        });
-      }),
-    );
-    mount();
-    act(() => MockEventSource.latest.open());
-    for (const id of ["1", "2", "3", "4"]) {
-      acceptSeriesAdd(id, startSeriesAdd(id, id), id);
-    }
-    act(() => MockEventSource.latest.fail());
-    await act(() => vi.advanceTimersByTimeAsync(1000));
-    await act(async () => {
-      MockEventSource.latest.open();
-      await vi.advanceTimersByTimeAsync(10);
-    });
-
-    expect(["1", "2", "3", "4"].map(state)).toEqual([
-      "added",
-      "adding",
-      "failed",
-      "failed",
-    ]);
-    // A restart may have ended the begun one for good.
-    await act(() => vi.advanceTimersByTimeAsync(DOUBTFUL_ADD_MS));
-    act(giveUpDoubtfulAdds);
-    expect(state("2")).toBe("failed");
-    // Its report still counts when it does come.
-    act(() => MockEventSource.latest.emit("activity", add("succeeded", "2")));
-    expect(state("2")).toBe("added");
-  });
-
-  /** Serve these library rows by ID, and this timeline, newest first. */
-  function serve(
-    rows: Record<string, object>,
-    timeline: TimelineEvent[] = [narrative({ event_id: 10 })],
-  ) {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: Request | URL | string) => {
+      vi.fn(async (input: Request | URL | string, init?: RequestInit) => {
         const url = input instanceof Request ? input.url : String(input);
         if (url.includes("timeline")) {
-          return Response.json({ results: timeline });
+          return Response.json({ results: await timeline });
         }
-        const row = rows[url.split("/api/series/")[1]];
-        return Response.json(row ? { comic: [row] } : {}, {
-          status: row ? 200 : 404,
-        });
+        const id = /series\/(.+)\/add-status/.exec(url)?.[1];
+        const isGivenUp = new Promise((_, reject) =>
+          init?.signal?.addEventListener("abort", reject),
+        );
+        const answer = id && (await Promise.race([answers[id], isGivenUp]));
+        return Response.json(answer || {}, { status: answer ? 200 : 503 });
       }),
     );
-  }
+    mount();
+    act(() => MockEventSource.latest.open());
+    emit(seen);
+  });
 
-  function run(ids: string[]) {
-    act(() =>
-      MockEventSource.latest.emit("activity", narrative({ event_id: 10 })),
-    );
+  /** Click Add, and let the server accept it. */
+  function run(...ids: string[]) {
     for (const id of ids) {
-      acceptSeriesAdd(id, startSeriesAdd(id, `Series ${id}`), id);
+      answers[id] ??= { status: "adding" };
+      void acceptSeriesAdd(id, startSeriesAdd(id, `Series ${id}`), id);
     }
   }
 
+  const settle = () => act(() => vi.advanceTimersByTimeAsync(10));
+
   async function open() {
-    await act(async () => {
-      MockEventSource.latest.open();
-      await vi.advanceTimersByTimeAsync(10);
-    });
+    act(() => MockEventSource.latest.open());
+    await settle();
+  }
+
+  async function loseConnection() {
+    act(() => MockEventSource.latest.fail());
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await open();
   }
 
   async function hideAndShow() {
@@ -986,565 +937,246 @@ describe("adds from the Search page", () => {
     await open();
   }
 
-  const failure = (id: string) => ({
-    type: "error",
-    title: "Failed to Add Series",
-    description: `Couldn't add Series ${id}`,
+  /** The user has seen to the trouble: the next one is told again. */
+  function clearTrouble() {
+    for (const attention of [1, 0]) {
+      act(() => {
+        vi.advanceTimersByTime(1000);
+        queryClient.setQueryData(ACTIVITY_STATUS_QUERY_KEY, { attention });
+      });
+    }
+  }
+
+  it("settles them and names the one that failed", () => {
+    run("1", "2");
+    emit(addEvent("1", "succeeded"));
+    emit(addEvent("2", "failed"));
+    expect(["1", "2"].map(state)).toEqual(["added", "failed"]);
+    // Once, not also as "Needs attention".
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("2"));
   });
 
-  it("keeps the running ones after a hidden tab", async () => {
-    serve({ "4": { Status: "Active", ComicName: "Delta" } }, [
-      { ...add("failed", "2"), event_id: 12 },
-      { ...add("succeeded", "1"), event_id: 11 },
-      narrative({ event_id: 10 }),
-    ]);
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1", "2", "3", "4"]);
-    await hideAndShow();
-
+  it.each([
+    ["a lost connection", loseConnection],
+    ["a hidden tab", hideAndShow],
+  ])("asks for the running ones after %s", async (_, away) => {
+    run("1", "2", "3", "4");
+    answers["1"] = { status: "added" };
+    answers["2"] = { status: "failed", event: addEvent("2", "failed") };
+    answers["4"] = { status: "missing" };
+    await away();
     expect(["1", "2", "3", "4"].map(state)).toEqual([
       "added",
       "failed",
       "adding",
-      "added",
+      "unknown",
     ]);
-    // Once, not also as "Needs attention".
     expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("2"));
 
-    // Leaving the Search page and coming back changes nothing.
-    act(forgetFailedAdds);
-    act(giveUpDoubtfulAdds);
-    expect(state("3")).toBe("adding");
-    act(() => MockEventSource.latest.emit("activity", add("succeeded", "3")));
-    expect(state("3")).toBe("added");
+    // Leaving the Search page changes nothing for those without an end.
+    act(startSearchVisit);
+    expect(["2", "3", "4"].map(state)).toEqual([
+      undefined,
+      "adding",
+      "unknown",
+    ]);
+    emit(addEvent("3", "succeeded"));
+    emit(addEvent("4", "started"));
+    expect(["3", "4"].map(state)).toEqual(["added", "adding"]);
   });
 
-  it("gives up after a while, but still takes the report", async () => {
-    serve({});
+  it("asks for one that finished before the stream first opened", async () => {
+    cleanup();
     mount();
-    act(() => MockEventSource.latest.open());
-    run(["1", "2"]);
-    await act(() => vi.advanceTimersByTimeAsync(DOUBTFUL_ADD_MS));
-    await hideAndShow();
-    act(giveUpDoubtfulAdds);
-    expect(state("1")).toBe("adding");
-
-    await act(() => vi.advanceTimersByTimeAsync(DOUBTFUL_ADD_MS / 2));
-    await hideAndShow();
-    await act(() => vi.advanceTimersByTimeAsync(DOUBTFUL_ADD_MS / 2));
-    act(giveUpDoubtfulAdds);
-    act(forgetFailedAdds);
-    expect(["1", "2"].map(state)).toEqual(["failed", "failed"]);
-
-    act(() => MockEventSource.latest.emit("activity", add("succeeded", "1")));
-    act(() => MockEventSource.latest.emit("activity", add("failed", "2")));
-    expect(["1", "2"].map(state)).toEqual(["added", "failed"]);
-    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("2"));
-    act(forgetFailedAdds);
-    expect(state("2")).toBeUndefined();
-  });
-
-  it("does not take the row of an earlier failure for this one", async () => {
-    serve({
-      "1": { Status: "Active", ComicName: "Fetch failed, try refreshing. (1)" },
-    });
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1"]);
-    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
-    addToast.mockClear();
-    act(forgetFailedAdds);
-    run(["1"]);
-    await hideAndShow();
-    expect(state("1")).toBe("adding");
-    expect(addToast).not.toHaveBeenCalled();
-  });
-
-  it("keeps a guess after a lost connection for its report", async () => {
-    const rows: Record<string, object> = {};
-    serve(rows);
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1", "2", "3"]);
-    act(() => MockEventSource.latest.fail());
-    await act(() => vi.advanceTimersByTimeAsync(1000));
+    run("1");
+    answers["1"] = { status: "added" };
     await open();
-    act(forgetFailedAdds);
-    expect(["1", "2", "3"].map(state)).toEqual(["failed", "failed", "failed"]);
-    // Only a known failure gets a message.
-    expect(addToast).not.toHaveBeenCalled();
-
-    act(() => MockEventSource.latest.emit("activity", add("succeeded", "1")));
     expect(state("1")).toBe("added");
-    act(forgetFailedAdds);
-    expect(state("2")).toBe("failed");
-
-    // Without a report it is looked up again.
-    rows["2"] = { Status: "Active", ComicName: "Beta" };
-    await hideAndShow();
-    expect(["2", "3"].map(state)).toEqual(["added", "failed"]);
-    // Begun after all.
-    rows["3"] = { Status: "Loading", ComicName: "Gamma" };
-    await hideAndShow();
-    expect(state("3")).toBe("adding");
-    // What it found is no guess any more.
-    delete rows["2"];
-    act(() => MockEventSource.latest.fail());
-    await act(() => vi.advanceTimersByTimeAsync(1000));
-    await open();
-    expect(state("2")).toBe("added");
-    expect(addToast).not.toHaveBeenCalled();
   });
 
-  it("gives up after a while on a page that stays open", async () => {
-    serve({});
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1", "2"]);
-    await hideAndShow();
-    act(() => MockEventSource.latest.emit("activity", add("succeeded", "2")));
-    await act(() => vi.advanceTimersByTimeAsync(DOUBTFUL_ADD_MS));
-    await hideAndShow();
-    expect(["1", "2"].map(state)).toEqual(["failed", "added"]);
-  });
-
-  it.each([
-    ["after an error", true],
-    ["late", false],
-  ])(
-    "finds an add that finished before a first connection %s",
-    async (_, fails) => {
-      serve({
-        "1": { Status: "Active", ComicName: "Alpha" },
-      });
-      mount();
-      for (const id of ["1", "2"]) {
-        acceptSeriesAdd(id, startSeriesAdd(id, id), id);
-      }
-      if (fails) act(() => MockEventSource.latest.fail());
-      await act(() => vi.advanceTimersByTimeAsync(1000));
-      await open();
-      expect(state("1")).toBe("added");
-      // One not begun only counts as lost after an error.
-      expect(state("2")).toBe(fails ? "failed" : "adding");
-    },
-  );
-
-  const fetchFailed = {
-    Status: "Active",
-    ComicName: "Fetch failed, try refreshing. (1)",
-  };
-
-  it("tells a failure it looked up once, not again for the retry", async () => {
-    serve({ "1": fetchFailed });
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1"]);
-    await hideAndShow();
-    expect(state("1")).toBe("failed");
-    run(["1"]);
-    await hideAndShow();
+  it("offers Add again when the server does not answer, and asks later", async () => {
+    run("1", "2");
+    answers["1"] = new Promise(() => {});
+    answers["2"] = { status: "failed", event: addEvent("2", "failed") };
+    await loseConnection();
+    // One slow answer keeps no other message back.
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("2"));
     expect(state("1")).toBe("adding");
-    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(state("1")).toBe("unknown");
+    answers["1"] = { status: "adding" };
+    await loseConnection();
+    expect(state("1")).toBe("adding");
   });
 
-  it("finds the failure of a series that was deleted and added again", async () => {
-    serve({ "1": fetchFailed });
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1"]);
-    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
-    act(() => forgetSeriesAdds(["1"]));
-    addToast.mockClear();
-    run(["1"]);
-    await hideAndShow();
+  it("tells a failure once, however it is heard", async () => {
+    const failed = addEvent("1", "failed");
+    run("1");
+    answers["1"] = { status: "failed", event: failed };
+    timeline = [failed, seen];
+    await loseConnection();
+    emit(failed);
+    await loseConnection();
     expect(state("1")).toBe("failed");
     expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
   });
 
-  it("finds the failure of both results of one series", async () => {
-    serve({ "1": fetchFailed });
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1"]);
-    acceptSeriesAdd("other", startSeriesAdd("other", "Series 1"), "1");
-    // The report comes before the second lookup is answered.
-    const lookup = vi.mocked(fetch).getMockImplementation()!;
-    let answer = () => {};
-    let lookups = 0;
-    vi.mocked(fetch).mockImplementation(async (...args) => {
-      if (String(args[0]).includes("/api/series/") && ++lookups === 2) {
-        await new Promise<void>((resolve) => (answer = resolve));
-      }
-      return lookup(...args);
-    });
-    await hideAndShow();
-    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
+  it("does not take an old failure for the retry", async () => {
+    const failed = addEvent("1", "failed");
+    let read = (_: TimelineEvent[]) => {};
+    run("1");
+    answers["1"] = { status: "missing" };
+    timeline = new Promise((resolve) => (read = resolve));
+    await loseConnection();
+    // The user tries again before the timeline answers.
+    run("1");
     await act(async () => {
-      answer();
+      read([failed, seen]);
       await vi.advanceTimersByTimeAsync(10);
     });
-    expect(lookups).toBe(2);
+    emit(failed);
+    answers["1"] = { status: "adding" };
+    await loseConnection();
+    expect(state("1")).toBe("adding");
+  });
+
+  it("tells the failure of a retry by a missed report", async () => {
+    run("1");
+    emit(addEvent("1", "failed"));
+    run("1");
+    answers["1"] = { status: "failed", event: addEvent("1", "failed") };
+    await loseConnection();
+    expect(state("1")).toBe("failed");
+    expect(addToast).toHaveBeenCalledTimes(2);
+  });
+
+  it("tells a later failure of a series that failed before", async () => {
+    run("1");
+    answers["1"] = { status: "failed", event: addEvent("1", "failed") };
+    await loseConnection();
+    clearTrouble();
+    // Added again elsewhere, whether or not it was deleted here.
+    emit(addEvent("1", "failed"));
+    expect(addToast).toHaveBeenCalledTimes(2);
+    act(() => forgetSeriesAdds(["1"]));
+    clearTrouble();
+    emit(addEvent("1", "failed"));
+    expect(addToast).toHaveBeenCalledTimes(3);
+  });
+
+  it("tells a failure once that a late deletion answer overtakes", async () => {
+    const until = getLastAttempt();
+    const failed = addEvent("1", "failed");
+    run("1");
+    answers["1"] = { status: "failed", event: failed };
+    await loseConnection();
+    act(() => forgetSeriesAdds(["1"], until));
+    emit(failed);
+    expect(state("1")).toBe("failed");
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
+  });
+
+  it("tells one failure of a series added from two results", async () => {
+    run("1");
+    void acceptSeriesAdd("other", startSeriesAdd("other", "Series 1"), "1");
+    answers["1"] = { status: "failed", event: addEvent("1", "failed") };
+    await loseConnection();
     expect(["1", "other"].map(state)).toEqual(["failed", "failed"]);
     expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
   });
 
-  it("does not take the failure for one that was added during the lookup", async () => {
-    serve({ "1": fetchFailed });
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1"]);
-    const lookup = vi.mocked(fetch).getMockImplementation()!;
-    vi.mocked(fetch).mockImplementation(async (...args) => {
-      if (String(args[0]).includes("/api/series/")) {
-        acceptSeriesAdd("other", startSeriesAdd("other", "Series 1"), "1");
-      }
-      return lookup(...args);
-    });
-    await hideAndShow();
-    expect(["1", "other"].map(state)).toEqual(["failed", "adding"]);
-  });
-
-  it("gives up by itself on a page that stays open", async () => {
-    serve({ "1": { Status: "Loading", ComicName: "Alpha" } });
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1"]);
-    await hideAndShow();
-    expect(state("1")).toBe("adding");
-    await act(() => vi.advanceTimersByTimeAsync(DOUBTFUL_ADD_MS + 1000));
-    expect(state("1")).toBe("failed");
-  });
-
-  it("tells a later failure of a series that failed before", async () => {
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1"]);
-    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
-    // The trouble is over, and the series is added elsewhere.
-    act(() => {
-      vi.advanceTimersByTime(1000);
-      queryClient.setQueryData(ACTIVITY_STATUS_QUERY_KEY, { attention: 1 });
-    });
-    act(() => {
-      vi.advanceTimersByTime(1000);
-      queryClient.setQueryData(ACTIVITY_STATUS_QUERY_KEY, { attention: 0 });
-    });
-    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
-    expect(addToast).toHaveBeenCalledTimes(2);
-  });
-
-  it("notes an early failure that it told", () => {
-    mount();
-    act(() => MockEventSource.latest.open());
+  it("notes an early failure that it told", async () => {
+    const failed = addEvent("7", "failed");
     const attempt = startSeriesAdd("metron-7", "Alpha");
-    act(() => MockEventSource.latest.emit("activity", add("failed", "7")));
+    emit(failed);
     expect(addToast).toHaveBeenCalledTimes(1);
-    expect(acceptSeriesAdd("metron-7", attempt, "7")?.isTold).toBe(true);
+    answers["7"] = { status: "failed", event: failed };
+    const accepted = await acceptSeriesAdd("metron-7", attempt, "7");
+    expect(accepted).toMatchObject({ state: "failed", isNews: false });
   });
 
   it("tells Discover of an end that a newer start overtook", async () => {
-    const seen: string[] = [];
+    const heard: string[] = [];
     const note = (event: Event) =>
-      seen.push(JSON.parse((event as CustomEvent<string>).detail).status);
+      heard.push(JSON.parse((event as CustomEvent<string>).detail).status);
     window.addEventListener("comic-added", note);
-    const failed = { ...add("failed", "1"), event_id: 11 };
-    const started = { ...add("started", "1"), event_id: 12 };
-    let answer = (_: Response) => {};
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: Request | URL | string) => {
-        const url = input instanceof Request ? input.url : String(input);
-        return url.includes("timeline")
-          ? new Promise<Response>((resolve) => (answer = resolve))
-          : Response.json({}, { status: 404 });
-      }),
-    );
-    mount();
-    act(() => MockEventSource.latest.open());
-    run([]);
-    act(() => MockEventSource.latest.fail());
-    await act(() => vi.advanceTimersByTimeAsync(1000));
-    await open();
-    act(() => MockEventSource.latest.emit("activity", started));
+    const failed = addEvent("1", "failed");
+    const started = addEvent("1", "started");
+    let read = (_: TimelineEvent[]) => {};
+    timeline = new Promise((resolve) => (read = resolve));
+    await loseConnection();
+    emit(started);
     await act(async () => {
-      answer(
-        Response.json({
-          results: [started, failed, narrative({ event_id: 10 })],
-        }),
-      );
+      read([started, failed, seen]);
       await vi.advanceTimersByTimeAsync(10);
     });
     window.removeEventListener("comic-added", note);
-    expect(seen).toContain("failure");
+    expect(heard).toContain("failure");
   });
 
-  it("lets no older report overrule a newer one after a second loss", async () => {
-    const failed = { ...add("failed", "1"), event_id: 11 };
-    const read: ((response: Response) => void)[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: Request | URL | string) => {
-        const url = input instanceof Request ? input.url : String(input);
-        return url.includes("timeline")
-          ? new Promise<Response>((resolve) => read.push(resolve))
-          : Response.json({}, { status: 404 });
-      }),
-    );
-    const lose = async () => {
-      act(() => MockEventSource.latest.fail());
-      await act(() => vi.advanceTimersByTimeAsync(5000));
-      await open();
-    };
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1"]);
-    await lose();
-    act(() => MockEventSource.latest.emit("activity", failed));
-    await lose();
-    startSeriesAdd("1", "Series 1");
+  it("lets no older report overrule a newer one", async () => {
+    const failed = addEvent("1", "failed");
+    let read = (_: TimelineEvent[]) => {};
+    run("1");
+    timeline = new Promise((resolve) => (read = resolve));
+    await loseConnection();
+    emit(failed);
+    emit(addEvent("1", "succeeded"));
     await act(async () => {
-      read[0](
-        Response.json({ results: [failed, narrative({ event_id: 10 })] }),
-      );
+      read([failed, seen]);
       await vi.advanceTimersByTimeAsync(10);
     });
-    expect(state("1")).toBe("adding");
+    expect(state("1")).toBe("added");
     expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
   });
 
-  it("tells a failure once that also comes live after the timeline", async () => {
-    const failed = { ...add("failed", "1"), event_id: 11 };
-    serve({}, [
-      { ...add("started", "2"), event_id: 12 },
-      failed,
-      narrative({ event_id: 10 }),
-    ]);
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1"]);
-    await hideAndShow();
-    startSeriesAdd("1", "Series 1");
-    act(() => MockEventSource.latest.emit("activity", failed));
-    expect(state("1")).toBe("adding");
-    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
-  });
-
-  it("tells a guess that turns out to have failed once", async () => {
-    const rows: Record<string, object> = {};
-    serve(rows);
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1"]);
+  it("says nothing after the user signed out before the answer", async () => {
+    run("1");
+    answers["1"] = { status: "failed", event: addEvent("1", "failed") };
     act(() => MockEventSource.latest.fail());
-    await act(() => vi.advanceTimersByTimeAsync(1000));
-    await open();
-    expect(addToast).not.toHaveBeenCalled();
-    rows["1"] = fetchFailed;
-    await hideAndShow();
-    act(forgetFailedAdds);
-    expect(state("1")).toBeUndefined();
-    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
-  });
-
-  it("says nothing after the user signed out during a lookup", async () => {
-    serve({ "1": fetchFailed });
-    const { unmount } = mount();
-    acceptSeriesAdd("1", startSeriesAdd("1", "Alpha"), "1");
+    await act(() => vi.advanceTimersByTimeAsync(5000));
     act(() => MockEventSource.latest.open());
-    unmount();
-    await act(() => vi.advanceTimersByTimeAsync(10));
+    cleanup();
+    await settle();
     expect(addToast).not.toHaveBeenCalled();
   });
 
-  it("finds a failure that is not in the timeline", async () => {
-    serve({
-      "1": { Status: "Active", ComicName: "Fetch failed, try refreshing. (1)" },
-    });
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1"]);
-    await hideAndShow();
-    expect(state("1")).toBe("failed");
-    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
-  });
-
-  it("still tells of other trouble beside a failed add", async () => {
-    serve({}, [
-      narrative({ event_id: 12, status: "failed", subject_id: "2" }),
-      { ...add("failed", "2"), event_id: 11 },
-      narrative({ event_id: 10 }),
-    ]);
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["2"]);
-    await hideAndShow();
-    expect(addToast).toHaveBeenCalledTimes(2);
-  });
-
-  it("tells a failed refresh beside the failed add of the same series", async () => {
-    serve({}, [
-      {
-        ...add("failed", "2"),
+  it.each(["issue", "series"])(
+    "still tells of other trouble with the same %s beside a failed add",
+    async (subject_type) => {
+      const failed = addEvent("2", "failed");
+      const other = {
+        ...addEvent("2", "failed"),
         activity: "refresh",
-        event_id: 12,
-      },
-      { ...add("failed", "2"), event_id: 11 },
-      narrative({ event_id: 10 }),
-    ]);
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["2"]);
-    await hideAndShow();
-    expect(addToast).toHaveBeenCalledTimes(2);
-    expect(addToast).toHaveBeenCalledWith(failure("2"));
-  });
+        subject_type,
+      } as TimelineEvent;
+      run("2");
+      timeline = [other, failed, seen];
+      await loseConnection();
+      expect(addToast).toHaveBeenCalledTimes(2);
+      expect(addToast).toHaveBeenCalledWith(failure("2"));
+    },
+  );
 
   it("tells two missed failures of one series once", async () => {
-    serve({}, [
-      { ...add("failed", "2"), event_id: 12 },
-      { ...add("failed", "2"), event_id: 11 },
-      narrative({ event_id: 10 }),
-    ]);
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["2"]);
-    await hideAndShow();
+    const failed = [addEvent("2", "failed"), addEvent("2", "failed")];
+    run("2");
+    timeline = [failed[1], failed[0], seen];
+    await loseConnection();
     expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("2"));
   });
 
   it("takes reports of a server that counts from the start again", async () => {
-    serve({}, []);
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1"]);
-    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
-    act(() => MockEventSource.latest.fail());
-    await act(() => vi.advanceTimersByTimeAsync(1000));
-    await open();
-    run(["1"]);
-    act(() =>
-      MockEventSource.latest.emit("activity", {
-        ...add("succeeded", "1"),
-        event_id: 1,
-        created_at: "2026-08-01T12:00:01+00:00",
-      }),
-    );
-    expect(state("1")).toBe("added");
-  });
-
-  it("takes them also when the timeline can't be read", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => Response.json({}, { status: 503 })),
-    );
-    mount();
-    act(() => MockEventSource.latest.open());
-    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
-    act(() => MockEventSource.latest.fail());
-    await act(() => vi.advanceTimersByTimeAsync(1000));
-    await open();
-    run([]);
-    startSeriesAdd("1", "Series 1");
-    act(() =>
-      MockEventSource.latest.emit("activity", {
-        ...add("succeeded", "1"),
-        event_id: 1,
-        created_at: "2026-08-01T12:00:01+00:00",
-      }),
-    );
-    expect(state("1")).toBe("added");
-  });
-
-  it("does not tell a failure again that it looked up", async () => {
-    serve({ "1": fetchFailed });
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1"]);
-    await hideAndShow();
-    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
-    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
-  });
-
-  it("lets no older report overrule a newer one", async () => {
-    const failed = add("failed", "1");
-    let answer = (_: Response) => {};
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: Request | URL | string) => {
-        const url = input instanceof Request ? input.url : String(input);
-        return url.includes("timeline")
-          ? new Promise<Response>((resolve) => (answer = resolve))
-          : Response.json({}, { status: 404 });
-      }),
-    );
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1"]);
-    act(() => MockEventSource.latest.fail());
-    await act(() => vi.advanceTimersByTimeAsync(1000));
-    await open();
-    act(() => MockEventSource.latest.emit("activity", failed));
-    run(["1"]);
-    act(() => MockEventSource.latest.emit("activity", add("succeeded", "1")));
-
-    await act(async () => {
-      answer(Response.json({ results: [failed, narrative({ event_id: 10 })] }));
-      await vi.advanceTimersByTimeAsync(10);
+    run("1");
+    emit(addEvent("1", "failed"));
+    timeline = [];
+    run("1");
+    await loseConnection();
+    emit({
+      ...addEvent("1", "succeeded"),
+      event_id: 1,
+      created_at: "2026-08-01T12:00:01+00:00",
     });
     expect(state("1")).toBe("added");
-    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
-  });
-
-  it("gives an add that begins after all a new time limit", async () => {
-    serve({});
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1", "2"]);
-    await hideAndShow();
-    await act(() => vi.advanceTimersByTimeAsync(DOUBTFUL_ADD_MS));
-    act(giveUpDoubtfulAdds);
-    expect(state("1")).toBe("failed");
-
-    act(() => MockEventSource.latest.emit("activity", add("started", "1")));
-    act(giveUpDoubtfulAdds);
-    expect(state("1")).toBe("adding");
-  });
-
-  it("follows a retry past the failure of the attempt before", () => {
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1"]);
-    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
-    expect(state("1")).toBe("failed");
-    act(() => MockEventSource.latest.emit("activity", add("started", "1")));
-    expect(state("1")).toBe("adding");
-  });
-
-  it("offers Add again after the server shut down", async () => {
-    serve({});
-    mount();
-    act(() => MockEventSource.latest.open());
-    run(["1"]);
-    act(() => MockEventSource.latest.emit("shutdown", {}));
-    act(() => window.dispatchEvent(new Event("focus")));
-    await open();
-    expect(state("1")).toBe("failed");
-  });
-
-  it.each([
-    ["the first connection", false],
-    ["an earlier one", true],
-  ])("does not mistake a hidden tab for a loss of %s", async (_, wasOpen) => {
-    serve({});
-    mount();
-    if (wasOpen) act(() => MockEventSource.latest.open());
-    act(() => MockEventSource.latest.fail());
-    await act(() => vi.advanceTimersByTimeAsync(1000));
-    await open();
-    run(["1"]);
-    await hideAndShow();
-    expect(state("1")).toBe("adding");
   });
 });
