@@ -29,6 +29,7 @@ import pytest
 from comicarr.app.core import runtime
 from comicarr.app.metadata import comicinfo
 from comicarr.app.metadata import tagging as cmtag
+from tests.fakes.rar import rar_archive
 
 ISSUE = {
     "id": 4242,
@@ -488,6 +489,70 @@ def test_an_unreadable_cbr_is_corrupt(tmp_path, rar):
     result, _ = _run(tmp_path, source)
 
     assert result == "corrupt"
+
+
+def _temporary_copies(tmp_path):
+    return list((tmp_path / "cache").iterdir())
+
+
+@pytest.mark.parametrize("conversion_only", [False, True])
+@pytest.mark.parametrize("file_opts", ["copy", "move"])
+@pytest.mark.parametrize("name", ["Saga 001.cbz", "Saga 001.CBZ"])
+def test_a_rar_named_cbz_is_left_as_it_is(tmp_path, caplog, name, file_opts, conversion_only):
+    source = tmp_path / "library" / name
+    source.parent.mkdir()
+    source.write_bytes(rar_archive({"page01.jpg": b"one", "page02.jpg": b"two"}))
+    before = source.read_bytes()
+
+    result, fetches = _run(tmp_path, source, CBR2CBZ_ONLY=conversion_only, FILE_OPTS=file_opts)
+
+    assert (result, fetches) == ("fail", [])
+    assert "RAR archive named .cbz" in caplog.text
+    assert [path.name for path in source.parent.iterdir()] == [name]
+    assert source.read_bytes() == before
+    assert _temporary_copies(tmp_path) == []
+
+
+def test_the_same_rar_named_cbr_is_tagged(tmp_path):
+    source = tmp_path / "library" / "Saga 001.cbr"
+    source.parent.mkdir()
+    source.write_bytes(rar_archive({"page01.jpg": b"one", "page02.jpg": b"two"}))
+
+    result, _ = _run(tmp_path, source)
+
+    assert _tags(result)["Series"] == "Saga"
+    with zipfile.ZipFile(result) as archive:
+        assert archive.read("page02.jpg") == b"two"
+
+
+def _bad_checksum(path):
+    _cbz(path)
+    path.write_bytes(path.read_bytes().replace(b"one", b"0ne", 1))
+
+
+def _bad_compressed_data(path):
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("page01.jpg", b"page" * 500)
+    data = bytearray(path.read_bytes())
+    start = data.index(b"page01.jpg") + len(b"page01.jpg")
+    data[start : start + 4] = b"\xff" * 4
+    path.write_bytes(data)
+
+
+@pytest.mark.parametrize("damage", [_bad_checksum, _bad_compressed_data])
+@pytest.mark.parametrize("file_opts", ["copy", "move"])
+def test_a_damaged_cbz_is_corrupt_and_left_as_it_is(tmp_path, damage, file_opts):
+    source = tmp_path / "library" / "Saga 001.cbz"
+    source.parent.mkdir()
+    damage(source)
+    before = source.read_bytes()
+
+    result, fetches = _run(tmp_path, source, FILE_OPTS=file_opts)
+
+    assert (result, fetches) == ("corrupt", [])
+    assert [path.name for path in source.parent.iterdir()] == ["Saga 001.cbz"]
+    assert source.read_bytes() == before
+    assert _temporary_copies(tmp_path) == []
 
 
 def test_the_tagged_copy_keeps_the_library_file_mode(tmp_path):
