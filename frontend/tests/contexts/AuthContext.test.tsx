@@ -98,3 +98,23 @@ describe("AuthContext logout", () => {
     });
   });
 });
+
+describe("AuthContext session check", () => {
+  it("does not wait for a check of the download folders", async () => {
+    server.use(
+      http.get("/api/system/diagnostics", ({ request }) =>
+        // A download folder on a share that stopped answering.
+        new URL(request.url).searchParams.get("include_acquisition") === "false"
+          ? HttpResponse.json({ db_empty: false, migration_dismissed: false })
+          : new Promise<never>(() => {}),
+      ),
+    );
+    render(
+      <AuthProvider>
+        <AuthProbe />
+      </AuthProvider>,
+    );
+
+    await screen.findByText("authenticated");
+  });
+});
