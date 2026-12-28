@@ -23,12 +23,12 @@ import requests
 
 import comicarr
 from comicarr.app.acquisition.models import DispatchState, ItemOutcome, RunState
-from comicarr.app.core import db, job_history, logger, runtime
+from comicarr.app.core import db, job_history, logger, pacing, runtime
 from comicarr.app.core.tables import issues
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
 from comicarr.app.library import filers
-from comicarr.app.search import rss
+from comicarr.app.search import fast_start, rss
 from comicarr.app.search.commands import SearchCommand, SearchCommandError
 from comicarr.app.search.routes import classify, route_health
 
@@ -162,8 +162,11 @@ def find_manga(ctx, name, limit=None, offset=None, sort=None):
     return {"error": "Search returned no results"}
 
 
-def add_comic(ctx, comic_id, folder=None, *, want=False):
-    """Add a comic to the watchlist via the Series add seam."""
+def add_comic(ctx, comic_id, folder=None, *, want=False, announce=False):
+    """Add a comic to the watchlist via the Series add seam.
+
+    ``announce`` narrates the add as soon as the series page has something to show.
+    """
     from comicarr.app.metadata import metron
     from comicarr.app.series import add as series_add
     from comicarr.app.series import location as series_location
@@ -190,6 +193,8 @@ def add_comic(ctx, comic_id, folder=None, *, want=False):
             watch["location"] = location
         if want:
             watch["want"] = True
+        if announce:
+            watch["announce"] = True
         series_add.queue_series_adds([watch])
     except Exception as e:
         logger.error("[SEARCH] Error adding comic %s: %s" % (comic_id, e))
@@ -215,7 +220,7 @@ def _mangadex_mal_id(comic_id):
     return str(mal_id) if mal_id else None
 
 
-def add_manga(ctx, manga_id, folder=None, *, want=False):
+def add_manga(ctx, manga_id, folder=None, *, want=False, announce=False):
     """Queue a manga add on the mass-add thread (same contract as add_comic)."""
     mal_ok = getattr(ctx.config, "MAL_ENABLED", False) and getattr(ctx.config, "MAL_CLIENT_ID", None)
     mdex_ok = getattr(ctx.config, "MANGADEX_ENABLED", False)
@@ -264,6 +269,8 @@ def add_manga(ctx, manga_id, folder=None, *, want=False):
             watch["location"] = location
         if want:
             watch["want"] = True
+        if announce:
+            watch["announce"] = True
         series_add.queue_series_adds([watch])
     except Exception as e:
         logger.error("[SEARCH] Error queueing manga %s: %s" % (manga_id, e))
@@ -668,7 +675,7 @@ def LoadAlternateSearchNames(seriesname_alt, comicid):
         return Alternate_Names
 
 
-def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False):
+def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False, waiting=()):
     import os
     import shlex
     import shutil
@@ -712,7 +719,7 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False):
         logger.error("Torrent hash is missing, or an invalid hash value has been passed")
         return {"snatch_status": "INVALID HASH", "error": "invalid hash"}
 
-    snapshot = torrent_monitor.probe(torrent_hash)
+    snapshot = torrent_monitor.probe(torrent_hash, waiting)
     logger.info("torrent_info: %s" % snapshot)
 
     if not snapshot.get("reachable"):
@@ -868,12 +875,19 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False):
     return torrent_info
 
 
+def _forget_provider_block(entry):
+    try:
+        runtime.current().provider_blocklist.remove(entry)
+    except ValueError:
+        pass  # another search, running at the same time, removed it first
+
+
 def block_provider_check(site, simple=True, force=False):
     timenow = int(time.time())
-    for prov in runtime.current().provider_blocklist:
+    for prov in list(runtime.current().provider_blocklist):
         if prov["site"] == site:
             if force is True:
-                runtime.current().provider_blocklist.remove(prov)
+                _forget_provider_block(prov)
                 try:
                     from comicarr.app.search.health import clear_route_block
 
@@ -891,7 +905,7 @@ def block_provider_check(site, simple=True, force=False):
                     else:
                         return {"blocked": True, "remain": (int(prov["resume"]) - timenow) / 60}
                 else:
-                    runtime.current().provider_blocklist.remove(prov)
+                    _forget_provider_block(prov)
     if simple is True:
         return False
     else:
@@ -954,9 +968,9 @@ def disable_provider(site, reason=None, delay=0):
             delay = 3600
     mins = int(delay / 60) + (delay % 60 > 0)
     logger.info("Temporarily blocking provider %s for %s minutes..." % (site, mins))
-    for entry in runtime.current().provider_blocklist:
+    for entry in list(runtime.current().provider_blocklist):
         if entry["site"] == site:
-            runtime.current().provider_blocklist.remove(entry)
+            _forget_provider_block(entry)
     newentry = {"site": site, "resume": int(time.time()) + delay, "reason": reason}
     runtime.current().provider_blocklist.append(newentry)
     try:
@@ -1046,7 +1060,7 @@ def _process_search_command(command):
     )
 
 
-def _search_outcome(result):
+def _search_outcome(result, held=False):
     if isinstance(result, dict):
         status = result.get("status")
         if isinstance(status, str) and status.strip().upper() == "IN PROGRESS":
@@ -1055,6 +1069,12 @@ def _search_outcome(result):
             return ItemOutcome.BLOCKED, str(result.get("reason") or "search blocked")
         if status is True:
             return ItemOutcome.SUCCEEDED, None
+        if status is False and held:
+            return None, fast_start.HOLD_REASON
+        if status is False and result.get("rate_limited"):
+            return ItemOutcome.BLOCKED, comicarr.app.search.engine.RATE_LIMITED_REASON
+        if status is False and result.get("providers_blocked"):
+            return ItemOutcome.BLOCKED, comicarr.app.search.engine.PROVIDERS_BLOCKED_REASON
         if status is False:
             return ItemOutcome.NO_MATCH, str(result.get("reason") or "provider returned no match")
     return ItemOutcome.FAILED, "search returned no explicit outcome"
@@ -1096,6 +1116,9 @@ def search_queue(queue, ledger=None, maintenance=None):
 
     while True:
         try:
+            if fast_start.holding():
+                pacing.wait(5)
+                raise queue_module.Empty
             item = queue.get(timeout=5)
         except queue_module.Empty:
             if time.monotonic() - last_heartbeat >= 30:
@@ -1144,6 +1167,7 @@ def search_queue(queue, ledger=None, maintenance=None):
                     entity_id=command.issueid,
                 ) as lease:
                     worker_maintenance.assert_lease_current(lease)
+                    started = time.monotonic()
                     result = _process_search_command(command)
             except Exception as e:
                 if not isinstance(e, MaintenanceBlocked):
@@ -1160,13 +1184,13 @@ def search_queue(queue, ledger=None, maintenance=None):
                     continue
                 requeued = _requeue_search_command(queue, command, command_ledger, str(e))
                 _record_search_worker_health("blocked", e)
-                time.sleep(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
+                pacing.wait(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
                 continue
 
-            outcome, outcome_reason = _search_outcome(result)
+            outcome, outcome_reason = _search_outcome(result, held=fast_start.held_since(started))
             if outcome is None:
                 requeued = _requeue_search_command(queue, command, command_ledger, outcome_reason)
-                time.sleep(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
+                pacing.wait(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
                 continue
             if command_ledger and command.run_id:
                 command_ledger.record_outcome(
@@ -1177,7 +1201,7 @@ def search_queue(queue, ledger=None, maintenance=None):
                     reason=outcome_reason,
                 )
             _record_search_worker_health("idle")
-            time.sleep(5)
+            pacing.wait(5)
         except SearchCommandError as e:
             logger.error("[SEARCH-QUEUE] Rejected malformed command: %s" % e)
             _record_search_worker_health("failed", e)

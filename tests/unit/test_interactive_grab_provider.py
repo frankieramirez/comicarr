@@ -132,7 +132,10 @@ def test_overriding_a_pack_from_other_years_takes_only_that_pack(indexers, hando
     indexers.config.PROVIDER_ORDER["3"] = "DDL(GetComics)"
     found = _search(indexers)
     packs = [item for item in found["candidates"] if item["candidate"]["pack"]]
-    assert {item["verdict"]["reason_code"] for item in packs} == {"rejected.year_mismatch"}
+    assert {(item["candidate"]["title"], item["verdict"]["reason_code"]) for item in packs} == {
+        ("Example Series #1 - 8", "rejected.year_mismatch"),
+        ("Example Series #1 - 9", "rejected.year_mismatch"),
+    }
 
     result = _grab(indexers, found, "DDL(GetComics)", title="1 - 9", override=True)
 

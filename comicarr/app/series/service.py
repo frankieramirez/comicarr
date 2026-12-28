@@ -442,12 +442,20 @@ def add_comic(ctx, comic_id, folder=None):
 
 def delete_comic(ctx, comic_id, delete_directory=False):
     """Delete a comic series with optional directory deletion."""
+    from comicarr.app.series import add_workers
+
     if comic_id.startswith("4050-"):
         comic_id = re.sub("4050-", "", comic_id).strip()
 
     comic = series_queries.get_comic_for_delete(comic_id)
     if not comic:
         return {"success": False, "error": "ComicID %s not found in watchlist" % comic_id}
+    if add_workers.is_being_added(comic_id):
+        return {
+            "success": False,
+            "status": 409,
+            "error": "%s is still being added. Try again when it finishes." % comic["ComicName"],
+        }
 
     logger.fdebug("Deletion request received for %s (%s) [%s]" % (comic["ComicName"], comic["ComicYear"], comic_id))
 
@@ -797,6 +805,7 @@ def _refresh_queue_contains(comic_id):
 def refresh_comic(ctx, comic_id):
     """Refresh comic metadata in the background."""
     from comicarr.app.series import add as series_add
+    from comicarr.app.series import add_workers
 
     id_list = [cid.strip() for cid in comic_id.split(",") if cid.strip()]
 
@@ -811,7 +820,7 @@ def refresh_comic(ctx, comic_id):
         chkdb = series_queries.get_comic_for_refresh(cid)
         if not chkdb:
             notfound.append({"comicid": cid})
-        elif _refresh_queue_contains(cid):
+        elif _refresh_queue_contains(cid) or add_workers.is_being_added(cid):
             already_added.append({"comicid": cid, "comicname": chkdb["ComicName"]})
         else:
             watch.append(
@@ -1750,7 +1759,7 @@ def updateComicLocation():
 
 def publisher_recency_days(publisher):
     """How long a series stays on the weekly watchlist after its latest issue."""
-    name = publisher.lower()
+    name = (publisher or "").lower()
     if any(major in name for major in ("marvel", "dc", "darkhorse")):
         return runtime.current().config.BIGGIE_PUB
     return runtime.current().config.INDIE_PUB
@@ -1788,15 +1797,19 @@ def havetotals(refreshit=None):
 
     if refreshit is None:
         if runtime.current().config.ANNUALS_ON:
+            totals = (
+                select(annuals.c.ComicID, func.count(annuals.c.IssueID).label("TotalAnnuals"))
+                .group_by(annuals.c.ComicID)
+                .subquery()
+            )
             stmt = (
-                select(comics, func.count(annuals.c.IssueID).label("TotalAnnuals"))
-                .outerjoin(annuals, annuals.c.ComicID == comics.c.ComicID)
-                .group_by(comics.c.ComicID)
-                .order_by(comics.c.ComicSortName)
+                select(comics, func.coalesce(totals.c.TotalAnnuals, 0).label("TotalAnnuals"))
+                .outerjoin(totals, totals.c.ComicID == comics.c.ComicID)
+                .order_by(comics.c.ComicSortName, comics.c.ComicID)
             )
             comiclist = db.select_all(stmt)
         else:
-            stmt = select(comics).group_by(comics.c.ComicID).order_by(comics.c.ComicSortName)
+            stmt = select(comics).order_by(comics.c.ComicSortName, comics.c.ComicID)
             comiclist = db.select_all(stmt)
     else:
         comiclist = []
@@ -1809,7 +1822,7 @@ def havetotals(refreshit=None):
             )
             .outerjoin(annuals, annuals.c.ComicID == comics.c.ComicID)
             .where(comics.c.ComicID == refreshit)
-            .group_by(comics.c.ComicID)
+            .group_by(comics.c.ComicID, comics.c.Have, comics.c.Total)
         )
         comicref = db.select_one(stmt)
         comiclist.append(
@@ -2010,7 +2023,7 @@ def listLibrary(comicid=None):
                     comics.c.MangaDexID,
                 )
                 .outerjoin(annuals, comics.c.ComicID == annuals.c.ComicID)
-                .group_by(comics.c.ComicID)
+                .order_by(comics.c.ComicID)
             )
         else:
             stmt = select(
@@ -2020,7 +2033,7 @@ def listLibrary(comicid=None):
                 comics.c.ComicYear,
                 comics.c.MalID,
                 comics.c.MangaDexID,
-            ).group_by(comics.c.ComicID)
+            ).order_by(comics.c.ComicID)
     else:
         cleaned_id = re.sub("4050-", "", comicid).strip()
         if runtime.current().config.ANNUALS_ON is True:
@@ -2036,23 +2049,18 @@ def listLibrary(comicid=None):
                 )
                 .outerjoin(annuals, comics.c.ComicID == annuals.c.ComicID)
                 .where(comics.c.ComicID == cleaned_id)
-                .group_by(comics.c.ComicID)
             )
         else:
-            stmt = (
-                select(
-                    comics.c.ComicID,
-                    comics.c.Status,
-                    comics.c.ComicName,
-                    comics.c.ComicYear,
-                    comics.c.MalID,
-                    comics.c.MangaDexID,
-                )
-                .where(comics.c.ComicID == cleaned_id)
-                .group_by(comics.c.ComicID)
-            )
+            stmt = select(
+                comics.c.ComicID,
+                comics.c.Status,
+                comics.c.ComicName,
+                comics.c.ComicYear,
+                comics.c.MalID,
+                comics.c.MangaDexID,
+            ).where(comics.c.ComicID == cleaned_id)
 
-    rows = db.select_all(stmt)
+    rows = series_queries.first_row_per_series(db.select_all(stmt))
     for row in rows:
         library[row["ComicID"]] = {"comicid": row["ComicID"], "status": row["Status"]}
         try:

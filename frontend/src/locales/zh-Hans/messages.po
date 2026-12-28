@@ -1714,6 +1714,10 @@ msgstr "所有行"
 msgid "All responding"
 msgstr "全部有响应"
 
+#: src/pages/SearchPage.tsx
+msgid "All results are read."
+msgstr "已读取全部结果。"
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "Allow packs"
 msgstr "允许合集"
@@ -1962,6 +1966,10 @@ msgstr "询问你的书库，或拖入封面来识别"
 #: src/pages/DashboardPage.tsx
 msgid "Ask Comicarr"
 msgstr "询问 Comicarr"
+
+#: src/components/settings/SearchTab.tsx
+msgid "At 60, the first few hundred searches of each indexer are only 5 seconds apart; any other value is always kept."
+msgstr "设为 60 时，每个索引器最初的几百次搜索仅间隔 5 秒；其他任何值都会始终遵守。"
 
 #: src/pages/SettingsPage.tsx
 msgid "At least one content source (Comics or Manga) must be enabled"
@@ -6575,6 +6583,10 @@ msgstr "还没有发生任何事"
 msgid "Nothing here yet"
 msgstr "这里还没有内容"
 
+#: src/pages/SeriesDetailPage.tsx
+msgid "Nothing here yet. If the list does not fill in within a few minutes, refresh the series."
+msgstr ""
+
 #: src/components/settings/LogsTab.tsx
 msgid "Nothing in {fileName} yet."
 msgstr "{fileName} 中还没有内容。"
@@ -8898,6 +8910,10 @@ msgstr "显示完整信息"
 msgid "Show the whole week"
 msgstr "显示整周"
 
+#: src/pages/SearchPage.tsx
+msgid "Show them in order"
+msgstr "按顺序显示"
+
 #: src/components/settings/InterfaceTab.tsx
 msgid "Show your library's covers behind the sign-in form. Anyone who can reach the sign-in page sees them. Series rated adult are always left out; unrated series can appear."
 msgstr "在登录表单后方显示你书库的封面。能访问登录页的任何人都能看到。成人分级的系列始终排除；未分级的系列可能出现。"
@@ -9035,6 +9051,14 @@ msgstr "排序结果"
 #: src/components/series/SeriesFilters.tsx
 msgid "sort: <0>{sortLabel}</0>"
 msgstr "排序：<0>{sortLabel}</0>"
+
+#: src/pages/SearchPage.tsx
+msgid "Sorted among the {read} of {total} results read so far."
+msgstr "目前仅在已读取的 {read} 条结果中排序，共 {total} 条。"
+
+#: src/pages/SearchPage.tsx
+msgid "Sorted among the {read} of {total} results that were read. {reason}"
+msgstr "仅在已读取的 {read} 条结果中排序，共 {total} 条。{reason}"
 
 #: src/components/ai-elements/attachments.tsx
 msgid "Source"
@@ -9435,6 +9459,10 @@ msgstr "下载器拒绝了提交"
 #: src/components/activity/timeline/sentences.ts
 msgid "the file carries no usable metadata"
 msgstr "文件没有可用的元数据"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the file is a RAR archive named .cbz — rename it to .cbr to tag it"
+msgstr "该文件是扩展名为 .cbz 的 RAR 压缩包 — 请将其重命名为 .cbr 后再添加标签"
 
 #: src/lib/importPick.ts
 msgid "The files name {years}, but {series} started in {year}. Files often carry the issue's cover year, so check it's the right volume."
@@ -10144,6 +10172,10 @@ msgstr "更新检查"
 #: src/components/ai/ChatActionCard.tsx
 msgid "Update failed"
 msgstr "更新失败"
+
+#: src/pages/SearchPage.tsx
+msgid "Update list"
+msgstr "更新列表"
 
 #: src/lib/updateStatus.ts
 msgid "Update status is unavailable"

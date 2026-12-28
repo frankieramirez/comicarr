@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
-import { render, screen } from "../test-utils";
+import { createTestQueryClient, render, screen } from "../test-utils";
 import SeriesDetailPage from "@/pages/SeriesDetailPage";
 import { UNCONFIGURED_SEARCH_HEALTH } from "../mocks/searchHealth";
 
@@ -274,6 +274,41 @@ describe("SeriesDetailPage", () => {
     expect(description.className.split(/\s+/)).toEqual(
       expect.arrayContaining(["max-h-40", "overflow-y-auto"]),
     );
+  });
+
+  it("opens before the cover and issues arrive and shows them when they do", async () => {
+    const early = {
+      ComicID: "1",
+      ComicName: "Spawn",
+      Status: "Loading",
+      LatestDate: null,
+    };
+    const answer = (comic: object, issues: object[]) =>
+      server.use(
+        http.get("/api/series/1", () =>
+          HttpResponse.json({ comic, issues, annuals: [] }),
+        ),
+      );
+    answer(early, []);
+    const queryClient = createTestQueryClient();
+    render(
+      <Routes>
+        <Route path="/library/:comicId" element={<SeriesDetailPage />} />
+      </Routes>,
+      { route: "/library/1", useMemoryRouter: true, queryClient },
+    );
+
+    expect(await screen.findByText(/Nothing here yet/)).toBeTruthy();
+    expect(screen.queryByRole("img", { name: "Spawn" })).toBeNull();
+
+    answer(
+      { ...early, LatestDate: "2025-04-01", ComicImageURL: "https://cv/1.jpg" },
+      canonicalIssues,
+    );
+    await queryClient.invalidateQueries({ queryKey: ["series", "1"] });
+
+    expect(await screen.findByRole("img", { name: "Spawn" })).toBeTruthy();
+    expect(screen.queryByText(/Nothing here yet/)).toBeNull();
   });
 
   it("keeps a long overview from expanding past the issue list", async () => {

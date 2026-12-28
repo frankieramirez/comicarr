@@ -1713,6 +1713,10 @@ msgstr "All lines"
 msgid "All responding"
 msgstr "All responding"
 
+#: src/pages/SearchPage.tsx
+msgid "All results are read."
+msgstr "All results are read."
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "Allow packs"
 msgstr "Allow packs"
@@ -1961,6 +1965,10 @@ msgstr "Ask about your library, or drop a cover to identify it"
 #: src/pages/DashboardPage.tsx
 msgid "Ask Comicarr"
 msgstr "Ask Comicarr"
+
+#: src/components/settings/SearchTab.tsx
+msgid "At 60, the first few hundred searches of each indexer are only 5 seconds apart; any other value is always kept."
+msgstr "At 60, the first few hundred searches of each indexer are only 5 seconds apart; any other value is always kept."
 
 #: src/pages/SettingsPage.tsx
 msgid "At least one content source (Comics or Manga) must be enabled"
@@ -6574,6 +6582,10 @@ msgstr "Nothing has happened yet"
 msgid "Nothing here yet"
 msgstr "Nothing here yet"
 
+#: src/pages/SeriesDetailPage.tsx
+msgid "Nothing here yet. If the list does not fill in within a few minutes, refresh the series."
+msgstr "Nothing here yet. If the list does not fill in within a few minutes, refresh the series."
+
 #: src/components/settings/LogsTab.tsx
 msgid "Nothing in {fileName} yet."
 msgstr "Nothing in {fileName} yet."
@@ -8897,6 +8909,10 @@ msgstr "Show the full message"
 msgid "Show the whole week"
 msgstr "Show the whole week"
 
+#: src/pages/SearchPage.tsx
+msgid "Show them in order"
+msgstr "Show them in order"
+
 #: src/components/settings/InterfaceTab.tsx
 msgid "Show your library's covers behind the sign-in form. Anyone who can reach the sign-in page sees them. Series rated adult are always left out; unrated series can appear."
 msgstr "Show your library's covers behind the sign-in form. Anyone who can reach the sign-in page sees them. Series rated adult are always left out; unrated series can appear."
@@ -9034,6 +9050,14 @@ msgstr "Sort results"
 #: src/components/series/SeriesFilters.tsx
 msgid "sort: <0>{sortLabel}</0>"
 msgstr "sort: <0>{sortLabel}</0>"
+
+#: src/pages/SearchPage.tsx
+msgid "Sorted among the {read} of {total} results read so far."
+msgstr "Sorted among the {read} of {total} results read so far."
+
+#: src/pages/SearchPage.tsx
+msgid "Sorted among the {read} of {total} results that were read. {reason}"
+msgstr "Sorted among the {read} of {total} results that were read. {reason}"
 
 #: src/components/ai-elements/attachments.tsx
 msgid "Source"
@@ -9434,6 +9458,10 @@ msgstr "the downloader rejected the submission"
 #: src/components/activity/timeline/sentences.ts
 msgid "the file carries no usable metadata"
 msgstr "the file carries no usable metadata"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the file is a RAR archive named .cbz — rename it to .cbr to tag it"
+msgstr "the file is a RAR archive named .cbz — rename it to .cbr to tag it"
 
 #: src/lib/importPick.ts
 msgid "The files name {years}, but {series} started in {year}. Files often carry the issue's cover year, so check it's the right volume."
@@ -10143,6 +10171,10 @@ msgstr "Update check"
 #: src/components/ai/ChatActionCard.tsx
 msgid "Update failed"
 msgstr "Update failed"
+
+#: src/pages/SearchPage.tsx
+msgid "Update list"
+msgstr "Update list"
 
 #: src/lib/updateStatus.ts
 msgid "Update status is unavailable"

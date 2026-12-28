@@ -139,7 +139,7 @@ def test_torrent_snatch_and_downloaded_share_one_release_key_one_row(monkeypatch
     # REAL downloaded seam: worker_main. The snatched_queue torrent item now
     # carries provider+nzbname (search.py auto-snatch fix). torrentinfo is
     # stubbed to report a completed copy.
-    def _fake_torrentinfo(torrent_hash=None, download=False, monitor=False):
+    def _fake_torrentinfo(torrent_hash=None, download=False, monitor=False, waiting=()):
         return {
             "snatch_status": "MONITOR COMPLETE",
             "copied_filepath": "/downloads/Some.Torrent.cbr",

@@ -567,7 +567,7 @@ def test_worker_main_not_found_marks_failed_not_silent_drop(monkeypatch, capture
     assert snatched_rows[0]["stage"] == "snatched"
     snatch_key = snatched_rows[0]["release_key"]
 
-    def _fake_torrentinfo(torrent_hash=None, download=False, monitor=False):
+    def _fake_torrentinfo(torrent_hash=None, download=False, monitor=False, waiting=()):
         return {"snatch_status": "NOT FOUND", "hash": torrent_hash}
 
     monkeypatch.setattr("comicarr.app.search.service.torrentinfo", _fake_torrentinfo)

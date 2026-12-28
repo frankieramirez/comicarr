@@ -116,6 +116,14 @@ class FakeIndexers:
     def ctx(self):
         return types.SimpleNamespace(config=self.config, background_workers=None)
 
+    def forget(self):
+        """Forget every request and every block, cooldown and failure they led to."""
+        self.requests.clear()
+        self.busiest.clear()
+        runtime.current().provider_blocklist.clear()
+        search._indexer_cooldowns.clear()
+        failures.clear()
+
     def asked(self):
         """How many requests each host received."""
         return Counter(host for host, _query in self.requests)
@@ -128,7 +136,9 @@ class FakeIndexers:
             self._in_flight[host] += 1
             self.busiest[host] = max(self.busiest[host], self._in_flight[host])
         try:
-            self.before_answer(host, query)
+            answer = self.before_answer(host, query)
+            if isinstance(answer, requests.Response):
+                return answer
             response = requests.Response()
             response.status_code = 200
             response._content = self._feed(host, query).encode()

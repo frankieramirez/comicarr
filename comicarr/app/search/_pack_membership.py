@@ -41,8 +41,11 @@ def _pack_row_matches(row, int_iss, iss_item, kind):
 
 def _register_pack_claims(write_valids, valid):
     if valid:
+        claims = runtime.current().pack_issueids_dont_queue
         for wv in write_valids:
-            runtime.current().pack_issueids_dont_queue[wv["issueid"]] = wv["pack_id"]
+            # A pack can be grabbed while slower providers still answer. Their packs must not take its claims.
+            if claims.get(wv["issueid"]) not in runtime.current().ddl_queued:
+                claims[wv["issueid"]] = wv["pack_id"]
 
 
 def _row_released_after(row, cutoff_year):

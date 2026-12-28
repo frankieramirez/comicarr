@@ -319,9 +319,8 @@ def test_new_annual_status_is_written_against_the_annual(engine, fakes, monkeypa
     with engine.begin() as conn:
         conn.execute(issues.insert(), {"IssueID": "i1", "ComicID": "100", "Status": "Skipped"})
 
-    def fake_manual_annual(annchk):
-        with engine.begin() as conn:
-            conn.execute(annuals.insert(), {"IssueID": "a1", "ComicID": "100", "ReleaseDate": "2099-01-01"})
+    def fake_manual_annual(annchk, conn):
+        conn.execute(annuals.insert(), {"IssueID": "a1", "ComicID": "100", "ReleaseDate": "2099-01-01"})
 
     monkeypatch.setattr(comic_add, "add_manual_annual", fake_manual_annual)
     fakes.add.return_value = {
@@ -347,9 +346,8 @@ def test_new_annual_with_an_unusable_date_is_skipped(engine, fakes, monkeypatch,
     with engine.begin() as conn:
         conn.execute(issues.insert(), {"IssueID": "i1", "ComicID": "100", "Status": "Skipped"})
 
-    def fake_manual_annual(annchk):
-        with engine.begin() as conn:
-            conn.execute(annuals.insert(), {"IssueID": "a1", "ComicID": "100", "ReleaseDate": release_date})
+    def fake_manual_annual(annchk, conn):
+        conn.execute(annuals.insert(), {"IssueID": "a1", "ComicID": "100", "ReleaseDate": release_date})
 
     monkeypatch.setattr(comic_add, "add_manual_annual", fake_manual_annual)
     fakes.add.return_value = {

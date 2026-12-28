@@ -9,9 +9,21 @@ import {
 import { apiRequest } from "@/lib/api";
 import type { SearchResult, PaginationMeta } from "@/types";
 
+/**
+ * Present while the server has not read every result yet: the rows are the
+ * best of the `read` results it has, not of all `total`.
+ */
+interface SortingProgress {
+  read: number;
+  total: number;
+  /** Why reading stopped. */
+  error?: string;
+}
+
 interface SearchResponse {
   results: SearchResult[];
   pagination: PaginationMeta;
+  sorting?: SortingProgress;
 }
 
 interface RawSearchResult {
@@ -25,7 +37,14 @@ type RawSearchResponse =
   | {
       results?: RawSearchResult[];
       pagination?: PaginationMeta;
+      sorting?: SortingProgress;
     };
+
+function isReading(data: RawSearchResponse | undefined): boolean {
+  return (
+    !!data && !Array.isArray(data) && !!data.sorting && !data.sorting.error
+  );
+}
 
 /** Page sizes the Search page offers. The server caps a page at 100. */
 export const SEARCH_PAGE_SIZES = [20, 50, 100] as const;
@@ -80,9 +99,14 @@ export function useSearchComics(
           image: comic.comicimage || comic.comicthumb || null,
         })) as SearchResult[],
         pagination: data.pagination || { total: 0, limit, offset, returned: 0 },
+        sorting: data.sorting,
       };
     },
     enabled: !!query && query.length > 2,
+    // Each request reads 100 more results: ask until the list is whole.
+    refetchInterval: ({ state }) =>
+      state.status !== "error" && isReading(state.data) ? 100 : false,
+    refetchIntervalInBackground: true,
     staleTime: 10 * 60 * 1000,
     ...options,
   });

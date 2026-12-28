@@ -1483,6 +1483,66 @@ def test_manga_import_closes_when_the_chapter_is_in_the_library_and_the_file_fai
     assert [path.name for path in folder.iterdir()] == [_chapter_file(9)]
 
 
+def _import_damaged_volume_1(manga):
+    from comicarr.app.manga.ledger import volume_id
+
+    issueid = volume_id(pipeline.MANGA_ID, "1")
+    _import_folder(manga, {_volume_file(1): _cut_short(pipeline.comic_archive())}, issueid=issueid)
+    return issueid
+
+
+def test_manga_download_goes_to_needs_you_when_the_file_of_the_recorded_volume_is_gone(manga):
+    _grab_manga(manga, {"kind": "volume", "number": "1"}, _volume_file(1))
+    (manga.manga_root / _volume_file(1)).unlink()
+
+    issueid = _import_damaged_volume_1(manga)
+
+    assert _owned_volumes() == {"1": "Downloaded"}
+    assert journal.read_one("example|indexer")["stage"] == journal.MANUAL_REVIEW
+    assert _needs_you() == [(NEEDS_YOU, issueid)]
+
+
+@pytest.mark.parametrize("subfolder", ["", "Volumes"])
+def test_manga_import_closes_when_the_file_of_the_recorded_volume_is_there(manga, subfolder):
+    from comicarr.app.manga.rescan import rescan_manga_series
+
+    _grab_manga(manga, {"kind": "volume", "number": "1"}, _volume_file(1))
+    if subfolder:
+        (manga.manga_root / subfolder).mkdir()
+        (manga.manga_root / _volume_file(1)).rename(manga.manga_root / subfolder / _volume_file(1))
+        rescan_manga_series(_manga_series())
+
+    issueid = _import_damaged_volume_1(manga)
+
+    row = journal.read_one("example|indexer")
+    assert (row["stage"], row["issueid"]) == (journal.POST_PROCESSED, issueid)
+    assert _needs_you() == []
+
+
+@pytest.mark.parametrize("kind", ["volume", "chapter"])
+def test_manga_import_closes_when_the_file_was_left_in_the_old_series_folder(manga, kind):
+    from comicarr.app.manga.ledger import volume_id
+    from comicarr.app.series import location
+
+    chapter = {"kind": "chapter", "id": pipeline.manga_chapter_id("9"), "number": "9"}
+    # The move keeps the old folder on record because the chapter's file stays there; it doesn't look at volumes.
+    _grab_manga(manga, chapter, _chapter_file(9))
+    _grab_manga(manga, {"kind": "volume", "number": "1"}, _volume_file(1))
+    issueid, name = {
+        "volume": (volume_id(pipeline.MANGA_ID, "1"), _volume_file(1)),
+        "chapter": (chapter["id"], _chapter_file(9)),
+    }[kind]
+    library = manga.tmp_path / "library"
+    runtime.current().config.ADDITIONAL_LIBRARY_ROOTS = str(library)
+    location.change_series_location(None, pipeline.MANGA_ID, str(library / "Sakamoto Days"))
+
+    _import_folder(manga, {name: _cut_short(pipeline.comic_archive())}, issueid=issueid)
+
+    row = journal.read_one("example|indexer")
+    assert (row["stage"], row["issueid"]) == (journal.POST_PROCESSED, issueid)
+    assert _needs_you() == []
+
+
 def test_manga_cbz_check_ignores_the_case_of_the_extension(manga):
     name = _volume_file(1).replace(".cbz", ".CBZ")
     folder, _result = _import_folder(manga, {name: _web_page(b"")})

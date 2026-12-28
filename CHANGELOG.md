@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.67.8
+
+### Patch Changes
+
+- aaf96b2: When a damaged copy of a manga volume arrives and the volume's own file is no longer in the library, the download is now shown in Needs you instead of being closed without a message. A damaged copy of a chapter whose file was left in the old folder when its series was moved no longer ends in Needs you.
+- d28af57: Sorting a Comic Vine search by year or number of issues now works, across every page of results. Comic Vine ignores these two sorts, so Comicarr shows the best of the first results at once and reads the rest while you look, which can take a minute or two for a search with thousands of results. The page says how many results the order covers so far. With more than 5,000 results it sorts only the first ones and asks you to narrow the search.
+- fd9b272: Torrents sent to qBittorrent, Transmission or uTorrent are watched again after Comicarr restarts. Until now a restart stopped Comicarr watching them, so they were not imported and could appear in Needs you as "download finished but was never imported into the library". A torrent that is still in the client, downloading or finished, now goes back to the torrent monitor, as it already did for Deluge and rTorrent. Entries already in Needs you are not changed.
+
+## 0.67.7
+
+### Patch Changes
+
+- d01ddcc: Auto-Search no longer queues a Wanted issue again while its last search is still waiting, so a long backlog stops growing with every scan and newly wanted issues get their turn sooner. Queueing thousands of issues now takes a second or two instead of about a minute. Activity shows one entry for each scan instead of one for each issue.
+- c2aa19d: Sending photos in Library Chat no longer freezes the rest of Comicarr while the photos are prepared. Pages, downloads and reading apps keep working for everyone else.
+- 5b46b8c: Comicarr stays usable when a network share stops answering. Before, no page opened while a download folder was on that share, and after a few dozen page views sign-in stopped working too until a restart.
+- 85c4db3: Searching a backlog of Wanted issues starts much faster at the default search delay of 60 seconds. The first 300 searches of each indexer are now 5 seconds apart, and this allowance refills by one per minute. An indexer that reports a limit or an error gets the full delay again. Set any other search delay in Settings → Search to keep that delay from the first search.
+- 3f25d3a: Comicarr now opens in a few seconds after a restart when thousands of searches are waiting. Before, a backlog of 14,000 searches kept the web page closed for more than half a minute.
+- 283198c: Adding, refreshing and rescanning a series with many issues finishes much sooner when Comicarr uses a PostgreSQL or MySQL database, and saving the issues is also quicker on the built-in database. A series refresh that is cut off, for example by a restart, no longer loses issues or their statuses.
+- 06bdf0c: When a Newznab or Torznab indexer answers that its request limit is reached, the issue is now shown as not searched instead of "no match". If the indexer also says how long to wait, Comicarr stops asking it for that long.
+- 41859f9: Scanning the manga library no longer looks up series you already have on MangaDex when their folder is the one Comicarr uses for them, such as "Title (2020)". A scan of a library that is already imported finishes in seconds, and those series are no longer listed as new.
+- e1a5e58: With "Only my library" on, typing in the Releases filter box no longer freezes on each key in a busy week. The letters appear at once and the list follows. Ticking a release in a long list is also quicker.
+- 75f29ff: One unreachable indexer no longer blocks Interactive and Force search on your other indexers for an hour, and Activity → Health now shows which indexer failed. A search that no indexer could be asked for is recorded as blocked instead of "no match".
+- 41f7a53: Library, series pages, Wanted and Releases stay quick while Comicarr is busy in the background, for example while it scans the import folder. Before, a page with a few hundred entries could take a second or much longer to open.
+- 5dc2fb5: Adding a series from search now opens its page about a second after you click Add, instead of after every cover and issue is stored. The cover and issues fill in by themselves, and you are still told if the add fails. If you click, type, scroll or point at another result first, the page opens when the add is done, as before. A series you pause while it is being added now stays paused.
+- ed6cfca: Stopping or restarting Comicarr no longer takes 30 seconds or more while it waits between two indexer or GetComics searches. It now stops within about a second, and the interrupted search runs again at the next start.
+- f98c9d1: A direct download whose connection drops now goes on where it stopped, up to three times, when the host can confirm that the file is still the same. Before, it started again on another mirror, or failed when there was none.
+- 30420a3: Review releases for an issue now searches your providers at the same time and shows each one's results as soon as it answers, so one slow indexer no longer keeps you waiting for the rest. Providers that share an address, such as several indexers behind one Prowlarr, are still asked one at a time.
+- fc8b4dd: With Docker, moving or copying a finished download into the library no longer writes the whole file again when both folders are volumes on the same Btrfs or XFS disk. The file is placed almost at once, and in copy or hardlink mode it no longer takes up the space twice. This needs Linux 5.18 or newer on the host. On other disks files are copied as before.
+- 3381c2c: Grabbing a release through qBittorrent usually finishes about five seconds sooner, and Refresh on a series starts at once instead of after three seconds.
+- bd8d739: With local torrent post-processing on, a finished torrent in qBittorrent, Transmission, rTorrent or uTorrent is picked up within about ten seconds even when many others are still downloading. Before, it could wait several minutes, about five seconds for each unfinished torrent.
+
+## 0.67.6
+
+### Patch Changes
+
+- 8d41477: Comicarr now sees that Deluge accepted a torrent, and with local torrent post-processing on it sees when the download has finished. Before, every torrent sent to Deluge was reported as not sent, although Deluge had added it.
+- 574ed77: After a restart or a dropped connection, an open Comicarr tab now reconnects within a few seconds, where it could wait up to a minute. A page that could not load during the outage now loads by itself, without a click on Try again.
+- 229d86f: Skipping many issues at once on the Wanted page is now a single request. Skipping 50 issues over a slow connection takes well under a second instead of several seconds.
+- 3e86e65: Import Selected on the Import page now answers at once and adds the series in the background, so a large import no longer fails when the browser or a proxy times out. The page shows how many series are left and which ones could not be added and why, with buttons to stop the import or retry the failed ones. An import interrupted by a restart or a database outage carries on.
+- 6dc7759: Reading apps that use the OPDS feed open a list of comics again much faster when the library is on a network share or a slow disk, most of all for CBR files. Comicarr now counts the pages of a comic once and counts again only when the file changes.
+- 693384e: On PostgreSQL and MySQL you can search ComicVine, add a comic and refresh a series again: these used to stop with a database error and leave the new series on Loading. The story arc list, folder rescans with annuals turned on, and post-processing with torrents turned on work there too.
+- f8d9de8: Confirming a grab in Review releases is much quicker with several search providers. Comicarr now re-checks the release with the provider it came from, and no longer searches all the others again first.
+- 41bc6dc: An issue that no indexer could search because of a rate limit is no longer recorded as "no match". It now shows as blocked and stays Wanted, so you can tell it was never searched and search it again later.
+- 3f13c44: Comicarr checks for a new release when it starts again. The check had been failing at every start, so an update could go unnoticed until Comicarr had been running for six hours.
+- f07d3b3: Re-tagging a series no longer copies comics whose existing tags are being kept. Comicarr reads their tags in place and leaves the files untouched, so an already tagged series on a network share finishes in seconds.
+- 9b52424: With RSS turned on, Comicarr no longer uses a little more memory after every RSS scan, about 12 MB a day.
+- cbb93c7: Searching for one issue no longer waits behind a long "Search now" run. It starts after a search or two, and the long run carries on in the same order.
+- 3dc8878: Opening a series page is much faster when your library is on a network share: a series with more than a thousand files opened in about a second in our test instead of about four.
+- 23b4b04: A file host that stops answering no longer holds up every direct download. Comicarr now gives up on a silent Pixeldrain after 30 seconds instead of waiting forever, and for 15 minutes it tries a host that did not answer after the other mirrors of an issue.
+- 6c6163b: A CBR packed as one solid block is now unpacked once instead of once for every page, both when Comicarr checks a download and when it converts the file. In our test a 40-page file took 9 seconds to check, and now takes about half a second.
+- a470e12: Comicarr's web page now opens within seconds of a restart even when the internet, SABnzbd, NZBGet or your torrent client cannot be reached. Before, startup waited for a publisher list download, a SABnzbd version check and an answer about every unfinished download, which could take minutes or never finish. The first two now run in the background, and Comicarr waits at most 5 seconds for your download clients. It asks again about any download without an answer within 10 minutes.
+- 26b9cef: Adding a story arc from the arc search works again. It used to fail for every arc with "Failed to add story arc".
+- f9c2b7d: Tagging a .cbz that is really a RAR archive, or that is damaged, now leaves the file as it is and says why in Activity. Before, it stopped with an error in the log only. To tag a RAR archive named .cbz, rename it to .cbr and rescan the series. A downloaded RAR named .cbz is now imported without tags instead of stopping in Needs you.
+- cf96a34: Tagging a comic no longer compresses its page images a second time. Converting a CBR to a tagged CBZ, and tagging a compressed CBZ, now uses a fraction of the processor time, which is most noticeable on a NAS or a Raspberry Pi. A tagged file can come out slightly larger than before, usually by less than 1%.
+- 9b52424: One followed manga marked as ongoing, one series without a publisher or one annual without an ID no longer stops the weekly pull list from updating the rest of your library.
+
 ## 0.67.5
 
 ### Patch Changes
