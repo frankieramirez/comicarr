@@ -164,6 +164,7 @@ class TestDiscordNotify:
         result = discord.notify(
             text="problematic_file.cbz",
             attachment_text="Error processing file",
+            error=True,
         )
 
         assert result is True
