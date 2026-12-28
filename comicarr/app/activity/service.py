@@ -74,12 +74,14 @@ def cancel_in_flight(kind, item_id=None, release_key=None, actor=None):
             reason="cancelled_by_operator",
         )
         try:
-            emit_search_cancelled(
-                item["entity_type"],
-                item["entity_id"],
-                label=item.get("entity_id"),
-                actor=actor,
-            )
+            # The narrative row says that a search stopped, which an import is not.
+            if item["command_kind"] != "add":
+                emit_search_cancelled(
+                    item["entity_type"],
+                    item["entity_id"],
+                    label=item.get("entity_id"),
+                    actor=actor,
+                )
         except Exception as e:
             from comicarr.app.core import logger
 

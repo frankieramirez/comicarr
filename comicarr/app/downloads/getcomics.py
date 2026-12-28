@@ -38,11 +38,13 @@ from comicarr.app.common.remote_artifacts import (
     ensure_path_within_directory,
     extract_zip_atomically,
     resolve_remote_artifact_path,
+    resumable_chunks,
     safe_remote_filename,
     write_chunks_atomically,
 )
-from comicarr.app.core import db, logger, runtime
+from comicarr.app.core import db, logger, pacing, runtime
 from comicarr.app.downloads.ddl_commands import DDLCommand, DDLCommandError
+from comicarr.app.downloads.silent_hosts import note_failure
 from comicarr.app.library import directories
 from comicarr.app.search import diagnostics as search_diagnostics
 from comicarr.app.search import service as search_service
@@ -227,7 +229,7 @@ class GC(object):
                     logger.fdebug("verified_matches: %s" % (verified_matches,))
                     break
                 logger.fdebug("sleep...%s%s" % (runtime.current().config.DDL_QUERY_DELAY, "s"))
-                time.sleep(runtime.current().config.DDL_QUERY_DELAY)
+                pacing.wait(runtime.current().config.DDL_QUERY_DELAY)
 
         except requests.exceptions.Timeout as e:
             logger.warn("Timeout occured fetching data from DDL: %s" % e)
@@ -300,7 +302,7 @@ class GC(object):
                     "[PROVIDER-SEARCH-DELAY][DDL] Waiting %s seconds before we fetch a search page again..."
                     % (pause_the_search - int(diff))
                 )
-                time.sleep(pause_the_search - int(diff))
+                pacing.wait(pause_the_search - int(diff))
             else:
                 logger.fdebug(
                     "[PROVIDER-SEARCH-DELAY][DDL] Last search page fetch took place %s seconds ago. We're clear..."
@@ -530,7 +532,8 @@ class GC(object):
         title = os.path.join(runtime.current().config.CACHE_DIR, "html_cache", "getcomics-" + id)
 
         try:
-            self.loadsite(id, mainlink)
+            if self.reload_page:
+                self.loadsite(id, mainlink)
         except requests.RequestException as e:
             # The page saved when the release was grabbed lists the same mirrors.
             if not os.path.exists(title + ".html"):
@@ -1058,6 +1061,8 @@ class GC(object):
 
     # The DDL worker turns this off to get the validated commands back instead of having them queued.
     queue_commands = True
+    # Off: read the page that was saved when the release was grabbed, without asking GetComics.
+    reload_page = True
 
     def _queue_download_batch(self, item_id, mainlink, links, tmp_filename, comicinfo, packinfo):
         """Validate a GetComics batch completely before its first mutation."""
@@ -1271,15 +1276,20 @@ class GC(object):
                     if os.path.exists(dst_path):
                         logger.fdebug("%s already exists - replacing it after the download completes" % dst_path)
 
-                    write_chunks_atomically(dst_path, t.iter_content(chunk_size=1024))
+                    chunks = resumable_chunks(
+                        self.session, t, 1024, verify=True, headers=self.headers, timeout=(30, 30)
+                    )
+                    write_chunks_atomically(dst_path, chunks)
             return self.zip_zip(id, dst_path, filename)
 
         except requests.exceptions.Timeout as e:
             logger.error("[ERROR] download has timed out due to inactivity...: %s", e)
+            note_failure(link_type, e)
             return {"success": False, "filename": filename, "path": None, "link_type": link_type}
 
         except Exception as e:
             logger.error("[ERROR] %s" % e)
+            note_failure(link_type, e)
             return {"success": False, "filename": filename, "path": None, "link_type": link_type}
         finally:
             ddl_lock.release()

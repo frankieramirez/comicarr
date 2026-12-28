@@ -67,12 +67,12 @@ def list_arcs(custom_only=False):
         .where(t_storyarcs.c.ComicName.isnot(None))
         .where(_not_deleted())
         .group_by(t_storyarcs.c.StoryArcID)
-        .order_by(t_storyarcs.c.StoryArc)
+        .order_by(func.max(t_storyarcs.c.StoryArc), t_storyarcs.c.StoryArcID)
     )
     if custom_only:
         stmt = stmt.where(t_storyarcs.c.StoryArcID.like("C%"))
 
-    return db.select_all(stmt)
+    return db.select_all_at_once(stmt)
 
 
 def get_arc_stats(arc_id):
@@ -115,6 +115,12 @@ def get_arc_for_refresh(arc_id):
         "SELECT CV_ArcID, StoryArc, StoryArcID FROM storyarcs WHERE StoryArcID=? LIMIT 1",
         [arc_id],
     )
+
+
+def get_arc_id_by_comicvine_id(cv_arc_id):
+    """Return the StoryArcID tracking this ComicVine arc, or None."""
+    row = db.raw_select_one("SELECT StoryArcID FROM storyarcs WHERE CV_ArcID=? LIMIT 1", [cv_arc_id])
+    return row["StoryArcID"] if row else None
 
 
 def _update_one(stmt):
@@ -334,7 +340,7 @@ def get_upcoming(week, year, include_downloaded=False):
         .where(issue_status.in_(status_list))
         .order_by(t_comics.c.ComicSortName)
     )
-    return db.select_all(stmt)
+    return db.select_all_at_once(stmt)
 
 
 def get_library_releases(start, end, include_downloaded=False):

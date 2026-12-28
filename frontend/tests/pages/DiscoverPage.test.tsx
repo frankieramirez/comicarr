@@ -129,6 +129,16 @@ describe("DiscoverPage", () => {
         detail: JSON.stringify({
           comicid: "c1",
           comicname: "Saga",
+          status: "started",
+          message: "Adding Saga",
+        }),
+      }),
+    );
+    window.dispatchEvent(
+      new CustomEvent("comic-added", {
+        detail: JSON.stringify({
+          comicid: "c1",
+          comicname: "Saga",
           status: "failure",
           message: "Import failed",
         }),

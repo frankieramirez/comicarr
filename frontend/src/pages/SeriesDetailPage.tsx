@@ -499,7 +499,10 @@ export default function SeriesDetailPage() {
   const isPaused = comic.Status?.toLowerCase() === "paused";
   const allowPacks = comic.AllowPacks === 1 || comic.AllowPacks === "1";
   const ignoreType = Boolean(comic.IgnoreType);
-  const coverSrc = seriesCoverSrc(comic.ComicID);
+  // An add opens this page before the cover and the issues are here.
+  const filling = allIssues.length === 0 && !comic.LatestDate;
+  const coverSrc =
+    filling && !comic.ComicImageURL ? null : seriesCoverSrc(comic.ComicID);
 
   const handleSearchSettingChange = async (
     setting: "allowPacks" | "ignoreType",
@@ -1314,7 +1317,14 @@ export default function SeriesDetailPage() {
                       role="cell"
                       className="px-5 py-8 text-center mono-meta"
                     >
-                      <Trans>no issues to display</Trans>
+                      {filling ? (
+                        <Trans>
+                          Nothing here yet. If the list does not fill in within
+                          a few minutes, refresh the series.
+                        </Trans>
+                      ) : (
+                        <Trans>no issues to display</Trans>
+                      )}
                     </div>
                   </div>
                 ) : (

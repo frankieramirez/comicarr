@@ -78,7 +78,7 @@ def app(tmp_path):
 
     @app.get("/api/encoded")
     def encoded():
-        body = gzip.compress(json.dumps(ROWS).encode())
+        body = gzip.compress(json.dumps(ROWS).encode(), mtime=0)
         return Response(body, media_type="application/json", headers={"Content-Encoding": "gzip"})
 
     @app.get("/api/file")

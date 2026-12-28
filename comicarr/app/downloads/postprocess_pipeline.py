@@ -1885,16 +1885,29 @@ def _failed_zip_check(path):
     return None
 
 
-def _manga_target_in_library(comic_id, issue_id):
-    """True when the volume or chapter ``issue_id`` names is recorded as placed."""
+def _manga_target_in_library(series, issue_id):
+    """True when the volume or chapter ``issue_id`` names is recorded as placed and its file is still there."""
     from comicarr.app.downloads._postprocess_completion import obligation_already_fulfilled
     from comicarr.app.manga import volumes as manga_volumes
     from comicarr.app.manga.ledger import volume_number_from_id
+    from comicarr.app.manga.rescan import list_manga_files
+    from comicarr.app.series.location import retained_locations
 
-    number = volume_number_from_id(comic_id, issue_id)
-    if number is not None:
-        return manga_volumes.volume_states(comic_id).get(number) in manga_volumes.COVERING
-    return obligation_already_fulfilled({"issueid": issue_id})
+    number = volume_number_from_id(series["ComicID"], issue_id)
+    if number is None:
+        return obligation_already_fulfilled({"issueid": issue_id}, include_retained=True)
+    # A volume is recorded by its bare file name, also when a rescan found it in a subfolder.
+    # A move keeps the old folder on record only for issue files, so a volume left alone there is not found.
+    placed = {
+        os.path.basename(row["Location"] or "")
+        for row in manga_volumes.volume_rows(series["ComicID"])
+        if row["VolumeNumber"] == number and row["Status"] in manga_volumes.COVERING
+    }
+    return any(
+        os.path.basename(path) in placed and os.path.isfile(path)
+        for folder in (series["ComicLocation"], *retained_locations(series))
+        for path in list_manga_files(folder)
+    )
 
 
 def tidy_manga_folder(run):
@@ -2360,7 +2373,7 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
         closing_issueid = grabbed_issueid
         if grabbed_issueid in matched_issueids:
             finished = True
-        elif _manga_target_in_library(comic_id, grabbed_issueid):
+        elif _manga_target_in_library(comicnzb, grabbed_issueid):
             finished = True
             # Its snatch anchor goes with the close.
             matched_issueids.append(grabbed_issueid)

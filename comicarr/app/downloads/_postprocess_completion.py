@@ -20,6 +20,7 @@ from comicarr.app.core import db, logger
 from comicarr.app.core.tables import comics, issues, nzblog, storyarcs
 from comicarr.app.downloads import journal
 from comicarr.app.downloads.postprocess_pipeline import PostProcessContext, PostProcessJournalStage
+from comicarr.app.series.location import retained_locations
 
 _JOURNAL_STAGE = PostProcessJournalStage()
 _UNSCOPED = object()
@@ -126,8 +127,11 @@ def finish_obligation(rkey, row, payload):
         )
 
 
-def obligation_already_fulfilled(row):
-    """Return true only for verified destination placement evidence."""
+def obligation_already_fulfilled(row, *, include_retained=False):
+    """Return true only for verified destination placement evidence.
+
+    ``include_retained`` also counts a file in a folder the series kept when it was moved.
+    """
     issue_id = row.get("issueid")
     if not issue_id:
         return False
@@ -141,10 +145,15 @@ def obligation_already_fulfilled(row):
     if not issue or issue.get("Status") != "Downloaded":
         return False
     try:
-        series = db.select_one(select(comics.c.ComicLocation).where(comics.c.ComicID == str(issue.get("ComicID"))))
+        series = db.select_one(
+            select(comics.c.ComicLocation, comics.c.RetainedLocations).where(
+                comics.c.ComicID == str(issue.get("ComicID"))
+            )
+        )
     except Exception as e:
         logger.warn("[POSTPROCESS] fulfillment series lookup failed for issue %s: %s" % (issue_id, e))
         return False
     if not series:
         return False
-    return has_verified_library_file(series.get("ComicLocation"), issue.get("Location"))
+    retained = retained_locations(series) if include_retained else ()
+    return has_verified_library_file(series.get("ComicLocation"), issue.get("Location"), retained)

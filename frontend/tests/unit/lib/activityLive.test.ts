@@ -134,10 +134,34 @@ describe("comicAddedDetail", () => {
     });
   });
 
-  it("stays silent for in-progress, arc, and non-add narration", () => {
+  it("tells the search cards once the series page has something to show", () => {
+    const started = event({
+      activity: "add",
+      status: "started",
+      subject_type: "series",
+      subject_id: "4050",
+    });
+    expect(JSON.parse(comicAddedDetail(started) ?? "{}")).toMatchObject({
+      comicid: "4050",
+      status: "started",
+    });
+    expect(collateralKeys(started)).toEqual([["series", "4050"]]);
+  });
+
+  it("stays silent for an add that is only queued, arc, and non-add narration", () => {
     expect(
       comicAddedDetail(
-        event({ activity: "add", status: "started", subject_type: "series" }),
+        event({
+          activity: "add",
+          status: "started",
+          subject_type: "series",
+          actor: "mcp",
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      comicAddedDetail(
+        event({ activity: "add", status: "started", subject_type: "arc" }),
       ),
     ).toBeNull();
     expect(

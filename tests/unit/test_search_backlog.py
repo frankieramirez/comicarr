@@ -227,7 +227,6 @@ def rss_watchlist(tmp_path, monkeypatch):
             ENABLE_EXTERNAL_SERVER=False,
             EXPERIMENTAL=False,
             NEWZNAB=False,
-            TORZNAB=False,
             ENABLE_TORRENT_SEARCH=False,
             ENABLE_TORRENTS=False,
             ENABLE_PUBLIC=False,

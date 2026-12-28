@@ -14,6 +14,7 @@ Series domain router — comic CRUD, issue management, imports.
 
 import asyncio
 
+from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
@@ -26,11 +27,17 @@ from comicarr.app.core.security import COOKIE_NAME, require_api_key, require_ses
 from comicarr.app.imports import candidates as import_picks
 from comicarr.app.imports import finalization as import_finalization
 from comicarr.app.imports import folder_memory
+from comicarr.app.series import add_workers
 from comicarr.app.series import location as series_locations
 from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
 
 router = APIRouter(prefix="/api", tags=["series"])
+
+# A series page looks at the series folder. On a network share that stopped
+# answering, that call does not return. These reads have their own limit, so
+# they cannot use up the worker threads that every other request needs.
+_series_folder_reads = CapacityLimiter(40)
 
 
 @router.get("/series", dependencies=[Depends(require_session)])
@@ -50,12 +57,16 @@ def list_series_names(ctx: AppContext = Depends(get_context)):
 
 
 @router.get("/series/{comic_id}", dependencies=[Depends(require_session)])
-def get_series(comic_id: str, ctx: AppContext = Depends(get_context)):
+async def get_series(comic_id: str, ctx: AppContext = Depends(get_context)):
     """Get a single series with its issues and annuals."""
-    result = series_service.get_comic_detail(ctx, comic_id)
-    if not result["comic"]:
-        raise NotFoundError("Comic not found: %s" % comic_id)
-    return LargeJSONResponse(result)
+
+    def read():
+        result = series_service.get_comic_detail(ctx, comic_id)
+        if not result["comic"]:
+            raise NotFoundError("Comic not found: %s" % comic_id)
+        return LargeJSONResponse(result)
+
+    return await to_thread.run_sync(read, limiter=_series_folder_reads)
 
 
 @router.post("/series", dependencies=[Depends(require_session)])
@@ -86,7 +97,7 @@ def delete_series(
     """Delete a comic series with optional directory deletion."""
     result = series_service.delete_comic(ctx, comic_id, delete_directory=directory)
     if not result["success"]:
-        status = 404 if "not found" in result.get("error", "").lower() else 500
+        status = result.get("status") or (404 if "not found" in result.get("error", "").lower() else 500)
         return JSONResponse(status_code=status, content={"detail": result.get("error")})
     return result
 
@@ -822,6 +833,24 @@ def comic_scan_confirm(
         status = 409 if result.get("stale") else 400
         return JSONResponse(status_code=status, content={"detail": result.get("error")})
     return result
+
+
+@router.get("/import/library", dependencies=[Depends(require_session)])
+def library_import_status():
+    """How far the background import of scanned series is, and what it could not add."""
+    return add_workers.library_import_status()
+
+
+@router.post("/import/library/stop", dependencies=[Depends(require_session)])
+def stop_library_import():
+    """Drop the scanned series that are still waiting to be added."""
+    return add_workers.stop_library_import()
+
+
+@router.post("/import/library/retry", dependencies=[Depends(require_session)])
+def retry_library_import():
+    """Queue the scanned series that could not be added once more."""
+    return add_workers.retry_library_import()
 
 
 @router.get("/watchlist", dependencies=[Depends(require_api_key("full"))])

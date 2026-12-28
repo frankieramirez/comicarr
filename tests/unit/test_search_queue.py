@@ -10,12 +10,13 @@
 """Regression tests for the background search queue worker."""
 
 import queue
+import random
 import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import event, insert, select, update
 
 import comicarr
 from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController, ensure_acquisition_schema
@@ -23,7 +24,15 @@ from comicarr.app.acquisition.models import ItemOutcome
 from comicarr.app.acquisition.runs import ITEM_BATCH_SIZE, MAX_RECOVERY_ATTEMPTS, RunLedger
 from comicarr.app.core import lifecycle, runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
-from comicarr.app.core.tables import annuals, comics, issues, metadata
+from comicarr.app.core.tables import (
+    acquisition_run_items,
+    acquisition_runs,
+    activity_events,
+    annuals,
+    comics,
+    issues,
+    metadata,
+)
 from comicarr.app.manga import volumes
 from comicarr.app.search import service
 from comicarr.app.search.commands import (
@@ -38,6 +47,8 @@ from comicarr.app.search.commands import (
 from comicarr.app.search.queue import FairSearchQueue
 from comicarr.app.series import queries as series_queries
 from tests.query_count import count_statements
+
+SEARCH_MODEL_SEEDS = 12
 
 
 @pytest.fixture
@@ -125,6 +136,86 @@ def test_fair_search_queue_services_recovery_during_a_routine_backlog():
     ]
 
 
+def _run_command(run_id, issue_id, priority="interactive"):
+    return {**_command(issue_id), "run_id": run_id, "queue_priority": priority}
+
+
+def test_one_issue_search_waits_for_one_search_of_a_long_run():
+    work = FairSearchQueue()
+    bulk = ["bulk-%s" % number for number in range(100)]
+    for issue_id in bulk:
+        work.put(_run_command("bulk", issue_id))
+    work.get_nowait()
+    work.put(_run_command("click-1", "one"))
+    work.put(_run_command("click-2", "two"))
+
+    served = [work.get_nowait()["issueid"] for _ in range(work.qsize())]
+
+    assert served[:4] == ["bulk-1", "one", "two", "bulk-2"]
+    assert [issue_id for issue_id in served if issue_id in bulk] == bulk[1:]
+    assert work.empty()
+
+
+def test_steady_one_issue_searches_do_not_starve_a_long_run():
+    work = FairSearchQueue()
+    for number in range(10):
+        work.put(_run_command("bulk", "bulk-%s" % number))
+
+    served = []
+    for number in range(20):
+        if number % 2:
+            work.put(_run_command("click-%s" % number, "click-%s" % number))
+        served.append(work.get_nowait()["issueid"])
+
+    assert [issue_id for issue_id in served if issue_id.startswith("bulk")] == ["bulk-%s" % n for n in range(10)]
+
+
+def test_scheduled_searches_stay_first_in_first_out_across_runs():
+    work = FairSearchQueue()
+    order = [("scan-1", "a"), ("scan-1", "b"), ("scan-2", "c"), ("scan-1", "d")]
+    for run_id, issue_id in order:
+        work.put(_run_command(run_id, issue_id, priority="routine"))
+
+    assert [work.get_nowait()["issueid"] for _ in order] == ["a", "b", "c", "d"]
+
+
+def test_worker_serves_one_issue_searches_early_after_a_restart(monkeypatch, acquisition_ledger):
+    provider_search = _configure_worker(monkeypatch)
+    bulk = ["bulk-%s" % number for number in range(30)]
+
+    lost = FairSearchQueue()
+    enqueue_search_commands(
+        [SearchCommand.from_mapping(_command(issue_id)) for issue_id in bulk],
+        trigger="search_all_missing",
+        run_id="bulk",
+        scope_type="series",
+        scope_id="comic-1",
+        work_queue=lost,
+        ledger=acquisition_ledger,
+    )
+    enqueue_search_command(_command("click"), trigger="issue_retry", work_queue=lost, ledger=acquisition_ledger)
+
+    work = FairSearchQueue()
+    assert replay_search_obligations(work_queue=work, ledger=acquisition_ledger) == 31
+    searched = []
+
+    def search(issue_id, **_kwargs):
+        searched.append(issue_id)
+        if issue_id == "bulk-1":
+            enqueue_search_command(
+                _command("late-click"), trigger="issue_wanted", work_queue=work, ledger=acquisition_ledger
+            )
+        if len(searched) == 32:
+            work.put("exit")
+        return {"status": False}
+
+    provider_search.side_effect = search
+    service.search_queue(work, ledger=acquisition_ledger, maintenance=_OpenMaintenance())
+
+    assert searched[:4] == ["bulk-0", "click", "bulk-1", "late-click"]
+    assert [issue_id for issue_id in searched if issue_id in bulk] == bulk
+
+
 def test_fair_search_queue_prioritizes_shutdown_after_current_command():
     work = FairSearchQueue()
     work.put({**_command("requeued"), "queue_priority": "interactive"})
@@ -189,6 +280,254 @@ def test_replay_quarantines_an_item_that_survives_the_bound(acquisition_ledger):
     assert item["state"] == ItemOutcome.QUARANTINED.value
     assert item["reason"] == "recovery_attempts_exhausted"
     assert acquisition_ledger.list_recoverable_items("search") == []
+
+
+def _accept_searches(ledger, run_id, issue_ids):
+    ledger.create_run(run_id, "search", "wanted_scan")
+    ledger.accept_items(
+        run_id,
+        [("issue", issue_id, {"comicid": "comic-1", "issueid": issue_id}, "routine") for issue_id in issue_ids],
+    )
+
+
+def _set_item(issue_id, **values):
+    with get_engine().begin() as conn:
+        conn.execute(
+            update(acquisition_run_items).where(acquisition_run_items.c.entity_id == issue_id).values(**values)
+        )
+
+
+def test_replay_of_a_mixed_backlog_keeps_queue_order_and_closes_only_finished_runs(acquisition_ledger):
+    _accept_searches(acquisition_ledger, "run-a", ["a1", "a2-spent", "a3-malformed", "a4-running"])
+    _accept_searches(acquisition_ledger, "run-b", ["b1-spent", "b2-spent"])
+    _accept_searches(acquisition_ledger, "run-c", ["c1"])
+    for issue_id in ("a2-spent", "b1-spent", "b2-spent"):
+        _set_item(issue_id, recovery_count=MAX_RECOVERY_ATTEMPTS)
+    _set_item("a3-malformed", payload_json='{"comicid": "comic-1"}')
+    assert acquisition_ledger.claim_item("run-a", "issue", "a4-running")
+    work = queue.Queue()
+
+    assert replay_search_obligations(work_queue=work, ledger=acquisition_ledger) == 3
+
+    assert [work.get_nowait()["issueid"] for _ in range(3)] == ["a1", "a4-running", "c1"]
+    assert work.empty()
+    items = {
+        item["entity_id"]: (item["state"], item["reason"], item["recovery_count"], item["queue_priority"])
+        for run_id in ("run-a", "run-b", "run-c")
+        for item in acquisition_ledger.list_items(run_id)
+    }
+    spent = ("quarantined", "recovery_attempts_exhausted", MAX_RECOVERY_ATTEMPTS, "routine")
+    assert items == {
+        "a1": ("accepted", None, 1, "recovery"),
+        "a2-spent": spent,
+        "a3-malformed": ("quarantined", "Missing required search field: issueid", 1, "routine"),
+        "a4-running": ("accepted", None, 1, "recovery"),
+        "b1-spent": spent,
+        "b2-spent": spent,
+        "c1": ("accepted", None, 1, "recovery"),
+    }
+    runs = {run_id: acquisition_ledger.get_run(run_id) for run_id in ("run-a", "run-b", "run-c")}
+    assert [(run["completion_state"], run["terminal_count"], run["failed_count"]) for run in runs.values()] == [
+        ("running", 2, 2),
+        ("failed", 2, 2),
+        ("running", 0, 0),
+    ]
+    with get_engine().connect() as conn:
+        assert conn.execute(select(activity_events.c.run_id)).scalars().all() == ["run-b"]
+
+
+_ODD_SEARCHES = (
+    {},
+    {},
+    {},
+    {},
+    {"state": "running", "attempt_count": 1},
+    {"recovery_count": MAX_RECOVERY_ATTEMPTS - 1, "reason": "search lock held", "dispatch_state": "error"},
+    {"recovery_count": MAX_RECOVERY_ATTEMPTS},
+    {"recovery_count": -1, "dispatch_state": "pending", "queue_priority": "interactive"},
+    {"state": "no_match"},
+    {"state": "cancelled", "reason": "cancelled_by_operator"},
+    {"payload_json": None},
+    {"payload_json": '{"comicid": "comic-1"}'},
+    {"payload_json": '{"issueid": "another", "manual": true}'},
+    {"payload_json": '{"issueid": "1", "manual": "perhaps"}'},
+)
+# These stop a replay on the way: a payload that is not an object, an item
+# without its run, and an item whose run is of another kind.
+_BROKEN_SEARCHES = ({"payload_json": "[1]"}, {"run_id": "gone"}, {"run_id": "refresh-run"})
+
+
+def _random_ledger(seed):
+    """Fill the empty ledger, the same way for the same seed."""
+    rng = random.Random(seed)
+    with get_engine().begin() as conn:
+        for table in (acquisition_run_items, acquisition_runs, activity_events):
+            conn.execute(table.delete())
+    ledger = RunLedger()
+    ledger.create_run("refresh-run", "refresh", "test")
+    run_ids = ["run-%s" % number for number in range(rng.randint(1, 6))]
+    for run_id in run_ids:
+        ledger.create_run(run_id, "search", "wanted_scan")
+    issue_ids = ["%s-%s" % (rng.randint(1, 12), position) for position in range(rng.randint(1, 40))]
+    for issue_id in issue_ids:
+        payload = {"comicid": "comic-1", "issueid": issue_id, "comicname": "Ünï %s" % issue_id}
+        ledger.accept_item(rng.choice(run_ids), rng.choice(("issue", "issue", "annual")), issue_id, payload)
+    choices = _ODD_SEARCHES + (_BROKEN_SEARCHES if seed % 4 == 0 else ())
+    for issue_id in issue_ids:
+        changed = rng.choice(choices)
+        if changed:
+            _set_item(issue_id, **changed)
+    # The others keep the totals a crash left behind.
+    for run_id in run_ids:
+        if rng.random() < 0.7:
+            ledger.reconcile(run_id)
+
+
+def _rows(table):
+    with get_engine().connect() as conn:
+        return [dict(row._mapping) for row in conn.execute(select(table).order_by(*table.primary_key))]
+
+
+def _replay_and_describe():
+    """Everything one replay leaves behind, without its timestamps."""
+    work = queue.Queue()
+    try:
+        result = replay_search_obligations(work_queue=work)
+    except Exception as e:
+        result = (type(e).__name__, str(e))
+    tables = [
+        [{key: value for key, value in row.items() if not key.endswith("_at") and key != "event_id"} for row in rows]
+        for rows in map(_rows, (acquisition_run_items, acquisition_runs, activity_events))
+    ]
+    return result, [work.get_nowait() for _ in range(work.qsize())], tables
+
+
+@pytest.mark.parametrize("batch_size", (1, 3, ITEM_BATCH_SIZE))
+def test_batched_replay_matches_replaying_one_search_at_a_time(acquisition_ledger, monkeypatch, batch_size):
+    """Random ledgers through four restarts, which takes every search past the limit."""
+    monkeypatch.setattr("comicarr.app.acquisition.runs.ITEM_BATCH_SIZE", batch_size)
+    for seed in range(8):
+        outcomes = []
+        for batched in (False, True):
+            _random_ledger(seed)
+            first_id = min((row["item_id"] for row in _rows(acquisition_run_items)), default=0)
+            with monkeypatch.context() as patch:
+                if not batched:
+                    patch.setattr("comicarr.app.search.commands._waiting_command", lambda item: None)
+                restarts = [_replay_and_describe() for _ in range(MAX_RECOVERY_ATTEMPTS + 1)]
+            for _result, _queued, (items, _runs, _events) in restarts:
+                for row in items:
+                    row["item_id"] -= first_id
+            outcomes.append(restarts)
+        assert outcomes[0] == outcomes[1], "seed %s" % seed
+
+
+def _fail_on(statement_start, error):
+    def fail(_conn, _cursor, statement, *_args):
+        if statement.startswith(statement_start):
+            raise error
+
+    return fail
+
+
+def test_a_batch_that_cannot_be_recorded_is_replayed_one_search_at_a_time(acquisition_ledger):
+    _accept_searches(acquisition_ledger, "run-a", ["issue-1", "issue-2", "issue-3"])
+    work = queue.Queue()
+    refuse = _fail_on(
+        "UPDATE acquisition_runs SET dispatch_state=?, updated_at=? WHERE acquisition_runs.run_id IN",
+        RuntimeError("refused"),
+    )
+    event.listen(get_engine(), "before_cursor_execute", refuse)
+    try:
+        assert replay_search_obligations(work_queue=work) == 3
+    finally:
+        event.remove(get_engine(), "before_cursor_execute", refuse)
+
+    assert [work.get_nowait()["issueid"] for _ in range(3)] == ["issue-1", "issue-2", "issue-3"]
+    assert [item["recovery_count"] for item in acquisition_ledger.list_items("run-a")] == [1, 1, 1]
+
+
+def test_a_search_claimed_while_its_batch_is_replayed_costs_the_others_nothing(acquisition_ledger, monkeypatch):
+    _accept_searches(acquisition_ledger, "run-a", ["issue-1", "issue-2"])
+    hand_off = RunLedger.hand_off_recoveries
+
+    def claimed_first(ledger, items, queue_priority):
+        acquisition_ledger.record_outcome("run-a", "issue", "issue-2", ItemOutcome.NO_MATCH)
+        return hand_off(ledger, items, queue_priority)
+
+    monkeypatch.setattr(RunLedger, "hand_off_recoveries", claimed_first)
+    replay_search_obligations(work_queue=queue.Queue())
+
+    items = {item["entity_id"]: item for item in acquisition_ledger.list_items("run-a")}
+    assert (items["issue-1"]["state"], items["issue-1"]["recovery_count"]) == ("accepted", 1)
+    assert items["issue-2"]["state"] == "no_match"
+
+
+def test_a_crash_at_any_statement_of_a_replay_loses_no_search(acquisition_ledger):
+    """``BaseException`` ends the replay as a killed process would: open work rolls back."""
+
+    class Killed(BaseException):
+        pass
+
+    issue_ids = ["issue-%s" % number for number in range(5)]
+    crashes = 0
+    while True:
+        run_id = "crash-%s" % crashes
+        _accept_searches(acquisition_ledger, run_id, issue_ids)
+        remaining = [crashes]
+
+        def kill(*_args, remaining=remaining):
+            remaining[0] -= 1
+            if remaining[0] < 0:
+                raise Killed()
+
+        event.listen(get_engine(), "before_cursor_execute", kill)
+        try:
+            replay_search_obligations(work_queue=queue.Queue())
+            break
+        except Killed:
+            crashes += 1
+        finally:
+            event.remove(get_engine(), "before_cursor_execute", kill)
+
+        counts = {item["recovery_count"] for item in acquisition_ledger.list_items(run_id)}
+        assert counts in ({0}, {1})
+        work = queue.Queue()
+        assert replay_search_obligations(work_queue=work) == 5
+        assert [work.get_nowait()["issueid"] for _ in range(5)] == issue_ids
+        with get_engine().begin() as conn:
+            conn.execute(update(acquisition_run_items).values(state="no_match"))
+    assert crashes > 5
+
+
+def test_replay_refused_by_maintenance_keeps_every_obligation(acquisition_ledger):
+    _accept_searches(acquisition_ledger, "fenced-replay", ["issue-1", "issue-2"])
+    controller = MaintenanceController(get_engine())
+    controller.acquire_fence("owner", "repair-1", reason="repair apply")
+    work = FairSearchQueue()
+
+    with pytest.raises(MaintenanceBlocked):
+        replay_search_obligations(work_queue=work, ledger=acquisition_ledger, maintenance=controller)
+
+    assert work.empty()
+    assert [item["entity_id"] for item in acquisition_ledger.list_recoverable_items("search")] == ["issue-1", "issue-2"]
+
+
+def test_replay_statement_count_does_not_grow_with_the_backlog(acquisition_ledger):
+    counts = []
+    for size in (2, ITEM_BATCH_SIZE):
+        run_ids = ["wanted-%s-%s" % (size, number) for number in range(size)]
+        for run_id in run_ids[:2]:
+            _accept_searches(acquisition_ledger, run_id, [run_id])
+        _accept_searches(acquisition_ledger, "bulk-%s" % size, run_ids[2:])
+        with count_statements(get_engine()) as counter:
+            replay_search_obligations(work_queue=FairSearchQueue(), ledger=acquisition_ledger)
+        counts.append(counter.count)
+        with get_engine().begin() as conn:
+            conn.execute(update(acquisition_run_items).values(state="no_match"))
+
+    assert counts[0] == counts[1]
+    assert counts[1] < 15
 
 
 def test_unlocked_command_reaches_provider_search_once(monkeypatch):
@@ -821,7 +1160,7 @@ def wanted_scan_queue(acquisition_ledger, monkeypatch):
     )
     monkeypatch.setattr(runtime.current(), "search_tier_date", "2026-01-01")
     monkeypatch.setattr(runtime.current(), "search_lock", threading.Lock())
-    work = queue.Queue()
+    work = FairSearchQueue()
     monkeypatch.setattr(runtime.current(), "search_queue", work)
     return work
 
@@ -904,6 +1243,345 @@ def test_manual_wanted_scan_statement_count_does_not_grow_with_the_backlog(acqui
         with count_statements(get_engine()) as counter:
             result = legacy_search.searchforissue(acquisition_run_id=run_id, acquisition_trigger="manual_wanted_scan")
         assert result["queued_count"] == extra
+        counts.append(counter.count)
+
+    assert counts[1] == counts[2]
+
+
+def _scan(**options):
+    from comicarr.app.search import engine as legacy_search
+
+    return legacy_search.searchforissue(**options)["queued_count"]
+
+
+def _drain(work):
+    return [work.get_nowait() for _ in range(work.qsize())]
+
+
+def test_scheduled_scan_leaves_issues_that_are_still_waiting(acquisition_ledger, wanted_scan_queue, monkeypatch):
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    _seed_wanted_backlog(3, "first")
+
+    assert _scan() == 3
+    assert _scan() == 0
+
+    _seed_wanted_backlog(1, "later")
+    assert _scan() == 1
+
+    queued = _drain(wanted_scan_queue)
+    assert [command["issueid"] for command in queued] == ["first-0", "first-1", "first-2", "later-0"]
+    assert {command["queue_priority"] for command in queued} == {"routine"}
+    # One run per scan that queued something, none for the scan that did not.
+    assert len({command["run_id"] for command in queued}) == 2
+    for command in queued:
+        run = acquisition_ledger.get_run(command["run_id"])
+        assert (run["trigger"], run["scope_type"], run["scope_id"]) == ("wanted_scan", "wanted_backlog", "all")
+    assert len(acquisition_ledger.list_recoverable_items("search")) == 4
+
+
+def test_scheduled_scan_leaves_an_issue_waiting_in_a_search_someone_asked_for(
+    acquisition_ledger, wanted_scan_queue, monkeypatch
+):
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    _seed_wanted_backlog(2, "asked")
+    enqueue_search_command({"issueid": "asked-1", "comicid": "asked"}, trigger="issue_wanted")
+
+    assert _scan() == 1
+    assert [command["issueid"] for command in _drain(wanted_scan_queue)] == ["asked-1", "asked-0"]
+
+
+def test_scheduled_scan_leaves_searches_replayed_after_a_restart(acquisition_ledger, wanted_scan_queue, monkeypatch):
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    _seed_wanted_backlog(2, "restart")
+    assert _scan() == 2
+    monkeypatch.setattr(runtime.current(), "search_queue", FairSearchQueue())
+    assert replay_search_obligations() == 2
+
+    assert _scan() == 0
+
+
+@pytest.mark.parametrize("fault", ["cancelled", "finished", "lost_accepted", "lost_running", "never_handed_over"])
+def test_scheduled_scan_queues_an_issue_again_when_no_worker_will_reach_it(
+    acquisition_ledger, wanted_scan_queue, monkeypatch, fault
+):
+    """An open row alone must not keep an issue from ever being searched again."""
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    _seed_wanted_backlog(1, "stuck")
+    if fault == "never_handed_over":
+        controller = MaintenanceController(get_engine())
+        epoch = controller.acquire_fence("owner", "repair-1", reason="repair apply").epoch
+        assert _scan() == 0
+        controller.release_fence("owner", "repair-1", epoch)
+    else:
+        assert _scan() == 1
+        (item,) = acquisition_ledger.list_recoverable_items("search")
+        key = (item["run_id"], "issue", "stuck-0")
+        if fault == "cancelled":
+            acquisition_ledger.record_outcome(*key, ItemOutcome.CANCELLED, reason="cancelled_by_operator")
+        else:
+            wanted_scan_queue.get_nowait()
+        if fault == "lost_running":
+            assert acquisition_ledger.claim_item(*key)
+        if fault == "finished":
+            acquisition_ledger.record_outcome(*key, ItemOutcome.NO_MATCH)
+    assert _scan() == 1
+
+
+def test_scheduled_scan_queues_everything_when_the_ledger_cannot_be_read(
+    acquisition_ledger, wanted_scan_queue, monkeypatch
+):
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    _seed_wanted_backlog(2, "unread")
+    assert _scan() == 2
+
+    monkeypatch.setattr(RunLedger, "accepted_item_identities", MagicMock(side_effect=RuntimeError("locked")))
+    assert _scan() == 2
+
+
+def test_scheduled_scan_does_not_count_a_second_copy_of_a_search_that_was_already_claimed(
+    acquisition_ledger, wanted_scan_queue, monkeypatch
+):
+    """The worker drops a queued search whose row is claimed, so that copy will never search."""
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    _seed_wanted_backlog(1, "twin")
+    assert _scan() == 1
+    assert replay_search_obligations() == 1
+    first = wanted_scan_queue.get_nowait()
+    assert acquisition_ledger.claim_item(first["run_id"], "issue", "twin-0")
+
+    assert _scan() == 1
+
+
+class _SearchModel:
+    """Random faults around the real scan, ledger, queue, replay and worker.
+
+    The one promise under test: after a scan, letting the worker run through
+    the queue reaches every Wanted issue.
+    """
+
+    ISSUES = 6
+
+    def __init__(self, seed, monkeypatch):
+        self.rng = random.Random(seed)
+        self.monkeypatch = monkeypatch
+        self.prefix = "model-%s" % seed
+        self.searched = []
+        self.outcome = None
+        _seed_wanted_backlog(self.ISSUES, self.prefix)
+        self.wanted = {"%s-%s" % (self.prefix, number) for number in range(self.ISSUES)}
+        monkeypatch.setattr(service, "_process_search_command", self._search)
+        monkeypatch.setattr(service, "_record_search_worker_health", lambda *_args: None)
+        monkeypatch.setattr(service.time, "sleep", lambda _seconds: None)
+        monkeypatch.setattr(runtime.current(), "search_queue", FairSearchQueue())
+
+    def _search(self, command):
+        self.searched.append(command.issueid)
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return self.outcome
+
+    def _failing(self, *names):
+        """The ledger loses its database for the named calls."""
+        patch = self.monkeypatch.context()
+        patched = patch.__enter__()
+        for name in names:
+            patched.setattr(RunLedger, name, MagicMock(side_effect=RuntimeError("database is locked")))
+        return patch
+
+    def work(self, outcome=None, failing=()):
+        """The real worker takes one search and stops."""
+        work = runtime.current().search_queue
+        if not work.qsize():
+            return
+        turns = iter((work.get_nowait, lambda: "exit"))
+        self.outcome = outcome or {"status": False}
+        one_search = SimpleNamespace(get=lambda timeout: next(turns)(), put=work.put, task_done=lambda: None)
+        patch = self._failing(*failing)
+        try:
+            service.search_queue(one_search)
+        finally:
+            patch.__exit__(None, None, None)
+
+    def scan(self):
+        waiting = {command["issueid"] for command in self._waiting()}
+        queued = _scan()
+        assert queued == len(self.wanted - waiting)
+
+    def refused_scan(self):
+        controller = MaintenanceController(get_engine())
+        epoch = controller.acquire_fence("owner", "repair", reason="repair apply").epoch
+        assert _scan() == 0
+        controller.release_fence("owner", "repair", epoch)
+
+    def broken_scan(self):
+        patch = self._failing(self.rng.choice(("create_run", "record_items_dispatch", "reconcile", "accept_items")))
+        try:
+            _scan()
+        finally:
+            patch.__exit__(None, None, None)
+
+    def _waiting(self):
+        ledger = RunLedger()
+        work = runtime.current().search_queue
+        copies = [work.get_nowait() for _ in range(work.qsize())]
+        for command in copies:
+            work.put(command)
+        return [
+            command
+            for command in copies
+            if ledger.get_item(command["run_id"], command["entity_type"], command["issueid"])["state"] == "accepted"
+        ]
+
+    def cancel(self):
+        if self.rng.random() < 0.3:
+            RunLedger().cancel_accepted_items("search")
+        elif self._waiting():
+            command = self.rng.choice(self._waiting())
+            key = (command["run_id"], command["entity_type"], command["issueid"])
+            RunLedger().record_outcome(*key, ItemOutcome.CANCELLED, reason="cancelled_by_operator")
+
+    def retry(self):
+        issue_id = self.rng.choice(sorted(self.wanted))
+        failure = {"issueid": issue_id, "comicid": self.prefix}
+        if self.rng.random() < 0.5:
+            enqueue_failed_download_retry(failure)
+        else:
+            enqueue_search_command(failure, trigger="issue_wanted")
+
+    def manual_scan(self):
+        run_id = "%s-manual-%s" % (self.prefix, len(self.searched) + self.rng.randint(1, 10**9))
+        _scan(acquisition_run_id=run_id, acquisition_trigger="manual_wanted_scan")
+
+    def restart(self):
+        if self.rng.random() < 0.5:
+            self.monkeypatch.setattr(runtime.current(), "search_queue", FairSearchQueue())
+        # Without a new queue this is a resume, which queues every open search twice.
+        replay_search_obligations()
+
+    def lose_the_queue(self):
+        self.monkeypatch.setattr(runtime.current(), "search_queue", FairSearchQueue())
+
+    def step(self):
+        finished = [{"status": True}, {"status": False}, {"status": "BLOCKED"}, {"status": "odd"}, RuntimeError("x")]
+        self.rng.choice(
+            (
+                self.scan,
+                self.scan,
+                lambda: self.work(self.rng.choice(finished)),
+                lambda: self.work({"status": "IN PROGRESS"}),
+                lambda: self.work(MaintenanceBlocked("fence")),
+                lambda: self.work(failing=("get_item",)),
+                lambda: self.work(failing=("claim_item",)),
+                lambda: self.work(failing=("record_outcome",)),
+                lambda: self.work({"status": "IN PROGRESS"}, failing=("record_requeue",)),
+                self.cancel,
+                self.retry,
+                self.manual_scan,
+                self.restart,
+                self.lose_the_queue,
+                self.refused_scan,
+                self.broken_scan,
+            )
+        )()
+
+    def reaches_every_wanted_issue(self):
+        self.scan()
+        assert _scan() == 0
+        self.searched = []
+        while runtime.current().search_queue.qsize():
+            self.work()
+        return set(self.searched) == self.wanted
+
+
+def test_no_fault_keeps_a_wanted_issue_from_being_searched_after_the_next_scan(
+    acquisition_ledger, wanted_scan_queue, monkeypatch
+):
+    from comicarr.app.core.tables import acquisition_run_items, acquisition_runs
+
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    for seed in range(SEARCH_MODEL_SEEDS):
+        with monkeypatch.context() as patch:
+            model = _SearchModel(seed, patch)
+            for _step in range(model.rng.randint(1, 15)):
+                model.step()
+            assert model.reaches_every_wanted_issue(), "seed %s" % seed
+        with get_engine().begin() as conn:
+            for table in (issues, comics, acquisition_run_items, acquisition_runs):
+                conn.execute(table.delete())
+
+
+def test_scheduled_scan_tells_an_annual_from_an_issue_with_the_same_id(
+    acquisition_ledger, wanted_scan_queue, monkeypatch
+):
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    runtime.current().config.ANNUALS_ON = True
+    _seed_wanted_backlog(1, "shared")
+    assert _scan() == 1
+    with get_engine().begin() as conn:
+        conn.execute(issues.delete())
+        conn.execute(
+            insert(annuals).values(
+                IssueID="shared-0",
+                ComicID="shared",
+                ReleaseComicName="shared annual",
+                Issue_Number="1",
+                Status="Wanted",
+                ReleaseDate="2020-01-01",
+                DateAdded="2000-01-01",
+            )
+        )
+
+    assert _scan() == 1
+    assert _scan() == 0
+    assert [command["entity_type"] for command in _drain(wanted_scan_queue)] == ["issue", "annual"]
+
+
+def test_scheduled_scan_leaves_a_waiting_story_arc_issue(acquisition_ledger, wanted_scan_queue, monkeypatch):
+    from comicarr.app.core.tables import storyarcs
+
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    runtime.current().config.SEARCH_STORYARCS = True
+    with get_engine().begin() as conn:
+        conn.execute(
+            insert(storyarcs).values(
+                IssueID="arc-only",
+                IssueArcID="arc_1",
+                StoryArcID="arc",
+                StoryArc="Arc",
+                ComicID="not-in-library",
+                ComicName="One Off",
+                IssueNumber="1",
+                SeriesYear="2020",
+                Status="Wanted",
+                ReleaseDate="2020-01-01",
+                DateAdded="2000-01-01",
+            )
+        )
+
+    assert _scan() == 1
+    assert _scan() == 0
+
+
+def test_manual_scan_still_queues_issues_that_are_already_waiting(acquisition_ledger, wanted_scan_queue, monkeypatch):
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    _seed_wanted_backlog(2, "both")
+    assert _scan() == 2
+
+    assert _scan(acquisition_run_id="manual", acquisition_trigger="manual_wanted_scan") == 2
+    assert acquisition_ledger.get_run("manual")["accepted_count"] == 2
+
+
+def test_scheduled_scan_statement_count_does_not_grow_with_the_backlog(
+    acquisition_ledger, wanted_scan_queue, monkeypatch
+):
+    monkeypatch.setattr(runtime.current(), "search_tier_date", "2000-01-01")
+    counts = []
+    for prefix, extra in (("warm-up", 1), ("small", 1), ("large", 60)):
+        _seed_wanted_backlog(extra, prefix)
+        with get_engine().begin() as conn:
+            conn.execute(issues.update().where(issues.c.ComicID != prefix).values(Status="Skipped"))
+        with count_statements(get_engine()) as counter:
+            assert _scan() == extra
         counts.append(counter.count)
 
     assert counts[1] == counts[2]
@@ -999,9 +1677,10 @@ def test_startup_replays_search_and_refresh_before_workers(monkeypatch):
     refresh_replay = MagicMock(return_value=3)
     monkeypatch.setattr(commands, "replay_search_obligations", search_replay)
     monkeypatch.setattr(add_workers, "replay_refresh_obligations", refresh_replay)
+    monkeypatch.setattr(add_workers, "resume_library_imports", lambda: 4)
 
     result = lifecycle.replay_acquisition_obligations()
 
-    assert result == {"search": 2, "refresh": 3}
+    assert result == {"search": 2, "refresh": 3, "library_import": 4}
     search_replay.assert_called_once_with(work_queue=runtime.current().search_queue)
     refresh_replay.assert_called_once_with(start_worker=True)

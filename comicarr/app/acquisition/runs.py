@@ -12,7 +12,7 @@
 import datetime
 import json
 
-from sqlalchemy import and_, bindparam, func, insert, select, update
+from sqlalchemy import and_, bindparam, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from comicarr.app.acquisition.models import DispatchState, ItemOutcome, RunState
@@ -51,6 +51,7 @@ PAYLOAD_FIELDS = {
             "manual_comicid",
         }
     ),
+    "add": frozenset({"comicid", "comicname", "seriesyear"}),
 }
 
 
@@ -435,6 +436,86 @@ class RunLedger:
         _emit_run_completion_safe(run)
         return run
 
+    def accept_series(self, run_id, payloads):
+        """Accept one series item per payload in one transaction, all or none."""
+        run = self._require_run(run_id)
+        now = _utcnow()
+        rows = [
+            {
+                "run_id": run["run_id"],
+                "command_kind": run["command_kind"],
+                "entity_type": "series",
+                "entity_id": payload["comicid"],
+                "state": ItemOutcome.ACCEPTED.value,
+                "dispatch_state": DispatchState.ACCEPTED.value,
+                "queue_priority": "routine",
+                "attempt_count": 0,
+                "recovery_count": 0,
+                "payload_json": _payload_json(run["command_kind"], payload),
+                "created_at": now,
+                "updated_at": now,
+            }
+            for payload in payloads
+        ]
+        with self.engine.begin() as conn:
+            conn.execute(insert(acquisition_run_items), rows)
+        return self.reconcile(run_id)
+
+    def next_accepted_item(self, command_kind):
+        """The oldest item of a command kind that no worker has claimed, or ``None``."""
+        stmt = (
+            select(acquisition_run_items)
+            .where(acquisition_run_items.c.command_kind == command_kind)
+            .where(acquisition_run_items.c.state == ItemOutcome.ACCEPTED.value)
+            .order_by(acquisition_run_items.c.item_id)
+            .limit(1)
+        )
+        with self.engine.connect() as conn:
+            item = _row_dict(conn.execute(stmt).first())
+        if item is not None:
+            item["payload"] = _decode_payload(item["payload_json"])
+        return item
+
+    def list_recent_items(self, command_kind, since):
+        """Items of the runs of a command kind that are open or finished after ``since``."""
+        recent = (
+            select(acquisition_runs.c.run_id)
+            .where(acquisition_runs.c.command_kind == command_kind)
+            .where(or_(acquisition_runs.c.completed_at.is_(None), acquisition_runs.c.completed_at >= since))
+        )
+        stmt = (
+            select(acquisition_run_items)
+            .where(acquisition_run_items.c.run_id.in_(recent))
+            .order_by(acquisition_run_items.c.item_id)
+        )
+        with self.engine.connect() as conn:
+            rows = [dict(row._mapping) for row in conn.execute(stmt)]
+        for row in rows:
+            row["payload"] = _decode_payload(row["payload_json"])
+        return rows
+
+    def cancel_accepted_items(self, command_kind):
+        """Cancel every item of a command kind that no worker has claimed; returns how many."""
+        waiting = (acquisition_run_items.c.command_kind == command_kind) & (
+            acquisition_run_items.c.state == ItemOutcome.ACCEPTED.value
+        )
+        now = _utcnow()
+        with self.engine.begin() as conn:
+            run_ids = conn.execute(select(acquisition_run_items.c.run_id).where(waiting).distinct()).scalars().all()
+            cancelled = conn.execute(
+                update(acquisition_run_items)
+                .where(waiting)
+                .values(
+                    state=ItemOutcome.CANCELLED.value,
+                    reason="cancelled_by_operator",
+                    updated_at=now,
+                    completed_at=now,
+                )
+            ).rowcount
+        for run_id in run_ids:
+            self.reconcile(run_id)
+        return cancelled
+
     def claim_item(self, run_id, entity_type, entity_id):
         item = self.get_item(run_id, entity_type, entity_id)
         if item is None:
@@ -538,6 +619,18 @@ class RunLedger:
             row["payload"] = _decode_payload(row["payload_json"])
         return rows
 
+    def accepted_item_identities(self, command_kind):
+        """``(run_id, entity_type, entity_id)`` of every item no worker has claimed."""
+        stmt = (
+            select(
+                acquisition_run_items.c.run_id, acquisition_run_items.c.entity_type, acquisition_run_items.c.entity_id
+            )
+            .where(acquisition_run_items.c.state == ItemOutcome.ACCEPTED.value)
+            .where(acquisition_run_items.c.command_kind == str(command_kind).strip().lower())
+        )
+        with self.engine.connect() as conn:
+            return {tuple(row) for row in conn.execute(stmt)}
+
     def claim_recovery(self, item):
         """Count one crash-recovery re-drive, or reap the item if it is spent.
 
@@ -588,6 +681,36 @@ class RunLedger:
                 )
             )
         return True
+
+    def hand_off_recoveries(self, items, queue_priority):
+        """Count one crash-recovery re-drive for a batch of accepted items and record their handoff.
+
+        All or nothing: when an item is no longer accepted, or its run is
+        missing or of another kind, it raises and leaves every row as it was.
+        """
+        run_ids = {item["run_id"] for item in items}
+        now = _utcnow()
+        with self.engine.begin() as conn:
+            counted = conn.execute(
+                update(acquisition_run_items)
+                .where(acquisition_run_items.c.item_id.in_([item["item_id"] for item in items]))
+                .where(acquisition_run_items.c.state == ItemOutcome.ACCEPTED.value)
+                .values(
+                    recovery_count=acquisition_run_items.c.recovery_count + 1,
+                    queue_priority=str(queue_priority),
+                    dispatch_state=DispatchState.ACCEPTED.value,
+                    reason=None,
+                    updated_at=now,
+                )
+            ).rowcount
+            dispatched = conn.execute(
+                update(acquisition_runs)
+                .where(acquisition_runs.c.run_id.in_(run_ids))
+                .where(acquisition_runs.c.command_kind == items[0]["command_kind"])
+                .values(dispatch_state=DispatchState.ACCEPTED.value, updated_at=now)
+            ).rowcount
+            if (counted, dispatched) != (len(items), len(run_ids)):
+                raise ValueError("recoverable items changed before their batch could be handed off")
 
     def count_recovery_pending(self):
         """Non-terminal items that have already survived at least one restart.

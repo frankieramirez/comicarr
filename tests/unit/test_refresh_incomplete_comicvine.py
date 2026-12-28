@@ -15,19 +15,23 @@ their statuses. Only the HTTP session and the file rescan are faked here; the
 client, the add and the refresh are the real ones.
 """
 
+import queue
 import re
 from collections import defaultdict
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, select
+from sqlalchemy.exc import OperationalError
 
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import annuals, comics, issues, metadata
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.series import comic_add, folder_rescan, watchlist_refresh
 from comicarr.app.series import service as series_service
+from tests.query_count import count_statements
 
 SERIES, ANNUAL = "7001", "7002"
 RATE_LIMITED = (
@@ -227,6 +231,73 @@ def test_a_complete_refresh_keeps_every_status(library):
     assert library.emit.call_args.args[:2] == ("refresh", "succeeded")
 
 
+def test_a_refresh_does_not_write_each_issue_on_its_own(library):
+    with library.engine.begin() as conn:
+        skipped = issues.c.IssueID.like("%5")
+        conn.execute(issues.update().where(skipped).values(Status="Skipped", AcquisitionIntent="skipped"))
+        conn.execute(issues.update().where(~skipped).values(Location="a.cbz", ComicSize="9"))
+
+    with count_statements(library.engine) as sql:
+        library.refresh()
+
+    assert library.statuses() == {"Archived": 225, "Skipped": 25}
+    with library.engine.connect() as conn:
+        kept = conn.execute(select(issues.c.Location, issues.c.AcquisitionIntent).order_by(issues.c.IssueID)).all()
+    assert kept == [(None, "skipped") if n % 10 == 5 else ("a.cbz", None) for n in range(1, 251)]
+    writes = [stmt for stmt in sql.statements if not stmt.startswith("SELECT")]
+    assert len(writes) < 25, "250 issues are written in groups"
+
+
+class _Killed(BaseException):
+    """The process is gone: no handler for an ordinary error may run."""
+
+
+def _stop_at_write(engine, number, error):
+    """Raise ``error`` before the ``number``-th write to the issues or annuals from now on, once."""
+    writes = []
+
+    def stop(_conn, _cursor, statement, *_args):
+        if statement.startswith(("INSERT INTO issues", "INSERT INTO annuals", "DELETE FROM")):
+            writes.append(statement)
+            if len(writes) == number:
+                raise error
+
+    event.listen(engine, "before_cursor_execute", stop)
+    return writes, lambda: event.remove(engine, "before_cursor_execute", stop)
+
+
+def test_a_refresh_stopped_half_way_leaves_the_issues_as_they_were(library):
+    library.add_annuals()
+    writes, unhook = _stop_at_write(library.engine, 0, None)
+    library.refresh()
+    unhook()
+    assert sum(stmt.startswith("DELETE") for stmt in writes) == 2
+
+    for number in range(1, len(writes) + 1):
+        _, unhook = _stop_at_write(library.engine, number, _Killed())
+        with pytest.raises(_Killed):
+            library.refresh()
+        unhook()
+
+        assert library.statuses() == {"Archived": 250}, "stopped at write %d" % number
+        assert library.statuses(annuals) == {"Archived": 2}, "stopped at write %d" % number
+
+
+@pytest.mark.parametrize("message", ["database is locked", "Deadlock found when trying to get lock"])
+def test_a_refresh_the_database_undoes_is_stored_again_from_the_start(library, monkeypatch, message):
+    library.add_annuals()
+    slept = []
+    monkeypatch.setattr(db.time, "sleep", slept.append)
+    _stop_at_write(library.engine, 5, OperationalError("INSERT", None, Exception(message)))
+
+    library.refresh()
+
+    assert slept == [1]
+    assert library.statuses() == {"Archived": 250}
+    assert library.statuses(annuals) == {"Archived": 2}
+    assert library.emit.call_args.args[:2] == ("refresh", "succeeded")
+
+
 @pytest.mark.parametrize(
     "request_name, answer",
     [
@@ -321,3 +392,192 @@ def test_a_new_series_cut_short_can_be_added_again(library):
     assert library.series_row()["Status"] == "Active", "Add missing series waits for Loading to clear"
     assert library.series_row()["ComicName"].startswith("Fetch failed"), "the marker that lets it be added again"
     assert library.emit.call_args.args[:2] == ("failed", SERIES)
+
+
+def _forget_series(library):
+    with library.engine.begin() as conn:
+        conn.execute(issues.delete())
+        conn.execute(comics.delete())
+    library.config.DESTINATION_DIR = library.config.CACHE_DIR
+
+
+def _adds_narrated(library):
+    return [
+        ("add", *call.args[:1]) if call.args[0] in ("started", "failed") else call.args[:2]
+        for call in library.emit.call_args_list
+    ]
+
+
+def test_an_announced_add_names_the_series_before_its_cover_and_issues(library, monkeypatch):
+    _forget_series(library)
+    seen = {}
+
+    def narrate(status, *_args, **_kwargs):
+        seen[status] = (library.series_row(), list(library.comicvine.requests))
+
+    def cover(*_args, **_kwargs):
+        seen["cover"] = (library.series_row(), "started" in seen)
+        return {"coversize": 5, "status": "success"}
+
+    monkeypatch.setattr(comic_add, "emit_add_activity", narrate)
+    monkeypatch.setattr(metadata_service, "getImage", cover)
+
+    assert comic_add.add_comic(SERIES, announce=True) == {"status": "complete"}
+
+    row, requests = seen["started"]
+    assert (row["ComicName"], row["ComicYear"], row["Status"]) == ("Harbor Lights", "2004", "Loading")
+    assert requests == ["volume:%s" % SERIES], "one ComicVine answer is enough to open the page"
+    row, announced = seen["cover"]
+    assert announced
+    assert not row["ComicImageURL"], "an open page would download the cover a second time"
+    row = library.series_row()
+    assert (row["ComicImageURL"], row["FirstImageSize"]) == ("i", 5)
+    assert row["ComicImage"].endswith("%s.jpg" % SERIES)
+    assert sum(library.statuses().values()) == 250
+
+
+def test_an_announced_add_that_is_cut_short_still_says_it_failed(library):
+    _forget_series(library)
+    library.comicvine.fail = {"issues:%s:200" % SERIES: ConnectionError("dropped")}
+
+    assert comic_add.add_comic(SERIES, announce=True) == {"status": "incomplete"}
+
+    assert _adds_narrated(library) == [("add", "started"), ("add", "failed")]
+    assert library.series_row()["ComicName"].startswith("Fetch failed")
+
+
+@pytest.mark.parametrize("moment", ["cover", "issues"])
+@pytest.mark.parametrize("cut_short", [False, True])
+def test_what_is_changed_on_the_open_page_outlasts_the_add(library, monkeypatch, tmp_path, moment, cut_short):
+    _forget_series(library)
+    changed = {
+        "Status": "Paused",
+        "AllowPacks": "1",
+        "IgnoreType": 1,
+        "ProviderOverride": '["newznab"]',
+        "ComicLocation": str(tmp_path / "elsewhere"),
+        "dirlocked": 1,
+    }
+
+    def cover(*_args, **_kwargs):
+        if moment == "cover":
+            library.set_series(**changed)
+        return {"coversize": 5, "status": "success"}
+
+    ask = library.comicvine.get
+
+    def get(url, **kwargs):
+        if moment == "issues" and "&offset=100" in url:
+            library.set_series(**changed)
+        return ask(url, **kwargs)
+
+    monkeypatch.setattr(metadata_service, "getImage", cover)
+    monkeypatch.setattr(library.comicvine, "get", get)
+    if cut_short:
+        library.comicvine.fail = {"issues:%s:200" % SERIES: ConnectionError("dropped")}
+
+    result = comic_add.add_comic(SERIES, announce=True)
+
+    assert result == {"status": "incomplete" if cut_short else "complete"}
+    row = library.series_row()
+    assert {column: row[column] for column in changed} == changed
+
+
+@pytest.mark.parametrize("paused", [True, False])
+def test_an_add_paused_meanwhile_searches_for_nothing(library, monkeypatch, paused):
+    _forget_series(library)
+    library.config.AUTOWANT_ALL = library.config.AUTOWANT_UPCOMING = True
+    searches = MagicMock()
+    monkeypatch.setattr(comic_add, "start_background_thread", searches)
+    monkeypatch.setattr(comic_add.pull, "match_new_series", MagicMock())
+    monkeypatch.setattr(series_service, "checkthepub", lambda _comicid: 10**6)
+
+    def cover(*_args, **_kwargs):
+        if paused:
+            library.set_series(Status="Paused")
+        return {"coversize": 5, "status": "success"}
+
+    monkeypatch.setattr(metadata_service, "getImage", cover)
+
+    comic_add.add_comic(SERIES, announce=True)
+
+    assert library.series_row()["Status"] == ("Paused" if paused else "Active")
+    assert searches.called is not paused
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_only_a_new_series_that_asked_is_announced(library, known):
+    if not known:
+        _forget_series(library)
+
+    comic_add.add_comic(SERIES, announce=known)
+
+    assert ("add", "started") not in _adds_narrated(library)
+
+
+def _series_without_issues(publisher):
+    return _ComicVine._answer(
+        1,
+        "<count_of_issues>0</count_of_issues><description>x</description><first_issue></first_issue>"
+        "<image><super_url>i</super_url></image><issues></issues><name>Harbor Lights</name>"
+        "<publisher>%s</publisher><site_detail_url>https://cv.example/%s</site_detail_url>"
+        "<start_year>2004</start_year>" % (publisher, SERIES),
+    )
+
+
+def _make_stub(library):
+    """A series whose add never finished: no folder, no issues, still Loading."""
+    with library.engine.begin() as conn:
+        conn.execute(issues.delete())
+    library.set_series(Status="Loading", ComicLocation=None, LastUpdated=None, Have=None, Total=None)
+    library.config.DESTINATION_DIR = library.config.CACHE_DIR
+    library.config.FOLDER_FORMAT = "$Series ($Year)"
+
+
+@pytest.mark.parametrize("publisher", ["", "<id>1</id><name>Harbor</name>"], ids=["no-id-at-all", "publisher-only"])
+def test_a_stub_series_comicvine_lists_no_issues_for_finishes(library, publisher):
+    """These raised and left the series on Loading for good (#1775)."""
+    _make_stub(library)
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 0)
+    library.comicvine.fail = {"volume:%s" % SERIES: _series_without_issues(publisher)}
+
+    library.refresh()
+
+    assert library.series_row()["Status"] == "Active"
+    assert library.emit.call_args.args[:2] == ("refresh", "succeeded")
+
+
+def test_a_stub_series_recovers_after_a_rate_limited_refresh(library):
+    _make_stub(library)
+    library.comicvine.fail = {"volume:%s" % SERIES: RATE_LIMITED}
+    library.refresh()
+    assert library.series_row()["Status"] == "Active"
+    assert library.statuses() == {}
+
+    library.comicvine.fail = {}
+    library.refresh()
+
+    assert sum(library.statuses().values()) == 250
+
+
+def test_the_refresh_worker_reports_an_unexpected_error_with_its_traceback(library, monkeypatch):
+    def broken_refresh(*_args, **_kwargs):
+        return [][0]
+
+    logged = MagicMock()
+    monkeypatch.setattr(watchlist_refresh, "refresh_series_list", broken_refresh)
+    monkeypatch.setattr(watchlist_refresh.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(watchlist_refresh.logger, "error", logged)
+    maintenance = SimpleNamespace(
+        lease=lambda *_a, **_k: nullcontext(SimpleNamespace()), assert_lease_current=lambda _lease: None
+    )
+    commands = queue.Queue()
+    commands.put({"comicid": SERIES, "comicname": "Harbor Lights", "seriesyear": "2004"})
+    commands.put("exit")
+
+    watchlist_refresh.run_refresh_queue(commands, maintenance=maintenance)
+
+    message = logged.call_args.args[0]
+    assert SERIES in message
+    assert "in broken_refresh" in message
+    assert library.emit.call_args.args[:3] == ("refresh", "failed", SERIES)

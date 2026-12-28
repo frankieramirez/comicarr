@@ -98,6 +98,67 @@ def test_refresh_worker_survives_legacy_missing_year_payload(monkeypatch):
     ]
 
 
+class _RefreshClock:
+    """Runs refreshes that take ten seconds each; time passes only there and in waits."""
+
+    def __init__(self, monkeypatch):
+        self.now = 1000.0
+        self.spans = []
+        monkeypatch.setattr(runtime.current(), "last_refresh_ended", None)
+        monkeypatch.setattr(watchlist_refresh, "time", self)
+        monkeypatch.setattr(watchlist_refresh, "refresh_series_list", self._refresh)
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def _refresh(self, comic_ids, calledfrom=None):
+        started = self.now
+        self.now += 10
+        self.spans.append((started, self.now))
+        if comic_ids == ["broken"]:
+            raise RuntimeError("metadata provider failed")
+
+    def work(self, *comic_ids):
+        """One worker's life: these refreshes, then retirement."""
+        commands = queue.Queue()
+        for comic_id in comic_ids:
+            commands.put({"comicid": comic_id, "comicname": "Series"})
+        commands.put("exit")
+        watchlist_refresh.run_refresh_queue(commands, maintenance=_OpenMaintenance())
+
+
+def test_a_single_refresh_starts_at_once(monkeypatch):
+    clock = _RefreshClock(monkeypatch)
+
+    clock.work("1")
+
+    assert clock.spans == [(1000, 1010)]
+
+
+def test_refreshes_in_a_batch_keep_three_seconds_between_them(monkeypatch):
+    clock = _RefreshClock(monkeypatch)
+
+    clock.work("1", "broken", "3")
+
+    assert clock.spans == [(1000, 1010), (1013, 1023), (1026, 1036)]
+
+
+def test_a_new_worker_keeps_the_distance_to_the_last_refresh(monkeypatch):
+    """An idle worker retires after a second, so a click right after a refresh starts a new one."""
+    clock = _RefreshClock(monkeypatch)
+
+    clock.work("1")
+    clock.now += 1
+    clock.work("2")
+    clock.now += 60
+    clock.work("3")
+
+    assert clock.spans == [(1000, 1010), (1013, 1023), (1083, 1093)]
+
+
 def test_idle_refresh_worker_cannot_retire_across_concurrent_enqueue():
     refresh_queue = queue.Queue()
     started = threading.Event()

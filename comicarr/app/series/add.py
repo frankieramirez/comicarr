@@ -17,6 +17,8 @@ all moved from ``comicarr/importer.py`` (#1463, #1464).
 The three worker queues are the mass-add queue (``queue_series_adds``), the
 issue-want queue that the mass-add worker drains after its adds
 (``queue_issue_wants``), and the refresh queue (``refresh_series``).
+A library import (``queue_library_import``) waits in the run ledger and is
+drained by the mass-add worker when it has nothing else to do.
 """
 
 from __future__ import annotations
@@ -89,11 +91,11 @@ def reload_series(comic_id: str, mismatch: Any = None, **legacy_kwargs: Any) -> 
     return comic_add.add_comic(comic_id, mismatch, **legacy_kwargs)
 
 
-def store_issue_rows(issuedata: Any, *, nostatus: Any, serieslast_updated: str | None = None) -> Any:
+def store_issue_rows(issuedata: Any, *, nostatus: Any, serieslast_updated: str | None = None, conn: Any = None) -> Any:
     """Write a refreshed series' issue rows, through ``comic_add.store_issue_rows``."""
     from comicarr.app.series import comic_add
 
-    return comic_add.store_issue_rows(issuedata, nostatus=nostatus, serieslast_updated=serieslast_updated)
+    return comic_add.store_issue_rows(issuedata, nostatus=nostatus, serieslast_updated=serieslast_updated, conn=conn)
 
 
 def add_manual_annual(**legacy_kwargs: Any) -> Any:
@@ -119,6 +121,18 @@ def queue_series_adds(series: Sequence[Mapping[str, Any]]) -> None:
     from comicarr.app.series import add_workers
 
     add_workers.queue_series_adds(list(series))
+
+
+def queue_library_import(series: Sequence[Mapping[str, Any]]) -> None:
+    """Record the series a library import picked and add them in the background.
+
+    Each dict carries ``comicid``, ``comicname`` and ``seriesyear``. Raises when
+    they cannot be recorded, in which case none is queued. Delegates to
+    ``add_workers.queue_library_import``.
+    """
+    from comicarr.app.series import add_workers
+
+    add_workers.queue_library_import(list(series))
 
 
 def queue_issue_wants(issue_ids: Sequence[str]) -> None:

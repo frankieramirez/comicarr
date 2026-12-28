@@ -368,6 +368,10 @@ msgstr "{action}…"
 msgid "{activeSeries, plural, one {# series} other {# series}}"
 msgstr "{activeSeries, plural, one {# serie} other {# series}}"
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "{added, plural, one {# series added} other {# series added}}"
+msgstr "{added, plural, one {# serie añadida} other {# series añadidas}}"
+
 #: src/components/activity/timeline/sentences.ts
 msgid "{added, plural, one {Added {label} — # issue} other {Added {label} — # issues}}"
 msgstr "{added, plural, one {Se añadió {label} — # número} other {Se añadió {label} — # números}}"
@@ -643,6 +647,10 @@ msgstr "{estimated, plural, one {MangaDex no indica los capítulos de # volumen,
 #: src/components/activity/timeline/attentionStage.ts
 msgid "{failed, plural, one {“{verb}” did not work for # issue.} other {“{verb}” did not work for # issues.}}"
 msgstr "{failed, plural, one {«{verb}» no funcionó para # número.} other {«{verb}» no funcionó para # números.}}"
+
+#: src/components/import/LibraryImportStatus.tsx
+msgid "{failed, plural, one {# series could not be added} other {# series could not be added}}"
+msgstr "{failed, plural, one {No se pudo añadir # serie} other {No se pudieron añadir # series}}"
 
 #: src/components/activity/health/HealthView.tsx
 msgid "{failing} of {length} failing"
@@ -1092,6 +1100,10 @@ msgstr "{start}–{end} de {total}"
 msgid "{startIndex}–{endIndex} of {total}"
 msgstr "{startIndex}–{endIndex} de {total}"
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "{stopped, plural, one {# series stopped} other {# series stopped}}"
+msgstr "{stopped, plural, one {# serie detenida} other {# series detenidas}}"
+
 #: src/components/storyarcs/ArcHeader.tsx
 msgid "{StoryArc} has been removed."
 msgstr "{StoryArc} se ha eliminado."
@@ -1142,6 +1154,10 @@ msgstr "{volumesOwned} de {volumesTotal}"
 #: src/components/series/SeriesRowPopovers.tsx
 msgid "{volumesOwned} of {volumesTotal} volumes, {chapterFiles} chapter files"
 msgstr "{volumesOwned} de {volumesTotal} volúmenes, {chapterFiles} archivos de capítulo"
+
+#: src/components/import/LibraryImportStatus.tsx
+msgid "{waiting, plural, one {Importing in the background, # series left. You can leave this page.} other {Importing in the background, # series left. You can leave this page.}}"
+msgstr "{waiting, plural, one {Importando en segundo plano, queda # serie. Puedes salir de esta página.} other {Importando en segundo plano, quedan # series. Puedes salir de esta página.}}"
 
 #: src/components/dashboard/LibraryHighlights.tsx
 #: src/pages/SeriesDetailPage.tsx
@@ -1557,6 +1573,10 @@ msgstr "Se añadió el arco {label}"
 msgid "Added unmonitored. No downloads will start. Files stay pending until metadata and every issue are matched."
 msgstr "Añadida sin seguimiento. No se iniciará ninguna descarga. Los archivos quedan pendientes hasta que se emparejen los metadatos y todos los números."
 
+#: src/pages/ActivityPage.tsx
+msgid "Adding"
+msgstr "Añadiendo"
+
 #: src/components/releases/IndustryReleasesView.tsx
 msgid "Adding {COMIC}"
 msgstr "Añadiendo {COMIC}"
@@ -1693,6 +1713,10 @@ msgstr "Todas las líneas"
 #: src/lib/healthRows.ts
 msgid "All responding"
 msgstr "Todos responden"
+
+#: src/pages/SearchPage.tsx
+msgid "All results are read."
+msgstr "Se han leído todos los resultados."
 
 #: src/pages/SeriesDetailPage.tsx
 msgid "Allow packs"
@@ -1942,6 +1966,10 @@ msgstr "Pregunta sobre tu biblioteca o suelta una portada para identificarla"
 #: src/pages/DashboardPage.tsx
 msgid "Ask Comicarr"
 msgstr "Preguntar a Comicarr"
+
+#: src/components/settings/SearchTab.tsx
+msgid "At 60, the first few hundred searches of each indexer are only 5 seconds apart; any other value is always kept."
+msgstr "Con 60, los primeros cientos de búsquedas de cada indexador se hacen con solo 5 segundos de diferencia; cualquier otro valor se respeta siempre."
 
 #: src/pages/SettingsPage.tsx
 msgid "At least one content source (Comics or Manga) must be enabled"
@@ -2741,6 +2769,10 @@ msgstr "Comicarr tuvo un problema al mostrar esta página. Recarga para volver a
 msgid "Comicarr returned the existing handoff outcome."
 msgstr "Comicarr devolvió el resultado de entrega existente."
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "Comicarr stopped several times while adding this series."
+msgstr "Comicarr se detuvo varias veces al añadir esta serie."
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "Comicarr stops tracking it. Files on disk are untouched."
 msgstr "Comicarr deja de seguirla. Los archivos en disco no se tocan."
@@ -3059,6 +3091,10 @@ msgstr "Copiar resultados"
 #: src/components/settings/ApiTab.tsx
 msgid "Copy to clipboard"
 msgstr "Copiar al portapapeles"
+
+#: src/components/import/LibraryImportStatus.tsx
+msgid "Could not change the import: {error}"
+msgstr "No se pudo cambiar la importación: {error}"
 
 #: src/components/settings/AboutTab.tsx
 msgid "Could not check for updates"
@@ -4729,6 +4765,10 @@ msgstr "La importación falló: {error}"
 msgid "Import file operation"
 msgstr "Operación de archivos de importación"
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "Import finished"
+msgstr "Importación finalizada"
+
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Import folder"
 msgstr "Carpeta de importación"
@@ -4761,18 +4801,6 @@ msgstr "Importar mi biblioteca y mis ajustes."
 #: src/components/import/LibraryScanResults.tsx
 msgid "Import Selected ({count})"
 msgstr "Importar seleccionados ({count})"
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} {type} series. The library has been refreshed."
-msgstr "Se importaron {imported} series de {type}. La biblioteca se ha actualizado."
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} comic series"
-msgstr "Se importaron {imported} series de cómic"
-
-#: src/components/import/LibraryScanSection.tsx
-msgid "Imported {imported} manga series"
-msgstr "Se importaron {imported} series de manga"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Imported {label}"
@@ -6555,6 +6583,10 @@ msgstr "Aún no ha pasado nada"
 msgid "Nothing here yet"
 msgstr "Aún no hay nada aquí"
 
+#: src/pages/SeriesDetailPage.tsx
+msgid "Nothing here yet. If the list does not fill in within a few minutes, refresh the series."
+msgstr ""
+
 #: src/components/settings/LogsTab.tsx
 msgid "Nothing in {fileName} yet."
 msgstr "Aún no hay nada en {fileName}."
@@ -7228,6 +7260,14 @@ msgstr "Reintento de entrega a la cola completado"
 msgid "Queued"
 msgstr "En cola"
 
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} comic series to import"
+msgstr "{queued} series de cómic en cola para importar"
+
+#: src/components/import/LibraryScanSection.tsx
+msgid "Queued {queued} manga series to import"
+msgstr "{queued} series de manga en cola para importar"
+
 #: src/pages/ActivityPage.tsx
 msgid "Queued and downloading direct downloads will appear here; failures stay visible for review."
 msgstr "Las descargas directas en cola y en curso aparecerán aquí; los fallos siguen visibles para revisarlos."
@@ -7753,6 +7793,10 @@ msgstr "Reintentar {label}"
 #: src/pages/ReleasesPage.tsx
 msgid "Retry after fixing the pull source connection."
 msgstr "Reinténtalo después de arreglar la conexión con la fuente de la lista de lanzamientos."
+
+#: src/components/import/LibraryImportStatus.tsx
+msgid "Retry failed"
+msgstr "Reintentar las fallidas"
 
 #: src/components/releases/MyReleasesView.tsx
 msgid "Retry failed: {error}"
@@ -8534,6 +8578,10 @@ msgstr "Ver todo"
 msgid "See all {total} →"
 msgstr "Ver los {total} →"
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "See each series in Activity"
+msgstr "Ver cada serie en Actividad"
+
 #: src/lib/updateGuidance.ts
 msgid "See the Release page for that version’s notes and packaging."
 msgstr "Consulta la página de la versión para ver sus notas y paquetes."
@@ -8862,6 +8910,10 @@ msgstr "Mostrar el mensaje completo"
 msgid "Show the whole week"
 msgstr "Mostrar la semana completa"
 
+#: src/pages/SearchPage.tsx
+msgid "Show them in order"
+msgstr "Mostrarlos en orden"
+
 #: src/components/settings/InterfaceTab.tsx
 msgid "Show your library's covers behind the sign-in form. Anyone who can reach the sign-in page sees them. Series rated adult are always left out; unrated series can appear."
 msgstr "Muestra las portadas de tu biblioteca detrás del formulario de inicio de sesión. Cualquiera que pueda llegar a la página de inicio de sesión las verá. Las series para adultos siempre se excluyen; las series sin clasificar pueden aparecer."
@@ -9000,6 +9052,14 @@ msgstr "Ordenar resultados"
 msgid "sort: <0>{sortLabel}</0>"
 msgstr "orden: <0>{sortLabel}</0>"
 
+#: src/pages/SearchPage.tsx
+msgid "Sorted among the {read} of {total} results read so far."
+msgstr "Ordenado entre los {read} de {total} resultados leídos hasta ahora."
+
+#: src/pages/SearchPage.tsx
+msgid "Sorted among the {read} of {total} results that were read. {reason}"
+msgstr "Ordenado entre los {read} de {total} resultados que se leyeron. {reason}"
+
 #: src/components/ai-elements/attachments.tsx
 msgid "Source"
 msgstr "Origen"
@@ -9072,6 +9132,10 @@ msgstr "Detener"
 #: src/pages/ActivityPage.tsx
 msgid "Stop {label}"
 msgstr "Detener {label}"
+
+#: src/components/import/LibraryImportStatus.tsx
+msgid "Stop import"
+msgstr "Detener importación"
 
 #: src/components/ai/ChatComposer.tsx
 msgid "Stop response"
@@ -9280,6 +9344,10 @@ msgstr "El parámetro <0>i=</0> de la URL RSS de este indexador. Déjalo en 1 sa
 msgid "The action could not be applied."
 msgstr "No se pudo aplicar la acción."
 
+#: src/components/import/LibraryImportStatus.tsx
+msgid "The add did not finish. See the server log for details."
+msgstr "La serie no se terminó de añadir. Consulta el registro del servidor."
+
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "The address Comicarr can reach, including the port and any URL base."
 msgstr "La dirección a la que puede llegar Comicarr, con el puerto y la base de la URL si la hay."
@@ -9392,6 +9460,10 @@ msgstr "el descargador rechazó el envío"
 msgid "the file carries no usable metadata"
 msgstr "el archivo no tiene metadatos utilizables"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "the file is a RAR archive named .cbz — rename it to .cbr to tag it"
+msgstr "el archivo es un RAR con extensión .cbz — cámbiala a .cbr para etiquetarlo"
+
 #: src/lib/importPick.ts
 msgid "The files name {years}, but {series} started in {year}. Files often carry the issue's cover year, so check it's the right volume."
 msgstr "Los archivos indican {years}, pero {series} empezó en {year}. Los archivos suelen llevar el año de portada del número, así que comprueba que sea el volumen correcto."
@@ -9427,6 +9499,10 @@ msgstr "La última búsqueda no encontró nada para este número."
 #: src/components/activity/timeline/sentences.ts
 msgid "the metadata couldn't be written to the file"
 msgstr "no se pudieron escribir los metadatos en el archivo"
+
+#: src/components/import/LibraryImportStatus.tsx
+msgid "The metadata provider did not return this series."
+msgstr "El proveedor de metadatos no devolvió esta serie."
 
 #: src/components/queue/WantedPacingBanner.tsx
 msgid "The next round starts when the feeds bring something new. {fresh}"
@@ -10096,6 +10172,10 @@ msgstr "Comprobación de actualizaciones"
 #: src/components/ai/ChatActionCard.tsx
 msgid "Update failed"
 msgstr "La actualización falló"
+
+#: src/pages/SearchPage.tsx
+msgid "Update list"
+msgstr "Actualizar lista"
 
 #: src/lib/updateStatus.ts
 msgid "Update status is unavailable"

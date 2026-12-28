@@ -37,6 +37,7 @@ def test_bucket_of_reads_the_latest_search_state():
     assert wanted_groups.bucket_of(None) == "queued"
     assert wanted_groups.bucket_of({"state": "running"}) == "searching"
     assert wanted_groups.bucket_of({"state": "no_match"}) == "not_found"
+    assert wanted_groups.bucket_of({"state": "blocked"}) == "queued"
     assert wanted_groups.bucket_of({"state": "succeeded"}) == "queued"
 
 

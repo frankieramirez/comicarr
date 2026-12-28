@@ -1810,7 +1810,7 @@ class FileChecker(object):
             from comicarr.app.core.tables import issues, snatched
 
             stmt = (
-                select(snatched.c.crc, issues.c.IssueID)
+                select(snatched.c.crc)
                 .select_from(snatched.join(issues, snatched.c.IssueID == issues.c.IssueID))
                 .where(
                     and_(
@@ -1828,8 +1828,7 @@ class FileChecker(object):
                         ),
                     )
                 )
-                .group_by(snatched.c.crc)
-                .order_by(snatched.c.DateAdded)
+                .distinct()
             )
             with db.get_engine().connect() as conn:
                 return set(conn.scalars(stmt))

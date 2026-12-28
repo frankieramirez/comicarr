@@ -620,6 +620,9 @@ _DEFAULT_PROBES = {
     "torrent": _probe_torrent,
     "rtorrent": _probe_torrent,
     "deluge": _probe_torrent,
+    "qbittorrent": _probe_torrent,
+    "transmission": _probe_torrent,
+    "utorrent": _probe_torrent,
     "nzb": _probe_nzb,
     "sab": _sab_history_or_queue,
     "sabnzbd": _sab_history_or_queue,
@@ -650,6 +653,11 @@ def _resolve_downloader(row, payload=None):
     if row.get("hash"):
         return "torrent"
     return "nzb"
+
+
+def asks_download_client(row):
+    """Whether classifying this row asks a torrent or usenet client."""
+    return str(_resolve_downloader(row)).lower() != "ddl"
 
 
 def classify_details(row, probes=None, payload=None, keep_history=False):
