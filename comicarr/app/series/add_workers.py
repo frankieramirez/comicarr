@@ -17,6 +17,7 @@ Moved from ``comicarr/importer.py`` (#1464). ``queue_series_adds`` was
 """
 
 import collections
+import contextlib
 import datetime
 import re
 import threading
@@ -47,10 +48,40 @@ def _set_mass_refresh_pool(ctx, pool):
     (ctx if ctx is not None else runtime.current()).mass_refresh_pool = pool
 
 
+_ADD_PAUSE_SECONDS = 3
+
+
+def _pause_between_adds():
+    """Keep adds apart. The first one after a quiet time has nothing to wait for."""
+    ended = runtime.current().last_series_add_ended
+    if ended is not None:
+        time.sleep(max(0, ended + _ADD_PAUSE_SECONDS - time.monotonic()))
+
+
+@contextlib.contextmanager
+def _adding(comicid):
+    """Name the series being added while it runs, see ``is_being_added``."""
+    ctx = runtime.current()
+    ctx.series_being_added = re.sub("^4050-", "", str(comicid))
+    try:
+        yield
+    finally:
+        ctx.series_being_added = None
+        ctx.last_series_add_ended = time.monotonic()
+
+
+def is_being_added(comicid):
+    """True while the mass-add worker is on this series.
+
+    A refresh or a delete now would work on the rows the add is still writing.
+    """
+    return runtime.current().series_being_added == str(comicid)
+
+
 def run_mass_add_queue(seriesQueue, issueWantQueue):
     while True:
         if seriesQueue.qsize() >= 1:
-            time.sleep(3)
+            _pause_between_adds()
             item = seriesQueue.get(True)
             if item == "exit":
                 break
@@ -75,11 +106,14 @@ def run_mass_add_queue(seriesQueue, issueWantQueue):
                     add_kwargs["suppress_addall"] = item["suppress_addall"]
                 if item.get("location"):
                     add_kwargs["location"] = item["location"]
-                comic_add.add_comic(item["comicid"], **add_kwargs)
-                if item.get("want"):
-                    # Riding on the add item keeps the want behind its add with
-                    # no second queue for the worker to retire past.
-                    comic_add.mark_series_wanted(re.sub("^4050-", "", str(item["comicid"])))
+                if item.get("announce"):
+                    add_kwargs["announce"] = True
+                with _adding(item["comicid"]):
+                    comic_add.add_comic(item["comicid"], **add_kwargs)
+                    if item.get("want"):
+                        # Riding on the add item keeps the want behind its add with
+                        # no second queue for the worker to retire past.
+                        comic_add.mark_series_wanted(re.sub("^4050-", "", str(item["comicid"])))
             except Exception as e:
                 logger.error("[MASS-ADD] Failed adding %s: %s" % (item["comicid"], e))
                 emit_add_activity("failed", item["comicid"], comicname=item.get("comicname"), reason_detail=str(e))
@@ -160,7 +194,8 @@ def _add_library_import(item):
     logger.info("[MASS-ADD] Now adding %s [%s] from a library import" % (name, comicid))
     failure = None
     try:
-        result = comic_add.add_comic(comicid)
+        with _adding(comicid):
+            result = comic_add.add_comic(comicid)
         status = result.get("status") if isinstance(result, dict) else None
         if status != "complete":
             error = status and result.get("error")

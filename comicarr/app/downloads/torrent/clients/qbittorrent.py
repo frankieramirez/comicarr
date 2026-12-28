@@ -24,6 +24,11 @@ from comicarr.app.downloads.torrent.contracts import connection_failure
 # every download rather than failing one probe.
 DEFAULT_TIMEOUT = 30
 
+# After an add, ask for the torrent's files every ADD_POLL seconds, at most
+# ADD_CHECKS times. A magnet has no files until its metadata arrives.
+ADD_POLL = 0.25
+ADD_CHECKS = 20
+
 
 def Client(host):
     """Build an API client for ``host``; it does not contact qBittorrent yet."""
@@ -103,6 +108,28 @@ class TorrentClient(object):
             logger.info("Successfully located information for torrent")
             return torrent_info
 
+    def _wait_for_files(self, hash):
+        """Wait until qBittorrent lists the files of the torrent it was just given, about five seconds at most."""
+        deadline = time.monotonic() + ADD_POLL * ADD_CHECKS
+        for _ in range(ADD_CHECKS):
+            time.sleep(ADD_POLL)
+            if time.monotonic() >= deadline:
+                return
+            try:
+                if self.torrent_files(hash):
+                    return
+            except qbittorrentapi.NotFound404Error:
+                pass
+            except Exception as e:
+                # Do not keep asking: each question with a refused login is another
+                # failed login, and qBittorrent bans an address after a few.
+                logger.fdebug("qBittorrent did not list the files of %s: %s" % (hash, e))
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise
+                time.sleep(left)
+                return
+
     def load_torrent(self, filepath, comicid=None):
         from comicarr.app.downloads.torrent_routing import qbittorrent_destination
 
@@ -174,7 +201,7 @@ class TorrentClient(object):
             logger.info("Client default add action selected. Doing nothing.")
 
         try:
-            time.sleep(5)
+            self._wait_for_files(hash)
             tinfo = self.get_torrent(hash)
         except Exception as e:
             logger.warning("Torrent was not added! Please check logs")

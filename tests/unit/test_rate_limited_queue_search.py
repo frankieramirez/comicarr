@@ -28,12 +28,17 @@ from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import comics, issues, metadata
 from comicarr.app.search import engine as search
-from comicarr.app.search import failures, search_history, service
+from comicarr.app.search import failures, fast_start, search_history, service
 from comicarr.app.search.commands import SearchCommand, enqueue_search_commands
 
 RETRY_AFTER = 3600
 EMPTY = b'<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>'
 DAILY_LIMIT = b'<?xml version="1.0"?><error code="910" description="API limit"/>'
+
+
+def _error(code, description=None):
+    text = "" if description is None else ' description="%s"' % description
+    return (200, ('<?xml version="1.0"?><error code="%s"%s/>' % (code, text)).encode())
 
 
 class Config:
@@ -80,6 +85,7 @@ def world(tmp_path, monkeypatch):
         monkeypatch.setattr(runtime.current(), name, value, raising=False)
     monkeypatch.setattr(search, "_indexer_cooldowns", {})
     monkeypatch.setattr(failures, "_unreachable", {})
+    monkeypatch.setattr(fast_start, "_paces", {})
     monkeypatch.setattr(
         service, "filers", types.SimpleNamespace(FileHandlers=lambda **_: types.SimpleNamespace(walk_the_walk=_no_file))
     )
@@ -90,6 +96,8 @@ def world(tmp_path, monkeypatch):
         host = urlparse(url).hostname
         state.calls.append(host)
         answer = state.answers[host]
+        if isinstance(answer, list):
+            answer = answer.pop(0) if len(answer) > 1 else answer[0]
         if isinstance(answer, Exception):
             raise answer
         response = requests.Response()
@@ -147,8 +155,9 @@ def world(tmp_path, monkeypatch):
             work_queue=work,
             ledger=ledger,
         )
-        work.put("exit")
-        service.search_queue(work, ledger=ledger)
+        while not work.empty():
+            work.put("exit")
+            service.search_queue(work, ledger=ledger)
         return [ledger.get_item(run_id, "issue", "i%s" % n) for n in (1, 2, 3)]
 
     state.use, state.run = use, run
@@ -227,9 +236,201 @@ def test_a_daily_limit_answer_is_a_rate_limit(world):
     assert _states(world.run("daily")) == ["blocked"] * 3
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _error(500, "Request limit reached"),
+        _error(500, "Request limit reached (101/100)"),
+        _error(500, "You have reached the daily API limit"),
+        _error(500),
+        _error(429, "Too Many Requests"),
+    ],
+)
+def test_a_request_limit_in_the_body_is_a_rate_limit(world, answer):
+    world.use(one=answer)
+
+    items = world.run("limit")
+
+    assert _states(items) == ["blocked"] * 3
+    assert {item["reason"] for item in items} == {search.RATE_LIMITED_REASON}
+
+
+def test_a_request_limit_without_retry_after_does_not_use_up_the_queue(world):
+    """The searches after the one that was refused still ask, so they find the limit lifted."""
+    world.use(one=_error(500, "Request limit reached"))
+    assert _states(world.run("limited")) == ["blocked"] * 3
+
+    asked = len(world.calls) // 3
+    world.use(one=[_error(500, "Request limit reached")] * asked + [NOTHING])
+
+    assert _states(world.run("lifted")) == ["blocked", "no_match", "no_match"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _error(501, "Download limit reached"),
+        _error(500, "Download limit reached"),
+        _error(500, "Daily API grab limit reached"),
+        _error(500, "Internal server error"),
+        _error(500, "Time limit exceeded"),
+        _error(100, "Incorrect user credentials"),
+        _error(201, "Incorrect parameter: request limit"),
+        _error(900, "Unknown error"),
+    ],
+)
+def test_other_errors_in_the_body_do_not_stop_searches(world, answer):
+    world.use(one=answer)
+
+    assert _states(world.run("error")) == ["no_match"] * 3
+    assert world.calls.count("one.example") >= 3
+
+
+@pytest.fixture
+def paced(world, monkeypatch):
+    """The default search delay, and a clock that every sleep moves on."""
+
+    def sleep(seconds):
+        world.sleeps.append(seconds)
+        world.clock += seconds
+
+    monkeypatch.setattr(search.time, "sleep", sleep)
+    monkeypatch.setattr(search.time, "time", lambda: 1_700_000_000 + world.clock)
+    start = world.use
+
+    def use(**answers):
+        start(**answers)
+        runtime.current().config.SEARCH_DELAY = 60
+
+    world.use = use
+    return world
+
+
+def _allows(world, host, count, per, refusal):
+    """An indexer that answers *count* searches in *per* seconds and refuses the rest."""
+    answered = []
+    refused = []
+    get = search.get_http_session().get
+
+    def limited(url, **kwargs):
+        response = get(url, **kwargs)
+        if urlparse(url).hostname != host:
+            return response
+        if len([at for at in answered if at > world.clock - per]) < count:
+            answered.append(world.clock)
+        else:
+            refused.append(world.clock)
+            response.status_code, response._content = refusal
+        return response
+
+    return types.SimpleNamespace(get=limited), answered, refused
+
+
+@pytest.mark.parametrize("refusal", [LIMITED, _error(500, "Request limit reached")])
+@pytest.mark.parametrize("others", [{}, {"two": NOTHING}])
+def test_a_limit_that_the_fast_start_met_costs_no_search(paced, monkeypatch, refusal, others):
+    paced.use(one=NOTHING, **others)
+    session, answered, refused = _allows(paced, "one.example", 4, 250, refusal)
+    monkeypatch.setattr(search, "get_http_session", lambda **_kwargs: session)
+
+    items = paced.run("fast")
+
+    # The same searches as with an indexer that has no limit, and none faster after the refusal.
+    assert _states(items) == ["no_match"] * 3
+    assert refused
+    after = [at for at in answered + refused if at >= refused[0]]
+    assert all(later - earlier >= 60 for earlier, later in zip(sorted(after), sorted(after)[1:]))
+    # A refusal costs the search it hit one more turn; the others wait and do not ask anybody.
+    assert sum(item["attempt_count"] for item in items) == 3 + len(refused)
+
+
+def test_a_search_that_outlasts_the_wait_is_searched_again_too(paced, monkeypatch):
+    """Another provider can keep one search busy for longer than the limit lasts."""
+    paced.use(one=[NOTHING, NOTHING, LIMITED, NOTHING], two=NOTHING)
+    get = search.get_http_session().get
+
+    def slow_second(url, **kwargs):
+        if urlparse(url).hostname == "two.example":
+            paced.clock += 200
+        response = get(url, **kwargs)
+        response.headers.pop("Retry-After", None)
+        return response
+
+    monkeypatch.setattr(search, "get_http_session", lambda **_kwargs: types.SimpleNamespace(get=slow_second))
+
+    items = paced.run("slow")
+
+    assert _states(items) == ["no_match"] * 3
+    assert sum(item["attempt_count"] for item in items) == 4
+
+
+def test_a_backlog_starts_fast_and_asks_the_same_as_before(paced):
+    paced.use(one=NOTHING, two=NOTHING)
+    paced.run("fast")
+    fast, fast_calls = paced.clock, list(paced.calls)
+
+    fast_start._paces.clear()
+    paced.use(one=NOTHING, two=NOTHING)
+    began = paced.clock
+    runtime.current().config.SEARCH_DELAY = 61
+    paced.run("steady")
+
+    assert paced.calls == fast_calls
+    assert (fast - 1000) * 5 < paced.clock - began
+
+
+def test_a_daily_limit_does_not_hold_the_queue(paced):
+    """Its Retry-After is hours away, and at the search delay it would be too."""
+    paced.use(one=(429, b""), two=NOTHING)
+
+    assert _states(paced.run("daily")) == ["no_match"] * 3
+    assert paced.calls.count("one.example") == 1
+    assert paced.ledger.get_item("daily", "issue", "i1")["attempt_count"] == 1
+
+
+@pytest.mark.parametrize("answer", [(503, b""), _error(910, "API limit"), _error(900, "Unknown error")])
+def test_an_indexer_that_errors_gets_the_search_delay_back(paced, answer):
+    paced.use(one=[NOTHING, NOTHING, answer, NOTHING])
+    paced.run("errors")
+
+    assert next(iter(fast_start._paces.values())).steady_until > paced.clock + 80000
+
+
 def test_the_issue_page_keeps_the_last_search_that_reached_an_indexer(world):
     world.use(one=LIMITED)
 
     world.run("limited")
 
     assert search_history.read("i2") is None
+
+
+REFUSED = requests.exceptions.ConnectionError("Connection refused")
+
+
+def test_a_search_that_no_indexer_may_answer_is_blocked_once_not_no_match(world):
+    """The RSS check blocks an indexer under its own name, and the queue then skips it."""
+    world.use(one=NOTHING, two=NOTHING)
+    service.disable_provider("one.example", "down")
+
+    assert _states(world.run("one-left")) == ["no_match"] * 3
+    assert set(world.calls) == {"two.example"}
+    saved = search_history.read("i2")
+
+    service.disable_provider("two.example", "down")
+    items = world.run("none-left")
+
+    assert _states(items) == ["blocked"] * 3
+    assert {item["reason"] for item in items} == {search.PROVIDERS_BLOCKED_REASON}
+    assert [item["attempt_count"] for item in items] == [1, 1, 1]
+    assert world.calls == []
+    assert search_history.read("i2") == saved
+
+
+def test_queued_searches_ask_a_dead_indexer_again_as_before(world):
+    world.use(one=REFUSED, two=NOTHING)
+    world.run("refused")
+    assert [entry["site"] for entry in runtime.current().provider_blocklist] == ["one.example (newznab)"]
+    failures.clear()
+
+    assert _states(world.run("later")) == ["no_match"] * 3
+    assert world.calls.count("one.example") == 1

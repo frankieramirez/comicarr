@@ -75,6 +75,7 @@ export default function DiscoverPage() {
       } catch {
         return;
       }
+      if (detail.status === "started") return;
       const recommendation = pending.get(detail.comicid);
       if (!recommendation) return;
       pending.delete(detail.comicid);

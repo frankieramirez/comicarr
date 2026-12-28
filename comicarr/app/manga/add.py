@@ -68,25 +68,26 @@ def _upsert_placeholder_manga_chapters(mangaid, manga_name, last_chapter):
             existing_chapters.add(int_issue_number)
 
     created = 0
-    for chapter_number in range(1, max(last_chapter, 0) + 1):
-        chapter_number_str = str(chapter_number)
-        if configured.issuedigits(chapter_number_str) in existing_chapters:
-            continue
+    with db.UpsertBatch("issues") as batch:
+        for chapter_number in range(1, max(last_chapter, 0) + 1):
+            chapter_number_str = str(chapter_number)
+            if configured.issuedigits(chapter_number_str) in existing_chapters:
+                continue
 
-        placeholder_id = "%s-ch%s" % (mangaid, chapter_number_str)
-        placeholder_values = {
-            "IssueID": placeholder_id,
-            "ComicID": mangaid,
-            "ComicName": manga_name,
-            "Issue_Number": chapter_number_str,
-            "IssueName": "Chapter %s" % chapter_number_str,
-            "Status": "Skipped",
-            "Int_IssueNumber": configured.issuedigits(chapter_number_str),
-            "ChapterNumber": chapter_number_str,
-            "DateAdded": common_dates.now(),
-        }
-        db.upsert("issues", placeholder_values, {"IssueID": placeholder_id})
-        created += 1
+            placeholder_id = "%s-ch%s" % (mangaid, chapter_number_str)
+            placeholder_values = {
+                "IssueID": placeholder_id,
+                "ComicID": mangaid,
+                "ComicName": manga_name,
+                "Issue_Number": chapter_number_str,
+                "IssueName": "Chapter %s" % chapter_number_str,
+                "Status": "Skipped",
+                "Int_IssueNumber": configured.issuedigits(chapter_number_str),
+                "ChapterNumber": chapter_number_str,
+                "DateAdded": common_dates.now(),
+            }
+            batch.add(placeholder_values, {"IssueID": placeholder_id})
+            created += 1
 
     return created, len(rows or ()) + created
 
@@ -169,59 +170,60 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
         chapters = mangadex.get_all_chapters(mdex_id)
 
         if chapters:
-            for chapter in chapters:
-                chapter_num = chapter.get("chapter")
-                if chapter_num is None:
-                    continue
+            with db.UpsertBatch("issues") as batch:
+                for chapter in chapters:
+                    chapter_num = chapter.get("chapter")
+                    if chapter_num is None:
+                        continue
 
-                issue_id = "%s-ch%s" % (mangaid, chapter_num)
+                    issue_id = "%s-ch%s" % (mangaid, chapter_num)
 
-                release_date = (
-                    chapter.get("release_date") or chapter.get("publish_at", "")[:10]
-                    if chapter.get("publish_at")
-                    else None
-                )
+                    release_date = (
+                        chapter.get("release_date") or chapter.get("publish_at", "")[:10]
+                        if chapter.get("publish_at")
+                        else None
+                    )
 
-                issue_values = {
-                    "IssueID": issue_id,
-                    "ComicID": mangaid,
-                    "ComicName": manga_name,
-                    "Issue_Number": str(chapter_num),
-                    "IssueName": chapter.get("title") or ("Chapter %s" % chapter_num),
-                    "ReleaseDate": release_date,
-                    "IssueDate": release_date,
-                    "Int_IssueNumber": configured.issuedigits(chapter_num),
-                    "ChapterNumber": str(chapter_num),
-                    "VolumeNumber": str(chapter.get("volume")) if chapter.get("volume") else None,
-                }
-                if issue_id not in existing_issue_ids:
-                    issue_status = "Skipped"
-                    if runtime.current().config.AUTOWANT_ALL:
-                        issue_status = "Wanted"
-                    issue_values["Status"] = issue_status
-                    issue_values["DateAdded"] = common_dates.now()
+                    issue_values = {
+                        "IssueID": issue_id,
+                        "ComicID": mangaid,
+                        "ComicName": manga_name,
+                        "Issue_Number": str(chapter_num),
+                        "IssueName": chapter.get("title") or ("Chapter %s" % chapter_num),
+                        "ReleaseDate": release_date,
+                        "IssueDate": release_date,
+                        "Int_IssueNumber": configured.issuedigits(chapter_num),
+                        "ChapterNumber": str(chapter_num),
+                        "VolumeNumber": str(chapter.get("volume")) if chapter.get("volume") else None,
+                    }
+                    if issue_id not in existing_issue_ids:
+                        issue_status = "Skipped"
+                        if runtime.current().config.AUTOWANT_ALL:
+                            issue_status = "Wanted"
+                        issue_values["Status"] = issue_status
+                        issue_values["DateAdded"] = common_dates.now()
 
-                db.upsert("issues", issue_values, {"IssueID": issue_id})
-                fetched_issue_ids.add(issue_id)
-                issue_count += 1
+                    batch.add(issue_values, {"IssueID": issue_id})
+                    fetched_issue_ids.add(issue_id)
+                    issue_count += 1
 
-                try:
-                    chapter_float = float(chapter_num)
-                    if latest_chapter is None:
-                        latest_chapter = chapter_num
-                        latest_date = release_date
-                    else:
-                        try:
-                            if chapter_float > float(latest_chapter):
-                                latest_chapter = chapter_num
-                                latest_date = release_date
-                        except ValueError:
+                    try:
+                        chapter_float = float(chapter_num)
+                        if latest_chapter is None:
                             latest_chapter = chapter_num
                             latest_date = release_date
-                except ValueError:
-                    if latest_chapter is None:
-                        latest_chapter = chapter_num
-                        latest_date = release_date
+                        else:
+                            try:
+                                if chapter_float > float(latest_chapter):
+                                    latest_chapter = chapter_num
+                                    latest_date = release_date
+                            except ValueError:
+                                latest_chapter = chapter_num
+                                latest_date = release_date
+                    except ValueError:
+                        if latest_chapter is None:
+                            latest_chapter = chapter_num
+                            latest_date = release_date
 
             logger.info("[MANGA-IMPORT] Added %d chapters for %s" % (issue_count, manga_name))
 
@@ -296,7 +298,7 @@ def _manga_series_folder(manga_dest, manga_name, manga_year):
     return formatted_path
 
 
-def add_mangadex(mangaid, imported=None, calledfrom=None, location=None):
+def add_mangadex(mangaid, imported=None, calledfrom=None, location=None, announce=False):
     """
     Add a manga from MangaDex to the database.
 
@@ -424,7 +426,12 @@ def add_mangadex(mangaid, imported=None, calledfrom=None, location=None):
     if alt_titles:
         comic_values["AlternateSearch"] = "##".join(alt_titles[:5])
 
+    # Stored once the cover is here: from ComicImageURL on, an open page would
+    # download the same cover a second time.
+    cover_values = {column: comic_values.pop(column) for column in ("ComicImage", "ComicImageURL")}
     db.upsert("comics", comic_values, controlValueDict)
+    if announce and dbmanga is None:
+        emit_add_activity("started", mangaid, comicname=manga_name)
 
     cover_url = manga.get("cover_url")
     if cover_url:
@@ -433,13 +440,12 @@ def add_mangadex(mangaid, imported=None, calledfrom=None, location=None):
             if covercheck["status"] == "retry":
                 logger.info("[MANGADEX] Retrying alternate cover image for: %s" % manga_name)
             elif covercheck["status"] == "success":
-                db.upsert(
-                    "comics",
-                    {"ComicImage": common_strings.replacetheslash(os.path.join("cache", str(mangaid) + ".jpg"))},
-                    controlValueDict,
+                cover_values["ComicImage"] = common_strings.replacetheslash(
+                    os.path.join("cache", str(mangaid) + ".jpg")
                 )
         except Exception as e:
             logger.warn("[MANGADEX] Failed to cache cover for %s: %s" % (manga_name, e))
+    db.upsert("comics", cover_values, controlValueDict)
 
     _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, None, controlValueDict)
 
@@ -451,7 +457,7 @@ def add_mangadex(mangaid, imported=None, calledfrom=None, location=None):
     return {"status": "complete", "comicid": mangaid, "comicname": manga_name, "content_type": "manga"}
 
 
-def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None):
+def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None, announce=False):
     """Add a manga from MyAnimeList to the database, with chapters from MangaDex.
 
     1. Fetch metadata from MAL (title, images, synopsis, status, authors)
@@ -600,7 +606,12 @@ def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None):
     if alt_titles:
         comic_values["AlternateSearch"] = "##".join(alt_titles[:5])
 
+    # Stored once the cover is here: from ComicImageURL on, an open page would
+    # download the same cover a second time.
+    cover_values = {column: comic_values.pop(column) for column in ("ComicImage", "ComicImageURL")}
     db.upsert("comics", comic_values, controlValueDict)
+    if announce and dbmanga is None:
+        emit_add_activity("started", mangaid, comicname=manga_name)
 
     cover_url = manga.get("cover_url")
     if cover_url:
@@ -609,13 +620,12 @@ def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None):
             if covercheck["status"] == "retry":
                 logger.info("[MAL] Retrying alternate cover image for: %s" % manga_name)
             elif covercheck["status"] == "success":
-                db.upsert(
-                    "comics",
-                    {"ComicImage": common_strings.replacetheslash(os.path.join("cache", str(mangaid) + ".jpg"))},
-                    controlValueDict,
+                cover_values["ComicImage"] = common_strings.replacetheslash(
+                    os.path.join("cache", str(mangaid) + ".jpg")
                 )
         except Exception as e:
             logger.warn("[MAL] Failed to cache cover for %s: %s" % (manga_name, e))
+    db.upsert("comics", cover_values, controlValueDict)
 
     mal_num_chapters = manga.get("last_chapter")
     _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapters, controlValueDict)
