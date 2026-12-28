@@ -48,6 +48,7 @@ from comicarr.app.core import db, job_history, logger, runtime
 from comicarr.app.core.jobs import JOBS
 from comicarr.app.downloads import sabnzbd
 from comicarr.app.downloads import service as downloads_service
+from comicarr.app.notifications import service as notifications
 from comicarr.app.search import rss_runner
 from comicarr.app.search import service as search_service
 from comicarr.app.series import service as series_service
@@ -454,6 +455,7 @@ def start_remote_checks():
     runtime.current().imprint_refresh = start(_refresh_imprints, name="IMPRINTS", daemon=True, drain=False)
     start(_check_sab_version, name="SAB-VERSION", daemon=True, drain=False)
     start(versioncheck.load_release_title, name="RELEASE-TITLE", daemon=True, drain=False)
+    notifications.send_kept()
 
 
 def daemonize():
