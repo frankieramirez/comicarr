@@ -286,7 +286,7 @@ def test_monitor_requeues_a_still_downloading_job_at_the_back(monkeypatch):
 
     nzb_queue = queue_module.Queue()
     monkeypatch.setattr(runtime.current(), "nzb_queue", nzb_queue, raising=False)
-    monkeypatch.setattr("comicarr.app.downloads.service.pacing.wait", lambda _seconds: None)
+    monkeypatch.setattr("comicarr.app.downloads.service.time.sleep", lambda _seconds: None)
     item = _monitor_item(7)
 
     downloads_service._cdh_monitor_owned(nzb_queue, item, {"status": nzbget.STILL_DOWNLOADING, "failed": False})

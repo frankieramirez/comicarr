@@ -62,6 +62,12 @@ class DrainResult:
         return not self.live_owners
 
 
+def _join_search_worker(pool, deadline, parked):
+    """Join the search worker, or return early once it only waits for the exit."""
+    while pool.is_alive() and not parked.is_set() and (remaining := deadline - time.monotonic()) > 0:
+        pool.join(min(remaining, 0.1))
+
+
 def _drain_worker_pools(timeout, ctx=None):
     """Bounded join of every live worker pool — runs OFF the event loop.
 
@@ -103,7 +109,10 @@ def _drain_worker_pools(timeout, ctx=None):
             _record_live_owner(pool_attr, "shared drain deadline exhausted")
             continue
         try:
-            pool.join(remaining)
+            if pool_attr == "search_pool":
+                _join_search_worker(pool, deadline, source.search_parked)
+            else:
+                pool.join(remaining)
         except AssertionError as e:
             logger.warn("[SHUTDOWN] AssertionError joining %s: %s" % (pool_attr, e))
         except Exception as e:
@@ -219,7 +228,6 @@ async def lifespan(app: FastAPI):
     ctx.event_bus = event_bus
 
     app.state.ctx = ctx
-    ctx.stopping.clear()
 
     try:
         from comicarr.app.acquisition.maintenance import refresh_runtime_state
@@ -257,7 +265,6 @@ async def lifespan(app: FastAPI):
         yield
 
     logger.info("[SHUTDOWN] FastAPI lifespan shutdown starting...")
-    # Every request has ended by now, so only background work sees this.
     ctx.stopping.set()
 
     drain_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="shutdown-drain")

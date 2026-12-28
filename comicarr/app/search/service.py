@@ -1055,6 +1055,8 @@ def _search_outcome(result):
             return ItemOutcome.BLOCKED, str(result.get("reason") or "search blocked")
         if status is True:
             return ItemOutcome.SUCCEEDED, None
+        if status is False and result.get("rate_limited"):
+            return ItemOutcome.BLOCKED, comicarr.app.search.engine.RATE_LIMITED_REASON
         if status is False:
             return ItemOutcome.NO_MATCH, str(result.get("reason") or "provider returned no match")
     return ItemOutcome.FAILED, "search returned no explicit outcome"
@@ -1109,7 +1111,6 @@ def search_queue(queue, ledger=None, maintenance=None):
                 _record_search_worker_health("stopped")
                 break
 
-            pacing.raise_if_stopping()
             command = SearchCommand.from_mapping(item)
             _record_search_worker_health("running")
             command_ledger = ledger
@@ -1121,7 +1122,7 @@ def search_queue(queue, ledger=None, maintenance=None):
             if runtime.current().search_lock.locked():
                 _requeue_search_command(queue, command, command_ledger, "search lock held")
                 logger.fdebug("[SEARCH-QUEUE] Search lock held; deliberately requeued %s" % command.issueid)
-                pacing.wait(1)
+                time.sleep(1)
                 continue
 
             if command_ledger and command.run_id:
@@ -1179,10 +1180,6 @@ def search_queue(queue, ledger=None, maintenance=None):
                 )
             _record_search_worker_health("idle")
             pacing.wait(5)
-        except pacing.AppStopping:
-            logger.info("[SEARCH-QUEUE] Stopped between two searches; unfinished ones run again at the next start")
-            _record_search_worker_health("stopped")
-            break
         except SearchCommandError as e:
             logger.error("[SEARCH-QUEUE] Rejected malformed command: %s" % e)
             _record_search_worker_health("failed", e)

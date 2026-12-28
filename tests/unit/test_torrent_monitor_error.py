@@ -104,7 +104,7 @@ def test_worker_main_escalates_outage_backoff_and_releases_lease_before_sleep(mo
         recorded.append(entry)
         q.put("exit")
 
-    monkeypatch.setattr(service.pacing, "wait", fake_sleep)
+    monkeypatch.setattr(service.time, "sleep", fake_sleep)
     monkeypatch.setattr(service.time, "monotonic", lambda: clock["now"])
     monkeypatch.setattr(service, "record", capturing_record)
     monkeypatch.setattr(
@@ -139,7 +139,7 @@ def test_worker_main_invalid_hash_is_not_client_unreachable(monkeypatch):
     q = queue_module.Queue()
     q.put(_item(hash="short"))
     q.put("exit")
-    monkeypatch.setattr(service.pacing, "wait", lambda _seconds: None)
+    monkeypatch.setattr(service.time, "sleep", lambda _seconds: None)
     monkeypatch.setattr(service, "record", lambda entry, **_kwargs: recorded.append(entry))
     monkeypatch.setattr(
         "comicarr.app.acquisition.maintenance.MaintenanceController",
@@ -184,7 +184,7 @@ def test_monitor_error_without_unreachable_flag_does_not_retry(monkeypatch):
 
 def test_in_progress_returns_delay_without_sleeping(monkeypatch):
     slept = []
-    monkeypatch.setattr(service.pacing, "wait", lambda seconds: slept.append(seconds))
+    monkeypatch.setattr(service.time, "sleep", lambda seconds: slept.append(seconds))
 
     delay = service._handle_torrent_monitor_result(_item(), {"snatch_status": "IN PROGRESS"})
 

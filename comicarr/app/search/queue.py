@@ -12,14 +12,42 @@
 from __future__ import annotations
 
 import queue
-from collections import deque
+from collections import OrderedDict, deque
 from typing import Any
 
 INTERACTIVE = "interactive"
 ROUTINE = "routine"
 RECOVERY = "recovery"
 CONTROL = "control"
-_PRIORITIES = (INTERACTIVE, ROUTINE, RECOVERY, CONTROL)
+
+
+class _RunTurns:
+    """Searches grouped by run, one search from each run in turn.
+
+    A one-issue search is its own run, so it waits for one search of a long
+    run instead of all of them. Order inside a run is first in, first out.
+    """
+
+    def __init__(self) -> None:
+        self._runs: OrderedDict[Any, deque] = OrderedDict()
+
+    def __len__(self) -> int:
+        return sum(len(items) for items in self._runs.values())
+
+    def __bool__(self) -> bool:
+        return bool(self._runs)
+
+    def append(self, item: Any) -> None:
+        self._runs.setdefault(item.get("run_id"), deque()).append(item)
+
+    def popleft(self) -> Any:
+        run_id, items = next(iter(self._runs.items()))
+        item = items.popleft()
+        if items:
+            self._runs.move_to_end(run_id)
+        else:
+            del self._runs[run_id]
+        return item
 
 
 class FairSearchQueue(queue.Queue):
@@ -30,7 +58,13 @@ class FairSearchQueue(queue.Queue):
         super().__init__(maxsize=maxsize)
 
     def _init(self, _maxsize: int) -> None:
-        self.queue = {priority: deque() for priority in _PRIORITIES}
+        # A restart puts every unfinished search in RECOVERY, so runs take turns there too.
+        self.queue = {
+            INTERACTIVE: _RunTurns(),
+            ROUTINE: deque(),
+            RECOVERY: _RunTurns(),
+            CONTROL: deque(),
+        }
         self._interactive_streak = 0
         self._non_recovery_streak = 0
 

@@ -27,9 +27,10 @@ import comicarr
 from comicarr.app.attention import Failure, ManualReview, record
 from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
 from comicarr.app.common.redaction import redacted_traceback
-from comicarr.app.core import db, logger, pacing, runtime
+from comicarr.app.common.solid_rar import unpack_once
+from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, ddl_info, issues, nzblog, storyarcs, weekly
-from comicarr.app.downloads import getcomics, nzbget, postprocessing, sabnzbd
+from comicarr.app.downloads import getcomics, nzbget, postprocessing, sabnzbd, silent_hosts
 from comicarr.app.downloads import queries as dl_queries
 from comicarr.app.downloads.completed_path import resolve_completed_download_file
 from comicarr.app.downloads.ddl import mediafire, mega, pixeldrain
@@ -1083,7 +1084,6 @@ def active_ddl_item_id():
     return _ACTIVE_DDL_ITEM["id"]
 
 
-@pacing.ends_on_stop
 def ddl_downloader(queue):
     """Run the DDL worker without allowing one poison item to stop it."""
     active_item = {"value": None}
@@ -1204,11 +1204,12 @@ def _download_ddl_link(item):
     return mega.MegaNZ().ddl_download(item["link"], item["filename"], item["id"], item["issueid"], item["link_type"])
 
 
-def _next_getcomics_mirror(item, failed_types):
+def _next_getcomics_mirror(item, failed_types, reload_page=True):
     """Return the command for the next untried link of this GetComics post, or None."""
     try:
         ggc = getcomics.GC(comicid=item["comicid"], issueid=item["issueid"], oneoff=item["oneoff"])
         ggc.queue_commands = False
+        ggc.reload_page = reload_page
         found = ggc.parse_downloadresults(
             item["id"], item["mainlink"], item["comicinfo"], item["packinfo"], failed_types
         )
@@ -1231,6 +1232,20 @@ def _next_getcomics_mirror(item, failed_types):
     return following
 
 
+def _mirror_before_silent_one(item, failed_types):
+    """Return the next untried link on a host that has been answering, or None to go on with ``item``."""
+    silent = silent_hosts.silent()
+    if item["link_type"] not in silent:
+        return None
+    following = _next_getcomics_mirror(item, failed_types + silent, reload_page=False)
+    if following is not None:
+        logger.info(
+            "[DOWNLOADS-DDL] %s did not answer lately; trying %s first for id=%s"
+            % (_ddl_mirror_name(item), _ddl_mirror_name(following), item["id"])
+        )
+    return following
+
+
 def _ddl_downloader_loop(queue, link_type_failure, active_item):
     from sqlalchemy import delete
 
@@ -1238,7 +1253,7 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
         # Every path out of the previous item comes back here.
         _ACTIVE_DDL_ITEM["id"] = None
         if runtime.current().ddl_lock.locked():
-            pacing.wait(5)
+            time.sleep(5)
         elif not runtime.current().ddl_lock.locked() and queue.qsize() >= 1:
             item = queue.get(True)
             if item == "exit":
@@ -1295,6 +1310,8 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                 tried = []
                 unanswered = None
                 while True:
+                    if from_getcomics:
+                        item.update(_mirror_before_silent_one(item, link_type_failure.get(item["id"], [])) or {})
                     name = _ddl_mirror_name(item)
                     try:
                         result = _download_ddl_link(item)
@@ -1305,6 +1322,7 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                         # Not the text of the error: it can hold a signed link.
                         logger.warn("[DOWNLOADS-DDL] %s: %s for id=%s" % (name, type(e).__name__, item["id"]))
                         result = {"success": False, "filename": None, "path": None}
+                        silent_hosts.note_failure(item["link_type"], e)
                         if unanswered is not False:
                             unanswered = e
                     if from_getcomics and result.get("success") and result.get("filename") is not None:
@@ -1312,6 +1330,7 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                             logger.warn("[DOWNLOADS-DDL] %s: damaged file for id=%s" % (name, item["id"]))
                             result["success"] = False
                     if result.get("success"):
+                        silent_hosts.note_success(item["link_type"])
                         detail = "%s failed, used %s" % (", ".join(tried), name) if tried else None
                         break
                     tried.append(name)
@@ -1574,7 +1593,7 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                 recover_queued_ddl_commands(queue)
             except Exception as recover_error:
                 logger.error("[DOWNLOADS-DDL] Live Queued outbox sweep failed: %s" % recover_error)
-            pacing.wait(5)
+            time.sleep(5)
 
 
 def ddl_cleanup(id):
@@ -1750,7 +1769,6 @@ def postprocess_main(queue):
             time.sleep(1)
 
 
-@pacing.ends_on_stop
 def worker_main(queue):
     import queue as queue_module
 
@@ -1780,7 +1798,7 @@ def worker_main(queue):
                 item.pop("_maintenance_retry_attempt", None)
         except MaintenanceBlocked:
             queue.put(item)
-            pacing.wait(_maintenance_retry_delay(item))
+            time.sleep(_maintenance_retry_delay(item))
             continue
         except Exception as e:
             item_id = _monitor_item_id(item)
@@ -1790,13 +1808,13 @@ def worker_main(queue):
             )
             if _is_transient_monitor_error(e):
                 queue.put(item)
-                pacing.wait(_maintenance_retry_delay(item))
+                time.sleep(_maintenance_retry_delay(item))
             else:
                 _record_poison_monitor_item("torrent", item, e)
             continue
         if delay is not None:
             queue.put(item)
-            pacing.wait(delay)
+            time.sleep(delay)
 
 
 def _handle_torrent_monitor_result(item, snstat):
@@ -1994,7 +2012,6 @@ def _handle_torrent_monitor_result(item, snstat):
     )
 
 
-@pacing.ends_on_stop
 def nzb_monitor(queue):
     from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController
 
@@ -2043,10 +2060,10 @@ def nzb_monitor(queue):
                                     runtime.current().return_nzb_queue.put(qu_retrieve)
                                 else:
                                     _record_poison_monitor_item("nzb", qu_retrieve, e)
-                            pacing.wait(5)
+                            time.sleep(5)
             except Exception as e:
                 logger.error("[DOWNLOADS-NZB] SAB pause probe failed; retrying later\n%s" % redacted_traceback(e))
-                pacing.wait(_maintenance_retry_delay({"clientmode": "sabnzbd"}))
+                time.sleep(_maintenance_retry_delay({"clientmode": "sabnzbd"}))
         if queue.qsize() >= 1:
             item = queue.get(True)
             if item == "exit":
@@ -2075,7 +2092,7 @@ def nzb_monitor(queue):
                     cdh_monitor(queue, item, nzstat, lease=lease)
             except MaintenanceBlocked:
                 queue.put(item)
-                pacing.wait(_maintenance_retry_delay(item))
+                time.sleep(_maintenance_retry_delay(item))
             except Exception as e:
                 item_id = _monitor_item_id(item)
                 logger.error(
@@ -2084,11 +2101,11 @@ def nzb_monitor(queue):
                 )
                 if _is_transient_monitor_error(e):
                     queue.put(item)
-                    pacing.wait(_maintenance_retry_delay(item))
+                    time.sleep(_maintenance_retry_delay(item))
                 else:
                     _record_poison_monitor_item("nzb", item, e)
         else:
-            pacing.wait(5)
+            time.sleep(5)
 
 
 def cdh_monitor(queue, item, nzstat, readd=False, lease=None):
@@ -2460,12 +2477,12 @@ def _cdh_monitor_owned(queue, item, nzstat, readd=False):
         # without a wait when it shows that another one may have finished.
         item.pop("_not_found", None)
         if not _bring_forward_unlisted(queue, nzstat.get("unfinished", ())):
-            pacing.wait(10)
+            time.sleep(10)
         runtime.current().nzb_queue.put(item)
     elif nzstat["status"] is False:
         logger.info("Download %s failed. Requeue NZB to check later..." % known_nzb_id)
         item["_not_found"] = not nzstat.get("unreachable")
-        pacing.wait(5)
+        time.sleep(5)
         if item not in queue.queue:
             runtime.current().nzb_queue.put(item)
     elif nzstat["status"] is True:
@@ -2661,9 +2678,11 @@ def check_file_condition(file_path):
     elif header.startswith(magic_numbers["RAR"]):
         try:
             with rarfile.RarFile(file_path, mode="r") as rarf:
-                test_result = rarf.testrar()
-                if test_result is not None:
-                    return {"status": False, "type": "RAR", "quality": f"CRC error in file {test_result}."}
+                members = [member for member in rarf.infolist() if member.is_file()]
+                if sum(1 for _ in unpack_once(rarf, file_path, members)) < len(members):
+                    test_result = rarf.testrar()
+                    if test_result is not None:
+                        return {"status": False, "type": "RAR", "quality": f"CRC error in file {test_result}."}
         except Exception as e:
             return {"status": False, "type": "RAR", "quality": f"Error processing rar compressed file: {e}."}
         return {"status": True, "type": "RAR", "quality": "Good condition."}

@@ -889,7 +889,6 @@ def test_processor_stops_watching_once_its_job_leaves_the_queue(monkeypatch):
         return {"status": True}
 
     monkeypatch.setattr(sabnzbd.time, "sleep", lambda seconds: None)
-    monkeypatch.setattr(sabnzbd.pacing, "wait", lambda seconds: None)
     monkeypatch.setattr(sabnzbd.requests, "get", get)
     monkeypatch.setattr(sabnzbd.SABnzbd, "historycheck", historycheck)
     monkeypatch.setattr(runtime.current().config, "SAB_VERIFY", False, raising=False)

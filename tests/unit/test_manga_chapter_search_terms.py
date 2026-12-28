@@ -178,7 +178,7 @@ def prowlarr_calls(monkeypatch):
         types.SimpleNamespace(ENABLE_TORRENT_SEARCH=True, USENET_RETENTION=None, SEARCH_DELAY=5),
     )
     monkeypatch.setattr(search, "last_run_check", lambda **kwargs: {})
-    monkeypatch.setattr(search.pacing, "wait", lambda seconds: None)
+    monkeypatch.setattr(search.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(
         EvaluationSession,
         "evaluate",

@@ -141,7 +141,7 @@ def test_interactive_search_keeps_alternate_names_but_stays_bounded(search_env):
 
 def test_search_delay_sleeps_for_automatic_search(monkeypatch):
     slept = []
-    monkeypatch.setattr(search.pacing, "wait", lambda seconds: slept.append(seconds))
+    monkeypatch.setattr(search.time, "sleep", lambda seconds: slept.append(seconds))
 
     search._honour_search_delay("nyaa", 30, time.time())
 
@@ -150,7 +150,7 @@ def test_search_delay_sleeps_for_automatic_search(monkeypatch):
 
 def test_search_delay_never_sleeps_for_interactive_search(monkeypatch):
     slept = []
-    monkeypatch.setattr(search.pacing, "wait", lambda seconds: slept.append(seconds))
+    monkeypatch.setattr(search.time, "sleep", lambda seconds: slept.append(seconds))
 
     search._honour_search_delay("nyaa", 30, time.time(), review=True)
 
@@ -159,7 +159,7 @@ def test_search_delay_never_sleeps_for_interactive_search(monkeypatch):
 
 def test_search_delay_noop_outside_backoff_window(monkeypatch):
     slept = []
-    monkeypatch.setattr(search.pacing, "wait", lambda seconds: slept.append(seconds))
+    monkeypatch.setattr(search.time, "sleep", lambda seconds: slept.append(seconds))
 
     search._honour_search_delay("nyaa", 30, 0)
     search._honour_search_delay("nyaa", 30, time.time() - 3600)

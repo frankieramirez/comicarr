@@ -36,7 +36,6 @@ def sab_config(monkeypatch):
     )
     monkeypatch.setattr(runtime.current(), "config", config, raising=False)
     monkeypatch.setattr(sabnzbd.time, "sleep", lambda _s: None)
-    monkeypatch.setattr(sabnzbd.pacing, "wait", lambda _s: None)
     return config
 
 

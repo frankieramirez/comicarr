@@ -99,7 +99,7 @@ def refused_env(monkeypatch):
     )
     monkeypatch.setattr(search, "last_run_check", lambda **kwargs: {})
     monkeypatch.setattr(search_service, "disable_provider", lambda *args, **kwargs: None)
-    monkeypatch.setattr(search.pacing, "wait", lambda seconds: None)
+    monkeypatch.setattr(search.time, "sleep", lambda seconds: None)
 
     def get(url, **kwargs):
         calls.append(url)

@@ -7,51 +7,25 @@
 #  the Free Software Foundation, either version 3 of the License, or
 #  (at your option) any later version.
 
-"""Waits between two pieces of background work, which end when the app stops.
+"""The search worker's waits between two requests, which shutdown does not sit out."""
 
-Use these only where nothing is half done: before a request or before the next
-item. Work that moves files or has started a set of database writes keeps
-``time.sleep``, so a stop gives it the full drain time to finish.
-"""
+import threading
+import time
 
-import functools
-
-from comicarr.app.core import logger, runtime
-
-
-class AppStopping(BaseException):
-    """The app is stopping, so the waiting work must not go on.
-
-    Not an ``Exception``: the handlers that record failed work must not see it.
-    An interrupted item keeps its state, and the next start picks it up again.
-    """
-
-
-def raise_if_stopping():
-    """Raise ``AppStopping`` when the app is stopping."""
-    if runtime.current().stopping.is_set():
-        raise AppStopping("Comicarr is shutting down")
+from comicarr.app.core import runtime
 
 
 def wait(seconds):
-    """Sleep for *seconds*, or raise ``AppStopping`` as soon as the app is stopping."""
-    runtime.current().stopping.wait(max(seconds, 0))
-    raise_if_stopping()
+    """Sleep for *seconds*. The search worker does not come back once the app stops.
 
-
-def ends_on_stop(target):
-    """Let a worker or job end normally when a wait interrupts it.
-
-    An interrupted call returns the ``AppStopping``, so that a caller which
-    records outcomes can tell it from a finished one.
+    It stays in the wait until the process exits, exactly as it did when the
+    drain ran out of time, so nothing unwinds and no outcome is recorded: the
+    search keeps its state and runs again at the next start. Call this only
+    where nothing is half done. Every other thread sleeps in full.
     """
-
-    @functools.wraps(target)
-    def run(*args, **kwargs):
-        try:
-            return target(*args, **kwargs)
-        except AppStopping as e:
-            logger.info("[SHUTDOWN] %s stopped between two pieces of work" % getattr(target, "__name__", target))
-            return e
-
-    return run
+    ctx = runtime.current()
+    if threading.current_thread() is not ctx.search_pool:
+        time.sleep(seconds)
+    elif ctx.stopping.wait(seconds):
+        ctx.search_parked.set()
+        threading.Event().wait()

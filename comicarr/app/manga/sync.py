@@ -17,7 +17,7 @@ legacy ``md-``/``mal-`` rows stay in sync. Does not invent live NAS counts.
 from sqlalchemy import exists, select
 
 from comicarr.app.common.series_kind import manga_sql_clause
-from comicarr.app.core import db, logger, pacing, runtime
+from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import comics as t_comics
 from comicarr.app.core.tables import issues as t_issues
 
@@ -89,7 +89,6 @@ def heal_empty_ledgers():
 
     healed = 0
     for series in empty_ledger_series():
-        pacing.raise_if_stopping()
         comic_id = series["ComicID"]
         logger.info("[MANGA-SYNC] Healing empty ledger for %s" % comic_id)
         try:
