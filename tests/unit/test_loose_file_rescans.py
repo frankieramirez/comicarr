@@ -1,0 +1,254 @@
+#  Copyright (C) 2026 Comicarr contributors
+#
+#  This file is part of Comicarr.
+#
+#  Comicarr is free software: you can redistribute it and/or modify
+#  it under the terms of the GNU General Public License as published by
+#  the Free Software Foundation, either version 3 of the License, or
+#  (at your option) any later version.
+
+"""Each loose inbox file is still followed by a rescan, without reading every library file name again."""
+
+from collections import Counter
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import select
+
+from comicarr.app.common import configured, placement
+from comicarr.app.core import db, runtime
+from comicarr.app.core.tables import comics, importresults, issues, metadata
+from comicarr.app.imports import importinbox
+from comicarr.app.library import filechecker
+from comicarr.app.series import folder_rescan
+
+SERIES = "4050"
+
+
+@pytest.fixture
+def library(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/test.db")
+    db.shutdown_engine()
+    metadata.create_all(db.get_engine())
+    inbox = tmp_path / "inbox"
+    folder = tmp_path / "Wizard (1991)"
+    inbox.mkdir()
+    folder.mkdir()
+    monkeypatch.setattr(
+        runtime.current(),
+        "config",
+        SimpleNamespace(
+            ANNUALS_ON=False,
+            MULTIPLE_DEST_DIRS=None,
+            DUPECONSTRAINT="filesize",
+            IGNORE_HAVETOTAL=False,
+            IGNORE_TOTAL=False,
+            SNATCHED_HAVETOTAL=False,
+            ENFORCE_PERMS=False,
+            ENABLE_TORRENTS=False,
+            IGNORE_SEARCH_WORDS=[],
+            READ2FILENAME=False,
+            IMPORT_DIR=str(inbox),
+            IMP_MOVE=True,
+            IMP_RENAME=False,
+            FILE_OPTS="move",
+            IMP_FILE_OPTS=None,
+            AUTO_IMPORT_ENABLED=True,
+            AUTO_IMPORT_CONFIDENCE=80,
+        ),
+    )
+    yield SimpleNamespace(inbox=inbox, folder=folder)
+    db.shutdown_engine()
+
+
+def _name(number):
+    return "Wizard %s (1991).cbz" % str(number).zfill(3)
+
+
+def _seed(library, numbers, *, owned=()):
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            comics.insert(),
+            {
+                "ComicID": SERIES,
+                "ComicName": "Wizard",
+                "ComicPublisher": "Wizard Press",
+                "ComicYear": "1991",
+                "ComicLocation": str(library.folder),
+                "Type": "Print",
+                "Status": "Active",
+            },
+        )
+        conn.execute(
+            issues.insert(),
+            [
+                {
+                    "IssueID": "wiz-%s" % number,
+                    "ComicID": SERIES,
+                    "Issue_Number": str(number),
+                    "IssueDate": "1991-01-01",
+                    "Status": "Downloaded" if number in owned else "Wanted",
+                    "Location": _name(number) if number in owned else None,
+                }
+                for number in numbers
+            ],
+        )
+    for number in owned:
+        (library.folder / _name(number)).write_bytes(b"owned")
+
+
+def _rows(table, key):
+    with db.get_engine().connect() as conn:
+        return {row[key]: dict(row) for row in conn.execute(select(table)).mappings()}
+
+
+def _downloaded():
+    return {key for key, row in _rows(issues, "IssueID").items() if row["Status"] == "Downloaded"}
+
+
+@pytest.fixture
+def names_read(monkeypatch):
+    read = Counter()
+    parseit = filechecker.FileChecker.parseit
+
+    def counted(self, path, filename, subpath=None):
+        read[filename] += 1
+        return parseit(self, path, filename, subpath)
+
+    monkeypatch.setattr(filechecker.FileChecker, "parseit", counted)
+    return read
+
+
+def test_a_scan_reads_each_library_file_name_once(library, names_read):
+    _seed(library, range(1, 21), owned=range(1, 11))
+    for number in range(11, 21):
+        (library.inbox / _name(number)).write_bytes(b"new")
+
+    assert importinbox.inboxScan()["auto_imported"] == 10
+
+    assert names_read == Counter({_name(number): 1 for number in range(1, 21)})
+    assert _downloaded() == {"wiz-%s" % number for number in range(1, 21)}
+    assert _rows(comics, "ComicID")[SERIES]["Have"] == 20
+    assert not list(library.inbox.iterdir())
+
+
+def test_loose_files_of_one_title_follow_each_other():
+    found = {
+        "file:1": "Wizard",
+        "file:2": "Batman",
+        "file:3": "Wizard",
+        "file:4": "Batman",
+        "folder:1": "Zot",
+        "folder:2": "Akira",
+    }
+    groups = {key: {"group_name": name, "files": []} for key, name in found.items()}
+
+    order = [key for key, _group in importinbox._titles_together(groups)]
+
+    assert order == ["file:2", "file:4", "file:1", "file:3", "folder:1", "folder:2"]
+
+
+def test_every_file_is_on_record_before_the_next_one_moves(library, monkeypatch):
+    _seed(library, range(1, 7), owned=(1,))
+    for number in range(2, 7):
+        (library.inbox / _name(number)).write_bytes(b"new")
+    place = placement.place
+    moved = []
+
+    def checked(source, *args, **kwargs):
+        assert _downloaded() == {"wiz-1", *moved}
+        assert _rows(comics, "ComicID")[SERIES]["Have"] == (1 + len(moved) if moved else None)
+        imported = [row for row in _rows(importresults, "impID").values() if row["Status"] == "Imported"]
+        assert len(imported) == len(moved)
+        number = int(source.rsplit("Wizard ", 1)[1][:3])
+        if number == 4:
+            raise placement.PlacementError("no room")
+        result = place(source, *args, **kwargs)
+        moved.append("wiz-%s" % number)
+        return result
+
+    monkeypatch.setattr(placement, "place", checked)
+
+    results = importinbox.inboxScan()
+
+    assert (results["auto_imported"], results["queued_for_review"]) == (4, 1)
+    assert [path.name for path in library.inbox.iterdir()] == [_name(4)]
+    assert _downloaded() == {"wiz-1", "wiz-2", "wiz-3", "wiz-5", "wiz-6"}
+
+
+def test_remembered_names_still_show_what_changed_in_the_folder(library, names_read):
+    _seed(library, range(1, 5), owned=(1, 2))
+    with filechecker.remembered_names():
+        folder_rescan.force_rescan(SERIES)
+        (library.folder / _name(1)).unlink()
+        (library.folder / _name(2)).write_bytes(b"a larger file than before")
+        (library.folder / _name(3)).write_bytes(b"three")
+        folder_rescan.force_rescan(SERIES)
+
+    rows = _rows(issues, "IssueID")
+    assert {key: row["Status"] for key, row in rows.items()} == {
+        "wiz-1": "Archived",
+        "wiz-2": "Downloaded",
+        "wiz-3": "Downloaded",
+        "wiz-4": "Wanted",
+    }
+    assert rows["wiz-2"]["ComicSize"] == str(len(b"a larger file than before"))
+    assert names_read == Counter([_name(1), _name(2), _name(3)])
+
+
+def test_names_are_read_again_for_other_settings_and_after_the_scan(library, names_read):
+    (library.folder / "Magician 001 (1991).cbz").write_bytes(b"one")
+
+    def matches(**kwargs):
+        checker = filechecker.FileChecker(dir=str(library.folder), watchcomic="Wizard", **kwargs)
+        return checker.listFiles()["comiccount"]
+
+    with filechecker.remembered_names():
+        assert matches() == 0
+        assert matches(AlternateSearch="Magician") == 1
+        assert matches() == 0
+        assert names_read.total() == 2
+    assert matches() == 0
+    assert names_read.total() == 3
+
+
+def test_a_name_the_ai_parser_may_answer_is_not_remembered(library, monkeypatch):
+    (library.folder / "Wizard 001 (1991).cbz").write_bytes(b"one")
+    answers = iter(("failure", "success"))
+
+    def parseit(self, path, filename, subpath=None):
+        fields = ("sub", "comicfilename", "comiclocation", "series_name", "series_volume", "alt_series", "alt_issue")
+        fields += ("issue_year", "issue_number", "justthedigits", "annual_comicid", "issueid", "scangroup", "booktype")
+        return {**dict.fromkeys(fields), "parse_status": next(answers)}
+
+    monkeypatch.setattr(filechecker.FileChecker, "parseit", parseit)
+    with filechecker.remembered_names():
+        checked = [
+            filechecker.FileChecker(dir=str(library.folder), watchcomic="Wizard").listFiles()["comiccount"]
+            for _ in range(2)
+        ]
+
+    assert checked == [0, 1]
+
+
+def test_a_rescan_works_out_each_number_a_fixed_number_of_times(library, monkeypatch):
+    _seed(library, range(1, 61), owned=range(21, 61))
+    calls = []
+    issuedigits = configured.issuedigits
+    monkeypatch.setattr(configured, "issuedigits", lambda number: calls.append(number) or issuedigits(number))
+
+    folder_rescan.force_rescan(SERIES)
+
+    # Once per issue, and twice per file: its own number and that of its issue.
+    assert len(calls) == 60 + 2 * 40
+
+
+def test_an_unreadable_issue_number_stops_only_the_files_that_reach_it(library):
+    _seed(library, ["1", "1.A", "2"])
+    (library.folder / _name(1)).write_bytes(b"one")
+    folder_rescan.force_rescan(SERIES)
+    assert _downloaded() == {"wiz-1"}
+
+    (library.folder / _name(2)).write_bytes(b"two")
+    with pytest.raises(ValueError):
+        folder_rescan.force_rescan(SERIES)
