@@ -1788,15 +1788,19 @@ def havetotals(refreshit=None):
 
     if refreshit is None:
         if runtime.current().config.ANNUALS_ON:
+            totals = (
+                select(annuals.c.ComicID, func.count(annuals.c.IssueID).label("TotalAnnuals"))
+                .group_by(annuals.c.ComicID)
+                .subquery()
+            )
             stmt = (
-                select(comics, func.count(annuals.c.IssueID).label("TotalAnnuals"))
-                .outerjoin(annuals, annuals.c.ComicID == comics.c.ComicID)
-                .group_by(comics.c.ComicID)
-                .order_by(comics.c.ComicSortName)
+                select(comics, func.coalesce(totals.c.TotalAnnuals, 0).label("TotalAnnuals"))
+                .outerjoin(totals, totals.c.ComicID == comics.c.ComicID)
+                .order_by(comics.c.ComicSortName, comics.c.ComicID)
             )
             comiclist = db.select_all(stmt)
         else:
-            stmt = select(comics).group_by(comics.c.ComicID).order_by(comics.c.ComicSortName)
+            stmt = select(comics).order_by(comics.c.ComicSortName, comics.c.ComicID)
             comiclist = db.select_all(stmt)
     else:
         comiclist = []
@@ -1809,7 +1813,7 @@ def havetotals(refreshit=None):
             )
             .outerjoin(annuals, annuals.c.ComicID == comics.c.ComicID)
             .where(comics.c.ComicID == refreshit)
-            .group_by(comics.c.ComicID)
+            .group_by(comics.c.ComicID, comics.c.Have, comics.c.Total)
         )
         comicref = db.select_one(stmt)
         comiclist.append(
@@ -2010,7 +2014,7 @@ def listLibrary(comicid=None):
                     comics.c.MangaDexID,
                 )
                 .outerjoin(annuals, comics.c.ComicID == annuals.c.ComicID)
-                .group_by(comics.c.ComicID)
+                .order_by(comics.c.ComicID)
             )
         else:
             stmt = select(
@@ -2020,7 +2024,7 @@ def listLibrary(comicid=None):
                 comics.c.ComicYear,
                 comics.c.MalID,
                 comics.c.MangaDexID,
-            ).group_by(comics.c.ComicID)
+            ).order_by(comics.c.ComicID)
     else:
         cleaned_id = re.sub("4050-", "", comicid).strip()
         if runtime.current().config.ANNUALS_ON is True:
@@ -2036,23 +2040,18 @@ def listLibrary(comicid=None):
                 )
                 .outerjoin(annuals, comics.c.ComicID == annuals.c.ComicID)
                 .where(comics.c.ComicID == cleaned_id)
-                .group_by(comics.c.ComicID)
             )
         else:
-            stmt = (
-                select(
-                    comics.c.ComicID,
-                    comics.c.Status,
-                    comics.c.ComicName,
-                    comics.c.ComicYear,
-                    comics.c.MalID,
-                    comics.c.MangaDexID,
-                )
-                .where(comics.c.ComicID == cleaned_id)
-                .group_by(comics.c.ComicID)
-            )
+            stmt = select(
+                comics.c.ComicID,
+                comics.c.Status,
+                comics.c.ComicName,
+                comics.c.ComicYear,
+                comics.c.MalID,
+                comics.c.MangaDexID,
+            ).where(comics.c.ComicID == cleaned_id)
 
-    rows = db.select_all(stmt)
+    rows = series_queries.first_row_per_series(db.select_all(stmt))
     for row in rows:
         library[row["ComicID"]] = {"comicid": row["ComicID"], "status": row["Status"]}
         try:
