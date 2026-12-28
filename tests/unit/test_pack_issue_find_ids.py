@@ -200,3 +200,13 @@ def test_volume_kind_invalid_when_searched_number_outside_pack(monkeypatch):
 
     assert result["valid"] is False
     assert runtime.current().pack_issueids_dont_queue == {}
+
+
+@pytest.mark.parametrize("pack, kind", [("all", "series"), ("1-2", "issue")])
+def test_a_lookup_without_claims_registers_none(monkeypatch, pack, kind):
+    _install_rows(monkeypatch, [_row("id-1", 1), _row("id-2", 2)])
+
+    result = pack_membership.issue_find_ids("Example", "comic-1", pack, "2", "pack-1", kind=kind, claim=False)
+
+    assert result["valid"] is True
+    assert runtime.current().pack_issueids_dont_queue == {}

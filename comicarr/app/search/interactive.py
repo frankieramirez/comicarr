@@ -39,6 +39,7 @@ from comicarr.app.search.interactive_sessions import (
     create_pending_session,
     evaluation_reconstruction,
     finish_candidate_claim,
+    provider_item_digest,
     read_session,
     release_candidate_claim,
     update_search_progress,
@@ -324,8 +325,16 @@ def _verdict_rank(evaluation):
     if verdict.get("accepted"):
         return 0
     if verdict.get("overrideable"):
-        return 1
-    return 2
+        # A pack refused for its years does list the searched issue, so it is the better one to override.
+        hint = evaluation.reconstruction_hint or {}
+        return 1 if hint.get("pack") and verdict.get("reason_code") == "rejected.year_mismatch" else 2
+    return 3
+
+
+def _lists_searched_item(evaluation):
+    # An annual can accept a pack that lists only issues.
+    searched_id = (evaluation.reconstruction_hint or {}).get("searched_id")
+    return any(str(item["entity_id"]) == searched_id for item in evaluation.satisfies or [])
 
 
 def _merge_series_evaluation(collected, evaluation):
@@ -340,6 +349,8 @@ def _merge_series_evaluation(collected, evaluation):
     if rank < existing_rank:
         collected[identity] = evaluation
     elif rank == existing_rank == 0:
+        if not _lists_searched_item(existing) and _lists_searched_item(evaluation):
+            existing.reconstruction_hint = evaluation.reconstruction_hint
         _union_satisfies(existing, evaluation)
 
 
@@ -606,6 +617,9 @@ def _collect_series(*, session_id, entity, initial_failures, provider_total, pro
             failures.append({"provider": "Search", "code": "collection_failed", "detail": redact_sensitive_text(e)})
             target_failures += 1
         for evaluation in evaluator.evaluations:
+            evaluation.reconstruction_hint = dict(
+                evaluation.reconstruction_hint or {}, searched_id=str(target["entity_id"])
+            )
             if unfiltered:
                 evaluation.reconstruction_hint = dict(evaluation.reconstruction_hint or {}, search_mode="unfiltered")
             _merge_series_evaluation(collected, evaluation)
@@ -652,8 +666,13 @@ def _same_candidate_identity(stored, current):
     return stored_id in (None, "") or str(stored_id) == str(current.get("provider_item_id"))
 
 
-def _revalidate_candidate(entity, *, override_reason=None, unfiltered=False):
-    evaluator = EvaluationSession(review=True, override_reason=override_reason)
+def _revalidate_candidate(entity, *, override_reason=None, item_digest=None, unfiltered=False):
+    # Overriding every release could accept another one first, and a GetComics search stops there.
+    evaluator = EvaluationSession(
+        review=True,
+        override_reason=override_reason,
+        overridden=lambda item_id: provider_item_digest(item_id) == item_digest,
+    )
     with search.unfiltered_series_pass() if unfiltered else nullcontext():
         result = search.searchforissue(
             issueid=entity["entity_id"],
@@ -817,6 +836,7 @@ def grab_candidate(
                 evaluations, search_result = _revalidate_candidate(
                     entity,
                     override_reason=override_reason,
+                    item_digest=(candidate.get("reconstruction") or {}).get("provider_item_digest"),
                     unfiltered=(candidate.get("reconstruction") or {}).get("search_mode") == "unfiltered",
                 )
         except Exception as e:

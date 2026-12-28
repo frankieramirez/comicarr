@@ -79,6 +79,10 @@ def _digest(value):
     return hashlib.sha256(str(value).encode("utf-8", "replace")).hexdigest()
 
 
+def provider_item_digest(raw_identity):
+    return _digest(raw_identity or "")
+
+
 def _slot_digest(actor, browser_session, entity_type, entity_id):
     return _digest("\0".join((str(actor), _digest(browser_session), entity_type, entity_id)))
 
@@ -149,7 +153,7 @@ def _candidate_reconstruction(evaluation, public):
         "provider_name": str(candidate.get("provider") or "Search provider")[:255],
         "source_kind": str(candidate.get("source_kind") or "unknown")[:32],
         "provider_item_id": _safe_identifier(raw_identity),
-        "provider_item_digest": _digest(raw_identity or ""),
+        "provider_item_digest": provider_item_digest(raw_identity),
         "match_kind": str(verdict.get("match_kind") or "none")[:32],
         "pack": bool(candidate.get("pack")),
     }
@@ -157,8 +161,11 @@ def _candidate_reconstruction(evaluation, public):
         reconstruction["search_mode"] = "unfiltered"
     satisfies = getattr(evaluation, "satisfies", None) or public.get("satisfies")
     if isinstance(satisfies, list) and satisfies and isinstance(satisfies[0], Mapping):
-        anchor_type = str(satisfies[0].get("entity_type") or "").strip().lower()
-        anchor_id = str(satisfies[0].get("entity_id") or "").strip()
+        # A grab evaluates the release again for this item, so prefer the one that was searched for.
+        searched = [item for item in satisfies if str(item.get("entity_id")) == hint.get("searched_id")]
+        anchor = (searched or satisfies)[0]
+        anchor_type = str(anchor.get("entity_type") or "").strip().lower()
+        anchor_id = str(anchor.get("entity_id") or "").strip()
         if anchor_type in {"issue", "annual", "story_arc_issue"} and anchor_id:
             reconstruction["anchor_entity_type"] = anchor_type
             reconstruction["anchor_entity_id"] = anchor_id[:255]
