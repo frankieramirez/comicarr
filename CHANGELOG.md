@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.67.7
+
+### Patch Changes
+
+- d01ddcc: Auto-Search no longer queues a Wanted issue again while its last search is still waiting, so a long backlog stops growing with every scan and newly wanted issues get their turn sooner. Queueing thousands of issues now takes a second or two instead of about a minute. Activity shows one entry for each scan instead of one for each issue.
+- c2aa19d: Sending photos in Library Chat no longer freezes the rest of Comicarr while the photos are prepared. Pages, downloads and reading apps keep working for everyone else.
+- 5b46b8c: Comicarr stays usable when a network share stops answering. Before, no page opened while a download folder was on that share, and after a few dozen page views sign-in stopped working too until a restart.
+- 85c4db3: Searching a backlog of Wanted issues starts much faster at the default search delay of 60 seconds. The first 300 searches of each indexer are now 5 seconds apart, and this allowance refills by one per minute. An indexer that reports a limit or an error gets the full delay again. Set any other search delay in Settings → Search to keep that delay from the first search.
+- 3f25d3a: Comicarr now opens in a few seconds after a restart when thousands of searches are waiting. Before, a backlog of 14,000 searches kept the web page closed for more than half a minute.
+- 283198c: Adding, refreshing and rescanning a series with many issues finishes much sooner when Comicarr uses a PostgreSQL or MySQL database, and saving the issues is also quicker on the built-in database. A series refresh that is cut off, for example by a restart, no longer loses issues or their statuses.
+- 06bdf0c: When a Newznab or Torznab indexer answers that its request limit is reached, the issue is now shown as not searched instead of "no match". If the indexer also says how long to wait, Comicarr stops asking it for that long.
+- 41859f9: Scanning the manga library no longer looks up series you already have on MangaDex when their folder is the one Comicarr uses for them, such as "Title (2020)". A scan of a library that is already imported finishes in seconds, and those series are no longer listed as new.
+- e1a5e58: With "Only my library" on, typing in the Releases filter box no longer freezes on each key in a busy week. The letters appear at once and the list follows. Ticking a release in a long list is also quicker.
+- 75f29ff: One unreachable indexer no longer blocks Interactive and Force search on your other indexers for an hour, and Activity → Health now shows which indexer failed. A search that no indexer could be asked for is recorded as blocked instead of "no match".
+- 41f7a53: Library, series pages, Wanted and Releases stay quick while Comicarr is busy in the background, for example while it scans the import folder. Before, a page with a few hundred entries could take a second or much longer to open.
+- 5dc2fb5: Adding a series from search now opens its page about a second after you click Add, instead of after every cover and issue is stored. The cover and issues fill in by themselves, and you are still told if the add fails. If you click, type, scroll or point at another result first, the page opens when the add is done, as before. A series you pause while it is being added now stays paused.
+- ed6cfca: Stopping or restarting Comicarr no longer takes 30 seconds or more while it waits between two indexer or GetComics searches. It now stops within about a second, and the interrupted search runs again at the next start.
+- f98c9d1: A direct download whose connection drops now goes on where it stopped, up to three times, when the host can confirm that the file is still the same. Before, it started again on another mirror, or failed when there was none.
+- 30420a3: Review releases for an issue now searches your providers at the same time and shows each one's results as soon as it answers, so one slow indexer no longer keeps you waiting for the rest. Providers that share an address, such as several indexers behind one Prowlarr, are still asked one at a time.
+- fc8b4dd: With Docker, moving or copying a finished download into the library no longer writes the whole file again when both folders are volumes on the same Btrfs or XFS disk. The file is placed almost at once, and in copy or hardlink mode it no longer takes up the space twice. This needs Linux 5.18 or newer on the host. On other disks files are copied as before.
+- 3381c2c: Grabbing a release through qBittorrent usually finishes about five seconds sooner, and Refresh on a series starts at once instead of after three seconds.
+- bd8d739: With local torrent post-processing on, a finished torrent in qBittorrent, Transmission, rTorrent or uTorrent is picked up within about ten seconds even when many others are still downloading. Before, it could wait several minutes, about five seconds for each unfinished torrent.
+
 ## 0.67.6
 
 ### Patch Changes
