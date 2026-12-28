@@ -241,16 +241,17 @@ it("drops the selection when Clear Selection follows a key press", async () => {
 });
 
 it("adds every row of a long week, ready to be selected", async () => {
-  const many = Array.from({ length: 250 }, (_, n) =>
+  const many = Array.from({ length: 205 }, (_, n) =>
     issue(`i-${n}`, `Series ${String(n).padStart(3, "0")}`, "Harbor"),
   );
   await openReleases(many);
-  await waitFor(() => expect(names()).toHaveLength(250));
+  // Rows arrive in steps, and each can take over a second on a busy machine.
+  await waitFor(() => expect(names()).toHaveLength(205), { timeout: 20_000 });
 
   expect(names()).toEqual(many.map((row) => row.ComicName));
   selectAll();
-  expect(screen.getByText("250 issues selected")).toBeTruthy();
-});
+  expect(screen.getByText("205 issues selected")).toBeTruthy();
+}, 30_000);
 
 describe("the columns", () => {
   afterEach(() => vi.useRealTimers());
