@@ -268,6 +268,29 @@ def build_tags(existing, values, cv_values=None, cv_credits=(), manga_volume=Non
     return tags
 
 
+def keeps_every_tag(path, issueid):
+    """True when tagging ``path`` would write nothing, read from the zip's directory alone.
+
+    The rule run() applies to its copy, asked before that copy is made: for a
+    library on a network share the copy is a full read and a full write of the
+    comic. Anything unusual answers False and takes the full path.
+    """
+    config = runtime.current().config
+    if config.CBR2CBZ_ONLY or config.CT_CBZ_OVERWRITE or not path.endswith(".cbz"):
+        return False
+    if is_comicvine_id(issueid) and config.COMICVINE_API in (None, "None"):
+        return False
+    styles = [style for style, on in (("cr", config.CT_TAG_CR), ("cbl", config.CT_TAG_CBL)) if on]
+    try:
+        if not styles or not comicinfo.page_count(path):
+            return False
+        existing = comicinfo.read_tags(path)
+    except Exception as e:
+        logger.fdebug("[META-TAGGER] Could not read the tags in %s: %s" % (path, e))
+        return False
+    return all(existing[style] is not None for style in styles)
+
+
 def run(
     dirName,
     nzbName=None,
@@ -284,7 +307,9 @@ def run(
 
     Otherwise returns "fail" (not tagged, the original is untouched),
     "corrupt" (the archive cannot be read) or "file not found||<name>" (the
-    file is not a comic archive). A .cbr comes back as a .cbz.
+    file is not a comic archive). A .cbr comes back as a .cbz. With
+    ``manualmeta``, a file that keeps all its tags is not copied: ``filename``
+    itself is returned.
     """
     if module is None:
         module = ""
@@ -307,6 +332,11 @@ def run(
         )
         sendnotify("Error - Unable to detect filename within directory. Tagging aborted.", filename, module)
         return "fail"
+
+    if manualmeta and keeps_every_tag(filepath, issueid):
+        logger.info("%s %s already has every selected tag. Leaving it as it is." % (module, filename))
+        restore_tagged_file_mode(filepath, og_file_mode, module)
+        return filepath
 
     new_filepath = None
     new_folder = None
