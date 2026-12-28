@@ -25,6 +25,7 @@ import sys
 import time
 import traceback
 from collections.abc import Mapping
+from functools import partial
 
 from sqlalchemy import select
 
@@ -600,7 +601,14 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                         return
 
                     icount = db.run_transaction(
-                        lambda conn: _replace_issue_rows(conn, ComicID, chkstatus, iss_list, lastupdated, pause_status)
+                        partial(
+                            _replace_issue_rows,
+                            ComicID=ComicID,
+                            chkstatus=chkstatus,
+                            iss_list=iss_list,
+                            lastupdated=lastupdated,
+                            pause_status=pause_status,
+                        )
                     )
 
                     logger.info(
