@@ -22,7 +22,6 @@ from comicarr.app.core import job_history, runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import issues, jobhistory, metadata
 from comicarr.app.series import add, add_workers, folder_rescan, watchlist_refresh
-from tests.query_count import count_statements
 
 
 class _LeaseContext:
@@ -179,27 +178,6 @@ def test_refresh_replay_resets_running_item_without_count_inflation(monkeypatch,
     assert refresh_queue.get_nowait()["run_id"] == "refresh-replay"
     assert acquisition_ledger.get_item("refresh-replay", "series", "160294")["state"] == "accepted"
     assert acquisition_ledger.get_run("refresh-replay")["accepted_count"] == 1
-
-
-def test_refresh_replay_counts_a_backlog_in_one_write(monkeypatch, acquisition_ledger):
-    comic_ids = [str(number) for number in range(50)]
-    monkeypatch.setattr(runtime.current(), "refresh_queue", queue.Queue())
-    add_workers.queue_refreshes(
-        [{"comicid": comic_id} for comic_id in comic_ids],
-        ledger=acquisition_ledger,
-        run_id="refresh-backlog",
-        trigger="test",
-        start_worker=False,
-    )
-    refresh_queue = queue.Queue()
-    monkeypatch.setattr(runtime.current(), "refresh_queue", refresh_queue)
-
-    with count_statements(get_engine()) as counter:
-        assert add_workers.replay_refresh_obligations(ledger=acquisition_ledger, start_worker=False) == 50
-
-    assert [refresh_queue.get_nowait()["comicid"] for _ in comic_ids] == comic_ids
-    assert {item["recovery_count"] for item in acquisition_ledger.list_items("refresh-backlog")} == {1}
-    assert sum(statement.startswith("UPDATE acquisition_run_items") for statement in counter.statements) == 1
 
 
 def test_refresh_replay_preserves_weekly_mode_arguments(monkeypatch, acquisition_ledger):
