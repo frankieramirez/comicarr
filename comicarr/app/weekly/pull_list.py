@@ -107,6 +107,15 @@ def _published_now(published):
     return "Present" in published or common_dates.now()[:4] in published
 
 
+def _is_comicvine_id(value):
+    """Whether ``value`` is a ComicVine id. Followed manga have ids such as ``md-<uuid>``."""
+    try:
+        int(value)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
 def _latest_issue_date(latestdate):
     """The series' latest issue date, or None when it cannot be read.
 
@@ -1025,6 +1034,9 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
 
     if len(watchlist) > 0:
         for watch in watchlist:
+            # Every pull row is compared by ComicVine id with every series kept here.
+            if not _is_comicvine_id(watch["ComicID"]):
+                continue
             listit = [pls for pls in pullist if str(pls) == str(watch["ComicID"])]
             if _published_now(watch["ComicPublished"]) or watch["ForceContinuing"] == 1 or len(listit) > 0:
                 c_date = _latest_issue_date(watch["LatestDate"])
@@ -1055,6 +1067,8 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
                     if annuals_on is True:
                         stmt = select(annuals).where((annuals.c.ComicID == watch["ComicID"]) & (annuals.c.Deleted != 1))
                         for an in db.select_all(stmt) or ():
+                            if not _is_comicvine_id(an["ReleaseComicID"]):
+                                continue
                             if not any(x for x in annual_ids if x["ComicID"] == an["ReleaseComicID"]):
                                 annual_ids.append(
                                     {"ComicID": an["ReleaseComicID"], "ComicName": an["ReleaseComicName"]}
@@ -1088,6 +1102,8 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
             weekly_rows = [dict(row._mapping) for row in result]
 
         for week in weekly_rows:
+            # Reported by the except block below, also when a row fails before they are set.
+            comicname = comicid = issueid = None
             try:
                 annualidmatch = None
                 incomp_cv = False
