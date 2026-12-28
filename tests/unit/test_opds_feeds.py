@@ -517,6 +517,16 @@ def test_a_comic_that_could_not_be_read_is_tried_again(opds, monkeypatch):
     assert _page_counts(feed) == ["2", "2"]
 
 
+def test_a_zip_named_cbr_shows_its_pages(opds):
+    os.rename(_comic_file(3), _comic_file(3)[:-4] + ".cbr")
+    with db.get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == "i3").values(Location="Star Wars 003.cbr"))
+
+    _, feed = _feed(opds, "/opds/comics/2914")
+    assert _page_counts(feed) == ["2", "2"]
+    assert opds.get("/opds/stream/i3?page=1", auth=AUTH).content == _png()
+
+
 def test_remembered_page_counts_are_bounded(opds, monkeypatch):
     monkeypatch.setattr(opds_router, "_MAX_PAGE_COUNTS", 2)
     for index in (0, 2, 0):
