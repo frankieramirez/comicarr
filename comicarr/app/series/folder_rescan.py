@@ -53,6 +53,17 @@ def _bulk_update_issue_rows(table, rows, fields, *, comic_id=None):
         conn.execute(stmt, params)
 
 
+def _roster_by_number(roster):
+    """The issues under each number, in roster order; empty when a number cannot be read."""
+    by_number = {}
+    try:
+        for row in roster:
+            by_number.setdefault(configured.issuedigits(row["Issue_Number"]), []).append(row)
+    except Exception:
+        return {}
+    return by_number
+
+
 def force_rescan(ComicID, archive=None, module=None, recheck=False):
     if module is None:
         module = ""
@@ -318,6 +329,8 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
 
     # A manually assigned issue still distinguishes volumes with the same number.
     numbers = Counter(row["Int_IssueNumber"] for row in roster if row["Int_IssueNumber"] is not None)
+    by_number = _roster_by_number(reissues)
+    seen_ids = set()
     a_start = datetime.datetime.now()
     for tmpfc in fcb:
         ANNComicID = None
@@ -359,7 +372,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                 logger.fdebug(module + " Removed extension for issue: " + temploc)
                 temploc = temploc[:-4]
             fcdigit = configured.issuedigits(temploc)
-            for reiss in reissues:
+            for reiss in by_number.get(int(fcdigit), ()) if by_number else reissues:
                 int_iss = configured.issuedigits(reiss["Issue_Number"])
                 issyear = (reiss["IssueDate"] or "")[:4]
 
@@ -388,7 +401,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                             continue
 
                     issuedupe = "no"
-                    for di in issuedupechk:
+                    for di in issuedupechk if reiss["IssueID"] in seen_ids else ():
                         if di["fcdigit"] == fcdigit and di["issueid"] == reiss["IssueID"]:
                             logger.fdebug(
                                 "[DUPECHECK] Duplicate issue detected ["
@@ -489,6 +502,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                         issSize = str(tmpfc["ComicSize"])
                         logger.fdebug(module + " .......filename: " + isslocation)
                         logger.fdebug(module + " .......filesize: " + str(tmpfc["ComicSize"]))
+                        seen_ids.add(reiss["IssueID"])
                         issuedupechk.append(
                             {
                                 "fcdigit": fcdigit,
