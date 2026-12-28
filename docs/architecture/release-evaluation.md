@@ -34,7 +34,10 @@ and place and is never rewritten, so a grab can claim it at any time. Providers 
 one address are asked by one worker, in provider order, and
 `interactive._address_turns` holds a lock per address for a whole pass, across
 searches and grabs, so cooldowns and last-request times are read after the
-previous pass wrote them. A series search covers up to eight items and still asks
+previous pass wrote them. A pass waits 30 seconds at most and then goes ahead,
+and a search that finds three others under way asks two addresses at a time, so a
+provider that hangs holds up neither later searches nor a grab. A search that
+expired or was started again asks no further provider. A series search covers up to eight items and still asks
 one provider at a time, so that no provider gets those searches back to back.
 
 The searched item and eligible items supplied to a series review let evaluation

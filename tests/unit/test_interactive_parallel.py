@@ -347,6 +347,72 @@ def test_a_search_that_was_started_again_leaves_the_new_one_alone(build):
     assert _providers(found) == ["Slow", "Beta"]
 
 
+def test_a_search_that_was_started_again_asks_no_further_provider(build):
+    """Its answers have nowhere to go, and the new search waits for the same address."""
+    fake = build({name: "prowlarr.test:9696/%s" % name for name in ("One", "Two", "Three", "Four")})
+    answers = threading.Semaphore(0)
+    fake.before_answer = lambda _host, _query: answers.acquire(timeout=WAIT)
+    first = _start(fake)
+    _until(lambda: fake.requests)
+    second = _start(fake)
+
+    for _ in range(8):
+        answers.release()
+    fake.finish()
+
+    assert first != second
+    assert _providers(_read(second)) == ["One", "Two", "Three", "Four"]
+    # The first one was asking its first provider, and learned of its end when that answered.
+    assert len(fake.requests) <= 4 + 2
+    assert search_history.read("i1")["total"] == 4
+
+
+def test_searches_that_hang_do_not_stop_the_next_one(build, monkeypatch):
+    monkeypatch.setattr(interactive, "MAX_SEARCH_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(interactive, "_SEARCH_SLOTS", threading.BoundedSemaphore(interactive.MAX_PARALLEL_SEARCHES))
+    fake = build({"Hung": "hung.test", "Beta": "beta.test", "Gamma": "gamma.test"})
+    release = threading.Event()
+    fake.before_answer = lambda host, _query: host != "hung.test" or release.wait(3 * WAIT)
+    for number in range(interactive.MAX_PARALLEL_SEARCHES):
+        _start(fake, owner={"actor": "bob", "browser_session": "tab-%d" % number})
+
+    session_id = _start(fake)
+    partial = _until(lambda: (found := _read(session_id))["candidate_count"] == 2 and found)
+
+    assert partial["state"] == "running"
+    assert _providers(partial) == ["Beta", "Gamma"]
+    release.set()
+    fake.finish()
+    assert _providers(_read(session_id)) == ["Hung", "Beta", "Gamma"]
+
+
+def test_an_address_that_hangs_holds_up_a_grab_only_for_a_while(build, monkeypatch):
+    monkeypatch.setattr(interactive, "MAX_ADDRESS_WAIT_SECONDS", 0.05)
+    fake = build({"Fast": "prowlarr.test:9696/1", "Hung": "prowlarr.test:9696/2"})
+    release = threading.Event()
+    hang = []
+
+    def before_answer(_host, _query):
+        if len(fake.requests) == 2:
+            hang.append(True)
+            release.wait(3 * WAIT)
+
+    fake.before_answer = before_answer
+    monkeypatch.setattr(search, "verification", lambda _matches, info: {**info, "foundc": {"status": True, "info": {}}})
+    session_id = _start(fake)
+    chosen = _until(lambda: hang and _read(session_id)["candidates"])[0]
+
+    outcome = interactive.grab_candidate(fake.ctx, session_id=session_id, candidate_id=chosen["candidate_id"], **OWNER)
+
+    assert not release.is_set()
+    assert outcome["status"] == "submitted"
+    assert fake.asked() == {"prowlarr.test:9696": 3}
+    release.set()
+    fake.finish()
+    assert _providers(_read(session_id)) == ["Fast", "Hung"]
+    assert not any(turn.locked() for turn in interactive._ADDRESS_LOCKS.values())
+
+
 def test_the_number_of_provider_threads_is_bounded(build):
     hosts = {"P%02d" % number: "p%02d.test" % number for number in range(interactive.MAX_PARALLEL_HOSTS + 4)}
     fake = build(hosts)
