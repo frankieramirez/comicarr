@@ -117,6 +117,12 @@ def get_arc_for_refresh(arc_id):
     )
 
 
+def get_arc_id_by_comicvine_id(cv_arc_id):
+    """Return the StoryArcID tracking this ComicVine arc, or None."""
+    row = db.raw_select_one("SELECT StoryArcID FROM storyarcs WHERE CV_ArcID=? LIMIT 1", [cv_arc_id])
+    return row["StoryArcID"] if row else None
+
+
 def _update_one(stmt):
     """Run an UPDATE/DELETE and report whether exactly one row matched."""
     with db.get_engine().begin() as conn:
