@@ -1714,6 +1714,10 @@ msgstr "Toutes les lignes"
 msgid "All responding"
 msgstr "Tous répondent"
 
+#: src/pages/SearchPage.tsx
+msgid "All results are read."
+msgstr "Tous les résultats ont été lus."
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "Allow packs"
 msgstr "Autoriser les packs"
@@ -8906,6 +8910,10 @@ msgstr "Afficher le message complet"
 msgid "Show the whole week"
 msgstr "Afficher toute la semaine"
 
+#: src/pages/SearchPage.tsx
+msgid "Show them in order"
+msgstr "Les afficher dans l’ordre"
+
 #: src/components/settings/InterfaceTab.tsx
 msgid "Show your library's covers behind the sign-in form. Anyone who can reach the sign-in page sees them. Series rated adult are always left out; unrated series can appear."
 msgstr "Afficher les couvertures de votre bibliothèque derrière le formulaire de connexion. Toute personne pouvant accéder à la page de connexion les voit. Les séries classées pour adultes sont toujours exclues ; les séries non classées peuvent apparaître."
@@ -9043,6 +9051,14 @@ msgstr "Trier les résultats"
 #: src/components/series/SeriesFilters.tsx
 msgid "sort: <0>{sortLabel}</0>"
 msgstr "tri : <0>{sortLabel}</0>"
+
+#: src/pages/SearchPage.tsx
+msgid "Sorted among the {read} of {total} results read so far."
+msgstr "Tri parmi les {read} résultats sur {total} lus jusqu’à présent."
+
+#: src/pages/SearchPage.tsx
+msgid "Sorted among the {read} of {total} results that were read. {reason}"
+msgstr "Tri parmi les {read} résultats sur {total} qui ont été lus. {reason}"
 
 #: src/components/ai-elements/attachments.tsx
 msgid "Source"
@@ -10156,6 +10172,10 @@ msgstr "Vérification des mises à jour"
 #: src/components/ai/ChatActionCard.tsx
 msgid "Update failed"
 msgstr "Échec de la mise à jour"
+
+#: src/pages/SearchPage.tsx
+msgid "Update list"
+msgstr "Actualiser la liste"
 
 #: src/lib/updateStatus.ts
 msgid "Update status is unavailable"

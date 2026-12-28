@@ -1714,6 +1714,10 @@ msgstr "Alle Zeilen"
 msgid "All responding"
 msgstr "Alle antworten"
 
+#: src/pages/SearchPage.tsx
+msgid "All results are read."
+msgstr "Alle Ergebnisse sind gelesen."
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "Allow packs"
 msgstr "Packs erlauben"
@@ -8906,6 +8910,10 @@ msgstr "Vollständige Meldung anzeigen"
 msgid "Show the whole week"
 msgstr "Ganze Woche anzeigen"
 
+#: src/pages/SearchPage.tsx
+msgid "Show them in order"
+msgstr "In der richtigen Reihenfolge anzeigen"
+
 #: src/components/settings/InterfaceTab.tsx
 msgid "Show your library's covers behind the sign-in form. Anyone who can reach the sign-in page sees them. Series rated adult are always left out; unrated series can appear."
 msgstr "Die Cover deiner Bibliothek hinter dem Anmeldeformular anzeigen. Jeder, der die Anmeldeseite erreicht, sieht sie. Serien mit Erwachsenen-Einstufung werden immer ausgelassen; nicht eingestufte Serien können erscheinen."
@@ -9043,6 +9051,14 @@ msgstr "Ergebnisse sortieren"
 #: src/components/series/SeriesFilters.tsx
 msgid "sort: <0>{sortLabel}</0>"
 msgstr "Sortierung: <0>{sortLabel}</0>"
+
+#: src/pages/SearchPage.tsx
+msgid "Sorted among the {read} of {total} results read so far."
+msgstr "Sortiert unter den bisher gelesenen {read} von {total} Ergebnissen."
+
+#: src/pages/SearchPage.tsx
+msgid "Sorted among the {read} of {total} results that were read. {reason}"
+msgstr "Sortiert unter den gelesenen {read} von {total} Ergebnissen. {reason}"
 
 #: src/components/ai-elements/attachments.tsx
 msgid "Source"
@@ -10156,6 +10172,10 @@ msgstr "Update-Prüfung"
 #: src/components/ai/ChatActionCard.tsx
 msgid "Update failed"
 msgstr "Update fehlgeschlagen"
+
+#: src/pages/SearchPage.tsx
+msgid "Update list"
+msgstr "Liste aktualisieren"
 
 #: src/lib/updateStatus.ts
 msgid "Update status is unavailable"
