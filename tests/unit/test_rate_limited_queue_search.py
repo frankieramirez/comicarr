@@ -233,3 +233,35 @@ def test_the_issue_page_keeps_the_last_search_that_reached_an_indexer(world):
     world.run("limited")
 
     assert search_history.read("i2") is None
+
+
+REFUSED = requests.exceptions.ConnectionError("Connection refused")
+
+
+def test_a_search_that_no_indexer_may_answer_is_blocked_once_not_no_match(world):
+    """The RSS check blocks an indexer under its own name, and the queue then skips it."""
+    world.use(one=NOTHING, two=NOTHING)
+    service.disable_provider("one.example", "down")
+
+    assert _states(world.run("one-left")) == ["no_match"] * 3
+    assert set(world.calls) == {"two.example"}
+    saved = search_history.read("i2")
+
+    service.disable_provider("two.example", "down")
+    items = world.run("none-left")
+
+    assert _states(items) == ["blocked"] * 3
+    assert {item["reason"] for item in items} == {search.PROVIDERS_BLOCKED_REASON}
+    assert [item["attempt_count"] for item in items] == [1, 1, 1]
+    assert world.calls == []
+    assert search_history.read("i2") == saved
+
+
+def test_queued_searches_ask_a_dead_indexer_again_as_before(world):
+    world.use(one=REFUSED, two=NOTHING)
+    world.run("refused")
+    assert [entry["site"] for entry in runtime.current().provider_blocklist] == ["one.example (newznab)"]
+    failures.clear()
+
+    assert _states(world.run("later")) == ["no_match"] * 3
+    assert world.calls.count("one.example") == 1

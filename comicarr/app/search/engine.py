@@ -92,6 +92,8 @@ _indexer_cooldown_lock = Lock()
 
 # Recorded on a queued search that no provider answered because of a rate limit.
 RATE_LIMITED_REASON = "not searched: search providers are rate limited"
+# Recorded on a queued search while every provider is blocked after an error.
+PROVIDERS_BLOCKED_REASON = "not searched: search providers are blocked for now"
 
 
 def _indexer_cooling_down(key, provider):
@@ -320,7 +322,9 @@ def search_init(*args, **kwargs):
     not_searched = False
     try:
         result = _search_init(*args, **kwargs)
-        not_searched = isinstance(result[0], dict) and bool(result[0].get("rate_limited"))
+        not_searched = isinstance(result[0], dict) and bool(
+            result[0].get("rate_limited") or result[0].get("providers_blocked")
+        )
         return result
     finally:
         _record_search_history(args, kwargs, evaluator, not_searched)
@@ -442,6 +446,10 @@ def _search_init(
 
     if provider_list["totalproviders"] == 0 and _ONLY_PROVIDER.get() is not None:
         logger.fdebug("[SEARCH] %s cannot be asked for %s right now." % (_ONLY_PROVIDER.get(), ComicName))
+        return findit, None
+    if provider_list["totalproviders"] == 0 and provider_list.get("blocked"):
+        logger.info("[SEARCH] %s: %s" % (ComicName, PROVIDERS_BLOCKED_REASON))
+        findit["providers_blocked"] = True
         return findit, None
     if provider_list["totalproviders"] == 0 and provider_list.get("series_override"):
         logger.warning(
@@ -986,6 +994,7 @@ def _providers_without_ddl(provider_list):
     """Copy a provider_order() result with comic DDL indexers removed."""
     filtered = dict(provider_list)
     filtered["prov_order"] = [name for name in provider_list.get("prov_order", []) if not str(name).startswith("DDL(")]
+    filtered["blocked"] = [name for name in provider_list.get("blocked", []) if not str(name).startswith("DDL(")]
     filtered["totalproviders"] = len(filtered["prov_order"])
     return filtered
 
@@ -1046,6 +1055,7 @@ def provider_order(initial_run=False, comic_id=None):
         "torznab_info": torznab_info,
         "newznab_info": newznab_info,
         "totalproviders": totalproviders,
+        "blocked": [candidate.execution_name for candidate in plan if candidate.blocked],
         "series_override": override is not None,
     }
 
