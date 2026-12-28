@@ -738,6 +738,10 @@ def start(ctx):
             )
             monitor_job.pause()
 
+            from comicarr.app.downloads import folder_watch
+
+            set_runtime_field(ctx, "folder_watch", folder_watch.FolderWatch(fm))
+
             from comicarr.app.imports import importinbox
 
             importinbox_job = _add_recurring_job(
@@ -1059,6 +1063,7 @@ def start(ctx):
                 runtime.current().scheduler.start()
                 logger.info("Background Schedulers successfully started...")
                 job_history.refresh_statuses()
+                folder_watch.grab_sent()
             except Exception as e:
                 logger.info(e)
                 runtime.current().scheduler.print_jobs()

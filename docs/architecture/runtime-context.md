@@ -23,7 +23,7 @@ instance to `app.state.ctx`; it does not construct a second view.
 - Long-lived services: `scheduler`, `event_bus`, `cv_session`,
   `cv_rate_limiter`, `cv_cache`, `metron_api`, `fernet`, `ai_client`,
   `ai_async_client`, `ai_circuit_breaker`, `ai_rate_limiter`,
-  `background_workers`.
+  `background_workers`, `folder_watch`.
 - Locks: `runtime_lock`, `init_lock`, `search_lock`, `api_lock`, `ddl_lock`,
   `acquisition_resume_lock`.
 - Queues: `snatched_queue`, `nzb_queue`, `pp_queue`, `search_queue`,
