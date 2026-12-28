@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, select
 
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import annuals, comics, issues, metadata
@@ -128,6 +128,32 @@ def test_a_file_that_appears_marks_its_wanted_issue_downloaded(engine, tmp_path)
     assert rows["wiz-1"]["ComicSize"] == str(len(b"issue one"))
     assert rows["wiz-2"]["Status"] == "Wanted"
     assert _have(engine) == 1
+
+
+def test_a_second_scan_writes_only_the_issue_whose_file_changed(engine, tmp_path):
+    folder = tmp_path / "Wizard (1991)"
+    folder.mkdir()
+    for number in (1, 2, 3):
+        (folder / f"Wizard 00{number} (1991).cbz").write_bytes(b"issue")
+    _seed_comic(engine, folder, issue_rows=[(f"wiz-{n}", str(n), "Wanted", None) for n in (1, 2, 3)])
+    rescan.rescan_series("4050")
+    first = _issue_rows(engine)
+    updated = []
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def record(_conn, _cursor, statement, parameters, _context, executemany):
+        if statement.startswith("UPDATE issues"):
+            updated.append(len(parameters) if executemany else 1)
+
+    rescan.rescan_series("4050")
+    assert updated == []
+    assert _issue_rows(engine) == first
+    assert _have(engine) == 3
+
+    (folder / "Wizard 002 (1991).cbz").write_bytes(b"a better copy")
+    rescan.rescan_series("4050")
+    assert updated == [1]
+    assert _issue_rows(engine)["wiz-2"]["ComicSize"] == str(len(b"a better copy"))
 
 
 @pytest.mark.parametrize(

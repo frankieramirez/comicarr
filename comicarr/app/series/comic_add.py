@@ -914,6 +914,16 @@ def add_comic(
         return {"status": "complete"}
 
 
+def _stored_issue_statuses(issuedata):
+    """Map the IssueID of each issue in ``issuedata`` that is already stored to its status."""
+    issue_ids = [issue["IssueID"] for issue in issuedata]
+    statuses = {}
+    for start in range(0, len(issue_ids), 500):
+        stmt = select(issues.c.IssueID, issues.c.Status).where(issues.c.IssueID.in_(issue_ids[start : start + 500]))
+        statuses.update((row["IssueID"], row["Status"]) for row in db.select_all(stmt))
+    return statuses
+
+
 def store_issue_rows(issuedata, nostatus, serieslast_updated=None, suppress_addall=None):
     try:
         serieslast_updated = datetime.datetime.strptime(serieslast_updated, "%Y-%m-%d %H:%M:%S").strftime("%Y-%m-%d")
@@ -926,79 +936,75 @@ def store_issue_rows(issuedata, nostatus, serieslast_updated=None, suppress_adda
     now_week = datetime.datetime.strftime(nowdate, "%Y%U")
 
     if issuedata:
-        for issue in issuedata:
-            controlValueDict = {"IssueID": issue["IssueID"]}
-            newValueDict = {
-                "ComicID": issue["ComicID"],
-                "ComicName": issue["ComicName"],
-                "IssueName": issue["IssueName"],
-                "Issue_Number": issue["Issue_Number"],
-                "IssueDate": issue["IssueDate"],
-                "ReleaseDate": issue["ReleaseDate"],
-                "DigitalDate": issue["DigitalDate"],
-                "Int_IssueNumber": issue["Int_IssueNumber"],
-                "AltIssueNumber": issue["AltIssueNumber"],
-                "ImageURL": issue["ImageURL"],
-                "ImageURL_ALT": issue["ImageURL_ALT"],
-            }
+        statuses = _stored_issue_statuses(issuedata) if nostatus == "False" else {}
+        try:
+            with db.UpsertBatch("issues") as batch:
+                for issue in issuedata:
+                    controlValueDict = {"IssueID": issue["IssueID"]}
+                    newValueDict = {
+                        "ComicID": issue["ComicID"],
+                        "ComicName": issue["ComicName"],
+                        "IssueName": issue["IssueName"],
+                        "Issue_Number": issue["Issue_Number"],
+                        "IssueDate": issue["IssueDate"],
+                        "ReleaseDate": issue["ReleaseDate"],
+                        "DigitalDate": issue["DigitalDate"],
+                        "Int_IssueNumber": issue["Int_IssueNumber"],
+                        "AltIssueNumber": issue["AltIssueNumber"],
+                        "ImageURL": issue["ImageURL"],
+                        "ImageURL_ALT": issue["ImageURL_ALT"],
+                    }
 
-            dbwrite = "issues"
-
-            if nostatus == "False":
-                iss_exists = db.select_one(select(issues.c.Status).where(issues.c.IssueID == issue["IssueID"]))
-                if iss_exists is None:
-                    newValueDict["DateAdded"] = common_dates.today()
-                    if issue["ReleaseDate"] == "0000-00-00":
-                        dk = re.sub("-", "", issue["IssueDate"]).strip()
-                    else:
-                        dk = re.sub("-", "", issue["ReleaseDate"]).strip()
-                    if dk == "00000000":
-                        logger.warn(
-                            "Issue Data is invalid for Issue Number %s. Marking this issue as Skipped"
-                            % issue["Issue_Number"]
-                        )
-                        newValueDict["Status"] = "Skipped"
-                    else:
-                        datechk = datetime.datetime.strptime(dk, "%Y%m%d")
-                        issue_week = datetime.datetime.strftime(datechk, "%Y%U")
-                        if issue["SeriesStatus"] == "Paused":
-                            newValueDict["Status"] = "Skipped"
-                            logger.fdebug(
-                                "[PAUSE-CHECK-ISSUE-STATUS] Series is paused, setting status for new issue #%s to Skipped"
-                                % (issue["Issue_Number"])
-                            )
-                        else:
-                            if runtime.current().config.AUTOWANT_ALL and not suppress_addall:
-                                newValueDict["Status"] = "Wanted"
-                            elif serieslast_updated is None:
-                                newValueDict["Status"] = "Skipped"
-                            elif issue_week >= now_week and runtime.current().config.AUTOWANT_UPCOMING:
-                                logger.fdebug("[Marking as Wanted] week %s >= week %s" % (now_week, issue_week))
-                                newValueDict["Status"] = "Wanted"
-                            elif all(
-                                [
-                                    int(re.sub("-", "", serieslast_updated).strip()) < int(dk),
-                                    runtime.current().config.AUTOWANT_UPCOMING is True,
-                                ]
-                            ):
-                                logger.info("Autowant upcoming triggered for issue #%s" % issue["Issue_Number"])
-                                newValueDict["Status"] = "Wanted"
+                    if nostatus == "False":
+                        issue_id = str(issue["IssueID"])
+                        if issue_id not in statuses:
+                            newValueDict["DateAdded"] = common_dates.today()
+                            if issue["ReleaseDate"] == "0000-00-00":
+                                dk = re.sub("-", "", issue["IssueDate"]).strip()
                             else:
+                                dk = re.sub("-", "", issue["ReleaseDate"]).strip()
+                            if dk == "00000000":
+                                logger.warn(
+                                    "Issue Data is invalid for Issue Number %s. Marking this issue as Skipped"
+                                    % issue["Issue_Number"]
+                                )
                                 newValueDict["Status"] = "Skipped"
-                else:
-                    if any([iss_exists["Status"] is None, iss_exists["Status"] == "None"]):
-                        is_status = "Skipped"
-                    else:
-                        is_status = iss_exists["Status"]
-                    newValueDict["Status"] = is_status
-
-            try:
-                db.upsert(dbwrite, newValueDict, controlValueDict)
-            except sqlalchemy.exc.InterfaceError:
-                logger.error("Something went wrong - I cannot add the issue information into my DB.")
-                with db.get_engine().begin() as conn:
-                    conn.execute(comics.delete().where(comics.c.ComicID == issue["ComicID"]))
-                return
+                            else:
+                                datechk = datetime.datetime.strptime(dk, "%Y%m%d")
+                                issue_week = datetime.datetime.strftime(datechk, "%Y%U")
+                                if issue["SeriesStatus"] == "Paused":
+                                    newValueDict["Status"] = "Skipped"
+                                    logger.fdebug(
+                                        "[PAUSE-CHECK-ISSUE-STATUS] Series is paused, setting status for new issue #%s to Skipped"
+                                        % (issue["Issue_Number"])
+                                    )
+                                else:
+                                    if runtime.current().config.AUTOWANT_ALL and not suppress_addall:
+                                        newValueDict["Status"] = "Wanted"
+                                    elif serieslast_updated is None:
+                                        newValueDict["Status"] = "Skipped"
+                                    elif issue_week >= now_week and runtime.current().config.AUTOWANT_UPCOMING:
+                                        logger.fdebug("[Marking as Wanted] week %s >= week %s" % (now_week, issue_week))
+                                        newValueDict["Status"] = "Wanted"
+                                    elif all(
+                                        [
+                                            int(re.sub("-", "", serieslast_updated).strip()) < int(dk),
+                                            runtime.current().config.AUTOWANT_UPCOMING is True,
+                                        ]
+                                    ):
+                                        logger.info("Autowant upcoming triggered for issue #%s" % issue["Issue_Number"])
+                                        newValueDict["Status"] = "Wanted"
+                                    else:
+                                        newValueDict["Status"] = "Skipped"
+                        elif statuses[issue_id] in (None, "None"):
+                            newValueDict["Status"] = "Skipped"
+                        # A kept status is not written back: it may have changed since it was read.
+                        statuses[issue_id] = newValueDict.get("Status", statuses.get(issue_id))
+                    batch.add(newValueDict, controlValueDict)
+        except sqlalchemy.exc.InterfaceError:
+            logger.error("Something went wrong - I cannot add the issue information into my DB.")
+            with db.get_engine().begin() as conn:
+                conn.execute(comics.delete().where(comics.c.ComicID == issue["ComicID"]))
 
 
 def add_manual_annual(

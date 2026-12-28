@@ -56,7 +56,8 @@ SKIP_DIR_NAMES = {"_vendor", "__pycache__", ".venv", "node_modules"}
 
 # upsert(table, values, controls) — table is arg 0.
 # upsert_conn(conn, table, values, controls) — table is arg 1.
-TABLE_ARG_INDEX = {"upsert": 0, "upsert_conn": 1}
+# UpsertBatch(table) — table is arg 0.
+TABLE_ARG_INDEX = {"upsert": 0, "upsert_conn": 1, "UpsertBatch": 0}
 
 
 def _table_map_keys() -> set[str]:

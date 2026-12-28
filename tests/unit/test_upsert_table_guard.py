@@ -42,6 +42,7 @@ def test_table_map_keys_are_all_lowercase(guard):
         'db.upsert("Issues", values, controls)',
         'upsert("Comics", values, controls)',
         'db.upsert_conn(conn, "Annuals", values, controls)',
+        'db.UpsertBatch("Issues")',
     ],
 )
 def test_miscased_literal_is_rejected(guard, tmp_path, monkeypatch, source):

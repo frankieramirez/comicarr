@@ -30,6 +30,7 @@ from comicarr.app.core.tables import annuals, comics, issues, metadata
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.series import comic_add, folder_rescan, watchlist_refresh
 from comicarr.app.series import service as series_service
+from tests.query_count import count_statements
 
 SERIES, ANNUAL = "7001", "7002"
 RATE_LIMITED = (
@@ -227,6 +228,23 @@ def test_a_complete_refresh_keeps_every_status(library):
     assert library.statuses() == {"Archived": 250}
     assert library.statuses(annuals) == {"Archived": 2}, "an annual ComicVine's search does not list is still known"
     assert library.emit.call_args.args[:2] == ("refresh", "succeeded")
+
+
+def test_a_refresh_does_not_write_each_issue_on_its_own(library):
+    with library.engine.begin() as conn:
+        skipped = issues.c.IssueID > "%s200" % SERIES
+        conn.execute(issues.update().where(skipped).values(Status="Skipped", AcquisitionIntent="skipped"))
+        conn.execute(issues.update().where(~skipped).values(Location="a.cbz", ComicSize="9"))
+
+    with count_statements(library.engine) as sql:
+        library.refresh()
+
+    assert library.statuses() == {"Archived": 200, "Skipped": 50}
+    with library.engine.connect() as conn:
+        kept = conn.execute(select(issues.c.Location, issues.c.AcquisitionIntent).order_by(issues.c.IssueID)).all()
+    assert kept == [("a.cbz", None)] * 200 + [(None, "skipped")] * 50
+    writes = [stmt for stmt in sql.statements if not stmt.startswith("SELECT")]
+    assert len(writes) < 25, "250 issues are written in groups"
 
 
 @pytest.mark.parametrize(

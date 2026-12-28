@@ -257,7 +257,9 @@ class TestMangaChapterFallback:
             controlValueDict={"ComicID": "mal-13"},
         )
 
-        issue_upserts = [call.args[1] for call in mock_db.upsert.call_args_list if call.args[0] == "issues"]
+        mock_db.UpsertBatch.assert_called_once_with("issues")
+        batch = mock_db.UpsertBatch.return_value.__enter__.return_value
+        issue_upserts = [call.args[0] for call in batch.add.call_args_list]
         assert [values["IssueID"] for values in issue_upserts] == ["mal-13-ch2", "mal-13-ch3"]
         assert all(values["Status"] == "Skipped" for values in issue_upserts)
         assert result["total"] == 3

@@ -458,10 +458,15 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
 
                     logger.fdebug("Attempting to put the Status' back how they were.")
                     icount = 0
+                    restored_issues = db.UpsertBatch("issues")
+                    restored_annuals = db.UpsertBatch("annuals")
+                    new_rows = {}
+                    for row in issues_new:
+                        new_rows.setdefault(row["IssueID"], []).append(row)
                     nowdate = datetime.datetime.now()
                     now_week = datetime.datetime.strftime(nowdate, "%Y%U")
                     for issue in iss_list:
-                        for issuenew in issues_new:
+                        for issuenew in new_rows.get(issue["IssueID"], ()):
                             try:
                                 if issuenew["IssueID"] == issue["IssueID"]:
                                     newVAL = None
@@ -587,16 +592,20 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                                                 + " #: "
                                                 + str(issue["Issue_Number"])
                                             )
-                                            db.upsert("annuals", newVAL, ctrlVAL)
+                                            restored_annuals.add(newVAL, ctrlVAL)
                                         else:
-                                            db.upsert("issues", newVAL, ctrlVAL)
+                                            restored_issues.add(newVAL, ctrlVAL)
                                         icount += 1
                                         break
                             except (RuntimeError, TypeError, ValueError, OSError) as e:
                                 logger.warn("Something is out of whack somewhere with the series: %s" % e)
                             except:
                                 logger.warn("Unexpected Error: %s" % sys.exc_info()[0])
+                                restored_issues.flush()
+                                restored_annuals.flush()
                                 raise
+                    restored_issues.flush()
+                    restored_annuals.flush()
 
                     logger.info(
                         "In the process of converting the data to CV, I changed the status of "
@@ -713,14 +722,14 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
 
                             newiss.append({"IssueID": ann["IssueID"], "Status": newstatus, "Annual": True})
 
-                    if len(newiss) > 0:
+                    with db.UpsertBatch("issues") as issue_batch, db.UpsertBatch("annuals") as annual_batch:
                         for newi in newiss:
                             ctrlVAL = {"IssueID": newi["IssueID"]}
                             newVAL = {"Status": newi["Status"]}
                             if newi["Annual"]:
-                                db.upsert("annuals", newVAL, ctrlVAL)
+                                annual_batch.add(newVAL, ctrlVAL)
                             else:
-                                db.upsert("issues", newVAL, ctrlVAL)
+                                issue_batch.add(newVAL, ctrlVAL)
 
                     logger.info(
                         "I have added " + str(len(newiss)) + " new issues for this series that were not present before."
