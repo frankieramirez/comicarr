@@ -2071,20 +2071,21 @@ def _another_name(filename, number):
 
 
 def _same_book(left, right):
-    """Whether two files hold the same pages, or are identical if no pages can be read."""
+    """Whether ``right`` holds the same pages as ``left`` and none is damaged, or is identical if no pages can be read."""
 
-    def pages(path):
-        with zipfile.ZipFile(path) as archive:
-            return sorted(
-                (i.filename, i.CRC, i.file_size)
-                for i in archive.infolist()
-                if not i.is_dir() and os.path.basename(i.filename).lower() != "comicinfo.xml"
-            )
+    def pages(archive):
+        return sorted(
+            (i.filename, i.CRC, i.file_size)
+            for i in archive.infolist()
+            if not i.is_dir() and os.path.basename(i.filename).lower() != "comicinfo.xml"
+        )
 
     try:
-        found = pages(left)
-        if found:
-            return found == pages(right)
+        with zipfile.ZipFile(left) as one, zipfile.ZipFile(right) as other:
+            found = pages(one)
+            if found:
+                # The list of pages says nothing about their data, so read it.
+                return found == pages(other) and other.testzip() is None
     except Exception as e:  # zipfile raises many kinds for a file it cannot read
         logger.fdebug("[MANGA] Comparing whole files, not pages: %s" % e)
     return filecmp.cmp(left, right, shallow=False)
@@ -2260,7 +2261,8 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
             ):
                 wanted = os.path.join(series_folder, _manga_library_name(comicnzb, series_issues, filename, **number))
         try:
-            if rename_files:
+            # A file imported from its own place in the library is replaced, by itself with new tags.
+            if rename_files and os.path.realpath(pre_tag_path) != os.path.realpath(dst):
                 names = [os.path.basename(wanted), filename, *(_another_name(filename, n) for n in range(1, 100))]
                 dst, placed = place_under_free_name(filepath, series_folder, names, same_book=_same_book)
                 filename = os.path.basename(dst)

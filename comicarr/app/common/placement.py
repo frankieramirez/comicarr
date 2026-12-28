@@ -27,6 +27,7 @@ import contextlib
 import errno
 import logging
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -41,6 +42,7 @@ DISPLACED_SUFFIX = ".comicarr-displaced"
 
 # A copy is called this until it is complete.
 UNFINISHED_PREFIX = ".comicarr-import-"
+_UNFINISHED_NAME = re.compile(re.escape(UNFINISHED_PREFIX) + "[0-9a-f]{32}")  # as `place_under_free_name` makes it
 
 
 class Purpose(Enum):
@@ -481,9 +483,10 @@ def _place_refusing(source, destination, purpose, on_existing, *, mode):
 def place_under_free_name(source, folder, names, *, same_book, config=None):
     """Place a series file under the first of `names` that is free, once it is complete.
 
-    Only a file that `same_book(source, path)` accepts is replaced, under the
-    name it has. Returns the path and whether a file was placed: a second pass
-    over a hardlink has nothing to do. A failure leaves both sides as they were.
+    Nothing in the library is replaced. If `same_book(source, path)` accepts a
+    file that is there already, it stays and only the download is finished.
+    Returns the path and whether a file was placed. A failure leaves both sides
+    as they were.
     """
     if config is None:
         from comicarr.app.core import runtime
@@ -499,17 +502,23 @@ def place_under_free_name(source, folder, names, *, same_book, config=None):
         )
     for path in paths:
         if is_same_file(source, path):
+            # Two names of one file: an earlier attempt was stopped before it finished the download.
+            if _is_hard_link(source, path) and not is_same_file(os.path.dirname(source), folder):
+                _finish_download(source, path, mode)
+            return path, False
+    for path in paths:
+        if os.path.isfile(path) and _is_same_book(source, path, same_book):
+            # A softlink would change what this download contains if only the pages are the same.
+            if mode == "move":
+                _remove_download(source, path)
             return path, False
 
     _remove_unfinished_copies(folder)
-    present = next((path for path in paths if os.path.isfile(path) and _is_same_book(source, path, same_book)), None)
     # Under this name the file is complete before it gets a real one.
     fresh = os.path.join(folder, UNFINISHED_PREFIX + uuid.uuid4().hex)
     try:
         _link_or_copy(source, fresh, mode)
-        if present is not None:
-            os.replace(fresh, present)
-        placed = present or next((path for path in paths if _publish_if_free(fresh, path)), None)
+        placed = next((path for path in paths if _publish_if_free(fresh, path)), None)
         if placed is None:
             _fail("every name is taken", purpose=purpose, mode=mode, source=source, destination=paths[0])
     finally:
@@ -519,15 +528,23 @@ def place_under_free_name(source, folder, names, *, same_book, config=None):
         except OSError as e:
             log.warning("Failed to clean up %s: %s" % (fresh, e))
 
+    try:
+        _finish_download(source, placed, mode)
+    except OSError:
+        if os.path.lexists(source):
+            os.remove(placed)
+        raise
+    return placed, True
+
+
+def _is_hard_link(source, path):
+    return os.path.samestat(os.lstat(source), os.lstat(path))
+
+
+def _finish_download(source, placed, mode):
+    """What `mode` does with the download once the library has the file."""
     if mode == "move":
-        try:
-            os.remove(source)
-        except OSError:
-            # A network disk can report an error although the file is gone.
-            if os.path.lexists(source):
-                if present is None:
-                    os.remove(placed)
-                raise
+        _remove_download(source, placed)
     elif mode == "softlink":
         link = os.path.join(os.path.dirname(source), UNFINISHED_PREFIX + uuid.uuid4().hex)
         try:
@@ -537,7 +554,26 @@ def place_under_free_name(source, folder, names, *, same_book, config=None):
             log.warning("Unable to link %s to %s, so it stays a file: %s" % (source, placed, e))
             with contextlib.suppress(OSError):
                 os.remove(link)
-    return placed, True
+
+
+def _remove_download(source, placed):
+    """Remove `source`, unless it turns out to be `placed` itself, reached by another path."""
+    aside = os.path.join(os.path.dirname(source), ".comicarr-done-" + uuid.uuid4().hex)
+    try:
+        os.rename(source, aside)
+    except OSError:
+        if os.path.lexists(source):
+            raise
+        # Gone already, or a network disk reported an error although it worked.
+    if not os.path.exists(placed):
+        os.rename(aside, source)
+        return
+    try:
+        os.remove(aside)
+    except OSError:
+        if os.path.lexists(aside):
+            os.rename(aside, source)
+            raise
 
 
 def _is_same_book(source, path, same_book):
@@ -576,10 +612,15 @@ def _publish_if_free(fresh, path):
 
 def _remove_unfinished_copies(folder):
     """Remove what a process that was killed while copying left. A day old, so nothing is writing it."""
-    for name in os.listdir(folder):
+    try:
+        names = os.listdir(folder)
+    except OSError as e:
+        log.warning("Unable to look for unfinished copies in %s: %s" % (folder, e))
+        return
+    for name in names:
         path = os.path.join(folder, name)
         try:
-            if name.startswith(UNFINISHED_PREFIX) and os.lstat(path).st_ctime < time.time() - 86400:
+            if _UNFINISHED_NAME.fullmatch(name) and os.lstat(path).st_ctime < time.time() - 86400:
                 os.remove(path)
         except OSError as e:
             log.warning("Unable to remove the unfinished copy %s: %s" % (path, e))

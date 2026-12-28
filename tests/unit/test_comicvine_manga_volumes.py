@@ -1546,26 +1546,154 @@ def test_a_name_taken_during_the_copy_is_left_alone(tmp_path, book, monkeypatch)
     assert (library / "a").read_bytes() == b"another book" and (library / "b").read_bytes() == b"book"
 
 
-@pytest.mark.parametrize("error", [FileNotFoundError, TimeoutError, PermissionError])
-def test_a_download_that_cannot_be_removed(tmp_path, book, monkeypatch, error):
-    """Gone already: the import is done. Still there: nothing has changed."""
-    remove, library = os.remove, tmp_path / "library"
+@pytest.mark.parametrize("has", [None, b"book"])
+@pytest.mark.parametrize("step", ["rename", "remove"])
+@pytest.mark.parametrize("worked", [False, True])
+def test_a_download_that_cannot_be_removed(tmp_path, book, monkeypatch, has, step, worked):
+    """An error although it worked, as on a network disk: the import is done. Otherwise nothing has changed."""
+    library, real, failed = tmp_path / "library", getattr(os, step), []
+    if has:
+        (library / "a").write_bytes(has)
 
-    def refuse(path):
-        if str(path) != str(book):
-            return remove(path)
-        if error is not PermissionError:
-            remove(path)
-        raise error(errno.EACCES, "no")
+    def refuse(path, *target):
+        if os.path.dirname(path) == str(tmp_path) and not failed:
+            failed.append(path)
+            if worked:
+                real(path, *target)
+            raise PermissionError(errno.EACCES, "no")
+        return real(path, *target)
 
-    monkeypatch.setattr(os, "remove", refuse)
-    if error is not PermissionError:
+    monkeypatch.setattr(os, step, refuse)
+    if worked:
         assert _place(tmp_path, "move", "a") == "a"
-        assert (library / "a").read_bytes() == b"book"
+        assert not book.exists()
     else:
         with pytest.raises(PermissionError):
             _place(tmp_path, "move", "a")
-        assert book.read_bytes() == b"book" and os.listdir(library) == []
+        assert book.read_bytes() == b"book"
+    assert failed and os.listdir(library) == (["a"] if worked or has else [])
+    assert all((library / name).read_bytes() == b"book" for name in os.listdir(library))
+
+
+def test_a_download_that_has_gone_during_the_move_is_imported(tmp_path, book, monkeypatch):
+    rename = os.rename
+
+    def gone(path, target):
+        if path == str(book):
+            book.unlink()
+        rename(path, target)
+
+    monkeypatch.setattr(os, "rename", gone)
+    assert _place(tmp_path, "move", "a") == "a"
+    assert (tmp_path / "library" / "a").read_bytes() == b"book"
+
+
+@pytest.mark.parametrize("how", ["move", "copy", "hardlink", "softlink"])
+def test_the_next_attempt_finishes_the_download(tmp_path, book, how):
+    """The attempt before was stopped when the library had the file already."""
+    placed = tmp_path / "library" / "a"
+    os.link(book, placed)
+
+    assert _place(tmp_path, how, "a", "b") == "a"
+
+    assert os.listdir(tmp_path / "library") == ["a"] and placed.read_bytes() == b"book" and not placed.is_symlink()
+    assert os.path.lexists(book) is (how != "move") and book.is_symlink() is (how == "softlink")
+
+
+@pytest.mark.parametrize("how", ["move", "softlink"])
+def test_a_library_file_imported_from_its_own_folder_stays(tmp_path, book, how):
+    placed = tmp_path / "library" / "a"
+    book.rename(placed)
+    (tmp_path / "also").symlink_to(tmp_path / "library")
+    config = types.SimpleNamespace(FILE_OPTS=how)
+    for folder in ("library", "also"):
+        placement.place_under_free_name(
+            str(tmp_path / folder / "a"), str(tmp_path / "library"), ["a"], same_book=_same_book, config=config
+        )
+        assert placed.read_bytes() == b"book" and not placed.is_symlink()
+
+
+def test_a_library_file_seen_as_two_files_is_not_removed(tmp_path, book, monkeypatch):
+    """Two mounts of one folder can hide that both paths are the same file."""
+    placed = tmp_path / "library" / "a"
+    book.rename(placed)
+    (tmp_path / "also").symlink_to(tmp_path / "library")
+    monkeypatch.setattr(placement, "is_same_file", lambda *_paths: False)
+    config = types.SimpleNamespace(FILE_OPTS="move")
+    placement.place_under_free_name(
+        str(tmp_path / "also" / "a"), str(tmp_path / "library"), ["a"], same_book=_same_book, config=config
+    )
+    assert os.listdir(tmp_path / "library") == ["a"] and placed.read_bytes() == b"book"
+
+
+def _tagged(path, tags, pages=b"page" * 500):
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("001.jpg", pages)
+        archive.writestr("ComicInfo.xml", tags)
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize("how", ["move", "copy", "hardlink", "softlink"])
+@pytest.mark.parametrize("name", ["Example v05.cbz", "Example v05 (2004).cbz"])
+def test_the_same_book_with_other_tags_changes_neither_the_library_nor_a_download(tmp_path, renaming, how, name):
+    runtime.current().config.FILE_OPTS = how
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    library_has = _tagged(first / "Example v05.cbz", "first")
+    download_has = _tagged(second / name, "second")
+
+    _import(first, tmp_path)
+    _import(second, tmp_path)
+
+    books = {path.name: path.read_bytes() for path in (tmp_path / "manga").rglob("*.cbz")}
+    assert books == {"Example v05.cbz": library_has}
+    if how == "move":
+        assert not (second / name).exists()
+    else:
+        assert (first / "Example v05.cbz").read_bytes() == library_has
+        assert (second / name).read_bytes() == download_has
+
+
+@pytest.mark.parametrize("how", ["move", "copy", "hardlink", "softlink"])
+@pytest.mark.parametrize("where", ["", "sub"])
+def test_new_tags_reach_a_file_imported_from_its_own_place(tmp_path, renaming, how, where):
+    """Only from that very place: the same name in a subfolder can be another book."""
+    runtime.current().config.FILE_OPTS = how
+    folder = tmp_path / "manga" / "Example"
+    (folder / where).mkdir(parents=True, exist_ok=True)
+    _set(comics, ComicLocation=str(folder))
+    _tagged(folder / where / "Example v05.cbz", "none")
+    if where:
+        other = _tagged(folder / "Example v05.cbz", "none", b"another book" * 50)
+
+    _import(folder / where, tmp_path, tag_file=_to_cbz(tmp_path, "new tags"))
+
+    if where:
+        assert (folder / "Example v05.cbz").read_bytes() == other
+    else:
+        with zipfile.ZipFile(folder / "Example v05.cbz") as archive:
+            assert archive.read("ComicInfo.xml") == b"new tags"
+        assert _library_files(tmp_path) == ["Example v05.cbz"]
+
+
+def test_a_damaged_library_file_does_not_count_as_the_book(tmp_path, renaming):
+    folder = tmp_path / "manga" / "Example"
+    folder.mkdir(parents=True)
+    _set(comics, ComicLocation=str(folder))
+    damaged = bytearray(_tagged(folder / "Example v05.cbz", "tags"))
+    damaged[200] ^= 255
+    (folder / "Example v05.cbz").write_bytes(damaged)
+    download = tmp_path / "download"
+    download.mkdir()
+    good = _tagged(download / "Example v05 (2004).cbz", "tags")
+
+    _import(download, tmp_path)
+
+    assert {path.name: path.read_bytes() for path in folder.iterdir()} == {
+        "Example v05.cbz": bytes(damaged),
+        "Example v05 (2004).cbz": good,
+    }
 
 
 def test_a_copy_that_cannot_be_cleaned_up_is_not_placed_twice(tmp_path, book, monkeypatch):
@@ -1664,18 +1792,27 @@ def test_a_book_removed_from_the_first_name_costs_no_other(tmp_path, renaming):
     }
 
 
-def test_an_old_unfinished_copy_is_removed(tmp_path, renaming, monkeypatch):
+def test_only_an_old_unfinished_copy_is_removed(tmp_path, renaming, monkeypatch):
     folder = tmp_path / "manga" / "Example"
     folder.mkdir(parents=True)
     _set(comics, ComicLocation=str(folder))
-    (folder / ".comicarr-import-abc").write_bytes(b"%PD")
+    unfinished, a_book = ".comicarr-import-" + "0a" * 16, ".comicarr-import-.pdf"
+    (folder / unfinished).write_bytes(b"%PD")
+    (folder / a_book).write_bytes(b"%PDF")
     _import(_download(tmp_path, "Example v05 (2004).pdf"), tmp_path)
-    assert _library_files(tmp_path) == [".comicarr-import-abc", "Example v05.pdf"]
+    assert _library_files(tmp_path) == sorted([a_book, unfinished, "Example v05.pdf"])
 
     later = time.time() + 2 * 86400
     monkeypatch.setattr(time, "time", lambda: later)
     placement._remove_unfinished_copies(str(folder))
-    assert _library_files(tmp_path) == ["Example v05.pdf"]
+    assert _library_files(tmp_path) == [a_book, "Example v05.pdf"]
+
+
+def test_a_folder_that_cannot_be_listed_still_gets_the_book(tmp_path, book, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "listdir", MagicMock(side_effect=PermissionError(errno.EACCES, "no")))
+        assert _place(tmp_path, "move", "a") == "a"
+    assert os.listdir(tmp_path / "library") == ["a"]
 
 
 @pytest.mark.parametrize("how", ["move", "copy", "softlink"])
