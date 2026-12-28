@@ -2721,6 +2721,10 @@ msgstr "Comicarr konnte die Anbieter nicht speichern. Versuche es erneut."
 msgid "Comicarr could not save this classification. Try again."
 msgstr "Comicarr konnte diese Einordnung nicht speichern. Versuche es erneut."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr couldn't copy the finished torrent, so it left its files alone"
+msgstr "Comicarr konnte den fertigen Torrent nicht kopieren und hat seine Dateien daher nicht angerührt"
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr couldn't finish this."
 msgstr "Comicarr konnte das nicht abschließen."
