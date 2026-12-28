@@ -20,8 +20,12 @@ interface SortingProgress {
   error?: string;
 }
 
+type SearchProvider = "comicvine" | "metron" | "mangadex" | "myanimelist";
+
 interface SearchResponse {
   results: SearchResult[];
+  /** The provider the server asked. */
+  searched?: SearchProvider;
   pagination: PaginationMeta;
   sorting?: SortingProgress;
 }
@@ -36,6 +40,7 @@ type RawSearchResponse =
   | RawSearchResult[]
   | {
       results?: RawSearchResult[];
+      searched?: SearchProvider;
       pagination?: PaginationMeta;
       sorting?: SortingProgress;
     };
@@ -99,6 +104,7 @@ export function useSearchComics(
           image: comic.comicimage || comic.comicthumb || null,
         })) as SearchResult[],
         pagination: data.pagination || { total: 0, limit, offset, returned: 0 },
+        searched: data.searched,
         sorting: data.sorting,
       };
     },
@@ -161,6 +167,7 @@ export function useSearchManga(
           image: manga.comicimage || manga.comicthumb || null,
         })) as SearchResult[],
         pagination: data.pagination || { total: 0, limit, offset, returned: 0 },
+        searched: data.searched,
       };
     },
     enabled: !!query && query.length > 2,

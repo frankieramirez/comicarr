@@ -275,6 +275,11 @@ export default function WantedBySeries({
   const [kind, setKind] = useState<WantedSeriesParams["kind"]>("all");
   const [sort, setSort] = useState<WantedSeriesParams["sort"]>("problems");
   const [offset, setOffset] = useState(0);
+  const [searched, setSearched] = useState(search);
+  if (searched !== search) {
+    setSearched(search);
+    setOffset(0);
+  }
   const query = useWantedSeries({
     limit: PAGE_SIZE,
     offset,

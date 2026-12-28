@@ -178,7 +178,7 @@ export default function DiscoverPage() {
             eyebrow={t`DISCOVER · AI`}
             title={t`Connect an AI provider`}
             description={t`Comicarr can suggest series you might enjoy based on the library you already track. Configure an AI provider in Settings to enable recommendations.`}
-            action={{ label: t`AI settings`, to: "/settings?tab=ai" }}
+            action={{ label: t`AI settings`, to: "/settings?section=ai" }}
           />
         ) : refresh.isPending ? (
           <EmptyState

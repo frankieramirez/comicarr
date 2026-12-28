@@ -75,6 +75,7 @@ def find_comic(
                 }
             return result
 
+    searched = "mangadex" if content_type == "manga" else mb.provider_of_series_search()
     if content_type == "manga":
         if not ctx.config or not getattr(ctx.config, "MANGADEX_ENABLED", False):
             return {"error": "MangaDex integration is not enabled"}
@@ -111,7 +112,7 @@ def find_comic(
         return {"error": searchresults["error"]}
     if isinstance(searchresults, dict) and "results" in searchresults:
         searchresults["results"] = [add_in_library(c) for c in searchresults["results"]]
-        return searchresults
+        return searchresults if type_ == "story_arc" else dict(searchresults, searched=searched)
     elif searchresults:
         searchresults = sorted(searchresults, key=itemgetter("comicyear", "issues"), reverse=True)
         searchresults = [add_in_library(c) for c in searchresults]
@@ -140,18 +141,18 @@ def find_manga(ctx, name, limit=None, offset=None, sort=None):
     mal_enabled = getattr(ctx.config, "MAL_ENABLED", False)
     mal_client_id = getattr(ctx.config, "MAL_CLIENT_ID", None)
 
-    if mal_enabled and mal_client_id:
+    from comicarr.app.manga import mangadex
+
+    if mal_enabled and mal_client_id and not (mdex_ok and mangadex.id_from(name)):
         from comicarr.app.manga import myanimelist
 
         try:
             searchresults = myanimelist.search_manga(name, limit=parsed_limit, offset=parsed_offset, sort=sort)
             if isinstance(searchresults, dict) and "results" in searchresults:
                 searchresults["results"] = [add_in_library(m) for m in searchresults["results"]]
-                return searchresults
+                return dict(searchresults, searched="myanimelist")
         except Exception as e:
             logger.error("[SEARCH] MAL search failed, falling back to MangaDex: %s" % e)
-
-    from comicarr.app.manga import mangadex
 
     searchresults = mangadex.search_manga(name, limit=parsed_limit, offset=parsed_offset, sort=sort)
 
@@ -160,7 +161,7 @@ def find_manga(ctx, name, limit=None, offset=None, sort=None):
         return {"error": searchresults["error"]}
     if isinstance(searchresults, dict) and "results" in searchresults:
         searchresults["results"] = [add_in_library(m) for m in searchresults["results"]]
-        return searchresults
+        return dict(searchresults, searched="mangadex")
     return {"error": "Search returned no results"}
 
 

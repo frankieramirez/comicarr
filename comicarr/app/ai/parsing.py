@@ -53,6 +53,9 @@ def ai_parse_filename(filename, watchcomic=None, publisher=None):
     if publisher:
         user_prompt += "\nPublisher: %s" % sanitize_input(publisher, max_length=100)
 
+    if not ctx.ai_rate_limiter.reserve_request():
+        return None
+
     start_time = time.time()
     try:
         result = request_structured(
@@ -63,6 +66,7 @@ def ai_parse_filename(filename, watchcomic=None, publisher=None):
             schema_class=FilenameParse,
             temperature=0.1,
             timeout=ctx.config.AI_TIMEOUT or 30,
+            on_response=ctx.ai_rate_limiter.record_response,
         )
         latency_ms = int((time.time() - start_time) * 1000)
         ctx.ai_circuit_breaker.record_success()

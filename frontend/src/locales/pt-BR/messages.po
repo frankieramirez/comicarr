@@ -4645,8 +4645,8 @@ msgid "How often to check RSS feeds (default: 20 min)"
 msgstr "Com que frequência verificar os feeds RSS (padrão: 20 min)"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "How often to search for wanted issues (default: 360 min)"
-msgstr "Com que frequência buscar edições procuradas (padrão: 360 min)"
+msgid "How often to search for wanted issues (default: 1440 min)"
+msgstr "Com que frequência buscar edições procuradas (padrão: 1440 min)"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "How often to update series metadata from providers, in minutes (default: 1440 = 24 hours)"
@@ -6597,7 +6597,7 @@ msgstr "Nada aqui ainda"
 
 #: src/pages/SeriesDetailPage.tsx
 msgid "Nothing here yet. If the list does not fill in within a few minutes, refresh the series."
-msgstr ""
+msgstr "Ainda não há nada aqui. Se a lista não for preenchida em alguns minutos, atualize a série."
 
 #: src/components/settings/LogsTab.tsx
 msgid "Nothing in {fileName} yet."
@@ -8520,8 +8520,8 @@ msgid "Search your shelf"
 msgstr "Pesquisar na sua estante"
 
 #: src/pages/SearchPage.tsx
-msgid "Searched ComicVine and Metron"
-msgstr "Busca feita no ComicVine e no Metron"
+msgid "Searched ComicVine"
+msgstr "Busca feita no ComicVine"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Searched for {label}"
@@ -8530,6 +8530,14 @@ msgstr "{label} buscado"
 #: src/pages/SearchPage.tsx
 msgid "Searched MangaDex"
 msgstr "Busca feita no MangaDex"
+
+#: src/pages/SearchPage.tsx
+msgid "Searched Metron"
+msgstr "Busca feita no Metron"
+
+#: src/pages/SearchPage.tsx
+msgid "Searched MyAnimeList"
+msgstr "Busca feita no MyAnimeList"
 
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "Searches for this series try providers from the top down. Untick a provider to skip it for this series only."
