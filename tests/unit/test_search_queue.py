@@ -1079,9 +1079,10 @@ def test_startup_replays_search_and_refresh_before_workers(monkeypatch):
     refresh_replay = MagicMock(return_value=3)
     monkeypatch.setattr(commands, "replay_search_obligations", search_replay)
     monkeypatch.setattr(add_workers, "replay_refresh_obligations", refresh_replay)
+    monkeypatch.setattr(add_workers, "resume_library_imports", lambda: 4)
 
     result = lifecycle.replay_acquisition_obligations()
 
-    assert result == {"search": 2, "refresh": 3}
+    assert result == {"search": 2, "refresh": 3, "library_import": 4}
     search_replay.assert_called_once_with(work_queue=runtime.current().search_queue)
     refresh_replay.assert_called_once_with(start_worker=True)

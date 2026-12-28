@@ -87,6 +87,8 @@ class AppContext:
     ddl_pool: object = None
     mass_add_pool: object = None
     mass_refresh_pool: object = None
+    # A library import may be waiting in the run ledger for the mass-add worker.
+    library_import_open: bool = False
     background_workers: object = field(default_factory=BackgroundWorkerRegistry)
 
     event_bus: object = None
