@@ -148,10 +148,28 @@ class Holding(NamedTuple):
     path: str
 
 
+def _volume_file(stored, folders):
+    """The file a manga volume row names, or None. A rescan stores a bare name, also from a subfolder."""
+    from comicarr.app.manga.rescan import list_manga_files
+
+    name = os.path.basename(stored)
+    for folder in folders:
+        for path in list_manga_files(folder):
+            if os.path.basename(path) == name:
+                return os.path.realpath(path)
+    return None
+
+
 def _held_files(comic_id, previous, retained):
     held = []
     for row in series_queries.get_series_holdings(comic_id):
         stored = row["Location"]
+        if row["table"] == "manga_volumes":
+            path = _volume_file(stored, [previous, *retained])
+            # On ComicVine the volume is an issue row too, and that row already holds the file.
+            if path and all(holding.path != path for holding in held):
+                held.append(Holding(row["table"], row["IssueID"], path))
+            continue
         if not has_verified_library_file(previous, stored, retained):
             continue
         path = stored if os.path.isabs(stored) else os.path.join(previous, stored)

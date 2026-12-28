@@ -917,9 +917,12 @@ def _split_issue_suffix(issuenum):
     for marker, suffix in _ISSUE_SUFFIXES:
         if marker in lowered and issuenum[:1].isdigit():
             return re.sub("[^0-9]", "", issuenum), suffix
-    for symbol, value in (("\xbd", "0.5"), ("\xbc", "0.25"), ("\xbe", "0.75"), ("∞", "infinity")):
+    if "∞" in issuenum:
+        return "infinity", "None"
+    for symbol, fraction in (("\xbd", ".5"), ("\xbc", ".25"), ("\xbe", ".75")):
         if symbol in issuenum:
-            return value, "None"
+            whole = re.match(r"\d+", issuenum.strip())
+            return (whole.group() if whole else "0") + fraction, "None"
     issue_except = "None"
     exceptionmatch = [x for x in common_numbers.ISSUE_EXCEPTIONS if x.lower() in issuenum.lower()]
     if exceptionmatch:

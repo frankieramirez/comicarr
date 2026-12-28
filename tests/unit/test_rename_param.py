@@ -171,3 +171,30 @@ def test_replace_spaces_uses_an_underscore_unless_another_character_is_set(start
     character = "." if stored.get("replace_char") == "." else "_"
 
     assert _name("release.cbz") == "Example Series 001.cbz".replace(" ", character)
+
+
+FRACTIONS = [("\xbd", "000.5"), ("1\xbd", "001.5"), ("3\xbc", "003.25"), ("10\xbe", "010.75")]
+
+
+@pytest.mark.parametrize("number, named", FRACTIONS)
+def test_a_fraction_keeps_its_whole_number(start, number, named):
+    """#1780: 1\xbd was named like \xbd and could replace its file."""
+    start(file_format="$Series $Issue", zero_level=True, zero_level_n="00x")
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == "11").values(Issue_Number=number))
+
+    assert _name("release.cbz", number=number) == "Example Series %s.cbz" % named
+
+
+@pytest.mark.parametrize("number, named", FRACTIONS)
+def test_an_imported_fraction_keeps_its_whole_number(start, number, named):
+    from types import SimpleNamespace
+
+    from comicarr.app.downloads import postprocess_pipeline
+
+    start(zero_level=True, zero_level_n="00x")
+    run = SimpleNamespace(module="", narrate=lambda _message: None)
+
+    pretty, _ = postprocess_pipeline._pretty_issue_number(run, *postprocess_pipeline._split_issue_suffix(number))
+
+    assert pretty == named

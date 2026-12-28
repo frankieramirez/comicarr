@@ -542,6 +542,83 @@ def test_video_releases_are_ignored(title, expected):
     assert _reason(title, "X-Men", "35", "2024", "2024", None) == expected
 
 
+@pytest.mark.parametrize(
+    "title, year",
+    [
+        ("Example Comics #1000", None),
+        ("Example 3000 #5", None),
+        ("Example Comics #2000", None),
+        ("Example Comics #1000 (2018)", "2018"),
+        ("Example Comics #12", None),
+    ],
+)
+def test_a_getcomics_title_with_a_long_number_and_no_year_is_read(title, year):
+    """#1790: one such post ended the whole search."""
+    from comicarr.app.downloads.getcomics import GC
+
+    source = GC.__new__(GC)
+    source.pack_receipts = []
+
+    assert source.check_for_pack(title)["year"] == year
+
+
+def _search_feed(monkeypatch, entries):
+    from comicarr.app.search import engine as search
+
+    monkeypatch.setattr(search.rsscheck, "ddl_dbsearch", lambda *_args: {"entries": entries})
+    evaluator = EvaluationSession(review=True)
+    search.NZB_SEARCH(
+        "Example Series",
+        "1",
+        "2024",
+        "2024",
+        None,
+        "2024-01-01",
+        "2024-01-01",
+        {"DDL(GetComics)": {"type": "DDL", "id": 200, "active": True, "hits": 0, "lastrun": 0}},
+        0,
+        "no",
+        "i1",
+        "1",
+        RSS="yes",
+        ComicID="series-1",
+        cmloopit=3,
+        manual=True,
+        digitaldate="0000-00-00",
+        booktype="Print",
+        evaluator=evaluator,
+    )
+    return evaluator.evaluations
+
+
+def _feed_entry(title, link):
+    return {
+        "title": title,
+        "link": link,
+        "pubdate": "Wed, 10 Jan 2024 12:00:00 +0000",
+        "site": "DDL(GetComics)",
+        "length": "104857600",
+    }
+
+
+@pytest.mark.parametrize("pack_first", [True, False])
+def test_a_pack_in_the_getcomics_feed_does_not_stop_the_search(monkeypatch, pack_first):
+    """#1791: a pack without its series name raised, and the matching single issue was never used."""
+    entries = [
+        _feed_entry("Example Series #1 - 3 (2024)", "https://provider.invalid/pack"),
+        _feed_entry("Example Series #1 (2024)", "https://provider.invalid/single"),
+        _feed_entry("Example Series #4 - 6 (2024)", "https://provider.invalid/pack-2"),
+    ]
+    evaluations = _search_feed(monkeypatch, entries if pack_first else entries[::-1])
+
+    assert len(evaluations) == 3
+    assert {item.candidate["title"]: item.verdict["reason_code"] for item in evaluations} == {
+        "Example Series #1 - 3 (2024)": "accepted.pack",
+        "Example Series #1 (2024)": "accepted.issue",
+        "Example Series #4 - 6 (2024)": "rejected.pack_issue_absent",
+    }
+
+
 def _run_of(library, first_sale, first_cover, count=52):
     """Put a monthly run into the library; return the dates of each issue."""
 

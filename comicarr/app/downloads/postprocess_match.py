@@ -1240,6 +1240,14 @@ def match_folder(
                                     % (module, fcdigit, cs["ComicID"], isc["IssueID"])
                                 )
 
+                        if datematch == "False" and volume_settles_year_for_match(cs["WatchValues"], watchmatch):
+                            # A later printing's year, as in a 2026 digital release of a 2025 volume.
+                            logger.fdebug(
+                                "%s[MANGA][VOLUME MATCH] Volume %s matched, so the year in the filename (%s) does not decide this file."
+                                % (module, watchmatch["series_volume"], watchmatch["issue_year"])
+                            )
+                            datematch = "True"
+
                         if datematch == "True":
                             datematch = "False"
                             lonevol = False
@@ -1876,6 +1884,11 @@ def match_folder(
                                                 "%s Found matching issue # %s for ComicID: %s / IssueID: %s"
                                                 % (module, fcdigit, v[i]["WatchValues"]["ComicID"], isc["IssueID"])
                                             )
+
+                                    if datematch == "False" and volume_settles_year_for_match(
+                                        v[i]["WatchValues"], arcmatch
+                                    ):
+                                        datematch = "True"
 
                                     if datematch == "True":
                                         datematch = "False"

@@ -25,6 +25,7 @@ from comicarr.app.core.tables import annuals as t_annuals
 from comicarr.app.core.tables import comics as t_comics
 from comicarr.app.core.tables import importresults as t_importresults
 from comicarr.app.core.tables import issues as t_issues
+from comicarr.app.core.tables import manga_volumes as t_manga_volumes
 from comicarr.app.core.tables import storyarcs as t_storyarcs
 from comicarr.app.core.tables import upcoming as t_upcoming
 
@@ -390,7 +391,10 @@ def list_other_series_locations(comic_id):
 
 
 def get_series_holdings(comic_id):
-    """Get every issue and live annual row of a Series that names a file."""
+    """Get every issue, live annual and manga volume row of a Series that names a file.
+
+    A volume's ``IssueID`` is its ``VolumeID``.
+    """
     rows = [
         {"table": "issues", **row}
         for row in db.select_all(
@@ -409,7 +413,22 @@ def get_series_holdings(comic_id):
             )
         )
     )
+    rows.extend(
+        {"table": "manga_volumes", **row}
+        for row in db.select_all(
+            select(t_manga_volumes.c.VolumeID.label("IssueID"), t_manga_volumes.c.Location).where(
+                t_manga_volumes.c.ComicID == comic_id, t_manga_volumes.c.Location.isnot(None)
+            )
+        )
+    )
     return rows
+
+
+def _set_location(conn, table, issue_id, location):
+    if table == "manga_volumes":
+        conn.execute(update(t_manga_volumes).where(t_manga_volumes.c.VolumeID == issue_id).values(Location=location))
+    else:
+        db.upsert_conn(conn, table, {"Location": location}, {"IssueID": issue_id})
 
 
 def relocate_series(comic_id, *, location, override, retained, holding_locations):
@@ -426,11 +445,12 @@ def relocate_series(comic_id, *, location, override, retained, holding_locations
             {"ComicID": comic_id},
         )
         for table, issue_id, holding_location in holding_locations:
-            db.upsert_conn(conn, table, {"Location": holding_location}, {"IssueID": issue_id})
+            _set_location(conn, table, issue_id, holding_location)
 
 
 def set_holding_location(table, issue_id, location):
-    db.upsert(table, {"Location": location}, {"IssueID": issue_id})
+    with db.get_engine().begin() as conn:
+        _set_location(conn, table, issue_id, location)
 
 
 def set_retained_locations(comic_id, retained):

@@ -87,6 +87,7 @@ async def test_retry_post_processing_continues_a_row_through_journal_recovery(mo
 
     def recover(release_key):
         recovered.append(release_key)
+        journal.mark_done(release_key)
         return postprocessing.PostProcessResult("processed", action="post_processing-redrive")
 
     monkeypatch.setattr(postprocessing, "recover", recover)
@@ -95,6 +96,25 @@ async def test_retry_post_processing_continues_a_row_through_journal_recovery(mo
     assert not result.is_error, result.content[0].text
     assert result.structured_content == {"release_key": "saga-66|nzbgeek", "status": "processed"}
     assert recovered == ["saga-66|nzbgeek"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sent_to_review", [False, True])
+async def test_retry_post_processing_says_when_nothing_was_imported(monkeypatch, sent_to_review):
+    """#1804: a run that placed no file was reported as post-processed."""
+    _journal_row("saga-66|nzbgeek", journal.POST_PROCESSING)
+
+    def recover(release_key):
+        if sent_to_review:
+            journal.mark_manual_review(release_key, "done_signal_without_library_placement")
+        return postprocessing.PostProcessResult("processed", action="post_processing-redrive")
+
+    monkeypatch.setattr(postprocessing, "recover", recover)
+    async with mcp_client(_app(), **AUTH) as mcp:
+        result = await mcp.call_tool("retry_post_processing", {"release_key": "saga-66|nzbgeek"})
+    assert result.is_error
+    assert "Nothing was imported" in result.content[0].text
+    assert ("needs your attention" in result.content[0].text) is sent_to_review
 
 
 @pytest.mark.asyncio

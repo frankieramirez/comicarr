@@ -97,3 +97,29 @@ def test_repeated_passes_reuse_the_compiled_statements(feed):
     first = run_pass(0)
 
     assert [run_pass(number) for number in range(1, 5)] == [first] * 4
+
+
+@pytest.mark.parametrize(
+    "title, wanted, found",
+    [
+        ("Aurora 001 (2024) (Digital)", "1", True),
+        ("Aurora 010 (2024)", "10", True),
+        ("Aurora 000 (2024)", "0", True),
+        ("Aurora 010 (2024)", "1", False),
+    ],
+)
+def test_a_zero_padded_release_matches_its_issue(feed, title, wanted, found):
+    """#1798: "001" was compared with "1" as text."""
+    from comicarr.app.search.rss_feeds import rssdbupdate
+
+    vars(runtime.current().config).update(
+        RSS_CHECKINTERVAL=20, IGNORE_SEARCH_WORDS=[], ANNUALS_ON=False, READ2FILENAME=False, ENABLE_TORRENTS=False
+    )
+    with feed.begin() as conn:
+        conn.execute(rssdb.delete())
+    rssdbupdate([{"Title": title, "Link": "l", "Pubdate": "p", "Site": "test", "Size": "1"}], 1, "usenet")
+    row = _candidate("1")
+
+    entries = nzbdbsearch(None, None, rsslist=[row[:2] + (wanted,) + row[3:]])["entries"]
+
+    assert [entry["info"]["Issue_Number"] for entry in entries] == ([wanted] if found else [])

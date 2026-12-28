@@ -1379,27 +1379,14 @@ def NZB_SEARCH(
                 logger.fdebug("Sending request to [%s] RSS for %s : %s" % (nzbprov, ComicName, mod_isssearch))
                 bb = rsscheck.ddl_dbsearch(ComicName, mod_isssearch, ComicID, nzbprov, oneoff)
                 if all([bb != "no results", bb is not None]):
-                    newddl = []
+                    entries = []
                     for bdb in bb["entries"]:
                         ddl_checkpack = rsscheck.ddlrss_pack_detect(bdb["title"], bdb["link"])
-                        if ddl_checkpack is not None:
-                            for dd in bb["entries"]:
-                                if dd["link"] == ddl_checkpack["link"]:
-                                    newddl.append(
-                                        {
-                                            "title": dd["title"],
-                                            "link": dd["link"],
-                                            "pubdate": dd["pubdate"],
-                                            "site": dd["site"],
-                                            "length": dd["length"],
-                                            "issues": ddl_checkpack["issues"],
-                                            "pack": ddl_checkpack["pack"],
-                                        }
-                                    )
-                                else:
-                                    newddl.append(dd)
-                    if len(newddl) > 0:
-                        bb["entries"] = newddl
+                        # A pack keeps its full title; the rest of what was read describes it.
+                        entries.append(
+                            bdb if ddl_checkpack is None else {**bdb, **ddl_checkpack, "title": bdb["title"]}
+                        )
+                    bb["entries"] = entries
             else:
                 logger.fdebug("Sending request to RSS for %s : %s (%s)" % (findcomic, mod_isssearch, ComicYear))
                 if untouched_name is not None:
