@@ -35,6 +35,23 @@ FAIL_REASON_NO_AUTO_HANDLING = "download_failed_no_auto_handling"
 STATUS_RETRIED = "retried"
 
 
+def _library_row(issueid):
+    """``(row, is_annual)`` for an IssueID, with the series' ComicYear; ``(None, False)`` if unknown.
+
+    The ID decides which table holds it. An annual's release name often has no
+    "annual" in it, and an annual tracked as its own series is an issue row.
+    """
+    for table in (issues, annuals):
+        row = db.select_one(
+            select(comics.c.ComicYear, table)
+            .select_from(table.outerjoin(comics, comics.c.ComicID == table.c.ComicID))
+            .where(table.c.IssueID == issueid, table.c.ComicName.isnot(None))
+        )
+        if row is not None:
+            return row, table is annuals
+    return None, False
+
+
 def _release_name_key(name):
     """The letters and digits of a release name, lowercased, without a trailing .nzb, .cbr or .cbz."""
     name = re.sub(r"\.(nzb|cbr|cbz)$", "", str(name or "").strip(), flags=re.IGNORECASE)
@@ -283,26 +300,10 @@ class FailedProcessor(object):
         if self.id is None:
             self.id = nzbiss["ID"]
         logger.info(module + " ID: " + self.id)
-        annchk = "no"
-
-        if "annual" in nzbname.lower():
+        issuenzb, is_annual = _library_row(issueid)
+        annchk = "yes" if is_annual else "no"
+        if is_annual:
             logger.info(module + " Annual detected.")
-            annchk = "yes"
-            with db.get_engine().connect() as conn:
-                stmt = (
-                    select(comics.c.ComicYear, annuals)
-                    .select_from(comics.join(annuals, comics.c.ComicID == annuals.c.ComicID, isouter=True))
-                    .where(annuals.c.IssueID == issueid, annuals.c.ComicName.isnot(None))
-                )
-                issuenzb = next((dict(row._mapping) for row in conn.execute(stmt)), None)
-        else:
-            with db.get_engine().connect() as conn:
-                stmt = (
-                    select(comics.c.ComicYear, issues)
-                    .select_from(comics.join(issues, comics.c.ComicID == issues.c.ComicID, isouter=True))
-                    .where(issues.c.IssueID == issueid, issues.c.ComicName.isnot(None))
-                )
-                issuenzb = next((dict(row._mapping) for row in conn.execute(stmt)), None)
 
         if issuenzb is not None:
             logger.info(module + " issuenzb found.")
@@ -522,21 +523,9 @@ class FailedProcessor(object):
             IssueNumber = self.oneoffinfo["IssueNumber"]
 
         else:
-            if "annual" in self.nzb_name.lower():
+            issuenzb, is_annual = _library_row(self.issueid)
+            if is_annual:
                 logger.info(module + " Annual detected.")
-                with db.get_engine().connect() as conn:
-                    stmt = select(annuals).where(
-                        annuals.c.IssueID == self.issueid,
-                        annuals.c.ComicName.isnot(None),
-                    )
-                    issuenzb = next((dict(row._mapping) for row in conn.execute(stmt)), None)
-            else:
-                with db.get_engine().connect() as conn:
-                    stmt = select(issues).where(
-                        issues.c.IssueID == self.issueid,
-                        issues.c.ComicName.isnot(None),
-                    )
-                    issuenzb = next((dict(row._mapping) for row in conn.execute(stmt)), None)
 
             series_queries.mark_issue_failed(self.issueid)
             ComicName = issuenzb["ComicName"]

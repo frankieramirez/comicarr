@@ -829,8 +829,8 @@ def start(ctx):
                         % common_dates.utc_date_to_local(datetime.datetime.utcfromtimestamp(updater_timestamp))
                     )
                 else:
-                    updater_timestamp = common_dates.utctimestamp() + (
-                        int(runtime.current().config.DBUPDATE_INTERVAL) * 60
+                    updater_timestamp = job_history.planned_from(
+                        "dbupdater", runtime.current().config.DBUPDATE_INTERVAL
                     )
 
                 updater_diff = (common_dates.utctimestamp() - updater_timestamp) / 60
@@ -869,9 +869,7 @@ def start(ctx):
                             % common_dates.utc_date_to_local(datetime.datetime.utcfromtimestamp(search_timestamp))
                         )
                     else:
-                        search_timestamp = common_dates.utctimestamp() + (
-                            int(runtime.current().config.SEARCH_INTERVAL) * 60
-                        )
+                        search_timestamp = job_history.planned_from("search", runtime.current().config.SEARCH_INTERVAL)
 
                     duration_diff = (common_dates.utctimestamp() - search_timestamp) / 60
                     if duration_diff >= int(runtime.current().config.SEARCH_INTERVAL):
@@ -978,7 +976,7 @@ def start(ctx):
                         % common_dates.utc_date_to_local(datetime.datetime.utcfromtimestamp(rss_timestamp))
                     )
                 else:
-                    rss_timestamp = common_dates.utctimestamp() + (int(runtime.current().config.RSS_CHECKINTERVAL) * 60)
+                    rss_timestamp = job_history.planned_from("rss", runtime.current().config.RSS_CHECKINTERVAL)
                 duration_diff = (common_dates.utctimestamp() - rss_timestamp) / 60
                 if duration_diff >= int(runtime.current().config.RSS_CHECKINTERVAL):
                     rss_job.modify(next_run_time=datetime.datetime.utcnow())

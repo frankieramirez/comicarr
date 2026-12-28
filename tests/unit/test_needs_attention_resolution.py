@@ -514,6 +514,49 @@ def test_search_again_manual_review(monkeypatch):
     assert _journal_row(key)["stage"] == journal.MANUAL_REVIEW
 
 
+def _imports_into(processed):
+    """A processor that places its file, so the journal row closes as a real import's does."""
+
+    def execute(item):
+        processed.append(dict(item))
+        assert journal.mark_done(item["journal_release_key"])
+
+    return execute
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_an_import_that_places_nothing_stays_under_needs_you(tmp_path, monkeypatch, again):
+    """#1784: the entry read as imported while the issue stayed Snatched."""
+    _seed_issue()
+    root = tmp_path / "pp"
+    folder = root / "job"
+    folder.mkdir(parents=True)
+    key = _seed_manual_review_row(nzb_folder=str(folder), nzb_name="Saga.001.cbz")
+    monkeypatch.setattr(runtime.current(), "config", _manual_pp_config(tmp_path, root), raising=False)
+    monkeypatch.setattr("comicarr.app.downloads.postprocessing._execute", lambda item: None)
+    ctx = AppContext(config=runtime.current().config, provider_blocklist={})
+
+    assert _resolve_one(ctx, key, "import").ok is True
+    attempt_key = runtime.current().pp_queue.queue[0]["journal_release_key"]
+    _drain_pp()
+
+    attempt = _journal_row(attempt_key)
+    assert (attempt["stage"], attempt["fail_reason"]) == (
+        journal.MANUAL_REVIEW,
+        "done_signal_without_library_placement",
+    )
+    on_band = _attention_release_keys()
+    assert attempt_key in on_band and key not in on_band
+
+    if again:
+        processed = []
+        monkeypatch.setattr("comicarr.app.downloads.postprocessing._execute", _imports_into(processed))
+        assert _resolve_one(ctx, attempt_key, "import").ok is True
+        _drain_pp()
+        assert len(processed) == 1
+        assert not _attention_release_keys()
+
+
 def test_import_stamps_only_on_success(tmp_path, monkeypatch):
     _seed_issue()
     root = tmp_path / "pp"
@@ -526,7 +569,7 @@ def test_import_stamps_only_on_success(tmp_path, monkeypatch):
     processed = []
     monkeypatch.setattr(
         "comicarr.app.downloads.postprocessing._execute",
-        lambda item: processed.append(item),
+        _imports_into(processed),
     )
 
     result = _resolve_one(ctx, key, "import")
@@ -546,7 +589,7 @@ def test_import_stamps_only_on_success(tmp_path, monkeypatch):
     attempt_key = processed[0]["journal_release_key"]
     assert attempt_key.startswith("%s|import:" % key)
     attempt = _journal_row(attempt_key)
-    assert attempt["stage"] == journal.POST_PROCESSING
+    assert attempt["stage"] == journal.POST_PROCESSED
     payload = journal.load_payload(attempt.get("payload_json"))
     assert payload["attention_release_key"] == key
 
@@ -641,7 +684,7 @@ def test_import_uses_row_scoped_key_despite_prior_keyless_post_processed(tmp_pat
     processed = []
     monkeypatch.setattr(
         "comicarr.app.downloads.postprocessing._execute",
-        lambda item: processed.append(item),
+        _imports_into(processed),
     )
     ctx = AppContext(config=runtime.current().config, provider_blocklist={})
 
@@ -654,7 +697,7 @@ def test_import_uses_row_scoped_key_despite_prior_keyless_post_processed(tmp_pat
     assert len(processed) == 1
     attempt_key = processed[0]["journal_release_key"]
     assert attempt_key.startswith("123|nzbgeek|import:")
-    assert _journal_row(attempt_key)["stage"] == journal.POST_PROCESSING
+    assert _journal_row(attempt_key)["stage"] == journal.POST_PROCESSED
     assert _journal_row(key)["status"] == journal.STATUS_IMPORTED
     assert _journal_row(prior)["stage"] == journal.POST_PROCESSED
 
@@ -807,7 +850,7 @@ def test_double_import_reuses_attempt_key(tmp_path, monkeypatch):
     processed = []
     monkeypatch.setattr(
         "comicarr.app.downloads.postprocessing._execute",
-        lambda item: processed.append(dict(item)),
+        _imports_into(processed),
     )
     ctx = AppContext(config=runtime.current().config, provider_blocklist={})
     first = _resolve_one(ctx, key, "import")

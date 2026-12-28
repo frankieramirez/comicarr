@@ -27,7 +27,8 @@ from sqlalchemy import select
 
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
-from comicarr.app.core.tables import comics, issues, metadata, nzblog, pipeline_journal
+from comicarr.app.core.tables import annuals, comics, issues, metadata, nzblog, pipeline_journal
+from comicarr.app.core.tables import failed as failed_table
 from comicarr.app.downloads import failed as failed_mod
 from comicarr.app.downloads import journal
 
@@ -315,3 +316,27 @@ def test_fail_reason_tokens_are_token_only_not_exception_text():
     """Producer-contract codes must stay machine tokens (no str(e) concat)."""
     assert failed_mod.FAIL_REASON_RESEARCHING == "download_failed_researching"
     assert failed_mod.FAIL_REASON_NO_AUTO_HANDLING == "download_failed_no_auto_handling"
+
+
+@pytest.mark.parametrize("mark_only", [False, True])
+@pytest.mark.parametrize("nzbname", ["Example.Comics.2025.Special.001", "Example.Comics.Annual.001"])
+@pytest.mark.parametrize("table", [annuals, issues], ids=["annual", "issue"])
+def test_a_failed_download_is_found_by_its_issue_id_not_its_name(nzbname, table, mark_only):
+    """#1802: an annual was looked up only when the release name said "annual"."""
+    with get_engine().begin() as conn:
+        conn.execute(comics.insert().values(ComicID="C1", ComicName="Example Comics", ComicYear="2025"))
+        conn.execute(
+            table.insert().values(
+                IssueID="2002", ComicID="C1", ComicName="Example Comics", Issue_Number="1", Status="Snatched"
+            )
+        )
+        conn.execute(nzblog.insert().values(IssueID="2002", NZBName=nzbname, PROVIDER="NZBGeek", ID="nzo-2"))
+    proc = failed_mod.FailedProcessor(
+        nzb_name=nzbname, id="nzo-2", issueid="2002", comicid="C1", prov="NZBGeek", queue=queuelib.Queue()
+    )
+
+    proc.markFailed() if mark_only else proc.Process()
+
+    with get_engine().connect() as conn:
+        assert conn.execute(select(table.c.Status)).scalar_one() == "Failed"
+        assert conn.execute(select(failed_table.c.NZBName)).scalar_one() == nzbname

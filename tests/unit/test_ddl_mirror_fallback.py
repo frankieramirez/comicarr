@@ -334,9 +334,14 @@ def test_a_failed_part_of_a_split_post_does_not_queue_the_post_again(worker):
     assert {row["ID"]: row["status"] for row in _rows(ddl_info)} == {"post-3": "Failed"}
 
 
-@pytest.mark.parametrize("parts", [FAILS, None], ids=["every-download-fails", "only-the-last-fails"])
-def test_a_split_pack_keeps_its_issues_snatched_when_a_download_fails(worker, parts):
-    """One download cannot tell which issues the others brought, so nothing is released."""
+@pytest.mark.parametrize(
+    "parts, grabbed", [(FAILS, "Wanted"), (None, "Snatched")], ids=["every-download-fails", "only-the-last-fails"]
+)
+def test_a_split_pack_keeps_its_issues_snatched_when_a_download_fails(worker, parts, grabbed):
+    """One download cannot tell which issues the others brought, so nothing is released.
+
+    The grabbed issue is wanted again only when no other part can still bring it (#1801).
+    """
     part = '<li>Example Series Vol. %d #1-5 (2025) (50 MB) <a href="' + LINKS["GC-Main"][1] + '">Main Server</a></li>'
     worker.page = _page("GC-Mega") + "<h3>TPBs</h3><ul>" + part % 1 + part % 2 + "</ul>"
     worker.answers = {"GC-Main": parts or (lambda: worker.file("Part.cbz")), "GC-Mega": FAILS}
@@ -358,7 +363,7 @@ def test_a_split_pack_keeps_its_issues_snatched_when_a_download_fails(worker, pa
     service._ddl_downloader_loop(worker.queue, worker.link_type_failure, {"value": None})
 
     assert worker.tried == ["GC-Main", "GC-Main", "GC-Mega"]
-    assert _statuses() == {"issue-1": "Wanted", "issue-2": "Snatched", "issue-3": "Snatched"}
+    assert _statuses() == {"issue-1": grabbed, "issue-2": "Snatched", "issue-3": "Snatched"}
 
 
 def test_a_mirror_whose_request_fails_counts_as_a_failed_mirror(worker, caplog):

@@ -9,6 +9,7 @@
 
 import ast
 import datetime
+import re
 import subprocess
 import sys
 import threading
@@ -275,3 +276,31 @@ def test_the_release_check_stays_paused_while_it_is_off(monkeypatch):
     lifecycle._arm_release_check(job, None)
 
     assert job.mock_calls == []
+
+
+def test_a_restart_does_not_postpone_a_first_run(tmp_path, monkeypatch):
+    """#1799: the first run was planned two intervals ahead, again on every restart."""
+    monkeypatch.setattr(runtime.current(), "data_dir", str(tmp_path))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    db.shutdown_engine()
+    metadata.create_all(db.get_engine())
+    clock = SimpleNamespace(now=1_000_000.0)
+    monkeypatch.setattr(job_history.common_dates, "utctimestamp", lambda: clock.now)
+    try:
+        # A job planned from "now" runs one interval from now.
+        assert job_history.planned_from("search", 60) == clock.now
+        clock.now += 1800
+        assert job_history.planned_from("search", 60) == 1_000_000.0
+        clock.now += 3600
+        assert clock.now - job_history.planned_from("search", 60) > 3600  # overdue: runs at once
+        assert job_history.planned_from("search", 10) <= clock.now
+        assert db.select_one(select(jobhistory))["prev_run_timestamp"] is None
+    finally:
+        db.shutdown_engine()
+
+
+def test_startup_never_plans_a_first_run_from_the_future():
+    source = _LIFECYCLE_PATH.read_text(encoding="utf-8")
+
+    for job_id in ("dbupdater", "search", "rss"):
+        assert re.search(r'job_history\.planned_from\(\s*"%s"' % job_id, source), job_id

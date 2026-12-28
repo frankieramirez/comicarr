@@ -1341,6 +1341,7 @@ class GC(object):
         gc_booktype = None
 
         volume_issues = None
+        year = None
 
         year_check = re.search(r"(\d{4}-\d{4})", title, flags=re.I)
         if not year_check:
@@ -1352,8 +1353,6 @@ class GC(object):
                             year = yc
                             logger.fdebug("year: %s" % year)
                             break
-            else:
-                year = None
         else:
             year = year_check.group()
 
