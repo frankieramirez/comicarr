@@ -353,7 +353,7 @@ wheels = [
 
 [[package]]
 name = "comicarr"
-version = "0.67.4"
+version = "0.67.5"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
@@ -447,7 +447,7 @@ requires-dist = [
     { name = "pytz", specifier = ">=2019.3" },
     { name = "pyyaml", marker = "extra == 'dev'", specifier = ">=6.0" },
     { name = "qbittorrent-api", specifier = ">=2024.1" },
-    { name = "rarfile", specifier = ">=4.0" },
+    { name = "rarfile", specifier = ">=4.2" },
     { name = "requests", extras = ["socks"], specifier = ">=2.22.0" },
     { name = "responses", marker = "extra == 'dev'", specifier = ">=0.25.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.15.7" },
