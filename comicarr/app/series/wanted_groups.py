@@ -27,7 +27,7 @@ QUEUED = "queued"
 BUCKETS = (NOT_FOUND, SEARCHING, QUEUED)
 
 _LIVE_STATES = frozenset({"accepted", "running"})
-_TROUBLE_STATES = frozenset({"no_match", "failed", "blocked", "quarantined"})
+_TROUBLE_STATES = frozenset({"no_match", "failed", "quarantined"})
 
 SORTS = ("problems", "missing", "name")
 KINDS = ("all", "comic", "manga")
@@ -39,8 +39,9 @@ WHICH_SEGMENTS = 3
 def bucket_of(acquisition):
     """Map one row's acquisition annotation to not_found, searching or queued.
 
-    Never searched, and a finished search that left the issue Wanted, both
-    read as queued: auto-search will reach it again.
+    Never searched, a search that was blocked before any provider answered,
+    and a finished search that left the issue Wanted all read as queued:
+    auto-search will reach it again.
     """
     state = str((acquisition or {}).get("state") or "").strip().lower()
     if state in _LIVE_STATES:

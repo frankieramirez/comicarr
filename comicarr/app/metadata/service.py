@@ -390,6 +390,9 @@ def _do_manual_metatag(issueid, comicid=None, group=False):
         except Exception as e:
             logger.fdebug("[ACTIVITY] tag.failed emit skipped: %s" % e)
         return False
+    elif metaresponse == filename:
+        # Every selected tag is already in the file, so there is no copy to publish.
+        fail = False
     else:
         dst_filename = os.path.basename(metaresponse)
         converted = os.path.basename(filename).lower() != dst_filename.lower()

@@ -111,6 +111,18 @@ def with_library_cover_src(row):
     return item
 
 
+def first_row_per_series(rows):
+    """Keep the first row of each ``ComicID`` from a series-to-annuals join.
+
+    ``GROUP BY ComicID`` cannot do this: PostgreSQL and MySQL refuse to select
+    the other columns, because ``ComicID`` is not the primary key.
+    """
+    first = {}
+    for row in rows:
+        first.setdefault(row["ComicID"], row)
+    return list(first.values())
+
+
 def _comics_with_wanted():
     """Every series with ``Wanted``, its issues the Wanted page lists.
 

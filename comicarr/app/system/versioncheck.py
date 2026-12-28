@@ -17,25 +17,19 @@
 #  You should have received a copy of the GNU General Public License
 #  along with Comicarr.  If not, see <http://www.gnu.org/licenses/>.
 
-import calendar
-import datetime
 import os
 import platform
 import re
 import subprocess
 import tarfile
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
 import requests
-from sqlalchemy import select
 
-import comicarr
 from comicarr.app.common import app_version
-from comicarr.app.core import db, logger, runtime
-from comicarr.app.core.tables import jobhistory
+from comicarr.app.core import logger, runtime
 
 _VERSION_FIELDS = frozenset(
     {
@@ -152,7 +146,28 @@ def runGit(args, ptv=None, suppress_errors=False):
     return output
 
 
-def getVersion(ptv):
+def _release_title(tag, auth):
+    """The title GitHub shows for a release tag, or None."""
+    url = "https://api.github.com/repos/frankieramirez/comicarr/releases/tags/%s" % (tag,)
+    try:
+        return requests.get(url, verify=True, auth=auth, timeout=_GITHUB_REQUEST_TIMEOUT).json()["name"]
+    except Exception:
+        return None
+
+
+def load_release_title():
+    """Look up the running release's title, which a git checkout does not know."""
+    tag = _get_version_state("current_version_name")
+    if (
+        runtime.current().install_type == "git"
+        and runtime.current().config.CHECK_GITHUB
+        and tag
+        and not _get_version_state("current_release_name")
+    ):
+        _set_version_state(current_release_name=_release_title(tag, runtime.current().config.GIT_TOKEN))
+
+
+def getVersion(ptv, release_title=True):
     current_version = None
     current_version_name = None
     current_release_name = None
@@ -190,32 +205,13 @@ def getVersion(ptv):
             cur_branch = output[opp : output.find("\n", opp + 1)].strip()
 
             if cur_commit_hash.startswith("v") and ptv.get("check_github") is True:
-                url2 = "https://api.github.com/repos/frankieramirez/comicarr/tags"
-                try:
-                    response = requests.get(url2, verify=True, auth=ptv["git_token"], timeout=_GITHUB_REQUEST_TIMEOUT)
-                    git = response.json()
-                except Exception as e:
-                    logger.warn("[ERROR] %s" % e)
-                    pass
-                else:
-                    if git[0]["name"] is not None:
-                        for x in git:
-                            if x["name"] == output[:opp]:
-                                current_version_name = x["name"]
-                                cur_commit_hash = x["commit"]["sha"]
-                                break
-                        logger.info("version_name: %s" % current_version_name)
-                        url3 = "https://api.github.com/repos/frankieramirez/comicarr/releases/tags/%s" % (
-                            current_version_name,
-                        )
-                        try:
-                            repochk = requests.get(
-                                url3, verify=True, auth=ptv["git_token"], timeout=_GITHUB_REQUEST_TIMEOUT
-                            )
-                            repo_resp = repochk.json()
-                            current_release_name = repo_resp["name"]
-                        except Exception:
-                            pass
+                tag_commit = runGit("rev-parse HEAD", ptv)
+                if tag_commit:
+                    current_version_name = cur_commit_hash
+                    cur_commit_hash = tag_commit.strip()
+                    logger.info("version_name: %s" % current_version_name)
+                    if release_title:
+                        current_release_name = _release_title(current_version_name, ptv["git_token"])
 
         logger.info("cur_commit_hash: %s" % cur_commit_hash)
         logger.info("cur_branch: %s" % cur_branch)
@@ -772,7 +768,8 @@ def versionload(cli_values=None, carepackage_call=False):
             "git_path": runtime.current().config.GIT_PATH,
         }
 
-    version_info = getVersion(pass_thru_vals)
+    # At start-up the title comes later, from load_release_title(): this call runs before the web server.
+    version_info = getVersion(pass_thru_vals, release_title=bool(cli_values) or carepackage_call)
     logger.fdebug("version_info: %s" % (version_info,))
     _set_version_state(
         current_version=version_info["current_version"],
@@ -813,24 +810,3 @@ def versionload(cli_values=None, carepackage_call=False):
     logger.info(
         "Version information: %s [%s]" % (runtime.current().config.GIT_BRANCH, runtime.current().current_version)
     )
-
-    if runtime.current().config.CHECK_GITHUB:
-        stmt = select(jobhistory.c.prev_run_timestamp).where(jobhistory.c.JobName == "Check Version")
-        with db.get_engine().connect() as conn:
-            chk_last = conn.execute(stmt).mappings().fetchone()
-        prev_run = False
-        if chk_last:
-            if chk_last["prev_run_timestamp"] is not None:
-                rd = datetime.datetime.utcfromtimestamp(chk_last["prev_run_timestamp"])
-                rd_mins = rd + datetime.timedelta(seconds=900)
-                rd_now = datetime.datetime.utcfromtimestamp(time.time())
-                if calendar.timegm(rd_mins.utctimetuple()) > calendar.timegm(rd_now.utctimetuple()):
-                    prev_run = True
-                    logger.info("[CHECK_GITHUB] Version check ran  < 15 minutes ago. Not running.")
-
-        if prev_run is False:
-            try:
-                ac = comicarr.versioncheckit.CheckVersion()
-                ac.run(scheduled_job=False)
-            except Exception as e:
-                logger.warn("[CHECK_GITHUB] Startup release check failed: %s" % e)
