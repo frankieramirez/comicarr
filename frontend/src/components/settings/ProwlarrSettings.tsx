@@ -3,6 +3,7 @@ import { Trans } from "@lingui/react/macro";
 import { useState } from "react";
 import { CheckCircle2, Loader2, XCircle, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
 import { apiRequest } from "@/lib/api";
 import { SettingGroup } from "./SettingGroup";
 import { SettingField } from "./SettingField";
@@ -103,7 +104,7 @@ export function ProwlarrSettings({
         onChange={(value) =>
           onChange("enable_torrent_search", value as boolean)
         }
-        helpText={t`Send selected torrent releases to the configured download client.`}
+        helpText={t`Search torrent indexers from Prowlarr and Torznab. Set up downloads under Download clients.`}
       />
       {enabled && (
         <SettingField
@@ -113,6 +114,14 @@ export function ProwlarrSettings({
           onChange={(value) => onChange("prowlarr_usenet", value)}
           helpText={t`Usenet results come from a provider named Prowlarr (Usenet) and go to your Usenet download client. Turn this on only if you remove the same indexers from Usenet indexers below, or each search hits them twice.`}
         />
+      )}
+      {enabled && !searchTorrents && !formData.prowlarr_usenet && (
+        <Callout tone="warning" className="text-xs">
+          <Trans>
+            Prowlarr won't be searched. Turn on Enable torrent search or Include
+            Usenet indexers.
+          </Trans>
+        </Callout>
       )}
       <SettingField
         label={t`Prowlarr URL`}

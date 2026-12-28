@@ -3720,7 +3720,7 @@ msgstr "Activer Telegram"
 
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Enable torrent search"
-msgstr ""
+msgstr "Activer la recherche de torrents"
 
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Enable Torznab indexer {index}"
@@ -7075,6 +7075,10 @@ msgstr "Catégories Prowlarr"
 msgid "Prowlarr URL"
 msgstr "URL de Prowlarr"
 
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Prowlarr won't be searched. Turn on Enable torrent search or Include Usenet indexers."
+msgstr "Prowlarr ne sera pas interrogé. Cochez « Activer la recherche de torrents » ou « Inclure les indexeurs Usenet »."
+
 #: src/lib/setupSteps.ts
 msgid "Prowlarr, a Newznab or Torznab indexer, or GetComics."
 msgstr "Prowlarr, un indexeur Newznab ou Torznab, ou GetComics."
@@ -8351,6 +8355,10 @@ msgstr "Recherchez auprès des fournisseurs que vous avez connectés et ajoutez 
 msgid "Search timed out"
 msgstr "La recherche a expiré"
 
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Search torrent indexers from Prowlarr and Torznab. Set up downloads under Download clients."
+msgstr "Recherche dans les indexeurs de torrents de Prowlarr et de Torznab. Configurez les téléchargements dans « Clients de téléchargement »."
+
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Search unavailable"
 msgstr "Recherche indisponible"
@@ -8549,10 +8557,6 @@ msgstr "Envoyer des notifications vers Mattermost via webhook"
 #: src/components/settings/NotificationsTab.tsx
 msgid "Send notifications via email"
 msgstr "Envoyer des notifications par e-mail"
-
-#: src/components/settings/ProwlarrSettings.tsx
-msgid "Send selected torrent releases to the configured download client."
-msgstr ""
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "Send torrent releases to {client}"

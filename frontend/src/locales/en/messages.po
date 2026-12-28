@@ -7074,6 +7074,10 @@ msgstr "Prowlarr categories"
 msgid "Prowlarr URL"
 msgstr "Prowlarr URL"
 
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Prowlarr won't be searched. Turn on Enable torrent search or Include Usenet indexers."
+msgstr "Prowlarr won't be searched. Turn on Enable torrent search or Include Usenet indexers."
+
 #: src/lib/setupSteps.ts
 msgid "Prowlarr, a Newznab or Torznab indexer, or GetComics."
 msgstr "Prowlarr, a Newznab or Torznab indexer, or GetComics."
@@ -8350,6 +8354,10 @@ msgstr "Search the providers you've connected and add series to start monitoring
 msgid "Search timed out"
 msgstr "Search timed out"
 
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Search torrent indexers from Prowlarr and Torznab. Set up downloads under Download clients."
+msgstr "Search torrent indexers from Prowlarr and Torznab. Set up downloads under Download clients."
+
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Search unavailable"
 msgstr "Search unavailable"
@@ -8548,10 +8556,6 @@ msgstr "Send notifications to Mattermost via webhook"
 #: src/components/settings/NotificationsTab.tsx
 msgid "Send notifications via email"
 msgstr "Send notifications via email"
-
-#: src/components/settings/ProwlarrSettings.tsx
-msgid "Send selected torrent releases to the configured download client."
-msgstr "Send selected torrent releases to the configured download client."
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "Send torrent releases to {client}"

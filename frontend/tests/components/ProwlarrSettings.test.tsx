@@ -110,6 +110,37 @@ describe("Prowlarr settings", () => {
     expect(changes).toEqual([["enable_torrent_search", true]]);
   });
 
+  it("explains the scope of torrent search even without Prowlarr", () => {
+    renderSettings({ enable_prowlarr: false });
+    expect(
+      screen.getByText(/Prowlarr and Torznab.*Download clients/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Prowlarr won't be searched/)).toBeNull();
+  });
+
+  it("warns only when both search options are off in the current form", () => {
+    const config = { enable_torrent_search: true, prowlarr_usenet: true };
+    const settings = (torrents: boolean, usenet: boolean) =>
+      createElement(ProwlarrSettings, {
+        config,
+        formData: {
+          enable_prowlarr: true,
+          enable_torrent_search: torrents,
+          prowlarr_usenet: usenet,
+        },
+        onChange: () => {},
+      });
+    const { rerender } = render(settings(false, false));
+    const warning = /Prowlarr won't be searched/;
+    expect(screen.getByText(warning).textContent).toContain(
+      "Enable torrent search",
+    );
+    rerender(settings(true, false));
+    expect(screen.queryByText(warning)).toBeNull();
+    rerender(settings(false, true));
+    expect(screen.queryByText(warning)).toBeNull();
+  });
+
   it("keeps Usenet opt-in separate from torrent search", () => {
     renderSettings(
       { enable_prowlarr: true, prowlarr_usenet: true },
