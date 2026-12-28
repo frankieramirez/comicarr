@@ -41,7 +41,7 @@
     "ai": "^7.0.183",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "lucide-react": "^1.8.0",
+    "lucide-react": "^1.96.0",
     "nuqs": "^2.10.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
