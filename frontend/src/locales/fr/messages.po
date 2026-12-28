@@ -6575,6 +6575,10 @@ msgstr "Rien ne s’est encore passé"
 msgid "Nothing here yet"
 msgstr "Rien ici pour l’instant"
 
+#: src/pages/SeriesDetailPage.tsx
+msgid "Nothing here yet. If the list does not fill in within a few minutes, refresh the series."
+msgstr ""
+
 #: src/components/settings/LogsTab.tsx
 msgid "Nothing in {fileName} yet."
 msgstr "Rien dans {fileName} pour l’instant."

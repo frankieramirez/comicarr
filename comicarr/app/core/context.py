@@ -91,6 +91,9 @@ class AppContext:
     last_refresh_ended: float = None
     # A library import may be waiting in the run ledger for the mass-add worker.
     library_import_open: bool = False
+    # The mass-add worker's current series, and when (monotonic) its last add ended.
+    series_being_added: str = None
+    last_series_add_ended: float = None
     background_workers: object = field(default_factory=BackgroundWorkerRegistry)
 
     event_bus: object = None

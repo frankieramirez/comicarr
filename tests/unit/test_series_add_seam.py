@@ -273,6 +273,52 @@ def test_add_manga_adds_series_from_its_provider(library, tmp_path, monkeypatch,
         assert row[column] == value
 
 
+@pytest.mark.parametrize("comic_id", ["md-" + MD_UUID, "mal-" + MAL_ID])
+@pytest.mark.parametrize("cover", ["success", "retry", "broken"])
+def test_an_announced_manga_opens_before_its_cover_and_chapters(library, tmp_path, monkeypatch, comic_id, cover):
+    import comicarr.app.manga.mangadex as mangadex
+    import comicarr.app.manga.myanimelist as myanimelist
+    from comicarr.app.config import ini as comicarr_config
+
+    details = {"name": "One Piece", "year": 1997, "cover_url": "https://covers.example/1.jpg", "alt_titles": []}
+    order = []
+
+    def step(name):
+        row = _row(comics, comics.c.ComicID, comic_id)
+        order.append((name, row["ComicName"], row["ComicImageURL"]))
+
+    def get_image(*_args, **_kwargs):
+        step("cover")
+        if cover == "broken":
+            raise RuntimeError("disk is full")
+        return {"status": cover, "coversize": 1}
+
+    monkeypatch.setattr(mangadex, "get_manga_details", lambda *a, **k: details)
+    monkeypatch.setattr(myanimelist, "get_manga_details", lambda *a, **k: details)
+    monkeypatch.setattr(mangadex, "find_by_mal_id", lambda *a, **k: None)
+    monkeypatch.setattr(manga_add, "_populate_manga_chapters", lambda *a, **k: step("chapters"))
+    monkeypatch.setattr(manga_add, "emit_add_activity", lambda status, *a, **k: step(status))
+    monkeypatch.setattr(metadata_service, "getImage", get_image)
+    monkeypatch.setattr(series_service, "ComicSort", lambda **k: None)
+    monkeypatch.setattr(comicarr_config, "get_manga_destination", lambda: str(tmp_path / "manga"))
+
+    comic_add.add_comic(comic_id, announce=True)
+
+    url = details["cover_url"]
+    assert order == [
+        ("started", "One Piece", None),
+        ("cover", "One Piece", None),
+        ("chapters", "One Piece", url),
+        ("succeeded", "One Piece", url),
+    ], "a page that knows the cover's address downloads it a second time"
+    cached = "cache/%s.jpg" % comic_id
+    assert _row(comics, comics.c.ComicID, comic_id)["ComicImage"] == (cached if cover == "success" else url)
+
+    order.clear()
+    comic_add.add_comic(comic_id, announce=True)
+    assert [name for name, *_ in order] == ["cover", "chapters", "succeeded"], "a series that has a page already"
+
+
 @pytest.fixture
 def acquisition_ledger(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime.current(), "data_dir", str(tmp_path))

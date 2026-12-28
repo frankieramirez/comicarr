@@ -97,7 +97,7 @@ def delete_series(
     """Delete a comic series with optional directory deletion."""
     result = series_service.delete_comic(ctx, comic_id, delete_directory=directory)
     if not result["success"]:
-        status = 404 if "not found" in result.get("error", "").lower() else 500
+        status = result.get("status") or (404 if "not found" in result.get("error", "").lower() else 500)
         return JSONResponse(status_code=status, content={"detail": result.get("error")})
     return result
 
