@@ -605,6 +605,15 @@ def _release_with_error(engine, candidate, *, error, status_code=409, code="cand
     }
 
 
+def _candidate_provider(plan, candidate):
+    """The planned provider a candidate came from, or None when the plan has no such name.
+
+    The name is part of the candidate's identity, so no other provider can hold it.
+    """
+    name = candidate["reconstruction"].get("provider_name")
+    return name if any(provider.name == name for provider in plan) else None
+
+
 def grab_candidate(
     ctx,
     *,
@@ -680,7 +689,8 @@ def grab_candidate(
                 error=route_health.get("error") or "No complete acquisition route is ready",
                 code="route_unavailable",
             )
-        if not any(not provider.blocked for provider in _provider_plan(ctx, entity["series_id"])):
+        plan = _provider_plan(ctx, entity["series_id"])
+        if not any(not provider.blocked for provider in plan):
             return _release_with_error(
                 engine,
                 candidate,
@@ -689,11 +699,12 @@ def grab_candidate(
             )
 
         try:
-            evaluations, search_result = _revalidate_candidate(
-                entity,
-                override_reason=override_reason,
-                unfiltered=(candidate.get("reconstruction") or {}).get("search_mode") == "unfiltered",
-            )
+            with search.only_provider(_candidate_provider(plan, candidate)):
+                evaluations, search_result = _revalidate_candidate(
+                    entity,
+                    override_reason=override_reason,
+                    unfiltered=(candidate.get("reconstruction") or {}).get("search_mode") == "unfiltered",
+                )
         except Exception as e:
             logger.error("[INTERACTIVE-GRAB] Candidate revalidation failed: %s" % redact_sensitive_text(e))
             return _release_with_error(

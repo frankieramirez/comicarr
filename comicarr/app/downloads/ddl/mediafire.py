@@ -34,6 +34,7 @@ from comicarr.app.common.remote_artifacts import (
     write_chunks_atomically,
 )
 from comicarr.app.core import db, logger, runtime
+from comicarr.app.downloads import silent_hosts
 
 
 class MediaFire(object):
@@ -126,6 +127,7 @@ class MediaFire(object):
 
         except Exception as e:
             logger.fdebug("[MediaFire][ERROR] %s" % e)
+            silent_hosts.note_failure("GC-Media", e)
             if "EBLOCKED" in str(e):
                 logger.fdebug("[MediaFire] Content has been removed - we should move on to the next one at this point.")
             return {"success": False, "filename": None, "path": None, "link_type_failure": "GC-Media"}
