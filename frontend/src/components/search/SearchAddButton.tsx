@@ -144,7 +144,7 @@ export default function SearchAddButton({
     if (!accepted) return;
     if (accepted.state === "failed") {
       // Its failure was reported first; under its own ID it is shown already.
-      if (accepted.libraryId === resultId) return;
+      if (accepted.libraryId === resultId || accepted.isTold) return;
       throw new Error(t`Couldn't add ${ph({ label: accepted.name })}`);
     }
     addToast({

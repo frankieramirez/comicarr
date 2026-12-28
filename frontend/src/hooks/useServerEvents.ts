@@ -29,6 +29,7 @@ import {
   type TroubleToast,
 } from "@/lib/activityLive";
 import {
+  noteToldFailure,
   recheckSeriesAdds,
   settleSeriesAdd,
   type SeriesAdd,
@@ -200,9 +201,9 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       }
     };
 
-    // The newest report about each series add since the stream opened. A
-    // timeline read may bring an older one after it.
-    const lastAddReports = new Map<string, number>();
+    // The newest report about each series add. A timeline read may bring an
+    // older one after it.
+    const lastAddReports = new Map<string, TimelineEvent>();
 
     /**
      * What an event changes outside the activity surfaces, live or missed.
@@ -215,12 +216,18 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       }
       const detail = comicAddedDetail(event);
       if (!detail) return false;
-      const reportId = Number(event.event_id);
-      if (reportId <= (lastAddReports.get(event.subject_id) ?? -1)) {
+      // Discover waits for the end of its own add, however late that comes.
+      window.dispatchEvent(new CustomEvent("comic-added", { detail }));
+      const last = lastAddReports.get(event.subject_id);
+      // Both, as a restored or emptied database counts from the start again.
+      if (
+        last &&
+        Number(event.event_id) <= Number(last.event_id) &&
+        event.created_at <= last.created_at
+      ) {
         return event.status === "failed";
       }
-      lastAddReports.set(event.subject_id, reportId);
-      window.dispatchEvent(new CustomEvent("comic-added", { detail }));
+      lastAddReports.set(event.subject_id, event);
       const { failed, isKnown } = settleSeriesAdd(JSON.parse(detail));
       if (!failed) return isKnown;
       toastFailedAdd(failed);
@@ -247,8 +254,15 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       }
       const { events, complete } = eventsSince(recent, since);
       const reported = new Set<TimelineEvent>();
+      const toldIds = new Set<string>();
       for (const event of events) {
-        if (applyEvent(event)) reported.add(event);
+        const isAgain =
+          event.activity === "add" &&
+          event.status === "failed" &&
+          toldIds.has(event.subject_id);
+        if (!applyEvent(event) && !isAgain) continue;
+        reported.add(event);
+        toldIds.add(event.subject_id);
       }
       void recheckAdds(wasLost);
       if (complete) {
@@ -275,6 +289,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       if (!toast) return;
       latchRef.current = next;
       toastTrouble(toast);
+      if (trouble.activity === "add") noteToldFailure(trouble.subject_id);
     };
 
     /**
@@ -327,7 +342,6 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
 
       evtSource.onopen = () => {
         console.log("[SSE] Connection established");
-        lastAddReports.clear();
         setIsConnected(true);
         setIsReconnecting(false);
         setConnectionLost(false);
@@ -393,7 +407,9 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         );
         latchRef.current = latch;
         // One message for one failure.
-        if (toast && !isReported) toastTrouble(toast);
+        if (!toast || isReported) return;
+        toastTrouble(toast);
+        if (event.activity === "add") noteToldFailure(event.subject_id);
       });
 
       evtSource.addEventListener("ai_activity", (e: MessageEvent) => {

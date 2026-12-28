@@ -8,6 +8,7 @@ import {
   giveUpDoubtfulAdds,
   recheckSeriesAdds,
   refuseSeriesAdd,
+  SEEN_MS,
   settleSeriesAdd,
   startSeriesAdd,
 } from "@/lib/seriesAdds";
@@ -500,6 +501,45 @@ describe("SearchPage sorting by year or issue count", () => {
       await screen.findByRole("link", { name: "Open Alpha" }),
     ).toBeTruthy();
   });
+
+  it.each([
+    ["was deleted elsewhere", SEEN_MS, [], "Add Alpha"],
+    ["is there after all", SEEN_MS, [{ ComicName: "Alpha" }], "Open Alpha"],
+    ["was only just added", SEEN_MS - 1, [], "Open Alpha"],
+  ])(
+    "looks up a series the search misses in the library: it %s",
+    async (_, later, comic, name) => {
+      const urls: string[] = [];
+      server.use(
+        http.get("/api/series/:id", ({ request }) => {
+          urls.push(new URL(request.url).pathname);
+          return HttpResponse.json(
+            { comic },
+            { status: comic.length ? 200 : 404 },
+          );
+        }),
+      );
+      const { answer } = answers();
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+      // A Metron result has another ID in the library.
+      const attempt = startSeriesAdd("5Alpha", "Alpha");
+      acceptSeriesAdd("5Alpha", attempt, "77");
+      settleSeriesAdd({
+        comicid: "77",
+        comicname: "",
+        status: "success",
+        message: "",
+      });
+      clock.mockReturnValue(now + later);
+      render(<SearchPage />, { useMemoryRouter: true, route });
+      await answer(whole(["Alpha"]));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(screen.getByLabelText(name)).toBeTruthy();
+      expect(urls).toEqual(later < SEEN_MS ? [] : ["/api/series/77"]);
+      clock.mockRestore();
+    },
+  );
 
   it("offers Add again for an add without news for long", async () => {
     server.use(

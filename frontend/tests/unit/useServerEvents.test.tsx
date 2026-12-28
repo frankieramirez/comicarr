@@ -1163,6 +1163,174 @@ describe("adds from the Search page", () => {
     expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
   });
 
+  it("finds the failure of both results of one series", async () => {
+    serve({ "1": fetchFailed });
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1"]);
+    acceptSeriesAdd("other", startSeriesAdd("other", "Series 1"), "1");
+    // The report comes before the second lookup is answered.
+    const lookup = vi.mocked(fetch).getMockImplementation()!;
+    let answer = () => {};
+    let lookups = 0;
+    vi.mocked(fetch).mockImplementation(async (...args) => {
+      if (String(args[0]).includes("/api/series/") && ++lookups === 2) {
+        await new Promise<void>((resolve) => (answer = resolve));
+      }
+      return lookup(...args);
+    });
+    await hideAndShow();
+    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
+    await act(async () => {
+      answer();
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(lookups).toBe(2);
+    expect(["1", "other"].map(state)).toEqual(["failed", "failed"]);
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
+  });
+
+  it("does not take the failure for one that was added during the lookup", async () => {
+    serve({ "1": fetchFailed });
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1"]);
+    const lookup = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (...args) => {
+      if (String(args[0]).includes("/api/series/")) {
+        acceptSeriesAdd("other", startSeriesAdd("other", "Series 1"), "1");
+      }
+      return lookup(...args);
+    });
+    await hideAndShow();
+    expect(["1", "other"].map(state)).toEqual(["failed", "adding"]);
+  });
+
+  it("gives up by itself on a page that stays open", async () => {
+    serve({ "1": { Status: "Loading", ComicName: "Alpha" } });
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1"]);
+    await hideAndShow();
+    expect(state("1")).toBe("adding");
+    await act(() => vi.advanceTimersByTimeAsync(DOUBTFUL_ADD_MS + 1000));
+    expect(state("1")).toBe("failed");
+  });
+
+  it("tells a later failure of a series that failed before", async () => {
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1"]);
+    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
+    // The trouble is over, and the series is added elsewhere.
+    act(() => {
+      vi.advanceTimersByTime(1000);
+      queryClient.setQueryData(ACTIVITY_STATUS_QUERY_KEY, { attention: 1 });
+    });
+    act(() => {
+      vi.advanceTimersByTime(1000);
+      queryClient.setQueryData(ACTIVITY_STATUS_QUERY_KEY, { attention: 0 });
+    });
+    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
+    expect(addToast).toHaveBeenCalledTimes(2);
+  });
+
+  it("notes an early failure that it told", () => {
+    mount();
+    act(() => MockEventSource.latest.open());
+    const attempt = startSeriesAdd("metron-7", "Alpha");
+    act(() => MockEventSource.latest.emit("activity", add("failed", "7")));
+    expect(addToast).toHaveBeenCalledTimes(1);
+    expect(acceptSeriesAdd("metron-7", attempt, "7")?.isTold).toBe(true);
+  });
+
+  it("tells Discover of an end that a newer start overtook", async () => {
+    const seen: string[] = [];
+    const note = (event: Event) =>
+      seen.push(JSON.parse((event as CustomEvent<string>).detail).status);
+    window.addEventListener("comic-added", note);
+    const failed = { ...add("failed", "1"), event_id: 11 };
+    const started = { ...add("started", "1"), event_id: 12 };
+    let answer = (_: Response) => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: Request | URL | string) => {
+        const url = input instanceof Request ? input.url : String(input);
+        return url.includes("timeline")
+          ? new Promise<Response>((resolve) => (answer = resolve))
+          : Response.json({}, { status: 404 });
+      }),
+    );
+    mount();
+    act(() => MockEventSource.latest.open());
+    run([]);
+    act(() => MockEventSource.latest.fail());
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await open();
+    act(() => MockEventSource.latest.emit("activity", started));
+    await act(async () => {
+      answer(
+        Response.json({
+          results: [started, failed, narrative({ event_id: 10 })],
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    window.removeEventListener("comic-added", note);
+    expect(seen).toContain("failure");
+  });
+
+  it("lets no older report overrule a newer one after a second loss", async () => {
+    const failed = { ...add("failed", "1"), event_id: 11 };
+    const read: ((response: Response) => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: Request | URL | string) => {
+        const url = input instanceof Request ? input.url : String(input);
+        return url.includes("timeline")
+          ? new Promise<Response>((resolve) => read.push(resolve))
+          : Response.json({}, { status: 404 });
+      }),
+    );
+    const lose = async () => {
+      act(() => MockEventSource.latest.fail());
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      await open();
+    };
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1"]);
+    await lose();
+    act(() => MockEventSource.latest.emit("activity", failed));
+    await lose();
+    startSeriesAdd("1", "Series 1");
+    await act(async () => {
+      read[0](
+        Response.json({ results: [failed, narrative({ event_id: 10 })] }),
+      );
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(state("1")).toBe("adding");
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
+  });
+
+  it("tells a failure once that also comes live after the timeline", async () => {
+    const failed = { ...add("failed", "1"), event_id: 11 };
+    serve({}, [
+      { ...add("started", "2"), event_id: 12 },
+      failed,
+      narrative({ event_id: 10 }),
+    ]);
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1"]);
+    await hideAndShow();
+    startSeriesAdd("1", "Series 1");
+    act(() => MockEventSource.latest.emit("activity", failed));
+    expect(state("1")).toBe("adding");
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
+  });
+
   it("tells a guess that turns out to have failed once", async () => {
     const rows: Record<string, object> = {};
     serve(rows);
@@ -1260,6 +1428,30 @@ describe("adds from the Search page", () => {
       MockEventSource.latest.emit("activity", {
         ...add("succeeded", "1"),
         event_id: 1,
+        created_at: "2026-08-01T12:00:01+00:00",
+      }),
+    );
+    expect(state("1")).toBe("added");
+  });
+
+  it("takes them also when the timeline can't be read", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({}, { status: 503 })),
+    );
+    mount();
+    act(() => MockEventSource.latest.open());
+    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
+    act(() => MockEventSource.latest.fail());
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await open();
+    run([]);
+    startSeriesAdd("1", "Series 1");
+    act(() =>
+      MockEventSource.latest.emit("activity", {
+        ...add("succeeded", "1"),
+        event_id: 1,
+        created_at: "2026-08-01T12:00:01+00:00",
       }),
     );
     expect(state("1")).toBe("added");

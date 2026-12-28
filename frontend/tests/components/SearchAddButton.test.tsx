@@ -12,6 +12,7 @@ import {
   forgetSeriesAdds,
   mayOpenSeries,
   moveOn,
+  noteToldFailure,
   recheckSeriesAdds,
   settleSeriesAdd,
   startSearchVisit,
@@ -237,6 +238,54 @@ describe("SearchAddButton", () => {
     report("18692", "started");
     answer(HttpResponse.json({ comicid: "18692" }));
     await screen.findByText("Adding comic...");
+    expect(screen.getByRole("button", { name: "Adding Wizard" })).toBeTruthy();
+  });
+
+  it.each([
+    ["once if it was told before", true, 0],
+    ["if nobody knows of it", false, 1],
+  ])(
+    "tells an early failure of a Metron result %s",
+    async (_, isTold, toasts) => {
+      let answer = (_: Response) => {};
+      server.use(
+        http.post(
+          "/api/search/add",
+          () => new Promise<Response>((resolve) => (answer = resolve)),
+        ),
+      );
+      render(<SearchAddButton comic={wizard} contentType="comic" />);
+      fireEvent.click(screen.getByRole("button", { name: "Add Wizard" }));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      report("7", "failure");
+      if (isTold) act(() => noteToldFailure("7"));
+      answer(HttpResponse.json({ comicid: "7" }));
+      await screen.findByRole("button", { name: "Add Wizard" });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(screen.queryAllByText("Failed to Add Comic")).toHaveLength(toasts);
+    },
+  );
+
+  it("keeps a series that was added again while its deletion was answered", async () => {
+    let answer = (_: Response) => {};
+    server.use(
+      http.post(
+        "/api/series/bulk-delete",
+        () => new Promise<Response>((resolve) => (answer = resolve)),
+      ),
+    );
+    render(<SearchAddButton comic={wizard} contentType="comic" />);
+    const { result } = renderHook(() => useBulkDeleteSeries(), {
+      wrapper: createMinimalProviders(),
+    });
+    let done: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      done = result.current.mutateAsync(["18692"]);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    act(() => void startSeriesAdd("18692", "Wizard"));
+    answer(HttpResponse.json({ results: [{ id: "18692", success: true }] }));
+    await act(() => done);
     expect(screen.getByRole("button", { name: "Adding Wizard" })).toBeTruthy();
   });
 
