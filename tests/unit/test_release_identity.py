@@ -35,6 +35,21 @@ def test_torznab_query_id_keeps_its_last_character_without_a_delimiter():
     assert generate_id("torznab", "https://indexer.test/api?id=456", "Series") == "456"
 
 
+@pytest.mark.parametrize(
+    "guids",
+    [
+        ("https://tracker.test/details/1001", "https://tracker.test/details/2002"),
+        ("https://tracker.test/details/1001", "https://other.test/details/1001"),
+        ("https://tracker.test/t?t=details&id=1", "https://tracker.test/t?t=details&id=2"),
+        ("https://tracker.test/Series 005", "https://tracker.test/Series 006"),
+    ],
+)
+def test_two_torrents_never_share_an_identity(guids):
+    """#1813"""
+    first, second = (generate_id("torznab", guid, "Series") for guid in guids)
+    assert first and second and first != second
+
+
 @pytest.mark.parametrize("provider,link", [("unknown", "id"), ("torznab", "https://example.test/")])
 def test_unresolvable_identity_keeps_the_existing_failure(provider, link):
     with pytest.raises(UnboundLocalError):

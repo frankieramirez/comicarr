@@ -482,7 +482,8 @@ def _remove_empty_cache_dir(module, cache_dir):
 def _tag_each_issue(comicinfo, issueinfo):
     """Tag every issue in a bulk or group run; one that fails does not stop the rest."""
     failed = 0
-    for ginfo in issueinfo:
+    started = time.monotonic()
+    for position, ginfo in enumerate(issueinfo, start=1):
         try:
             if not _do_manual_metatag(ginfo["IssueID"], group=True):
                 failed += 1
@@ -492,6 +493,14 @@ def _tag_each_issue(comicinfo, issueinfo):
                 "[SERIES-METATAGGER][%s (%s)] Issue %s could not be tagged, continuing with the rest: %s"
                 % (comicinfo["ComicName"], comicinfo["ComicYear"], ginfo["IssueID"], e)
             )
+        left = len(issueinfo) - position
+        if left and cv.limit_reached_since(started):
+            failed += left
+            logger.warn(
+                "[SERIES-METATAGGER][%s (%s)] ComicVine's request limit is reached, so %s more issues were not tried. "
+                "Tag them again later." % (comicinfo["ComicName"], comicinfo["ComicYear"], left)
+            )
+            break
     if failed:
         logger.warn(
             "[SERIES-METATAGGER][%s (%s)] %s of %s issues could not be tagged."

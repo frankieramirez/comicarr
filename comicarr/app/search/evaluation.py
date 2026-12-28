@@ -116,6 +116,14 @@ class EvaluationBatch:
         return list(self._selected)
 
 
+def _year_before(year, series_year):
+    """True when ``year`` is more than a year before the series began; a book can be out a little early."""
+    try:
+        return int(year) < int(series_year) - 1
+    except (TypeError, ValueError):
+        return False
+
+
 def manga_volume_satisfies(found_volume, wanted_number):
     """Does a matched manga volume satisfy the ledger row being searched?
 
@@ -921,10 +929,13 @@ class EvaluationSession:
         # the series is v2 or later, drop it: the year check decides instead,
         # which keeps other runs of the same name out. A v1 series keeps the
         # default, so its matching is unchanged. Without a year there is
-        # nothing to tell the runs apart, so that release still fails.
+        # nothing to tell the runs apart, so that release still fails. A
+        # collected edition keeps the default as its book number; its year is
+        # checked below.
         if (
             parsed_comic.get("series_volume_implied")
             and ComVersChk != 0
+            and booktype not in ("TPB", "HC", "GN", "TPB/GN/HC/One-Shot")
             and parsed_comic["issue_year"] is not None
             and manga_volume_pass is False
         ):
@@ -964,14 +975,20 @@ class EvaluationSession:
 
         # Every first run is "v1", so against a series with no later volume a
         # stated v1 does not say which run this is. A year in the name does,
-        # and either the issue's year or the run's start year is fine. A
-        # collected edition's or a manga's v1 is the book number instead.
+        # and either the issue's year or the run's start year is fine. A manga's
+        # v1 is the book number. So is a collected edition's, whose file often
+        # carries the later year of a digital edition: only a year from before
+        # the series counts against it, unless the name states no volume.
+        if booktype in ("TPB", "HC", "GN", "TPB/GN/HC/One-Shot"):
+            v1_needs_year = bool(parsed_comic.get("series_volume_implied")) or _year_before(
+                parsed_comic["issue_year"], SeriesYear
+            )
+        else:
+            v1_needs_year = ComVersChk == 0 and parsed_comic["booktype"] == "issue" and booktype in (None, "Print")
         ambiguous_v1 = (
-            ComVersChk == 0
+            v1_needs_year
             and vers4vol != "no"
             and int(re.sub("[^0-9]", "", vers4vol)) == 1
-            and parsed_comic["booktype"] == "issue"
-            and booktype in (None, "Print")
             and parsed_comic["issue_year"] is not None
             and manga_volume_pass is False
             and "annual" not in ComicName.lower()

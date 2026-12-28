@@ -55,6 +55,14 @@ def test_failures_are_counted(tagged):
     assert metadata_service._tag_each_issue(COMIC, ISSUES) == 1
 
 
+def test_a_run_stops_when_comicvine_reached_its_limit(tagged, monkeypatch):
+    """#1818"""
+    monkeypatch.setattr(metadata_service.cv, "limit_reached_since", lambda _started: len(tagged["tagged"]) == 1)
+
+    assert metadata_service._tag_each_issue(COMIC, ISSUES) == 2
+    assert tagged["tagged"] == ["1"]
+
+
 def test_cache_dir_already_gone_is_not_an_error(tmp_path):
     metadata_service._remove_empty_cache_dir("[TEST]", str(tmp_path / "missing"))
 

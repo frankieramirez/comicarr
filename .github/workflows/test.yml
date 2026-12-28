@@ -78,9 +78,20 @@ jobs:
       # Use the four cores on the public Linux runner. Let idle workers take
       # tests from slower batches and combine coverage once per Python version.
       - name: Run unit and integration tests
+        shell: bash # For pipefail, so a failed test still fails the step.
+        env:
+          COLUMNS: "300"
         run: >-
           uv run --no-sync pytest tests/unit tests/integration -n 4 --dist=worksteal
           --cov=comicarr --cov-report=xml --cov-report=term-missing -m "not slow"
+          | tee pytest-output.txt
+
+      # Shown on the pull request, so nobody has to search 17,000 log lines.
+      - name: Name the failed tests
+        if: failure()
+        run: |
+          touch pytest-output.txt
+          grep -E '^(FAILED|ERROR) ' pytest-output.txt | head -n 10 | sed 's/%/%25/g; s/^/::error title=Failed test::/' || true
 
       # Floors recorded in docs/testing/first-class-targets.md (#1214).
       - name: Check first-class target coverage floors
