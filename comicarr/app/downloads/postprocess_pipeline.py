@@ -2975,6 +2975,17 @@ def dispatch_library_matches(run: PostProcessRun, deps: PostProcessItemDeps, man
             dspcname = ml["ComicName"]
             dspcyear = ml["SeriesYear"]
             deps.settle(ml["ComicLocation"])
+            if (
+                run.nzb_name == "Manual Run"
+                and run.context.canonical_release_key is None
+                and runtime.current().stopping.is_set()
+            ):
+                i -= 1
+                logger.info(
+                    "%s Comicarr is stopping: %s matched files stay in the folder for the next scan."
+                    % (module, len(manual_list) - i)
+                )
+                break
 
             dupthis = downloads_service.duplicate_filecheck(ml["ComicLocation"], ComicID=comicid, IssueID=issueid)
             # Before the library's own copy makes way for this one.

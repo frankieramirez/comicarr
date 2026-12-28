@@ -106,7 +106,7 @@ def monitor(tmp_path, monkeypatch):
     running = Monitor(fake)
     handed = types.SimpleNamespace(put=lambda item: running.handed_over.append((item, running.now)))
     monkeypatch.setattr(ctx, "pp_queue", handed, raising=False)
-    monkeypatch.setattr(service.time, "sleep", running.sleep)
+    monkeypatch.setattr(service.pacing, "stopped_within", running.sleep)
     yield running
     db.shutdown_engine()
 

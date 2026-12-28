@@ -141,7 +141,7 @@ def monitor(tmp_path, monkeypatch):
         return result
 
     monkeypatch.setattr(torrent_monitor, "probe", counted_probe)
-    monkeypatch.setattr(service.time, "sleep", running.pause)
+    monkeypatch.setattr(service.pacing, "stopped_within", running.pause)
     monkeypatch.setattr(qbittorrent, "Client", lambda _host: client)
     handed = SimpleNamespace(put=lambda item: running.handed_over.append(item["issueid"]))
     monkeypatch.setattr(ctx, "pp_queue", handed, raising=False)

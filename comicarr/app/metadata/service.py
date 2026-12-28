@@ -482,7 +482,13 @@ def _remove_empty_cache_dir(module, cache_dir):
 def _tag_each_issue(comicinfo, issueinfo):
     """Tag every issue in a bulk or group run; one that fails does not stop the rest."""
     failed = 0
-    for ginfo in issueinfo:
+    for done, ginfo in enumerate(issueinfo):
+        if runtime.current().stopping.is_set():
+            logger.warn(
+                "[SERIES-METATAGGER][%s (%s)] Comicarr is stopping: %s of %s issues are not tagged. Tag the series again."
+                % (comicinfo["ComicName"], comicinfo["ComicYear"], len(issueinfo) - done, len(issueinfo))
+            )
+            break
         try:
             if not _do_manual_metatag(ginfo["IssueID"], group=True):
                 failed += 1
