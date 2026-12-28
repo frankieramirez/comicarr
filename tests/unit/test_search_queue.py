@@ -214,7 +214,7 @@ def test_replay_of_a_mixed_backlog_keeps_queue_order_and_closes_only_finished_ru
         _set_item(issue_id, recovery_count=MAX_RECOVERY_ATTEMPTS)
     _set_item("a3-malformed", payload_json='{"comicid": "comic-1"}')
     assert acquisition_ledger.claim_item("run-a", "issue", "a4-running")
-    work = FairSearchQueue()
+    work = queue.Queue()
 
     assert replay_search_obligations(work_queue=work, ledger=acquisition_ledger) == 3
 
