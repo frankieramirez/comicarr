@@ -26,6 +26,7 @@ string removes it, and credits are added to the ones already there.
 
 from __future__ import annotations
 
+import contextlib
 import html
 import json
 import os
@@ -38,6 +39,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 import rarfile
+
+from comicarr.app.common.solid_rar import unpack_once
 
 COMICINFO_MEMBER = "ComicInfo.xml"
 CBL_KEY = "ComicBookInfo/1.0"
@@ -387,9 +390,13 @@ def rar_to_cbz(path):
             members = [m for m in source.infolist() if not m.is_dir()]
             if not any(_is_image(m.filename) for m in members):
                 raise NotAComicArchive(path)
-            for member in members:
-                method = zipfile.ZIP_STORED if _is_incompressible(member) else zipfile.ZIP_DEFLATED
-                dest.writestr(member.filename, source.read(member), compress_type=method)
+            with contextlib.closing(unpack_once(source, path, members)) as unpacked:
+                for member in members:
+                    data = next(unpacked, None)
+                    if data is None:
+                        data = source.read(member)
+                    method = zipfile.ZIP_STORED if _is_incompressible(member) else zipfile.ZIP_DEFLATED
+                    dest.writestr(member.filename, data, compress_type=method)
     except (rarfile.Error, OSError, zipfile.BadZipFile) as e:
         if os.path.exists(partial):
             os.remove(partial)

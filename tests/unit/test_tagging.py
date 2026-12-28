@@ -90,7 +90,9 @@ def _tags(path):
     return {element.tag: (element.text or "").strip() for element in root}
 
 
-def _run(tmp_path, source, *, issueid="4242", issue=ISSUE, manga_volume=None, comversion="v2012", **config):
+def _run(
+    tmp_path, source, *, issueid="4242", issue=ISSUE, manga_volume=None, comversion="v2012", manual=False, **config
+):
     fetches = []
 
     def comicvine_issue(requested):
@@ -110,6 +112,7 @@ def _run(tmp_path, source, *, issueid="4242", issue=ISSUE, manga_volume=None, co
             filename=str(source),
             readingorder=[("Saga Arc", 3)],
             agerating="Mature",
+            manualmeta=manual,
         )
     return result, fetches
 
@@ -186,6 +189,58 @@ def test_kept_tags_leave_the_archive_byte_for_byte_and_ask_nothing(tmp_path):
     assert fetches == []
     with open(result, "rb") as tagged:
         assert tagged.read() == source.read_bytes()
+
+
+def _files(tmp_path):
+    return {
+        path: (path.read_bytes(), path.stat().st_ino, path.stat().st_mtime_ns)
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    }
+
+
+def test_retagging_a_file_that_keeps_its_tags_copies_nothing(tmp_path):
+    source = _cbz(tmp_path / "library" / "Saga 001.cbz", comicinfo_xml=CR_TAG, comment=CBL_COMMENT)
+    before = _files(tmp_path)
+
+    with patch.object(cmtag.shutil, "copy", side_effect=AssertionError("the comic was copied")):
+        result, fetches = _run(tmp_path, source, manual=True, CT_TAG_CBL=True)
+
+    assert (result, fetches) == (str(source), [])
+    assert _files(tmp_path) == before
+    assert list((tmp_path / "cache").iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "name, xml, config",
+    [
+        ("Saga 001.cbz", None, {}),
+        ("Saga 001.cbz", CR_TAG, {"CT_TAG_CBL": True}),
+        ("Saga 001.cbz", CR_TAG, {"CT_CBZ_OVERWRITE": True}),
+        ("Saga 001.CBZ", CR_TAG, {}),
+        ("Saga 001.cbz", CR_TAG, {"CBR2CBZ_ONLY": True}),
+    ],
+)
+def test_retagging_works_on_a_copy_whenever_something_may_be_written(tmp_path, name, xml, config):
+    source = _cbz(tmp_path / "library" / name, comicinfo_xml=xml)
+    before = source.read_bytes()
+
+    result, _ = _run(tmp_path, source, manual=True, **config)
+
+    assert result.startswith(str(tmp_path / "cache"))
+    assert source.read_bytes() == before
+
+
+def test_retagging_a_tagged_file_fails_as_before_when_it_is_no_comic(tmp_path):
+    pageless = tmp_path / "library" / "Saga 001.cbz"
+    pageless.parent.mkdir()
+    with zipfile.ZipFile(pageless, "w") as archive:
+        archive.writestr("ComicInfo.xml", CR_TAG)
+    truncated = _cbz(tmp_path / "library" / "Saga 002.cbz", comicinfo_xml=CR_TAG)
+    truncated.write_bytes(truncated.read_bytes()[:-30])
+
+    assert _run(tmp_path, pageless, manual=True)[0] == "file not found||Saga 001.cbz"
+    assert _run(tmp_path, truncated, manual=True)[0] == "file not found||Saga 002.cbz"
 
 
 def test_kept_tags_still_fail_without_an_api_key(tmp_path):
@@ -282,6 +337,9 @@ class _FakeRar:
         return self
 
     def __exit__(self, *exc):
+        return False
+
+    def is_solid(self):
         return False
 
     def infolist(self):
@@ -399,6 +457,26 @@ def test_a_member_with_zip64_sizes_keeps_its_compression(tmp_path):
 
     with zipfile.ZipFile(path) as archive:
         assert archive.getinfo("page01.jpg").compress_type == zipfile.ZIP_DEFLATED
+
+
+def test_a_disk_that_fills_up_leaves_the_cbr_as_it_is(tmp_path, rar, monkeypatch):
+    source = tmp_path / "library" / "Saga 001.cbr"
+    source.parent.mkdir()
+    source.write_bytes(b"rar")
+    write = zipfile.ZipFile.writestr
+
+    def second_page_does_not_fit(archive, name, *args, **kwargs):
+        if name == "page02.jpg":
+            raise OSError(28, "No space left on device")
+        return write(archive, name, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "writestr", second_page_does_not_fit)
+
+    with pytest.raises(comicinfo.CorruptArchive, match="No space left"):
+        comicinfo.rar_to_cbz(str(source))
+
+    assert [path.name for path in source.parent.iterdir()] == ["Saga 001.cbr"]
+    assert source.read_bytes() == b"rar"
 
 
 def test_an_unreadable_cbr_is_corrupt(tmp_path, rar):
