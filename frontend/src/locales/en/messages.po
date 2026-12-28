@@ -2714,6 +2714,10 @@ msgstr "Comicarr could not save the providers. Try again."
 msgid "Comicarr could not save this classification. Try again."
 msgstr "Comicarr could not save this classification. Try again."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr couldn't copy the finished torrent, so it left its files alone"
+msgstr "Comicarr couldn't copy the finished torrent, so it left its files alone"
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr couldn't finish this."
 msgstr "Comicarr couldn't finish this."

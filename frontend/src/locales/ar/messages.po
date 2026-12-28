@@ -2715,6 +2715,10 @@ msgstr "تعذّر على Comicarr حفظ المزوّدين. حاول مرة أ
 msgid "Comicarr could not save this classification. Try again."
 msgstr "تعذّر على Comicarr حفظ هذا التصنيف. حاول مرة أخرى."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr couldn't copy the finished torrent, so it left its files alone"
+msgstr "تعذّر على Comicarr نسخ التورنت المكتمل، لذلك ترك ملفاته كما هي"
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr couldn't finish this."
 msgstr "تعذّر على Comicarr إكمال هذا."

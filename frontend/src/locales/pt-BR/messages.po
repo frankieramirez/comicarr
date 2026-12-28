@@ -2715,6 +2715,10 @@ msgstr "O Comicarr não conseguiu salvar os provedores. Tente novamente."
 msgid "Comicarr could not save this classification. Try again."
 msgstr "O Comicarr não conseguiu salvar esta classificação. Tente novamente."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr couldn't copy the finished torrent, so it left its files alone"
+msgstr "O Comicarr não conseguiu copiar o torrent concluído, então deixou os arquivos como estavam"
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr couldn't finish this."
 msgstr "O Comicarr não conseguiu concluir isto."

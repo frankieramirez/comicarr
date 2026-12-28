@@ -2715,6 +2715,10 @@ msgstr "Comicarr n’a pas pu enregistrer les fournisseurs. Réessayez."
 msgid "Comicarr could not save this classification. Try again."
 msgstr "Comicarr n’a pas pu enregistrer cette classification. Réessayez."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr couldn't copy the finished torrent, so it left its files alone"
+msgstr "Comicarr n'a pas pu copier le torrent terminé et a donc laissé ses fichiers intacts"
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr couldn't finish this."
 msgstr "Comicarr n’a pas pu terminer cette opération."
