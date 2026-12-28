@@ -91,17 +91,21 @@ def _search(since):
     # A scan leaves issues that still wait from an earlier one where they are,
     # so its work is every item that was open at some point since it started.
     item = acquisition_run_items.c
-    still_open = item.state.in_([ItemOutcome.ACCEPTED.value, ItemOutcome.RUNNING.value])
-    failures = [ItemOutcome.FAILED.value, ItemOutcome.QUARANTINED.value, ItemOutcome.CANCELLED.value]
-    scans = select(acquisition_runs.c.run_id).where(
-        acquisition_runs.c.command_kind == "search", acquisition_runs.c.trigger == "wanted_scan"
+    still_open = item.state.in_([outcome.value for outcome in ItemOutcome if not outcome.terminal])
+    # Both halves name their states so that they can use the index on (state, completed_at).
+    closed_since = and_(
+        item.state.in_([outcome.value for outcome in ItemOutcome if outcome.terminal]), item.completed_at >= since
     )
+    failures = [ItemOutcome.FAILED.value, ItemOutcome.QUARANTINED.value, ItemOutcome.CANCELLED.value]
     totals = db.select_one(
         select(
             func.count(item.entity_id.distinct()).label("searched"),
             func.count(case((item.state == ItemOutcome.SUCCEEDED.value, 1))).label("grabbed"),
             func.count(case((item.state.in_(failures), 1))).label("failed"),
-        ).where(or_(still_open, item.completed_at >= since), item.run_id.in_(scans))
+        )
+        .select_from(acquisition_run_items.join(acquisition_runs, acquisition_runs.c.run_id == item.run_id))
+        .where(or_(still_open, closed_since))
+        .where(acquisition_runs.c.command_kind == "search", acquisition_runs.c.trigger == "wanted_scan")
     )
     searched, grabbed, failed = totals["searched"], totals["grabbed"], totals["failed"]
     if searched == 0:

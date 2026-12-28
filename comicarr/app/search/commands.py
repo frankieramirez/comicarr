@@ -318,17 +318,22 @@ def _hand_off_batch(run_id, commands, work_queue, ledger, maintenance):
 
 
 def waiting_searches(*, work_queue=None, ledger=None):
-    """``(entity_type, issue id)`` of every search the worker will still reach.
+    """``(entity_type, issue id)`` of every search the worker will still run.
 
-    It must be in the queue and open in the ledger. An open item that lost its
-    place in the queue (refused handoff, worker fault) and a queued one the
-    operator cancelled are both left out, so a scan queues them again.
+    It must be in this process's queue, with an accepted row in the ledger: the
+    worker drops a queued search whose row is finished, cancelled or claimed.
+    Everything else is left out, so a scan queues it again. When that cannot be
+    told, nothing counts as waiting.
     """
     from comicarr.app.acquisition.runs import RunLedger
 
-    queued = (work_queue or runtime.current().search_queue).waiting()
-    still_open = queued & (ledger or RunLedger()).open_item_identities("search") if queued else set()
-    return {(entity_type, issue_id) for _run_id, entity_type, issue_id in still_open}
+    try:
+        queued = (work_queue or runtime.current().search_queue).waiting()
+        accepted = queued & (ledger or RunLedger()).accepted_item_identities("search") if queued else set()
+    except Exception as e:
+        logger.warn("[SEARCH] Unable to tell which searches still wait; queueing every Wanted issue: %s" % e)
+        return set()
+    return {(entity_type, issue_id) for _run_id, entity_type, issue_id in accepted}
 
 
 def enqueue_failed_download_retry(
