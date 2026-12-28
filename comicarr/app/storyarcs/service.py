@@ -39,9 +39,13 @@ ALLOWED_ARC_STATUSES = {"Wanted", "Read", "Skipped"}
 def arc_image(cv_arc_id):
     """The picture saved for an arc when it was added, or None."""
     cache = runtime.current().config.CACHE_DIR
-    if not cache or not str(cv_arc_id or "").isdigit():
+    try:
+        number = int(cv_arc_id)
+    except (TypeError, ValueError):
         return None
-    path = os.path.join(cache, "storyarcs", "%s-banner.jpg" % cv_arc_id)
+    if not cache:
+        return None
+    path = os.path.join(cache, "storyarcs", "%d-banner.jpg" % number)
     return path if os.path.isfile(path) else None
 
 
