@@ -13,6 +13,7 @@ OPDS domain router -- Atom XML catalog feeds for OPDS-compatible readers.
 """
 
 import glob
+import io
 import os
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote, urlencode
@@ -31,6 +32,7 @@ from comicarr.app.core.security import require_opds_auth
 from comicarr.app.core.tables import annuals, comics, issues, manga_volumes, readlist, snatched, storyarcs
 from comicarr.app.imports.scanutil import COMIC_EXTENSIONS
 from comicarr.app.manga.volumes import COVERING
+from comicarr.app.opds import solid_pages
 from comicarr.app.opds.service import comic_pages, mark_issue_read, open_archive, page_count, scale_image
 from comicarr.app.series import service as series_service
 from comicarr.app.storyarcs import service as storyarcs_service
@@ -888,7 +890,8 @@ def opds_stream(
         return _error_xml("Page out of range")
 
     page_name = page_names[page]
-    with cb.open(page_name) as ifile:
+    kept = solid_pages.read_page(cb, file_path, page_name)
+    with cb.open(page_name) if kept is None else io.BytesIO(kept) as ifile:
         if width is not None:
             from PIL import Image
 
