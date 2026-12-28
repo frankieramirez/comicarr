@@ -25,6 +25,7 @@ import sys
 import time
 import traceback
 from collections.abc import Mapping
+from contextlib import contextmanager
 
 from sqlalchemy import select
 
@@ -42,6 +43,10 @@ from comicarr.app.series import add, rescan
 from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
 
+# Seconds between the end of one queued refresh and the start of the next, so a
+# batch does not press on ComicVine or MangaDex.
+REFRESH_GAP = 3
+
 
 def _explicit_intent(row):
     """The user's explicit acquisition intent on a pre-refresh row, or None for policy."""
@@ -49,6 +54,22 @@ def _explicit_intent(row):
     if not value or str(value).lower() == "policy":
         return None
     return str(value).lower()
+
+
+@contextmanager
+def _refresh_turn():
+    """Hold one queued refresh back until ``REFRESH_GAP`` seconds after the last one ended.
+
+    The end is kept on the runtime because an idle worker retires after a
+    second and the next refresh gets a new one.
+    """
+    last_ended = runtime.current().last_refresh_ended
+    if last_ended is not None:
+        time.sleep(max(0, last_ended + REFRESH_GAP - time.monotonic()))
+    try:
+        yield
+    finally:
+        runtime.current().last_refresh_ended = time.monotonic()
 
 
 def run_refresh_queue(queue, ledger=None, maintenance=None):
@@ -113,8 +134,7 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
                 entity_type="series",
                 entity_id=comicid,
             )
-            with lease_context as lease:
-                time.sleep(3)
+            with lease_context as lease, _refresh_turn():
                 if r_mode == "updateissuedata":
                     logger.info(
                         "[MASS-REFRESH][WEEKLY-UPDATER] Now updating series data for %s (%s) [%s] "
