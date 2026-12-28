@@ -154,8 +154,42 @@ describe("SearchPage result views", () => {
         .getByRole("link", { name: "Open Sources and keys" })
         .getAttribute("href"),
     ).toBe("/settings?section=api");
-    expect(screen.queryByText("Searched ComicVine and Metron")).toBeNull();
+    expect(screen.queryByText(/^Searched /)).toBeNull();
   });
+});
+
+describe("SearchPage provider note", () => {
+  it.each([
+    ["comic", "comics", "comicvine", "Searched ComicVine"],
+    ["comic", "comics", "metron", "Searched Metron"],
+    ["manga", "manga", "myanimelist", "Searched MyAnimeList"],
+  ])(
+    "names the provider asked for %s: %s %s",
+    async (type, path, searched, note) => {
+      server.use(
+        http.post(`/api/search/${path}`, () =>
+          HttpResponse.json({
+            results: [{ comicid: "1", name: "Example Series", issues: "4" }],
+            pagination: { total: 1, limit: 20, offset: 0, returned: 1 },
+            searched,
+          }),
+        ),
+        http.get("/api/config", () =>
+          HttpResponse.json({
+            comicvine_enabled: true,
+            comicvine_api_set: true,
+            mangadex_enabled: true,
+          }),
+        ),
+      );
+      render(<SearchPage />, {
+        useMemoryRouter: true,
+        route: `/search?q=example&type=${type}`,
+      });
+
+      expect(await screen.findByText(note)).toBeTruthy();
+    },
+  );
 });
 
 describe("SearchPage page size", () => {

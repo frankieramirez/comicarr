@@ -42,6 +42,7 @@ from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.pp_commands import safe_walk
 from comicarr.app.manga.acquisition import comicvine_volume_number
 from comicarr.app.manga.ledger import is_volume_target, normalize_volume_number
+from comicarr.app.notifications.service import COMPLETION_PREFIX, attempt
 from comicarr.app.storyarcs import service as storyarcs_service
 
 
@@ -561,7 +562,7 @@ def _completion_lines(item: PostProcessNotification) -> tuple[str, str]:
     if number is not None:
         parts.append(number)
     prline = " ".join(parts)
-    return prline, "Comicarr has downloaded and post-processed: " + prline
+    return prline, COMPLETION_PREFIX + prline
 
 
 class PostProcessNotifyStage:
@@ -638,40 +639,51 @@ class PostProcessNotifyStage:
             number = "#%s" % number
         title = "Download and Postprocessing completed"
         if config.PROWL_ENABLED:
-            n.PROWL().notify(prline, title, module=module)
+            attempt("Prowl", lambda: n.PROWL().notify(prline, title, module=module))
         if config.PUSHOVER_ENABLED:
-            n.PUSHOVER().notify(prline, prline2, module=module, imageFile=image)
+            attempt("Pushover", lambda: n.PUSHOVER().notify(prline, prline2, module=module, imageFile=image))
         if config.BOXCAR_ENABLED:
-            n.BOXCAR().notify(prline=prline, prline2=prline2, module=module)
+            attempt("Boxcar", lambda: n.BOXCAR().notify(prline=prline, prline2=prline2, module=module))
         if config.PUSHBULLET_ENABLED:
-            n.PUSHBULLET().notify(prline=prline, prline2=prline2, module=module)
+            attempt("Pushbullet", lambda: n.PUSHBULLET().notify(prline=prline, prline2=prline2, module=module))
         if config.TELEGRAM_ENABLED:
-            n.TELEGRAM().notify(prline2, image)
+            attempt("Telegram", lambda: n.TELEGRAM().notify(prline2, image))
         if config.SLACK_ENABLED:
-            n.SLACK().notify(title, prline2, module=module)
+            attempt("Slack", lambda: n.SLACK().notify(title, prline2, module=module))
         if config.MATTERMOST_ENABLED:
-            n.MATTERMOST().notify(
-                "Downloading and Postprocessing completed",
-                prline2,
-                metadata={"series": item.series, "issue": number, "year": item.issue_year},
-                imageFile=image,
-                module=module,
+            attempt(
+                "Mattermost",
+                lambda: n.MATTERMOST().notify(
+                    "Downloading and Postprocessing completed",
+                    prline2,
+                    metadata={"series": item.series, "issue": number, "year": item.issue_year},
+                    imageFile=image,
+                    module=module,
+                ),
             )
         if config.DISCORD_ENABLED:
-            n.DISCORD().notify(title, prline2, module=module, imageFile=image)
+            attempt("Discord", lambda: n.DISCORD().notify(title, prline2, module=module, imageFile=image))
         if config.EMAIL_ENABLED and config.EMAIL_ONPOST:
             self._log.info("Sending email notification")
-            n.EMAIL().notify(prline2, "Comicarr notification - Processed", module=module)
+            attempt("Email", lambda: n.EMAIL().notify(prline2, "Comicarr notification - Processed", module=module))
         if config.GOTIFY_ENABLED:
-            n.GOTIFY().notify(
-                title,
-                prline2,
-                module=module,
-                imageFile=image,
-                metadata={"series": item.series, "issue": number, "year": item.issue_year, "issueid": item.issue_id},
+            attempt(
+                "Gotify",
+                lambda: n.GOTIFY().notify(
+                    title,
+                    prline2,
+                    module=module,
+                    imageFile=image,
+                    metadata={
+                        "series": item.series,
+                        "issue": number,
+                        "year": item.issue_year,
+                        "issueid": item.issue_id,
+                    },
+                ),
             )
         if config.MATRIX_ENABLED:
-            n.MATRIX().notify(title, prline2, module=module)
+            attempt("Matrix", lambda: n.MATRIX().notify(title, prline2, module=module))
 
 
 # ---------------------------------------------------------------------------

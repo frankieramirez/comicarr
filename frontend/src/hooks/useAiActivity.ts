@@ -4,8 +4,8 @@ import { apiRequest } from "@/lib/api";
 export interface AiActivityEntry {
   id: string;
   timestamp: string;
-  feature: string;
-  action: string;
+  feature_type: string;
+  action_description: string;
   prompt_tokens: number;
   completion_tokens: number;
   success: boolean;

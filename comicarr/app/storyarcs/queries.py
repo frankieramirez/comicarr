@@ -40,6 +40,20 @@ def _year_expr():
     )
 
 
+def _owned():
+    """An arc row whose file is there. "Read" replaces the status, so those go by the file or the library."""
+    held = (
+        select(t_issues.c.IssueID)
+        .where(t_issues.c.IssueID == t_storyarcs.c.IssueID, t_issues.c.Status.in_(["Downloaded", "Archived"]))
+        .correlate(t_storyarcs)
+        .exists()
+    )
+    has_file = func.coalesce(t_storyarcs.c.Location, "").notin_(["", "None"])
+    return or_(
+        t_storyarcs.c.Status.in_(["Downloaded", "Archived"]), and_(t_storyarcs.c.Status == "Read", or_(has_file, held))
+    )
+
+
 def _arc_stats_columns():
     """Reusable aggregate columns for arc summary queries."""
     return [
@@ -51,7 +65,7 @@ def _arc_stats_columns():
         func.count().label("Total"),
         func.sum(
             case(
-                (t_storyarcs.c.Status.in_(["Downloaded", "Archived"]), 1),
+                (_owned(), 1),
                 else_=0,
             )
         ).label("Have"),
@@ -135,6 +149,13 @@ def set_issue_status(issue_arc_id, status):
     return _update_one(stmt)
 
 
+def set_issue_unread(issue_arc_id):
+    """Take "Read" off an arc issue: Downloaded when its file is there, else Wanted. False when no row exists."""
+    row = t_storyarcs.c.IssueArcID == str(issue_arc_id)
+    owned = db.select_one(select(t_storyarcs.c.IssueArcID).where(row, _owned())) is not None
+    return set_issue_status(issue_arc_id, "Downloaded" if owned else "Wanted")
+
+
 def soft_delete_arc_issue(issue_arc_id, manual=None):
     """Soft-delete or hard-delete an arc issue depending on manual flag.
 
@@ -169,7 +190,7 @@ def want_all_issues(arc_id):
 
     db.raw_execute(
         "UPDATE storyarcs SET Status='Wanted' WHERE StoryArcID=? AND COALESCE(Manual, '') != 'deleted' "
-        "AND Status NOT IN ('Downloaded', 'Archived', 'Snatched', 'Wanted')",
+        "AND Status NOT IN ('Downloaded', 'Archived', 'Snatched', 'Wanted', 'Read')",
         [arc_id],
     )
 

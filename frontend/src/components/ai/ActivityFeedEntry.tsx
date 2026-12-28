@@ -38,12 +38,14 @@ export function ActivityFeedEntry({ entry }: ActivityFeedEntryProps) {
       </div>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 mb-1">
-          <Badge className={FEATURE_BADGE_CLASS}>{entry.feature}</Badge>
+          <Badge className={FEATURE_BADGE_CLASS}>{entry.feature_type}</Badge>
           <span className="text-xs text-muted-foreground">
             {formatTimestamp(entry.timestamp)}
           </span>
         </div>
-        <p className="text-sm text-foreground truncate">{entry.action}</p>
+        <p className="text-sm text-foreground truncate">
+          {entry.action_description}
+        </p>
         {!entry.success && entry.error_message && (
           <p className="text-xs text-destructive mt-1">{entry.error_message}</p>
         )}

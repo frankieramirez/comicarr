@@ -87,7 +87,7 @@ export function useSetArcIssueStatus(
 ): UseMutationResult<
   unknown,
   Error,
-  { issueArcId: string; status: ArcIssueStatus },
+  { issueArcId: string; status: ArcIssueStatus | "Unread" },
   { previousStatus: ArcIssueStatus | undefined }
 > {
   const queryClient = useQueryClient();
@@ -98,7 +98,7 @@ export function useSetArcIssueStatus(
       status,
     }: {
       issueArcId: string;
-      status: ArcIssueStatus;
+      status: ArcIssueStatus | "Unread";
     }) =>
       apiRequest(
         "PUT",
@@ -123,7 +123,9 @@ export function useSetArcIssueStatus(
         queryClient.setQueryData<StoryArcDetail>(["storyArcs", storyArcId], {
           ...previous,
           issues: previous.issues.map((i) =>
-            i.IssueArcID === issueArcId ? { ...i, Status: status } : i,
+            i.IssueArcID === issueArcId && status !== "Unread"
+              ? { ...i, Status: status }
+              : i,
           ),
         });
       }

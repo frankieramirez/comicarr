@@ -223,7 +223,7 @@ export function MediaManagementTab({
           min={CONFIG_MINIMUMS.search_interval}
           value={formData.search_interval}
           onChange={(v) => onChange("search_interval", v)}
-          helpText={`${t`How often to search for wanted issues (default: 360 min)`} ${minimumHint("search_interval")}`}
+          helpText={`${t`How often to search for wanted issues (default: 1440 min)`} ${minimumHint("search_interval")}`}
           error={errors?.search_interval}
         />
         <SettingField
