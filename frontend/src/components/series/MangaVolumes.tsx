@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
-import { useSetMangaVolumeEnd } from "@/hooks/useSeries";
+import { useSetMangaVolumeEnd, useWantMangaVolume } from "@/hooks/useSeries";
 import { formatNumber } from "@/lib/intl";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
 import { COVERAGE_FILL } from "@/lib/tone";
@@ -314,20 +314,24 @@ function VolumeRow({
   onEdit: (open: boolean) => void;
 }) {
   const setEnd = useSetMangaVolumeEnd();
+  const want = useWantMangaVolume();
   const { addToast } = useToast();
   const [last, setLast] = useState(volume.lastChapter ?? "");
   const number = volume.number;
+
+  const reportFailure = () =>
+    addToast({
+      type: "error",
+      title: t`Error`,
+      description: t`Couldn't update volume ${number}`,
+    });
 
   const save = async (lastChapter: string | null) => {
     try {
       await setEnd.mutateAsync({ comicId, volume: number, lastChapter });
       onEdit(false);
     } catch {
-      addToast({
-        type: "error",
-        title: t`Error`,
-        description: t`Couldn't update volume ${number}`,
-      });
+      reportFailure();
     }
   };
 
@@ -354,12 +358,31 @@ function VolumeRow({
             <StatusBadge status="downloaded" label={t`Have`} variant="dot" />
           ) : volume.inFlight ? (
             <StatusBadge status="snatched" variant="dot" />
+          ) : volume.ignored ? (
+            <StatusBadge status="ignored" variant="dot" />
           ) : (
             <span className="text-muted-foreground">—</span>
           )}
         </div>
         <div role="cell" className="flex items-center justify-end gap-2">
           {shelf}
+          {volume.ignored && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="toolbar"
+              aria-label={t`Want volume ${number} again`}
+              disabled={want.isPending}
+              onClick={() =>
+                want.mutate(
+                  { comicId, volume: number },
+                  { onError: reportFailure },
+                )
+              }
+            >
+              <Trans>Want again</Trans>
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"

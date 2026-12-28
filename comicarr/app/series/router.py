@@ -165,10 +165,13 @@ def update_series_content_kind(
 
 @router.patch("/series/{comic_id}/volumes/{volume_number}", dependencies=[Depends(require_session)])
 def set_manga_volume_end(comic_id: str, volume_number: str, request_body: dict = None):
-    """Set the chapter a manga volume ends at (``last_chapter``); null clears it."""
-    result = series_service.set_manga_volume_end(comic_id, volume_number, (request_body or {}).get("last_chapter"))
+    """Set the chapter a manga volume ends at (``last_chapter``; null clears it), or want it again (``wanted``)."""
+    if (request_body or {}).get("wanted") is True:
+        result = series_service.want_manga_volume(comic_id, volume_number)
+    else:
+        result = series_service.set_manga_volume_end(comic_id, volume_number, (request_body or {}).get("last_chapter"))
     if not result["success"]:
-        code = 404 if result.get("code") == "series_not_found" else 400
+        code = 404 if result.get("code") in ("series_not_found", "volume_not_found") else 400
         return JSONResponse(status_code=code, content={"detail": result["error"], "code": result["code"]})
     return result
 

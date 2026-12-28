@@ -1505,6 +1505,75 @@ def test_manga_download_goes_to_needs_you_when_its_only_file_failed_the_check(ma
     assert _needs_you() == [(NEEDS_YOU, issueid)]
 
 
+@pytest.fixture
+def stuck_volume(manga):
+    """Volume 1, whose download ended under Needs you with a damaged file (#1803)."""
+    from comicarr.app.manga.volumes import SNATCHED, record_volume
+
+    identity = record_volume(pipeline.MANGA_ID, "1", SNATCHED)
+    _import_folder(manga, {_volume_file(1): _cut_short(pipeline.comic_archive())}, issueid=identity)
+    assert _needs_you() == [(NEEDS_YOU, identity)]
+    return identity
+
+
+def _press(action):
+    return resolve(_ctx(), ResolutionRequest(action=action, release_keys=("example|indexer",), actor="operator"))
+
+
+def test_search_again_searches_for_a_manga_volume(stuck_volume, monkeypatch):
+    from comicarr.app.search import engine, routes
+    from comicarr.app.search import service as search_service
+    from comicarr.app.search.commands import SearchCommand
+
+    for module in (search_service, routes):
+        monkeypatch.setattr(module, "route_health", lambda *args, **kwargs: {"success": True})
+    monkeypatch.setattr(engine, "search_providers_available", lambda config: True)
+    monkeypatch.setattr(runtime.current(), "search_queue", queue.Queue())
+    searched = []
+    monkeypatch.setattr(
+        engine,
+        "search_init",
+        lambda *args, **kwargs: searched.append((args[0], args[7], kwargs)) or ({"status": False}, None),
+    )
+
+    assert _press("search_again").success
+    assert _needs_you() == []
+    assert _owned_volumes() == {"1": ""}
+
+    command = SearchCommand.from_mapping(runtime.current().search_queue.get_nowait())
+    search_service._process_search_command(command)
+    [(series, identity, asked)] = searched
+    assert (series, identity) == (pipeline.MANGA_SERIES, stuck_volume)
+    assert (asked["volume_number"], asked["chapter_number"], asked["content_type"]) == ("1", None, "manga")
+
+
+def test_stop_wanting_a_manga_volume_ends_its_searches_until_it_is_wanted_again(stuck_volume):
+    from comicarr.app.search import engine
+    from comicarr.app.series import service as series_service
+
+    def planned():
+        return [target["number"] for target in _manga_plan() if target["kind"] == "volume"]
+
+    assert _press("stop_wanting").success
+    assert _owned_volumes() == {"1": "Ignored"}
+    assert _needs_you() == []
+    assert "1" not in planned()
+    assert engine._manga_volume_source(stuck_volume)["Status"] == "Ignored"
+
+    assert series_service.want_manga_volume(pipeline.MANGA_ID, "1") == {"success": True}
+    assert "1" in planned()
+    assert series_service.want_manga_volume(pipeline.MANGA_ID, "99")["code"] == "volume_not_found"
+
+
+def test_neither_button_gives_up_a_volume_whose_file_is_here(stuck_volume):
+    from comicarr.app.manga.volumes import DOWNLOADED, record_volume
+
+    record_volume(pipeline.MANGA_ID, "1", DOWNLOADED, location=_volume_file(1))
+
+    assert _press("stop_wanting").success
+    assert _owned_volumes() == {"1": "Downloaded"}
+
+
 def test_manga_download_goes_to_needs_you_when_no_file_belongs_to_the_series(manga):
     """A file of another book stays in the download, where Import can still reach it (#1783)."""
     from comicarr.app.manga.ledger import volume_id

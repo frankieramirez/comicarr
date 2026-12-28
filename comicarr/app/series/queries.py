@@ -545,10 +545,13 @@ def resolve_obligation_target(issue_id, entity_type=None, *, conn=None):
     """Resolve an obligation id to ``(table_name, entity_type)`` without inserting.
 
     Probe order when ``entity_type`` is omitted: issues rows that have a ComicID,
-    then undeleted annuals, then storyarcs, then a leftover issues row. Phantoms
+    then undeleted annuals, then storyarcs, then a leftover issues row, then a
+    manga volume, which is searched and journaled as an issue. Phantoms
     from earlier re-wants have NULL ComicID, so they cannot steal an annual or
     arc that owns the same id.
     """
+    from comicarr.app.manga.volumes import find_volume
+
     issue_id = str(issue_id)
     normalized = normalize_obligation_entity_type(entity_type)
 
@@ -569,8 +572,11 @@ def resolve_obligation_target(issue_id, entity_type=None, *, conn=None):
         stmt = select(t_storyarcs.c.IssueArcID).where(t_storyarcs.c.IssueArcID == issue_id)
         return _first_row(stmt, conn) is not None
 
+    def _volumes():
+        return ("manga_volumes", "issue") if find_volume(issue_id, conn=conn) else None
+
     if normalized == "issue":
-        return ("issues", "issue") if _issues(require_comic_id=True) else None
+        return ("issues", "issue") if _issues(require_comic_id=True) else _volumes()
     if normalized == "annual":
         return ("annuals", "annual") if _annuals() else None
     if normalized == "story_arc":
@@ -584,7 +590,7 @@ def resolve_obligation_target(issue_id, entity_type=None, *, conn=None):
         return "storyarcs", "story_arc"
     if _issues(require_comic_id=False):
         return "issues", "issue"
-    return None
+    return _volumes()
 
 
 def update_obligation_intent(issue_id, audit_identity, *, intent, entity_type=None, only_from_status=None, conn=None):
@@ -605,6 +611,18 @@ def update_obligation_intent(issue_id, audit_identity, *, intent, entity_type=No
     if target is None:
         return {"ok": False, "entity_type": None, "table": None, "status_kept": False}
     table_name, resolved_type = target
+    if table_name == "manga_volumes":
+        from comicarr.app.manga.volumes import want_volume
+
+        changed = want_volume(issue_id, intent == "wanted", only_from_status=only_from_status, conn=conn)
+        # Without the filter, a row left alone is a volume whose file is here.
+        ok = changed or only_from_status is None
+        return {
+            "ok": ok,
+            "entity_type": resolved_type if ok else None,
+            "table": table_name if ok else None,
+            "status_kept": not changed,
+        }
     table = {"issues": t_issues, "annuals": t_annuals, "storyarcs": t_storyarcs}[table_name]
     values = explicit_intent_values(AcquisitionIntent(str(intent).lower()), audit_identity)
     if "AcquisitionIntent" not in table.c:
