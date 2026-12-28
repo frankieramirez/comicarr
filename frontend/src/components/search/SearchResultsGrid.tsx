@@ -66,6 +66,7 @@ function SearchResultCard({
   return (
     <div
       data-testid="search-result-card"
+      data-search-result
       className="bg-card rounded-lg border overflow-hidden flex flex-col h-full"
     >
       <div className="aspect-[2/3] bg-muted relative overflow-hidden shrink-0">

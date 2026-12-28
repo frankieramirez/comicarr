@@ -12,6 +12,7 @@ FastAPI application — lifespan, router composition, static file serving.
 """
 
 import asyncio
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, nullcontext
@@ -29,9 +30,11 @@ from comicarr.app.core import access_log, runtime
 from comicarr.app.core.events import EventBus
 from comicarr.app.core.exceptions import register_exception_handlers
 from comicarr.app.core.middleware import (
+    CompressionMiddleware,
     CSRFMiddleware,
     SecurityHeadersMiddleware,
     SetupGateMiddleware,
+    accepts_encoding,
 )
 from comicarr.app.core.runtime import (
     POOL_FIELDS,
@@ -57,6 +60,12 @@ class DrainResult:
     @property
     def all_stopped(self):
         return not self.live_owners
+
+
+def _join_search_worker(pool, deadline, parked):
+    """Join the search worker, or return early once it only waits for the exit."""
+    while pool.is_alive() and not parked.is_set() and (remaining := deadline - time.monotonic()) > 0:
+        pool.join(min(remaining, 0.1))
 
 
 def _drain_worker_pools(timeout, ctx=None):
@@ -100,7 +109,10 @@ def _drain_worker_pools(timeout, ctx=None):
             _record_live_owner(pool_attr, "shared drain deadline exhausted")
             continue
         try:
-            pool.join(remaining)
+            if pool_attr == "search_pool":
+                _join_search_worker(pool, deadline, source.search_parked)
+            else:
+                pool.join(remaining)
         except AssertionError as e:
             logger.warn("[SHUTDOWN] AssertionError joining %s: %s" % (pool_attr, e))
         except Exception as e:
@@ -253,6 +265,7 @@ async def lifespan(app: FastAPI):
         yield
 
     logger.info("[SHUTDOWN] FastAPI lifespan shutdown starting...")
+    ctx.stopping.set()
 
     drain_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="shutdown-drain")
 
@@ -357,7 +370,32 @@ class CachedStaticFiles(StaticFiles):
     Paths under ``/api`` never fall back. An API route that does not exist must
     answer a JSON 404, not 200 HTML, or a removed route looks like it still
     works to a script calling it (ADR-0002, ADR-0003).
+
+    The frontend build writes ``.br`` and ``.gz`` copies beside each script and
+    style. A copy is served when the client accepts it. Without one, or when the
+    file was changed after its copy was made, the plain file is.
+    A range is cut from the same copy, so a resumed download never joins two
+    encodings.
     """
+
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        for coding, suffix in (("br", ".br"), ("gzip", ".gz")):
+            if not accepts_encoding(scope, coding):
+                continue
+            try:
+                copy_stat = os.stat(full_path + suffix)
+            except OSError:
+                continue
+            if copy_stat.st_mtime < stat_result.st_mtime:
+                continue
+            response = super().file_response(full_path + suffix, copy_stat, scope, status_code)
+            if response.status_code != 304:
+                response.headers["Content-Encoding"] = coding
+            break
+        else:
+            response = super().file_response(full_path, stat_result, scope, status_code)
+        response.headers.add_vary_header("Accept-Encoding")
+        return response
 
     async def get_response(self, path, scope):
         try:
@@ -383,6 +421,7 @@ def create_app():
         lifespan=lifespan,
     )
 
+    app.add_middleware(CompressionMiddleware)
     app.add_middleware(SetupGateMiddleware)
     app.add_middleware(CSRFMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)

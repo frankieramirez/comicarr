@@ -548,6 +548,7 @@ class TestCommonFilesystem:
         mock_copy.assert_called_once_with(src, dst)
 
     def test_non_arc_softlink_moves_then_links_the_source_back_at_the_destination(self):
+        from comicarr.app.common import placement
         from comicarr.app.common.placement import OnExisting, Purpose, place
 
         src = "/downloads/book.cbz"
@@ -565,7 +566,7 @@ class TestCommonFilesystem:
             )
 
         assert result.source_is_symlink is True
-        mock_move.assert_called_once_with(src, dst)
+        mock_move.assert_called_once_with(src, dst, copy_function=placement._copy2)
         mock_lexists.assert_called_once_with(src)
         mock_remove.assert_not_called()
         mock_symlink.assert_called_once_with(dst, src)
@@ -573,6 +574,7 @@ class TestCommonFilesystem:
 
     @pytest.mark.parametrize("copy_fails", [False, True])
     def test_non_arc_softlink_failure_copies_the_destination_back(self, copy_fails):
+        from comicarr.app.common import placement
         from comicarr.app.common.placement import OnExisting, PlacementError, Purpose, place
 
         src = "/downloads/book.cbz"
@@ -602,7 +604,7 @@ class TestCommonFilesystem:
                 )
                 assert result.effective_mode == "copy"
 
-        mock_move.assert_called_once_with(src, dst)
+        mock_move.assert_called_once_with(src, dst, copy_function=placement._copy2)
         mock_remove.assert_not_called()
         mock_symlink.assert_called_once_with(dst, src)
         mock_copy.assert_called_once_with(dst, src)

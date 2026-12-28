@@ -482,13 +482,14 @@ Table name: **`activity_events`**.
 
 | Concern | Rule |
 |---|---|
-| Gap recovery | Refetch only — no `Last-Event-ID` / stream resume |
+| Gap recovery | Refetch only — no `Last-Event-ID` / stream resume. The timeline rows since the last seen event say which caches to refetch |
 | Invalidation | Coalesce/debounce all narrative **and** derived keys on `activity` |
 | Brief disconnect | Silent; keep last good query data |
 | Prolonged loss | Status chrome `unreachable` (wire existing `isConnected` / `isReconnecting`) |
 | Fallback poll | Permanent **30s** under SSE |
-| Backoff | Keep 64s cap; visibility/focus → immediate reconnect |
-| Multi-tab | Per-tab EventSource accepted |
+| Backoff | 4s cap in a visible tab, 64s while Comicarr is up but refuses the stream (signed out, setup pending); visibility/focus → immediate reconnect |
+| After an outage | On-screen queries that failed because Comicarr gave no answer are refetched when the stream returns |
+| Multi-tab | One EventSource per visible tab. A tab hidden for 5s closes its stream and catches up when shown, because all tabs share the browser's six HTTP/1.1 connections per host. Six or more windows visible at once still need HTTP/2 from a reverse proxy |
 
 Decision: [Decide live-update delivery, reconnect and fallback for an open timeline](https://github.com/frankieramirez/comicarr/issues/431).
 

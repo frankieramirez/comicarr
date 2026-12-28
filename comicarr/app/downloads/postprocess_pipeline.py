@@ -735,6 +735,7 @@ class PostProcessRun:
     log: str = ""
     failed_files: int = 0
     messages: list = field(default_factory=list)
+    unread: frozenset = frozenset()
 
     def narrate(self, message):
         self.log += message + "\n"
@@ -1882,16 +1883,29 @@ def _failed_zip_check(path):
     return None
 
 
-def _manga_target_in_library(comic_id, issue_id):
-    """True when the volume or chapter ``issue_id`` names is recorded as placed."""
+def _manga_target_in_library(series, issue_id):
+    """True when the volume or chapter ``issue_id`` names is recorded as placed and its file is still there."""
     from comicarr.app.downloads._postprocess_completion import obligation_already_fulfilled
     from comicarr.app.manga import volumes as manga_volumes
     from comicarr.app.manga.ledger import volume_number_from_id
+    from comicarr.app.manga.rescan import list_manga_files
+    from comicarr.app.series.location import retained_locations
 
-    number = volume_number_from_id(comic_id, issue_id)
-    if number is not None:
-        return manga_volumes.volume_states(comic_id).get(number) in manga_volumes.COVERING
-    return obligation_already_fulfilled({"issueid": issue_id})
+    number = volume_number_from_id(series["ComicID"], issue_id)
+    if number is None:
+        return obligation_already_fulfilled({"issueid": issue_id}, include_retained=True)
+    # A volume is recorded by its bare file name, also when a rescan found it in a subfolder.
+    # A move keeps the old folder on record only for issue files, so a volume left alone there is not found.
+    placed = {
+        os.path.basename(row["Location"] or "")
+        for row in manga_volumes.volume_rows(series["ComicID"])
+        if row["VolumeNumber"] == number and row["Status"] in manga_volumes.COVERING
+    }
+    return any(
+        os.path.basename(path) in placed and os.path.isfile(path)
+        for folder in (series["ComicLocation"], *retained_locations(series))
+        for path in list_manga_files(folder)
+    )
 
 
 def tidy_manga_folder(run):
@@ -2210,7 +2224,7 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
         closing_issueid = grabbed_issueid
         if grabbed_issueid in matched_issueids:
             finished = True
-        elif _manga_target_in_library(comic_id, grabbed_issueid):
+        elif _manga_target_in_library(comicnzb, grabbed_issueid):
             finished = True
             # Its snatch anchor goes with the close.
             matched_issueids.append(grabbed_issueid)
@@ -2367,6 +2381,17 @@ def process_download(request: PostProcessRequest, *, match: Callable, deps: Post
     return run.messages or None
 
 
+def _damaged_since_it_passed(run, path):
+    """Read a file the scan accepted unread, just before importing it."""
+    if path not in run.unread:
+        return False
+    condition = downloads_service.check_and_remember(path)
+    if condition["status"]:
+        return False
+    logger.warn(f"CRC Check: File {path} failed condition check ({condition['quality']}).  Ignoring file.")
+    return True
+
+
 def process_folder_matches(run: PostProcessRun, deps: PostProcessItemDeps, matches):
     """Place what a folder scan matched, in the order the legacy rules did.
 
@@ -2374,6 +2399,7 @@ def process_folder_matches(run: PostProcessRun, deps: PostProcessItemDeps, match
     runs. A scan the rules ended stops there; otherwise each snatched
     download is processed, then the library matches.
     """
+    run.unread = matches.unread
     library = [m.values for m in matches.library]
     arc_only = [m.values for m in matches.arc_only]
     if matches.exit is None:
@@ -2388,6 +2414,8 @@ def process_folder_matches(run: PostProcessRun, deps: PostProcessItemDeps, match
         run.finish(matches.exit)
         return
     for pp in matches.snatched:
+        if _damaged_since_it_passed(run, pp["comiclocation"]):
+            continue
         logger.info("[PPINFO-POST-PROCESSING-ATTEMPT] %s" % pp)
         process_snatched_match(run, deps, tinfo=pp)
     if run.nzb_name != "Manual Run" and not (library or arc_only or matches.snatched):
@@ -2508,6 +2536,8 @@ def place_arc_only_matches(run: PostProcessRun, deps: PostProcessItemDeps, manua
             # and so the legacy unconditional notification.
             completion = None
             if all([runtime.current().config.STORYARCDIR is True, runtime.current().config.COPY2ARCDIR is True]):
+                if not multiple_arcs and _damaged_since_it_passed(run, ofilename):
+                    continue
                 grdst = storyarcs_service.arcformat(
                     ml["StoryArc"], storyarcs_service.spantheyears(ml["StoryArcID"]), ml["Publisher"]
                 )
@@ -2777,6 +2807,9 @@ def dispatch_library_matches(run: PostProcessRun, deps: PostProcessItemDeps, man
             deps.settle(ml["ComicLocation"])
 
             dupthis = downloads_service.duplicate_filecheck(ml["ComicLocation"], ComicID=comicid, IssueID=issueid)
+            # Before the library's own copy makes way for this one.
+            if dupthis["action"] in ("write", "dupe_src") and _damaged_since_it_passed(run, ml["ComicLocation"]):
+                continue
             if dupthis["action"] == "dupe_src" or dupthis["action"] == "dupe_file":
                 if runtime.current().config.DDUMP and not all(
                     [runtime.current().config.DUPLICATE_DUMP is None, runtime.current().config.DUPLICATE_DUMP == ""]

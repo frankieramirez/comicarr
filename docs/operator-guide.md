@@ -17,8 +17,9 @@ rewrite existing files and issue history.
 Open **Releases**, stay on the **Mine** tab, and choose **Review releases** for
 a Wanted issue. Comicarr searches the configured providers and opens a review
 sheet with each release candidate's source, age, size, availability, and match
-reasons. Provider failures remain visible even when other providers return
-results.
+reasons. Results appear as each provider answers, and you can grab one while the
+slower providers are still searching. Provider failures remain visible even when
+other providers return results.
 
 **Review missing** on a series page runs that same review across every eligible
 missing issue at once, and shows which of them each release would satisfy, so a

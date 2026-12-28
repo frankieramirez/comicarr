@@ -1,12 +1,43 @@
 import { t } from "@lingui/core/macro";
 import type { Comic } from "@/types";
 
-/** Same-origin cover URL. Library/detail views must never hotlink provider CDNs. */
+/**
+ * The cover widths the server makes, in device pixels (`CoverWidth` in
+ * `cover_thumbs.py`). On a 2x screen `ROW` is sharp up to 60px wide, `CARD` up
+ * to 120px and `LARGE` up to 180px.
+ */
+export const COVER_WIDTH = { ROW: 120, CARD: 240, LARGE: 360 } as const;
+type CoverWidth = (typeof COVER_WIDTH)[keyof typeof COVER_WIDTH];
+
+/**
+ * Same-origin cover URL. Library/detail views must never hotlink provider CDNs.
+ * Without a width it is the full cover.
+ */
 export function seriesCoverSrc(
   comicId: string | null | undefined,
+  width?: CoverWidth,
 ): string | null {
   if (!comicId) return null;
-  return `/api/metadata/art/${encodeURIComponent(comicId)}`;
+  const src = `/api/metadata/art/${encodeURIComponent(comicId)}`;
+  return width ? `${src}?w=${width}` : src;
+}
+
+/**
+ * Image props for a cover card that grows with the window. The browser takes
+ * the full cover only where the card is too wide for the `LARGE` size.
+ */
+export function coverCardImage(comicId: string | null | undefined) {
+  const src = seriesCoverSrc(comicId, COVER_WIDTH.CARD);
+  if (!src) return null;
+  return {
+    src,
+    srcSet: [
+      `${src} ${COVER_WIDTH.CARD}w`,
+      `${seriesCoverSrc(comicId, COVER_WIDTH.LARGE)} ${COVER_WIDTH.LARGE}w`,
+      `${seriesCoverSrc(comicId)} 640w`,
+    ].join(", "),
+    sizes: "auto, 180px",
+  };
 }
 
 const NON_SYNC_TIMESTAMPS = new Set(["unknown", "error", "none"]);

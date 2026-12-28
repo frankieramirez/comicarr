@@ -18,6 +18,7 @@
 """cmtag.run against real archives, with ComicVine faked (#1414)."""
 
 import json
+import os
 import xml.etree.ElementTree as ET
 import zipfile
 from types import SimpleNamespace
@@ -28,6 +29,7 @@ import pytest
 from comicarr.app.core import runtime
 from comicarr.app.metadata import comicinfo
 from comicarr.app.metadata import tagging as cmtag
+from tests.fakes.rar import rar_archive
 
 ISSUE = {
     "id": 4242,
@@ -48,11 +50,15 @@ ISSUE = {
 }
 
 
+CR_TAG = "<ComicInfo><Series>Mine</Series></ComicInfo>"
+
+
 def _config(tmp_path, **overrides):
     values = dict(
         CACHE_DIR=str(tmp_path / "cache"),
         FILE_OPTS="copy",
         CBR2CBZ_ONLY=False,
+        COMICVINE_API="key",
         CT_TAG_CR=True,
         CT_TAG_CBL=False,
         CT_CBZ_OVERWRITE=False,
@@ -85,7 +91,9 @@ def _tags(path):
     return {element.tag: (element.text or "").strip() for element in root}
 
 
-def _run(tmp_path, source, *, issueid="4242", issue=ISSUE, manga_volume=None, comversion="v2012", **config):
+def _run(
+    tmp_path, source, *, issueid="4242", issue=ISSUE, manga_volume=None, comversion="v2012", manual=False, **config
+):
     fetches = []
 
     def comicvine_issue(requested):
@@ -105,6 +113,7 @@ def _run(tmp_path, source, *, issueid="4242", issue=ISSUE, manga_volume=None, co
             filename=str(source),
             readingorder=[("Saga Arc", 3)],
             agerating="Mature",
+            manualmeta=manual,
         )
     return result, fetches
 
@@ -136,14 +145,111 @@ def test_a_comicvine_issue_is_tagged_from_comicvine_and_comicarr(tmp_path):
 
 
 def test_existing_cbz_tags_are_kept_unless_overwrite_is_on(tmp_path):
-    original = "<ComicInfo><Series>Mine</Series></ComicInfo>"
-    source = _cbz(tmp_path / "library" / "Saga 001.cbz", comicinfo_xml=original)
+    source = _cbz(tmp_path / "library" / "Saga 001.cbz", comicinfo_xml=CR_TAG)
 
-    kept, _ = _run(tmp_path, source)
-    replaced, _ = _run(tmp_path, source, CT_CBZ_OVERWRITE=True)
+    kept, kept_fetches = _run(tmp_path, source)
+    replaced, replaced_fetches = _run(tmp_path, source, CT_CBZ_OVERWRITE=True)
 
     assert _tags(kept) == {"Series": "Mine"}
     assert _tags(replaced)["Series"] == "Saga"
+    assert kept_fetches == [], "ComicVine is not asked about tags that stay"
+    assert replaced_fetches == ["4242"], "overwriting still asks ComicVine for fresh values"
+
+
+CBL_COMMENT = json.dumps({"ComicBookInfo/1.0": {"series": "Mine"}}).encode()
+
+
+@pytest.mark.parametrize(
+    "name, xml, comment, config",
+    [
+        ("Saga 001.cbz", CR_TAG, None, {"CT_TAG_CBL": True}),
+        ("Saga 001.cbz", None, CBL_COMMENT, {"CT_TAG_CBL": True}),
+        ("Saga 001.cbz", None, CBL_COMMENT, {}),
+        ("Saga 001.cbz", CR_TAG, b"scanned by someone", {"CT_TAG_CBL": True}),
+        # Only a lowercase .cbz keeps its tags; every other name is overwritten.
+        ("Saga 001.CBZ", CR_TAG, None, {}),
+        ("Saga 001.cbr", CR_TAG, None, {}),
+    ],
+)
+def test_comicvine_is_asked_when_any_selected_tag_will_be_written(tmp_path, name, xml, comment, config):
+    source = _cbz(tmp_path / "library" / name, comicinfo_xml=xml, comment=comment)
+
+    result, fetches = _run(tmp_path, source, **config)
+
+    assert fetches == ["4242"]
+    with zipfile.ZipFile(result) as archive:
+        written = archive.comment + archive.read("ComicInfo.xml")
+    assert b"Saga" in written
+
+
+def test_kept_tags_leave_the_archive_byte_for_byte_and_ask_nothing(tmp_path):
+    source = _cbz(tmp_path / "library" / "Saga 001.cbz", comicinfo_xml=CR_TAG, comment=CBL_COMMENT)
+
+    result, fetches = _run(tmp_path, source, CT_TAG_CBL=True)
+
+    assert fetches == []
+    with open(result, "rb") as tagged:
+        assert tagged.read() == source.read_bytes()
+
+
+def _files(tmp_path):
+    return {
+        path: (path.read_bytes(), path.stat().st_ino, path.stat().st_mtime_ns)
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    }
+
+
+def test_retagging_a_file_that_keeps_its_tags_copies_nothing(tmp_path):
+    source = _cbz(tmp_path / "library" / "Saga 001.cbz", comicinfo_xml=CR_TAG, comment=CBL_COMMENT)
+    before = _files(tmp_path)
+
+    with patch.object(cmtag.shutil, "copy", side_effect=AssertionError("the comic was copied")):
+        result, fetches = _run(tmp_path, source, manual=True, CT_TAG_CBL=True)
+
+    assert (result, fetches) == (str(source), [])
+    assert _files(tmp_path) == before
+    assert list((tmp_path / "cache").iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "name, xml, config",
+    [
+        ("Saga 001.cbz", None, {}),
+        ("Saga 001.cbz", CR_TAG, {"CT_TAG_CBL": True}),
+        ("Saga 001.cbz", CR_TAG, {"CT_CBZ_OVERWRITE": True}),
+        ("Saga 001.CBZ", CR_TAG, {}),
+        ("Saga 001.cbz", CR_TAG, {"CBR2CBZ_ONLY": True}),
+    ],
+)
+def test_retagging_works_on_a_copy_whenever_something_may_be_written(tmp_path, name, xml, config):
+    source = _cbz(tmp_path / "library" / name, comicinfo_xml=xml)
+    before = source.read_bytes()
+
+    result, _ = _run(tmp_path, source, manual=True, **config)
+
+    assert result.startswith(str(tmp_path / "cache"))
+    assert source.read_bytes() == before
+
+
+def test_retagging_a_tagged_file_fails_as_before_when_it_is_no_comic(tmp_path):
+    pageless = tmp_path / "library" / "Saga 001.cbz"
+    pageless.parent.mkdir()
+    with zipfile.ZipFile(pageless, "w") as archive:
+        archive.writestr("ComicInfo.xml", CR_TAG)
+    truncated = _cbz(tmp_path / "library" / "Saga 002.cbz", comicinfo_xml=CR_TAG)
+    truncated.write_bytes(truncated.read_bytes()[:-30])
+
+    assert _run(tmp_path, pageless, manual=True)[0] == "file not found||Saga 001.cbz"
+    assert _run(tmp_path, truncated, manual=True)[0] == "file not found||Saga 002.cbz"
+
+
+def test_kept_tags_still_fail_without_an_api_key(tmp_path):
+    source = _cbz(tmp_path / "library" / "Saga 001.cbz", comicinfo_xml=CR_TAG)
+
+    result, _ = _run(tmp_path, source, issue=None, COMICVINE_API=None)
+
+    assert result == "fail"
 
 
 def test_overwriting_keeps_fields_comicarr_does_not_manage(tmp_path):
@@ -222,6 +328,7 @@ class _FakeRar:
     """A rarfile.RarFile stand-in: the test host has no rar tool to build one."""
 
     members = {"page01.jpg": b"one", "page02.jpg": b"two"}
+    packed = {}  # Sizes inside the rar, for the members it shrank.
     fail = False
 
     def __init__(self, path):
@@ -233,8 +340,19 @@ class _FakeRar:
     def __exit__(self, *exc):
         return False
 
+    def is_solid(self):
+        return False
+
     def infolist(self):
-        return [SimpleNamespace(filename=name, is_dir=lambda: False) for name in self.members]
+        return [
+            SimpleNamespace(
+                filename=name,
+                is_dir=lambda: False,
+                file_size=len(data),
+                compress_size=self.packed.get(name, len(data)),
+            )
+            for name, data in self.members.items()
+        ]
 
     def read(self, member):
         if self.fail:
@@ -275,6 +393,93 @@ def test_conversion_only_converts_and_writes_no_tags(tmp_path, rar):
         assert archive.namelist() == ["page01.jpg", "page02.jpg"]
 
 
+def test_a_converted_cbr_stores_its_pages_and_deflates_the_rest(tmp_path, rar, monkeypatch):
+    page = os.urandom(5000)
+    text = b"scanned by someone " * 200
+    monkeypatch.setattr(rar, "members", {"page01.jpg": page, "scan.nfo": text})
+    monkeypatch.setattr(rar, "packed", {"page01.jpg": 4990, "scan.nfo": 90})
+    source = tmp_path / "library" / "Saga 001.cbr"
+    source.parent.mkdir()
+    source.write_bytes(b"rar")
+
+    result, _ = _run(tmp_path, source)
+
+    with zipfile.ZipFile(result) as archive:
+        assert archive.namelist() == ["page01.jpg", "scan.nfo", "ComicInfo.xml"]
+        assert archive.read("page01.jpg") == page and archive.read("scan.nfo") == text
+        assert archive.getinfo("page01.jpg").compress_type == zipfile.ZIP_STORED
+        assert archive.getinfo("scan.nfo").compress_type == zipfile.ZIP_DEFLATED
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2])
+def test_writing_tags_keeps_every_member_and_never_deflates_a_page_again(tmp_path, method):
+    path = tmp_path / "Saga 001.cbz"
+    drawn = b"\0" * 4000 + os.urandom(1000)
+    members = {
+        "Saga 001/": b"",
+        "Saga 001/page é 01.jpg": os.urandom(5000),
+        "Saga 001\\page02.jpg": os.urandom(70000),
+        "Saga 001/line art.png": drawn,
+        "empty.txt": b"",
+        "comicinfo.xml": CR_TAG.encode(),
+    }
+    with zipfile.ZipFile(path, "w", method) as archive:
+        for name, data in members.items():
+            member = zipfile.ZipInfo(name, (2012, 3, 1, 10, 20, 30))
+            member.compress_type = method
+            member.external_attr = 0o640 << 16
+            member.comment = b"kept"
+            archive.writestr(member, data)
+        archive.comment = b"scanned by someone"
+        before = [(m.filename, m.date_time, m.CRC, m.file_size, m.external_attr, m.comment) for m in archive.infolist()]
+
+    comicinfo.write_tags(str(path), comicinfo=b"<ComicInfo/>")
+
+    with zipfile.ZipFile(path) as archive:
+        assert archive.testzip() is None
+        assert archive.comment == b"scanned by someone"
+        *kept, tag = archive.infolist()
+        assert [(m.filename, m.date_time, m.CRC, m.file_size, m.external_attr, m.comment) for m in kept] == before[:-1]
+        assert all(archive.read(m) == members[m.filename] for m in kept)
+        assert (tag.filename, archive.read(tag)) == ("ComicInfo.xml", b"<ComicInfo/>")
+        assert archive.getinfo("Saga 001/page é 01.jpg").compress_type == zipfile.ZIP_STORED
+        assert archive.getinfo("Saga 001\\page02.jpg").compress_type == zipfile.ZIP_STORED
+        assert archive.getinfo("Saga 001/line art.png").compress_type == method, "it would grow if stored"
+
+
+def test_a_member_with_zip64_sizes_keeps_its_compression(tmp_path):
+    """Storing it would leave the old size in its header, which other zip readers reject."""
+    path = tmp_path / "Saga 001.cbz"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("page01.jpg", os.urandom(5000))
+
+    with patch.object(zipfile, "ZIP64_LIMIT", 4000):
+        comicinfo.write_tags(str(path), comicinfo=b"<ComicInfo/>")
+
+    with zipfile.ZipFile(path) as archive:
+        assert archive.getinfo("page01.jpg").compress_type == zipfile.ZIP_DEFLATED
+
+
+def test_a_disk_that_fills_up_leaves_the_cbr_as_it_is(tmp_path, rar, monkeypatch):
+    source = tmp_path / "library" / "Saga 001.cbr"
+    source.parent.mkdir()
+    source.write_bytes(b"rar")
+    write = zipfile.ZipFile.writestr
+
+    def second_page_does_not_fit(archive, name, *args, **kwargs):
+        if name == "page02.jpg":
+            raise OSError(28, "No space left on device")
+        return write(archive, name, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "writestr", second_page_does_not_fit)
+
+    with pytest.raises(comicinfo.CorruptArchive, match="No space left"):
+        comicinfo.rar_to_cbz(str(source))
+
+    assert [path.name for path in source.parent.iterdir()] == ["Saga 001.cbr"]
+    assert source.read_bytes() == b"rar"
+
+
 def test_an_unreadable_cbr_is_corrupt(tmp_path, rar):
     rar.fail = True
     source = tmp_path / "library" / "Saga 001.cbr"
@@ -284,6 +489,70 @@ def test_an_unreadable_cbr_is_corrupt(tmp_path, rar):
     result, _ = _run(tmp_path, source)
 
     assert result == "corrupt"
+
+
+def _temporary_copies(tmp_path):
+    return list((tmp_path / "cache").iterdir())
+
+
+@pytest.mark.parametrize("conversion_only", [False, True])
+@pytest.mark.parametrize("file_opts", ["copy", "move"])
+@pytest.mark.parametrize("name", ["Saga 001.cbz", "Saga 001.CBZ"])
+def test_a_rar_named_cbz_is_left_as_it_is(tmp_path, caplog, name, file_opts, conversion_only):
+    source = tmp_path / "library" / name
+    source.parent.mkdir()
+    source.write_bytes(rar_archive({"page01.jpg": b"one", "page02.jpg": b"two"}))
+    before = source.read_bytes()
+
+    result, fetches = _run(tmp_path, source, CBR2CBZ_ONLY=conversion_only, FILE_OPTS=file_opts)
+
+    assert (result, fetches) == ("fail", [])
+    assert "RAR archive named .cbz" in caplog.text
+    assert [path.name for path in source.parent.iterdir()] == [name]
+    assert source.read_bytes() == before
+    assert _temporary_copies(tmp_path) == []
+
+
+def test_the_same_rar_named_cbr_is_tagged(tmp_path):
+    source = tmp_path / "library" / "Saga 001.cbr"
+    source.parent.mkdir()
+    source.write_bytes(rar_archive({"page01.jpg": b"one", "page02.jpg": b"two"}))
+
+    result, _ = _run(tmp_path, source)
+
+    assert _tags(result)["Series"] == "Saga"
+    with zipfile.ZipFile(result) as archive:
+        assert archive.read("page02.jpg") == b"two"
+
+
+def _bad_checksum(path):
+    _cbz(path)
+    path.write_bytes(path.read_bytes().replace(b"one", b"0ne", 1))
+
+
+def _bad_compressed_data(path):
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("page01.jpg", b"page" * 500)
+    data = bytearray(path.read_bytes())
+    start = data.index(b"page01.jpg") + len(b"page01.jpg")
+    data[start : start + 4] = b"\xff" * 4
+    path.write_bytes(data)
+
+
+@pytest.mark.parametrize("damage", [_bad_checksum, _bad_compressed_data])
+@pytest.mark.parametrize("file_opts", ["copy", "move"])
+def test_a_damaged_cbz_is_corrupt_and_left_as_it_is(tmp_path, damage, file_opts):
+    source = tmp_path / "library" / "Saga 001.cbz"
+    source.parent.mkdir()
+    damage(source)
+    before = source.read_bytes()
+
+    result, fetches = _run(tmp_path, source, FILE_OPTS=file_opts)
+
+    assert (result, fetches) == ("corrupt", [])
+    assert [path.name for path in source.parent.iterdir()] == ["Saga 001.cbz"]
+    assert source.read_bytes() == before
+    assert _temporary_copies(tmp_path) == []
 
 
 def test_the_tagged_copy_keeps_the_library_file_mode(tmp_path):

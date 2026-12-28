@@ -26,6 +26,7 @@ from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.library import filers, getimage
 from comicarr.app.metadata import cv
+from comicarr.app.metadata.comicinfo import is_rar_named_cbz
 from comicarr.app.series import rescan as series_rescan
 
 
@@ -93,12 +94,9 @@ def _is_safe_comic_id(comic_id):
     return bool(_SAFE_COMIC_ID_RE.fullmatch(comic_id))
 
 
-def get_artwork(ctx, comic_id):
-    """Get or cache comic artwork. Returns file path or None."""
-    from io import BytesIO
-
+def _artwork_cache_path(ctx, comic_id):
+    """Return where a series' cover is cached, or None when it cannot have one."""
     from comicarr.app.common.filesystem import is_path_within_allowed_dirs
-    from comicarr.app.metadata.image_fetch import fetch_allowed_image
 
     if not _is_safe_comic_id(comic_id):
         logger.fdebug("[METADATA-artwork] Rejected unsafe comic_id: %r" % (comic_id,))
@@ -113,14 +111,37 @@ def get_artwork(ctx, comic_id):
     if not is_path_within_allowed_dirs(image_path, [cache_dir]):
         logger.error("[METADATA-artwork] Cache path outside CACHE_DIR for comic_id=%s" % comic_id)
         return None
+    return image_path
 
-    if os.path.isfile(image_path):
+
+def cached_artwork(ctx, comic_id):
+    """Return the cached cover's path, or None. Never contacts a provider."""
+    image_path = _artwork_cache_path(ctx, comic_id)
+    if image_path and os.path.isfile(image_path):
         try:
-            img = Image.open(image_path)
-            if img.get_format_mimetype():
-                return image_path
+            with Image.open(image_path) as img:
+                if img.get_format_mimetype():
+                    return image_path
         except Exception as e:
             logger.fdebug("[METADATA-artwork] Cached image unreadable for %s: %s" % (comic_id, e))
+    return None
+
+
+def get_artwork(ctx, comic_id):
+    """Get or cache comic artwork. Returns file path or None."""
+    from io import BytesIO
+
+    from comicarr.app.common.filesystem import is_path_within_allowed_dirs
+    from comicarr.app.metadata.image_fetch import fetch_allowed_image
+
+    cached = cached_artwork(ctx, comic_id)
+    if cached:
+        return cached
+    image_path = _artwork_cache_path(ctx, comic_id)
+    if image_path is None:
+        return None
+    comic_id = str(comic_id)
+    cache_dir = ctx.config.CACHE_DIR
 
     from sqlalchemy import select
 
@@ -348,7 +369,7 @@ def _do_manual_metatag(issueid, comicid=None, group=False):
                 comicid=comicid,
                 comicname=comicname,
                 seriesyear=seriesyear,
-                reason_code="metadata_write_failed",
+                reason_code="rar_named_cbz" if is_rar_named_cbz(filename) else "metadata_write_failed",
             )
         except Exception as e:
             logger.fdebug("[ACTIVITY] tag.failed emit skipped: %s" % e)
@@ -370,6 +391,9 @@ def _do_manual_metatag(issueid, comicid=None, group=False):
         except Exception as e:
             logger.fdebug("[ACTIVITY] tag.failed emit skipped: %s" % e)
         return False
+    elif metaresponse == filename:
+        # Every selected tag is already in the file, so there is no copy to publish.
+        fail = False
     else:
         dst_filename = os.path.basename(metaresponse)
         converted = os.path.basename(filename).lower() != dst_filename.lower()

@@ -4,7 +4,7 @@ import type { ChatResult } from "@/types/chat";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ArrowUpRight } from "lucide-react";
-import { seriesCoverSrc } from "@/lib/series-utils";
+import { COVER_WIDTH, seriesCoverSrc } from "@/lib/series-utils";
 
 interface ChatResultCardProps {
   result: ChatResult;
@@ -20,7 +20,7 @@ export function ChatResultCard({ result }: ChatResultCardProps) {
     result.pct ?? (total > 0 ? Math.round((have / total) * 100) : 0),
   );
 
-  const coverSrc = seriesCoverSrc(comicId);
+  const coverSrc = seriesCoverSrc(comicId, COVER_WIDTH.ROW);
   const card = (
     <div className="group flex min-w-0 flex-1 items-center gap-3 text-start">
       <div className="h-16 w-11 shrink-0 overflow-hidden rounded-sm border bg-muted shadow-sm">

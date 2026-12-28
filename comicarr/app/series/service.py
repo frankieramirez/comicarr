@@ -24,7 +24,7 @@ from collections.abc import Mapping
 import sqlalchemy
 
 import comicarr
-from comicarr.app.acquisition.evidence import has_verified_library_file
+from comicarr.app.acquisition.evidence import has_verified_library_file, verified_library_files
 from comicarr.app.acquisition.models import AcquisitionIntent, Fulfillment
 from comicarr.app.acquisition.policy import (
     EligibilityInput,
@@ -39,6 +39,7 @@ from comicarr.app.common.strings import filesafe
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues, storyarcs, weekly
 from comicarr.app.core.workers import start_background_thread
+from comicarr.app.metadata.cover_thumbs import remove_thumbs
 from comicarr.app.search.providers import effective_provider_plan, parse_provider_override
 from comicarr.app.series import location as series_locations
 from comicarr.app.series import queries as series_queries
@@ -92,17 +93,33 @@ def _display_state(projection, *, eligibility_reason=None):
     return "Unknown"
 
 
-def project_issue_state(row, *, series_status, today=None, annual=False, series_location=None, retained_locations=()):
-    """Return one canonical intent, fulfillment, eligibility, and UI projection."""
+def _stored_location(row):
+    return _optional_text(_row_value(row, "location", "Location"))
+
+
+def project_issue_state(
+    row,
+    *,
+    series_status,
+    today=None,
+    annual=False,
+    series_location=None,
+    retained_locations=(),
+    verified_file=None,
+):
+    """Return one canonical intent, fulfillment, eligibility, and UI projection.
+
+    ``verified_file`` is the file check's answer when the caller already has it.
+    """
     values = dict(row)
     legacy_status = _row_value(values, "status", "Status")
     acquisition_intent = _row_value(values, "acquisitionIntent", "AcquisitionIntent")
     projection = project_legacy_state(acquisition_intent, legacy_status)
     intent = effective_intent(projection, legacy_status)
-    location = _optional_text(_row_value(values, "location", "Location"))
 
     fulfillment = projection.fulfillment
-    verified_file = has_verified_library_file(series_location, location, retained_locations)
+    if verified_file is None:
+        verified_file = has_verified_library_file(series_location, _stored_location(values), retained_locations)
     if verified_file and fulfillment is not Fulfillment.ARCHIVED:
         fulfillment = Fulfillment.DOWNLOADED
         evidence = "verified_location"
@@ -207,6 +224,7 @@ def project_issue_collection(
     rows, *, series_status, today=None, annual=False, series_location=None, retained_locations=()
 ):
     """Project a homogeneous issue collection and its internally consistent summary."""
+    verified = verified_library_files(series_location, map(_stored_location, rows), retained_locations)
     projected = [
         project_issue_state(
             row,
@@ -215,6 +233,7 @@ def project_issue_collection(
             annual=annual,
             series_location=series_location,
             retained_locations=retained_locations,
+            verified_file=_stored_location(row) in verified,
         )
         for row in rows
     ]
@@ -271,6 +290,11 @@ def list_comics(ctx, limit=None, offset=None, name=None, kind=None, status=None)
             },
         }
     return [series_queries.with_library_cover_src(row) for row in series_queries.list_comics()]
+
+
+def list_comic_names(ctx):
+    """Every series as id, name and owned/total counts."""
+    return series_queries.list_comic_names()
 
 
 def get_comic_detail(ctx, comic_id):
@@ -418,12 +442,20 @@ def add_comic(ctx, comic_id, folder=None):
 
 def delete_comic(ctx, comic_id, delete_directory=False):
     """Delete a comic series with optional directory deletion."""
+    from comicarr.app.series import add_workers
+
     if comic_id.startswith("4050-"):
         comic_id = re.sub("4050-", "", comic_id).strip()
 
     comic = series_queries.get_comic_for_delete(comic_id)
     if not comic:
         return {"success": False, "error": "ComicID %s not found in watchlist" % comic_id}
+    if add_workers.is_being_added(comic_id):
+        return {
+            "success": False,
+            "status": 409,
+            "error": "%s is still being added. Try again when it finishes." % comic["ComicName"],
+        }
 
     logger.fdebug("Deletion request received for %s (%s) [%s]" % (comic["ComicName"], comic["ComicYear"], comic_id))
 
@@ -458,6 +490,7 @@ def delete_comic(ctx, comic_id, delete_directory=False):
         logger.error("Unable to delete ComicID: %s. Error: %s" % (comic_id, e))
         return {"success": False, "error": "Unable to delete ComicID: %s" % comic_id}
 
+    remove_thumbs(getattr(ctx.config, "CACHE_DIR", None), comic_id)
     logger.fdebug(
         "[SERIES-DELETE] Successfully deleted %s (%s) [%s]" % (comic["ComicName"], comic["ComicYear"], comic_id)
     )
@@ -772,6 +805,7 @@ def _refresh_queue_contains(comic_id):
 def refresh_comic(ctx, comic_id):
     """Refresh comic metadata in the background."""
     from comicarr.app.series import add as series_add
+    from comicarr.app.series import add_workers
 
     id_list = [cid.strip() for cid in comic_id.split(",") if cid.strip()]
 
@@ -786,7 +820,7 @@ def refresh_comic(ctx, comic_id):
         chkdb = series_queries.get_comic_for_refresh(cid)
         if not chkdb:
             notfound.append({"comicid": cid})
-        elif _refresh_queue_contains(cid):
+        elif _refresh_queue_contains(cid) or add_workers.is_being_added(cid):
             already_added.append({"comicid": cid, "comicname": chkdb["ComicName"]})
         else:
             watch.append(
@@ -834,23 +868,23 @@ def unqueue_issue(ctx, issue_id, audit_identity):
 _SETTABLE_ISSUE_STATUSES = {"wanted": "Wanted", "skipped": "Skipped", "ignored": "Ignored", "archived": "Archived"}
 
 
-def set_issue_status(ctx, issue_id, status, audit_identity, entity_type=None):
-    """Set one issue/annual's operator status without any search side-effects."""
+def _parse_issue_status(status, entity_type):
+    """Return ``(canonical status, entity type or None, error or None)``."""
     canonical = _SETTABLE_ISSUE_STATUSES.get(str(status or "").strip().lower())
     if canonical is None:
-        return {
-            "success": False,
-            "status_code": 400,
-            "error": "status must be one of: %s" % ", ".join(sorted(_SETTABLE_ISSUE_STATUSES)),
-        }
+        return None, None, "status must be one of: %s" % ", ".join(sorted(_SETTABLE_ISSUE_STATUSES))
     normalized_type = str(entity_type or "").strip().lower()
     if normalized_type not in ("", "issue", "annual"):
-        return {
-            "success": False,
-            "status_code": 400,
-            "error": "entity_type must be 'issue' or 'annual'",
-        }
-    table = series_queries.find_issue_status_target(issue_id, normalized_type or None)
+        return None, None, "entity_type must be 'issue' or 'annual'"
+    return canonical, normalized_type or None, None
+
+
+def set_issue_status(ctx, issue_id, status, audit_identity, entity_type=None):
+    """Set one issue/annual's operator status without any search side-effects."""
+    canonical, normalized_type, error = _parse_issue_status(status, entity_type)
+    if error:
+        return {"success": False, "status_code": 400, "error": error}
+    table = series_queries.find_issue_status_target(issue_id, normalized_type)
     if table is None:
         return {"success": False, "status_code": 404, "error": "Issue not found: %s" % issue_id}
     if not series_queries.set_issue_status(issue_id, canonical, audit_identity, table=table):
@@ -861,6 +895,23 @@ def set_issue_status(ctx, issue_id, status, audit_identity, entity_type=None):
         "status": canonical,
         "entity_type": "annual" if table == "annuals" else "issue",
     }
+
+
+def bulk_set_issue_status(ctx, issue_ids, status, audit_identity, entity_type=None):
+    """Set one operator status on many issues/annuals; an unknown id fails alone."""
+    canonical, normalized_type, error = _parse_issue_status(status, entity_type)
+    if error:
+        return {"success": False, "status_code": 400, "error": error}
+    targets = series_queries.find_issue_status_targets(issue_ids, normalized_type)
+    updated = series_queries.set_issue_statuses(targets, canonical, audit_identity)
+    results = [
+        {"id": issue_id, "success": True}
+        if issue_id in updated
+        else {"id": issue_id, "success": False, "error": "Issue not found: %s" % issue_id}
+        for issue_id in issue_ids
+    ]
+    succeeded = sum(1 for result in results if result["success"])
+    return {"success": succeeded > 0, "updated": succeeded, "total": len(results), "results": results}
 
 
 def _wanted_issue_selection(issue_id):
@@ -1708,7 +1759,7 @@ def updateComicLocation():
 
 def publisher_recency_days(publisher):
     """How long a series stays on the weekly watchlist after its latest issue."""
-    name = publisher.lower()
+    name = (publisher or "").lower()
     if any(major in name for major in ("marvel", "dc", "darkhorse")):
         return runtime.current().config.BIGGIE_PUB
     return runtime.current().config.INDIE_PUB
@@ -1746,15 +1797,19 @@ def havetotals(refreshit=None):
 
     if refreshit is None:
         if runtime.current().config.ANNUALS_ON:
+            totals = (
+                select(annuals.c.ComicID, func.count(annuals.c.IssueID).label("TotalAnnuals"))
+                .group_by(annuals.c.ComicID)
+                .subquery()
+            )
             stmt = (
-                select(comics, func.count(annuals.c.IssueID).label("TotalAnnuals"))
-                .outerjoin(annuals, annuals.c.ComicID == comics.c.ComicID)
-                .group_by(comics.c.ComicID)
-                .order_by(comics.c.ComicSortName)
+                select(comics, func.coalesce(totals.c.TotalAnnuals, 0).label("TotalAnnuals"))
+                .outerjoin(totals, totals.c.ComicID == comics.c.ComicID)
+                .order_by(comics.c.ComicSortName, comics.c.ComicID)
             )
             comiclist = db.select_all(stmt)
         else:
-            stmt = select(comics).group_by(comics.c.ComicID).order_by(comics.c.ComicSortName)
+            stmt = select(comics).order_by(comics.c.ComicSortName, comics.c.ComicID)
             comiclist = db.select_all(stmt)
     else:
         comiclist = []
@@ -1767,7 +1822,7 @@ def havetotals(refreshit=None):
             )
             .outerjoin(annuals, annuals.c.ComicID == comics.c.ComicID)
             .where(comics.c.ComicID == refreshit)
-            .group_by(comics.c.ComicID)
+            .group_by(comics.c.ComicID, comics.c.Have, comics.c.Total)
         )
         comicref = db.select_one(stmt)
         comiclist.append(
@@ -1968,7 +2023,7 @@ def listLibrary(comicid=None):
                     comics.c.MangaDexID,
                 )
                 .outerjoin(annuals, comics.c.ComicID == annuals.c.ComicID)
-                .group_by(comics.c.ComicID)
+                .order_by(comics.c.ComicID)
             )
         else:
             stmt = select(
@@ -1978,7 +2033,7 @@ def listLibrary(comicid=None):
                 comics.c.ComicYear,
                 comics.c.MalID,
                 comics.c.MangaDexID,
-            ).group_by(comics.c.ComicID)
+            ).order_by(comics.c.ComicID)
     else:
         cleaned_id = re.sub("4050-", "", comicid).strip()
         if runtime.current().config.ANNUALS_ON is True:
@@ -1994,23 +2049,18 @@ def listLibrary(comicid=None):
                 )
                 .outerjoin(annuals, comics.c.ComicID == annuals.c.ComicID)
                 .where(comics.c.ComicID == cleaned_id)
-                .group_by(comics.c.ComicID)
             )
         else:
-            stmt = (
-                select(
-                    comics.c.ComicID,
-                    comics.c.Status,
-                    comics.c.ComicName,
-                    comics.c.ComicYear,
-                    comics.c.MalID,
-                    comics.c.MangaDexID,
-                )
-                .where(comics.c.ComicID == cleaned_id)
-                .group_by(comics.c.ComicID)
-            )
+            stmt = select(
+                comics.c.ComicID,
+                comics.c.Status,
+                comics.c.ComicName,
+                comics.c.ComicYear,
+                comics.c.MalID,
+                comics.c.MangaDexID,
+            ).where(comics.c.ComicID == cleaned_id)
 
-    rows = db.select_all(stmt)
+    rows = series_queries.first_row_per_series(db.select_all(stmt))
     for row in rows:
         library[row["ComicID"]] = {"comicid": row["ComicID"], "status": row["Status"]}
         try:

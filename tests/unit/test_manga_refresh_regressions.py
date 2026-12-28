@@ -35,7 +35,7 @@ class TestAddComictoDBMangaRouting:
         result = comic_add.add_comic("mal-161890")
 
         assert result is sentinel
-        mock_mal.assert_called_once_with("mal-161890", imported=None, calledfrom=None, location=None)
+        mock_mal.assert_called_once_with("mal-161890", imported=None, calledfrom=None, location=None, announce=False)
         mock_getcomic.assert_not_called()
 
     @patch("comicarr.app.series.comic_add.cv.getComic")
@@ -47,7 +47,7 @@ class TestAddComictoDBMangaRouting:
         result = comic_add.add_comic("md-abc")
 
         assert result is sentinel
-        mock_md.assert_called_once_with("md-abc", imported=None, calledfrom=None, location=None)
+        mock_md.assert_called_once_with("md-abc", imported=None, calledfrom=None, location=None, announce=False)
         mock_getcomic.assert_not_called()
 
 

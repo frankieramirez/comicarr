@@ -15,6 +15,11 @@ and AFTER credential decryption, and BEFORE ``uvicorn.run()``. Re-drives every
 open pipeline_journal obligation through its remaining stages, exactly once,
 with no operator action. Idempotent and re-runnable.
 
+The web server starts only when the replay returns, so the replay can limit how
+long it waits for torrent and usenet clients in total (``client_seconds``). A
+row without an answer by then is treated like one whose client was unreachable:
+it stays open and ``inflight_sweep`` asks again.
+
 Module boundary: orchestration ONLY. journal.py owns the monotonic stage
 lattice / release_key derivation / terminal predicate; recovery_classify.py
 owns the per-downloader verdict and records the GONE failure through Attention.
@@ -43,6 +48,10 @@ from comicarr.app.downloads.ddl_commands import DDLCommand, DDLCommandError
 from comicarr.app.downloads.pp_commands import PostProcessCommandError, configured_roots, validate_postprocess_item
 
 _ENQUEUE_THROTTLE_SECONDS = 0.05
+
+# How long a start waits for all torrent and usenet clients together. A healthy
+# client answers in milliseconds; one that is down can hold each question for 30 s.
+STARTUP_CLIENT_SECONDS = 5
 
 _MAX_INLINE_PP_REDRIVE_PER_PASS = postprocessing._MAX_INLINE_PP_REDRIVE_PER_PASS
 
@@ -153,6 +162,22 @@ def _is_story_arc_obligation(issueid):
     return rec is not None
 
 
+def _select_history(stmt, **hints):
+    """Read ``stmt`` with each hint as an extra column, so the caller can drop
+    settled rows without several lookups per download ever made.
+
+    A row can come back without its hints, and must then get the full checks:
+    MySQL refuses to compare columns of two tables created under different
+    default collations. The hints are not a WHERE clause because PostgreSQL
+    then returns the rows in another order, and the first of two rows that
+    share a release key wins."""
+    try:
+        return db.select_all(stmt.add_columns(*(hint.label(name) for name, hint in hints.items())))
+    except Exception as e:
+        logger.warn("[RECOVERY] startup scan without hints, checking every row: %s" % type(e).__name__)
+        return db.select_all(stmt)
+
+
 def _reconstruct_anchors():
     """Rebuild a missing `snatched` journal row for the U2 residual window
     (snatch committed durably but the strictly-last journal write was lost).
@@ -167,8 +192,20 @@ def _reconstruct_anchors():
     row is not matchable. Otherwise the release already advanced — do NOT
     reconstruct (this prevents mass re-drive of every historically-snatched
     issue)."""
+    sibling = snatched.alias()
+    logged_ids = select(nzblog.c.IssueID)
     try:
-        live_snatched = db.select_all(select(snatched).where(snatched.c.Status == "Snatched"))
+        live_snatched = _select_history(
+            select(snatched).where(snatched.c.Status == "Snatched"),
+            advanced=select(sibling.c.IssueID)
+            .where(
+                sibling.c.IssueID == snatched.c.IssueID,
+                sibling.c.Provider == snatched.c.Provider,
+                sibling.c.Status.in_(("Downloaded", "Post-Processed")),
+            )
+            .exists(),
+            in_nzblog=or_(snatched.c.IssueID.in_(logged_ids), ("S" + snatched.c.IssueID).in_(logged_ids)),
+        )
     except Exception as e:
         logger.error("[RECOVERY] anchor scan failed (snatched): %s — skipping reconstruction." % e)
         return 0
@@ -178,7 +215,12 @@ def _reconstruct_anchors():
         try:
             issueid = srow.get("IssueID")
             provider = srow.get("Provider")
+            # Popped because a one-off's release key can hash the whole row.
+            advanced = srow.pop("advanced", False)
+            in_nzblog = srow.pop("in_nzblog", True)
             if issueid is None or provider is None:
+                continue
+            if advanced or not (in_nzblog or journal.is_synthetic_oneoff(issueid)):
                 continue
 
             is_arc = _is_story_arc_obligation(issueid)
@@ -319,13 +361,18 @@ def _reclassify_false_terminal_imports():
     placement are never re-scanned; a row left open (UNKNOWN) is a normal
     obligation from then on. Returns the number of reopened rows."""
     try:
-        rows = db.select_all(select(pipeline_journal).where(pipeline_journal.c.stage == journal.POST_PROCESSED)) or []
+        rows = _select_history(
+            select(pipeline_journal).where(pipeline_journal.c.stage == journal.POST_PROCESSED),
+            unplaced=recovery_classify.has_neutral_library_row(pipeline_journal.c.issueid),
+        )
     except Exception as e:
         logger.error("[RECOVERY] #742 backfill could not read terminal rows: %s" % type(e).__name__)
         return 0
 
     reopened = 0
     for row in rows:
+        if not row.pop("unplaced", True):
+            continue
         rkey = row.get("release_key")
         try:
             payload = journal.load_payload(row.get("payload_json"))
@@ -660,9 +707,12 @@ def _set_recheck(release_key, stage, flag):
     neither queue, so without the flag nothing looks at it until the next
     restart. The journal merges payloads and never drops a key, so the flag is
     cleared by value.
+
+    Written only while the row is still at ``stage``: on a row that has since
+    failed, the write would count as a new submission and reopen it.
     """
     try:
-        journal.record_transition(release_key, stage, payload={RECHECK_FLAG: flag})
+        journal.record_transition(release_key, stage, payload={RECHECK_FLAG: flag}, only_at_stage=True)
     except Exception as e:
         logger.warn("[RECOVERY] could not flag %s for a later re-check: %s" % (release_key, type(e).__name__))
 
@@ -679,10 +729,13 @@ def recheck(row):
         raise
 
 
-def _resolve_row(snapshot_row, probes=None):
+def _resolve_row(snapshot_row, probes=None, classify=None):
     """Resolve ONE open obligation. RECHECKS the row's current stage with a
     cheap point lookup before acting (workers are live; skip if it advanced
     past the snapshot). Returns a short action string for logging/tests.
+
+    ``classify`` stands in for ``classify_details`` and may return None when
+    the client did not answer in time.
 
     Post-processing owns its recovery budget and checks fulfillment before
     charging expensive re-drives to that budget.
@@ -766,8 +819,21 @@ def _resolve_row(snapshot_row, probes=None):
     # Read-only SAB probe: history is released below only once this row is
     # durably downloaded or terminally failed, never for an unplaced or
     # rejected completion that an operator may still retry.
-    details = recovery_classify.classify_details(row, probes=probes, payload=payload, keep_history=True)
+    classify = classify or recovery_classify.classify_details
+    details = classify(row, probes=probes, payload=payload, keep_history=True)
+    if details is None:
+        _set_recheck(rkey, cur_stage, True)
+        logger.warn("[RECOVERY] %s: no answer from its download client yet; the in-flight sweep asks again." % rkey)
+        return "client-not-answered"
     verdict = details.get("verdict")
+
+    # The client can take a minute to answer. A request, a sweep or a monitor
+    # may have cancelled, re-sent or imported the download since, and this
+    # answer is not about that.
+    latest = journal.read_one(rkey)
+    if latest is None or (latest["stage"], latest["payload_json"]) != (cur_stage, row["payload_json"]):
+        logger.info("[RECOVERY] %s changed while its download client was being asked — skip." % rkey)
+        return "skip-changed"
 
     if details.get("raw_state") == "failed_no_auto_handling":
         terminalize_failed_completion(row, payload, details)
@@ -830,14 +896,16 @@ def _resolve_row(snapshot_row, probes=None):
                 "[RECOVERY] %s classified complete but the completed folder is unusable; quarantined: %s" % (rkey, e)
             )
             return "complete-manual-review"
-        journal.record_transition(
+        if not journal.record_transition(
             rkey,
             journal.DOWNLOADED,
             payload=payload,
             issueid=row.get("issueid"),
             provider=row.get("provider"),
             downloader_type=row.get("downloader_type"),
-        )
+        ):
+            # Whoever moved the row on owns its post-processing.
+            return "skip-changed"
         runtime.current().pp_queue.put(item)
         release_sab_history(details.get("nzo_id"), payload.get("failed"))
         logger.info(
@@ -849,6 +917,10 @@ def _resolve_row(snapshot_row, probes=None):
 
     if verdict == recovery_classify.STILL:
         kind, item = _resume_item_from_row(row, payload)
+        if (payload or {}).get(RECHECK_FLAG):
+            # Flagged by an earlier start. Its monitor has it from here on, and
+            # the sweep would queue it a second time.
+            _set_recheck(rkey, cur_stage, False)
         if kind == "torrent":
             runtime.current().snatched_queue.put(item)
             logger.info(
@@ -889,8 +961,37 @@ def _resolve_row(snapshot_row, probes=None):
     return "unknown-unchanged"
 
 
+def _classify_within(seconds):
+    """``classify_details`` that waits ``seconds`` in total for download clients.
+
+    Asking changes nothing in Comicarr, so a question that takes too long is
+    left behind on its thread and its answer is dropped.
+    """
+    left = seconds
+
+    def classify(row, **kwargs):
+        nonlocal left
+        if not recovery_classify.asks_download_client(row):
+            return recovery_classify.classify_details(row, **kwargs)
+        if left <= 0:
+            return None
+        answer = []
+        started = time.monotonic()
+        asking = runtime.current().background_workers.start(
+            lambda: answer.append(recovery_classify.classify_details(row, **kwargs)),
+            name="RECOVERY-ASK",
+            daemon=True,
+            drain=False,
+        )
+        asking.join(left)
+        left -= time.monotonic() - started
+        return answer[0] if answer else None
+
+    return classify
+
+
 @postprocessing._recovery_pass
-def replay_pipeline(probes=None):
+def replay_pipeline(probes=None, client_seconds=None):
     """Idempotent, re-runnable startup recovery replay. Invoked from
     Comicarr.py AFTER lifecycle.start() returns (init_lock released) and AFTER
     credential decryption, BEFORE uvicorn.run(). Does NOT acquire init_lock
@@ -898,6 +999,10 @@ def replay_pipeline(probes=None):
 
     `probes` (test seam): forwarded verbatim to recovery_classify.classify so
     integration tests can inject fake downloader clients without network.
+
+    `client_seconds`: the longest this waits for torrent and usenet clients in
+    total. None waits for every answer, which a caller needs while
+    post-processing is off: ``inflight_sweep`` does not run then.
 
     Returns a small summary dict (counts) for logging/tests.
     """
@@ -958,10 +1063,11 @@ def replay_pipeline(probes=None):
     summary["open"] = len(snapshot)
     logger.info("[RECOVERY] %d open obligation(s) to resolve." % len(snapshot))
 
+    classify = None if client_seconds is None else _classify_within(client_seconds)
     for snapshot_row in snapshot:
         rkey = snapshot_row.get("release_key")
         try:
-            action = _resolve_row(snapshot_row, probes=probes)
+            action = _resolve_row(snapshot_row, probes=probes, classify=classify)
         except Exception as e:
             logger.error(
                 "[RECOVERY] row %s raised during replay — SKIPPED (resumable "

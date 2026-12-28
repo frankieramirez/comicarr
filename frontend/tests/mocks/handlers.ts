@@ -376,6 +376,16 @@ export const handlers = [
     return HttpResponse.json({ success: true, entity_type: "issue" });
   }),
 
+  http.post("/api/series/issues/bulk-status", async ({ request }) => {
+    const { ids } = (await request.json()) as { ids: string[] };
+    return HttpResponse.json({
+      success: true,
+      updated: ids.length,
+      total: ids.length,
+      results: ids.map((id) => ({ id, success: true })),
+    });
+  }),
+
   // -------------------------------------------------------------------------
   // Search endpoints
   // -------------------------------------------------------------------------
@@ -548,6 +558,16 @@ export const handlers = [
 
   http.post("/api/import/candidates/remote", () =>
     HttpResponse.json({ candidates: [], query: "" }),
+  ),
+
+  http.get("/api/import/library", () =>
+    HttpResponse.json({
+      waiting: 0,
+      added: 0,
+      stopped: 0,
+      failed: 0,
+      failures: [],
+    }),
   ),
 
   http.get("/api/import/comic/progress", () =>

@@ -20,7 +20,7 @@ from comicarr.app.acquisition.policy import (
     evaluate_eligibility,
     project_legacy_state,
 )
-from comicarr.app.core import runtime
+from comicarr.app.core import logger, runtime
 from comicarr.app.search.queue import INTERACTIVE, RECOVERY, ROUTINE
 
 
@@ -237,6 +237,105 @@ def enqueue_search_command(
     return command
 
 
+def enqueue_search_commands(
+    commands,
+    *,
+    trigger,
+    run_id,
+    scope_type,
+    scope_id,
+    work_queue=None,
+    ledger=None,
+    maintenance=None,
+):
+    """Persist one run's search obligations, then hand them to the queue in order.
+
+    The bulk form of ``enqueue_search_command``: every row is committed before
+    the queue sees the first command, so a worker cannot finish the run while
+    items are still being added. One command failing does not stop the others;
+    returns the failures as ``(command, exception)`` pairs.
+    """
+    from comicarr.app.acquisition.runs import RunLedger, item_batches
+
+    commands = [
+        replace(
+            command,
+            run_id=run_id,
+            queue_priority=queue_priority_for_trigger(trigger, manual=command.manual),
+        )
+        for command in commands
+    ]
+    ledger = ledger or RunLedger()
+    work_queue = work_queue or runtime.current().search_queue
+
+    ledger.create_run(run_id, command_kind="search", trigger=trigger, scope_type=scope_type, scope_id=scope_id)
+    refused = ledger.accept_items(
+        run_id,
+        [
+            (command.entity_type, command.issueid, command.persisted_payload(), command.queue_priority)
+            for command in commands
+        ],
+    )
+    failures = [(commands[position], error) for position, error in sorted(refused.items())]
+    accepted = [command for position, command in enumerate(commands) if position not in refused]
+    for batch in item_batches(accepted):
+        try:
+            failures.extend(_hand_off_batch(run_id, batch, work_queue, ledger, maintenance))
+        except Exception as e:
+            failures.extend((command, e) for command in batch)
+    ledger.record_dispatch(run_id, DispatchState.ERROR if failures else DispatchState.ACCEPTED)
+    return failures
+
+
+def _hand_off_batch(run_id, commands, work_queue, ledger, maintenance):
+    """Queue one saved batch; returns the commands that never reached the queue."""
+    from comicarr.app.acquisition.maintenance import MaintenanceController
+
+    items = [(command.entity_type, command.issueid) for command in commands]
+    controller = maintenance or MaintenanceController()
+    queued = 0
+    try:
+        with controller.lease(
+            "search-producer",
+            work_kind="search_queue_handoff",
+            entity_type="run",
+            entity_id=run_id,
+        ) as lease:
+            controller.assert_lease_current(lease)
+            # Written before the first put: once a worker holds an item, a bulk
+            # write over the same rows can deadlock with it on MySQL.
+            ledger.record_items_dispatch(run_id, items, DispatchState.ACCEPTED)
+            for command in commands:
+                work_queue.put(command.to_mapping())
+                queued += 1
+    except Exception as e:
+        if queued == len(commands):
+            logger.warn("[SEARCH] Searches were queued, but their maintenance lease was not released: %s" % e)
+            return []
+        ledger.record_items_dispatch(run_id, items[queued:], DispatchState.ERROR, reason=type(e).__name__)
+        return [(command, e) for command in commands[queued:]]
+    return []
+
+
+def waiting_searches(*, work_queue=None, ledger=None):
+    """``(entity_type, issue id)`` of every search the worker will still run.
+
+    It must be in this process's queue, with an accepted row in the ledger: the
+    worker drops a queued search whose row is finished, cancelled or claimed.
+    Everything else is left out, so a scan queues it again. When that cannot be
+    told, nothing counts as waiting.
+    """
+    from comicarr.app.acquisition.runs import RunLedger
+
+    try:
+        queued = (work_queue or runtime.current().search_queue).waiting()
+        accepted = queued & (ledger or RunLedger()).accepted_item_identities("search") if queued else set()
+    except Exception as e:
+        logger.warn("[SEARCH] Unable to tell which searches still wait; queueing every Wanted issue: %s" % e)
+        return set()
+    return {(entity_type, issue_id) for _run_id, entity_type, issue_id in accepted}
+
+
 def enqueue_failed_download_retry(
     failure,
     *,
@@ -351,30 +450,95 @@ def dispatch_pending_search_commands(run_id, *, work_queue=None, ledger=None, ma
 
 
 def replay_search_obligations(*, work_queue=None, ledger=None, maintenance=None):
-    """Requeue accepted/running search items after a process restart."""
-    from comicarr.app.acquisition.runs import RunLedger
+    """Requeue accepted/running search items after a process restart.
+
+    Searches that were only waiting are handed off in batches. Everything else
+    takes ``_replay_item``, in the same place in the order.
+    """
+    from comicarr.app.acquisition.runs import ITEM_BATCH_SIZE, RunLedger
 
     ledger = ledger or RunLedger()
     work_queue = work_queue or runtime.current().search_queue
     replayed = 0
+    waiting = []
     for item in ledger.list_recoverable_items("search"):
-        run_id = item["run_id"]
-        entity_id = item["entity_id"]
-        if not ledger.claim_recovery(item):
-            continue
-        try:
-            command = SearchCommand.from_mapping(
-                {**(item["payload"] or {}), "run_id": run_id, "entity_type": item["entity_type"]}
-            )
-            command = replace(command, queue_priority=RECOVERY)
-            ledger.set_item_queue_priority(run_id, item["entity_type"], entity_id, command.queue_priority)
-        except SearchCommandError as e:
-            ledger.record_outcome(run_id, item["entity_type"], entity_id, ItemOutcome.QUARANTINED, reason=str(e))
-            continue
-        if item["state"] == ItemOutcome.RUNNING.value:
-            ledger.record_requeue(run_id, item["entity_type"], entity_id, reason="worker restart", replay=True)
-        _put_with_maintenance_lease(command, work_queue, maintenance)
-        ledger.record_item_dispatch(run_id, item["entity_type"], entity_id, DispatchState.ACCEPTED)
-        ledger.record_dispatch(run_id, DispatchState.ACCEPTED)
-        replayed += 1
-    return replayed
+        command = _waiting_command(item)
+        if command is not None:
+            waiting.append((item, command))
+            if len(waiting) < ITEM_BATCH_SIZE:
+                continue
+        replayed += _replay_waiting(waiting, work_queue, ledger, maintenance)
+        waiting = []
+        if command is None:
+            replayed += _replay_item(item, work_queue, ledger, maintenance)
+    return replayed + _replay_waiting(waiting, work_queue, ledger, maintenance)
+
+
+def _recovery_command(item):
+    command = SearchCommand.from_mapping(
+        {**(item["payload"] or {}), "run_id": item["run_id"], "entity_type": item["entity_type"]}
+    )
+    return replace(command, queue_priority=RECOVERY)
+
+
+def _waiting_command(item):
+    """The command of a search that only needs queueing again, else ``None``."""
+    from comicarr.app.acquisition.runs import MAX_RECOVERY_ATTEMPTS
+
+    recovered = item["recovery_count"]
+    if item["state"] != ItemOutcome.ACCEPTED.value or type(recovered) is not int or recovered >= MAX_RECOVERY_ATTEMPTS:
+        return None
+    try:
+        return _recovery_command(item)
+    except Exception:
+        # _replay_item meets the same error and decides what it means.
+        return None
+
+
+def _replay_waiting(waiting, work_queue, ledger, maintenance):
+    """Requeue one batch of ``(item, command)``; returns how many were queued."""
+    from comicarr.app.acquisition.maintenance import MaintenanceController
+
+    if not waiting:
+        return 0
+    items = [item for item, _command in waiting]
+    controller = maintenance or MaintenanceController()
+    recorded = False
+    try:
+        with controller.lease(
+            "search-producer",
+            work_kind="search_queue_handoff",
+            entity_type="run",
+            entity_id=items[0]["run_id"],
+        ) as lease:
+            controller.assert_lease_current(lease)
+            ledger.hand_off_recoveries(items, RECOVERY)
+            recorded = True
+            for _item, command in waiting:
+                work_queue.put(command.to_mapping())
+    except Exception as e:
+        if recorded:
+            raise
+        logger.warn("[SEARCH] Requeueing %s waiting searches one at a time: %s" % (len(items), e))
+        return sum(_replay_item(item, work_queue, ledger, maintenance) for item in items)
+    return len(items)
+
+
+def _replay_item(item, work_queue, ledger, maintenance):
+    """Requeue one search, or close it when it is spent or unreadable; returns how many were queued."""
+    run_id = item["run_id"]
+    entity_id = item["entity_id"]
+    if not ledger.claim_recovery(item):
+        return 0
+    try:
+        command = _recovery_command(item)
+        ledger.set_item_queue_priority(run_id, item["entity_type"], entity_id, command.queue_priority)
+    except SearchCommandError as e:
+        ledger.record_outcome(run_id, item["entity_type"], entity_id, ItemOutcome.QUARANTINED, reason=str(e))
+        return 0
+    if item["state"] == ItemOutcome.RUNNING.value:
+        ledger.record_requeue(run_id, item["entity_type"], entity_id, reason="worker restart", replay=True)
+    _put_with_maintenance_lease(command, work_queue, maintenance)
+    ledger.record_item_dispatch(run_id, item["entity_type"], entity_id, DispatchState.ACCEPTED)
+    ledger.record_dispatch(run_id, DispatchState.ACCEPTED)
+    return 1

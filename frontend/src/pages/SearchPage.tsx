@@ -30,9 +30,10 @@ import SearchResultsTable from "@/components/search/SearchResultsTable";
 import SearchResultsGrid from "@/components/search/SearchResultsGrid";
 import { Skeleton } from "@/components/ui/skeleton";
 import EmptyState from "@/components/ui/EmptyState";
+import { cn } from "@/lib/utils";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
 import { DataTableFooter } from "@/components/data-table/DataTableFooter";
-import type { ContentType } from "@/types/entities";
+import type { ContentType, SearchResult } from "@/types/entities";
 
 const SEARCH_VIEW_KEY = "comicarr-search-view";
 
@@ -97,6 +98,9 @@ const mangaSortMapping: Record<string, string> = {
   latest: "latest",
 };
 
+const rowIds = (data?: { results: SearchResult[] }) =>
+  data?.results.map((row) => row.comicid).join();
+
 export default function SearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { comicsEnabled, comicsConfigured, mangaEnabled, isLoaded } =
@@ -150,9 +154,46 @@ export default function SearchPage() {
     urlSize,
   );
   const activeSearch = searchMode === "manga" ? mangaSearch : comicSearch;
-  const { data, isLoading, error } = activeSearch;
+  const { data: latest, error: failure, isLoading } = activeSearch;
+  // A request that fails while the rest is read must not take away the rows.
+  const error = latest?.sorting ? null : failure;
+  const sorting =
+    latest?.sorting && failure
+      ? { ...latest.sorting, error: failure.message }
+      : latest?.sorting;
+  // While the server reads the results to sort them, each answer can move rows.
+  // From the moment the user points at, taps, scrolls or tabs into the list its
+  // rows stay, and a button brings the newer ones.
+  const listKey = JSON.stringify([
+    searchMode,
+    urlQuery,
+    urlSort,
+    urlSize,
+    urlPage,
+  ]);
+  const [kept, setKept] = useState<{ key: string; data: typeof latest }>();
+  if (kept && kept.key !== listKey) setKept(undefined);
+  const data = kept?.key === listKey && latest ? kept.data : latest;
+  const hasNewerRows = rowIds(data) !== rowIds(latest);
+  const keepRows = () => {
+    if (sorting && !kept && searchResults.length > 0)
+      setKept({ key: listKey, data: latest });
+  };
   const searchResults = data?.results || [];
-  const pagination = data?.pagination;
+  const pagination = sorting || hasNewerRows ? undefined : latest?.pagination;
+  // Until then the header keeps the room for its counts free, so that they don't
+  // move the rows when they appear.
+  const headerCounts = latest?.pagination;
+  const headerCountsClass = pagination ? "" : "invisible";
+  // Kept rows were sorted among the results of their time.
+  const read = (hasNewerRows ? data : latest)?.sorting?.read ?? 0;
+  const sortingNote = sorting
+    ? sorting.error
+      ? t`Sorted among the ${ph({ read })} of ${ph({ total: sorting.total })} results that were read. ${ph({ reason: sorting.error })}`
+      : t`Sorted among the ${ph({ read })} of ${ph({ total: sorting.total })} results read so far.`
+    : hasNewerRows
+      ? t`All results are read.`
+      : null;
   const sortOptions = SORT_OPTIONS[searchMode];
 
   const handleSearch = (e: React.FormEvent<HTMLFormElement>) => {
@@ -222,13 +263,15 @@ export default function SearchPage() {
   const pageCount = Math.max(totalPages, urlPage);
   // A page can come back empty when everything on it was filtered out.
   const hasRows = searchResults.length > 0;
-  const startIndex = pagination && hasRows ? pagination.offset + 1 : 0;
+  const startIndex = headerCounts && hasRows ? headerCounts.offset + 1 : 0;
   const endIndex =
-    pagination && hasRows ? pagination.offset + (pagination.returned ?? 0) : 0;
+    headerCounts && hasRows
+      ? headerCounts.offset + (headerCounts.returned ?? 0)
+      : 0;
 
   const showBothTabs = comicsEnabled && mangaEnabled;
 
-  const resultCount = pagination?.total ?? 0;
+  const resultCount = headerCounts?.total ?? 0;
   const providerNote =
     searchMode === "manga"
       ? t`Searched MangaDex`
@@ -254,12 +297,13 @@ export default function SearchPage() {
         </h1>
         <p data-testid="page-header-meta" role="status" className="sr-only">
           {urlQuery
-            ? isLoading
+            ? isLoading || (sorting && !sorting.error)
               ? t`searching "${urlQuery}"…`
-              : plural(resultCount, {
+              : (sortingNote ??
+                plural(resultCount, {
                   one: `# result for "${urlQuery}"`,
                   other: `# results for "${urlQuery}"`,
-                })
+                }))
             : t`find comics and manga to add`}
         </p>
 
@@ -335,20 +379,22 @@ export default function SearchPage() {
                   className={SEGMENTED_ITEM}
                 >
                   {mode === "manga" ? t`Manga` : t`Comics`}
-                  {searchMode === mode && urlQuery && pagination && (
-                    <span className="mono-meta">{resultCount}</span>
+                  {searchMode === mode && urlQuery && headerCounts && (
+                    <span className={cn("mono-meta", headerCountsClass)}>
+                      {resultCount}
+                    </span>
                   )}
                 </button>
               ))}
             </div>
           )}
-          {urlQuery && pagination && !isLoading && (
-            <span className="mono-meta">
-              {t`${startIndex}–${endIndex} of ${ph({ total: pagination.total })}`}
+          {urlQuery && headerCounts && !isLoading && (
+            <span className={cn("mono-meta", headerCountsClass)}>
+              {t`${startIndex}–${endIndex} of ${ph({ total: headerCounts.total })}`}
             </span>
           )}
           <div className="ms-auto flex items-center gap-3">
-            {urlQuery && pagination && !error && !isLoading && (
+            {urlQuery && headerCounts && !error && !isLoading && (
               <span className="hidden text-[13px] text-foreground-2 md:inline">
                 {providerNote}
               </span>
@@ -397,7 +443,14 @@ export default function SearchPage() {
       </div>
 
       {/* Results area — full-bleed, and the only thing that scrolls. */}
-      <div ref={resultsRef} className="flex-1 min-h-0 overflow-auto">
+      <div
+        ref={resultsRef}
+        className="flex-1 min-h-0 overflow-auto"
+        onPointerDown={keepRows}
+        onPointerMove={keepRows}
+        onScroll={keepRows}
+        onFocus={keepRows}
+      >
         {isLoading &&
           (isGridView ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 px-8 py-4">
@@ -442,15 +495,19 @@ export default function SearchPage() {
           </div>
         )}
 
-        {!isLoading && !error && urlQuery && searchResults.length === 0 && (
-          <div className="px-8 py-6">
-            <EmptyState
-              variant="search"
-              eyebrow={t`SEARCH · NO MATCH`}
-              description={t`No results for "${urlQuery}". Try a different query or check spelling.`}
-            />
-          </div>
-        )}
+        {!isLoading &&
+          !error &&
+          !sorting &&
+          urlQuery &&
+          searchResults.length === 0 && (
+            <div className="px-8 py-6">
+              <EmptyState
+                variant="search"
+                eyebrow={t`SEARCH · NO MATCH`}
+                description={t`No results for "${urlQuery}". Try a different query or check spelling.`}
+              />
+            </div>
+          )}
 
         {!isLoading && !error && searchResults.length > 0 && isGridView && (
           <SearchResultsGrid results={searchResults} contentType={searchMode} />
@@ -499,6 +556,31 @@ export default function SearchPage() {
           </div>
         )}
       </div>
+
+      {/* Stands where the pager will be, so that it never moves the rows. */}
+      {sortingNote && (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-subtle bg-background px-8 py-1.5 text-[13px] text-foreground-2">
+          <span>{sortingNote}</span>
+          {hasNewerRows && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setKept(undefined);
+                // The button goes away: leave the keyboard at the list.
+                const list = resultsRef.current;
+                if (list) {
+                  list.tabIndex = -1;
+                  list.focus({ preventScroll: true });
+                }
+              }}
+            >
+              {sorting ? t`Update list` : t`Show them in order`}
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* Pager — sibling of the scroll region, so it rides the viewport edge. */}
       {!isLoading && !error && (hasRows || pageCount > 1) && pagination && (
