@@ -668,7 +668,7 @@ def LoadAlternateSearchNames(seriesname_alt, comicid):
         return Alternate_Names
 
 
-def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False):
+def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False, waiting=()):
     import os
     import shlex
     import shutil
@@ -712,7 +712,7 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False):
         logger.error("Torrent hash is missing, or an invalid hash value has been passed")
         return {"snatch_status": "INVALID HASH", "error": "invalid hash"}
 
-    snapshot = torrent_monitor.probe(torrent_hash)
+    snapshot = torrent_monitor.probe(torrent_hash, waiting)
     logger.info("torrent_info: %s" % snapshot)
 
     if not snapshot.get("reachable"):

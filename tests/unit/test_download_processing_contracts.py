@@ -1171,7 +1171,7 @@ def test_downloadit_holds_lock_through_zip_publication(tmp_path, monkeypatch, ex
 def test_worker_main_survives_poison_item_and_processes_the_next(sqlite_ddl_db, monkeypatch):
     calls = []
 
-    def fake_torrentinfo(torrent_hash=None, download=False, monitor=False):
+    def fake_torrentinfo(torrent_hash=None, download=False, monitor=False, waiting=()):
         calls.append(torrent_hash)
         if torrent_hash == "hash-a":
             raise TypeError("AUTO_SNATCH_SCRIPT is None")
@@ -1241,7 +1241,7 @@ def test_nzb_monitor_survives_pause_probe_error(sqlite_ddl_db, monkeypatch):
 def test_worker_main_transient_backoff_grows(sqlite_ddl_db, monkeypatch):
     delays = []
 
-    def fake_torrentinfo(torrent_hash=None, download=False, monitor=False):
+    def fake_torrentinfo(torrent_hash=None, download=False, monitor=False, waiting=()):
         if len(delays) >= 2:
             q.put("exit")
             return {"snatch_status": "IN PROGRESS"}
