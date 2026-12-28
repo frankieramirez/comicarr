@@ -3802,6 +3802,10 @@ msgstr "تفعيل Slack"
 msgid "Enable Telegram"
 msgstr "تفعيل Telegram"
 
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Enable torrent search"
+msgstr "تفعيل البحث عن التورنت"
+
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Enable Torznab indexer {index}"
 msgstr "تفعيل مفهرس Torznab {index}"
@@ -7195,6 +7199,10 @@ msgstr "فئات Prowlarr"
 msgid "Prowlarr URL"
 msgstr "عنوان Prowlarr URL"
 
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Prowlarr won't be searched. Turn on Enable torrent search or Include Usenet indexers."
+msgstr "لن يُستخدم Prowlarr للبحث. اختر «تفعيل البحث عن التورنت» أو «تضمين مفهرسات Usenet»."
+
 #: src/lib/setupSteps.ts
 msgid "Prowlarr, a Newznab or Torznab indexer, or GetComics."
 msgstr "Prowlarr، أو مفهرس Newznab أو Torznab، أو GetComics."
@@ -8502,6 +8510,10 @@ msgstr "ابحث لدى المزوّدين الذين ربطتهم وأضف سل
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Search timed out"
 msgstr "انتهت مهلة البحث"
+
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Search torrent indexers from Prowlarr and Torznab. Set up downloads under Download clients."
+msgstr "ابحث في مفهرسات التورنت من Prowlarr وTorznab. اضبط التنزيلات ضمن «عملاء التنزيل»."
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Search unavailable"
@@ -9847,10 +9859,6 @@ msgstr "واجه مراقب التورنت خطأ غير متوقع في هذا 
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Torrent results come from a provider named Prowlarr. You can remove the separate Torznab indexers you copied from it."
 msgstr "تأتي نتائج التورنت من مزوّد باسم Prowlarr. يمكنك إزالة مفهرسات Torznab المنفصلة التي نسختها منه."
-
-#: src/components/settings/ProwlarrSettings.tsx
-msgid "Torrent search is off and Usenet indexers are not included, so Prowlarr won't be searched. Turn on Include Usenet indexers, or set enable_torrent_search under [Torrents] in the config file shown in the Settings header."
-msgstr "بحث التورنت معطّل ومفهرسات Usenet غير مضمّنة، لذا لن يُبحث في Prowlarr. فعّل «تضمين مفهرسات Usenet»، أو اضبط enable_torrent_search تحت [Torrents] في ملف الإعدادات الظاهر في رأس صفحة الإعدادات."
 
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Torznab category IDs, comma-separated. Use the IDs your indexer documents for comics."

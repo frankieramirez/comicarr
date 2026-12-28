@@ -3802,6 +3802,10 @@ msgstr "启用 Slack"
 msgid "Enable Telegram"
 msgstr "启用 Telegram"
 
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Enable torrent search"
+msgstr "启用种子搜索"
+
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Enable Torznab indexer {index}"
 msgstr "启用 Torznab 索引器 {index}"
@@ -7195,6 +7199,10 @@ msgstr "Prowlarr 分类"
 msgid "Prowlarr URL"
 msgstr "Prowlarr URL"
 
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Prowlarr won't be searched. Turn on Enable torrent search or Include Usenet indexers."
+msgstr "当前不会通过 Prowlarr 搜索。请勾选“启用种子搜索”或“包含 Usenet 索引器”。"
+
 #: src/lib/setupSteps.ts
 msgid "Prowlarr, a Newznab or Torznab indexer, or GetComics."
 msgstr "Prowlarr、Newznab 或 Torznab 索引器，或 GetComics。"
@@ -8502,6 +8510,10 @@ msgstr "搜索你已连接的提供方并添加系列，开始监控期刊。"
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Search timed out"
 msgstr "搜索超时"
+
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Search torrent indexers from Prowlarr and Torznab. Set up downloads under Download clients."
+msgstr "搜索 Prowlarr 和 Torznab 中的种子索引器。请在“下载客户端”中配置下载。"
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Search unavailable"
@@ -9847,10 +9859,6 @@ msgstr "种子监视器在处理此下载时遇到意外错误"
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Torrent results come from a provider named Prowlarr. You can remove the separate Torznab indexers you copied from it."
 msgstr "种子结果来自名为 Prowlarr 的提供方。你可以移除从中复制的单独 Torznab 索引器。"
-
-#: src/components/settings/ProwlarrSettings.tsx
-msgid "Torrent search is off and Usenet indexers are not included, so Prowlarr won't be searched. Turn on Include Usenet indexers, or set enable_torrent_search under [Torrents] in the config file shown in the Settings header."
-msgstr "种子搜索已关闭且未包含 Usenet 索引器，因此不会搜索 Prowlarr。请开启“包含 Usenet 索引器”，或在设置页顶部显示的配置文件中，于 [Torrents] 下设置 enable_torrent_search。"
 
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Torznab category IDs, comma-separated. Use the IDs your indexer documents for comics."
