@@ -13,6 +13,9 @@ torrentinfo is the probe used by the auto-snatch worker and restart recovery.
 Every return path that callers index must be a dict with snatch_status set.
 """
 
+import errno
+import os
+from base64 import b32encode
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -53,10 +56,10 @@ def _torrent_flags(monkeypatch):
     )
 
 
-def _deluge_torrent(finished=False):
+def _deluge_torrent(finished=False, save_path="/downloads"):
     return {
         "is_finished": finished,
-        "save_path": "/downloads",
+        "save_path": save_path,
         "total_size": 1000,
         "total_uploaded": 0,
         "total_payload_download": 500,
@@ -142,38 +145,49 @@ def test_download_false_present_incomplete_is_in_progress(monkeypatch):
     assert result["snatch_status"] == "IN PROGRESS"
 
 
-def test_deluge_monitor_copies_the_resolved_incomplete_file(monkeypatch):
+def _downloaded(tmp_path):
+    """A one-file torrent's file on disk; returns (file, the folder its copy goes in)."""
+    source = tmp_path / "Saga.cbz"
+    source.write_bytes(b"comic")
+    return source, tmp_path / (HASH40 + ".copy")
+
+
+def _assert_copied(result, source, copy_dir):
+    assert result["copied_filepath"] == str(copy_dir)
+    assert (copy_dir / "Saga.cbz").read_bytes() == b"comic"
+    assert source.read_bytes() == b"comic"
+
+
+def test_deluge_monitor_copies_the_resolved_incomplete_file(monkeypatch, tmp_path):
     """Monitoring an incomplete Deluge item copies its real file path."""
     monkeypatch.setattr(runtime.current(), "use_deluge", True)
+    source, copy_dir = _downloaded(tmp_path)
 
     fake_client = MagicMock()
     fake_client.connect.return_value = True
-    fake_client.get_torrent.return_value = _deluge_torrent(finished=False)
+    fake_client.get_torrent.return_value = _deluge_torrent(finished=False, save_path=str(tmp_path))
 
-    with (
-        patch("comicarr.app.downloads.torrent.clients.deluge.TorrentClient", return_value=fake_client),
-        patch("shutil.copy") as copy,
-    ):
+    with patch("comicarr.app.downloads.torrent.clients.deluge.TorrentClient", return_value=fake_client):
         result = service.torrentinfo(torrent_hash=HASH40, download=False, monitor=True)
 
     assert result["snatch_status"] == "IN PROGRESS"
-    copy.assert_called_once_with("/downloads/Saga.cbz", "/downloads/Saga.cbz.copy")
-    assert result["copied_filepath"] == "/downloads/Saga.cbz.copy"
+    _assert_copied(result, source, copy_dir)
     fake_client.stop_torrent.assert_called_once_with(HASH40)
     fake_client.start_torrent.assert_called_once_with(HASH40)
 
 
-def test_a_failed_copy_still_resumes_the_paused_torrent(monkeypatch):
+def test_a_failed_copy_still_resumes_the_paused_torrent(monkeypatch, tmp_path):
     """The pause must be undone on every exit path.
 
     Resuming only in the try's else arm left a failed copy's torrent paused in
     the client with nothing to restart it, so the download stalled forever.
     """
     monkeypatch.setattr(runtime.current(), "use_deluge", True)
+    source, copy_dir = _downloaded(tmp_path)
 
     fake_client = MagicMock()
     fake_client.connect.return_value = True
-    fake_client.get_torrent.return_value = _deluge_torrent(finished=False)
+    fake_client.get_torrent.return_value = _deluge_torrent(finished=False, save_path=str(tmp_path))
 
     with (
         patch("comicarr.app.downloads.torrent.clients.deluge.TorrentClient", return_value=fake_client),
@@ -182,6 +196,8 @@ def test_a_failed_copy_still_resumes_the_paused_torrent(monkeypatch):
         result = service.torrentinfo(torrent_hash=HASH40, download=False, monitor=True)
 
     assert result["snatch_status"] == "IN PROGRESS"
+    assert result["copied_filepath"] == str(source)
+    assert not copy_dir.exists()
     fake_client.stop_torrent.assert_called_once_with(HASH40)
     fake_client.start_torrent.assert_called_once_with(HASH40)
 
@@ -304,46 +320,170 @@ def test_completed_download_without_auto_snatch_does_not_open_script(monkeypatch
     assert result["snatch_status"] == "IN PROGRESS"
 
 
-def test_local_torrent_pp_copies_a_completed_download(monkeypatch):
+def _completed_deluge_download(monkeypatch, tmp_path, torrent_hash=HASH40):
     monkeypatch.setattr(runtime.current(), "use_deluge", True)
     runtime.current().config.LOCAL_TORRENT_PP = True
-
     fake_client = MagicMock()
     fake_client.connect.return_value = True
-    fake_client.get_torrent.return_value = _deluge_torrent(finished=True)
+    fake_client.get_torrent.return_value = _deluge_torrent(finished=True, save_path=str(tmp_path))
+    with patch("comicarr.app.downloads.torrent.clients.deluge.TorrentClient", return_value=fake_client):
+        return service.torrentinfo(torrent_hash=torrent_hash, download=True)
 
-    with (
-        patch("comicarr.app.downloads.torrent.clients.deluge.TorrentClient", return_value=fake_client),
-        patch("shutil.copy") as copy,
-    ):
-        result = service.torrentinfo(torrent_hash=HASH40, download=True)
+
+def test_local_torrent_pp_copies_a_completed_download(monkeypatch, tmp_path):
+    source, copy_dir = _downloaded(tmp_path)
+
+    result = _completed_deluge_download(monkeypatch, tmp_path)
 
     assert result["snatch_status"] == "MONITOR COMPLETE"
-    copy.assert_called_once_with("/downloads/Saga.cbz", "/downloads/Saga.cbz.copy")
-    assert result["copied_filepath"] == "/downloads/Saga.cbz.copy"
+    _assert_copied(result, source, copy_dir)
 
 
-def test_local_torrent_pp_copies_a_completed_qbittorrent_download(monkeypatch):
+def test_local_torrent_pp_leaves_a_copy_under_the_old_name_alone(monkeypatch, tmp_path):
+    """Earlier versions wrote the copy as a file named ``<file>.copy``, and do so again after a downgrade."""
+    source, copy_dir = _downloaded(tmp_path)
+    old_copy = tmp_path / "Saga.cbz.copy"
+    old_copy.write_bytes(b"old copy")
+
+    result = _completed_deluge_download(monkeypatch, tmp_path)
+
+    _assert_copied(result, source, copy_dir)
+    assert old_copy.read_bytes() == b"old copy"
+
+
+def test_local_torrent_pp_keeps_the_copies_of_two_torrents_with_the_same_file_apart(monkeypatch, tmp_path):
+    """The first copy may still wait for its import when the second torrent finishes."""
+    source, copy_dir = _downloaded(tmp_path)
+    _completed_deluge_download(monkeypatch, tmp_path)
+
+    source.write_bytes(b"another comic")
+    second = _completed_deluge_download(monkeypatch, tmp_path, torrent_hash="b" * 40)
+
+    assert (copy_dir / "Saga.cbz").read_bytes() == b"comic"
+    with open(os.path.join(second["copied_filepath"], "Saga.cbz"), "rb") as copy:
+        assert copy.read() == b"another comic"
+
+
+@pytest.mark.parametrize("torrent_hash", ["A" * 40, b32encode(b"\xaa" * 20).decode()])
+def test_local_torrent_pp_uses_one_folder_for_every_form_of_the_hash(monkeypatch, tmp_path, torrent_hash):
+    source, copy_dir = _downloaded(tmp_path)
+
+    result = _completed_deluge_download(monkeypatch, tmp_path, torrent_hash=torrent_hash)
+
+    _assert_copied(result, source, copy_dir)
+
+
+def test_local_torrent_pp_copies_again_on_a_second_pass(monkeypatch, tmp_path):
+    source, copy_dir = _downloaded(tmp_path)
+
+    _completed_deluge_download(monkeypatch, tmp_path)
+    result = _completed_deluge_download(monkeypatch, tmp_path)
+
+    _assert_copied(result, source, copy_dir)
+
+
+def test_local_torrent_pp_does_not_copy_a_folder(monkeypatch, tmp_path):
+    """A torrent that resolves to a folder is handed over as that folder."""
+    folder = tmp_path / "Saga.cbz"
+    folder.mkdir()
+
+    result = _completed_deluge_download(monkeypatch, tmp_path)
+
+    assert result["snatch_status"] == "MONITOR COMPLETE"
+    assert result["copied_filepath"] == str(folder)
+    assert list(tmp_path.iterdir()) == [folder]
+
+
+def _disk_full_copy(source, target):
+    """What ``shutil.copy`` leaves when the disk fills: the start of the file."""
+    if os.path.isdir(target):
+        target = os.path.join(target, os.path.basename(source))
+    with open(target, "wb") as partial:
+        partial.write(b"com")
+    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+
+def test_local_torrent_pp_second_pass_leaves_a_hardlinked_library_file_alone(monkeypatch, tmp_path):
+    """After a hardlink import the kept copy and the library file are one file."""
+    source, copy_dir = _downloaded(tmp_path)
+    _completed_deluge_download(monkeypatch, tmp_path)
+    library_file = tmp_path / "library.cbz"
+    os.link(copy_dir / "Saga.cbz", library_file)
+
+    with patch("shutil.copy", side_effect=_disk_full_copy):
+        result = _completed_deluge_download(monkeypatch, tmp_path)
+
+    assert library_file.read_bytes() == b"comic"
+    assert result["copied_filepath"] == str(source)
+    assert sorted(path.name for path in copy_dir.iterdir()) == ["Saga.cbz"]
+
+    _completed_deluge_download(monkeypatch, tmp_path)
+    assert not os.path.samefile(copy_dir / "Saga.cbz", library_file)
+    assert library_file.read_bytes() == b"comic"
+
+
+def test_local_torrent_pp_failed_copy_removes_nothing_that_is_not_its_own(monkeypatch, tmp_path):
+    source, copy_dir = _downloaded(tmp_path)
+    source.unlink()
+    other = tmp_path / "Saga.cbz.copy" / "Saga.cbz.part"
+    other.parent.mkdir()
+    other.write_bytes(b"other")
+
+    result = _completed_deluge_download(monkeypatch, tmp_path)
+
+    assert result["copied_filepath"] == str(source)
+    assert other.read_bytes() == b"other"
+    assert not copy_dir.exists()
+
+
+def test_local_torrent_pp_copies_a_file_with_the_longest_possible_name(monkeypatch, tmp_path):
+    source = tmp_path / ("x" * 251 + ".cbz")
+    source.write_bytes(b"comic")
+    torrent = _deluge_torrent(finished=True, save_path=str(tmp_path))
+    torrent["files"] = [{"path": source.name}]
+
+    with patch(f"{__name__}._deluge_torrent", return_value=torrent):
+        result = _completed_deluge_download(monkeypatch, tmp_path)
+
+    with open(os.path.join(result["copied_filepath"], source.name), "rb") as copy:
+        assert copy.read() == b"comic"
+
+
+def test_local_torrent_pp_creates_nothing_under_a_missing_folder(monkeypatch, tmp_path):
+    """A save path that is not there, such as a mount that is down."""
+    missing = tmp_path / "not-mounted"
+    monkeypatch.setattr(runtime.current(), "use_deluge", True)
+    runtime.current().config.LOCAL_TORRENT_PP = True
+    fake_client = MagicMock()
+    fake_client.connect.return_value = True
+    fake_client.get_torrent.return_value = _deluge_torrent(finished=True, save_path=str(missing))
+
+    with patch("comicarr.app.downloads.torrent.clients.deluge.TorrentClient", return_value=fake_client):
+        result = service.torrentinfo(torrent_hash=HASH40, download=True)
+
+    assert result["copied_filepath"] == str(missing / "Saga.cbz")
+    assert not missing.exists()
+
+
+def test_local_torrent_pp_copies_a_completed_qbittorrent_download(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime.current(), "use_qbittorrent", True, raising=False)
     runtime.current().config.LOCAL_TORRENT_PP = True
     runtime.current().config.QBITTORRENT_HOST = "qb"
     runtime.current().config.QBITTORRENT_USERNAME = "u"
     runtime.current().config.QBITTORRENT_PASSWORD = "p"
 
+    source, copy_dir = _downloaded(tmp_path)
+
     fake_client = MagicMock()
     fake_client.connect.return_value = True
     fake_client.list_torrents.return_value = [
-        {"hash": HASH40, "progress": 1.0, "save_path": "/downloads", "name": "Saga.cbz"}
+        {"hash": HASH40, "progress": 1.0, "save_path": str(tmp_path), "name": "Saga.cbz"}
     ]
     fake_client.torrent_files.return_value = [{"name": "Saga.cbz"}]
 
-    with (
-        patch("comicarr.app.downloads.torrent.clients.qbittorrent.TorrentClient", return_value=fake_client),
-        patch("shutil.copy") as copy,
-    ):
+    with patch("comicarr.app.downloads.torrent.clients.qbittorrent.TorrentClient", return_value=fake_client):
         result = service.torrentinfo(torrent_hash=HASH40, download=True)
 
     assert result["snatch_status"] == "MONITOR COMPLETE"
-    copy.assert_called_once_with("/downloads/Saga.cbz", "/downloads/Saga.cbz.copy")
-    assert result["copied_filepath"] == "/downloads/Saga.cbz.copy"
+    _assert_copied(result, source, copy_dir)
     fake_client.stop_torrent.assert_not_called()

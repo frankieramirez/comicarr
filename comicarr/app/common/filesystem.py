@@ -15,6 +15,24 @@ as a parameter to stay free of global state.
 """
 
 import os
+import re
+
+_TORRENT_COPY_FOLDER = re.compile(r"[0-9a-f]{40}\.copy")
+
+
+def torrent_copy_folder(torrent_hash):
+    """Name the folder that holds the copy of a finished one-file torrent."""
+    # A 32-character hash arrives here as bytes.
+    return "%s.copy" % os.fsdecode(torrent_hash).lower()
+
+
+def without_torrent_copies(dirnames):
+    """Leave out the copy folders of one-file torrents from a walk's subfolders.
+
+    Each copy belongs to its own torrent's import, which gets that folder as
+    the one to walk. A walk of the folder above it must not pick up the copy.
+    """
+    return [name for name in dirnames if not _TORRENT_COPY_FOLDER.fullmatch(name)]
 
 
 def is_path_within_allowed_dirs(path, allowed_dirs, *, strict=False):
