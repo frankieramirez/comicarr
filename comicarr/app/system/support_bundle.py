@@ -259,6 +259,8 @@ def _capture_runtime_snapshot(ctx) -> dict[str, Any]:
 
 
 def _snapshot_from_config(config, ctx) -> dict[str, Any]:
+    from comicarr.app.ai.client import is_configured
+
     def flag(name: str) -> Any:
         return getattr(config, name, None)
 
@@ -276,9 +278,7 @@ def _snapshot_from_config(config, ctx) -> dict[str, Any]:
         "MANGADEX_ENABLED": flag("MANGADEX_ENABLED"),
         "MAL_ENABLED": flag("MAL_ENABLED"),
         "MAL_CLIENT_ID": bool(flag("MAL_CLIENT_ID")),
-        "AI_BASE_URL": bool(flag("AI_BASE_URL")),
-        "AI_API_KEY": bool(flag("AI_API_KEY")),
-        "AI_MODEL": bool(flag("AI_MODEL")),
+        "AI_CONFIGURED": is_configured(config),
         "ENABLE_DDL": flag("ENABLE_DDL"),
         "ENABLE_GETCOMICS": flag("ENABLE_GETCOMICS"),
         "ENABLE_EXTERNAL_SERVER": flag("ENABLE_EXTERNAL_SERVER"),
@@ -499,9 +499,7 @@ def _integration_mal(snapshot: Mapping[str, Any]) -> str:
 
 
 def _integration_ai(snapshot: Mapping[str, Any]) -> str:
-    if snapshot.get("AI_BASE_URL") and snapshot.get("AI_API_KEY") and snapshot.get("AI_MODEL"):
-        return "configured"
-    return "not_configured"
+    return "configured" if snapshot.get("AI_CONFIGURED") else "not_configured"
 
 
 def _route_enabled_ddl(snapshot: Mapping[str, Any]) -> bool:

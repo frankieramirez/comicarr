@@ -259,3 +259,14 @@ def test_monitor_trouble_keeps_its_reason_whichever_client_has_the_torrent(
     row = journal.read_one(item["journal_release_key"])
     assert (row["stage"], row["fail_reason"], row["downloader_type"]) == (stage, reason, client)
     assert db.select_one(select(issues.c.Status))["Status"] == status
+
+
+def test_a_torrent_that_could_not_be_copied_goes_to_needs_you(monkeypatch):
+    recorded = []
+    monkeypatch.setattr(service, "record", lambda entry, **_kwargs: recorded.append(entry))
+
+    delay = service._handle_torrent_monitor_result(_item(), {"snatch_status": "COPY FAILED", "error": "disk full"})
+
+    assert delay is None
+    assert [type(entry) for entry in recorded] == [ManualReview]
+    assert recorded[0].reason == "torrent_copy_failed"

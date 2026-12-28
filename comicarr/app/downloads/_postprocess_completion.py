@@ -19,7 +19,11 @@ from comicarr.app.acquisition.evidence import has_verified_library_file
 from comicarr.app.core import db, logger
 from comicarr.app.core.tables import comics, issues, nzblog, storyarcs
 from comicarr.app.downloads import journal
-from comicarr.app.downloads.postprocess_pipeline import PostProcessContext, PostProcessJournalStage
+from comicarr.app.downloads.postprocess_pipeline import (
+    PostProcessContext,
+    PostProcessJournalStage,
+    PostProcessTransitionResult,
+)
 from comicarr.app.series.location import retained_locations
 
 _JOURNAL_STAGE = PostProcessJournalStage()
@@ -45,6 +49,7 @@ def complete(
     anchor_ids=(),
     arc_scope=_UNSCOPED,
     database=None,
+    close=True,
 ):
     """Atomically delete completion anchors and write ``post_processed``.
 
@@ -54,6 +59,9 @@ def complete(
     ``anchor_ids`` and ``arc_scope`` preserve the caller's exact legacy
     predicates while keeping transaction ownership here. Any journal failure
     propagates and rolls back the anchor deletion.
+
+    ``close=False`` only deletes the anchors: the release holds more files, and
+    the one it was grabbed for is still to come.
     """
     store = database or db
     with store.get_engine().begin() as conn:
@@ -62,6 +70,8 @@ def complete(
             if arc_scope is not _UNSCOPED:
                 predicate = and_(predicate, nzblog.c.SARC == arc_scope)
             conn.execute(delete(nzblog).where(predicate))
+        if not close:
+            return PostProcessTransitionResult(context.canonical_release_key, journal.POST_PROCESSED, False)
         return _JOURNAL_STAGE.transition(
             context,
             journal.POST_PROCESSED,

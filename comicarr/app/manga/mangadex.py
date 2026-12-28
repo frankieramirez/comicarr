@@ -26,6 +26,7 @@ Provides chapter-level tracking which aligns with Comicarr's issue-level trackin
 API Documentation: https://api.mangadex.org/docs/
 """
 
+import re
 import time
 from datetime import datetime
 
@@ -248,6 +249,19 @@ def _search_failed(page_limit, page_offset):
     }
 
 
+_TITLE_ID = re.compile(
+    r"(?:(?:https?://)?(?:www\.)?mangadex\.org/(?:title|manga)/|md-)?"
+    r"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:[/?#].*)?",
+    re.IGNORECASE,
+)
+
+
+def id_from(text):
+    """The MangaDex ID when ``text`` is one, or the link of a series; None otherwise."""
+    found = _TITLE_ID.fullmatch(str(text or "").strip())
+    return found.group(1).lower() if found else None
+
+
 def search_manga(name, limit=None, offset=None, sort=None):
     """
     Search for manga series using MangaDex API.
@@ -274,8 +288,9 @@ def search_manga(name, limit=None, offset=None, sort=None):
     page_limit = min(limit, 100) if limit else 50
     page_offset = offset if offset else 0
 
+    manga_id = id_from(name)
     params = {
-        "title": name,
+        **({"ids[]": [manga_id]} if manga_id else {"title": name}),
         "limit": page_limit,
         "offset": page_offset,
         "includes[]": ["cover_art", "author", "artist"],

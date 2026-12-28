@@ -492,53 +492,51 @@ def _send_error(message, filename, module):
 
     prline2 = "Comicarr metatagging error: " + message + " File: " + prline
 
-    try:
-        if runtime.current().config.PROWL_ENABLED:
-            pushmessage = prline
-            prowl = notifiers.PROWL()
-            prowl.notify(pushmessage, "Comicarr metatagging error: ", module=module)
+    if runtime.current().config.PROWL_ENABLED:
+        pushmessage = prline
+        notifiers.attempt(
+            "Prowl", lambda: notifiers.PROWL().notify(pushmessage, "Comicarr metatagging error: ", module=module)
+        )
 
-        if runtime.current().config.PUSHOVER_ENABLED:
-            pushover = notifiers.PUSHOVER()
-            pushover.notify(prline, prline2, module=module)
+    if runtime.current().config.PUSHOVER_ENABLED:
+        notifiers.attempt("Pushover", lambda: notifiers.PUSHOVER().notify(prline, prline2, module=module))
 
-        if runtime.current().config.BOXCAR_ENABLED:
-            boxcar = notifiers.BOXCAR()
-            boxcar.notify(prline=prline, prline2=prline2, module=module)
+    if runtime.current().config.BOXCAR_ENABLED:
+        notifiers.attempt("Boxcar", lambda: notifiers.BOXCAR().notify(prline=prline, prline2=prline2, module=module))
 
-        if runtime.current().config.PUSHBULLET_ENABLED:
-            pushbullet = notifiers.PUSHBULLET()
-            pushbullet.notify(prline=prline, prline2=prline2, module=module)
+    if runtime.current().config.PUSHBULLET_ENABLED:
+        notifiers.attempt(
+            "Pushbullet", lambda: notifiers.PUSHBULLET().notify(prline=prline, prline2=prline2, module=module)
+        )
 
-        if runtime.current().config.TELEGRAM_ENABLED:
-            telegram = notifiers.TELEGRAM()
-            telegram.notify(prline2)
+    if runtime.current().config.TELEGRAM_ENABLED:
+        notifiers.attempt("Telegram", lambda: notifiers.TELEGRAM().notify(prline2))
 
-        if runtime.current().config.SLACK_ENABLED:
-            slack = notifiers.SLACK()
-            slack.notify("Comicarr metatagging error: ", prline2, module=module)
+    if runtime.current().config.SLACK_ENABLED:
+        notifiers.attempt(
+            "Slack", lambda: notifiers.SLACK().notify("Comicarr metatagging error: ", prline2, module=module)
+        )
 
-        if runtime.current().config.MATTERMOST_ENABLED:
-            mattermost = notifiers.MATTERMOST()
-            mattermost.notify("Comicarr metatagging error: ", prline2, module=module)
+    if runtime.current().config.MATTERMOST_ENABLED:
+        notifiers.attempt(
+            "Mattermost", lambda: notifiers.MATTERMOST().notify("Comicarr metatagging error: ", prline2, module=module)
+        )
 
-        if runtime.current().config.DISCORD_ENABLED:
-            discord = notifiers.DISCORD()
-            discord.notify(filename, message, module=module)
+    if runtime.current().config.DISCORD_ENABLED:
+        notifiers.attempt("Discord", lambda: notifiers.DISCORD().notify(filename, message, module=module, error=True))
 
-        if runtime.current().config.EMAIL_ENABLED and runtime.current().config.EMAIL_ONPOST:
-            logger.info("Sending email notification")
-            email = notifiers.EMAIL()
-            email.notify(prline2, "Comicarr metatagging error: ", module=module)
+    if runtime.current().config.EMAIL_ENABLED and runtime.current().config.EMAIL_ONPOST:
+        logger.info("Sending email notification")
+        notifiers.attempt(
+            "Email", lambda: notifiers.EMAIL().notify(prline2, "Comicarr metatagging error: ", module=module)
+        )
 
-        if runtime.current().config.GOTIFY_ENABLED:
-            gotify = notifiers.GOTIFY()
-            gotify.notify("Comicarr metatagging error: ", prline2, module=module)
+    if runtime.current().config.GOTIFY_ENABLED:
+        notifiers.attempt(
+            "Gotify", lambda: notifiers.GOTIFY().notify("Comicarr metatagging error: ", prline2, module=module)
+        )
 
-        if runtime.current().config.MATRIX_ENABLED:
-            matrix = notifiers.MATRIX()
-            matrix.notify("Comicarr metatagging error: ", prline2, module=module)
-    except Exception as e:
-        logger.warn("[NOTIFICATION] Unable to send notification: %s" % e)
-
-    return
+    if runtime.current().config.MATRIX_ENABLED:
+        notifiers.attempt(
+            "Matrix", lambda: notifiers.MATRIX().notify("Comicarr metatagging error: ", prline2, module=module)
+        )

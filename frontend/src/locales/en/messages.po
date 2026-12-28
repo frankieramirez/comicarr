@@ -2720,6 +2720,10 @@ msgstr "Comicarr could not save the providers. Try again."
 msgid "Comicarr could not save this classification. Try again."
 msgstr "Comicarr could not save this classification. Try again."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr couldn't copy the finished torrent, so it left its files alone"
+msgstr "Comicarr couldn't copy the finished torrent, so it left its files alone"
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr couldn't finish this."
 msgstr "Comicarr couldn't finish this."
@@ -4640,8 +4644,8 @@ msgid "How often to check RSS feeds (default: 20 min)"
 msgstr "How often to check RSS feeds (default: 20 min)"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "How often to search for wanted issues (default: 360 min)"
-msgstr "How often to search for wanted issues (default: 360 min)"
+msgid "How often to search for wanted issues (default: 1440 min)"
+msgstr "How often to search for wanted issues (default: 1440 min)"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "How often to update series metadata from providers, in minutes (default: 1440 = 24 hours)"
@@ -8515,8 +8519,8 @@ msgid "Search your shelf"
 msgstr "Search your shelf"
 
 #: src/pages/SearchPage.tsx
-msgid "Searched ComicVine and Metron"
-msgstr "Searched ComicVine and Metron"
+msgid "Searched ComicVine"
+msgstr "Searched ComicVine"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Searched for {label}"
@@ -8525,6 +8529,14 @@ msgstr "Searched for {label}"
 #: src/pages/SearchPage.tsx
 msgid "Searched MangaDex"
 msgstr "Searched MangaDex"
+
+#: src/pages/SearchPage.tsx
+msgid "Searched Metron"
+msgstr "Searched Metron"
+
+#: src/pages/SearchPage.tsx
+msgid "Searched MyAnimeList"
+msgstr "Searched MyAnimeList"
 
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "Searches for this series try providers from the top down. Untick a provider to skip it for this series only."

@@ -575,6 +575,63 @@ def test_grab_fails_closed_when_candidate_identity_changes(engine, monkeypatch):
     assert result["code"] == "candidate_changed"
 
 
+def _indexer_evaluation(guid, title="Example 001 (2026)", size=1000):
+    evaluation = _handoff_evaluation(title)
+    evaluation.candidate.update(size_bytes=size, published_at="Wed, 10 Jun 2026 12:00:00 +0000")
+    evaluation.reconstruction_hint["provider_item_id"] = guid
+    return evaluation
+
+
+GUID = "https://indexer.invalid/dl/abc?tok=%s"
+
+
+@pytest.mark.parametrize(
+    "offered, grabbed",
+    [
+        ([_indexer_evaluation(GUID % 2)], True),
+        ([_indexer_evaluation(GUID % 2, size=2000)], False),
+        ([_indexer_evaluation(GUID % 2, title="Example 001 (2026) repack")], False),
+        ([_indexer_evaluation("https://indexer.invalid/dl/xyz?tok=2")], False),
+        ([_indexer_evaluation(GUID % 2), _indexer_evaluation(GUID % 3)], False),
+    ],
+    ids=["new token", "other size", "other title", "other release", "two alike"],
+)
+def test_a_new_token_in_the_guid_does_not_stop_the_grab(engine, monkeypatch, offered, grabbed):
+    """#1816"""
+    created = create_session(
+        engine,
+        actor="alice",
+        browser_session="browser-cookie",
+        entity_type="issue",
+        entity_id="tracked-1",
+        evaluations=[_indexer_evaluation(GUID % 1)],
+    )
+    monkeypatch.setattr(
+        interactive,
+        "_resolve_entity",
+        lambda entity_type, entity_id: (
+            {"entity_type": entity_type, "entity_id": entity_id, "series_id": "series-1"},
+            None,
+        ),
+    )
+    monkeypatch.setattr(interactive, "_candidate_eligibility", lambda _entity: {"status": True})
+    monkeypatch.setattr(
+        interactive.search, "searchforissue", lambda **kwargs: kwargs["evaluator"].evaluations.extend(offered) or []
+    )
+    monkeypatch.setattr(
+        interactive.search, "verification", lambda _matches, info: dict(info, foundc={"status": True, "info": {}})
+    )
+    result = interactive.grab_candidate(
+        AppContext(config=_config()),
+        session_id=created["session_id"],
+        candidate_id=created["candidates"][0]["candidate_id"],
+        actor="alice",
+        browser_session="browser-cookie",
+    )
+
+    assert result["success"] is grabbed, result
+
+
 def test_grab_requires_and_revalidates_explicit_candidate_override(engine, monkeypatch):
     rejected = _evaluation("Candidate REPACK")
     rejected.verdict.update(

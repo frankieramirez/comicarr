@@ -1505,16 +1505,18 @@ def test_manga_download_goes_to_needs_you_when_its_only_file_failed_the_check(ma
     assert _needs_you() == [(NEEDS_YOU, issueid)]
 
 
-def test_manga_download_without_a_failed_file_stays_open_when_nothing_matched(manga):
-    """Only a file that failed the check sends a download to Needs you."""
+def test_manga_download_goes_to_needs_you_when_no_file_belongs_to_the_series(manga):
+    """A file of another book stays in the download, where Import can still reach it (#1783)."""
     from comicarr.app.manga.ledger import volume_id
 
     issueid = volume_id(pipeline.MANGA_ID, "1")
-    _import_folder(manga, {"Bonus Artbook.cbz": pipeline.comic_archive()}, issueid=issueid)
+    folder, _result = _import_folder(manga, {"Bonus Artbook.cbz": pipeline.comic_archive()}, issueid=issueid)
 
+    assert _library_files(manga) == []
+    assert [path.name for path in folder.iterdir()] == ["Bonus Artbook.cbz"]
     assert _owned_volumes() == {}
-    assert journal.read_one("example|indexer")["stage"] == journal.POST_PROCESSING
-    assert _needs_you() == []
+    assert journal.read_one("example|indexer")["stage"] == journal.MANUAL_REVIEW
+    assert _needs_you() == [(NEEDS_YOU, issueid)]
 
 
 def test_manga_download_closes_under_the_grabbed_volume_when_a_later_file_is_good_too(manga, monkeypatch):

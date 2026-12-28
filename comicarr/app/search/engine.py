@@ -1649,8 +1649,16 @@ def NZB_SEARCH(
                                 is_info["foundc"]["rate_limited"] = True
                                 verified_matches = "no results"
                                 is_info["foundc"]["status"] = False
+                                progress.report_provider_failure(nzbprov, "rate_limited", "API limit reached.")
                             else:
                                 logger.warn("API Error. Check the error message and take action if required.")
+                                progress.report_provider_failure(
+                                    nzbprov,
+                                    "request_error",
+                                    redact_sensitive_text(
+                                        verified_matches["feed"]["error"]["description"], secrets=(apikey,)
+                                    ),
+                                )
                                 verified_matches = "no results"
                                 is_info["foundc"]["status"] = False
                             break
@@ -1661,6 +1669,10 @@ def NZB_SEARCH(
                         if verified_matches.get("version") == "" and not entries:
                             # A page instead of a feed, such as a login or a bot check.
                             fast_start.failed(indexer_key, tmpprov)
+                            logger.warn("[NZB-SEARCH] %s answered with something other than a feed." % nzbprov)
+                            progress.report_provider_failure(
+                                nzbprov, "request_error", "The indexer answered with a page instead of search results."
+                            )
                         else:
                             fast_start.answered(indexer_key, tmpprov, returned)
                         if cmloopit == 0 and not unfiltered_pass_active():
@@ -3918,77 +3930,94 @@ def _send_snatch(sent_to, comicname, comyear, IssueNumber, nzbprov, pack):
 
     if runtime.current().config.PROWL_ENABLED and runtime.current().config.PROWL_ONSNATCH:
         logger.info("Sending Prowl notification")
-        prowl = notifiers.PROWL()
-        prowl.notify(snatched_name, "Download started using %s" % sent_to)
+        notifiers.attempt(
+            "Prowl", lambda: notifiers.PROWL().notify(snatched_name, "Download started using %s" % sent_to)
+        )
     if runtime.current().config.PUSHOVER_ENABLED and runtime.current().config.PUSHOVER_ONSNATCH:
         logger.info("Sending Pushover notification")
-        pushover = notifiers.PUSHOVER()
-        pushover.notify(snline, snatched_nzb=snatched_name, prov=nzbprov, sent_to=sent_to)
+        notifiers.attempt(
+            "Pushover",
+            lambda: notifiers.PUSHOVER().notify(snline, snatched_nzb=snatched_name, prov=nzbprov, sent_to=sent_to),
+        )
     if runtime.current().config.BOXCAR_ENABLED and runtime.current().config.BOXCAR_ONSNATCH:
         logger.info("Sending Boxcar notification")
-        boxcar = notifiers.BOXCAR()
-        boxcar.notify(snatched_nzb=snatched_name, sent_to=sent_to, snline=snline)
+        notifiers.attempt(
+            "Boxcar", lambda: notifiers.BOXCAR().notify(snatched_nzb=snatched_name, sent_to=sent_to, snline=snline)
+        )
     if runtime.current().config.PUSHBULLET_ENABLED and runtime.current().config.PUSHBULLET_ONSNATCH:
         logger.info("Sending Pushbullet notification")
-        pushbullet = notifiers.PUSHBULLET()
-        pushbullet.notify(
-            snline=snline,
-            snatched=snatched_name,
-            sent_to=sent_to,
-            prov=nzbprov,
-            method="POST",
+        notifiers.attempt(
+            "Pushbullet",
+            lambda: notifiers.PUSHBULLET().notify(
+                snline=snline,
+                snatched=snatched_name,
+                sent_to=sent_to,
+                prov=nzbprov,
+                method="POST",
+            ),
         )
     if runtime.current().config.TELEGRAM_ENABLED and runtime.current().config.TELEGRAM_ONSNATCH:
         logger.info("Sending Telegram notification")
-        telegram = notifiers.TELEGRAM()
-        telegram.notify("%s - %s - Comicarr %s" % (snline, snatched_name, sent_to))
+        notifiers.attempt(
+            "Telegram", lambda: notifiers.TELEGRAM().notify("%s - %s - Comicarr %s" % (snline, snatched_name, sent_to))
+        )
     if runtime.current().config.SLACK_ENABLED and runtime.current().config.SLACK_ONSNATCH:
         logger.info("Sending Slack notification")
-        slack = notifiers.SLACK()
-        slack.notify(
-            "Snatched",
-            snline,
-            snatched_nzb=snatched_name,
-            sent_to=sent_to,
-            prov=nzbprov,
+        notifiers.attempt(
+            "Slack",
+            lambda: notifiers.SLACK().notify(
+                "Snatched",
+                snline,
+                snatched_nzb=snatched_name,
+                sent_to=sent_to,
+                prov=nzbprov,
+            ),
         )
     if runtime.current().config.DISCORD_ENABLED and runtime.current().config.DISCORD_ONSNATCH:
         logger.info("Sending Discord notification")
-        discord = notifiers.DISCORD()
-        discord.notify(
-            "Snatched",
-            snline,
-            snatched_nzb=snatched_name,
-            sent_to=sent_to,
-            prov=nzbprov,
+        notifiers.attempt(
+            "Discord",
+            lambda: notifiers.DISCORD().notify(
+                "Snatched",
+                snline,
+                snatched_nzb=snatched_name,
+                sent_to=sent_to,
+                prov=nzbprov,
+            ),
         )
     if runtime.current().config.EMAIL_ENABLED and runtime.current().config.EMAIL_ONGRAB:
         logger.info("Sending email notification")
-        email = notifiers.EMAIL()
-        email.notify(
-            snline + " - " + snatched_name,
-            "Comicarr notification - Snatch",
-            module="[SEARCH]",
+        notifiers.attempt(
+            "Email",
+            lambda: notifiers.EMAIL().notify(
+                snline + " - " + snatched_name,
+                "Comicarr notification - Snatch",
+                module="[SEARCH]",
+            ),
         )
     if runtime.current().config.GOTIFY_ENABLED and runtime.current().config.GOTIFY_ONSNATCH:
         logger.info("Sending Gotify notification")
-        gotify = notifiers.GOTIFY()
-        gotify.notify(
-            "Snatched",
-            snline,
-            snatched_nzb=snatched_name,
-            sent_to=sent_to,
-            prov=nzbprov,
+        notifiers.attempt(
+            "Gotify",
+            lambda: notifiers.GOTIFY().notify(
+                "Snatched",
+                snline,
+                snatched_nzb=snatched_name,
+                sent_to=sent_to,
+                prov=nzbprov,
+            ),
         )
     if runtime.current().config.MATRIX_ENABLED and runtime.current().config.MATRIX_ONSNATCH:
         logger.info("Sending Matrix notification")
-        matrix = notifiers.MATRIX()
-        matrix.notify(
-            "Snatched",
-            snline,
-            snatched_nzb=snatched_name,
-            sent_to=sent_to,
-            prov=nzbprov,
+        notifiers.attempt(
+            "Matrix",
+            lambda: notifiers.MATRIX().notify(
+                "Snatched",
+                snline,
+                snatched_nzb=snatched_name,
+                sent_to=sent_to,
+                prov=nzbprov,
+            ),
         )
 
     return
