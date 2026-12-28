@@ -11,8 +11,11 @@
 
 import asyncio
 import io
+import threading
+import time
 from types import SimpleNamespace
 
+import anyio
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -22,11 +25,12 @@ from starlette.datastructures import UploadFile
 
 from comicarr.app.ai import chat_images, chat_store
 from comicarr.app.ai.chat_service import stream_turn
-from comicarr.app.ai.router import router
+from comicarr.app.ai.rate_limiter import AIRateLimiter
+from comicarr.app.ai.router import chat_thread_delete, router
 from comicarr.app.core import db, runtime
 from comicarr.app.core.schema import upgrade_database
 from comicarr.app.core.security import require_session
-from comicarr.app.core.tables import ai_chat_messages, metadata
+from comicarr.app.core.tables import ai_chat_attachments, ai_chat_messages, metadata
 
 
 @pytest.fixture
@@ -99,6 +103,210 @@ async def test_images_are_verified_resized_and_reencoded_without_metadata(chat_d
         assert stored.format == "WEBP"
         assert stored.getexif() == {}
         assert getattr(stored, "n_frames", 1) == 1
+
+
+def _on_each_photo(monkeypatch, hook):
+    transpose = chat_images.ImageOps.exif_transpose
+
+    def hooked(image):
+        hook()
+        return transpose(image)
+
+    monkeypatch.setattr(chat_images.ImageOps, "exif_transpose", hooked)
+
+
+@pytest.mark.asyncio
+async def test_other_requests_run_while_a_photo_is_converted(chat_db, monkeypatch):
+    loop = asyncio.get_running_loop()
+    answered = []
+
+    def convert():
+        other_request = threading.Event()
+        loop.call_soon_threadsafe(other_request.set)
+        answered.append(other_request.wait(5))
+
+    _on_each_photo(monkeypatch, convert)
+    assert len(await chat_images.save_uploads("thread-a", [_image_upload()])) == 1
+    assert answered == [True]
+
+
+@pytest.mark.asyncio
+async def test_photos_of_two_messages_are_converted_one_at_a_time(chat_db, monkeypatch):
+    running = []
+    most = []
+
+    def convert():
+        running.append(1)
+        most.append(len(running))
+        time.sleep(0.05)
+        running.pop()
+
+    _on_each_photo(monkeypatch, convert)
+    await asyncio.gather(
+        *(chat_images.save_uploads(thread, [_image_upload(), _image_upload()]) for thread in ("thread-a", "thread-b"))
+    )
+    assert most == [1] * 4
+
+
+def _stored_files():
+    return [path for path in chat_images.attachment_root().rglob("*") if path.is_file()]
+
+
+@pytest.mark.parametrize("photo", [1, 2])
+@pytest.mark.parametrize("stop", ["client leaves", "server stops"])
+@pytest.mark.asyncio
+async def test_cutting_off_a_message_never_separates_its_photos_from_it(chat_db, monkeypatch, stop, photo):
+    """The conversion itself cannot be stopped, so it may end after the message is gone."""
+    loop = asyncio.get_running_loop()
+    scope = anyio.CancelScope()
+    converted = []
+    ended = threading.Event()
+
+    async def send():
+        with scope:
+            async for _event in stream_turn("alice", None, "look", [_image_upload(), _image_upload()], None):
+                pass
+
+    turn = asyncio.create_task(send())
+    cancelled = threading.Event()
+
+    def cancel():
+        (scope if stop == "client leaves" else turn).cancel()
+        cancelled.set()
+
+    def convert():
+        converted.append(1)
+        if len(converted) == photo:
+            loop.call_soon_threadsafe(cancel)
+            assert cancelled.wait(5)
+            ended.set()
+
+    _on_each_photo(monkeypatch, convert)
+    await asyncio.wait([turn], timeout=5)
+    assert await asyncio.to_thread(ended.wait, 5)
+    # The lock that keeps photos one at a time is free again.
+    await chat_images.save_uploads("other-thread", [_image_upload()])
+
+    files = [path for path in _stored_files() if path.parent.name != "other-thread"]
+    recorded = db.select_all(ai_chat_attachments.select())
+    assert sorted(path.stem for path in files) == sorted(row["id"] for row in recorded)
+    if photo == 1 or stop == "server stops":
+        assert files == []
+        assert chat_store.list_threads("alice")["threads"] == []
+
+
+def _answering(calls, **ctx):
+    class Completions:
+        async def create(self, **kwargs):
+            calls.append(kwargs)
+            message = SimpleNamespace(content="Answer %d" % len(calls))
+            return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=None)
+
+    return SimpleNamespace(
+        **{
+            "ai_async_client": SimpleNamespace(chat=SimpleNamespace(completions=Completions())),
+            "config": SimpleNamespace(AI_MODEL="vision"),
+            "ai_circuit_breaker": None,
+            "ai_rate_limiter": None,
+            **ctx,
+        }
+    )
+
+
+async def _send(thread_id, content, uploads, ctx):
+    return [event async for event in stream_turn("alice", thread_id, content, uploads, ctx)]
+
+
+@pytest.mark.asyncio
+async def test_message_and_delete_in_the_same_chat_wait_for_the_photos_of_an_earlier_message(chat_db, monkeypatch):
+    """Everything sent to a chat takes effect in the order it was sent, also while a photo is converted."""
+    monkeypatch.setattr("comicarr.app.ai.service.log_activity", lambda **_kwargs: None)
+    thread, _message, _created = _create_turn("alice", "hello")
+    loop = asyncio.get_running_loop()
+    ctx = _answering([])
+    later = []
+    seen = []
+
+    def send_more():
+        later.append(asyncio.create_task(_send(thread["id"], "second", [], ctx)))
+        later.append(asyncio.create_task(chat_thread_delete(thread["id"], username="alice")))
+        later.append(asyncio.create_task(_send(thread["id"], "after the delete", [_image_upload()], ctx)))
+        # Long enough for each of them to run until it waits.
+        loop.call_later(0.05, sent.set)
+
+    sent = threading.Event()
+
+    def convert():
+        if not later:
+            loop.call_soon_threadsafe(send_more)
+            assert sent.wait(5)
+            seen.append([message["content"] for message in chat_store.get_thread("alice", thread["id"])["messages"]])
+
+    _on_each_photo(monkeypatch, convert)
+    first = await _send(thread["id"], "first", [_image_upload()], ctx)
+    second, deleted, after = await asyncio.gather(*later)
+
+    assert seen == [["hello"]]
+    assert first[-1]["message"]["content"] == "Answer 1"
+    assert second[-1]["message"]["content"] == "Answer 2"
+    assert deleted.status_code == 200
+    assert [event.get("code") for event in after] == ["thread_not_found", None]
+    assert chat_store.list_threads("alice")["threads"] == []
+    assert _stored_files() == []
+
+
+@pytest.mark.parametrize("change", ["limit", "settings"])
+@pytest.mark.asyncio
+async def test_limits_and_settings_are_read_after_the_photos_are_converted(chat_db, monkeypatch, change):
+    """Another request can use up the limit or turn the provider off meanwhile."""
+    calls = []
+    ctx = _answering(calls, ai_rate_limiter=AIRateLimiter(rpm_limit=1))
+
+    def convert():
+        if change == "limit":
+            assert ctx.ai_rate_limiter.reserve_request()
+        else:
+            ctx.ai_async_client = None
+
+    _on_each_photo(monkeypatch, convert)
+    events = await _send(None, "look", [_image_upload()], ctx)
+
+    assert calls == []
+    assert [event["type"] for event in events] == ["thread", "user_message", "error", "done"]
+    assert ("Rate limit" if change == "limit" else "not configured") in events[2]["content"]
+
+
+@pytest.mark.asyncio
+async def test_nothing_is_stored_until_every_photo_is_accepted(chat_db, monkeypatch):
+    stored = []
+    _on_each_photo(monkeypatch, lambda: stored.append(_stored_files()))
+    corrupt = UploadFile(io.BytesIO(b"not an image"), filename="bad.png")
+
+    with pytest.raises(chat_images.InvalidChatImage, match="corrupt"):
+        await chat_images.save_uploads("thread-a", [_image_upload(), _image_upload(), corrupt])
+
+    assert stored == [[], []]
+    assert not chat_images.attachment_root().exists()
+
+
+@pytest.mark.asyncio
+async def test_a_disk_error_on_a_later_photo_removes_the_earlier_ones(chat_db, monkeypatch):
+    write = chat_images.Path.write_bytes
+    written = []
+
+    def full_disk(path, data):
+        written.append(path)
+        if len(written) == 2:
+            write(path, data[:10])
+            raise OSError(28, "No space left on device")
+        return write(path, data)
+
+    monkeypatch.setattr(chat_images.Path, "write_bytes", full_disk)
+    with pytest.raises(OSError, match="No space left"):
+        await chat_images.save_uploads("thread-a", [_image_upload(), _image_upload()])
+
+    assert len(written) == 2
+    assert _stored_files() == []
 
 
 @pytest.mark.asyncio
