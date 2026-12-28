@@ -10,7 +10,6 @@
 """Collection and polling contracts for issue-scoped Interactive search."""
 
 import asyncio
-import threading
 from types import SimpleNamespace
 
 import pytest
@@ -987,25 +986,9 @@ def test_series_worker_scales_the_blocked_provider_offset_across_targets(engine,
         provider_total=provider_total,
         provider_failures=initial_failures,
     )
-    monkeypatch.setattr(interactive, "PUBLISH_INTERVAL_SECONDS", 0)
     reported = []
-    first_published = threading.Event()
-    complete = interactive.complete_search_session
-
-    def publish(engine, **kwargs):
-        published = complete(engine, **kwargs)
-        session = read_session(
-            engine, session_id=pending["session_id"], actor="alice", browser_session="browser-cookie"
-        )
-        reported.append((session["state"], session["progress"]["provider_completed"]))
-        first_published.set()
-        return published
-
-    monkeypatch.setattr(interactive, "complete_search_session", publish)
 
     def manual_search(**kwargs):
-        if kwargs["issueid"] == "i10":
-            assert first_published.wait(5)
         evaluation = _evaluation("Example %s" % kwargs["issueid"])
         evaluation.reconstruction_hint = {
             "provider_config_id": 200,
@@ -1014,6 +997,14 @@ def test_series_worker_scales_the_blocked_provider_offset_across_targets(engine,
         }
         kwargs["evaluator"].evaluations.extend([evaluation])
         progress.report_provider_complete("DDL(GetComics)")
+        reported.append(
+            read_session(
+                engine,
+                session_id=pending["session_id"],
+                actor="alice",
+                browser_session="browser-cookie",
+            )["progress"]["provider_completed"]
+        )
         return []
 
     monkeypatch.setattr(interactive.search, "searchforissue", manual_search)
@@ -1040,7 +1031,7 @@ def test_series_worker_scales_the_blocked_provider_offset_across_targets(engine,
     )
     # One blocked provider over two targets occupies two of the four slots, so
     # the first target finishing reports 1 + 2 and not the unscaled 1 + 1.
-    assert reported == [("running", 3), ("complete", 4)]
+    assert reported == [3, 4]
     assert result["state"] == "complete"
     assert result["progress"]["provider_total"] == provider_total
     assert result["progress"]["provider_completed"] == provider_total

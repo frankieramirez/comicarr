@@ -387,15 +387,15 @@ def complete_search_session(
     provider_completed,
     provider_failures=None,
     now=None,
-    candidate_ids=None,
+    places=None,
     state="complete",
     current_provider=None,
 ):
     """Atomically publish the collected candidates and progress.
 
-    ``state="running"`` publishes what has arrived so far. ``candidate_ids``
-    names each evaluation, so a release keeps its id, and any claim on it,
-    from one publication to the next.
+    ``state="running"`` publishes what has arrived so far; the next call adds
+    to it. ``places`` holds the ``(candidate_id, ordinal)`` of each evaluation.
+    A row already published under its id is left alone, as is any claimed row.
     """
 
     completed = _now(now)
@@ -417,13 +417,8 @@ def complete_search_session(
         records = []
         total_bytes = 0
         for index, evaluation in enumerate(evaluations[:MAX_CANDIDATES]):
-            record = _evaluation_record(
-                evaluation,
-                index,
-                session["expires_at"],
-                completed_at,
-                candidate_id=candidate_ids[index] if candidate_ids else None,
-            )
+            candidate_id, ordinal = places[index] if places else (None, index)
+            record = _evaluation_record(evaluation, ordinal, session["expires_at"], completed_at, candidate_id)
             record_bytes = len(record["public_json"].encode("utf-8")) + len(
                 record["reconstruction_json"].encode("utf-8")
             )
@@ -456,45 +451,21 @@ def complete_search_session(
         )
         if not result.rowcount:
             return False
+        in_session = interactive_search_candidates.c.session_id == str(session_id)
         conn.execute(
             delete(interactive_search_candidates)
-            .where(interactive_search_candidates.c.session_id == str(session_id))
+            .where(in_session)
             .where(interactive_search_candidates.c.state.in_(("available", "unavailable")))
+            .where(interactive_search_candidates.c.candidate_id.not_in([record["candidate_id"] for record in records]))
         )
-        records = _place_claimed_candidates(conn, str(session_id), records)
+        published = set(conn.execute(select(interactive_search_candidates.c.candidate_id).where(in_session)).scalars())
+        records = [record for record in records if record["candidate_id"] not in published]
         if records:
             conn.execute(
                 insert(interactive_search_candidates),
                 [dict(record, session_id=str(session_id)) for record in records],
             )
     return bool(result.rowcount)
-
-
-def _place_claimed_candidates(conn, session_id, records):
-    """Move rows a grab already holds to their new places; return the records still to insert."""
-
-    in_session = interactive_search_candidates.c.session_id == session_id
-    claimed = list(conn.execute(select(interactive_search_candidates.c.candidate_id).where(in_session)).scalars())
-    if not claimed:
-        return records
-    ordinals = {record["candidate_id"]: record["ordinal"] for record in records}
-    places = {
-        candidate_id: ordinals.get(candidate_id, len(records) + index) for index, candidate_id in enumerate(claimed)
-    }
-    # Ordinals are unique in a session, so the old ones step aside first.
-    conn.execute(
-        update(interactive_search_candidates)
-        .where(in_session)
-        .values(ordinal=-1 - interactive_search_candidates.c.ordinal)
-    )
-    for candidate_id, ordinal in places.items():
-        conn.execute(
-            update(interactive_search_candidates)
-            .where(in_session)
-            .where(interactive_search_candidates.c.candidate_id == candidate_id)
-            .values(ordinal=ordinal)
-        )
-    return [record for record in records if record["candidate_id"] not in places]
 
 
 def _bounded_failures(provider_failures):
@@ -688,7 +659,6 @@ def claim_server_candidate(
             .where(interactive_search_candidates.c.candidate_id == row["candidate_id"])
             .where(interactive_search_candidates.c.session_id == session["session_id"])
             .where(interactive_search_candidates.c.state == "available")
-            .where(interactive_search_candidates.c.fingerprint == row["fingerprint"])
             .where(interactive_search_candidates.c.expires_at > timestamp)
             .values(state="submitting", updated_at=timestamp)
         )

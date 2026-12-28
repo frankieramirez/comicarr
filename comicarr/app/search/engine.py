@@ -30,7 +30,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from email.utils import parsedate_to_datetime
 from operator import itemgetter
 from threading import Lock
@@ -306,32 +306,6 @@ def _bare_pack_pass_allowed(provider_stat):
     return provider_stat.get("type") == "torznab"
 
 
-_review_locks = {}
-_review_locks_guard = Lock()
-
-
-@contextmanager
-def _review_turn(comic_id):
-    """Wait until no other Interactive search is asking an address this one will ask.
-
-    Held for the whole pass, so a pass reads the last request time, cooldown and
-    failures that the one before it on the same address left behind. Sorted, so
-    two passes over several addresses cannot wait for each other.
-    """
-    hosts = sorted(set(provider_order(comic_id=comic_id).get("hosts") or ()))
-    with _review_locks_guard:
-        locks = [_review_locks.setdefault(host, Lock()) for host in hosts]
-    held = []
-    try:
-        for lock in locks:
-            lock.acquire()
-            held.append(lock)
-        yield
-    finally:
-        for lock in held:
-            lock.release()
-
-
 def search_init(*args, **kwargs):
     """Search one issue and remember what the search saw for its issue page.
 
@@ -345,8 +319,7 @@ def search_init(*args, **kwargs):
     evaluator.take_observed()
     not_searched = False
     try:
-        with _review_turn(kwargs.get("ComicID")) if evaluator.review else nullcontext():
-            result = _search_init(*args, **kwargs)
+        result = _search_init(*args, **kwargs)
         not_searched = isinstance(result[0], dict) and bool(result[0].get("rate_limited"))
         return result
     finally:
@@ -1018,12 +991,7 @@ def _providers_without_ddl(provider_list):
 
 
 def provider_order(initial_run=False, comic_id=None):
-    from comicarr.app.search.providers import (
-        effective_provider_plan,
-        parse_provider_override,
-        provider_host,
-        runtime_provider_entry,
-    )
+    from comicarr.app.search.providers import effective_provider_plan, parse_provider_override, runtime_provider_entry
     from comicarr.app.series.queries import get_comic_provider_override
 
     override = parse_provider_override(get_comic_provider_override(comic_id))
@@ -1079,7 +1047,6 @@ def provider_order(initial_run=False, comic_id=None):
         "newznab_info": newznab_info,
         "totalproviders": totalproviders,
         "series_override": override is not None,
-        "hosts": [provider_host(candidate) for candidate in active_plan],
     }
 
 

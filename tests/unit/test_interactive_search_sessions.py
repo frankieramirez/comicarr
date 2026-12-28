@@ -464,7 +464,7 @@ def test_completion_reports_no_truncation_when_everything_fits(engine):
     assert result["provider_failures"] == []
 
 
-def test_publishing_again_keeps_ids_and_every_claimed_candidate(engine):
+def test_publishing_again_leaves_published_and_claimed_candidates_alone(engine):
     from comicarr.app.search.interactive_sessions import complete_search_session, create_pending_session
 
     owner = {"actor": "alice", "browser_session": "raw-session-cookie"}
@@ -476,14 +476,14 @@ def test_publishing_again_keeps_ids_and_every_claimed_candidate(engine):
             engine,
             session_id=session_id,
             evaluations=[_evaluation("Result %s" % name) for name in names],
-            candidate_ids=["id-%s" % name for name in names],
+            places=[("id-%s" % name, ord(name)) for name in names],
             provider_completed=len(names),
             now=NOW,
             **kwargs,
         )
         return read_session(engine, session_id=session_id, now=NOW, **owner)
 
-    running = publish(["b", "c", "d"], state="running", current_provider="Indexer")
+    running = publish("bde", state="running", current_provider="Indexer")
     assert running["state"] == "running"
     assert running["progress"]["current_provider"] == "Indexer"
     claims = [
@@ -492,14 +492,15 @@ def test_publishing_again_keeps_ids_and_every_claimed_candidate(engine):
     ]
     finish_candidate_claim(engine, candidate=claims[0]["candidate"], state="failed", outcome={"status": "failed"})
 
-    final = publish(["d", "a", "b", "c"])
+    # "d" is claimed and "e" is not when both drop out of the list.
+    final = publish("abc")
 
     assert final["state"] == "complete"
     assert [(item["candidate_id"], item["state"]) for item in final["candidates"]] == [
-        ("id-d", "submitting"),
         ("id-a", "available"),
         ("id-b", "failed"),
         ("id-c", "available"),
+        ("id-d", "submitting"),
     ]
     finish_candidate_claim(engine, candidate=claims[1]["candidate"], state="submitted", outcome={"status": "submitted"})
-    assert read_session(engine, session_id=session_id, now=NOW, **owner)["candidates"][0]["state"] == "submitted"
+    assert read_session(engine, session_id=session_id, now=NOW, **owner)["candidates"][3]["state"] == "submitted"

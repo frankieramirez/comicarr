@@ -942,7 +942,7 @@ def reverse_the_pack_snatch(pack_id, comicid):
         "[REVERSE UNO] Reversal of issues marked as Snatched via pack download reversing due to invalid link retrieval.."
     )
     reverselist = [
-        issueid for issueid, packid in runtime.current().pack_issueids_dont_queue.items() if pack_id == packid
+        issueid for issueid, packid in dict(runtime.current().pack_issueids_dont_queue).items() if pack_id == packid
     ]
     # Only what is still Snatched: the issue that was searched for is Wanted again, others may be Downloaded by now.
     still_snatched = issues.c.IssueID.in_(reverselist) & (issues.c.Status == "Snatched")
