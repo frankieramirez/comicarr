@@ -87,6 +87,8 @@ class AppContext:
     ddl_pool: object = None
     mass_add_pool: object = None
     mass_refresh_pool: object = None
+    # A library import may be waiting in the run ledger for the mass-add worker.
+    library_import_open: bool = False
     background_workers: object = field(default_factory=BackgroundWorkerRegistry)
 
     event_bus: object = None
@@ -109,6 +111,8 @@ class AppContext:
 
     comic_sort: object = None
     publisher_imprints: dict = field(default_factory=dict)
+    # The start-up download of the list above, for a caller that needs it first.
+    imprint_refresh: threading.Thread = None
     provider_blocklist: list = field(default_factory=list)
     provider_start_id: int = 0
     # Which download client each route hands off to, derived from config.
@@ -158,6 +162,9 @@ class AppContext:
     # Path -> size, times and inode of files a folder scan read and found good
     # (downloads/service.py, check_and_remember).
     passed_file_checks: dict = field(default_factory=dict)
+    # Path -> (size and times, page count) of the archives an OPDS feed listed
+    # (opds/router.py, _pse_count).
+    opds_page_counts: dict = field(default_factory=dict)
     pack_issueids_dont_queue: dict = field(default_factory=dict)
     folder_cache: object = None
     check_folder_cache: object = None

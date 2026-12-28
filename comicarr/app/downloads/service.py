@@ -27,9 +27,10 @@ import comicarr
 from comicarr.app.attention import Failure, ManualReview, record
 from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
 from comicarr.app.common.redaction import redacted_traceback
+from comicarr.app.common.solid_rar import unpack_once
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, ddl_info, issues, nzblog, storyarcs, weekly
-from comicarr.app.downloads import getcomics, nzbget, postprocessing, sabnzbd
+from comicarr.app.downloads import getcomics, nzbget, postprocessing, sabnzbd, silent_hosts
 from comicarr.app.downloads import queries as dl_queries
 from comicarr.app.downloads.completed_path import resolve_completed_download_file
 from comicarr.app.downloads.ddl import mediafire, mega, pixeldrain
@@ -1204,11 +1205,12 @@ def _download_ddl_link(item):
     return mega.MegaNZ().ddl_download(item["link"], item["filename"], item["id"], item["issueid"], item["link_type"])
 
 
-def _next_getcomics_mirror(item, failed_types):
+def _next_getcomics_mirror(item, failed_types, reload_page=True):
     """Return the command for the next untried link of this GetComics post, or None."""
     try:
         ggc = getcomics.GC(comicid=item["comicid"], issueid=item["issueid"], oneoff=item["oneoff"])
         ggc.queue_commands = False
+        ggc.reload_page = reload_page
         found = ggc.parse_downloadresults(
             item["id"], item["mainlink"], item["comicinfo"], item["packinfo"], failed_types
         )
@@ -1228,6 +1230,20 @@ def _next_getcomics_mirror(item, failed_types):
     except Exception as e:
         # The row only shows which mirror is running: the download itself can go on.
         logger.warn("[DOWNLOADS-DDL] Could not save the next mirror for id=%s: %s" % (item["id"], type(e).__name__))
+    return following
+
+
+def _mirror_before_silent_one(item, failed_types):
+    """Return the next untried link on a host that has been answering, or None to go on with ``item``."""
+    silent = silent_hosts.silent()
+    if item["link_type"] not in silent:
+        return None
+    following = _next_getcomics_mirror(item, failed_types + silent, reload_page=False)
+    if following is not None:
+        logger.info(
+            "[DOWNLOADS-DDL] %s did not answer lately; trying %s first for id=%s"
+            % (_ddl_mirror_name(item), _ddl_mirror_name(following), item["id"])
+        )
     return following
 
 
@@ -1295,6 +1311,8 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                 tried = []
                 unanswered = None
                 while True:
+                    if from_getcomics:
+                        item.update(_mirror_before_silent_one(item, link_type_failure.get(item["id"], [])) or {})
                     name = _ddl_mirror_name(item)
                     try:
                         result = _download_ddl_link(item)
@@ -1305,6 +1323,7 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                         # Not the text of the error: it can hold a signed link.
                         logger.warn("[DOWNLOADS-DDL] %s: %s for id=%s" % (name, type(e).__name__, item["id"]))
                         result = {"success": False, "filename": None, "path": None}
+                        silent_hosts.note_failure(item["link_type"], e)
                         if unanswered is not False:
                             unanswered = e
                     if from_getcomics and result.get("success") and result.get("filename") is not None:
@@ -1312,6 +1331,7 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                             logger.warn("[DOWNLOADS-DDL] %s: damaged file for id=%s" % (name, item["id"]))
                             result["success"] = False
                     if result.get("success"):
+                        silent_hosts.note_success(item["link_type"])
                         detail = "%s failed, used %s" % (", ".join(tried), name) if tried else None
                         break
                     tried.append(name)
@@ -2691,9 +2711,11 @@ def check_file_condition(file_path):
     elif header.startswith(magic_numbers["RAR"]):
         try:
             with rarfile.RarFile(file_path, mode="r") as rarf:
-                test_result = rarf.testrar()
-                if test_result is not None:
-                    return {"status": False, "type": "RAR", "quality": f"CRC error in file {test_result}."}
+                members = [member for member in rarf.infolist() if member.is_file()]
+                if sum(1 for _ in unpack_once(rarf, file_path, members)) < len(members):
+                    test_result = rarf.testrar()
+                    if test_result is not None:
+                        return {"status": False, "type": "RAR", "quality": f"CRC error in file {test_result}."}
         except Exception as e:
             return {"status": False, "type": "RAR", "quality": f"Error processing rar compressed file: {e}."}
         return {"status": True, "type": "RAR", "quality": "Good condition."}

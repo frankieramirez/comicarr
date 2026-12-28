@@ -393,6 +393,40 @@ describe("ActivityPage", () => {
     });
   });
 
+  it("shows a series waiting to be added, without a link to a page that does not exist yet", async () => {
+    server.use(
+      http.get("/api/activity/in-flight", () =>
+        HttpResponse.json({
+          results: [
+            {
+              kind: "run",
+              item_id: 12,
+              run_id: "run-2",
+              state: "accepted",
+              label: "Absolute Batman",
+              entity_type: "series",
+              entity_id: "160294",
+              comicid: "160294",
+              issueid: null,
+              command_kind: "add",
+              updated_at: "2026-07-10 10:01:00",
+            },
+          ],
+          total: 1,
+        }),
+      ),
+    );
+
+    render(<ActivityPage />, {
+      route: "/activity?state=in_flight",
+      useMemoryRouter: true,
+    });
+
+    expect(await screen.findByText("Absolute Batman")).toBeTruthy();
+    expect(screen.getByText(/adding/i)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Absolute Batman" })).toBeNull();
+  });
+
   it("renders the in-flight items from the dedicated endpoint when state=in_flight", async () => {
     let inFlightCalls = 0;
     let timelineCalls = 0;
