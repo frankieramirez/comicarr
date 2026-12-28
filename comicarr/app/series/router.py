@@ -14,6 +14,7 @@ Series domain router — comic CRUD, issue management, imports.
 
 import asyncio
 
+from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
@@ -33,6 +34,11 @@ from comicarr.app.series import service as series_service
 
 router = APIRouter(prefix="/api", tags=["series"])
 
+# A series page looks at the series folder. On a network share that stopped
+# answering, that call does not return. These reads have their own limit, so
+# they cannot use up the worker threads that every other request needs.
+_series_folder_reads = CapacityLimiter(40)
+
 
 @router.get("/series", dependencies=[Depends(require_session)])
 def list_series(
@@ -51,12 +57,16 @@ def list_series_names(ctx: AppContext = Depends(get_context)):
 
 
 @router.get("/series/{comic_id}", dependencies=[Depends(require_session)])
-def get_series(comic_id: str, ctx: AppContext = Depends(get_context)):
+async def get_series(comic_id: str, ctx: AppContext = Depends(get_context)):
     """Get a single series with its issues and annuals."""
-    result = series_service.get_comic_detail(ctx, comic_id)
-    if not result["comic"]:
-        raise NotFoundError("Comic not found: %s" % comic_id)
-    return LargeJSONResponse(result)
+
+    def read():
+        result = series_service.get_comic_detail(ctx, comic_id)
+        if not result["comic"]:
+            raise NotFoundError("Comic not found: %s" % comic_id)
+        return LargeJSONResponse(result)
+
+    return await to_thread.run_sync(read, limiter=_series_folder_reads)
 
 
 @router.post("/series", dependencies=[Depends(require_session)])
