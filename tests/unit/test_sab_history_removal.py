@@ -240,3 +240,26 @@ def test_queuecheck_false_when_nzo_id_is_not_in_queue(sab_config, monkeypatch):
     monkeypatch.setattr(sabnzbd.requests, "get", MagicMock(return_value=response))
 
     assert sabnzbd.SABnzbd({}).queuecheck("SABnzbd_nzo_abc123") is False
+
+
+@pytest.mark.parametrize(
+    "status, remove_completed, remove_failed, removed",
+    [
+        ("Failed", True, False, False),
+        ("Failed", False, True, True),
+        ("Completed", True, False, True),
+        ("Completed", False, True, False),
+    ],
+)
+def test_each_setting_removes_only_its_own_kind_of_job(
+    sab_config, monkeypatch, status, remove_completed, remove_failed, removed
+):
+    """#1788: a failed job was removed when only completed ones should be."""
+    sab_config.SAB_REMOVE_COMPLETED = remove_completed
+    sab_config.SAB_REMOVE_FAILED = remove_failed
+    get = MagicMock(return_value=_removal())
+    monkeypatch.setattr(sabnzbd.requests, "get", get)
+
+    sabnzbd.SABnzbd({}).remove_history("SABnzbd_nzo_abc123", status)
+
+    assert get.called is removed

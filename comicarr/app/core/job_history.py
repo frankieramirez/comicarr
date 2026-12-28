@@ -199,6 +199,23 @@ def restore_at_startup():
         setattr(ctx, status_field, status)
 
 
+def planned_from(job_id, interval_minutes):
+    """The timestamp to plan the first run of a job that never ran from.
+
+    The first run is due one interval after the first start. It is stored, so
+    a restart before then does not start the wait again.
+    """
+    name = JOBS[job_id].name
+    interval = int(interval_minutes) * 60
+    latest = common_dates.utctimestamp() + interval
+    row = db.select_one(select(jobhistory.c.next_run_timestamp).where(jobhistory.c.JobName == name))
+    due = (row or {}).get("next_run_timestamp")
+    if due is None or due > latest:
+        due = latest
+        db.upsert("jobhistory", {"next_run_timestamp": due, "next_run_datetime": _isoformat(due)}, {"JobName": name})
+    return due - interval
+
+
 def job_management(job, status, current_run=None, last_run_completed=None, failure=False, failure_message=None):
     """Record that *job* (its display name) started, finished, or changed status.
 

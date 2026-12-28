@@ -14,6 +14,7 @@ from __future__ import annotations
 import queue
 import secrets
 import threading
+import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, nullcontext
@@ -38,6 +39,7 @@ from comicarr.app.search.interactive_sessions import (
     create_pending_session,
     evaluation_reconstruction,
     finish_candidate_claim,
+    provider_item_digest,
     read_session,
     release_candidate_claim,
     update_search_progress,
@@ -48,9 +50,14 @@ from comicarr.app.series import queries as series_queries
 _ENTITY_TYPES = frozenset({"issue", "annual", "story_arc_issue", "series"})
 _SEARCH_MODES = frozenset({"review", "unfiltered"})
 _UNFILTERED_PROVIDER_KINDS = frozenset({"newznab", "torznab"})
-# At most 3 item searches ask 8 addresses each at once; further ones wait their turn.
+# At most 3 item searches ask 8 addresses each at once. A further one waits a
+# moment for its turn and then asks only 2, so searches that hang never stop it.
 MAX_PARALLEL_SEARCHES = 3
 MAX_PARALLEL_HOSTS = 8
+PARALLEL_HOSTS_WITHOUT_TURN = 2
+MAX_SEARCH_WAIT_SECONDS = 5
+# After this a search or grab goes ahead beside the one that is still asking the address.
+MAX_ADDRESS_WAIT_SECONDS = 30
 _SEARCH_SLOTS = threading.BoundedSemaphore(MAX_PARALLEL_SEARCHES)
 _ADDRESS_LOCKS = {}
 _GRAB_LOCK = threading.Lock()
@@ -318,8 +325,16 @@ def _verdict_rank(evaluation):
     if verdict.get("accepted"):
         return 0
     if verdict.get("overrideable"):
-        return 1
-    return 2
+        # A pack refused for its years does list the searched issue, so it is the better one to override.
+        hint = evaluation.reconstruction_hint or {}
+        return 1 if hint.get("pack") and verdict.get("reason_code") == "rejected.year_mismatch" else 2
+    return 3
+
+
+def _lists_searched_item(evaluation):
+    # An annual can accept a pack that lists only issues.
+    searched_id = (evaluation.reconstruction_hint or {}).get("searched_id")
+    return any(str(item["entity_id"]) == searched_id for item in evaluation.satisfies or [])
 
 
 def _merge_series_evaluation(collected, evaluation):
@@ -334,6 +349,8 @@ def _merge_series_evaluation(collected, evaluation):
     if rank < existing_rank:
         collected[identity] = evaluation
     elif rank == existing_rank == 0:
+        if not _lists_searched_item(existing) and _lists_searched_item(evaluation):
+            existing.reconstruction_hint = evaluation.reconstruction_hint
         _union_satisfies(existing, evaluation)
 
 
@@ -368,12 +385,27 @@ def _address_turns(providers):
 
     Held for a whole pass, so the next one on that address reads the cooldown,
     last request time and failure this one left behind. Sorted, so two passes
-    over several addresses cannot wait for each other.
+    over several addresses cannot wait for each other. A provider that hangs
+    must not hold up later searches and grabs, so the wait has an end.
     """
+    deadline = time.monotonic() + MAX_ADDRESS_WAIT_SECONDS
     with ExitStack() as held:
         for address in sorted({provider_host(provider) for provider in providers}):
-            held.enter_context(_ADDRESS_LOCKS.setdefault(address, threading.Lock()))
+            turn = _ADDRESS_LOCKS.setdefault(address, threading.Lock())
+            if turn.acquire(timeout=max(0, deadline - time.monotonic())):
+                held.callback(turn.release)
         yield
+
+
+@contextmanager
+def _parallel_hosts():
+    """How many addresses a search may ask at the same time."""
+    turn = _SEARCH_SLOTS.acquire(timeout=MAX_SEARCH_WAIT_SECONDS)
+    try:
+        yield MAX_PARALLEL_HOSTS if turn else PARALLEL_HOSTS_WITHOUT_TURN
+    finally:
+        if turn:
+            _SEARCH_SLOTS.release()
 
 
 @dataclass(eq=False)
@@ -450,11 +482,14 @@ def _collect(*, session_id, entity, initial_failures, provider_total, providers)
         by_address[provider_host(share.providers[0])].append(share)
     answers = queue.SimpleQueue()
     answered = []
+    # Set when the session expired or the person started the search again.
+    unwanted = threading.Event()
 
     def ask_address(in_turn):
         for share in in_turn:
             try:
-                _ask_share(entity, share)
+                if not unwanted.is_set():
+                    _ask_share(entity, share)
             finally:
                 answers.put(share)
 
@@ -471,7 +506,7 @@ def _collect(*, session_id, entity, initial_failures, provider_total, providers)
 
     def publish(**changes):
         found = [item for share in answered for item in share.found]
-        complete_search_session(
+        return complete_search_session(
             engine,
             **{
                 **progress_so_far(),
@@ -483,10 +518,8 @@ def _collect(*, session_id, entity, initial_failures, provider_total, providers)
 
     update_search_progress(engine, state="running", **progress_so_far())
     with (
-        _SEARCH_SLOTS,
-        ThreadPoolExecutor(
-            max_workers=min(MAX_PARALLEL_HOSTS, len(by_address)), thread_name_prefix="InteractiveProvider"
-        ) as pool,
+        _parallel_hosts() as at_once,
+        ThreadPoolExecutor(max_workers=min(at_once, len(by_address)), thread_name_prefix="InteractiveProvider") as pool,
     ):
         for in_turn in by_address.values():
             pool.submit(ask_address, in_turn)
@@ -496,9 +529,12 @@ def _collect(*, session_id, entity, initial_failures, provider_total, providers)
             answered.sort(key=lambda share: share.position)
             if len(answered) < len(shares) and answers.empty():
                 try:
-                    publish(state="running", current_provider=share.providers[-1].execution_name)
+                    if not publish(state="running", current_provider=share.providers[-1].execution_name):
+                        unwanted.set()
                 except Exception as e:
                     logger.warn("[INTERACTIVE-SEARCH] Partial results not published: %s" % redact_sensitive_text(e))
+    if unwanted.is_set():
+        return
     if all(share.crashed for share in shares):
         update_search_progress(engine, state="failed", **progress_so_far())
         return
@@ -581,6 +617,9 @@ def _collect_series(*, session_id, entity, initial_failures, provider_total, pro
             failures.append({"provider": "Search", "code": "collection_failed", "detail": redact_sensitive_text(e)})
             target_failures += 1
         for evaluation in evaluator.evaluations:
+            evaluation.reconstruction_hint = dict(
+                evaluation.reconstruction_hint or {}, searched_id=str(target["entity_id"])
+            )
             if unfiltered:
                 evaluation.reconstruction_hint = dict(evaluation.reconstruction_hint or {}, search_mode="unfiltered")
             _merge_series_evaluation(collected, evaluation)
@@ -627,8 +666,13 @@ def _same_candidate_identity(stored, current):
     return stored_id in (None, "") or str(stored_id) == str(current.get("provider_item_id"))
 
 
-def _revalidate_candidate(entity, *, override_reason=None, unfiltered=False):
-    evaluator = EvaluationSession(review=True, override_reason=override_reason)
+def _revalidate_candidate(entity, *, override_reason=None, item_digest=None, unfiltered=False):
+    # Overriding every release could accept another one first, and a GetComics search stops there.
+    evaluator = EvaluationSession(
+        review=True,
+        override_reason=override_reason,
+        overridden=lambda item_id: provider_item_digest(item_id) == item_digest,
+    )
     with search.unfiltered_series_pass() if unfiltered else nullcontext():
         result = search.searchforissue(
             issueid=entity["entity_id"],
@@ -792,6 +836,7 @@ def grab_candidate(
                 evaluations, search_result = _revalidate_candidate(
                     entity,
                     override_reason=override_reason,
+                    item_digest=(candidate.get("reconstruction") or {}).get("provider_item_digest"),
                     unfiltered=(candidate.get("reconstruction") or {}).get("search_mode") == "unfiltered",
                 )
         except Exception as e:

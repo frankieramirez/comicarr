@@ -115,6 +115,10 @@ def queue_priority_for_trigger(trigger: str, *, manual: bool = False) -> str:
     return ROUTINE
 
 
+# A person started these for one issue. They do not wait for a provider's rate limit.
+_ONE_ISSUE_TRIGGERS = frozenset({"issue_wanted", "issue_retry", "band_retry", "band_search_again"})
+
+
 @dataclass(frozen=True)
 class SearchCommand:
     """The stable identity and display context for one issue search."""
@@ -129,6 +133,7 @@ class SearchCommand:
     booktype: str | None = None
     entity_type: str = "issue"
     queue_priority: str = ROUTINE
+    skips_hold: bool = False
 
     @classmethod
     def from_mapping(cls, raw_values: Mapping[str, Any]) -> "SearchCommand":
@@ -150,6 +155,7 @@ class SearchCommand:
                 or ("annual" if _bool_value(values.get("annual", False), "annual") else "issue")
             ),
             queue_priority=_queue_priority(values.get("queue_priority")),
+            skips_hold=_bool_value(values.get("skips_hold", False), "skips_hold"),
         )
 
     def to_mapping(self) -> dict[str, Any]:
@@ -165,6 +171,7 @@ class SearchCommand:
             "booktype": self.booktype,
             "entity_type": self.entity_type,
             "queue_priority": self.queue_priority,
+            "skips_hold": self.skips_hold,
         }
 
     def persisted_payload(self) -> dict[str, Any]:
@@ -196,8 +203,13 @@ def enqueue_search_command(
 
     command = SearchCommand.from_mapping(raw_values)
     command = replace(command, queue_priority=queue_priority_for_trigger(trigger, manual=command.manual))
-    effective_run_id = _optional_text(run_id) or command.run_id or str(uuid.uuid4())
-    command = replace(command, run_id=effective_run_id)
+    shared_run_id = _optional_text(run_id) or command.run_id
+    effective_run_id = shared_run_id or str(uuid.uuid4())
+    command = replace(
+        command,
+        run_id=effective_run_id,
+        skips_hold=shared_run_id is None and trigger in _ONE_ISSUE_TRIGGERS,
+    )
     ledger = ledger or RunLedger()
     work_queue = work_queue or runtime.current().search_queue
 
@@ -424,7 +436,11 @@ def dispatch_pending_search_commands(run_id, *, work_queue=None, ledger=None, ma
             command = SearchCommand.from_mapping(
                 {**(item["payload"] or {}), "run_id": run_id, "entity_type": entity_type}
             )
-            command = replace(command, queue_priority=queue_priority_for_trigger(run["trigger"], manual=command.manual))
+            command = replace(
+                command,
+                queue_priority=queue_priority_for_trigger(run["trigger"], manual=command.manual),
+                skips_hold=run["trigger"] in _ONE_ISSUE_TRIGGERS and run["accepted_count"] == 1,
+            )
             ledger.set_item_queue_priority(run_id, entity_type, entity_id, command.queue_priority)
         except SearchCommandError as e:
             ledger.record_outcome(run_id, entity_type, entity_id, ItemOutcome.QUARANTINED, reason=str(e))

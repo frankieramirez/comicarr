@@ -25,6 +25,7 @@ import re
 import unicodedata
 
 from comicarr.app.common import configured as configured
+from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
 from comicarr.app.common.series_names import DYNAMIC_HANDLERS, DYNAMIC_REPLACEMENTS, dynamic_series_name
 from comicarr.app.common.series_names import dynamic_series_key as dynamic_series_key
@@ -1836,7 +1837,8 @@ class FileChecker(object):
         # An empty or ignored-only folder needs no torrent history. A loaded
         # empty set is still valid for every remaining directory in this scan.
         processed = None
-        for dirname, _subs, files in os.walk(dir):
+        for dirname, subs, files in os.walk(dir):
+            subs[:] = without_torrent_copies(subs)
             for fname in files:
                 if dirname == dir:
                     direc = None

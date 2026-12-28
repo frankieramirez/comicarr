@@ -482,6 +482,11 @@ def tidyup(filepath, new_filepath, new_folder, manualmeta):
 
 
 def sendnotify(message, filename, module):
+    """Tell the enabled notifiers about a tagging error. An import can be waiting, so it goes out later."""
+    notifiers.send_later(_send_error, message, filename, module)
+
+
+def _send_error(message, filename, module):
 
     prline = filename
 

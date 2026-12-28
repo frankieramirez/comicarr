@@ -2644,6 +2644,10 @@ msgstr "Comic search needs a Comic Vine API key. <0>Add it in Sources and keys</
 msgid "Comic Vine"
 msgstr "Comic Vine"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "Comic Vine allows no more requests for now. Import the series that matched, then scan again in an hour."
+msgstr "Comic Vine allows no more requests for now. Import the series that matched, then scan again in an hour."
+
 #: src/components/settings/ApiTab.tsx
 msgid "Comic Vine API Key"
 msgstr "Comic Vine API Key"
@@ -5973,8 +5977,8 @@ msgid "Name (Z-A)"
 msgstr "Name (Z-A)"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them."
-msgstr "Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them."
+msgid "Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them. When on, downloaded manga is named like Example v05 or Example c012 if its file name is clear and no other file has that name."
+msgstr "Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them. When on, downloaded manga is named like Example v05 or Example c012 if its file name is clear and no other file has that name."
 
 #: src/pages/ImportPage.tsx
 msgid "Needs a pick"
@@ -6452,6 +6456,10 @@ msgstr "normal activity, warnings, errors"
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Not a match"
 msgstr "Not a match"
+
+#: src/components/import/LibraryScanResults.tsx
+msgid "Not checked"
+msgstr "Not checked"
 
 #: src/components/settings/DownloadClientsTab.tsx
 #: src/lib/healthRows.ts

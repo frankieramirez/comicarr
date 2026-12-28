@@ -2645,6 +2645,10 @@ msgstr "A busca de quadrinhos precisa de uma chave de API do Comic Vine. <0>Adic
 msgid "Comic Vine"
 msgstr "Comic Vine"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "Comic Vine allows no more requests for now. Import the series that matched, then scan again in an hour."
+msgstr "O Comic Vine não aceita mais solicitações por enquanto. Importe as séries que tiveram correspondência e faça a verificação novamente em uma hora."
+
 #: src/components/settings/ApiTab.tsx
 msgid "Comic Vine API Key"
 msgstr "Chave de API do Comic Vine"
@@ -5974,8 +5978,8 @@ msgid "Name (Z-A)"
 msgstr "Nome (Z-A)"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them."
-msgstr "Nomeia as edições baixadas das séries de quadrinhos da sua biblioteca com o padrão de Formato de arquivo. Quando desativado, o Formato de arquivo não é usado para elas."
+msgid "Name downloaded issues of comic series in your library with the File Format pattern. When off, File Format is not used for them. When on, downloaded manga is named like Example v05 or Example c012 if its file name is clear and no other file has that name."
+msgstr "Nomeia as edições baixadas das séries de quadrinhos da sua biblioteca com o padrão de Formato de arquivo. Quando desativado, o Formato de arquivo não é usado para elas. Quando ativado, os mangás baixados são nomeados como Example v05 ou Example c012 se o nome do arquivo for claro e nenhum outro arquivo tiver esse nome."
 
 #: src/pages/ImportPage.tsx
 msgid "Needs a pick"
@@ -6453,6 +6457,10 @@ msgstr "atividade normal, avisos, erros"
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Not a match"
 msgstr "Não corresponde"
+
+#: src/components/import/LibraryScanResults.tsx
+msgid "Not checked"
+msgstr "Não verificado"
 
 #: src/components/settings/DownloadClientsTab.tsx
 #: src/lib/healthRows.ts

@@ -157,6 +157,22 @@ def _paginated_activity_response(key, query, **options):
     }
 
 
+def _nothing_imported(release_key):
+    """Why a finished post-processing run left this download unimported, or None.
+
+    ``processed`` only means that the run reached its end. The journal row
+    advances past ``post_processing`` when a file was placed.
+    """
+    from comicarr.app.downloads import journal
+
+    stage = (journal.read_one(release_key) or {}).get("stage")
+    if stage in (journal.MANUAL_REVIEW, journal.FAILED):
+        return "Nothing was imported. The download needs your attention."
+    if stage == journal.POST_PROCESSING:
+        return "Nothing was imported. No file in the download matched what was grabbed, or it could not be placed."
+    return None
+
+
 def retry_post_processing(release_key):
     """Retry post-processing of one journaled download, for an approved caller.
 
@@ -184,6 +200,9 @@ def retry_post_processing(release_key):
             paused = "maintenance" in str(result.detail or "")
             return {"success": False, "status": "maintenance" if paused else "busy", "detail": result.detail}
         if result.status == "processed":
+            unplaced = _nothing_imported(key)
+            if unplaced:
+                return {"success": False, "status": "failed", "detail": unplaced}
             return {"success": True, "status": "processed", "detail": result.action}
         if result.status == "ignored":
             return {"success": False, "status": "not_retryable", "detail": "This download is no longer in flight."}
@@ -629,7 +648,9 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
         vals = {"\xbd": ".5", "\xbc": ".25", "\xbe": ".75", "\\u221e": "9999999999", "\xe2": "9999999999"}
     x = [vals[key] for key in vals if key in issuenum]
     if x:
-        issuenum = x[0]
+        # Keep the whole number of "1\xbd", or it takes the file name of "\xbd".
+        whole = re.match(r"\d+", issuenum.strip()) if x[0].startswith(".") else None
+        issuenum = (whole.group() if whole else "") + x[0]
         logger.fdebug("issue number formatted: %s" % issuenum)
 
     issue_except = "None"
@@ -1849,6 +1870,19 @@ def _bring_forward_finished(queue, finished):
         queue.queue.extend(first + rest)
 
 
+def _monitored_downloader_type(item, release_key):
+    """The torrent client the journal row names. The journal refuses to change it."""
+    from comicarr.app.downloads import journal
+
+    try:
+        existing = journal.read_one(release_key)
+    except Exception as e:
+        # Leaving the client out changes nothing on the row; a wrong one is a conflict.
+        logger.warn("[DOWNLOADS-WORKER] Unable to read the journal for %s: %s" % (release_key, type(e).__name__))
+        return None
+    return (existing or {}).get("downloader_type") or item.get("clientmode") or "torrent"
+
+
 def _handle_torrent_monitor_result(item, snstat):
     from comicarr.app.downloads import journal
 
@@ -1887,7 +1921,7 @@ def _handle_torrent_monitor_result(item, snstat):
                 payload=payload,
                 issue_id=item.get("issueid"),
                 provider=item.get("provider"),
-                downloader_type="torrent",
+                downloader_type=_monitored_downloader_type(item, rkey),
                 nzb_name=item.get("nzbname"),
                 download_hash=item.get("hash"),
                 comic_id=item.get("comicid"),
@@ -1908,7 +1942,7 @@ def _handle_torrent_monitor_result(item, snstat):
                 payload=payload,
                 issue_id=item.get("issueid"),
                 provider=item.get("provider"),
-                downloader_type="torrent",
+                downloader_type=_monitored_downloader_type(item, rkey),
                 nzb_name=item.get("nzbname"),
                 download_hash=item.get("hash"),
                 comic_id=item.get("comicid"),
@@ -1950,7 +1984,7 @@ def _handle_torrent_monitor_result(item, snstat):
                     payload=payload,
                     issue_id=item.get("issueid"),
                     provider=item.get("provider"),
-                    downloader_type="torrent",
+                    downloader_type=_monitored_downloader_type(item, rkey),
                     nzb_name=item.get("nzbname"),
                     download_hash=item.get("hash"),
                     comic_id=item.get("comicid"),
@@ -1977,7 +2011,7 @@ def _handle_torrent_monitor_result(item, snstat):
                     payload=payload,
                     issue_id=item.get("issueid"),
                     provider=item.get("provider"),
-                    downloader_type="torrent",
+                    downloader_type=_monitored_downloader_type(item, rkey),
                     nzb_name=item.get("nzbname"),
                     download_hash=item.get("hash"),
                     comic_id=item.get("comicid"),
@@ -1996,8 +2030,7 @@ def _handle_torrent_monitor_result(item, snstat):
     copied_path = snstat.get("copied_filepath")
     payload.update({"nzb_name": os.path.basename(copied_path or ""), "nzb_folder": copied_path})
     try:
-        existing = journal.read_one(rkey)
-        downloader_type = (existing or {}).get("downloader_type") or item.get("clientmode") or "torrent"
+        downloader_type = _monitored_downloader_type(item, rkey)
         won = journal.record_transition(
             rkey,
             journal.DOWNLOADED,

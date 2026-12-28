@@ -17,7 +17,8 @@ is dead — blocklists it so the next sweep cannot re-snatch the same source.
 Only an issue whose grab is still on record as in flight (``Snatched`` or
 ``Reserved``) is returned to Wanted. Any other Status is kept, so a failure
 recorded or replayed later cannot undo Skipped, Ignored, Archived, Downloaded
-or Failed.
+or Failed. An issue with another grab still open is kept too: that grab
+settles it.
 
 Call after (or with) the journal write that records the excluded reason.
 Safe no-op for admitted reasons and for ``download_failed_researching``
@@ -127,6 +128,23 @@ def _entity_type_from_payload(payload):
 
     data = _payload_dict(payload)
     return normalize_obligation_entity_type(data.get("mode"))
+
+
+def _has_open_grab(issueid, *, conn=None):
+    """True when another download for the issue is still on its way."""
+    from comicarr.app.core import db
+    from comicarr.app.core.tables import pipeline_journal
+    from comicarr.app.downloads.journal import OPEN_STAGES
+
+    # The failed row itself was closed before this runs, so any open row is another grab.
+    stmt = (
+        select(pipeline_journal.c.release_key)
+        .where(pipeline_journal.c.issueid == str(issueid), pipeline_journal.c.stage.in_(OPEN_STAGES))
+        .limit(1)
+    )
+    if conn is not None:
+        return conn.execute(stmt).first() is not None
+    return db.select_one(stmt) is not None
 
 
 def _rewant_issue(issueid, *, payload=None, conn=None):
@@ -258,7 +276,10 @@ def reconcile_excluded(
                 return "logged_no_issue"
             return "rewanted_no_issue"
         try:
-            rewanted = None if keep_status else _rewant_issue(resolved_issue, payload=payload, conn=conn)
+            if keep_status or _has_open_grab(resolved_issue, conn=conn):
+                rewanted = None
+            else:
+                rewanted = _rewant_issue(resolved_issue, payload=payload, conn=conn)
             if rewanted is False:
                 return "rewant_failed"
             status_kept = rewanted is None

@@ -48,7 +48,24 @@ def patch_http_response_read(func):
 http.client.HTTPResponse.read = patch_http_response_read(http.client.HTTPResponse.read)
 
 
-def pullsearch(comicapi, comicquery, offset, search_type, sort=None, limit=None):
+class ComicVineError(Exception):
+    """ComicVine gave no usable answer to a search."""
+
+
+class ComicVineRefused(ComicVineError):
+    """ComicVine refused a search because it got too many requests."""
+
+
+def _is_refused(response):
+    """True for ComicVine's rate limit: HTTP 420 or 429, status 107 in the body, or the page for a banned address."""
+    return (
+        response.status_code in (420, 429)
+        or re.search(rb"<status_code>\s*107\s*</status_code>", response.content) is not None
+        or b"Abnormal Traffic Detected" in response.content
+    )
+
+
+def pullsearch(comicapi, comicquery, offset, search_type, sort=None, limit=None, strict=False):
 
     cnt = 1
     for x in comicquery:
@@ -88,6 +105,9 @@ def pullsearch(comicapi, comicquery, offset, search_type, sort=None, limit=None)
     except Exception as e:
         logger.warn("Error fetching data from ComicVine: %s" % e)
         return
+
+    if strict and _is_refused(r):
+        raise ComicVineRefused("too many requests (HTTP %s)" % r.status_code)
 
     try:
         dom = parseString(r.content)
@@ -129,11 +149,15 @@ def findComic(
     sort=None,
     content_type=None,
     page=None,
+    strict=False,
 ):
     """Search the configured provider for a series, or ComicVine for a story arc.
 
     ``page`` is a ComicVine answer that has already been fetched: its rows are
     returned without the imprint check, and nothing is requested.
+
+    ``strict`` raises ComicVineError when ComicVine gives no usable answer to a
+    search with a ``limit``, which otherwise reads as a search without results.
     """
     search_start_time = time.time()
     search_name = name
@@ -211,7 +235,11 @@ def findComic(
 
         if page is None:
             logger.info("[PAGINATION] Fetching single page: limit=%d, offset=%d" % (page_limit, page_offset))
-            searched = pullsearch(comicapi, comicquery, page_offset, search_type, sort=sort, limit=page_limit)
+            searched = pullsearch(
+                comicapi, comicquery, page_offset, search_type, sort=sort, limit=page_limit, strict=strict
+            )
+            if strict and (searched is None or _first_text(searched, "status_code") != "1"):
+                raise ComicVineError("no answer" if searched is None else _first_text(searched, "error"))
         else:
             searched = page
         if searched is None:
@@ -698,6 +726,18 @@ def _listing_for(key, newest_first):
 def _first_text(dom, tag):
     nodes = dom.getElementsByTagName(tag)
     return nodes[0].firstChild.wholeText.strip() if nodes and nodes[0].firstChild else ""
+
+
+def series_by_id(comicids):
+    """The rows a ComicVine search gives for up to 100 series, by ComicVine ID.
+
+    Empty when ComicVine does not answer.
+    """
+    dom = cv.pulldetails(None, "volumes", offset=0, comicidlist="|".join(comicids))
+    if dom is None:
+        return {}
+    rows = findComic("", "series", None, limit=_CV_PAGE_SIZE, page=dom)["results"]
+    return {row["comicid"]: row for row in rows}
 
 
 def _read_more(listing, limit, name, mode, issue, limityear, comicapi, comicquery):

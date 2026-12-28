@@ -136,15 +136,18 @@ _RELEASE_PATTERNS = [*_PATTERNS[:-1], _PAT_RELEASE_VOLUME, _PAT_VOLUME_YEAR, _PA
 _CHAPTER_OR_ISSUE = re.compile(r"(?:(?<![a-z0-9])c(?:h(?:apter)?)?[\W_]*|#\s*)\d+(?![a-z0-9])", re.IGNORECASE)
 
 
-def outside_series_name(text, series_name):
-    """``text`` without the series name, whose own numbers ("Area C 5") state no chapter or volume."""
+def series_name_pattern(series_name):
+    """A pattern for the series name as release names write it, or None for a name without letters."""
     # Punctuation inside a word may be missing from the text: "Areas" for "Area's".
     words = [r"[\W_]*".join(re.findall(r"[^\W_]+", word)) for word in str(series_name or "").split()]
     words = [word for word in words if word]
-    if not words:
-        return text
-    name = r"(?<![^\W_])%s(?![^\W_])" % r"[\W_]+".join(words)
-    return re.sub(name, " ", text, count=1, flags=re.IGNORECASE)
+    return r"(?<![^\W_])%s(?![^\W_])" % r"[\W_]+".join(words) if words else None
+
+
+def outside_series_name(text, series_name):
+    """``text`` without the series name, whose own numbers ("Area C 5") state no chapter or volume."""
+    name = series_name_pattern(series_name)
+    return re.sub(name, " ", text, count=1, flags=re.IGNORECASE) if name else text
 
 
 # Every pattern above anchors its number at the end of the stem, but scene

@@ -152,3 +152,17 @@ def test_failed_terminal_still_supersedes_without_operator_action():
     handoff.perform_handoff(key, "qbittorrent", _accepting_sender())
 
     assert _row(key)["stage"] == journal.SNATCHED
+
+
+def test_a_stopped_download_can_be_grabbed_again():
+    """#1787: the cancelled row refused every later grab from that indexer."""
+    key = "I9|qbittorrent"
+    assert journal.record_transition(key, journal.SNATCHED, issueid="I9", provider="qbittorrent")
+    assert journal.record_transition(key, journal.CANCELLED)
+
+    # The grab that was stopped can still report in late. It stays stopped.
+    assert journal.record_transition(key, journal.SNATCHED, issueid="I9", provider="qbittorrent") is False
+    assert _row(key)["stage"] == journal.CANCELLED
+
+    handoff.perform_handoff(key, "qbittorrent", _accepting_sender())
+    assert _row(key)["stage"] == journal.SNATCHED

@@ -28,6 +28,7 @@ import requests
 import comicarr
 from comicarr.app.common import numbers as common_numbers
 from comicarr.app.common.remote_artifacts import (
+    DOWNLOAD_READ_SIZE,
     resolve_remote_artifact_path,
     resumable_chunks,
     safe_remote_filename,
@@ -122,7 +123,9 @@ class MediaFire(object):
             response = self.session.get(url, verify=True, headers=self.headers, stream=True, timeout=(30, 30))
 
             logger.fdebug("[MediaFire] now writing....")
-            chunks = resumable_chunks(self.session, response, 4096, verify=True, headers=self.headers, timeout=(30, 30))
+            chunks = resumable_chunks(
+                self.session, response, DOWNLOAD_READ_SIZE, verify=True, headers=self.headers, timeout=(30, 30)
+            )
             write_chunks_atomically(filepath, chunks)
 
         except Exception as e:

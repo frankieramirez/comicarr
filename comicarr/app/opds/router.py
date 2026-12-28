@@ -13,6 +13,7 @@ OPDS domain router -- Atom XML catalog feeds for OPDS-compatible readers.
 """
 
 import glob
+import io
 import os
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote, urlencode
@@ -21,16 +22,17 @@ from xml.sax.saxutils import escape, quoteattr
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from sqlalchemy import func, select
-from starlette.responses import FileResponse
 
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common.library_roots import is_servable_library_file
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.context import AppContext, get_context
+from comicarr.app.core.file_response import ComicFileResponse
 from comicarr.app.core.security import require_opds_auth
 from comicarr.app.core.tables import annuals, comics, issues, manga_volumes, readlist, snatched, storyarcs
 from comicarr.app.imports.scanutil import COMIC_EXTENSIONS
 from comicarr.app.manga.volumes import COVERING
+from comicarr.app.opds import solid_pages
 from comicarr.app.opds.service import comic_pages, mark_issue_read, open_archive, page_count, scale_image
 from comicarr.app.series import service as series_service
 from comicarr.app.storyarcs import service as storyarcs_service
@@ -832,7 +834,7 @@ def opds_issue(
 
     mark_issue_read(resolved_issue_id, filename)
 
-    return FileResponse(
+    return ComicFileResponse(
         path=file_path,
         filename=filename,
         media_type="application/octet-stream",
@@ -850,7 +852,7 @@ def opds_volume(volume_id: str):
     path = _volume_file(volume["ComicLocation"], volume["Location"]) if volume else None
     if path is None:
         raise HTTPException(404, "Manga volume unavailable.")
-    return FileResponse(path, filename=os.path.basename(path), media_type=_volume_media_type(path))
+    return ComicFileResponse(path, filename=os.path.basename(path), media_type=_volume_media_type(path))
 
 
 @router.get("/stream/{issue_id}", dependencies=[Depends(require_opds_auth)])
@@ -888,7 +890,8 @@ def opds_stream(
         return _error_xml("Page out of range")
 
     page_name = page_names[page]
-    with cb.open(page_name) as ifile:
+    kept = solid_pages.read_page(cb, file_path, page_name)
+    with cb.open(page_name) if kept is None else io.BytesIO(kept) as ifile:
         if width is not None:
             from PIL import Image
 
@@ -1306,7 +1309,7 @@ def opds_oneoff_file(
     if not is_servable_library_file(file_path, runtime.current().config):
         return Response(status_code=403)
 
-    return FileResponse(path=file_path, filename=listed, media_type="application/octet-stream")
+    return ComicFileResponse(path=file_path, filename=listed, media_type="application/octet-stream")
 
 
 def _resolve_issue_file(issue_id):

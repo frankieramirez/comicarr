@@ -10,6 +10,7 @@
 """Restart-safe stages used by the legacy post-processing facade."""
 
 import datetime
+import filecmp
 import json
 import os
 import re
@@ -30,8 +31,9 @@ from comicarr.app.common import dates as common_dates
 from comicarr.app.common import disk_space, series_kind
 from comicarr.app.common import numbers as common_numbers
 from comicarr.app.common import strings as common_strings
+from comicarr.app.common.filesystem import is_path_within_allowed_dirs
 from comicarr.app.common.numbers import zero_suppression_prefix
-from comicarr.app.common.placement import OnExisting, Outcome, Purpose
+from comicarr.app.common.placement import OnExisting, Outcome, Purpose, place_under_free_name
 from comicarr.app.common.redaction import redacted_traceback
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues, snatched, storyarcs, weekly
@@ -567,14 +569,17 @@ class PostProcessNotifyStage:
 
     Sends only when ``completed`` is true: the caller passes whether its own
     call wrote ``post_processed``, so a re-run after a restart, which finds the
-    release already completed, sends nothing. ``extract_cover`` is the legacy
-    cover reader, passed in by the facade.
+    release already completed, sends nothing. ``read_cover`` reads the cover
+    page of a file and returns the function that makes the picture from it.
+
+    The caller holds the post-processing lock, so the messages go out on the
+    notification thread. What they need from the file is read before that.
     """
 
-    def __init__(self, *, extract_cover, notifiers=None, config=None, log=logger):
+    def __init__(self, *, read_cover, notifiers=None, config=None, log=logger):
         if notifiers is None:
             from comicarr.app.notifications import service as notifiers
-        self._extract_cover = extract_cover
+        self._read_cover = read_cover
         self._notifiers = notifiers
         self._config = config
         self._log = log
@@ -586,12 +591,18 @@ class PostProcessNotifyStage:
         config = self._config
         if config is None:
             config = runtime.current().config
+        cover = self._cover(item, config)
+        if self._notifiers.crowded():
+            # Do not pile up full-size pages in memory: make the small picture now.
+            cover = self._picture(cover)
+        self._notifiers.send_later(self._deliver, item, config, cover)
+        return True
+
+    def _deliver(self, item, config, cover):
         try:
-            self._send(item, config, self._cover(item, config))
+            self._send(item, config, self._picture(cover))
         except Exception as e:
             self._log.warn("[NOTIFICATION] Unable to send notification: %s" % e)
-            return False
-        return True
 
     def _cover(self, item, config):
         wants_image = (
@@ -604,7 +615,16 @@ class PostProcessNotifyStage:
         if not wants_image:
             return None
         try:
-            return self._extract_cover(item.placed_path, single=True, imquality="notif")["ComicImage"]
+            return self._read_cover(item.placed_path)
+        except Exception:
+            self._log.info("[WARNING] Could not extract image from download in order to send notification")
+            return None
+
+    def _picture(self, cover):
+        if not callable(cover):
+            return cover
+        try:
+            return cover()
         except Exception:
             self._log.info("[WARNING] Could not extract image from download in order to send notification")
             return None
@@ -684,7 +704,7 @@ class PostProcessItemDeps:
     weekly_check: Callable
     totals: Callable
     foundsearch: Callable
-    extract_cover: Callable
+    read_cover: Callable
     manga_destination: Callable
     settle: Callable = lambda _path: None
     refresh_series: Callable = lambda _comic_ids: None
@@ -850,7 +870,7 @@ def run_script(kind, run, nzb_name, nzb_folder, filename, path, seriesmetadata):
 def _notify(run, deps, completion, *, series, issue_year, issue_number, placed_path, issue_id):
     # No completion attempt on this path means legacy behaviour: notify.
     completed = True if completion is None else bool(completion.recorded)
-    PostProcessNotifyStage(extract_cover=deps.extract_cover).notify(
+    PostProcessNotifyStage(read_cover=deps.read_cover).notify(
         PostProcessNotification(
             series=series,
             issue_year=issue_year,
@@ -897,9 +917,12 @@ def _split_issue_suffix(issuenum):
     for marker, suffix in _ISSUE_SUFFIXES:
         if marker in lowered and issuenum[:1].isdigit():
             return re.sub("[^0-9]", "", issuenum), suffix
-    for symbol, value in (("\xbd", "0.5"), ("\xbc", "0.25"), ("\xbe", "0.75"), ("∞", "infinity")):
+    if "∞" in issuenum:
+        return "infinity", "None"
+    for symbol, fraction in (("\xbd", ".5"), ("\xbc", ".25"), ("\xbe", ".75")):
         if symbol in issuenum:
-            return value, "None"
+            whole = re.match(r"\d+", issuenum.strip())
+            return (whole.group() if whole else "0") + fraction, "None"
     issue_except = "None"
     exceptionmatch = [x for x in common_numbers.ISSUE_EXCEPTIONS if x.lower() in issuenum.lower()]
     if exceptionmatch:
@@ -1972,6 +1995,136 @@ def _grabbed_volume(run, series, series_issues, filename):
     return volume
 
 
+# What release names add to a number without saying more about the book.
+_RELEASE_TAG = (
+    r"(?:19|20)\d\d|digital|manga|hybrid|retail|e-?books?|comics?|scans?|web(?:rip)?|hq|hd|c2c|english|fixed|f"
+)
+# The group: one word of two letters or more, since "(a)" and "(b)" are halves.
+_ONE_WORD = r"[^\W_](?:-?[^\W_])+"
+# After the number: a title, tags and the group, in that order: " - The Name (2004) (Digital) (Group)".
+_AFTER_NUMBER = re.compile(
+    r"(?:\s*[-\u2013\u2014]\s+(?P<title>[^()\[\]]*?))?"
+    r"(?:(?:[\W_]*(?:%s)(?![^\W_]))+(?:[\W_]*(?P<group>%s))?|\s*\[(?P<only_group>%s)\])?[\W_]*"
+    % (_RELEASE_TAG, _ONE_WORD, _ONE_WORD),
+    re.IGNORECASE,
+)
+# What a title or group may not contain: a number that is no year, or a word for a part or another edition.
+_SAYS_MORE = re.compile(
+    r"(?<![^\W_])(?:(?!(?:19|20)\d\d(?!\d))[^\W\d_]*\d+|\d+[\W_]*in[\W_]*\d+"
+    r"|omnibus|colossal|deluxe|collect(?:ors?|ion|ed)|editions?|special|limited|box ?set|artbook|guide(?:book)?"
+    r"|colou?r(?:ed)?|uncensored|censored|unofficial|fan-?made|raws?"
+    r"|gaiden|season|part|half|side|volumes?|vol|chapters?|books?|extras?|bonus|omake|preview|sample|incomplete"
+    r"|french|german|spanish|italian|portuguese|japanese|chinese|korean|russian|arabic|polish)(?![^\W_])",
+    re.IGNORECASE,
+)
+
+
+def _says_only(stem, series, *, volume=None, chapter=None):
+    """Whether a release name states this one volume or chapter of the series and nothing else but tags.
+
+    The number has to be marked ("v05", "Chapter 12") and follow the series
+    name directly; only the series' publisher or a "[Group]" may stand before
+    it. "Example Omnibus v05", "Example v05-06" and "Example c012 (v02)" say more.
+    """
+    from comicarr.app.manga.manga_parser import series_name_pattern
+    from comicarr.app.search.evaluation import without_publisher
+
+    # Dots and underscores are spaces, except in "c005.5".
+    text = re.sub(r"_|\.(?!(?<=\d\.)\d{1,3}(?!\d))", " ", stem).strip()
+    marker = r"c(?:h(?:apter)?)?" if volume is None else r"v(?:ol(?:ume)?)?"
+    names = [series_name_pattern(name) for name in (series["ComicName"], common_strings.filesafe(series["ComicName"]))]
+    stated = re.compile(
+        r"(?:(?:\[(?P<by>[^\[\]]*)\]\s*)?(?:%s)[\W_]*)?%s[\W_]*(?P<number>\d+(?:\.\d+)?)(?![^\W_])(?P<rest>.*)"
+        % ("|".join(name for name in names if name) or r"(?!)", marker),
+        re.IGNORECASE,
+    )
+    match = next(filter(None, map(stated.fullmatch, without_publisher(text, series.get("ComicPublisher")))), None)
+    if match is None:
+        return False
+    number, rest = match["number"], match["rest"]
+    if volume is None:
+        same = float(number) == chapter
+    else:
+        same = normalize_volume_number(number) == volume
+        if len(number) > 1:
+            # "v05 (v2)" is a corrected release of volume 5.
+            rest = re.sub(r"[(\[]v[2-4][)\]]", " ", rest, count=1, flags=re.IGNORECASE)
+    after = _AFTER_NUMBER.fullmatch(rest)
+    if not same or after is None:
+        return False
+    return not any(_SAYS_MORE.search(text or "") for text in (match["by"], *after.groups()))
+
+
+def _manga_library_name(series, series_issues, filename, *, volume=None, chapter=None):
+    """``<Series> v05`` or ``<Series> c012`` for a matched manga file.
+
+    ``filename`` comes back unchanged when the new name would be hidden, lack
+    letters of the series name, or not be read as the same number by a rescan.
+    """
+    from comicarr.app.manga.parse import parse_in_series_context
+
+    if volume is not None:
+        token = "v%s" % volume.zfill(2)
+    else:
+        whole, _, part = ("%g" % chapter).partition(".")
+        token = "c%s%s" % (whole.zfill(3), "." + part if part else "")
+    series_name = series["ComicName"]
+    safe_name = common_strings.filesafe(series_name)
+    if safe_name.startswith(".") or sum(map(str.isalnum, safe_name)) != sum(map(str.isalnum, series_name)):
+        return filename
+    name = "%s %s%s" % (safe_name, token, os.path.splitext(filename)[1])
+    if getattr(runtime.current().config, "LOWERCASE_FILENAMES", False) is True:
+        name = name.lower()
+    read = parse_in_series_context(name, series=series, filenames=[name], series_name=series_name, issues=series_issues)
+    if read is None or read["chapter_number"] != chapter or normalize_volume_number(read["volume_number"]) != volume:
+        return filename
+    return name
+
+
+_NUMBER = re.compile(
+    r"[\s._-]+(?:(?:v|vol|volume|c|ch|chapter)[\s._-]*\d+(?:\.\d+)?(?![^\W_])|\d+(?:\.\d+)?$)", re.IGNORECASE
+)
+_LONGEST_NAME = 255  # bytes, on every common file system
+
+
+def _another_name(filename, number):
+    """``filename`` with "(another file)" added.
+
+    What makes it too long is cut from the text in front of the first volume or
+    chapter number, or from the end if that text is shorter than the cut.
+    """
+    stem, ext = os.path.splitext(filename)
+    end = " (another file%s)%s" % (" %d" % number if number > 1 else "", ext)
+    room = _LONGEST_NAME - len(os.fsencode(end))
+    given = _NUMBER.search(stem)
+    front, rest = (stem[: given.start()], stem[given.start() :]) if given else (stem, "")
+    if len(os.fsencode(stem)) - room >= len(os.fsencode(front)):
+        front, rest = stem, ""
+    kept = os.fsencode(front)[: room - len(os.fsencode(rest))]
+    return kept.decode("utf-8", "ignore") + rest + end
+
+
+def _same_book(left, right):
+    """Whether ``right`` holds the same pages as ``left`` and none is damaged, or is identical if no pages can be read."""
+
+    def pages(archive):
+        return sorted(
+            (i.filename, i.CRC, i.file_size)
+            for i in archive.infolist()
+            if not i.is_dir() and os.path.basename(i.filename).lower() != "comicinfo.xml"
+        )
+
+    try:
+        with zipfile.ZipFile(left) as one, zipfile.ZipFile(right) as other:
+            found = pages(one)
+            if found:
+                # The list of pages says nothing about their data, so read it.
+                return found == pages(other) and other.testzip() is None
+    except Exception as e:  # zipfile raises many kinds for a file it cannot read
+        logger.fdebug("[MANGA] Comparing whole files, not pages: %s" % e)
+    return filecmp.cmp(left, right, shallow=False)
+
+
 def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
     """Post-process a downloaded manga release for ``run.context.comic_id``.
 
@@ -2059,6 +2212,7 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
     matched_issueids = []
     from comicarr.app.manga.parse import parse_in_series_context
 
+    rename_files = getattr(runtime.current().config, "RENAME_FILES", False) is True
     sibling_names = [os.path.basename(path) for path in manga_files]
     series_issues = db.select_all(select(issues).where(issues.c.ComicID == comic_id))
     reconcile = PostProcessReconcileStage(totals=deps.totals, foundsearch=deps.foundsearch)
@@ -2129,16 +2283,32 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps):
                 os.path.splitext(filename)[1],
             )
 
-        dst = os.path.join(series_folder, filename)
-
+        dst = wanted = os.path.join(series_folder, filename)
+        if rename_files:
+            number = {"volume": volume_number, "chapter": parsed["chapter_number"] if parsed is not None else None}
+            if (
+                parsed is not None
+                and (volume_number is not None or (matching is not None and number["chapter"] is not None))
+                # A file already in the series folder keeps its name.
+                and not is_path_within_allowed_dirs(pre_tag_path, [series_folder])
+                and _says_only(os.path.splitext(os.path.basename(pre_tag_path))[0], comicnzb, **number)
+            ):
+                wanted = os.path.join(series_folder, _manga_library_name(comicnzb, series_issues, filename, **number))
         try:
-            placement = deps.place(filepath, dst, Purpose.SERIES, on_existing=OnExisting.DISPLACE)
+            # A file imported from its own place in the library is replaced, by itself with new tags.
+            if rename_files and os.path.realpath(pre_tag_path) != os.path.realpath(dst):
+                names = [os.path.basename(wanted), filename, *(_another_name(filename, n) for n in range(1, 100))]
+                dst, placed = place_under_free_name(filepath, series_folder, names, same_book=_same_book)
+                filename = os.path.basename(dst)
+            else:
+                placement = deps.place(filepath, dst, Purpose.SERIES, on_existing=OnExisting.DISPLACE)
+                placed = placement.outcome is not Outcome.ALREADY_PLACED
         except Exception as e:
             run.log_placement_failure("place", filepath, dst, e)
             run.narrate("Failed to move/copy manga file: %s" % filename)
             continue
 
-        if placement.outcome is Outcome.ALREADY_PLACED:
+        if not placed:
             logger.fdebug("%s Manga file already placed, skipping placement: %s" % (module, filename))
         else:
             logger.info("%s Placed manga file: %s -> %s" % (module, filename, series_folder))

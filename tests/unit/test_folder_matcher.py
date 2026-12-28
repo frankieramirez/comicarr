@@ -933,3 +933,23 @@ def test_the_latest_date_of_a_series(newest_issue, series, expected):
     from comicarr.app.downloads.postprocess_match import latest_series_date
 
     assert latest_series_date(newest_issue, series) == expected
+
+
+@pytest.mark.parametrize("year", ["2026", "2025", "2024"])
+def test_a_manga_volume_matches_whatever_year_its_release_names(tmp_path, year):
+    """#1851: a 2026 digital release of a volume dated May 2025 was refused as the wrong series."""
+    _manga_series(tmp_path, name="Moon Garden", dynamic_name="moongarden")
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            issues.update().values(
+                Issue_Number="7",
+                Int_IssueNumber=7000,
+                ChapterNumber=None,
+                IssueDate="2025-05-02",
+                ReleaseDate="2025-05-02",
+                DigitalDate=None,
+            )
+        )
+    path = _download(tmp_path, "Moon Garden v07 (%s) (Digital) (Group).cbz" % year)
+
+    assert [match[2] for match in _scan(path.parent)["library"]] == ["7"]

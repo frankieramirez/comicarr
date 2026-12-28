@@ -430,7 +430,8 @@ def _try_reset_terminal_attempt(conn, key, stage, new_rank, upd_values):
     legitimately supersedes the closed attempt — reset the row.
 
     Supersedable means a terminal `failed` row, a `manual_review` row an
-    operator has already resolved, or a `post_processed` row whose issue is
+    operator has already resolved, a `cancelled` row (for RESERVED only), or a
+    `post_processed` row whose issue is
     no longer in the library (Status is not Downloaded/Archived, or the
     verified file is gone). See ``_SUPERSEDABLE_TERMINALS`` for the failed /
     manual_review split; an unresolved manual_review row is left terminal on
@@ -471,7 +472,7 @@ def _try_reset_terminal_attempt(conn, key, stage, new_rank, upd_values):
     reset = conn.execute(
         update(pipeline_journal)
         .where(pipeline_journal.c.release_key == key)
-        .where(_supersedable_terminal_predicate(allow_post_processed=allow_post_processed))
+        .where(_supersedable_terminal_predicate(stage, allow_post_processed=allow_post_processed))
         .values(fail_reason=None, status=None, hash=None, **upd_values)
     )
     if reset.rowcount:
@@ -483,8 +484,8 @@ def _try_reset_terminal_attempt(conn, key, stage, new_rank, upd_values):
     return False
 
 
-def _supersedable_terminal_predicate(*, allow_post_processed=False):
-    """SQL for "this terminal row may be superseded by a fresh re-snatch"."""
+def _supersedable_terminal_predicate(stage, *, allow_post_processed=False):
+    """SQL for "this terminal row may be superseded by a fresh ``stage`` write"."""
 
     clauses = [
         pipeline_journal.c.stage == FAILED,
@@ -493,6 +494,10 @@ def _supersedable_terminal_predicate(*, allow_post_processed=False):
             pipeline_journal.c.status.in_(RESOLVED_STATUSES),
         ),
     ]
+    if stage == RESERVED:
+        # A new grab reserves first. A late SNATCHED belongs to the grab that
+        # was stopped while it was being sent, and must not revive it.
+        clauses.append(pipeline_journal.c.stage == CANCELLED)
     if allow_post_processed:
         clauses.append(pipeline_journal.c.stage == POST_PROCESSED)
     return or_(*clauses)
@@ -553,7 +558,7 @@ def _library_holds_issue(conn, issueid):
     )
 
 
-def _is_supersedable_terminal(mapping, *, conn=None):
+def _is_supersedable_terminal(mapping, new_stage, *, conn=None):
     """Python mirror of :func:`_supersedable_terminal_predicate`."""
 
     stage = mapping.get("stage")
@@ -561,6 +566,8 @@ def _is_supersedable_terminal(mapping, *, conn=None):
         return True
     if stage == MANUAL_REVIEW and mapping.get("status") in RESOLVED_STATUSES:
         return True
+    if stage == CANCELLED:
+        return new_stage == RESERVED
     if stage == POST_PROCESSED:
         if conn is None:
             return False
@@ -582,7 +589,7 @@ def _apply_transition(conn, key, stage, new_rank, fields, payload, when, only_at
     )
     new_attempt = (
         existing_row is not None
-        and _is_supersedable_terminal(existing_row._mapping, conn=conn)
+        and _is_supersedable_terminal(existing_row._mapping, stage, conn=conn)
         and stage in _RESNATCH_STAGES
     )
     if new_attempt:

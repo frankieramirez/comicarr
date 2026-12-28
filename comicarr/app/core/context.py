@@ -170,6 +170,9 @@ class AppContext:
     # Path -> (size and times, page count) of the archives an OPDS feed listed
     # (opds/router.py, _pse_count).
     opds_page_counts: dict = field(default_factory=dict)
+    # (path, size, modified time) -> the unpacked pages of a solid rar that is
+    # being read (opds/solid_pages.py).
+    opds_solid_comics: dict = field(default_factory=dict)
     pack_issueids_dont_queue: dict = field(default_factory=dict)
     folder_cache: object = None
     check_folder_cache: object = None
