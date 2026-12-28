@@ -36,13 +36,7 @@ from comicarr.app.common import series_kind
 from comicarr.app.common.library_roots import library_scan_dir
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import comics
-from comicarr.app.imports.scanutil import (
-    COMIC_EXTENSIONS,
-    find_best_match,
-    find_existing_series,
-    index_series_titles,
-    split_trailing_year,
-)
+from comicarr.app.imports.scanutil import COMIC_EXTENSIONS, find_best_match, normalize_title
 from comicarr.app.series.add import queue_library_import
 from comicarr.app.series.rescan import rescan_series
 
@@ -253,10 +247,39 @@ def _load_existing_series():
                 comics.c.ComicYear,
                 comics.c.ComicLocation,
             ).where(series_kind.comic_sql_clause(comics.c.ComicID, comics.c.ContentType, comics.c.ContentKindSetBy))
-            existing = index_series_titles(dict(row._mapping) for row in conn.execute(stmt))
+            for row in conn.execute(stmt):
+                row_dict = dict(row._mapping)
+                for name in (
+                    row_dict.get("ComicName", ""),
+                    row_dict.get("ComicSortName", ""),
+                    row_dict.get("DynamicComicName", ""),
+                ):
+                    normalized_name = normalize_title(name) if name else ""
+                    if not normalized_name:
+                        continue
+                    candidates = existing.setdefault(normalized_name, [])
+                    if not any(candidate["ComicID"] == row_dict["ComicID"] for candidate in candidates):
+                        candidates.append(row_dict)
     except Exception as e:
         logger.error("[COMIC-SCAN] Error loading existing series: %s" % e)
     return existing
+
+
+def _split_trailing_year(series_name):
+    """Return a folder's display title and optional trailing series year."""
+    match = re.match(r"^(?P<title>.+?)\s*\((?P<year>\d{4})\)\s*$", series_name)
+    if not match:
+        return series_name, None
+    return match.group("title").strip(), match.group("year")
+
+
+def _find_existing_series(series_name, existing_series):
+    """Return one unambiguous existing series for a scanned folder name."""
+    title, folder_year = _split_trailing_year(series_name)
+    candidates = existing_series.get(normalize_title(title), [])
+    if folder_year:
+        candidates = [candidate for candidate in candidates if str(candidate.get("ComicYear") or "") == folder_year]
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def _series_directory(files):
@@ -298,7 +321,7 @@ def _match_series(series_name, files, existing_series):
         "match": None,
     }
 
-    existing = find_existing_series(series_name, existing_series)
+    existing = _find_existing_series(series_name, existing_series)
     if existing:
         _reconcile_existing_series(existing, files)
         result["already_in_library"] = True
@@ -309,7 +332,7 @@ def _match_series(series_name, files, existing_series):
 
     # A "Series (2016)" folder searches ComicVine for "Series"; the year
     # then picks between volumes that share the title.
-    search_title, folder_year = split_trailing_year(series_name)
+    search_title, folder_year = _split_trailing_year(series_name)
     logger.info("[COMIC-SCAN] Searching ComicVine for: %s" % search_title)
     try:
         search_results = mb.findComic(

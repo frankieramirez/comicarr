@@ -7,9 +7,8 @@
 #  the Free Software Foundation, either version 3 of the License, or
 #  (at your option) any later version.
 
-"""A manga scan recognizes the series the library already holds, on real folders and rows."""
+"""A manga scan does not look up a folder that a series in the library already uses."""
 
-import unicodedata
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -17,9 +16,8 @@ import pytest
 from sqlalchemy import create_engine, event, select
 
 from comicarr.app.core import runtime
-from comicarr.app.core.tables import comics, issues, manga_volumes, metadata
+from comicarr.app.core.tables import comics, issues, metadata
 from comicarr.app.manga import mangasync
-from comicarr.app.series.rescan import rescan_series
 
 
 @pytest.fixture
@@ -38,246 +36,118 @@ def library(monkeypatch, tmp_path):
     return SimpleNamespace(engine=engine, root=root, search=search)
 
 
-def _series(library, comic_id, name, year, location, chapters=(), **columns):
+def _series(library, comic_id, name, year, location, **columns):
+    """Add a series with one Wanted chapter."""
+    row = {"ComicID": comic_id, "ComicName": name, "ComicYear": year, "ContentType": "manga", "Status": "Active"}
     with library.engine.begin() as conn:
+        conn.execute(comics.insert(), {**row, "ComicLocation": location and str(location), **columns})
         conn.execute(
-            comics.insert(),
-            {
-                "ComicID": comic_id,
-                "ComicName": name,
-                "ComicSortName": name,
-                "ComicYear": year,
-                "ComicLocation": None if location is None else str(location),
-                "ContentType": "manga",
-                "Status": "Active",
-                **columns,
-            },
+            issues.insert(),
+            {"IssueID": "%s-1" % comic_id, "ComicID": comic_id, "ChapterNumber": "1", "Status": "Wanted"},
         )
-        for number, status, stored in chapters:
-            conn.execute(
-                issues.insert(),
-                {
-                    "IssueID": "%s-%s" % (comic_id, number),
-                    "ComicID": comic_id,
-                    "Issue_Number": str(number),
-                    "ChapterNumber": str(number),
-                    "Status": status,
-                    "Location": stored,
-                },
-            )
 
 
-def _files(folder, *names):
+def _folder(library, name, file="Chapter 1.cbz"):
+    folder = library.root / name
     folder.mkdir(parents=True, exist_ok=True)
-    for name in names:
-        (folder / name).write_bytes(b"x")
+    (folder / file).write_bytes(b"x")
     return folder
-
-
-def _statuses(library, comic_id):
-    with library.engine.connect() as conn:
-        return dict(
-            conn.execute(select(issues.c.ChapterNumber, issues.c.Status).where(issues.c.ComicID == comic_id)).fetchall()
-        )
 
 
 def _rows(library):
     with library.engine.connect() as conn:
-        return {
-            table.name: [
-                {key: value for key, value in row.items() if key != "updated_at"}
-                for row in conn.execute(select(table).order_by(*table.primary_key.columns)).mappings()
-            ]
-            for table in (comics, issues, manga_volumes)
-        }
+        return [
+            [tuple(row) for row in conn.execute(select(table).order_by(*table.primary_key.columns))]
+            for table in metadata.sorted_tables
+        ]
 
 
-def test_default_folder_names_are_recognized_without_a_provider_search(library):
+def _looked_up(library):
+    """Scan, prove that nothing was written, and return the folders that were searched for."""
+    before = _rows(library)
+    result = mangasync.mangaScan()
+    assert _rows(library) == before
+    assert result["status"] == "completed"
+    assert result["errors"] == []
+    searched = sorted(call.args[0] for call in library.search.call_args_list)
+    # What was not searched for is not listed for review either.
+    assert sorted(entry["series_name"] for entry in result["scan_results"]) == searched
+    return searched
+
+
+def test_stored_folders_are_not_looked_up_again(library):
     for index in range(20):
-        folder = _files(library.root / ("Title %d (2020)" % index), "Title %d c001.cbz" % index)
-        _series(library, "md-%d" % index, "Title %d" % index, "2020", folder, [(1, "Wanted", None)])
-    reads = []
-    event.listen(
-        library.engine,
-        "before_cursor_execute",
-        lambda _conn, _cursor, statement, *_rest: reads.append(statement) if "ComicSortName" in statement else None,
-    )
+        _series(library, "md-%d" % index, "Title %d" % index, "2020", _folder(library, "Title %d (2020)" % index))
+    _folder(library, "New Title (2021)")
 
-    result = mangasync.mangaScan()
-
-    assert result["existing_updated"] == 20
-    assert result["chapters_marked_downloaded"] == 20
-    assert result["scan_results"] == result["errors"] == []
-    library.search.assert_not_called()
-    # The whole library is read once, not once per folder.
-    assert sum("WHERE" in statement and '"ComicID" = ' not in statement for statement in reads) == 1
+    assert _looked_up(library) == ["New Title (2021)"]
 
 
-def test_scan_writes_what_a_series_rescan_writes(library):
-    folder = _files(
-        library.root / "Area 51 (2020)",
-        "Area 51 c001.cbz",
-        "Area 51 c002.cbz",
-        "Area 51 c003.cbz",
-        "Area 51 c004.cbz",
-        "Area 51 c005.cbz",
-        "Area 51 v02.cbz",
-        "Area 51 v02 (Digital).cbz",
-    )
-    chapters = [
-        (1, "Wanted", None),
-        (2, "Skipped", None),
-        (3, "Downloaded", "Area 51 c003.cbz"),
-        (4, "Archived", None),
-        (5, "Downloaded", "Area 51 c005 renamed.cbz"),
-        (6, "Wanted", None),
-        (7, "Skipped", None),
-        (8, "Ignored", None),
-        (9, "Archived", None),
-        (10, "Downloaded", "Area 51 c010.cbz"),
-        (11, "Snatched", None),
-        (12, "Downloaded", "Area 51 v02 (Digital).cbz"),
-    ]
-    _series(library, "md-area", "Area 51", "2020", folder, chapters, Status="Paused")
-    before = _rows(library)
+def test_the_folder_decides_and_not_the_name(library):
+    renamed = _folder(library, "Kokaku Kidotai (1991)")
+    _series(library, "md-gits", "Ghost in the Shell", "1991", "%s/" % renamed)
+    _series(library, "md-new", "Monster", "2020", _folder(library, "Monster (2020)"))
+    _folder(library, "Monster (1994)")
 
-    mangasync.mangaScan()
-    scanned = _rows(library)
-
-    states = _statuses(library, "md-area")
-    # Only a chapter whose file is in the folder becomes Downloaded.
-    assert [states[str(number)] for number in range(1, 6)] == ["Downloaded"] * 5
-    # Without a file, every state stays, including Downloaded.
-    assert [states[str(number)] for number in range(6, 12)] == [
-        "Wanted",
-        "Skipped",
-        "Ignored",
-        "Archived",
-        "Downloaded",
-        "Snatched",
-    ]
-    # An older rescan stored the volume file on chapter 12: the volume holds it now.
-    assert states["12"] == "Skipped"
-    assert [(row["VolumeNumber"], row["Status"]) for row in scanned["manga_volumes"]] == [("2", "Downloaded")]
-    assert scanned["comics"][0]["Status"] == "Paused"
-    changed = {key for key, value in scanned["comics"][0].items() if value != before["comics"][0][key]}
-    assert changed == {"Have"}
-
-    # The same library, put back and rescanned from the series page instead.
-    with library.engine.begin() as conn:
-        for table in (manga_volumes, issues, comics):
-            conn.execute(table.delete())
-        for table in (comics, issues):
-            conn.execute(table.insert(), before[table.name])
-    rescan_series("md-area")
-    assert _rows(library) == scanned
+    assert _looked_up(library) == ["Monster (1994)"]
 
 
-def test_folder_year_does_not_change_how_files_are_read(library):
-    """The number in the series name is no chapter, also when the folder adds the year."""
-    folder = _files(library.root / "Area C 5 (2020)", "Area C 5 v02.cbz")
-    _series(library, "4050", "Area C 5", "2020", folder, MonitorMode="volumes")
-    with library.engine.begin() as conn:
-        conn.execute(issues.insert(), {"IssueID": "1", "ComicID": "4050", "Issue_Number": "2", "Status": "Wanted"})
+@pytest.mark.parametrize(
+    "stored, scanned",
+    [
+        ("Title (2020)", "Title (2005)"),
+        ("Title (2020)", "Title (2020) [Deluxe]"),
+        ("Title (2020)", "title (2020)"),
+        ("Title (2020)", "Title (2020)/../Title 2 (2020)"),
+        ("Moved/Title (2020)", "Title (2020)"),
+        ("Shueisha/Title (2020)", "Shueisha/Title (2020)"),
+        ("", "Title (2020)"),
+        (None, "Title (2020)"),
+    ],
+)
+def test_any_other_folder_is_looked_up_as_before(library, stored, scanned):
+    folder = _folder(library, scanned).resolve().relative_to(library.root.resolve())
+    _series(library, "md-title", "Title", "2020", None if stored is None else library.root / stored)
 
-    mangasync.mangaScan()
-
-    issue = _rows(library)["issues"][0]
-    assert (issue["Status"], issue["Location"]) == ("Downloaded", "Area C 5 v02.cbz")
-
-
-def test_folder_decides_between_series_that_share_a_title(library):
-    old = _files(library.root / "Monster (1994)", "Monster c001.cbz")
-    new = _files(library.root / "Monster (2020)", "Monster c002.cbz")
-    chapters = [(1, "Wanted", None), (2, "Wanted", None)]
-    _series(library, "md-new", "Monster", "2020", new, chapters)
-    _series(library, "md-old", "Monster", "1994", old, chapters)
-    # Neither series is stored here, and the title alone cannot pick one.
-    _files(library.root / "Monster", "Monster c001.cbz")
-
-    result = mangasync.mangaScan()
-
-    assert _statuses(library, "md-old") == {"1": "Downloaded", "2": "Wanted"}
-    assert _statuses(library, "md-new") == {"1": "Wanted", "2": "Downloaded"}
-    assert [entry["series_name"] for entry in result["scan_results"]] == ["Monster"]
+    assert _looked_up(library) == [folder.parts[0]]
 
 
-def test_renamed_series_is_recognized_by_its_folder(library):
-    folder = _files(library.root / "Kokaku Kidotai (1991)", "Chapter 1.cbz")
-    _series(library, "md-gits", "Ghost in the Shell", "1991", "%s/" % folder, [(1, "Wanted", None)])
+@pytest.mark.parametrize("columns", [{"ContentType": "comic"}, {"Status": "Loading"}, {"Status": None}])
+def test_comics_and_unfinished_adds_are_looked_up_as_before(library, columns):
+    _series(library, "4050", "Title", "2020", _folder(library, "Title (2020)"), **columns)
 
-    assert mangasync.mangaScan()["existing_updated"] == 1
-    assert _statuses(library, "md-gits") == {"1": "Downloaded"}
-
-
-def test_library_stored_through_a_symlinked_root_is_recognized(library, tmp_path):
-    _files(library.root / "Kokaku Kidotai (1991)", "Chapter 1.cbz")
-    link = tmp_path / "link"
-    link.symlink_to(library.root, target_is_directory=True)
-    _series(library, "md-gits", "Ghost in the Shell", "1991", link / "Kokaku Kidotai (1991)", [(1, "Wanted", None)])
-
-    assert mangasync.mangaScan()["existing_updated"] == 1
-    assert _statuses(library, "md-gits") == {"1": "Downloaded"}
+    assert _looked_up(library) == ["Title (2020)"]
 
 
-@pytest.mark.parametrize("stored_exists", [False, True])
-def test_same_title_and_year_in_another_folder_is_known_but_marks_nothing(library, tmp_path, stored_exists):
-    """A file outside the series folder must not turn a Wanted chapter into one the library cannot open."""
-    stored = tmp_path / "elsewhere" / "Title (2020)"
-    if stored_exists:
-        stored.mkdir(parents=True)
-    _files(library.root / "Title (2020)", "Title c001.cbz")
-    _series(library, "md-title", "Title", "2020", stored, [(1, "Wanted", None)])
-    before = _rows(library)
+def test_database_that_ignores_capitals_does_not_mix_up_two_folders(library):
+    """MySQL compares text without case by default."""
+    _folder(library, "TITLE (2020)")
+    _series(library, "md-title", "Title", "2020", library.root / "Title (2020)")
+    loosened = []
 
-    result = mangasync.mangaScan()
+    def ignore_case(_conn, _cursor, statement, parameters, *_rest):
+        if '"ComicLocation" IN' in statement:
+            loosened.append(statement)
+            statement = statement.replace('"ComicLocation" IN', '"ComicLocation" COLLATE NOCASE IN')
+        return statement, parameters
 
-    assert result["existing_updated"] == 1
-    assert result["scan_results"] == []
-    assert _rows(library) == before
-    library.search.assert_not_called()
+    event.listen(library.engine, "before_cursor_execute", ignore_case, retval=True)
 
-
-def test_decomposed_folder_name_is_recognized(library):
-    name = "Pok\u00e9mon Adventures (1997)"
-    _files(library.root / unicodedata.normalize("NFD", name), "Chapter 1.cbz")
-    _series(library, "md-pokemon", "Pok\u00e9mon Adventures", "1997", library.root / name, [(1, "Wanted", None)])
-
-    assert mangasync.mangaScan()["existing_updated"] == 1
-    library.search.assert_not_called()
+    assert _looked_up(library) == ["TITLE (2020)"]
+    assert loosened
 
 
-def test_other_year_and_comics_are_not_taken_for_the_series(library):
-    _files(library.root / "Title (2005)", "Title c001.cbz")
-    _series(library, "md-title", "Title", "2020", library.root / "Title (2020)", [(1, "Wanted", None)])
-    comic_folder = _files(library.root / "Hero (2011)", "Hero 001.cbz")
-    _series(library, "4050", "Hero", "2011", comic_folder, [(1, "Wanted", None)], ContentType="comic")
-    before = _rows(library)
-
-    result = mangasync.mangaScan()
-
-    assert result["existing_updated"] == 0
-    assert {entry["series_name"] for entry in result["scan_results"]} == {"Title (2005)", "Hero (2011)"}
-    assert _rows(library) == before
-
-
-def test_loose_files_in_the_scan_root_do_not_claim_a_series_folder(library):
-    _series(library, "md-1", "Another Name", "2020", library.root / "Title", [(1, "Wanted", None)])
+def test_loose_file_named_like_a_stored_folder_is_looked_up_as_before(library):
+    _series(library, "md-1", "Another Name", "2020", _folder(library, "Title"))
     (library.root / "Title c001.cbz").write_bytes(b"x")
 
-    assert mangasync.mangaScan()["existing_updated"] == 0
-    assert _statuses(library, "md-1") == {"1": "Wanted"}
+    assert _looked_up(library) == ["Title"]
 
 
-def test_scan_parses_each_folder_once(library, monkeypatch):
-    names = ["Title c%03d.cbz" % number for number in range(30)]
-    folder = _files(library.root / "Title (2020)", *names)
-    _series(library, "md-title", "Title", "2020", folder)
-    from comicarr.app.manga import parse
+def test_folder_named_exactly_like_its_series_still_updates_its_chapters(library):
+    _series(library, "md-title", "Title", "2020", _folder(library, "Title"))
 
-    counted = MagicMock(side_effect=parse.collect_folder_bare_numbers)
-    monkeypatch.setattr(parse, "collect_folder_bare_numbers", counted)
+    result = mangasync.mangaScan()
 
-    mangasync.mangaScan()
-
-    assert counted.call_count == 1
+    assert (result["existing_updated"], result["chapters_marked_downloaded"]) == (1, 1)
+    library.search.assert_not_called()

@@ -18,7 +18,7 @@
 """
 Shared utilities for library scanners (comicsync, mangasync, importinbox).
 
-Provides fuzzy title matching, library title lookup, name normalization, and common constants
+Provides fuzzy title matching, name normalization, and common constants
 used across all scan modules.
 """
 
@@ -128,34 +128,3 @@ def find_best_match(search_name, results, name_key="name", alt_titles_key="alt_t
                 best_match = result
 
     return best_match, best_score
-
-
-def index_series_titles(rows):
-    """Index library series rows by their normalized display names."""
-    titles = {}
-    for row in rows:
-        for name in (row.get("ComicName"), row.get("ComicSortName"), row.get("DynamicComicName")):
-            normalized_name = normalize_title(name) if name else ""
-            if not normalized_name:
-                continue
-            candidates = titles.setdefault(normalized_name, [])
-            if not any(candidate["ComicID"] == row["ComicID"] for candidate in candidates):
-                candidates.append(row)
-    return titles
-
-
-def split_trailing_year(series_name):
-    """Return a folder's display title and optional trailing series year."""
-    match = re.match(r"^(?P<title>.+?)\s*\((?P<year>\d{4})\)\s*$", series_name)
-    if not match:
-        return series_name, None
-    return match.group("title").strip(), match.group("year")
-
-
-def find_existing_series(series_name, existing_series):
-    """Return one unambiguous existing series for a scanned folder name."""
-    title, folder_year = split_trailing_year(series_name)
-    candidates = existing_series.get(normalize_title(title), [])
-    if folder_year:
-        candidates = [candidate for candidate in candidates if str(candidate.get("ComicYear") or "") == folder_year]
-    return candidates[0] if len(candidates) == 1 else None

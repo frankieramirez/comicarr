@@ -27,7 +27,6 @@ import re
 import threading
 import time
 import traceback
-import unicodedata
 
 from sqlalchemy import select
 
@@ -35,14 +34,9 @@ from comicarr.app.common import series_kind
 from comicarr.app.common.library_roots import library_scan_dir
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import comics, issues
-from comicarr.app.imports.scanutil import (
-    COMIC_EXTENSIONS,
-    find_best_match,
-    find_existing_series,
-    index_series_titles,
-)
+from comicarr.app.imports.scanutil import COMIC_EXTENSIONS, find_best_match
 from comicarr.app.manga.manga_parser import parse_manga_filename
-from comicarr.app.manga.rescan import mark_parsed_files_downloaded, parse_folder_files
+from comicarr.app.manga.parse import parse_in_series_context
 from comicarr.app.series.add import queue_library_import
 
 MANGA_SCAN_STATUS = None
@@ -133,17 +127,18 @@ def mangaScan(scan_dir=None, queue=None):
         results["series_found"] = len(series_map)
         logger.info("[MANGA-SCAN] Found %d series directories" % len(series_map))
 
-        library = _load_library()
-
         for series_name, files in series_map.items():
             MANGA_SCAN_PROGRESS["current_series"] = series_name
 
             try:
-                existing_result = _check_existing_series(series_name, files, manga_dir, library)
+                existing_result = _check_existing_series(series_name, files)
                 if existing_result:
                     results["existing_updated"] += 1
                     results["chapters_marked_downloaded"] += existing_result.get("chapters_downloaded", 0)
                     MANGA_SCAN_PROGRESS["series_imported"] += 1
+                elif _is_library_folder(series_name, files, manga_dir):
+                    # Only the lookup is skipped: refreshing the series is what reads its files.
+                    logger.info("[MANGA-SCAN] Folder '%s' already belongs to a series in the library" % series_name)
                 else:
                     match_result = _match_series(series_name, files)
                     results["scan_results"].append(match_result)
@@ -228,6 +223,24 @@ def _collect_series_files(manga_dir):
     return series_map
 
 
+def _reparse_series_files(series_name, files, series=None, issues=None):
+    """Re-parse a folder with the series BareNumberMode and sibling counts."""
+    names = [os.path.basename(path) for path, _ignored in files]
+    return [
+        (
+            path,
+            parse_in_series_context(
+                os.path.basename(path),
+                series=series,
+                filenames=names,
+                series_name=series_name,
+                issues=issues,
+            ),
+        )
+        for path, _ignored in files
+    ]
+
+
 def _guess_series_from_filename(filename):
     """Extract a series name from a filename when no directory context is available."""
     name = os.path.splitext(filename)[0]
@@ -240,104 +253,53 @@ def _find_best_match(series_name, results):
     return find_best_match(series_name, results)
 
 
-def _load_library():
-    """Manga series already in the library, indexed by folder, name and title."""
-    stmt = select(
-        comics.c.ComicID,
-        comics.c.ComicName,
-        comics.c.ComicSortName,
-        comics.c.DynamicComicName,
-        comics.c.ComicYear,
-        comics.c.ComicLocation,
-    ).where(series_kind.manga_sql_clause(comics.c.ComicID, comics.c.ContentType, comics.c.ContentKindSetBy))
-    with db.get_engine().connect() as conn:
-        rows = [dict(row._mapping) for row in conn.execute(stmt)]
-
-    folders = {}
-    names = {}
-    real_parents = {}
-    for row in rows:
-        if row.get("ComicLocation"):
-            folders.setdefault(_folder_key(row["ComicLocation"], real_parents), row)
-        names.setdefault(row.get("ComicName"), []).append(row)
-    return {"folders": folders, "names": names, "titles": index_series_titles(rows), "real_parents": real_parents}
-
-
-def _folder_key(folder, real_parents):
-    """A spelling of ``folder`` that ignores trailing slashes and a symlinked library root.
-
-    Only the parent is resolved, once per parent: resolving every series
-    folder costs a round trip each on a network share.
-    """
-    parent, name = os.path.split(os.path.normpath(folder))
-    if parent not in real_parents:
-        real_parents[parent] = os.path.realpath(parent)
-    return os.path.normcase(os.path.join(real_parents[parent], name))
-
-
-def _is_same_folder(stored, folder):
-    try:
-        return bool(stored) and os.path.samefile(stored, folder)
-    except OSError:
-        return False
-
-
-def _find_owned_series(series_name, files, manga_dir, library):
-    """Return ``(series row, whether to mark its chapters)`` for a scanned folder.
-
-    A folder that only shares its title with a series is known, but its files
-    are not where the library reads that series, so they own no chapter.
-    """
-    scan_root = os.path.normpath(manga_dir)
-    folder = None
-    # Loose files in the scan root are grouped by the name in the file, not by a folder.
-    if any(os.path.normpath(os.path.dirname(path)) != scan_root for path, _parsed in files):
-        folder = os.path.join(scan_root, series_name)
-        owned = library["folders"].get(_folder_key(folder, library["real_parents"]))
-        if owned:
-            return owned, True
-
-    named = library["names"].get(series_name, ())
-    if len(named) == 1:
-        return named[0], True
-
-    if folder:
-        # Some file systems spell accents decomposed; the library stores them composed.
-        owned = find_existing_series(unicodedata.normalize("NFC", series_name), library["titles"])
-        if owned:
-            return owned, _is_same_folder(owned.get("ComicLocation"), folder)
-    return None, False
-
-
-def _check_existing_series(series_name, files, manga_dir, library):
+def _check_existing_series(series_name, files):
     """Check if a manga series already exists in the library.
 
     If it does, auto-mark chapters as downloaded.
     Returns result dict if series exists, None otherwise.
     """
-    owned, mark = _find_owned_series(series_name, files, manga_dir, library)
-    if not owned:
-        return None
-    comic_id = owned["ComicID"]
-    if not mark:
-        logger.info(
-            "[MANGA-SCAN] Series '%s' already in library at %s, leaving its chapter statuses alone"
-            % (series_name, owned.get("ComicLocation"))
-        )
-        return {"chapters_downloaded": 0, "comic_id": comic_id}
-
     with db.get_engine().connect() as conn:
-        existing = next(
-            (dict(row._mapping) for row in conn.execute(select(comics).where(comics.c.ComicID == comic_id))), None
+        stmt = select(comics).where(
+            comics.c.ComicName == series_name,
+            series_kind.manga_sql_clause(comics.c.ComicID, comics.c.ContentType, comics.c.ContentKindSetBy),
         )
-        if not existing:
-            return None
-        issue_rows = [dict(row._mapping) for row in conn.execute(select(issues).where(issues.c.ComicID == comic_id))]
+        existing = next((dict(row._mapping) for row in conn.execute(stmt)), None)
 
-    logger.info("[MANGA-SCAN] Series '%s' already in library, updating chapter statuses" % series_name)
-    # Parsed as a series rescan parses them, so that both record the same files.
-    parsed = parse_folder_files(existing, sorted(path for path, _parsed in files), issues=issue_rows)
-    return {"chapters_downloaded": _mark_chapters_downloaded(comic_id, parsed), "comic_id": comic_id}
+    if existing:
+        logger.info("[MANGA-SCAN] Series '%s' already in library, updating chapter statuses" % series_name)
+        with db.get_engine().connect() as issues_conn:
+            issue_rows = [
+                dict(row._mapping)
+                for row in issues_conn.execute(select(issues).where(issues.c.ComicID == existing["ComicID"]))
+            ]
+        files = _reparse_series_files(series_name, files, series=existing, issues=issue_rows)
+        chapters_downloaded = _mark_chapters_downloaded(existing["ComicID"], files)
+        return {"chapters_downloaded": chapters_downloaded, "comic_id": existing["ComicID"]}
+
+    return None
+
+
+def _is_library_folder(series_name, files, manga_dir):
+    """True when a manga series in the library is stored in exactly this folder.
+
+    Names are not compared, so a series with a similar title is never taken
+    for this one. Anything else is looked up as a new series.
+    """
+    root = os.path.normpath(manga_dir)
+    # Loose files in the scan root are grouped by the name in the file, not by a folder.
+    if any(os.path.normpath(os.path.dirname(path)) == root for path, _parsed in files):
+        return False
+    folder = os.path.join(root, series_name)
+    stmt = select(comics.c.ComicLocation).where(
+        comics.c.ComicLocation.in_((folder, folder + os.sep)),
+        # An add that stopped half way is offered again.
+        comics.c.Status != "Loading",
+        series_kind.manga_sql_clause(comics.c.ComicID, comics.c.ContentType, comics.c.ContentKindSetBy),
+    )
+    with db.get_engine().connect() as conn:
+        # Some databases also match other capitals or accents, which can be another folder.
+        return any(os.path.normpath(location) == folder for location in conn.execute(stmt).scalars())
 
 
 def _match_series(series_name, files):
@@ -432,6 +394,8 @@ def _match_series(series_name, files):
 
 def _mark_chapters_downloaded(comic_id, files):
     """Mark chapters as Downloaded based on files found on disk."""
+    from comicarr.app.manga.rescan import mark_parsed_files_downloaded
+
     return mark_parsed_files_downloaded(comic_id, files)
 
 

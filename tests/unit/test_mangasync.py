@@ -71,7 +71,7 @@ class TestCheckExistingSeries:
         _mock_db_engine(_mock_globals, rows=[mock_row])
 
         with patch.object(mangasync, "_mark_chapters_downloaded", return_value=5):
-            result = mangasync._check_existing_series("Bleach", [], "/manga", mangasync._load_library())
+            result = mangasync._check_existing_series("Bleach", [])
 
         assert result is not None
         assert result["chapters_downloaded"] == 5
@@ -80,7 +80,7 @@ class TestCheckExistingSeries:
     def test_new_series_returns_none(self, mangasync, _mock_globals):
         _mock_db_engine(_mock_globals, rows=[])
 
-        result = mangasync._check_existing_series("NewSeries", [], "/manga", mangasync._load_library())
+        result = mangasync._check_existing_series("NewSeries", [])
         assert result is None
 
 
@@ -137,7 +137,7 @@ class TestMangaScan:
             "NewManga": [("/manga/NewManga/v01.cbz", None)],
         }
 
-        def mock_check_existing(name, *_args):
+        def mock_check_existing(name, files):
             if name == "Bleach":
                 return {"chapters_downloaded": 3, "comic_id": "md-existing"}
             return None
