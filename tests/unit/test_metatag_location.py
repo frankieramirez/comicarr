@@ -204,6 +204,21 @@ def test_conversion_preserves_an_existing_sibling_and_reports_failure(library):
     assert set(library.folder.iterdir()) == {source, sibling}
 
 
+def test_a_file_that_keeps_its_tags_is_left_alone_and_succeeds(library, monkeypatch):
+    source = library.folder / (MATCHED + ".cbz")
+    source.write_bytes(b"original")
+    before = source.stat()
+    _add("issues", "hero-1", source.name)
+    monkeypatch.setattr(tagging, "run", lambda *a, filename, **k: filename)
+
+    assert metadata_service.manual_metatag(None, "hero-1")["success"] is True
+    after = source.stat()
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+    assert source.read_bytes() == b"original"
+    assert list(library.folder.iterdir()) == [source]
+    assert _location("issues", "hero-1") == source.name
+
+
 def test_failed_retag_does_not_truncate_the_original(library, monkeypatch):
     source = library.folder / (MATCHED + ".cbz")
     source.write_bytes(b"original")

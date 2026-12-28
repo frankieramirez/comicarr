@@ -29,6 +29,7 @@ const REASON_LEXICON = (): Record<string, string> => ({
   issue_not_found: t`the issue isn't in the library`,
   file_not_found: t`the comic file wasn't found`,
   metadata_write_failed: t`the metadata couldn't be written to the file`,
+  rar_named_cbz: t`the file is a RAR archive named .cbz — rename it to .cbr to tag it`,
   metatag_copy_failed: t`the tagged file couldn't be copied to the library`,
   cv_batch_limit: t`tagging this many issues would go over the Comic Vine batch limit`,
   nothing_to_search: t`no wanted issues to search for`,
