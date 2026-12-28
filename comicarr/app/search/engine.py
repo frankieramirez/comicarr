@@ -96,6 +96,22 @@ RATE_LIMITED_REASON = "not searched: search providers are rate limited"
 # Recorded on a queued search while every provider is blocked after an error.
 PROVIDERS_BLOCKED_REASON = "not searched: search providers are blocked for now"
 
+# Newznab error 500 is "Request limit reached". Some servers use 500 for any
+# failure, so its text has to name the limit. 501 is the limit on downloads.
+_REQUEST_LIMIT_TEXT = re.compile(
+    r"too many requests|\b(?:requests?|api|hits?|calls?|rate|quer(?:y|ies)|search(?:es)?|hourly|daily) limit\b",
+    re.IGNORECASE,
+)
+
+
+def _request_limit_reached(error):
+    """Whether an error a search was answered with says that the request limit is reached."""
+    code = str(error.get("code") or "").strip()
+    text = str(error.get("description") or "").strip()
+    if re.search(r"download|grab", text, re.IGNORECASE):
+        return False
+    return code in ("429", "500") and (not text or bool(_REQUEST_LIMIT_TEXT.search(text)))
+
 
 def _indexer_cooling_down(key, provider):
     with _indexer_cooldown_lock:
@@ -110,7 +126,7 @@ def _indexer_cooling_down(key, provider):
     return True
 
 
-def _cool_down_indexer(key, provider, retry_after):
+def _cool_down_indexer(key, provider, retry_after, cause="HTTP 429"):
     seconds = 60
     value = str(retry_after or "").strip()
     try:
@@ -127,10 +143,24 @@ def _cool_down_indexer(key, provider, retry_after):
         seconds = 60
     with _indexer_cooldown_lock:
         _indexer_cooldowns[key] = max(_indexer_cooldowns.get(key, 0), time.monotonic() + seconds)
-    logger.warn("[PROVIDER-SEARCH-DELAY][%s] Rate limited (HTTP 429); cooldown for %.0f seconds." % (provider, seconds))
-    progress.report_provider_failure(
-        provider, "rate_limited", "HTTP 429; provider cooldown for %.0f seconds." % seconds
+    logger.warn(
+        "[PROVIDER-SEARCH-DELAY][%s] Rate limited (%s); cooldown for %.0f seconds." % (provider, cause, seconds)
     )
+    progress.report_provider_failure(
+        provider, "rate_limited", "%s; provider cooldown for %.0f seconds." % (cause, seconds)
+    )
+
+
+def _request_limit_answer(key, provider, retry_after):
+    """An indexer said in the body of an HTTP 200 that its request limit is reached."""
+    cause = "Request limit reached"
+    if retry_after:
+        _cool_down_indexer(key, provider, retry_after, cause)
+        return
+    # The search delay is cooldown enough. Skipping this indexer would use up
+    # the rest of the queue, unsearched, before a daily limit resets.
+    logger.warn("[PROVIDER-SEARCH-DELAY][%s] Rate limited (%s)." % (provider, cause))
+    progress.report_provider_failure(provider, "rate_limited", "%s." % cause)
 
 
 _WANTED_SERIES = select(
@@ -1608,6 +1638,11 @@ def NZB_SEARCH(
                             logger.fdebug("No results for search query from %s" % tmpprov)
                             break
                         if verified_matches["feed"]["error"]:
+                            if _request_limit_reached(verified_matches["feed"]["error"]):
+                                _request_limit_answer(indexer_key, tmpprov, r.headers.get("Retry-After"))
+                                is_info["foundc"]["rate_limited"] = True
+                                verified_matches = "no results"
+                                break
                             logger.error(
                                 "[ERROR CODE: %s] %s"
                                 % (
