@@ -175,6 +175,36 @@ def covered_chapter_ids(comic_id, *, rows=None):
 # volume the library neither owns nor has grabbed.
 NOT_OWNED = ""
 
+# The operator does not want this volume: no search looks for it.
+IGNORED = "Ignored"
+
+
+def find_volume(identity, *, conn=None):
+    """The recorded row of one volume, or None."""
+    stmt = select(manga_volumes).where(manga_volumes.c.VolumeID == str(identity))
+    if conn is None:
+        return db.select_one(stmt)
+    row = conn.execute(stmt).fetchone()
+    return None if row is None else dict(row._mapping)
+
+
+def want_volume(identity, wanted, *, only_from_status=None, conn=None):
+    """Let the searches look for a recorded volume again, or stop them; return whether a row changed.
+
+    A volume whose file is here keeps its status either way.
+    """
+    stmt = (
+        update(manga_volumes)
+        .where(manga_volumes.c.VolumeID == str(identity), manga_volumes.c.Status.notin_(sorted(_PLACED)))
+        .values(Status=NOT_OWNED if wanted else IGNORED, updated_at=_now())
+    )
+    if only_from_status is not None:
+        stmt = stmt.where(manga_volumes.c.Status.in_(tuple(only_from_status)))
+    if conn is not None:
+        return bool(conn.execute(stmt).rowcount)
+    with db.get_engine().begin() as connection:
+        return bool(connection.execute(stmt).rowcount)
+
 
 def set_volume_end(comic_id, volume_number, last_chapter):
     """Record the chapter an operator says a volume ends at; None clears it.
@@ -309,6 +339,7 @@ def series_view(comic_id, projected_issues):
                 "rangeSource": entry["source"],
                 "owned": number in owned,
                 "inFlight": row.get("Status") == SNATCHED,
+                "ignored": row.get("Status") == IGNORED,
                 "location": row.get("Location") if number in owned else None,
             }
         )
