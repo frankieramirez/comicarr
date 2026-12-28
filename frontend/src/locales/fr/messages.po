@@ -3798,6 +3798,10 @@ msgstr "Activer Slack"
 msgid "Enable Telegram"
 msgstr "Activer Telegram"
 
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Enable torrent search"
+msgstr "Activer la recherche de torrents"
+
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Enable Torznab indexer {index}"
 msgstr "Activer l’indexeur Torznab {index}"
@@ -7191,6 +7195,10 @@ msgstr "Catégories Prowlarr"
 msgid "Prowlarr URL"
 msgstr "URL de Prowlarr"
 
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Prowlarr won't be searched. Turn on Enable torrent search or Include Usenet indexers."
+msgstr "Prowlarr ne sera pas interrogé. Cochez « Activer la recherche de torrents » ou « Inclure les indexeurs Usenet »."
+
 #: src/lib/setupSteps.ts
 msgid "Prowlarr, a Newznab or Torznab indexer, or GetComics."
 msgstr "Prowlarr, un indexeur Newznab ou Torznab, ou GetComics."
@@ -8498,6 +8506,10 @@ msgstr "Recherchez auprès des fournisseurs que vous avez connectés et ajoutez 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Search timed out"
 msgstr "La recherche a expiré"
+
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Search torrent indexers from Prowlarr and Torznab. Set up downloads under Download clients."
+msgstr "Recherche dans les indexeurs de torrents de Prowlarr et de Torznab. Configurez les téléchargements dans « Clients de téléchargement »."
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Search unavailable"
@@ -9843,10 +9855,6 @@ msgstr "le moniteur de torrents a rencontré une erreur inattendue sur ce télé
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Torrent results come from a provider named Prowlarr. You can remove the separate Torznab indexers you copied from it."
 msgstr "Les résultats torrent proviennent d’un fournisseur nommé Prowlarr. Vous pouvez supprimer les indexeurs Torznab séparés que vous en aviez copiés."
-
-#: src/components/settings/ProwlarrSettings.tsx
-msgid "Torrent search is off and Usenet indexers are not included, so Prowlarr won't be searched. Turn on Include Usenet indexers, or set enable_torrent_search under [Torrents] in the config file shown in the Settings header."
-msgstr "La recherche de torrents est désactivée et les indexeurs Usenet ne sont pas inclus : Prowlarr ne sera donc pas interrogé. Activez Inclure les indexeurs Usenet, ou définissez enable_torrent_search sous [Torrents] dans le fichier de configuration indiqué dans l’en-tête des Paramètres."
 
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Torznab category IDs, comma-separated. Use the IDs your indexer documents for comics."
