@@ -32,7 +32,7 @@ from sqlalchemy import select
 
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common import series_kind
-from comicarr.app.core import db, job_history, logger, runtime
+from comicarr.app.core import db, job_history, logger, pacing, runtime
 from comicarr.app.core.tables import (
     annuals,
     comics,
@@ -57,16 +57,22 @@ def _explicit_intent(row):
     return str(value).lower()
 
 
+def _stopped_before_turn():
+    """Hold one queued refresh back until ``REFRESH_GAP`` seconds after the last one ended.
+
+    True when the app stops meanwhile.
+    """
+    last_ended = runtime.current().last_refresh_ended
+    return pacing.stopped_within(0 if last_ended is None else max(0, last_ended + REFRESH_GAP - time.monotonic()))
+
+
 @contextmanager
 def _refresh_turn():
-    """Hold one queued refresh back until ``REFRESH_GAP`` seconds after the last one ended.
+    """Note when a queued refresh ended.
 
     The end is kept on the runtime because an idle worker retires after a
     second and the next refresh gets a new one.
     """
-    last_ended = runtime.current().last_refresh_ended
-    if last_ended is not None:
-        time.sleep(max(0, last_ended + REFRESH_GAP - time.monotonic()))
     try:
         yield
     finally:
@@ -122,6 +128,10 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
                 logger.info("[MASS-REFRESH] Import is active; deliberately requeued %s before claim" % comicid)
                 time.sleep(1)
                 continue
+
+            if _stopped_before_turn():
+                # Not claimed yet: the ledger queues it again at the next start.
+                break
 
             if command_ledger and run_id:
                 if not command_ledger.claim_item(run_id, "series", comicid):

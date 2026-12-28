@@ -88,7 +88,7 @@ def test_refresh_worker_survives_legacy_missing_year_payload(monkeypatch):
     refresh_queue.put("exit")
     update = MagicMock()
     monkeypatch.setattr(watchlist_refresh, "refresh_series_list", update)
-    monkeypatch.setattr(watchlist_refresh.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(watchlist_refresh.pacing, "stopped_within", lambda _seconds: False)
 
     watchlist_refresh.run_refresh_queue(refresh_queue, maintenance=_OpenMaintenance())
 
@@ -106,6 +106,7 @@ class _RefreshClock:
         self.spans = []
         monkeypatch.setattr(runtime.current(), "last_refresh_ended", None)
         monkeypatch.setattr(watchlist_refresh, "time", self)
+        monkeypatch.setattr(watchlist_refresh.pacing, "stopped_within", self.sleep)
         monkeypatch.setattr(watchlist_refresh, "refresh_series_list", self._refresh)
 
     def monotonic(self):
@@ -301,7 +302,7 @@ def test_durable_refresh_failure_does_not_kill_following_item(monkeypatch, acqui
     refresh_queue = queue.Queue()
     monkeypatch.setattr(runtime.current(), "refresh_queue", refresh_queue)
     monkeypatch.setattr(runtime.current(), "import_lock", False)
-    monkeypatch.setattr(watchlist_refresh.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(watchlist_refresh.pacing, "stopped_within", lambda _seconds: False)
     update = MagicMock(side_effect=[RuntimeError("metadata provider failed"), None])
     monkeypatch.setattr(watchlist_refresh, "refresh_series_list", update)
     add_workers.queue_refreshes(

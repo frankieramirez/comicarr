@@ -36,7 +36,7 @@ from sqlalchemy import select
 from comicarr.app.common import series_kind
 from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.common.library_roots import library_scan_dir
-from comicarr.app.core import db, logger, runtime
+from comicarr.app.core import db, logger, pacing, runtime
 from comicarr.app.core.tables import comics
 from comicarr.app.imports.scanutil import COMIC_EXTENSIONS, find_best_match, normalize_title
 from comicarr.app.metadata import comicinfo
@@ -131,6 +131,7 @@ def comicScan(scan_dir=None):
         tagged_series = _tagged_series(series_map, existing_series)
 
         for series_key, files in series_map.items():
+            pacing.leave_if_stopping()
             series_name = os.path.basename(series_key)
             COMIC_SCAN_PROGRESS["current_series"] = series_name
 
@@ -170,6 +171,9 @@ def comicScan(scan_dir=None):
             "[COMIC-SCAN] Scan complete. Reconciled: %d, matched: %d/%d series"
             % (results["series_reconciled"], results["series_matched"], results["series_found"])
         )
+    except pacing.Stopping:
+        logger.info("[COMIC-SCAN] Comicarr is stopping, so the scan was left. Start it again to finish it.")
+        results["status"] = "error"
     except Exception as e:
         logger.error("[COMIC-SCAN] Fatal error during scan: %s\n%s" % (e, traceback.format_exc()))
         results["status"] = "error"
@@ -210,6 +214,7 @@ def _collect_series_files(comic_dir):
     depth = _series_folder_depth()
 
     for root, dirs, files in os.walk(comic_dir):
+        pacing.leave_if_stopping()
         dirs[:] = without_torrent_copies(dirs)
         for filename in files:
             if not any(filename.lower().endswith(ext) for ext in COMIC_EXTENSIONS):
@@ -396,6 +401,7 @@ def _tagged_series(series_map, existing_series):
 
     tagged = []
     for series_key, files in series_map.items():
+        pacing.leave_if_stopping()
         series_name = os.path.basename(series_key)
         title, year = _split_trailing_year(series_name)
         if year and not _find_existing_series(series_name, existing_series):
@@ -406,6 +412,7 @@ def _tagged_series(series_map, existing_series):
 
     matches = {}
     for start in range(0, len(tagged), _COMICVINE_BATCH):
+        pacing.leave_if_stopping()
         batch = tagged[start : start + _COMICVINE_BATCH]
         if len(batch) < 3:
             # Searching takes no more requests.

@@ -15,6 +15,34 @@ import time
 from comicarr.app.core import runtime
 
 
+class Stopping(Exception):
+    """The app stops, and this work was left between two items.
+
+    A scheduled job that catches it returns this class. ``job_history`` does
+    not count such a run, so the job is due again at the next start, as after
+    a process that was killed.
+    """
+
+
+def leave_if_stopping():
+    """Raise ``Stopping`` once the app stops.
+
+    Call it only between two items, where nothing on the way out records the
+    exception as a result.
+    """
+    if runtime.current().stopping.is_set():
+        raise Stopping("Comicarr is stopping")
+
+
+def stopped_within(seconds):
+    """Sleep for *seconds*, or until the app stops. True when it stops.
+
+    The caller then ends or skips its loop: going on would shorten the pause
+    that the other side is owed.
+    """
+    return runtime.current().stopping.wait(seconds)
+
+
 def wait(seconds):
     """Sleep for *seconds*. The search worker does not come back once the app stops.
 

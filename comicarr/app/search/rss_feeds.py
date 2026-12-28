@@ -37,7 +37,7 @@ from comicarr.app.common import numbers as common_numbers
 from comicarr.app.common import strings as common_strings
 from comicarr.app.common import utilities as common_utilities
 from comicarr.app.common.cfscrape_compat import import_cfscrape
-from comicarr.app.core import db, logger, runtime
+from comicarr.app.core import db, logger, pacing, runtime
 from comicarr.app.core.tables import comics, rssdb
 from comicarr.app.downloads.torrent.clients import deluge as deluge
 from comicarr.app.downloads.torrent.clients import qbittorrent as qbittorrent
@@ -1276,6 +1276,7 @@ def mangaCheck():
             issue_by_id = {row.get("IssueID"): row for row in issues}
 
             for target in targets:
+                pacing.leave_if_stopping()
                 if target.get("kind") == "volume":
                     issue_id = target.get("id") or volume_id(comic_id, target.get("number"))
                     issue_number = target.get("number")
@@ -1373,6 +1374,7 @@ def mangadexNewChapterCheck():
     total_new = 0
 
     for series in manga_series:
+        pacing.leave_if_stopping()
         comic_id = series["ComicID"]
         comic_name = series["ComicName"]
         mangadex_id = series_kind.chapter_source_id(series)

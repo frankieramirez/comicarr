@@ -28,7 +28,7 @@ from comicarr.app.attention import Failure, ManualReview, record
 from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
 from comicarr.app.common.redaction import redacted_traceback
 from comicarr.app.common.solid_rar import unpack_once
-from comicarr.app.core import db, logger, runtime
+from comicarr.app.core import db, logger, pacing, runtime
 from comicarr.app.core.tables import annuals, comics, ddl_info, issues, nzblog, storyarcs, weekly
 from comicarr.app.downloads import getcomics, nzbget, postprocessing, sabnzbd, silent_hosts
 from comicarr.app.downloads import queries as dl_queries
@@ -1273,8 +1273,11 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
     while True:
         # Every path out of the previous item comes back here.
         _ACTIVE_DDL_ITEM["id"] = None
+        if runtime.current().stopping.is_set():
+            # What still waits is stored as Queued, and is queued again at the next start.
+            break
         if runtime.current().ddl_lock.locked():
-            time.sleep(5)
+            pacing.stopped_within(5)
         elif not runtime.current().ddl_lock.locked() and queue.qsize() >= 1:
             item = queue.get(True)
             if item == "exit":
@@ -1614,7 +1617,7 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                 recover_queued_ddl_commands(queue)
             except Exception as recover_error:
                 logger.error("[DOWNLOADS-DDL] Live Queued outbox sweep failed: %s" % recover_error)
-            time.sleep(5)
+            pacing.stopped_within(5)
 
 
 def ddl_cleanup(id):
@@ -1796,7 +1799,8 @@ def worker_main(queue):
     from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController
     from comicarr.app.search.service import torrentinfo
 
-    while True:
+    # A torrent that is still watched is in the journal, and is queued again at the next start.
+    while not runtime.current().stopping.is_set():
         try:
             item = queue.get(timeout=15)
         except queue_module.Empty:
@@ -1819,7 +1823,7 @@ def worker_main(queue):
                 item.pop("_maintenance_retry_attempt", None)
         except MaintenanceBlocked:
             queue.put(item)
-            time.sleep(_maintenance_retry_delay(item))
+            pacing.stopped_within(_maintenance_retry_delay(item))
             continue
         except Exception as e:
             item_id = _monitor_item_id(item)
@@ -1829,7 +1833,7 @@ def worker_main(queue):
             )
             if _is_transient_monitor_error(e):
                 queue.put(item)
-                time.sleep(_maintenance_retry_delay(item))
+                pacing.stopped_within(_maintenance_retry_delay(item))
             else:
                 _record_poison_monitor_item("torrent", item, e)
             continue
@@ -1839,7 +1843,7 @@ def worker_main(queue):
             _bring_forward_finished(queue, snstat["finished_waiting"])
         if delay is not None:
             queue.put(item)
-            time.sleep(delay)
+            pacing.stopped_within(delay)
 
 
 def _waiting_torrents(queue):
@@ -2097,7 +2101,8 @@ def _handle_torrent_monitor_result(item, snstat):
 def nzb_monitor(queue):
     from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController
 
-    while True:
+    # A download that is still watched is in the journal, and is queued again at the next start.
+    while not runtime.current().stopping.is_set():
         if runtime.current().return_nzb_queue.qsize() >= 1:
             try:
                 if runtime.current().use_sabnzbd is True:
@@ -2142,10 +2147,11 @@ def nzb_monitor(queue):
                                     runtime.current().return_nzb_queue.put(qu_retrieve)
                                 else:
                                     _record_poison_monitor_item("nzb", qu_retrieve, e)
-                            time.sleep(5)
+                            if pacing.stopped_within(5):
+                                break
             except Exception as e:
                 logger.error("[DOWNLOADS-NZB] SAB pause probe failed; retrying later\n%s" % redacted_traceback(e))
-                time.sleep(_maintenance_retry_delay({"clientmode": "sabnzbd"}))
+                pacing.stopped_within(_maintenance_retry_delay({"clientmode": "sabnzbd"}))
         if queue.qsize() >= 1:
             item = queue.get(True)
             if item == "exit":
@@ -2165,6 +2171,8 @@ def nzb_monitor(queue):
                     if route == "sabnzbd" or (not route and runtime.current().use_sabnzbd is True):
                         nz = sabnzbd.SABnzbd(item)
                         nzstat = nz.processor()
+                        if nzstat["status"] == sabnzbd.STOPPING:
+                            continue
                     elif route == "nzbget" or (not route and runtime.current().use_nzbget is True):
                         nz = nzbget.NZBGet(timeout=nzbget.STATUS_TIMEOUT)
                         nzstat = nz.processor(item)
@@ -2174,7 +2182,7 @@ def nzb_monitor(queue):
                     cdh_monitor(queue, item, nzstat, lease=lease)
             except MaintenanceBlocked:
                 queue.put(item)
-                time.sleep(_maintenance_retry_delay(item))
+                pacing.stopped_within(_maintenance_retry_delay(item))
             except Exception as e:
                 item_id = _monitor_item_id(item)
                 logger.error(
@@ -2183,11 +2191,11 @@ def nzb_monitor(queue):
                 )
                 if _is_transient_monitor_error(e):
                     queue.put(item)
-                    time.sleep(_maintenance_retry_delay(item))
+                    pacing.stopped_within(_maintenance_retry_delay(item))
                 else:
                     _record_poison_monitor_item("nzb", item, e)
         else:
-            time.sleep(5)
+            pacing.stopped_within(5)
 
 
 def cdh_monitor(queue, item, nzstat, readd=False, lease=None):
@@ -2559,12 +2567,12 @@ def _cdh_monitor_owned(queue, item, nzstat, readd=False):
         # without a wait when it shows that another one may have finished.
         item.pop("_not_found", None)
         if not _bring_forward_unlisted(queue, nzstat.get("unfinished", ())):
-            time.sleep(10)
+            pacing.stopped_within(10)
         runtime.current().nzb_queue.put(item)
     elif nzstat["status"] is False:
         logger.info("Download %s failed. Requeue NZB to check later..." % known_nzb_id)
         item["_not_found"] = not nzstat.get("unreachable")
-        time.sleep(5)
+        pacing.stopped_within(5)
         if item not in queue.queue:
             runtime.current().nzb_queue.put(item)
     elif nzstat["status"] is True:

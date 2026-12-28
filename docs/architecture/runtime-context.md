@@ -81,6 +81,10 @@ instance to `app.state.ctx`; it does not construct a second view.
    The search worker is the one owner the drain does not wait out: once it is
    in the gap between two requests (`comicarr/app/core/pacing.py`), it stays
    there until the process exits, and its search runs again at the next start.
+   Other long work looks at `stopping` between two items and ends there:
+   the download monitors, the direct download and refresh queues, the manga
+   sync job, library scans, bulk tagging and the folder scan. Add such a check
+   only where the rest is stored and picked up again, or is harmless to lose.
 
 ## Transitional boundary
 
