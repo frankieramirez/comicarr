@@ -33,9 +33,11 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, create_engine, event, func, literal_column, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import InterfaceError, OperationalError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from sqlalchemy import Column, Table
     from sqlalchemy.engine import Connection, Engine
     from sqlalchemy.sql.expression import BinaryExpression
@@ -283,7 +285,7 @@ def upsert(table_name: str, value_dict: dict, key_dict: dict) -> None:
             return
         except OperationalError as e:
             err_msg = str(e)
-            if "locked" in err_msg or "unable to open" in err_msg:
+            if "locked" in err_msg or "unable to open" in err_msg or "deadlock" in str(e.orig).lower():
                 logger.warn("Database locked during upsert, retry %d: %s", attempt + 1, e)
                 attempt += 1
                 time.sleep(1)
@@ -295,6 +297,36 @@ def upsert(table_name: str, value_dict: dict, key_dict: dict) -> None:
 
 
 UPSERT_BATCH_ROWS = 100
+
+
+def upsert_many_conn(conn, table_name: str, pairs: list[tuple[dict, dict]]) -> None:
+    """Store what ``upsert_conn()`` for each ``(value_dict, key_dict)`` in order would, in fewer statements."""
+    for start in range(0, len(pairs), UPSERT_BATCH_ROWS):
+        for stmt, params in _build_grouped_upserts(table_name, pairs[start : start + UPSERT_BATCH_ROWS]):
+            conn.execute(stmt, params)
+
+
+def run_transaction(work: Callable[[Connection], Any]) -> Any:
+    """Run ``work(conn)`` in one transaction and return its result.
+
+    A locked database, a deadlock or a dropped connection undoes all of it, so
+    the whole transaction is tried again, up to five times.
+    """
+    engine = get_engine()
+    for attempt in range(1, 6):
+        try:
+            with engine.connect() as conn:
+                if engine.dialect.name == "mysql" and attempt == 1:
+                    # MySQL's default also locks the gaps beside each row, which made writes to other
+                    # rows deadlock. A server that refuses this level gets the default on the next try.
+                    conn = conn.execution_options(isolation_level="READ COMMITTED")
+                with conn.begin():
+                    return work(conn)
+        except (OperationalError, InterfaceError) as e:
+            if attempt == 5:
+                raise
+            logger.warn("Database transaction failed, retry %d: %s", attempt, e.orig)
+            time.sleep(1)
 
 
 class UpsertBatch:
@@ -309,17 +341,22 @@ class UpsertBatch:
     the rows added before it would already be stored one by one. A group the
     database refuses is written one by one, so one bad row fails alone and only
     after the rows before it are stored.
+
+    With ``conn`` the rows go into the caller's transaction instead, which alone
+    decides whether they are kept: nothing is retried or written after an error.
     """
 
-    def __init__(self, table_name: str):
+    def __init__(self, table_name: str, conn: Connection | None = None):
         self._table_name = table_name
+        self._conn = conn
         self._rows: list[tuple[dict, dict]] = []
 
     def __enter__(self) -> UpsertBatch:
         return self
 
-    def __exit__(self, *_exc) -> None:
-        self.flush()
+    def __exit__(self, exc_type, *_exc) -> None:
+        if self._conn is None or exc_type is None:
+            self.flush()
 
     def add(self, value_dict: dict, key_dict: dict) -> None:
         self._rows.append((value_dict, key_dict))
@@ -328,7 +365,9 @@ class UpsertBatch:
 
     def flush(self) -> None:
         rows, self._rows = self._rows, []
-        if not self._write_together(rows):
+        if self._conn is not None:
+            upsert_many_conn(self._conn, self._table_name, rows)
+        elif not self._write_together(rows):
             for value_dict, key_dict in rows:
                 upsert(self._table_name, value_dict, key_dict)
 
@@ -338,10 +377,8 @@ class UpsertBatch:
             return False
         for attempt in range(5):
             try:
-                statements = _build_grouped_upserts(self._table_name, rows)
                 with get_engine().begin() as conn:
-                    for stmt, params in statements:
-                        conn.execute(stmt, params)
+                    upsert_many_conn(conn, self._table_name, rows)
                 return True
             except Exception as e:
                 # Only the driver's own words: str(e) also quotes the rows, and a title can say "locked".

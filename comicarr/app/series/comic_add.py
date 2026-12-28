@@ -917,14 +917,12 @@ def add_comic(
 def _stored_issue_statuses(issuedata):
     """Map the IssueID of each issue in ``issuedata`` that is already stored to its status."""
     issue_ids = [issue["IssueID"] for issue in issuedata]
-    statuses = {}
-    for start in range(0, len(issue_ids), 500):
-        stmt = select(issues.c.IssueID, issues.c.Status).where(issues.c.IssueID.in_(issue_ids[start : start + 500]))
-        statuses.update((row["IssueID"], row["Status"]) for row in db.select_all(stmt))
-    return statuses
+    stmt = select(issues.c.IssueID, issues.c.Status).where(issues.c.IssueID.in_(issue_ids))
+    return {row["IssueID"]: row["Status"] for row in db.select_all(stmt)}
 
 
-def store_issue_rows(issuedata, nostatus, serieslast_updated=None, suppress_addall=None):
+def store_issue_rows(issuedata, nostatus, serieslast_updated=None, suppress_addall=None, conn=None):
+    """Store issues; with ``conn``, in the caller's transaction (only for ``nostatus="True"``)."""
     try:
         serieslast_updated = datetime.datetime.strptime(serieslast_updated, "%Y-%m-%d %H:%M:%S").strftime("%Y-%m-%d")
     except Exception:
@@ -936,10 +934,12 @@ def store_issue_rows(issuedata, nostatus, serieslast_updated=None, suppress_adda
     now_week = datetime.datetime.strftime(nowdate, "%Y%U")
 
     if issuedata:
-        statuses = _stored_issue_statuses(issuedata) if nostatus == "False" else {}
         try:
-            with db.UpsertBatch("issues") as batch:
-                for issue in issuedata:
+            with db.UpsertBatch("issues", conn) as batch:
+                for position, issue in enumerate(issuedata):
+                    if nostatus == "False" and position % db.UPSERT_BATCH_ROWS == 0:
+                        # Read just before each group is written, so a status set meanwhile is seen.
+                        statuses = _stored_issue_statuses(issuedata[position : position + db.UPSERT_BATCH_ROWS])
                     controlValueDict = {"IssueID": issue["IssueID"]}
                     newValueDict = {
                         "ComicID": issue["ComicID"],
@@ -1002,6 +1002,8 @@ def store_issue_rows(issuedata, nostatus, serieslast_updated=None, suppress_adda
                         statuses[issue_id] = newValueDict.get("Status", statuses.get(issue_id))
                     batch.add(newValueDict, controlValueDict)
         except sqlalchemy.exc.InterfaceError:
+            if conn is not None:
+                raise
             logger.error("Something went wrong - I cannot add the issue information into my DB.")
             with db.get_engine().begin() as conn:
                 conn.execute(comics.delete().where(comics.c.ComicID == issue["ComicID"]))
@@ -1018,6 +1020,7 @@ def add_manual_annual(
     forceadd=False,
     serieslast_updated=None,
     series_status=None,
+    conn=None,
 ):
 
     try:
@@ -1123,23 +1126,24 @@ def add_manual_annual(
         if manualupd is True:
             return annchk
 
-    for ann in annchk:
-        newCtrl = {"IssueID": ann["IssueID"]}
-        newVals = {
-            "Issue_Number": ann["Issue_Number"],
-            "Int_IssueNumber": configured.issuedigits(ann["Issue_Number"]),
-            "IssueDate": ann["IssueDate"],
-            "ReleaseDate": ann["ReleaseDate"],
-            "DigitalDate": ann["DigitalDate"],
-            "IssueName": ann["IssueName"],
-            "ComicID": ann["ComicID"],
-            "ReleaseComicID": ann["ReleaseComicID"],
-            "ComicName": ann["ComicName"],
-            "ReleaseComicName": ann["ReleaseComicName"],
-            "Status": ann["Status"],
-            "Deleted": 1 if ann["Deleted"] else 0,
-        }
-        db.upsert("annuals", newVals, newCtrl)
+    with db.UpsertBatch("annuals", conn) as batch:
+        for ann in annchk:
+            newCtrl = {"IssueID": ann["IssueID"]}
+            newVals = {
+                "Issue_Number": ann["Issue_Number"],
+                "Int_IssueNumber": configured.issuedigits(ann["Issue_Number"]),
+                "IssueDate": ann["IssueDate"],
+                "ReleaseDate": ann["ReleaseDate"],
+                "DigitalDate": ann["DigitalDate"],
+                "IssueName": ann["IssueName"],
+                "ComicID": ann["ComicID"],
+                "ReleaseComicID": ann["ReleaseComicID"],
+                "ComicName": ann["ComicName"],
+                "ReleaseComicName": ann["ReleaseComicName"],
+                "Status": ann["Status"],
+                "Deleted": 1 if ann["Deleted"] else 0,
+            }
+            batch.add(newVals, newCtrl)
     if len(annchk) > 0:
         logger.info(
             "Successfully integrated " + str(len(annchk)) + " annuals into the series: " + annchk[0]["ComicName"]

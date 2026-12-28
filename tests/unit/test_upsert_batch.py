@@ -128,6 +128,41 @@ def test_an_error_between_rows_keeps_the_rows_already_added(engine):
     assert _ids(engine) == ["1", "2"]
 
 
+def test_a_batch_on_the_callers_connection_is_kept_or_undone_with_it(engine):
+    def store(error=None):
+        with engine.begin() as conn:
+            with db.UpsertBatch("issues", conn) as batch:
+                for i in range(150):
+                    batch.add({"Status": "Skipped"}, {"IssueID": str(i)})
+                if error:
+                    raise error
+
+    with pytest.raises(ValueError, match="bad date"):
+        store(ValueError("bad date"))
+    assert _ids(engine) == []
+
+    store()
+    assert len(_ids(engine)) == 150
+
+
+def test_a_single_upsert_that_loses_a_deadlock_is_tried_again(engine, sleeps):
+    _refuse_writes(engine, "Deadlock found when trying to get lock; try restarting transaction", 1)
+
+    db.upsert("issues", {"Status": "Downloaded"}, {"IssueID": "1"})
+
+    assert sleeps == [1]
+    assert _ids(engine) == ["1"]
+
+
+def test_a_transaction_that_keeps_failing_raises_after_five_tries(engine, sleeps):
+    refused = _refuse_writes(engine, "server closed the connection unexpectedly", 100)
+
+    with pytest.raises(OperationalError, match="server closed"):
+        db.run_transaction(lambda conn: db.upsert_many_conn(conn, "issues", [({"Status": "x"}, {"IssueID": "1"})]))
+
+    assert (len(refused), len(sleeps)) == (5, 4)
+
+
 def _refuse_writes(engine, message, times):
     refused = []
 

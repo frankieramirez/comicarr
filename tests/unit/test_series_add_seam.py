@@ -128,7 +128,7 @@ def test_storing_a_long_series_does_not_write_each_issue_on_its_own(library):
         series_add.store_issue_rows(_issue_data(250), nostatus="False")
 
     assert len(db.select_all(select(issues.c.IssueID))) == 250
-    assert sql.count == 4  # one read, and one write per 100 issues
+    assert sql.count == 6  # one read and one write per 100 issues
 
 
 def test_an_issue_marked_wanted_while_its_series_is_stored_stays_wanted(library, monkeypatch):
@@ -148,6 +148,24 @@ def test_an_issue_marked_wanted_while_its_series_is_stored_stays_wanted(library,
     with library.connect() as conn:
         stored = conn.execute(select(issues.c.Status, issues.c.IssueName).order_by(issues.c.IssueID)).all()
     assert stored == [("Skipped", "Updated"), ("Wanted", "Updated"), ("Skipped", "Updated")]
+
+
+def test_an_issue_that_appears_while_a_long_series_is_stored_keeps_its_status(library, monkeypatch):
+    write, writes = db.upsert_many_conn, []
+
+    def appear_after_the_first_group(conn, table_name, pairs):
+        write(conn, table_name, pairs)
+        if not writes:
+            conn.execute(issues.insert(), {"IssueID": "150", "Status": "Wanted"})
+        writes.append(len(pairs))
+
+    monkeypatch.setattr(db, "upsert_many_conn", appear_after_the_first_group)
+    series_add.store_issue_rows(_issue_data(250), nostatus="False")
+
+    assert writes == [100, 100, 50]
+    with library.connect() as conn:
+        kept = conn.execute(select(issues.c.Status, issues.c.IssueName).where(issues.c.IssueID == "150")).one()
+    assert kept == ("Wanted", "Updated")
 
 
 def test_an_issue_with_an_unreadable_date_leaves_the_issues_before_it_stored(library):
