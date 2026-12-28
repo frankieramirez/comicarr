@@ -273,11 +273,18 @@ def _config(**enabled):
 
 
 class _Notifiers:
-    """Stands in for ``comicarr.app.notifications.service``."""
+    """Stands in for ``comicarr.app.notifications.service``, with an outbox that sends at once."""
 
-    def __init__(self, fail=False):
+    def __init__(self, fail=False, crowded=False):
         self.sent = []
         self._fail = fail
+        self._crowded = crowded
+
+    def crowded(self):
+        return self._crowded
+
+    def send_later(self, send, *args):
+        send(*args)
 
     def __getattr__(self, name):
         if not name.isupper():
@@ -307,12 +314,12 @@ def _item(**overrides):
 
 
 def _notify_stage(config, notifiers, covers=None):
-    def _extract(path, **kwargs):
+    def _read(path):
         if covers is not None:
             covers.append(path)
-        return {"ComicImage": "cover-bytes"}
+        return lambda: "cover-bytes"
 
-    return PostProcessNotifyStage(extract_cover=_extract, notifiers=notifiers, config=config, log=_Log())
+    return PostProcessNotifyStage(read_cover=_read, notifiers=notifiers, config=config, log=_Log())
 
 
 def test_completed_release_notifies_each_enabled_notifier_once():
@@ -368,7 +375,19 @@ def test_issue_number_already_marked_is_not_marked_twice():
 def test_notifier_failure_is_logged_not_raised():
     stage = _notify_stage(_config(SLACK_ENABLED=True), _Notifiers(fail=True))
 
-    assert stage.notify(_item(), completed=True) is False
+    assert stage.notify(_item(), completed=True) is True
+    assert stage._log.lines == ["[NOTIFICATION] Unable to send notification: notifier down"]
+
+
+@pytest.mark.parametrize("crowded", [False, True])
+def test_a_message_holds_no_full_size_page_when_many_wait(crowded):
+    notifiers = _Notifiers(crowded=crowded)
+    handed_over = []
+    notifiers.send_later = lambda _send, _item, _config, cover: handed_over.append(cover)
+    _notify_stage(_config(DISCORD_ENABLED=True), notifiers).notify(_item(), completed=True)
+
+    assert callable(handed_over[0]) is not crowded
+    assert not crowded or handed_over == ["cover-bytes"]
 
 
 # ---------------------------------------------------------------------------

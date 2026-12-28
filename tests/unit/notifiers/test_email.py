@@ -60,7 +60,7 @@ class TestEmailNotify:
         result = email.notify("Test message body", "Test Subject")
 
         assert result is True
-        mock_smtp["SMTP"].assert_called_once_with("smtp.example.com", "587")
+        mock_smtp["SMTP"].assert_called_once_with("smtp.example.com", "587", timeout=60)
         mock_smtp["smtp_instance"].starttls.assert_called_once()
         mock_smtp["smtp_instance"].login.assert_called_once_with("smtp_user", "smtp_pass")
         mock_smtp["smtp_instance"].sendmail.assert_called_once()
@@ -73,7 +73,7 @@ class TestEmailNotify:
         result = email.notify("Test message body", "Test Subject")
 
         assert result is True
-        mock_smtp["SMTP_SSL"].assert_called_once_with("smtp.example.com", "587")
+        mock_smtp["SMTP_SSL"].assert_called_once_with("smtp.example.com", "587", timeout=60)
         mock_smtp["smtp_ssl_instance"].starttls.assert_not_called()
         mock_smtp["smtp_ssl_instance"].login.assert_called_once()
         mock_smtp["smtp_ssl_instance"].sendmail.assert_called_once()

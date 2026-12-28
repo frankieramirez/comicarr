@@ -147,7 +147,7 @@ class Fakes:
             weekly_check=lambda *a, **k: self.weekly.append((a, k)),
             totals=lambda *a, **k: self.totals_calls.append((a, k)),
             foundsearch=lambda *a, **k: self.found.append((a, k)),
-            extract_cover=lambda *a, **k: {"ComicImage": None},
+            read_cover=lambda _path: None,
             manga_destination=lambda: manga_destination,
         )
 
@@ -339,6 +339,7 @@ def test_an_annual_is_reconciled_as_an_annual(library):
 def test_a_duplicate_run_writes_nothing_twice_and_notifies_once(library):
     _claim("rk-I1", "I1")
     notifiers = MagicMock()
+    notifiers.send_later = lambda send, *args: send(*args)
     config = Config(SLACK_ENABLED=True)
 
     first = Fakes()

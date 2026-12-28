@@ -580,7 +580,7 @@ def _import(
             weekly_check=lambda *_a, **_k: None,
             totals=lambda *_a, **_k: None,
             foundsearch=lambda *_a, **_k: None,
-            extract_cover=lambda *_a, **_k: {"ComicImage": None},
+            read_cover=lambda _path: None,
             manga_destination=lambda: str(manga_root),
         ),
     )

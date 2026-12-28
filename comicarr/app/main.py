@@ -48,6 +48,10 @@ SHUTDOWN_DRAIN_TIMEOUT = 30.0
 
 SCHEDULER_DRAIN_TIMEOUT = 30.0
 
+# Seconds from the start of a stop in which waiting notifications may still go
+# out. Docker kills the app 10 s after it asks it to stop.
+NOTIFICATION_DRAIN_TIMEOUT = 5.0
+
 _WORKER_POOLS = POOL_FIELDS
 
 
@@ -196,6 +200,18 @@ async def _drain_scheduler(loop, drain_executor, scheduler):
     return DrainResult(("APScheduler",))
 
 
+async def _drain_notifications(deadline):
+    """Let waiting notifications go out until *deadline*, now that nothing adds new ones."""
+
+    from comicarr.app.core import logger
+    from comicarr.app.notifications import service as notifications
+
+    while (left := notifications.pending()) and time.monotonic() < deadline:
+        await asyncio.sleep(0.05)
+    if left:
+        logger.warn("[SHUTDOWN] %s notification(s) could not be sent in time" % left)
+
+
 def _shutdown_executors(drain_executor, executor):
     """Release shutdown executors exactly once on either terminal path."""
 
@@ -266,6 +282,7 @@ async def lifespan(app: FastAPI):
 
     logger.info("[SHUTDOWN] FastAPI lifespan shutdown starting...")
     ctx.stopping.set()
+    notification_deadline = time.monotonic() + NOTIFICATION_DRAIN_TIMEOUT
 
     drain_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="shutdown-drain")
 
@@ -305,6 +322,8 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.error("[SHUTDOWN] Error during worker drain; liveness is uncertain: %s" % e)
             worker_result = DrainResult(("worker-pool-state",))
+
+    await _drain_notifications(notification_deadline)
 
     live_owners = scheduler_result.live_owners + worker_result.live_owners
     if live_owners:
