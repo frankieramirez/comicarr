@@ -10,17 +10,22 @@
 """OPDS feeds a reader app can walk: auth challenge, route links, paging (#1148)."""
 
 import io
+import os
+import threading
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from xml.etree import ElementTree
 
+import bcrypt
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
-from comicarr.app.core import db, runtime, security
+from comicarr.app.core import db, encrypted, runtime, security
 from comicarr.app.core.tables import comics, issues, metadata, storyarcs
+from comicarr.app.opds import router as opds_router
 from comicarr.app.series import service as series_service
 from tests.query_count import count_statements
 
@@ -37,11 +42,11 @@ def _png():
     )
 
 
-def _cbz(path):
+def _cbz(path, pages=2):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("001.png", _png())
-        zf.writestr("002.png", _png())
+        for n in range(1, pages + 1):
+            zf.writestr("%03d.png" % n, _png())
     path.write_bytes(buf.getvalue())
 
 
@@ -75,6 +80,7 @@ def opds(monkeypatch, tmp_path):
         STORYARC_LOCATION=None,
     )
     monkeypatch.setattr(runtime.current(), "config", config, raising=False)
+    monkeypatch.setattr(runtime.current(), "opds_page_counts", {}, raising=False)
 
     with engine.begin() as conn:
         for comic_id, name, publisher in (("2914", "Star Wars", "DC & Vertigo"), ("5000", "Other", "Image")):
@@ -126,6 +132,7 @@ def opds(monkeypatch, tmp_path):
     app.include_router(router)
     app.dependency_overrides[get_context] = lambda: AppContext(config=config)
     monkeypatch.setattr(security, "_OPDS_LIMITER", security.LoginRateLimiter())
+    monkeypatch.setattr(security, "_opds_verified", set())
     with TestClient(app) as client:
         yield client
 
@@ -169,6 +176,122 @@ def test_a_disabled_feed_does_not_check_credentials(opds):
 
     assert opds.get("/opds/", auth=("reader", "wrong")).status_code == 404
     assert opds.get("/opds/", auth=AUTH).status_code == 404
+
+
+LOGIN = ("librarian", "correct horse")
+
+
+def _hashed(password):
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt(rounds=4)).decode()
+
+
+@pytest.fixture
+def bcrypt_checks(opds, monkeypatch):
+    """Sign in with the web login, whose password is a bcrypt hash; list each password bcrypt checked."""
+    config = runtime.current().config
+    config.OPDS_USERNAME = config.OPDS_PASSWORD = None
+    config.HTTP_USERNAME, config.HTTP_PASSWORD = LOGIN[0], _hashed(LOGIN[1])
+    checked = []
+    verify = encrypted.verify_password
+
+    def counted(password, hashed):
+        checked.append(password)
+        return verify(password, hashed)
+
+    monkeypatch.setattr(encrypted, "verify_password", counted)
+    return checked
+
+
+def test_reading_a_comic_checks_the_password_hash_once(opds, bcrypt_checks):
+    for url in ("/opds/", "/opds/comics/2914", "/opds/stream/i1?page=0", "/opds/stream/i1?page=1", "/opds/issues/i1"):
+        assert opds.get(url, auth=LOGIN).status_code == 200
+
+    assert bcrypt_checks == [LOGIN[1]]
+
+
+def test_wrong_passwords_are_checked_every_time_and_lock_out_a_signed_in_reader(opds, bcrypt_checks):
+    assert opds.get("/opds/", auth=LOGIN).status_code == 200
+    for _ in range(5):
+        assert opds.get("/opds/", auth=(LOGIN[0], "wrong")).status_code == 401
+
+    assert bcrypt_checks == [LOGIN[1]] + ["wrong"] * 5
+    assert opds.get("/opds/", auth=LOGIN).status_code == 429
+
+
+def test_a_remembered_sign_in_clears_earlier_failures(opds, bcrypt_checks):
+    for _ in range(3):
+        assert opds.get("/opds/", auth=LOGIN).status_code == 200
+        for _ in range(4):
+            assert opds.get("/opds/", auth=(LOGIN[0], "wrong")).status_code == 401
+    assert opds.get("/opds/", auth=LOGIN).status_code == 200
+
+
+def test_a_changed_login_applies_to_the_next_request(opds, bcrypt_checks):
+    config = runtime.current().config
+    assert opds.get("/opds/", auth=LOGIN).status_code == 200
+
+    config.HTTP_PASSWORD = _hashed("new password")
+    assert opds.get("/opds/", auth=LOGIN).status_code == 401
+    assert opds.get("/opds/", auth=(LOGIN[0], "new password")).status_code == 200
+
+    config.HTTP_USERNAME = "renamed"
+    assert opds.get("/opds/", auth=(LOGIN[0], "new password")).status_code == 401
+    assert opds.get("/opds/", auth=("renamed", "new password")).status_code == 200
+
+    config.OPDS_ENABLE = False
+    assert opds.get("/opds/", auth=("renamed", "new password")).status_code == 404
+
+
+def test_two_accounts_do_not_share_a_remembered_sign_in(opds, bcrypt_checks):
+    config = runtime.current().config
+    config.OPDS_USERNAME, config.OPDS_PASSWORD = "reader", _hashed("reader password")
+
+    for _ in range(2):
+        assert opds.get("/opds/", auth=LOGIN).status_code == 200
+        assert opds.get("/opds/", auth=("reader", "reader password")).status_code == 200
+    assert bcrypt_checks == [LOGIN[1], "reader password"]
+    assert opds.get("/opds/", auth=("reader", LOGIN[1])).status_code == 401
+    assert opds.get("/opds/", auth=(LOGIN[0], "reader password")).status_code == 401
+
+
+def test_a_remembered_sign_in_is_deleted_after_five_minutes_even_while_in_use(opds, bcrypt_checks, monkeypatch):
+    timers = []
+
+    class Timer:
+        def __init__(self, seconds, function, args):
+            timers.append((seconds, lambda: function(*args)))
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(security, "threading", SimpleNamespace(Timer=Timer))
+    for _ in range(3):
+        assert opds.get("/opds/", auth=LOGIN).status_code == 200
+    [(seconds, expire)] = timers
+    assert seconds == 300
+
+    expire()
+    assert not security._opds_verified
+    assert opds.get("/opds/", auth=LOGIN).status_code == 200
+    assert len(bcrypt_checks) == len(timers) == 2
+
+
+def test_an_idle_server_forgets_a_sign_in_by_itself(opds, bcrypt_checks, monkeypatch):
+    monkeypatch.setattr(security, "_OPDS_VERIFIED_SECONDS", 0.2)
+    earlier = threading.enumerate()
+    assert opds.get("/opds/", auth=LOGIN).status_code == 200
+    [timer] = [t for t in threading.enumerate() if isinstance(t, threading.Timer) and t not in earlier]
+    assert timer.daemon
+    timer.join(10)
+    assert not security._opds_verified
+
+
+def test_a_remembered_sign_in_holds_no_password(opds, bcrypt_checks):
+    assert opds.get("/opds/", auth=LOGIN).status_code == 200
+
+    [kept] = security._opds_verified
+    assert len(kept) == 64
+    assert LOGIN[1].encode() not in kept
 
 
 def test_reader_walks_root_to_issue_file_through_registered_routes(opds):
@@ -330,3 +453,89 @@ def test_issue_download_marks_it_read_on_the_reading_list(opds, monkeypatch):
     response = opds.get("/opds/issues/i1", auth=AUTH)
     assert response.status_code == 200
     assert marked == ["i1"]
+
+
+@pytest.fixture
+def opened(opds, monkeypatch):
+    """List the name of each comic a feed opens."""
+    names = []
+    open_archive = opds_router.open_archive
+
+    def counted(path):
+        names.append(os.path.basename(path))
+        return open_archive(path)
+
+    monkeypatch.setattr(opds_router, "open_archive", counted)
+    return names
+
+
+def _comic_file(n):
+    return os.path.join(runtime.current().config.COMIC_DIR, "Star Wars (1977)", "Star Wars 00%d.cbz" % n)
+
+
+def _page_counts(feed):
+    return [
+        link.get("{http://vaemendis.net/opds-pse/ns}count")
+        for link in feed.iter(ATOM + "link")
+        if "stream" in link.get("rel")
+    ]
+
+
+def test_a_feed_opens_a_comic_only_the_first_time_it_lists_it(opds, opened):
+    first, feed = _feed(opds, "/opds/comics/2914")
+    assert opened == ["Star Wars 003.cbz", "Star Wars 002.cbz"]
+    assert _page_counts(feed) == ["2", "2"]
+
+    again, _ = _feed(opds, "/opds/comics/2914")
+    assert again == first
+    assert len(opened) == 2
+
+
+@pytest.mark.parametrize("keep_modified_time", [False, True])
+def test_a_replaced_comic_gets_its_new_page_count(opds, opened, keep_modified_time):
+    _feed(opds, "/opds/comics/2914")
+    before = os.stat(_comic_file(3))
+    _cbz(Path(_comic_file(3)), pages=5)
+    if keep_modified_time:
+        os.utime(_comic_file(3), ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    _, feed = _feed(opds, "/opds/comics/2914")
+    assert _page_counts(feed) == ["5", "2"]
+    assert opened[2:] == ["Star Wars 003.cbz"]
+
+
+def test_a_comic_that_could_not_be_read_is_tried_again(opds, monkeypatch):
+    def unplugged(path):
+        raise OSError("Input/output error")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(opds_router, "open_archive", unplugged)
+        _, feed = _feed(opds, "/opds/comics/2914")
+        assert _page_counts(feed) == ["0", "0"]
+
+    _, feed = _feed(opds, "/opds/comics/2914")
+    assert _page_counts(feed) == ["2", "2"]
+
+
+def test_remembered_page_counts_are_bounded(opds, monkeypatch):
+    monkeypatch.setattr(opds_router, "_MAX_PAGE_COUNTS", 2)
+    for index in (0, 2, 0):
+        _, feed = _feed(opds, "/opds/comics/2914?index=%d" % index)
+        assert set(_page_counts(feed)) == {"2"}
+        assert len(runtime.current().opds_page_counts) <= 2
+
+
+def test_feeds_never_read_the_pages_of_the_comics_they_list(opds, monkeypatch):
+    with open(_comic_file(3), "wb") as f:
+        f.write(b"not a zip archive")
+    plain, _ = _feed(opds, "/opds/comics/2914")
+    runtime.current().opds_page_counts.clear()
+
+    read = []
+    monkeypatch.setattr(zipfile.ZipFile, "read", lambda self, name, pwd=None: read.append(name))
+    monkeypatch.setattr(runtime.current().config, "OPDS_METAINFO", True)
+    monkeypatch.setattr(runtime.current().config, "CACHE_DIR", ".", raising=False)
+    text, feed = _feed(opds, "/opds/comics/2914")
+    assert read == []
+    assert _page_counts(feed) == ["0", "2"]
+    assert text == plain

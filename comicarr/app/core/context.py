@@ -87,6 +87,8 @@ class AppContext:
     ddl_pool: object = None
     mass_add_pool: object = None
     mass_refresh_pool: object = None
+    # A library import may be waiting in the run ledger for the mass-add worker.
+    library_import_open: bool = False
     background_workers: object = field(default_factory=BackgroundWorkerRegistry)
 
     event_bus: object = None
@@ -155,6 +157,12 @@ class AppContext:
     # (script, client) pairs for retired client-side scripts seen on a download
     # since start (downloads/retired_scripts.py).
     retired_scripts_seen: set = field(default_factory=set)
+    # Path -> size, times and inode of files a folder scan read and found good
+    # (downloads/service.py, check_and_remember).
+    passed_file_checks: dict = field(default_factory=dict)
+    # Path -> (size and times, page count) of the archives an OPDS feed listed
+    # (opds/router.py, _pse_count).
+    opds_page_counts: dict = field(default_factory=dict)
     pack_issueids_dont_queue: dict = field(default_factory=dict)
     folder_cache: object = None
     check_folder_cache: object = None

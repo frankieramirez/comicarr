@@ -39,6 +39,8 @@ requested overrideable rejection to be bypassed, and only for the chosen release
 Pack years are the exception: for that release any requested bypass skips the check.
 A pack without the wanted issue is still rejected unless that rejection is the one
 bypassed.
+Revalidation asks only the provider the candidate came from (`engine.only_provider`):
+the provider name is part of the identity, so no other provider could match.
 
 ## Preserved behavior
 

@@ -231,6 +231,23 @@ _no_retry_http_session = None
 
 _UNFILTERED_SERIES_PASS = contextvars.ContextVar("unfiltered_series_pass", default=False)
 
+_ONLY_PROVIDER = contextvars.ContextVar("only_provider", default=None)
+
+
+@contextmanager
+def only_provider(name):
+    """Scope a search to the enabled provider called ``name``; None asks them all.
+
+    Such a search is one provider's share of a larger one, so it does not
+    replace the issue's search history.
+    """
+
+    token = _ONLY_PROVIDER.set(name)
+    try:
+        yield
+    finally:
+        _ONLY_PROVIDER.reset(token)
+
 
 def unfiltered_pass_active():
     return bool(_UNFILTERED_SERIES_PASS.get())
@@ -302,6 +319,8 @@ def search_init(*args, **kwargs):
 
 
 def _record_search_history(args, kwargs, evaluator):
+    if _ONLY_PROVIDER.get() is not None:
+        return
     try:
         issue_id = kwargs.get("IssueID") if "IssueID" in kwargs else (args[7] if len(args) > 7 else None)
         observed = evaluator.take_observed()
@@ -413,6 +432,9 @@ def _search_init(
     findit = {}
     findit["status"] = False
 
+    if provider_list["totalproviders"] == 0 and _ONLY_PROVIDER.get() is not None:
+        logger.fdebug("[SEARCH] %s cannot be asked for %s right now." % (_ONLY_PROVIDER.get(), ComicName))
+        return findit, None
     if provider_list["totalproviders"] == 0 and provider_list.get("series_override"):
         logger.warning(
             "[SEARCH] The provider override for %s excludes every enabled search provider. Aborting search." % ComicName
@@ -951,6 +973,9 @@ def provider_order(initial_run=False, comic_id=None):
     plan = effective_provider_plan(
         runtime.current().config, is_blocked=search_service.block_provider_check, override=override
     )
+    only = _ONLY_PROVIDER.get()
+    if only is not None:
+        plan = [candidate for candidate in plan if candidate.name == only]
     tor_candidates = [
         candidate for candidate in plan if candidate.kind in {"torznab", "torrent"} and not candidate.blocked
     ]
@@ -1828,6 +1853,34 @@ def _search_source_for_issue(issueid, entity_type=None):
     return db.select_one(select(weekly).where(weekly.c.IssueID == issueid)), "pullwant", True
 
 
+def _queue_run_commands(commands, run_id, trigger):
+    """Queue one Wanted run's searches together and return how many were refused."""
+    from comicarr.app.search.commands import enqueue_search_commands
+
+    try:
+        failures = enqueue_search_commands(
+            commands,
+            trigger=trigger or "wanted_scan",
+            run_id=run_id,
+            scope_type="wanted_backlog",
+            scope_id="all",
+        )
+    except Exception as e:
+        failures = [(command, e) for command in commands]
+
+    failures_by_cause = {}
+    for command, error in failures:
+        failures_by_cause.setdefault((type(error).__name__, str(error)), []).append((command, error))
+    for (error_type, message), group in failures_by_cause.items():
+        command, error = group[0]
+        logger.error(
+            "[SEARCH] %s Wanted issue(s) could not be queued, starting with %s #%s [IssueID: %s]: %s: %s"
+            % (len(group), command.comicname, command.issuenumber, command.issueid, error_type, message),
+            exc_info=(type(error), error, error.__traceback__),
+        )
+    return len(failures)
+
+
 def searchforissue(
     issueid=None,
     new=False,
@@ -2104,6 +2157,8 @@ def searchforissue(
                         " Date-data in the database: %s" % (search_skip)
                     )
 
+                run_commands = []
+                series_by_id = {}
                 scan_results = sorted(results, key=itemgetter("StoreDate"), reverse=True)
                 if rsschecker:
                     rss_budget = PassBudget(PASS_RSS_WANTED)
@@ -2130,11 +2185,13 @@ def searchforissue(
                     try:
                         OneOff = False
                         storyarc_watchlist = False
-                        comic = db.select_one(
-                            _WANTED_SERIES.where(
-                                (comics.c.ComicID == result["ComicID"]) & (comics.c.ComicName != "None")
+                        if result["ComicID"] not in series_by_id:
+                            series_by_id[result["ComicID"]] = db.select_one(
+                                _WANTED_SERIES.where(
+                                    (comics.c.ComicID == result["ComicID"]) & (comics.c.ComicName != "None")
+                                )
                             )
-                        )
+                        comic = series_by_id[result["ComicID"]]
                         if all([comic is None, result["mode"] == "story_arc"]):
                             comic = db.select_one(
                                 select(storyarcs).where(
@@ -2271,23 +2328,21 @@ def searchforissue(
                                     runtime.current().search_tier_date,
                                 )
                             )
-                            from comicarr.app.search.commands import enqueue_search_command
+                            from comicarr.app.search.commands import SearchCommand, enqueue_search_command
 
-                            enqueue_search_command(
-                                {
-                                    "comicname": comicname,
-                                    "seriesyear": SeriesYear,
-                                    "issuenumber": result["Issue_Number"],
-                                    "issueid": result["IssueID"],
-                                    "comicid": result["ComicID"],
-                                    "booktype": booktype,
-                                    "entity_type": "annual" if result.get("mode") == "want_ann" else "issue",
-                                },
-                                trigger=acquisition_trigger or "wanted_scan",
-                                run_id=acquisition_run_id,
-                                scope_type="wanted_backlog" if acquisition_run_id else None,
-                                scope_id="all" if acquisition_run_id else None,
-                            )
+                            search_values = {
+                                "comicname": comicname,
+                                "seriesyear": SeriesYear,
+                                "issuenumber": result["Issue_Number"],
+                                "issueid": result["IssueID"],
+                                "comicid": result["ComicID"],
+                                "booktype": booktype,
+                                "entity_type": "annual" if result.get("mode") == "want_ann" else "issue",
+                            }
+                            if acquisition_run_id is not None:
+                                run_commands.append(SearchCommand.from_mapping(search_values))
+                                continue
+                            enqueue_search_command(search_values, trigger=acquisition_trigger or "wanted_scan")
                             queued_count += 1
                             continue
                         elif rsschecker:
@@ -2358,9 +2413,14 @@ def searchforissue(
                         logger.exception(tracebackline)
                         continue
 
+                if run_commands:
+                    refused = _queue_run_commands(run_commands, acquisition_run_id, acquisition_trigger)
+                    queued_count += len(run_commands) - refused
+                    error_count += refused
+
                 if rsschecker:
                     provider_list = provider_order()
-                    # Prowlarr has no RSS feed, so a Prowlarr-only setup has no
+                    # Torznab and Prowlarr have no RSS feed, so such a setup has no
                     # RSS entries to match: skip the lookup instead of iterating
                     # the issue list as if it were lookup results (#1442).
                     results = {"entries": []}
@@ -2382,13 +2442,6 @@ def searchforissue(
                                 runtime.current().use_sabnzbd is True,
                                 runtime.current().use_nzbget is True,
                                 runtime.current().use_blackhole is True,
-                            ]
-                        )
-                        or all([runtime.current().config.TORZNAB is True, len(ens) > 0])
-                        and any(
-                            [
-                                runtime.current().config.ENABLE_TORRENTS is True,
-                                runtime.current().config.ENABLE_TORRENT_SEARCH is True,
                             ]
                         )
                     ):

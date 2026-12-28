@@ -155,6 +155,28 @@ def mark_issue_wanted(issueId):
     logger.fdebug(f"Finished changing status of {comicname} [ID:{comicid}] issue #{issuenumber} to Wanted")
 
 
+def _abandon_add(comicid, dbcomic):
+    """Undo the ``Loading`` status after ComicVine failed to answer an add or refresh.
+
+    ``dbcomic`` is the series row as it was before the run, or None for a new series.
+    """
+    failed_add = dbcomic is None or str(dbcomic.get("ComicName") or "").startswith(("Fetch failed", "Comic ID:"))
+    if failed_add:
+        # A retry of a failed add fails the same way: keep the marker so
+        # the next add retries instead of finding the series "in the library".
+        values = {"ComicName": "Fetch failed, try refreshing. (%s)" % (comicid), "Status": "Active"}
+    else:
+        # Restore the status the series had before this run set it to
+        # Loading, so a failed refresh does not un-pause it (#1346).
+        values = {"Status": "Paused" if dbcomic.get("Status") == "Paused" else "Active"}
+    db.upsert("comics", values, {"ComicID": comicid})
+    if failed_add:
+        # Only a new (or still-placeholder) series is a failed add; a
+        # failed refresh of a series already in the library is not.
+        emit_add_activity("failed", comicid, reason_detail="Metadata provider fetch failed")
+    return {"status": "incomplete"}
+
+
 def add_comic(
     comicid,
     mismatch=None,
@@ -283,28 +305,7 @@ def add_comic(
 
     if not comic:
         logger.warn("Error fetching comic. ID for : " + comicid)
-        if dbcomic is None or str(dbcomic.get("ComicName") or "").startswith(("Fetch failed", "Comic ID:")):
-            # A retry of a failed add fails the same way: keep the marker so
-            # the next add retries instead of finding the series "in the library".
-            newValueDict = {"ComicName": "Fetch failed, try refreshing. (%s)" % (comicid), "Status": "Active"}
-            failed_add = True
-        else:
-            # Restore the status the series had before this run set it to
-            # Loading; series_status is reset above for a series with no
-            # folder, which would otherwise un-pause it (#1346).
-            if str(dbcomic.get("Status") or "") == "Paused":
-                newValueDict = {"Status": "Paused"}
-            elif series_status == "Active" or series_status == "Loading":
-                newValueDict = {"Status": "Active"}
-            else:
-                newValueDict = {"Status": "Paused"}
-            failed_add = False
-        db.upsert("comics", newValueDict, controlValueDict)
-        if failed_add:
-            # Only a new (or still-placeholder) series is a failed add; a
-            # failed refresh of a series already in the library is not.
-            emit_add_activity("failed", comicid, reason_detail="Metadata provider fetch failed")
-        return {"status": "incomplete"}
+        return _abandon_add(comicid, dbcomic)
 
     if comic["ComicName"].startswith("The "):
         sortname = comic["ComicName"][4:]
@@ -356,7 +357,7 @@ def add_comic(
             CV_NoYearGiven = "yes"
             issued = cv.getComic(comicid, "issue")
             if not issued:
-                return
+                return _abandon_add(comicid, dbcomic)
             SeriesYear = issued["firstdate"][:4]
     else:
         SeriesYear = comic["ComicYear"]
@@ -631,9 +632,9 @@ def add_comic(
 
     if CV_NoYearGiven == "no":
         issued = cv.getComic(comicid, "issue")
-        if issued is None:
-            logger.warn("Unable to retrieve data from ComicVine. Get your own API key already!")
-            return {"status": "incomplete"}
+        if not issued:
+            logger.warn("[ADD-SERIES] ComicVine did not return the full issue list for %s" % comic["ComicName"])
+            return _abandon_add(comicid, dbcomic)
     logger.info("Successfully retrieved issue details for " + comic["ComicName"])
 
     updateddata = update_issue_data(
@@ -648,14 +649,11 @@ def add_comic(
         series_status=series_status,
         suppress_addall=suppress_addall,
     )
-    try:
-        if updateddata["status"] == "failure":
-            logger.warn(
-                "Unable to properly retrieve issue details - this is usually due to either irregular issue numbering, or problems with CV"
-            )
-            return {"status": "incomplete"}
-    except Exception:
-        pass
+    if isinstance(updateddata, dict) and updateddata.get("status") == "failure":
+        logger.warn(
+            "Unable to properly retrieve issue details - this is usually due to either irregular issue numbering, or problems with CV"
+        )
+        return _abandon_add(comicid, dbcomic)
 
     issuedata = updateddata["issuedata"]
     anndata = updateddata["annualchk"]
@@ -745,7 +743,7 @@ def add_comic(
         )
         statbefore = next((dict(row._mapping) for row in conn.execute(stmt)), None)
 
-    logger.fdebug("issue: " + latestiss + " status before chk :" + str(statbefore["Status"]))
+    logger.fdebug("issue: " + latestiss + " status before chk :" + str((statbefore or {}).get("Status")))
     rescan.rescan_series(comicid)
 
     with db.get_engine().connect() as conn:
@@ -756,7 +754,7 @@ def add_comic(
         )
         statafter = next((dict(row._mapping) for row in conn.execute(stmt)), None)
 
-    logger.fdebug("issue: " + latestiss + " status after chk :" + str(statafter["Status"]))
+    logger.fdebug("issue: " + latestiss + " status after chk :" + str((statafter or {}).get("Status")))
 
     logger.fdebug("pullupd: " + str(pullupd))
     logger.fdebug("lastpubdate: " + str(lastpubdate))
@@ -1195,13 +1193,24 @@ def update_issue_data(
             comicname = comic["ComicName"]
     if issued is None:
         issued = cv.getComic(comicid, "issue")
-        if issued is None:
+        if not issued:
             logger.warn(
                 "Error retrieving from ComicVine - either the site is down or you are not using your own CV API key"
             )
             return {"status": "failure"}
 
-    annualchk = check_annuals(comicname, SeriesYear, comicid, issuetype, issuechk, annualchk, series_status)
+    # A refresh deletes the stored issues and annuals and writes this result in
+    # their place, so anything missing from it is lost.
+    replaces_stored = calledfrom == "dbupdate"
+    if replaces_stored and int(comicIssues) > 0 and not issued["issuechoice"]:
+        logger.warn("[REFRESH] ComicVine counts %s issues for %s but listed none" % (comicIssues, comicname))
+        return {"status": "failure"}
+
+    annualchk = check_annuals(
+        comicname, SeriesYear, comicid, issuetype, issuechk, annualchk, series_status, keep_known=replaces_stored
+    )
+    if annualchk is False:
+        return {"status": "failure"}
     if annualchk is None:
         annualchk = []
     logger.fdebug("Finished Annual checking.")
@@ -1587,18 +1596,22 @@ def update_issue_data(
     if calledfrom == "weeklycheck":
         return weeklyissue_check
 
-    if issuedata or calledfrom == "dbupdate":
-        return {
-            "issuedata": issuedata,
-            "annualchk": annualchk,
-            "importantdates": importantdates,
-            "json_updated": True,
-            "nostatus": calledfrom == "dbupdate",
-        }
-    return importantdates
+    return {
+        "issuedata": issuedata,
+        "annualchk": annualchk,
+        "importantdates": importantdates,
+        "json_updated": True,
+        "nostatus": calledfrom == "dbupdate",
+    }
 
 
-def check_annuals(ComicName, SeriesYear, comicid, issuetype, issuechk, annualslist, series_status):
+def check_annuals(ComicName, SeriesYear, comicid, issuetype, issuechk, annualslist, series_status, keep_known=False):
+    """Read the series' known annuals again and search ComicVine for new ones.
+
+    With ``keep_known`` the result always holds every known annual: it is still
+    returned when the search finds nothing, and is False when a known annual
+    could not be read.
+    """
     annualids = []
     annload = []
 
@@ -1638,6 +1651,9 @@ def check_annuals(ComicName, SeriesYear, comicid, issuetype, issuechk, annualsli
                 )
                 if tmp_the_annuals:
                     annualslist += tmp_the_annuals
+                elif tmp_the_annuals is None and keep_known:
+                    logger.warn("[ANNUAL] ComicVine did not return the known annual %s" % manchk["ReleaseComicID"])
+                    return False
             annualids.append(manchk["ReleaseComicID"])
 
     annualcomicname = re.sub(r"[\,\:]", "", ComicName)
@@ -1652,7 +1668,7 @@ def check_annuals(ComicName, SeriesYear, comicid, issuetype, issuechk, annualsli
     logger.fdebug("[IMPORTER-ANNUAL] - Annual Year:" + str(annualyear))
     sresults = mb.findComic(annComicName, mode, issue=None, annual_check=True)
     if not sresults:
-        return
+        return annualslist if keep_known else None
 
     annual_types_ignore = {
         "paperback",
@@ -1698,7 +1714,7 @@ def check_annuals(ComicName, SeriesYear, comicid, issuetype, issuechk, annualsli
                     num_res += 1
                     continue
                 issued = cv.getComic(issueid, "issue")
-                if issued is None or len(issued) == 0:
+                if not issued:
                     logger.fdebug("[IMPORTER-ANNUAL] - Could not find any annual information...")
                     pass
                 else:

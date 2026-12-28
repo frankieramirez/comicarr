@@ -19,7 +19,7 @@
 
 import pytest
 
-from comicarr.app.imports.scanutil import name_similarity
+from comicarr.app.imports.scanutil import name_similarity, normalize_title, normalized_similarity
 
 
 @pytest.mark.parametrize(
@@ -48,3 +48,15 @@ def test_name_of_only_generic_words_is_compared_as_written():
 
 def test_exact_titles_still_score_one():
     assert name_similarity("MAD Magazine", "Mad Magazine!") == 1.0
+
+
+@pytest.mark.parametrize(
+    ("name1", "name2"),
+    [("Batman", "Batman Beyond"), ("Wizard Magazine", "MAD Magazine"), ("Naruto", "Boruto"), ("Saga", "Zot")],
+)
+def test_floor_keeps_reachable_scores_exact(name1, name2):
+    score = name_similarity(name1, name2)
+    titles = normalize_title(name1), normalize_title(name2)
+    assert normalized_similarity(*titles, floor=score) == score
+    above = score + 0.01
+    assert normalized_similarity(*titles, floor=above) < above

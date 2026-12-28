@@ -684,7 +684,7 @@ def nzbdbsearch(
 
                 else:
                     if nzbprov is not None:
-                        if nzbprov != nzb["Site"] or not runtime.current().config.ENABLE_NEWZNABS:
+                        if nzbprov != nzb["Site"]:
                             continue
 
                 fmod = comicarr.app.library.filechecker.FileChecker()

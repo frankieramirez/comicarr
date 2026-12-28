@@ -27,9 +27,10 @@ import comicarr
 from comicarr.app.attention import Failure, ManualReview, record
 from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
 from comicarr.app.common.redaction import redacted_traceback
+from comicarr.app.common.solid_rar import unpack_once
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, ddl_info, issues, nzblog, storyarcs, weekly
-from comicarr.app.downloads import getcomics, nzbget, postprocessing, sabnzbd
+from comicarr.app.downloads import getcomics, nzbget, postprocessing, sabnzbd, silent_hosts
 from comicarr.app.downloads import queries as dl_queries
 from comicarr.app.downloads.completed_path import resolve_completed_download_file
 from comicarr.app.downloads.ddl import mediafire, mega, pixeldrain
@@ -1203,11 +1204,12 @@ def _download_ddl_link(item):
     return mega.MegaNZ().ddl_download(item["link"], item["filename"], item["id"], item["issueid"], item["link_type"])
 
 
-def _next_getcomics_mirror(item, failed_types):
+def _next_getcomics_mirror(item, failed_types, reload_page=True):
     """Return the command for the next untried link of this GetComics post, or None."""
     try:
         ggc = getcomics.GC(comicid=item["comicid"], issueid=item["issueid"], oneoff=item["oneoff"])
         ggc.queue_commands = False
+        ggc.reload_page = reload_page
         found = ggc.parse_downloadresults(
             item["id"], item["mainlink"], item["comicinfo"], item["packinfo"], failed_types
         )
@@ -1227,6 +1229,20 @@ def _next_getcomics_mirror(item, failed_types):
     except Exception as e:
         # The row only shows which mirror is running: the download itself can go on.
         logger.warn("[DOWNLOADS-DDL] Could not save the next mirror for id=%s: %s" % (item["id"], type(e).__name__))
+    return following
+
+
+def _mirror_before_silent_one(item, failed_types):
+    """Return the next untried link on a host that has been answering, or None to go on with ``item``."""
+    silent = silent_hosts.silent()
+    if item["link_type"] not in silent:
+        return None
+    following = _next_getcomics_mirror(item, failed_types + silent, reload_page=False)
+    if following is not None:
+        logger.info(
+            "[DOWNLOADS-DDL] %s did not answer lately; trying %s first for id=%s"
+            % (_ddl_mirror_name(item), _ddl_mirror_name(following), item["id"])
+        )
     return following
 
 
@@ -1294,6 +1310,8 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                 tried = []
                 unanswered = None
                 while True:
+                    if from_getcomics:
+                        item.update(_mirror_before_silent_one(item, link_type_failure.get(item["id"], [])) or {})
                     name = _ddl_mirror_name(item)
                     try:
                         result = _download_ddl_link(item)
@@ -1304,6 +1322,7 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                         # Not the text of the error: it can hold a signed link.
                         logger.warn("[DOWNLOADS-DDL] %s: %s for id=%s" % (name, type(e).__name__, item["id"]))
                         result = {"success": False, "filename": None, "path": None}
+                        silent_hosts.note_failure(item["link_type"], e)
                         if unanswered is not False:
                             unanswered = e
                     if from_getcomics and result.get("success") and result.get("filename") is not None:
@@ -1311,6 +1330,7 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                             logger.warn("[DOWNLOADS-DDL] %s: damaged file for id=%s" % (name, item["id"]))
                             result["success"] = False
                     if result.get("success"):
+                        silent_hosts.note_success(item["link_type"])
                         detail = "%s failed, used %s" % (", ".join(tried), name) if tried else None
                         break
                     tried.append(name)
@@ -2064,7 +2084,7 @@ def nzb_monitor(queue):
                         nz = sabnzbd.SABnzbd(item)
                         nzstat = nz.processor()
                     elif route == "nzbget" or (not route and runtime.current().use_nzbget is True):
-                        nz = nzbget.NZBGet()
+                        nz = nzbget.NZBGet(timeout=nzbget.STATUS_TIMEOUT)
                         nzstat = nz.processor(item)
                     else:
                         logger.warn("There is no matching NZB completed-download handler for route=%s." % route)
@@ -2424,6 +2444,26 @@ def _cdh_record_terminal_outcome(item, nzstat, readd=False):
     return False
 
 
+def _bring_forward_unlisted(queue, unfinished):
+    """Move work that NZBGet did not list as unfinished to the front of ``queue``.
+
+    Returns whether there is any. A job that was in neither the queue nor the
+    history last time keeps its place, so jobs deleted in NZBGet do not add
+    requests. This only changes the order: the monitor still asks NZBGet about
+    each job before it acts on it.
+    """
+
+    def keeps_its_place(work):
+        return isinstance(work, dict) and (str(work.get("NZBID")) in unfinished or work.get("_not_found"))
+
+    with queue.mutex:
+        waiting = list(queue.queue)
+        first = [work for work in waiting if not keeps_its_place(work)]
+        queue.queue.clear()
+        queue.queue.extend(first + [work for work in waiting if keeps_its_place(work)])
+    return bool(first)
+
+
 def _cdh_monitor_owned(queue, item, nzstat, readd=False):
 
     known_nzb_id = item.get("nzo_id") or item.get("NZBID")
@@ -2433,11 +2473,15 @@ def _cdh_monitor_owned(queue, item, nzstat, readd=False):
         if runtime.current().use_sabnzbd is True:
             runtime.current().return_nzb_queue.put(item)
     elif nzstat["status"] == nzbget.STILL_DOWNLOADING:
-        # Back of the line: the monitor checks the other jobs, then this one again.
-        time.sleep(10)
+        # Back of the line. The answer lists every unfinished job, so go on
+        # without a wait when it shows that another one may have finished.
+        item.pop("_not_found", None)
+        if not _bring_forward_unlisted(queue, nzstat.get("unfinished", ())):
+            time.sleep(10)
         runtime.current().nzb_queue.put(item)
     elif nzstat["status"] is False:
         logger.info("Download %s failed. Requeue NZB to check later..." % known_nzb_id)
+        item["_not_found"] = not nzstat.get("unreachable")
         time.sleep(5)
         if item not in queue.queue:
             runtime.current().nzb_queue.put(item)
@@ -2634,9 +2678,11 @@ def check_file_condition(file_path):
     elif header.startswith(magic_numbers["RAR"]):
         try:
             with rarfile.RarFile(file_path, mode="r") as rarf:
-                test_result = rarf.testrar()
-                if test_result is not None:
-                    return {"status": False, "type": "RAR", "quality": f"CRC error in file {test_result}."}
+                members = [member for member in rarf.infolist() if member.is_file()]
+                if sum(1 for _ in unpack_once(rarf, file_path, members)) < len(members):
+                    test_result = rarf.testrar()
+                    if test_result is not None:
+                        return {"status": False, "type": "RAR", "quality": f"CRC error in file {test_result}."}
         except Exception as e:
             return {"status": False, "type": "RAR", "quality": f"Error processing rar compressed file: {e}."}
         return {"status": True, "type": "RAR", "quality": "Good condition."}
@@ -2646,3 +2692,48 @@ def check_file_condition(file_path):
         return {"status": True, "type": "PDF", "quality": "PDF file.  No quality checks performed."}
     else:
         return {"status": False, "type": "unknown", "quality": "Unknown file type, unknown condition"}
+
+
+# Least recently scanned files are forgotten past this many.
+_MAX_REMEMBERED_FILES = 20_000
+
+
+def _file_identity(file_path):
+    """What changes when a file's bytes do, as far as its metadata can tell."""
+    try:
+        info = os.stat(file_path)
+    except OSError:
+        return None
+    return info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino
+
+
+def check_and_remember(file_path):
+    """``check_file_condition``, remembering a pass for ``unchanged_since_it_passed``.
+
+    A failure is not remembered: it can be a disk or mount that recovers, and
+    is reported on every scan.
+    """
+    passed = runtime.current().passed_file_checks
+    passed.pop(file_path, None)
+    # Taken before the read, so a write during it makes the file count as changed.
+    identity = _file_identity(file_path)
+    condition = check_file_condition(file_path)
+    if condition["status"] and identity is not None:
+        passed[file_path] = identity
+        if len(passed) > _MAX_REMEMBERED_FILES:
+            passed.pop(next(iter(passed)), None)
+    return condition
+
+
+def unchanged_since_it_passed(file_path):
+    """True when a folder scan can leave out the full read this time.
+
+    Metadata does not show every damaged file, so what relies on this has to
+    check the file again before importing it.
+    """
+    passed = runtime.current().passed_file_checks
+    identity = passed.pop(file_path, None)
+    if identity is None or identity != _file_identity(file_path):
+        return False
+    passed[file_path] = identity
+    return True

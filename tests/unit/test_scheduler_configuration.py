@@ -250,3 +250,28 @@ def test_shared_code_does_not_load_the_system_service(module):
     """Core and common sit below the domains; importing the service from them is how the old import cycle began."""
     code = "import sys, comicarr.app.%s; sys.exit('comicarr.app.system.service' in sys.modules)" % module
     assert subprocess.run([sys.executable, "-c", code], cwd=_LIFECYCLE_PATH.parents[3]).returncode == 0
+
+
+@pytest.mark.parametrize(
+    ("minutes_ago", "wait_minutes"),
+    [(None, 0), (600, 0), (15, 0), (5, 10), (0, 15), (-600, 15)],
+    ids=["never", "long ago", "at the limit", "recent", "just now", "clock moved back"],
+)
+def test_the_release_check_runs_at_start_but_not_twice_in_15_minutes(monkeypatch, minutes_ago, wait_minutes):
+    monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(CHECK_GITHUB=True))
+    job = MagicMock()
+    last_run = None if minutes_ago is None else common_dates.utctimestamp() - minutes_ago * 60
+
+    lifecycle._arm_release_check(job, last_run)
+
+    due = job.modify.call_args.kwargs["next_run_time"]
+    assert (due - datetime.datetime.utcnow()).total_seconds() == pytest.approx(wait_minutes * 60, abs=5)
+
+
+def test_the_release_check_stays_paused_while_it_is_off(monkeypatch):
+    monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(CHECK_GITHUB=False))
+    job = MagicMock()
+
+    lifecycle._arm_release_check(job, None)
+
+    assert job.mock_calls == []

@@ -22,6 +22,8 @@ it makes of ComicVine's answer.
 """
 
 import json
+import re
+from collections import Counter
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from xml.dom.minidom import parseString
@@ -30,6 +32,7 @@ import pytest
 
 from comicarr.app.core import runtime
 from comicarr.app.metadata import cv
+from comicarr.app.search import mb
 
 VOLUME_XML = b"""<?xml version="1.0" encoding="utf-8"?>
 <response><error>OK</error><number_of_total_results>1</number_of_total_results>
@@ -72,7 +75,7 @@ class _Session:
         self.bodies = list(bodies)
         self.urls = []
 
-    def get(self, url, verify=None, timeout=None):
+    def get(self, url, params=None, verify=None, timeout=None):
         self.urls.append(url)
         body = self.bodies.pop(0)
         return SimpleNamespace(
@@ -169,6 +172,78 @@ def test_get_comic_reads_the_series_from_a_volume(comicvine):
     assert comic["Issue_List"] == "None"
 
 
+def _count_walks(dom):
+    """Count each full walk of the document, by the tag it looks for."""
+    walks = Counter()
+    walk = dom.getElementsByTagName
+
+    def counting(tag):
+        walks[tag] += 1
+        return walk(tag)
+
+    dom.getElementsByTagName = counting
+    return walks
+
+
+def test_a_long_series_is_read_in_one_walk_for_names(comicvine):
+    issues = "".join(
+        "<issue><id>%d</id><name>Chapter %d</name><issue_number>%d</issue_number>"
+        "<site_detail_url>https://cv.example/issue/%d</site_detail_url></issue>" % (n, n, n, n)
+        for n in range(1, 301)
+    ).encode()
+    dom = parseString(re.sub(rb"<issues>.*</issues>", b"<issues>" + issues + b"</issues>", VOLUME_XML, flags=re.DOTALL))
+    walks = _count_walks(dom)
+
+    comic = cv.GetComicInfo("43", dom)
+
+    assert walks["name"] == 1
+    assert (comic["ComicName"], comic["ComicPublisher"], comic["ComicIssues"]) == ("Saga", "Image", "300")
+
+
+@pytest.mark.parametrize(
+    ("name", "publisher", "expected"),
+    [
+        (b"<name>Saga</name>", b"", ("Saga", "Unknown")),
+        (b"<name>Saga</name>", b"<publisher><id>1</id><name></name></publisher>", ("Saga", "Unknown")),
+        (
+            b"<name> <![CDATA[Cloak & Dagger]]> </name>",
+            b"<publisher><id>1</id><name>Image</name></publisher>",
+            ("Cloak & Dagger", "Image"),
+        ),
+        (b"<name></name>", b"<publisher><id>1</id><name>Image</name></publisher>", None),
+    ],
+)
+def test_only_the_volumes_own_name_and_publisher_are_read(comicvine, name, publisher, expected):
+    body = VOLUME_XML.replace(b"<name>Saga</name>", name).replace(
+        b"<publisher><id>4010-1</id><name>Image</name></publisher>", publisher
+    )
+
+    comic = cv.GetComicInfo("43", parseString(body))
+
+    assert (comic and (comic["ComicName"], comic["ComicPublisher"])) == expected
+
+
+@pytest.mark.parametrize(
+    ("first_appearance", "year"),
+    [(b"", None), (b"<first_appeared_in_issue><id>5</id><name>One</name></first_appeared_in_issue>", "2012")],
+)
+def test_a_long_story_arc_is_read_in_one_walk_for_ids(comicvine, monkeypatch, first_appearance, year):
+    issues = b"".join(b"<issue><id>%d</id><name>Part</name></issue>" % n for n in range(1, 301))
+    arc = b"<response><results><issues>" + issues + b"</issues>" + first_appearance + b"</results></response>"
+    dom = parseString(arc)
+    walks = _count_walks(dom)
+    session = comicvine(arc, b"<response><results><cover_date>2012-03-14</cover_date></results></response>")
+    monkeypatch.setattr(mb, "parseString", lambda _content: dom)
+    monkeypatch.setattr(mb, "listStoryArcs", dict)
+    monkeypatch.setattr(mb, "haveit_for_comicvine", lambda *_a: "No")
+
+    info = mb.storyarcinfo("77")
+
+    assert walks["id"] == 1
+    assert (info["issues"], info["comicyear"]) == (300, year)
+    assert len(session.urls) == (2 if year else 1)
+
+
 def test_get_comic_pages_through_a_volumes_issue_list(comicvine):
     first = [("%d" % n, str(n), "Chapter %d" % n, "2012-%02d-01" % (n % 12 + 1), "2012-01-01") for n in range(1, 101)]
     session = comicvine(
@@ -220,6 +295,51 @@ def test_get_comic_reports_a_failed_issue_fetch(comicvine, monkeypatch):
     monkeypatch.setattr(runtime.current().config, "COMICVINE_API", None)
 
     assert cv.getComic("43", "issue") is False
+
+
+ERROR_XML = (
+    b"<response><error>Rate limit exceeded. Slow down cowboy.</error><number_of_total_results>0"
+    b"</number_of_total_results><status_code>107</status_code><results></results></response>"
+)
+
+
+@pytest.mark.parametrize("last_page", [ERROR_XML, b"<html>gateway timeout", _issues_page(101, [])])
+@pytest.mark.parametrize("arc", [False, True])
+def test_an_issue_list_missing_a_page_is_not_returned(comicvine, last_page, arc):
+    first = [("%d" % n, str(n), "Chapter %d" % n, "2012-01-01", "2012-01-01") for n in range(1, 101)]
+    page = _issues_page(101, first)
+    if arc:
+        page = page.replace(b"</issue>", b"<volume><id>43</id><name>Saga</name></volume></issue>")
+    comicvine(page, last_page)
+
+    if arc:
+        result = cv.getComic(None, "issue", arcid="9", arclist="1,1|2,2")
+    else:
+        result = cv.getComic("43", "issue")
+
+    assert result is False
+
+
+def test_an_issue_list_that_shrank_between_pages_is_complete(comicvine):
+    """A cached first page can count an issue ComicVine has removed since."""
+    first = [("%d" % n, str(n), "Chapter %d" % n, "2012-01-01", "2012-01-01") for n in range(1, 101)]
+    comicvine(_issues_page(101, first), _issues_page(100, []))
+
+    assert len(cv.getComic("43", "issue")["issuechoice"]) == 100
+
+
+def test_an_error_answer_is_neither_returned_nor_cached(comicvine, monkeypatch):
+    comicvine(ERROR_XML, VOLUME_XML)
+    cache = MagicMock()
+    cache.get.return_value = ERROR_XML
+    monkeypatch.setattr(runtime.current(), "cv_cache", cache)
+    monkeypatch.setattr(runtime.current().config, "CV_CACHE_ENABLED", True)
+
+    assert cv.pulldetails("43", "comic") is None
+    cache.set.assert_not_called()
+
+    assert cv.pulldetails("43", "comic") is not None, "an error cached by an older version is asked for again"
+    cache.set.assert_called_once()
 
 
 def test_a_volume_issue_list_is_read_when_cv_only_is_off(comicvine, monkeypatch):

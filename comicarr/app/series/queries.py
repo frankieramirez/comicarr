@@ -111,37 +111,35 @@ def with_library_cover_src(row):
     return item
 
 
-def _wanted_count():
-    """Issues of the row's series the Wanted page lists: ``Status == 'Wanted'``.
+def _comics_with_wanted():
+    """Every series with ``Wanted``, its issues the Wanted page lists.
 
     The dashboard's Most wanted reads this, so its numbers and the Wanted
     page's can never disagree.
     """
-    return (
-        select(func.count())
-        .select_from(t_issues)
-        .where(and_(t_issues.c.ComicID == t_comics.c.ComicID, t_issues.c.Status == "Wanted"))
-        .correlate(t_comics)
-        .scalar_subquery()
-        .label("Wanted")
-    )
-
-
-def list_comics():
-    """List all comics ordered by sort name, each with its Wanted count."""
-    # For the full library a correlated count can scan every Wanted issue once per series.
+    # A correlated count can scan every Wanted issue once per series, even for one
+    # page: SQLite counts before it sorts and applies LIMIT.
     wanted = (
         select(t_issues.c.ComicID, func.count().label("Wanted"))
         .where(t_issues.c.Status == "Wanted")
         .group_by(t_issues.c.ComicID)
         .subquery()
     )
-    stmt = (
-        select(*COMICS_COLUMNS, func.coalesce(wanted.c.Wanted, 0).label("Wanted"))
-        .select_from(t_comics.outerjoin(wanted, wanted.c.ComicID == t_comics.c.ComicID))
-        .order_by(t_comics.c.ComicSortName)
+    return select(*COMICS_COLUMNS, func.coalesce(wanted.c.Wanted, 0).label("Wanted")).select_from(
+        t_comics.outerjoin(wanted, wanted.c.ComicID == t_comics.c.ComicID)
     )
+
+
+def list_comics():
+    """List all comics ordered by sort name, each with its Wanted count."""
+    stmt = _comics_with_wanted().order_by(t_comics.c.ComicSortName)
     return db.select_all(stmt)
+
+
+def list_comic_names():
+    """List every series as what a name lookup shows, in :func:`list_comics` order."""
+    names = [column for column in COMICS_COLUMNS if column.name in ("ComicID", "ComicName", "Have", "Total")]
+    return db.select_all(select(*names).order_by(t_comics.c.ComicSortName))
 
 
 def list_comics_paginated(limit, offset=0, name=None, kind=None, status=None):
@@ -153,7 +151,7 @@ def list_comics_paginated(limit, offset=0, name=None, kind=None, status=None):
     one of ``series_kind.CONTENT_KINDS``; ``comic`` includes magazines, as
     :func:`series_kind.comic_sql_clause` does.
     """
-    stmt = select(*COMICS_COLUMNS, _wanted_count()).order_by(t_comics.c.ComicSortName, t_comics.c.ComicID)
+    stmt = _comics_with_wanted().order_by(t_comics.c.ComicSortName, t_comics.c.ComicID)
     if name:
         stmt = stmt.where(
             or_(
@@ -668,6 +666,36 @@ def set_issue_status(issue_id, status, audit_identity, *, table, conn=None):
     if table == "annuals":
         stmt = stmt.where(or_(target.c.Deleted.is_(None), target.c.Deleted != 1))
     return _update_one(stmt.values(**values), conn=conn)
+
+
+def find_issue_status_targets(issue_ids, entity_type=None):
+    """Resolve many issue ids as ``find_issue_status_target`` does, as ``{id: table}``."""
+    normalized = str(entity_type or "").strip().lower()
+    ids = [str(issue_id) for issue_id in issue_ids]
+    targets = {}
+    if normalized in ("", "annual"):
+        rows = db.select_all(
+            select(t_annuals.c.IssueID).where(
+                t_annuals.c.IssueID.in_(ids),
+                or_(t_annuals.c.Deleted.is_(None), t_annuals.c.Deleted != 1),
+            )
+        )
+        targets.update((row["IssueID"], "annuals") for row in rows)
+    if normalized in ("", "issue"):
+        rows = db.select_all(select(t_issues.c.IssueID).where(t_issues.c.IssueID.in_(ids)))
+        targets.update((row["IssueID"], "issues") for row in rows)
+    return targets
+
+
+def set_issue_statuses(targets, status, audit_identity):
+    """Apply one operator status to ``{id: table}`` in one transaction; return the ids written."""
+    with db.get_engine().begin() as conn:
+        # Sorted, so that two overlapping requests lock rows in the same order.
+        return {
+            issue_id
+            for issue_id, table in sorted(targets.items())
+            if set_issue_status(issue_id, status, audit_identity, table=table, conn=conn)
+        }
 
 
 def mark_issue_failed(issue_id):

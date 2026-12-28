@@ -268,6 +268,29 @@ def build_tags(existing, values, cv_values=None, cv_credits=(), manga_volume=Non
     return tags
 
 
+def keeps_every_tag(path, issueid):
+    """True when tagging ``path`` would write nothing, read from the zip's directory alone.
+
+    The rule run() applies to its copy, asked before that copy is made: for a
+    library on a network share the copy is a full read and a full write of the
+    comic. Anything unusual answers False and takes the full path.
+    """
+    config = runtime.current().config
+    if config.CBR2CBZ_ONLY or config.CT_CBZ_OVERWRITE or not path.endswith(".cbz"):
+        return False
+    if is_comicvine_id(issueid) and config.COMICVINE_API in (None, "None"):
+        return False
+    styles = [style for style, on in (("cr", config.CT_TAG_CR), ("cbl", config.CT_TAG_CBL)) if on]
+    try:
+        if not styles or not comicinfo.page_count(path):
+            return False
+        existing = comicinfo.read_tags(path)
+    except Exception as e:
+        logger.fdebug("[META-TAGGER] Could not read the tags in %s: %s" % (path, e))
+        return False
+    return all(existing[style] is not None for style in styles)
+
+
 def run(
     dirName,
     nzbName=None,
@@ -284,7 +307,9 @@ def run(
 
     Otherwise returns "fail" (not tagged, the original is untouched),
     "corrupt" (the archive cannot be read) or "file not found||<name>" (the
-    file is not a comic archive). A .cbr comes back as a .cbz.
+    file is not a comic archive). A .cbr comes back as a .cbz. With
+    ``manualmeta``, a file that keeps all its tags is not copied: ``filename``
+    itself is returned.
     """
     if module is None:
         module = ""
@@ -307,6 +332,11 @@ def run(
         )
         sendnotify("Error - Unable to detect filename within directory. Tagging aborted.", filename, module)
         return "fail"
+
+    if manualmeta and keeps_every_tag(filepath, issueid):
+        logger.info("%s %s already has every selected tag. Leaving it as it is." % (module, filename))
+        restore_tagged_file_mode(filepath, og_file_mode, module)
+        return filepath
 
     new_filepath = None
     new_folder = None
@@ -377,7 +407,15 @@ def run(
     try:
         cv_values = None
         cv_credits = ()
-        if is_comicvine_id(issueid):
+        existing = comicinfo.read_tags(filepath)
+        # An existing .cbz keeps its tags unless overwriting is on. A converted
+        # .cbr has no tags of its own worth keeping.
+        overwrite = runtime.current().config.CT_CBZ_OVERWRITE or not filename.endswith(".cbz")
+        keeps_all = not overwrite and all(existing[style] is not None for style in styles)
+        # Nothing ComicVine answers is written when every tag is kept. Without an
+        # API key the lookup sends no request and fails the tag, kept or not.
+        has_key = runtime.current().config.COMICVINE_API not in (None, "None")
+        if is_comicvine_id(issueid) and not (keeps_all and has_key):
             issue, publisher = comicvine_issue(issueid)
             if issue is None:
                 message = "No ComicVine details could be fetched for issue %s" % issueid
@@ -388,15 +426,11 @@ def run(
             cv_values, cv_credits = comicinfo.comicvine_values(
                 issue, publisher=publisher, notes_format=runtime.current().config.CT_NOTES_FORMAT
             )
-        elif issueid is not None:
+        elif issueid is not None and not is_comicvine_id(issueid):
             logger.fdebug("%s %s is not a ComicVine issue id -- tagging from local metadata." % (module, issueid))
 
         manga_volume = manga_volume_for_issue(issueid)
         values = local_values(comversion, manga_volume, readingorder, agerating, module)
-        existing = comicinfo.read_tags(filepath)
-        # An existing .cbz keeps its tags unless overwriting is on. A converted
-        # .cbr has no tags of its own worth keeping.
-        overwrite = runtime.current().config.CT_CBZ_OVERWRITE or not filename.endswith(".cbz")
         pages = comicinfo.page_count(filepath)
 
         xml = comment = None

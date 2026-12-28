@@ -168,6 +168,8 @@ function inFlightRowId(item: InFlightItem): string {
 }
 
 function inFlightHref(item: InFlightItem): string | null {
+  // The series page does not exist until the add has run.
+  if (item.kind === "run" && item.command_kind === "add") return null;
   if (item.comicid && item.issueid) {
     return `/library/${encodeURIComponent(item.comicid)}/issue/${encodeURIComponent(item.issueid)}`;
   }
@@ -181,6 +183,7 @@ function inFlightKindLabel(item: InFlightItem): string {
   if (item.kind === "run") {
     const command = (item.command_kind || "").toLowerCase();
     if (command.includes("refresh")) return t`Refreshing`;
+    if (command === "add") return t`Adding`;
     return t`Searching`;
   }
   switch (item.stage) {

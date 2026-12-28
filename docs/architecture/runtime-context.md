@@ -33,8 +33,8 @@ instance to `app.state.ctx`; it does not construct a second view.
   `pp_pool`, `ddl_pool`, `mass_add_pool`, `mass_refresh_pool`.
 - Mutable process state: `comic_sort`, `publisher_imprints`,
   `provider_blocklist`, `ddl_queued`, `ddl_stuck_notified`,
-  `pack_issueids_dont_queue`, `folder_cache`, `check_folder_cache`,
-  `force_status`, `update_value`, `provider_status`.
+  `passed_file_checks`, `pack_issueids_dont_queue`, `folder_cache`,
+  `check_folder_cache`, `force_status`, `update_value`, `provider_status`.
 - Scheduler/request status: `monitor_status`, `search_status`, `rss_status`,
   `weekly_status`, `version_status`, `updater_status`, `importinbox_status`,
   `weekly_manual_next_run`, `import_status`, `import_files`,
