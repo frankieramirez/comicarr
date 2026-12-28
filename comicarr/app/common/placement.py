@@ -27,14 +27,22 @@ import errno
 import logging
 import os
 import shutil
+import struct
+import sys
 import tempfile
 from dataclasses import dataclass
 from enum import Enum, auto
 from pathlib import Path
 
+if sys.platform == "linux":
+    import fcntl
+
 log = logging.getLogger("comicarr")
 
 DISPLACED_SUFFIX = ".comicarr-displaced"
+
+# FICLONERANGE from linux/fs.h.
+_CLONE_RANGE = 0x4020940D
 
 
 class Purpose(Enum):
@@ -218,11 +226,59 @@ def _fail(message, *, purpose, mode, source, destination, cause=None):
     raise error
 
 
+def _cloned(source, destination):
+    """Make `destination` a clone of `source` that shares its blocks. True only when it is complete.
+
+    Two Docker volumes on one disk refuse a rename and a hardlink between them,
+    but Btrfs and XFS can still give both files the same blocks, so nothing has
+    to be read or written. On False the caller copies the bytes, which replaces
+    whatever this left behind.
+
+    `os.copy_file_range` would reach a few more systems, but it can stop half
+    way or report an end that is not there on some network filesystems. A clone
+    of a stated length is refused instead.
+    """
+    if sys.platform != "linux":
+        return False
+    try:
+        # Opening a named pipe would wait for its other end.
+        if not os.path.isfile(source) or (os.path.lexists(destination) and not os.path.isfile(destination)):
+            return False
+        with (
+            open(source, "rb") as src,
+            open(os.open(destination, os.O_WRONLY | os.O_CREAT, 0o666), "wb") as dst,
+        ):
+            size = os.fstat(src.fileno()).st_size
+            # Opened without truncating: a destination with bytes in it may be the source itself.
+            if size == 0 or os.fstat(dst.fileno()).st_size != 0:
+                return False
+            fcntl.ioctl(dst, _CLONE_RANGE, struct.pack("=qQQQ", src.fileno(), 0, size, 0))
+            return os.fstat(dst.fileno()).st_size == size == os.fstat(src.fileno()).st_size
+    except OSError:
+        return False
+
+
+def _copy(source, destination):
+    """`shutil.copy`, without moving the bytes when the filesystem can share them."""
+    if not _cloned(source, destination):
+        return shutil.copy(source, destination)
+    shutil.copymode(source, destination)
+    return destination
+
+
+def _copy2(source, destination):
+    """`shutil.copy2`, without moving the bytes when the filesystem can share them."""
+    if not _cloned(source, destination):
+        return shutil.copy2(source, destination)
+    shutil.copystat(source, destination)
+    return destination
+
+
 def _apply(path, dst, *, purpose, mode, arc, softlink_type):
     """The legacy mechanics, preserved. Returns (effective_mode, source_survived, source_is_symlink)."""
     if mode == "copy" or (arc and mode in ("copy", "move")):
         try:
-            shutil.copy(path, dst)
+            _copy(path, dst)
         except Exception as e:
             log.error("[%s] error : %s" % (mode, e))
             _fail("copy failed: %s" % e, purpose=purpose, mode=mode, source=path, destination=dst, cause=e)
@@ -231,7 +287,7 @@ def _apply(path, dst, *, purpose, mode, arc, softlink_type):
     # Softlink recovery can copy back from dst only after a successful move.
     if mode == "move" or (mode == "softlink" and not arc):
         try:
-            shutil.move(path, dst)
+            shutil.move(path, dst, copy_function=_copy2)
         except Exception as e:
             log.error("[MOVE] error : %s" % e)
             _fail("move failed: %s" % e, purpose=purpose, mode=mode, source=path, destination=dst, cause=e)
@@ -257,7 +313,7 @@ def _apply_hardlink(path, dst, *, purpose, mode):
                 "operation can complete. Intervention is required if you wish to continue using hardlinks." % e
             )
             try:
-                shutil.copy(path, dst)
+                _copy(path, dst)
             except Exception as copy_error:
                 log.error("[COPY] error : %s" % copy_error)
                 _fail(
@@ -315,10 +371,10 @@ def _apply_softlink(path, dst, *, purpose, mode, arc, softlink_type):
         )
         try:
             if arc:
-                shutil.copy(path, dst)
+                _copy(path, dst)
                 log.debug("Successfully copied file [" + path + " --> " + dst + "]")
             else:
-                shutil.copy(dst, path)
+                _copy(dst, path)
                 log.debug("Successfully copied file [" + dst + " --> " + path + "]")
         except Exception as copy_error:
             log.error("[COPY] error : %s" % copy_error)
@@ -481,7 +537,7 @@ def _publish_copy(source, destination, *, purpose, mode):
             dir=os.path.dirname(destination),
         )
         os.close(descriptor)
-        shutil.copy2(source, temporary_path)
+        _copy2(source, temporary_path)
         os.link(temporary_path, destination)
     except OSError as e:
         _fail(
@@ -528,7 +584,7 @@ def _publish_move(source, destination, *, purpose, mode):
                 dir=os.path.dirname(destination),
             )
             os.close(descriptor)
-            shutil.copy2(source, temporary_path)
+            _copy2(source, temporary_path)
             published_reference = temporary_path
             os.link(temporary_path, destination)
 
