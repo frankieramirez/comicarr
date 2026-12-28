@@ -615,13 +615,18 @@ def storyarcinfo(xmlid):
     try:
         arcdom = parseString(r.content)
     except ExpatError as e:
-        if "<title>Abnormal Traffic Detected" in r.content:
+        if b"<title>Abnormal Traffic Detected" in r.content:
             logger.error("ComicVine has banned this server's IP address because it exceeded the API rate limit.")
         else:
             logger.warn("While parsing data from ComicVine, got exception: %s for data: %s" % (e, r.content))
         return
     except Exception as e:
         logger.warn("While parsing data from ComicVine, got exception: %s for data: %s" % (e, r.content))
+        return
+
+    error = cv._error_in(arcdom)
+    if error is not None:
+        logger.warn("[COMICVINE] ComicVine answered the story arc request with an error: %s" % error)
         return
 
     try:
