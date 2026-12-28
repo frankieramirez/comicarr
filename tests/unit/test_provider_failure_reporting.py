@@ -24,6 +24,7 @@ import pytest
 import requests
 from urllib3.exceptions import MaxRetryError, NewConnectionError
 
+from comicarr.app.acquisition.models import ItemOutcome
 from comicarr.app.core import runtime
 from comicarr.app.downloads import getcomics
 from comicarr.app.search import engine as search
@@ -271,3 +272,38 @@ def test_unreachable_getcomics_is_blocked_under_its_own_name(blocking_env, monke
     assert client.search(is_info={"ComicName": "Example Series", "chktpb": 0}) == "no results"
     assert search_service.block_provider_check("DDL(GetComics)") is True
     assert blocking_env.routes_failed == ["ddl"]
+
+
+def test_a_queued_search_waits_while_every_indexer_is_blocked(blocking_env, monkeypatch):
+    """Nobody was asked, so it is no "no match": the search and the saved history must survive the hour."""
+    recorded = []
+    monkeypatch.setattr("comicarr.app.search.search_history.record", lambda *args: recorded.append(args))
+    plan = interactive.effective_provider_plan(runtime.current().config, is_blocked=search_service.block_provider_check)
+    for candidate in plan:
+        search_service.disable_provider(candidate.name, "Connection Refused.")
+
+    def search_once():
+        return search.search_init(
+            "Example Series",
+            "2",
+            "2024",
+            "2024",
+            None,
+            "2024-01-01",
+            "2024-01-01",
+            "issue-1",
+            ComicID="comic-1",
+            allow_packs=False,
+            booktype=None,
+            content_type="manga",
+        )[0]
+
+    assert search_service._search_outcome(search_once()) == (None, "every search provider is blocked for now")
+    assert blocking_env.calls == []
+    assert recorded == []
+
+    runtime.current().provider_blocklist.pop()
+
+    assert search_service._search_outcome(search_once())[0] is ItemOutcome.NO_MATCH
+    assert len(set(blocking_env.calls)) == 1
+    assert len(recorded) == 1

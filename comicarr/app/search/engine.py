@@ -295,10 +295,14 @@ def search_init(*args, **kwargs):
     evaluator = kwargs.get("evaluator") or EvaluationSession()
     kwargs["evaluator"] = evaluator
     evaluator.take_observed()
+    result = None
     try:
-        return _search_init(*args, **kwargs)
+        result = _search_init(*args, **kwargs)
+        return result
     finally:
-        _record_search_history(args, kwargs, evaluator)
+        # Nobody was asked, so the last real search stays on the issue page.
+        if not (result and isinstance(result[0], dict) and result[0].get("providers_blocked")):
+            _record_search_history(args, kwargs, evaluator)
 
 
 def _record_search_history(args, kwargs, evaluator):
@@ -413,6 +417,10 @@ def _search_init(
     findit = {}
     findit["status"] = False
 
+    if provider_list["totalproviders"] == 0 and provider_list.get("blocked"):
+        logger.info("[SEARCH] Not searching for %s: every search provider for it is blocked for now." % ComicName)
+        findit["providers_blocked"] = True
+        return findit, None
     if provider_list["totalproviders"] == 0 and provider_list.get("series_override"):
         logger.warning(
             "[SEARCH] The provider override for %s excludes every enabled search provider. Aborting search." % ComicName
@@ -942,6 +950,7 @@ def _providers_without_ddl(provider_list):
     """Copy a provider_order() result with comic DDL indexers removed."""
     filtered = dict(provider_list)
     filtered["prov_order"] = [name for name in provider_list.get("prov_order", []) if not str(name).startswith("DDL(")]
+    filtered["blocked"] = [name for name in provider_list.get("blocked", []) if not str(name).startswith("DDL(")]
     filtered["totalproviders"] = len(filtered["prov_order"])
     return filtered
 
@@ -999,6 +1008,7 @@ def provider_order(initial_run=False, comic_id=None):
         "torznab_info": torznab_info,
         "newznab_info": newznab_info,
         "totalproviders": totalproviders,
+        "blocked": [candidate.execution_name for candidate in plan if candidate.blocked],
         "series_override": override is not None,
     }
 
