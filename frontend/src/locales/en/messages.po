@@ -1962,6 +1962,10 @@ msgstr "Ask about your library, or drop a cover to identify it"
 msgid "Ask Comicarr"
 msgstr "Ask Comicarr"
 
+#: src/components/settings/SearchTab.tsx
+msgid "At 60, the first few hundred searches of each indexer are only 5 seconds apart; any other value is always kept."
+msgstr "At 60, the first few hundred searches of each indexer are only 5 seconds apart; any other value is always kept."
+
 #: src/pages/SettingsPage.tsx
 msgid "At least one content source (Comics or Manga) must be enabled"
 msgstr "At least one content source (Comics or Manga) must be enabled"

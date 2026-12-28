@@ -172,7 +172,7 @@ export function SearchTab({
           min={CONFIG_MINIMUMS.search_delay}
           value={formData.search_delay}
           onChange={(value) => onChange("search_delay", value)}
-          helpText={`${t`Pause between provider searches during a backlog run. Default 60.`} ${minimumHint("search_delay")}`}
+          helpText={`${t`Pause between provider searches during a backlog run. Default 60.`} ${t`At 60, the first few hundred searches of each indexer are only 5 seconds apart; any other value is always kept.`} ${minimumHint("search_delay")}`}
           error={errors?.search_delay}
         />
       </SettingGroup>

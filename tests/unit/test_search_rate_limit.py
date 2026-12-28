@@ -147,9 +147,7 @@ def test_cooldown_is_scoped_to_indexer_endpoint(indexer_env):
     assert len(calls) == 2
 
 
-@pytest.mark.parametrize("review", [False, True])
-def test_search_continues_to_next_provider(indexer_env, monkeypatch, review):
-    calls, _, get = indexer_env
+def _two_torznabs(monkeypatch):
     monkeypatch.setattr(runtime.current().config, "ENABLE_RSS", False, raising=False)
     monkeypatch.setattr(series_service, "get_issue_title", lambda *args, **kwargs: None)
     monkeypatch.setattr(search_service, "block_provider_check", lambda *args, **kwargs: False)
@@ -169,6 +167,12 @@ def test_search_continues_to_next_provider(indexer_env, monkeypatch, review):
             "totalproviders": 2,
         },
     )
+
+
+@pytest.mark.parametrize("review", [False, True])
+def test_search_continues_to_next_provider(indexer_env, monkeypatch, review):
+    calls, _, get = indexer_env
+    _two_torznabs(monkeypatch)
 
     def response(url, **kwargs):
         result = get(url, **kwargs)
@@ -200,6 +204,35 @@ def test_search_continues_to_next_provider(indexer_env, monkeypatch, review):
     assert endpoints.count("http://prowlarr.test/1/api") == 1
     assert request_counts[1] > request_counts[0]
     assert set(endpoints[request_counts[0] :]) == {"http://prowlarr.test/2/api"}
+
+
+def test_a_find_does_not_mark_the_next_indexer_as_asked(indexer_env, monkeypatch):
+    """It would keep the pace, and count the allowance, of a search that it never got."""
+    _two_torznabs(monkeypatch)
+    writes = []
+    monkeypatch.setattr(search, "last_run_check", lambda write=None, **kwargs: writes.append(write) if write else {})
+    monkeypatch.setattr(
+        search,
+        "search_the_matrix",
+        lambda scarios: {"status": True, "provider": next(iter(scarios["current_prov"])), "lastrun": 1000.0},
+    )
+
+    search.search_init(
+        "Example Series",
+        "2",
+        "2024",
+        "2024",
+        None,
+        "2024-01-01",
+        "2024-01-01",
+        "issue-1",
+        ComicID="comic-1",
+        allow_packs=0,
+        manual=True,
+        evaluator=EvaluationSession(),
+    )
+
+    assert [list(write) for write in writes] == [["provider1"]]
 
 
 def test_real_transport_large_retry_after_completes_promptly(indexer_env, monkeypatch):

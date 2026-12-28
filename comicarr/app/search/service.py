@@ -28,7 +28,7 @@ from comicarr.app.core.tables import issues
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
 from comicarr.app.library import filers
-from comicarr.app.search import rss
+from comicarr.app.search import fast_start, rss
 from comicarr.app.search.commands import SearchCommand, SearchCommandError
 from comicarr.app.search.routes import classify, route_health
 
@@ -1060,7 +1060,7 @@ def _process_search_command(command):
     )
 
 
-def _search_outcome(result):
+def _search_outcome(result, held=False):
     if isinstance(result, dict):
         status = result.get("status")
         if isinstance(status, str) and status.strip().upper() == "IN PROGRESS":
@@ -1069,6 +1069,8 @@ def _search_outcome(result):
             return ItemOutcome.BLOCKED, str(result.get("reason") or "search blocked")
         if status is True:
             return ItemOutcome.SUCCEEDED, None
+        if status is False and held:
+            return None, fast_start.HOLD_REASON
         if status is False and result.get("rate_limited"):
             return ItemOutcome.BLOCKED, comicarr.app.search.engine.RATE_LIMITED_REASON
         if status is False and result.get("providers_blocked"):
@@ -1114,6 +1116,9 @@ def search_queue(queue, ledger=None, maintenance=None):
 
     while True:
         try:
+            if fast_start.holding():
+                pacing.wait(5)
+                raise queue_module.Empty
             item = queue.get(timeout=5)
         except queue_module.Empty:
             if time.monotonic() - last_heartbeat >= 30:
@@ -1162,6 +1167,7 @@ def search_queue(queue, ledger=None, maintenance=None):
                     entity_id=command.issueid,
                 ) as lease:
                     worker_maintenance.assert_lease_current(lease)
+                    started = time.monotonic()
                     result = _process_search_command(command)
             except Exception as e:
                 if not isinstance(e, MaintenanceBlocked):
@@ -1181,7 +1187,7 @@ def search_queue(queue, ledger=None, maintenance=None):
                 pacing.wait(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
                 continue
 
-            outcome, outcome_reason = _search_outcome(result)
+            outcome, outcome_reason = _search_outcome(result, held=fast_start.held_since(started))
             if outcome is None:
                 requeued = _requeue_search_command(queue, command, command_ledger, outcome_reason)
                 pacing.wait(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
