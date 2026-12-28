@@ -21,6 +21,7 @@ from comicarr.app.acquisition.policy import (
     project_legacy_state,
 )
 from comicarr.app.core import logger, runtime
+from comicarr.app.search import fast_start
 from comicarr.app.search.queue import INTERACTIVE, RECOVERY, ROUTINE
 
 
@@ -478,6 +479,7 @@ def replay_search_obligations(*, work_queue=None, ledger=None, maintenance=None)
     replayed = 0
     waiting = []
     for item in ledger.list_recoverable_items("search"):
+        fast_start.backlog_resumed()
         command = _waiting_command(item)
         if command is not None:
             waiting.append((item, command))

@@ -48,8 +48,10 @@ HOLD_REASON = "waiting for a search provider that refuses searches or does not a
 
 @dataclass
 class _Pace:
-    # When the steady pace would send the next search. All times are monotonic.
+    # When the steady pace would have refilled the allowance, and when it would have
+    # sent what the queue has sent so far. All times are monotonic.
     due: float
+    caught_up: float
     steady_until: float = 0
     limited_at: float = -math.inf
     hold_deadline: float = 0
@@ -65,7 +67,14 @@ class _Pace:
 
 _paces = {}
 _steady_until = 0
+_backlog_resumed = False
 _lock = threading.Lock()
+
+
+def backlog_resumed():
+    """Remember that the queue goes on with searches from before a restart, which may have started fast."""
+    global _backlog_resumed
+    _backlog_resumed = True
 
 
 def next_pause(key, pause, last_search):
@@ -79,10 +88,13 @@ def next_pause(key, pause, last_search):
             # A restart forgets the allowance, so count it as used at the last search before it.
             full = ALLOWANCE * STEADY_SECONDS
             refilled = time.time() - last_search if last_search else full
-            pace = _paces[key] = _Pace(due=now + full - min(full, max(0, refilled)))
+            due = now + full - min(full, max(0, refilled))
+            # Without a backlog from before the restart, a wait for the steady pace has nothing to catch up.
+            pace = _paces[key] = _Pace(due=due, caught_up=due if _backlog_resumed else now)
         ahead = max(0, pace.due - now)
         fast = now >= max(pace.steady_until, _steady_until) and ahead <= (ALLOWANCE - 1) * STEADY_SECONDS
         pace.due = now + ahead + STEADY_SECONDS
+        pace.caught_up = max(now, pace.caught_up) + STEADY_SECONDS
     return GAP_SECONDS if fast else pause
 
 
@@ -112,7 +124,7 @@ def limited(key, provider, retry_after):
             return
         if now >= pace.limited_at + STEADY_SECONDS_AFTER_LIMIT:
             pace.limited_at = now
-            pace.hold_deadline = max(now, pace.due) + HOLD_MARGIN_SECONDS
+            pace.hold_deadline = max(now, pace.caught_up) + HOLD_MARGIN_SECONDS
         _slow_down(now)
         if now + retry_after > pace.hold_deadline:
             # The indexer refuses for longer. Let the steady pace catch up, so that
