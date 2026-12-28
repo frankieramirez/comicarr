@@ -30,6 +30,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from contextlib import contextmanager
 from email.utils import parsedate_to_datetime
 from operator import itemgetter
@@ -2196,6 +2197,12 @@ def searchforissue(
                     )
 
                 run_commands = []
+                waiting = set()
+                already_waiting = 0
+                if rsschecker is None and acquisition_run_id is None:
+                    from comicarr.app.search.commands import waiting_searches
+
+                    waiting = waiting_searches()
                 series_by_id = {}
                 scan_results = sorted(results, key=itemgetter("StoreDate"), reverse=True)
                 if rsschecker:
@@ -2366,7 +2373,7 @@ def searchforissue(
                                     runtime.current().search_tier_date,
                                 )
                             )
-                            from comicarr.app.search.commands import SearchCommand, enqueue_search_command
+                            from comicarr.app.search.commands import SearchCommand
 
                             search_values = {
                                 "comicname": comicname,
@@ -2377,11 +2384,11 @@ def searchforissue(
                                 "booktype": booktype,
                                 "entity_type": "annual" if result.get("mode") == "want_ann" else "issue",
                             }
-                            if acquisition_run_id is not None:
-                                run_commands.append(SearchCommand.from_mapping(search_values))
-                                continue
-                            enqueue_search_command(search_values, trigger=acquisition_trigger or "wanted_scan")
-                            queued_count += 1
+                            command = SearchCommand.from_mapping(search_values)
+                            if (command.entity_type, command.issueid) in waiting:
+                                already_waiting += 1
+                            else:
+                                run_commands.append(command)
                             continue
                         elif rsschecker:
                             if not [x for x in rss_queue if result["IssueID"] == x[8]]:
@@ -2452,7 +2459,9 @@ def searchforissue(
                         continue
 
                 if run_commands:
-                    refused = _queue_run_commands(run_commands, acquisition_run_id, acquisition_trigger)
+                    refused = _queue_run_commands(
+                        run_commands, acquisition_run_id or str(uuid.uuid4()), acquisition_trigger
+                    )
                     queued_count += len(run_commands) - refused
                     error_count += refused
 
@@ -2680,6 +2689,8 @@ def searchforissue(
                     if rss_budget is not None:
                         rss_budget.log_summary()
                 else:
+                    if already_waiting:
+                        logger.info("%s Wanted item(s) are still waiting from an earlier scan" % already_waiting)
                     logger.info("Completed Queueing API Search scan")
                     if runtime.current().search_lock.locked():
                         runtime.current().search_lock.release()
