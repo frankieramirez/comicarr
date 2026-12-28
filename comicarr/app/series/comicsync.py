@@ -60,6 +60,10 @@ _SCAN_LOCK = threading.Lock()
 # exception and its traceback go to the server log instead.
 _SERIES_SCAN_ERROR = "Could not process this series. See the server log for details."
 _FATAL_SCAN_ERROR = "The scan stopped on an error. See the server log for details."
+_REFUSED_ERROR = (
+    "Not checked: Comic Vine allows no more requests for now. "
+    "Import the series that matched, then scan again in an hour."
+)
 _IMPORT_ERROR = "Could not queue the import. See the server log for details."
 
 
@@ -129,6 +133,10 @@ def comicScan(scan_dir=None):
             try:
                 match_result = _match_series(series_name, files, existing_series)
                 results["scan_results"].append(match_result)
+                if match_result.get("error_code") == "comicvine_refused":
+                    results["errors"].append({"series": series_name, "error": _REFUSED_ERROR})
+                    if _REFUSED_ERROR not in COMIC_SCAN_PROGRESS["errors"]:
+                        COMIC_SCAN_PROGRESS["errors"].append(_REFUSED_ERROR)
                 if match_result.get("matched"):
                     results["series_matched"] += 1
                     COMIC_SCAN_PROGRESS["series_matched"] += 1
@@ -289,6 +297,13 @@ def _series_directory(files):
     return os.path.commonpath(files)
 
 
+def _not_checked(result):
+    """The result of a folder that ComicVine refused to search for."""
+    result["error"] = _REFUSED_ERROR
+    result["error_code"] = "comicvine_refused"
+    return result
+
+
 def _reconcile_existing_series(existing_series, files):
     """Point an existing series at scanned files, then reuse the issue rescan."""
     comic_id = existing_series["ComicID"]
@@ -333,6 +348,9 @@ def _match_series(series_name, files, existing_series):
     # A "Series (2016)" folder searches ComicVine for "Series"; the year
     # then picks between volumes that share the title.
     search_title, folder_year = _split_trailing_year(series_name)
+    if _REFUSED_ERROR in COMIC_SCAN_PROGRESS["errors"]:
+        # ComicVine refused an earlier search of this scan, and its limit is counted by the hour.
+        return _not_checked(result)
     logger.info("[COMIC-SCAN] Searching ComicVine for: %s" % search_title)
     try:
         search_results = mb.findComic(
@@ -340,7 +358,11 @@ def _match_series(series_name, files, existing_series):
             "series",
             issue=None,
             limit=5,
+            strict=True,
         )
+    except mb.ComicVineRefused as e:
+        logger.warn("[COMIC-SCAN] ComicVine refused the search for '%s': %s" % (series_name, e))
+        return _not_checked(result)
     except Exception as e:
         logger.error("[COMIC-SCAN] ComicVine search failed for '%s': %s" % (series_name, e))
         result["error"] = "ComicVine search failed. See the server log for details."

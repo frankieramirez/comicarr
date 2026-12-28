@@ -2650,6 +2650,10 @@ msgstr "Comic search needs a Comic Vine API key. <0>Add it in Sources and keys</
 msgid "Comic Vine"
 msgstr "Comic Vine"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "Comic Vine allows no more requests for now. Import the series that matched, then scan again in an hour."
+msgstr "Comic Vine allows no more requests for now. Import the series that matched, then scan again in an hour."
+
 #: src/components/settings/ApiTab.tsx
 msgid "Comic Vine API Key"
 msgstr "Comic Vine API Key"
@@ -6456,6 +6460,10 @@ msgstr "normal activity, warnings, errors"
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Not a match"
 msgstr "Not a match"
+
+#: src/components/import/LibraryScanResults.tsx
+msgid "Not checked"
+msgstr "Not checked"
 
 #: src/components/settings/DownloadClientsTab.tsx
 #: src/lib/healthRows.ts

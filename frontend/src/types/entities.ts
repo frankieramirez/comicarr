@@ -756,6 +756,8 @@ export interface ScanResult {
   existing_comic_id?: string;
   match?: ScanResultMatch | null;
   error?: string;
+  /** Set when the UI words the error itself. */
+  error_code?: "comicvine_refused";
 }
 
 export interface ScanProgress {
