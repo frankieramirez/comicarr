@@ -47,7 +47,7 @@ def open_archive(location):
     else:
         try:
             return rarfile.RarFile(location), "isdir"
-        except rarfile.BadRarFile as e:
+        except (rarfile.BadRarFile, rarfile.NotRarFile) as e:
             logger.warn("[WARNING] %s: %s" % (location, e))
             try:
                 logger.info("Trying to see if this is a zip renamed as a rar: %s" % (location))
