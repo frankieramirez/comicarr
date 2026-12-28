@@ -662,6 +662,34 @@ describe("SearchAddButton", () => {
     expect(screen.queryByText("Adding comic...")).toBeNull();
   });
 
+  it("takes one add from the folder dialog while a Metron result is looked up", async () => {
+    let requests = 0;
+    let answer = (_: Response) => {};
+    server.use(
+      http.post("/api/search/add", () => {
+        requests += 1;
+        return HttpResponse.json({ success: true, comicid: "18692" });
+      }),
+      http.get(
+        "/api/series/18692/add-status",
+        () => new Promise<Response>((resolve) => (answer = resolve)),
+      ),
+    );
+    const user = userEvent.setup();
+    render(<SearchAddButton comic={metron} contentType="comic" />);
+    await user.click(
+      screen.getByRole("button", { name: "Add Wizard to a chosen folder" }),
+    );
+    const submit = await screen.findByRole("button", { name: "Add comic" });
+    await user.click(submit);
+    await waitFor(() => expect(answer.length).toBe(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await user.click(submit);
+    expect(requests).toBe(1);
+    answer(HttpResponse.json({ status: "adding" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("doesn't take the report of an earlier add for this one", async () => {
     server.use(
       http.post("/api/search/add", async ({ request }) => {

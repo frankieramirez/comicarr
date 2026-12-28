@@ -216,19 +216,25 @@ function noteReport(event: TimelineEvent) {
 }
 
 /**
- * Apply a report about the add of a series, but to no attempt after `until`: one
- * read from the timeline can be older. Returns the add when it has just failed,
- * to tell the user, and whether they know of the failure then.
+ * Apply a report about the add of a series. One read from the timeline can be
+ * older than an attempt after `until`: that one waits for its live report.
+ * Returns the add when it has just failed, to tell the user, and whether they
+ * know of the failure then.
  */
 export function settleSeriesAdd(
   event: TimelineEvent,
   until = lastAttempt,
 ): { failed?: SeriesAdd; isKnown: boolean } {
+  for (const add of adds.values()) {
+    if (add.libraryId === event.subject_id && add.attempt > until) {
+      return { isKnown: event.status === "failed" };
+    }
+  }
   if (!noteReport(event)) return { isKnown: event.status === "failed" };
   let failed: SeriesAdd | undefined;
   update((next) => {
     for (const [resultId, add] of next) {
-      if (add.libraryId !== event.subject_id || add.attempt > until) continue;
+      if (add.libraryId !== event.subject_id) continue;
       if (event.status === "started") {
         // The server is on this add, and its page can be opened.
         if (add.state === "added") continue;
@@ -254,13 +260,19 @@ export function settleSeriesAdd(
  * Returns the add when it failed and the user doesn't know yet.
  */
 async function checkSeriesAdd(resultId: string) {
-  const asked = adds.get(resultId);
-  if (!asked) return undefined;
+  const current = adds.get(resultId);
+  if (!current) return undefined;
+  // A new object, so that an earlier request can tell that it is out of date.
+  const asked = { ...current };
+  update((next) => next.set(resultId, asked));
   const answer = await readStatus(asked.libraryId);
   const add = findAttempt(resultId, asked.attempt);
   // Its report came meanwhile, or it was added again.
   if (!add || add.state === "added" || add.state === "failed") return undefined;
   const status = answer?.status ?? "missing";
+  // After a newer report or request, only an end counts.
+  const isEnd = status === "added" || status === "failed";
+  if (!isEnd && add !== asked) return undefined;
   update((next) =>
     next.set(resultId, {
       ...add,

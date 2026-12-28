@@ -91,6 +91,10 @@ def run_mass_add_queue(seriesQueue, issueWantQueue):
     while True:
         if seriesQueue.qsize() >= 1:
             _pause_between_adds()
+            upcoming = seriesQueue.queue[0]
+            if upcoming != "exit":
+                # Named before it leaves the queue, so that ``is_add_pending`` never misses it.
+                runtime.current().series_being_added = re.sub("^4050-", "", str(upcoming["comicid"]))
             item = seriesQueue.get(True)
             if item == "exit":
                 break
@@ -109,24 +113,24 @@ def run_mass_add_queue(seriesQueue, issueWantQueue):
             else:
                 logger.info("[MASS-ADD][1/%s] Now adding ComicID: %s " % (seriesQueue.qsize() + 1, item["comicid"]))
 
-            try:
-                add_kwargs = {}
-                if "suppress_addall" in item.keys():
-                    add_kwargs["suppress_addall"] = item["suppress_addall"]
-                if item.get("location"):
-                    add_kwargs["location"] = item["location"]
-                if item.get("announce"):
-                    add_kwargs["announce"] = True
-                with _adding(item["comicid"]):
+            with _adding(item["comicid"]):
+                try:
+                    add_kwargs = {}
+                    if "suppress_addall" in item.keys():
+                        add_kwargs["suppress_addall"] = item["suppress_addall"]
+                    if item.get("location"):
+                        add_kwargs["location"] = item["location"]
+                    if item.get("announce"):
+                        add_kwargs["announce"] = True
                     result = comic_add.add_comic(item["comicid"], **add_kwargs)
                     _report_unfinished_add(item["comicid"], item.get("comicname"), result)
                     if item.get("want"):
                         # Riding on the add item keeps the want behind its add with
                         # no second queue for the worker to retire past.
                         comic_add.mark_series_wanted(re.sub("^4050-", "", str(item["comicid"])))
-            except Exception as e:
-                logger.error("[MASS-ADD] Failed adding %s: %s" % (item["comicid"], e))
-                emit_add_activity("failed", item["comicid"], comicname=item.get("comicname"), reason_detail=str(e))
+                except Exception as e:
+                    logger.error("[MASS-ADD] Failed adding %s: %s" % (item["comicid"], e))
+                    emit_add_activity("failed", item["comicid"], comicname=item.get("comicname"), reason_detail=str(e))
         elif issueWantQueue.qsize() > 0:
             time.sleep(1)
             issueItem = issueWantQueue.get(True)

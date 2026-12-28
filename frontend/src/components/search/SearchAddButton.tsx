@@ -248,7 +248,7 @@ export default function SearchAddButton({
             >
               <Trans>Cancel</Trans>
             </Button>
-            <Button type="submit" disabled={isPending}>
+            <Button type="submit" disabled={isPending || isRunning}>
               {isManga ? t`Add manga` : t`Add comic`}
             </Button>
           </DialogFooter>

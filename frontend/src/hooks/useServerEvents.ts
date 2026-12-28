@@ -257,7 +257,10 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
 
       const trouble = openTrouble(
         events.filter(
-          (event) => event.activity !== "add" || !toldIds.has(event.subject_id),
+          (event) =>
+            event.activity !== "add" ||
+            event.subject_type !== "series" ||
+            !toldIds.has(event.subject_id),
         ),
       );
       if (!trouble || troubleToasts !== toastsBefore) return;

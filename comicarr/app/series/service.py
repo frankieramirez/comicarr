@@ -446,6 +446,9 @@ def get_add_status(comic_id):
     ``adding`` while it waits or runs. ``failed`` comes with the event that said
     so. ``missing`` is neither in the library nor on its way there: it was
     deleted, or a restart emptied the queue.
+
+    ``comic_id`` is the series' ID in the library, which the answer to a Search add
+    names. A Metron ID is not one.
     """
     from comicarr.app.activity.queries import get_last_series_add
     from comicarr.app.series import add_workers
@@ -457,12 +460,13 @@ def get_add_status(comic_id):
     if event and event["status"] == "failed":
         return {"status": "failed", "event": event}
     row = db.select_one(sqlalchemy.select(comics.c.ComicName, comics.c.Status).where(comics.c.ComicID == comic_id))
-    if row is None:
+    name = str(row["ComicName"] or "") if row else ""
+    # The log forgets a failure after a while, the row it left stays.
+    if row is None or name.startswith("Fetch failed"):
         return {"status": "missing"}
     # "Loading" is a refresh, or an add that a restart interrupted: before its
     # name was known, or after it reported its start.
-    unnamed = str(row["ComicName"] or "").startswith("Comic ID:")
-    if row["Status"] == "Loading" and (unnamed or (event and event["status"] == "started")):
+    if row["Status"] == "Loading" and (name.startswith("Comic ID:") or (event and event["status"] == "started")):
         return {"status": "missing"}
     return {"status": "added"}
 

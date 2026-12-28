@@ -973,7 +973,7 @@ describe("adds from the Search page", () => {
     ]);
     expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("2"));
 
-    // Leaving the Search page changes nothing for those without an end.
+    // Opening the Search page again changes nothing for those without an end.
     act(startSearchVisit);
     expect(["2", "3", "4"].map(state)).toEqual([
       undefined,
@@ -1034,10 +1034,59 @@ describe("adds from the Search page", () => {
       read([failed, seen]);
       await vi.advanceTimersByTimeAsync(10);
     });
-    emit(failed);
+    expect(state("1")).toBe("adding");
+    expect(addToast).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["failed", "failed"],
+    ["succeeded", "added"],
+  ] as const)(
+    "takes the live report of an add that began after the timeline was asked: %s",
+    async (status, expected) => {
+      const end = addEvent("1", status);
+      let read = (_: TimelineEvent[]) => {};
+      timeline = new Promise((resolve) => (read = resolve));
+      await loseConnection();
+      run("1");
+      await act(async () => {
+        read([end, seen]);
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      emit(end);
+      expect(state("1")).toBe(expected);
+      expect(addToast).toHaveBeenCalledTimes(status === "failed" ? 1 : 0);
+    },
+  );
+
+  it("lets no request without an answer overrule a later one", async () => {
+    run("1");
+    answers["1"] = new Promise(() => {});
+    await loseConnection();
     answers["1"] = { status: "adding" };
     await loseConnection();
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(state("1")).toBe("adding");
+  });
+
+  it("lets no late answer overrule a start or a later answer", async () => {
+    const late: ((answer: object) => void)[] = [];
+    const hold = (id: string) =>
+      (answers[id] = new Promise((resolve) => late.push(resolve)));
+    run("1", "2", "3");
+    for (const id of ["1", "2", "3"]) hold(id);
+    await loseConnection();
+    emit(addEvent("1", "started"));
+    answers["1"] = { status: "adding" };
+    answers["2"] = { status: "missing" };
+    answers["3"] = { status: "adding" };
+    await loseConnection();
+    expect(["2", "3"].map(state)).toEqual(["unknown", "adding"]);
+    late[0]({ status: "missing" });
+    late[1]({ status: "adding" });
+    late[2]({ status: "failed", event: addEvent("3", "failed") });
+    await settle();
+    expect(["1", "2", "3"].map(state)).toEqual(["adding", "unknown", "failed"]);
   });
 
   it("tells the failure of a retry by a missed report", async () => {
@@ -1141,13 +1190,17 @@ describe("adds from the Search page", () => {
     expect(addToast).not.toHaveBeenCalled();
   });
 
-  it.each(["issue", "series"])(
-    "still tells of other trouble with the same %s beside a failed add",
-    async (subject_type) => {
+  it.each([
+    ["refresh", "issue"],
+    ["refresh", "series"],
+    ["add", "arc"],
+  ])(
+    "still tells of a failed %s of an %s with the same ID beside a failed add",
+    async (activity, subject_type) => {
       const failed = addEvent("2", "failed");
       const other = {
         ...addEvent("2", "failed"),
-        activity: "refresh",
+        activity,
         subject_type,
       } as TimelineEvent;
       run("2");

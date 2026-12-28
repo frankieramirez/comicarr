@@ -504,6 +504,33 @@ def activity_log(library, monkeypatch):
     monkeypatch.setattr("comicarr.app.activity.events.get_engine", lambda: library)
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_an_add_is_pending_from_the_queue_until_its_end_is_reported(monkeypatch, fails):
+    add_list, pending = queue.Queue(), []
+    monkeypatch.setattr(add_workers, "_mass_add_runtime_context", lambda: None)
+    monkeypatch.setattr(runtime.current(), "add_list", add_list)
+    monkeypatch.setattr(add_workers.time, "sleep", lambda seconds: None)
+
+    def note(*args, **kwargs):
+        pending.append(add_workers.is_add_pending("999"))
+
+    def add(*args, **kwargs):
+        note()
+        if fails:
+            raise OSError("no folder")
+
+    monkeypatch.setattr(add_workers.logger, "info", note)
+    monkeypatch.setattr(add_workers, "emit_add_activity", note)
+    monkeypatch.setattr(comic_add, "add_comic", add)
+    add_list.put({"comicid": "999", "comicname": None, "seriesyear": None})
+    add_list.put("exit")
+
+    add_workers.run_mass_add_queue(add_list, queue.Queue())
+
+    assert pending == [True, True, True]
+    assert not add_workers.is_add_pending("999")
+
+
 def test_the_add_status_tells_two_tries_of_one_series_apart(activity_log, monkeypatch):
     add_list, seen = queue.Queue(), []
     monkeypatch.setattr(add_workers, "_mass_add_runtime_context", lambda: None)
@@ -562,7 +589,16 @@ def test_the_add_status_of_a_series_that_is_not_being_added(activity_log, row_st
     assert series_service.get_add_status("123")["status"] == expected
 
 
-def test_the_add_status_of_an_add_that_a_restart_interrupted_before_its_first_answer(activity_log):
-    db.upsert("comics", {"ComicName": "Comic ID: 123", "Status": "Loading"}, {"ComicID": "123"})
+@pytest.mark.parametrize(
+    ("name", "row_status"),
+    [
+        # A restart interrupted it before the first answer.
+        ("Comic ID: 123", "Loading"),
+        # It failed so long ago that the log has forgotten.
+        ("Fetch failed, try refreshing. (123)", "Active"),
+    ],
+)
+def test_the_add_status_of_a_row_without_a_series(activity_log, name, row_status):
+    db.upsert("comics", {"ComicName": name, "Status": row_status}, {"ComicID": "123"})
 
     assert series_service.get_add_status("123") == {"status": "missing"}
