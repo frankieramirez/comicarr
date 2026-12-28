@@ -47,6 +47,7 @@ class _Comic:
     def __init__(self, size):
         self.size = size
         self.used = time.monotonic()
+        self.evicted = threading.Event()  # ends the wait of its thread
         self._changed = threading.Condition()
         self._file = None
         self._pages = {}  # place in the archive -> (offset, length) in the file
@@ -151,6 +152,7 @@ def _make_room(comics, size, now):
             return False
         del comics[key]
         comic.drop()
+        comic.evicted.set()
     return True
 
 
@@ -165,4 +167,4 @@ def _unpack_and_keep(comics, key, comic, archive, path, members, folder):
                 del comics[key]
                 comic.drop()
                 return
-        time.sleep(left)
+        comic.evicted.wait(left)
