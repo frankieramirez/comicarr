@@ -1,5 +1,13 @@
 import { Trans } from "@lingui/react/macro";
-import { Fragment, type KeyboardEvent, type ReactNode } from "react";
+import {
+  Fragment,
+  memo,
+  startTransition,
+  useEffect,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { flexRender, type RowData } from "@tanstack/react-table";
 import type {
   ComicarrRow,
@@ -31,7 +39,16 @@ interface DataTableProps<TData extends RowData> {
   className?: string;
   /** The row a side panel is showing; it stays highlighted. */
   activeRowId?: string;
+  /**
+   * For lists of hundreds of rows. A row renders again only when its data, its
+   * selection or the columns change, so cells may read nothing else, and rows
+   * past the first hundred are added in the background.
+   */
+  longList?: boolean;
 }
+
+/** More rows than a tall screen shows, and few enough to add without a pause. */
+const CHUNK_ROWS = 100;
 
 export function DataTable<TData extends RowData>({
   table,
@@ -40,7 +57,21 @@ export function DataTable<TData extends RowData>({
   renderGroupHeader,
   className,
   activeRowId,
+  longList = false,
 }: DataTableProps<TData>) {
+  const { rows } = table.getRowModel();
+  const count = rows.length;
+  const [limit, setLimit] = useState(CHUNK_ROWS);
+  // Counting from the current rows also makes a filter that shows far more
+  // rows than the last one add them in chunks.
+  useEffect(() => {
+    if (!longList) return;
+    startTransition(() =>
+      setLimit((current) => Math.min(current, count) + CHUNK_ROWS),
+    );
+  }, [longList, count, limit]);
+  const BodyRow = longList ? LongListRow : DataRow;
+
   return (
     <div className={cn("min-w-0 px-8", className)}>
       <Table>
@@ -81,53 +112,22 @@ export function DataTable<TData extends RowData>({
           ))}
         </TableHeader>
         <TableBody>
-          {table.getRowModel().rows.length ? (
-            table.getRowModel().rows.map((row, index) => {
+          {count ? (
+            (longList ? rows.slice(0, limit) : rows).map((row, index) => {
               const colSpan = table.getAllColumns().length;
               return (
                 <Fragment key={row.id}>
                   {renderGroupHeader?.(row, index, colSpan)}
-                  <TableRow
-                    data-state={row.getIsSelected() && "selected"}
-                    aria-current={
-                      activeRowId !== undefined && row.id === activeRowId
-                        ? "true"
-                        : undefined
+                  <BodyRow
+                    row={row as ComicarrRow<RowData>}
+                    original={row.original}
+                    columns={table.getVisibleLeafColumns()}
+                    selected={row.getIsSelected()}
+                    active={activeRowId !== undefined && row.id === activeRowId}
+                    onRowClick={
+                      onRowClick as ((row: RowData) => void) | undefined
                     }
-                    className={cn(
-                      "group/row border-b border-border-subtle hover:bg-surface-1 data-[state=selected]:bg-selection aria-[current=true]:bg-surface-2",
-                      onRowClick &&
-                        "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-                    )}
-                    onClick={
-                      onRowClick ? () => onRowClick(row.original) : undefined
-                    }
-                    {...(onRowClick && {
-                      tabIndex: 0,
-                      onKeyDown: (event: KeyboardEvent) => {
-                        if (event.target !== event.currentTarget) return;
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          onRowClick(row.original);
-                        }
-                      },
-                    })}
-                  >
-                    {row.getVisibleCells().map((cell) => (
-                      <TableCell
-                        key={cell.id}
-                        className={cn(
-                          "px-3 py-1.5 first:ps-2 last:pe-2",
-                          cell.column.columnDef.meta?.cellClassName,
-                        )}
-                      >
-                        {flexRender(
-                          cell.column.columnDef.cell,
-                          cell.getContext(),
-                        )}
-                      </TableCell>
-                    ))}
-                  </TableRow>
+                  />
                   {renderSubRow &&
                     row.getIsExpanded() &&
                     renderSubRow(row, colSpan)}
@@ -149,3 +149,60 @@ export function DataTable<TData extends RowData>({
     </div>
   );
 }
+
+interface DataRowProps {
+  row: ComicarrRow<RowData>;
+  /** The row's own data; the row object around it is new on every filter. */
+  original: RowData;
+  columns: unknown;
+  selected: boolean;
+  active: boolean;
+  onRowClick?: (row: RowData) => void;
+}
+
+function DataRow({ row, selected, active, onRowClick }: DataRowProps) {
+  return (
+    <TableRow
+      data-state={selected && "selected"}
+      aria-current={active ? "true" : undefined}
+      className={cn(
+        "group/row border-b border-border-subtle hover:bg-surface-1 data-[state=selected]:bg-selection aria-[current=true]:bg-surface-2",
+        onRowClick &&
+          "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+      )}
+      onClick={onRowClick ? () => onRowClick(row.original) : undefined}
+      {...(onRowClick && {
+        tabIndex: 0,
+        onKeyDown: (event: KeyboardEvent) => {
+          if (event.target !== event.currentTarget) return;
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onRowClick(row.original);
+          }
+        },
+      })}
+    >
+      {row.getVisibleCells().map((cell) => (
+        <TableCell
+          key={cell.id}
+          className={cn(
+            "px-3 py-1.5 first:ps-2 last:pe-2",
+            cell.column.columnDef.meta?.cellClassName,
+          )}
+        >
+          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+        </TableCell>
+      ))}
+    </TableRow>
+  );
+}
+
+const LongListRow = memo(
+  DataRow,
+  (before, after) =>
+    before.original === after.original &&
+    before.columns === after.columns &&
+    before.selected === after.selected &&
+    before.active === after.active &&
+    before.onRowClick === after.onRowClick,
+);
