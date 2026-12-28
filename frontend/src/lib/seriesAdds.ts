@@ -137,6 +137,7 @@ export function clearSeriesAdds() {
 
 /** Forget the adds of series that were deleted from the library. */
 export function forgetSeriesAdds(libraryIds: string[]) {
+  for (const id of libraryIds) failedIds.delete(id);
   update((next) => {
     for (const [resultId, add] of next) {
       if (libraryIds.includes(add.libraryId)) next.delete(resultId);
@@ -171,10 +172,16 @@ export function giveUpDoubtfulAdds() {
 function markSeriesPage(comicid: string) {
   update((next) => {
     for (const [resultId, add] of next) {
-      if (add.libraryId !== comicid) continue;
-      if (add.state === "added") continue;
+      // A failure heard before is about an earlier attempt.
+      const heard = add.heard && { ...add.heard };
+      delete heard?.[comicid];
+      if (add.libraryId !== comicid || add.state === "added") {
+        if (heard) next.set(resultId, { ...add, heard });
+        continue;
+      }
       next.set(resultId, {
         ...add,
+        heard,
         state: "adding",
         isGuess: undefined,
         doubtfulSince: undefined,

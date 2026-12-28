@@ -121,7 +121,7 @@ class TestAddComictoDBResolution:
 
             result = comic_add.add_comic("metron-9253")
 
-        assert result == {"status": "incomplete"}
+        assert result == {"status": "incomplete", "reported": True}
         mock_cv.getComic.assert_called_once_with("145678", "comic", series=True)
 
 

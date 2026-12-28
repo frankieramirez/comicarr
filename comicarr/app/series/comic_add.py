@@ -191,6 +191,7 @@ def _abandon_add(comicid, dbcomic):
         # Only a new (or still-placeholder) series is a failed add; a
         # failed refresh of a series already in the library is not.
         emit_add_activity("failed", comicid, reason_detail="Metadata provider fetch failed")
+        return {"status": "incomplete", "reported": True}
     return {"status": "incomplete"}
 
 

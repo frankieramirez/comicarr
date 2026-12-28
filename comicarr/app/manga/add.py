@@ -346,7 +346,7 @@ def add_mangadex(mangaid, imported=None, calledfrom=None, location=None, announc
                 controlValueDict,
             )
             emit_add_activity("failed", mangaid, reason_detail="MangaDex details fetch failed")
-            return {"status": "incomplete"}
+            return {"status": "incomplete", "reported": True}
         existing = find_existing_manga_series(
             comic_id=mangaid,
             mal_id=manga.get("mal_id"),
@@ -512,7 +512,7 @@ def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None, anno
                 controlValueDict,
             )
             emit_add_activity("failed", mangaid, reason_detail="MyAnimeList details fetch failed")
-            return {"status": "incomplete"}
+            return {"status": "incomplete", "reported": True}
         mangadex_uuid = mangadex.find_by_mal_id(
             mal_numeric_id,
             title_hint=manga.get("name"),

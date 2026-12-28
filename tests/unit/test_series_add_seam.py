@@ -223,7 +223,7 @@ def test_add_series_provider_failure_is_reported_as_failed(library, monkeypatch)
 
     # #1292: a failed fetch returns instead of raising and keeps the Active
     # placeholder row (so the next add retries it), and records add.failed.
-    assert result == {"status": "incomplete"}
+    assert result == {"status": "incomplete", "reported": True}
     get_comic.assert_called_once_with("999", "comic", series=True)
     row = _row(comics, comics.c.ComicID, "999")
     assert row["ComicName"] == "Fetch failed, try refreshing. (999)"
@@ -431,22 +431,17 @@ def test_queue_series_adds_and_issue_wants_feed_the_mass_add_worker(monkeypatch)
 
 
 @pytest.mark.parametrize(
-    ("result", "row", "reports"),
+    ("result", "reports"),
     [
-        ({"status": "complete"}, None, 0),
-        ({"status": "incomplete"}, None, 1),
-        (None, None, 1),
-        ({"status": "duplicate"}, None, 0),
-        ({"status": "incomplete", "reported": True}, {"ComicName": "Example", "Status": "Active"}, 0),
+        ({"status": "complete"}, 0),
+        ({"status": "incomplete"}, 1),
+        (None, 1),
+        ({"status": "duplicate"}, 0),
         # The metadata fetch failed, which was reported there.
-        ({"status": "incomplete"}, {"ComicName": "Fetch failed, try refreshing. (123)", "Status": "Active"}, 0),
-        # A retry that stopped later: the name is left over from the first attempt.
-        ({"status": "incomplete"}, {"ComicName": "Fetch failed, try refreshing. (123)", "Status": "Loading"}, 1),
+        ({"status": "incomplete", "reported": True}, 0),
     ],
 )
-def test_the_mass_add_worker_reports_an_add_that_stopped_early(library, monkeypatch, result, row, reports):
-    if row:
-        db.upsert("comics", row, {"ComicID": "123"})
+def test_the_mass_add_worker_reports_an_add_that_stopped_early(monkeypatch, result, reports):
     emit = MagicMock()
     monkeypatch.setattr(add_workers, "emit_add_activity", emit)
     monkeypatch.setattr(add_workers.time, "sleep", lambda seconds: None)
@@ -484,3 +479,21 @@ def test_a_failed_manga_fetch_is_reported_once(library, monkeypatch, comic_id, k
     add_workers.run_mass_add_queue(series_queue, queue.Queue())
 
     emit.assert_called_once()
+
+
+def test_a_failed_metron_add_is_reported_once(library, monkeypatch):
+    emit = MagicMock()
+    monkeypatch.setattr(add_workers, "emit_add_activity", emit)
+    monkeypatch.setattr(comic_add, "emit_add_activity", emit)
+    monkeypatch.setattr(add_workers.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr("comicarr.app.metadata.metron.get_cv_id", lambda _id: "999")
+    monkeypatch.setattr(comic_add.cv, "getComic", lambda *a, **k: None)
+    monkeypatch.setattr(series_service, "ComicSort", lambda **k: None)
+    series_queue = queue.Queue()
+    series_queue.put({"comicid": "metron-7", "comicname": "Example", "seriesyear": None})
+    series_queue.put("exit")
+
+    add_workers.run_mass_add_queue(series_queue, queue.Queue())
+
+    emit.assert_called_once()
+    assert emit.call_args.args == ("failed", "999")

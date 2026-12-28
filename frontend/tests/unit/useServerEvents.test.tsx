@@ -18,6 +18,7 @@ import {
   acceptSeriesAdd,
   DOUBTFUL_ADD_MS,
   forgetFailedAdds,
+  forgetSeriesAdds,
   giveUpDoubtfulAdds,
   startSeriesAdd,
   useSeriesAdd,
@@ -1145,6 +1146,20 @@ describe("adds from the Search page", () => {
     run(["1"]);
     await hideAndShow();
     expect(state("1")).toBe("adding");
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
+  });
+
+  it("finds the failure of a series that was deleted and added again", async () => {
+    serve({ "1": fetchFailed });
+    mount();
+    act(() => MockEventSource.latest.open());
+    run(["1"]);
+    act(() => MockEventSource.latest.emit("activity", add("failed", "1")));
+    act(() => forgetSeriesAdds(["1"]));
+    addToast.mockClear();
+    run(["1"]);
+    await hideAndShow();
+    expect(state("1")).toBe("failed");
     expect(addToast).toHaveBeenCalledExactlyOnceWith(failure("1"));
   });
 

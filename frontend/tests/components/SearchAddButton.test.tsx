@@ -222,6 +222,24 @@ describe("SearchAddButton", () => {
     },
   );
 
+  it("keeps a retry running that begins before its request is answered", async () => {
+    let answer = (_: Response) => {};
+    server.use(
+      http.post(
+        "/api/search/add",
+        () => new Promise<Response>((resolve) => (answer = resolve)),
+      ),
+    );
+    render(<SearchAddButton comic={wizard} contentType="comic" />);
+    fireEvent.click(screen.getByRole("button", { name: "Add Wizard" }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    report("18692", "failure"); // Of the attempt before.
+    report("18692", "started");
+    answer(HttpResponse.json({ comicid: "18692" }));
+    await screen.findByText("Adding comic...");
+    expect(screen.getByRole("button", { name: "Adding Wizard" })).toBeTruthy();
+  });
+
   it("counts a key pressed on the running button as going on", async () => {
     await addWizard();
     fireEvent.keyDown(screen.getByRole("button", { name: "Adding Wizard" }), {
