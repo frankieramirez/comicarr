@@ -43,7 +43,6 @@ from comicarr.app.series import add, rescan
 from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
 
-
 # Seconds between the end of one queued refresh and the start of the next, so a
 # batch does not press on ComicVine or MangaDex.
 REFRESH_GAP = 3
