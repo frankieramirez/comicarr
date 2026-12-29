@@ -161,7 +161,9 @@ def _files(app):
     return sorted(str(path.relative_to(app.root)) for path in app.root.rglob("*.cb?"))
 
 
-def _stop_everywhere(app, prepare, work, finished=lambda: False, continued=None, result=lambda: None, later=lambda: None):
+def _stop_everywhere(
+    app, prepare, work, finished=lambda: False, continued=None, result=lambda: None, later=lambda: None
+):
     """Returns the outcome, and at how many looks the work was stopped.
 
     ``later`` is what the app does by itself some time after, with a stop before it or not.
