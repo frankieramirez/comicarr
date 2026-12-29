@@ -25,6 +25,8 @@ from __future__ import annotations
 import statistics
 import threading
 import time
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from typing import Callable
 
@@ -37,6 +39,12 @@ from comicarr.app.core import logger, runtime
 JOB_ID = "connection_check"
 CHECK_INTERVAL_MINUTES = 60
 _TIMEOUT = 10
+_HOSTS_AT_ONCE = 8
+# Prowlarr's sync saves its indexers one by one. The check waits for a pause,
+# so the whole sync shares one.
+SAVES_PAUSE_SECONDS = 2
+# Some indexers count each request, so the next save does not ask them again.
+_ANSWER_KEPT_SECONDS = 60
 
 _NZB_CLIENTS = {0: "sabnzbd", 1: "nzbget", 2: "blackhole"}
 _TORRENT_CLIENTS = {
@@ -96,6 +104,7 @@ class Connection:
 
 _RESULTS: dict[str, dict] = {}
 _LOCK = threading.Lock()
+_INDEXER_ANSWERS: dict[tuple, tuple] = {}
 
 
 def _config(config=None):
@@ -108,6 +117,30 @@ def _text(value) -> str:
 
 def _scrub(error, *secrets) -> str:
     return redact_sensitive_text(str(error), secrets=tuple(s for s in secrets if s))[:300]
+
+
+def _ask_all(ask, items, host=None):
+    """Ask every item and return the answers in the order of ``items``.
+
+    A few hosts are asked at the same time, so a silent one does not hold up
+    the rest. Items on one host, such as the indexers of one Prowlarr, are
+    asked one after another. Without ``host`` every item is its own host.
+    """
+    turns = defaultdict(list)
+    for index, item in enumerate(items):
+        turns[host(item) if host else index].append(index)
+    if len(turns) < 2:
+        return [ask(item) for item in items]
+    answers = [None] * len(items)
+
+    def take(turn):
+        for index in turn:
+            answers[index] = ask(items[index])
+
+    with ThreadPoolExecutor(min(len(turns), _HOSTS_AT_ONCE), thread_name_prefix="ConnectionCheck") as pool:
+        for asked in [pool.submit(take, turn) for turn in turns.values()]:
+            asked.result()
+    return answers
 
 
 def _timed_get(url, **kwargs):
@@ -330,14 +363,35 @@ def _probe_one_indexer(config, name, url, api_key, verify):
     return True, latency, None
 
 
+def _ask_indexer(config, target):
+    """Ask one configured indexer, unless it answered with the same settings a moment ago."""
+    kept = _INDEXER_ANSWERS.get(target)
+    if kept is not None and time.monotonic() - kept[0] < _ANSWER_KEPT_SECONDS:
+        return kept[1]
+    answer = _probe_one_indexer(config, *target)
+    # Prowlarr's own address is not part of its target, and a request without
+    # an answer has no latency.
+    if target[1] is not None and answer[1] is not None:
+        _INDEXER_ANSWERS[target] = (time.monotonic(), answer)
+    return answer
+
+
 def _probe_indexers(config) -> Probe:
+    from comicarr.app.search.failures import host_label
+
     targets = _indexer_targets(config)
     if not targets:
         return Probe(None, "No indexers enabled")
+    for unused in set(_INDEXER_ANSWERS) - set(targets):
+        _INDEXER_ANSWERS.pop(unused, None)
     latencies = []
     failures = []
-    for name, url, api_key, verify in targets:
-        ok, latency, error = _probe_one_indexer(config, name, url, api_key, verify)
+    answers = _ask_all(
+        lambda target: _ask_indexer(config, target),
+        targets,
+        host=lambda target: host_label(target[1] or _text(getattr(config, "PROWLARR_HOST", None))),
+    )
+    for (name, _url, api_key, _verify), (ok, latency, error) in zip(targets, answers, strict=True):
         if ok and latency is not None:
             latencies.append(latency)
         if not ok:
@@ -505,7 +559,11 @@ def _entry(connection: Connection, probe: Probe | None, checked_at: float | None
 
 def test_connection(key, config=None) -> dict | None:
     """Run one probe now and remember its answer. ``None`` for an unknown key."""
-    config = _config(config)
+    _INDEXER_ANSWERS.clear()
+    return _check(key, _config(config))
+
+
+def _check(key, config) -> dict | None:
     connection = next((c for c in configured_connections(config) if c.key == key), None)
     if connection is None:
         return None
@@ -521,8 +579,12 @@ def test_connection(key, config=None) -> dict | None:
 
 
 def test_all(config=None) -> list[dict]:
-    config = _config(config)
-    return [test_connection(c.key, config) for c in configured_connections(config)]
+    _INDEXER_ANSWERS.clear()
+    return _check_all(_config(config))
+
+
+def _check_all(config) -> list[dict]:
+    return _ask_all(lambda connection: _check(connection.key, config), configured_connections(config))
 
 
 def snapshot(config=None) -> list[dict]:
@@ -566,4 +628,4 @@ def run():
     :func:`snapshot`, which ``test_all`` has just filled, so nothing else
     needs recording here.
     """
-    return test_all()
+    return _check_all(_config())
