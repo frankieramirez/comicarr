@@ -25,7 +25,8 @@ through the HTTP API alone:
 2. reads the setup token from the container log, creates the user;
 3. signs in straight away (setup needs no restart) and makes an
    authenticated API call;
-4. checks every file under ``/config`` belongs to ``PUID``/``PGID``;
+4. checks every file under ``/config`` belongs to ``PUID``/``PGID``, and that
+   the app starts from the bytecode in the image;
 5. stops the container (it must exit cleanly, not by the stop timeout's kill),
    starts it on the same volume, and checks setup is not asked for again and
    the same user still signs in.
@@ -143,6 +144,19 @@ def check_ownership(container):
     )
 
 
+def check_bytecode(container):
+    # The app user cannot save bytecode, so a module without it slows every start.
+    trace = docker(
+        "exec", "-u", PUID, "-e", "PYTHONVERBOSE=1", container, "python", "-c", "import comicarr.app.main"
+    ).stderr  # fmt: skip
+    expect("# code object from '" in trace, "modules load from the bytecode in the image")
+    compiled = re.findall(r"^# code object from (/\S+)", trace, re.MULTILINE)
+    expect(
+        not compiled,
+        "no module is compiled again at start%s" % "".join("\n      " + path for path in compiled[:20]),
+    )
+
+
 def setup_tokens(container):
     return TOKEN_RE.findall(docker("logs", container).stdout + docker("logs", container).stderr)
 
@@ -183,6 +197,7 @@ def run(image, port):
         expect(status == 200 and body.get("needs_setup") is False, "setup is saved")
         sign_in_and_call_api(client)
         check_ownership(container)
+        check_bytecode(container)
 
         print("Container stop and start on the same volume", flush=True)
         started = time.monotonic()
