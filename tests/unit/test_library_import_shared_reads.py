@@ -29,10 +29,11 @@ from comicarr.app.core import db, runtime
 from comicarr.app.core.context import AppContext
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import acquisition_run_items, annuals, comics, issues, metadata
+from comicarr.app.metadata import cv
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.metadata.cv_cache import CVCache
 from comicarr.app.metadata.cv_shared import SharedReads
-from comicarr.app.series import add_workers, comic_add, folder_rescan
+from comicarr.app.series import add_workers, comic_add, folder_rescan, watchlist_refresh
 
 REFUSED = "<response><error>Rate limit exceeded</error><status_code>107</status_code><results/></response>"
 
@@ -278,7 +279,8 @@ def test_a_wrong_answer_ends_the_shared_requests_and_no_issue_is_missing(ctx, wr
     assert comicvine.asked.count("shared issues") <= 4
 
 
-def test_a_shared_request_that_keeps_failing_is_given_up(ctx):
+def test_a_shared_request_that_keeps_failing_is_given_up(ctx, monkeypatch):
+    monkeypatch.setattr(watchlist_refresh, "LIMIT_WAIT", 0)
     comicvine = _ComicVine(TWELVE)
     comicvine.refuse = lambda name: name == "shared issues"
 
@@ -288,7 +290,8 @@ def test_a_shared_request_that_keeps_failing_is_given_up(ctx):
     assert comicvine.asked.count("shared issues") == 3
 
 
-def test_one_failed_page_is_asked_for_again(ctx):
+def test_one_failed_page_is_asked_for_again(ctx, monkeypatch):
+    monkeypatch.setattr(watchlist_refresh, "LIMIT_WAIT", 0)
     comicvine = _ComicVine(TWELVE)
     comicvine.refuse = lambda name: name == "shared issues" and comicvine.asked.count(name) == 2
 
@@ -514,3 +517,71 @@ def test_a_manga_in_front_of_the_comics_makes_no_shared_request(ctx, monkeypatch
         assert shared.read_next(name, lambda: ["1000", "1001"]) is False
     assert shared.read_next("md-d", lambda: []) is False
     assert asked == []
+
+
+class _Clock:
+    """The worker's clock, which only moves when the worker sleeps."""
+
+    def __init__(self, monkeypatch):
+        self.now = float(int(time.monotonic()))  # whole, so that adding ten minutes is exact
+        monkeypatch.setattr(add_workers, "time", self)
+        monkeypatch.setattr(cv, "time", SimpleNamespace(monotonic=self.monotonic, time=time.time))
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+@pytest.mark.parametrize("refused", ["shared series", "shared issues"])
+def test_nothing_is_asked_while_the_import_waits_for_the_limit(ctx, monkeypatch, refused):
+    clock = _Clock(monkeypatch)
+    comicvine = _ComicVine(TWELVE)
+    asked_at = []
+    comicvine.on_request = lambda name: asked_at.append((name, clock.now))
+    comicvine.refuse = lambda name: name == refused and comicvine.asked.count(name) == 1
+
+    _import(ctx, comicvine)
+
+    first = [name for name, _at in asked_at].index(refused)
+    assert asked_at[first + 1][0] == refused
+    assert asked_at[first + 1][1] - asked_at[first][1] >= watchlist_refresh.LIMIT_WAIT
+    assert _stored() == _everything(comicvine)
+    assert set(_states("finish_add")) == {"succeeded"}
+
+
+def test_the_end_of_an_add_waits_for_the_limit_too(ctx, monkeypatch):
+    clock = _Clock(monkeypatch)
+    ctx.cv_session = comicvine = _ComicVine({"1000": 1})
+    asked_at = []
+    comicvine.on_request = lambda name: asked_at.append((name, clock.now))
+    real = add_workers._add_library_import
+
+    def add(*args):
+        real(*args)
+        add_workers._start_comicvine_wait()
+
+    monkeypatch.setattr(add_workers, "_add_library_import", add)
+
+    _import(ctx, comicvine)
+
+    ((_name, last_of_add), (search, at)) = asked_at[-2:]
+    assert search == "search" and at - last_of_add >= watchlist_refresh.LIMIT_WAIT
+
+
+def test_an_imported_series_in_its_own_folder_still_gets_its_cover(ctx, tmp_path):
+    folder = tmp_path / "library" / "Harbor"
+    folder.mkdir()
+    ctx.cv_session = _ComicVine({"1000": 1})
+    ledger = RunLedger()
+    ledger.create_run("run", command_kind="add", trigger="library_import")
+    ledger.accept_series(
+        "run", [{"comicid": "1000", "comicname": "Harbor", "seriesyear": "2004", "folder": str(folder)}]
+    )
+    add_workers.resume_library_imports()
+    _drain(ctx)
+
+    assert db.select_one(select(comics))["ComicLocation"] == str(folder)
+    assert _states("add") == _states("finish_add") == ["succeeded"]
+    assert ctx.images == ["big-1000"]

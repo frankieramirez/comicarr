@@ -19,14 +19,19 @@ Moved from ``comicarr/importer.py`` (#1464). ``queue_series_adds`` was
 import collections
 import contextlib
 import datetime
+import os
 import re
 import threading
 import time
 import uuid
 from collections.abc import Mapping
 
-from comicarr.app.core import logger, pacing, runtime
+from sqlalchemy import select
+
+from comicarr.app.core import db, logger, pacing, runtime
+from comicarr.app.core.tables import comics
 from comicarr.app.core.workers import start_background_thread
+from comicarr.app.metadata import cv
 from comicarr.app.metadata.cv_shared import SharedReads
 from comicarr.app.search import mb
 from comicarr.app.series import comic_add, watchlist_refresh
@@ -180,10 +185,18 @@ def _run_library_import(queues, shared, covers):
         item = _next_library_import()
         if item is None:
             return False
+        if _waits_for_comicvine(item):
+            # Short, so that a single add made meanwhile does not wait.
+            time.sleep(3)
+            return True
         if item["command_kind"] == "finish_add":
             _finish_library_import(item, queues)
-        elif not shared.read_next(item["entity_id"], _waiting_library_imports):
+            return True
+        started = time.monotonic()
+        if not shared.read_next(item["entity_id"], _waiting_library_imports):
             _add_library_import(item, shared, covers)
+        elif cv.limit_reached_since(started):
+            _start_comicvine_wait()
     except Exception as e:
         logger.error("[MASS-ADD] The library import could not use the database and will try again: %s" % e)
         for _ in range(10):
@@ -267,6 +280,55 @@ def _can_finish_later(comicid):
     )
 
 
+def _import_folder(item):
+    """The folder a scan found this series in, or ``None`` when the add has to choose one."""
+    from comicarr.app.series.location import SeriesLocationError, validate_series_folder
+
+    folder = item["payload"].get("folder")
+    if not folder or not os.path.isdir(folder):
+        return None
+    try:
+        return validate_series_folder(folder, runtime.current().config, comic_id=item["entity_id"])
+    except SeriesLocationError as e:
+        logger.warn("[MASS-ADD] Not using the scanned folder of %s: %s" % (item["entity_id"], e))
+        return None
+
+
+def _unpin_default_folder(comicid):
+    """Show no custom folder for a series that a scan found where an add would put it."""
+    from comicarr.app.series import location
+
+    series = db.select_one(select(comics).where(comics.c.ComicID == comicid))
+    if not location.is_location_override(series):
+        return
+    default = location.default_series_location(series)
+    if default and os.path.normpath(default) == os.path.normpath(series["ComicLocation"]):
+        db.upsert("comics", {"dirlocked": 0}, {"ComicID": comicid})
+
+
+def _start_comicvine_wait():
+    runtime.current().library_import_waits_until = time.monotonic() + watchlist_refresh.LIMIT_WAIT
+
+
+def _waits_for_comicvine(item):
+    """Whether ComicVine's hourly limit holds this step of an import up. Manga series go on."""
+    waits_until = runtime.current().library_import_waits_until
+    return waits_until is not None and time.monotonic() < waits_until and item["entity_id"].isdecimal()
+
+
+def _wait_for_comicvine(ledger, item):
+    """Queue a series again that ComicVine's hourly limit stopped, and let the import wait."""
+    logger.info(
+        "[MASS-ADD] ComicVine's hourly limit is reached. The library import goes on with %s [%s] in %s minutes"
+        % (item["payload"]["comicname"], item["entity_id"], watchlist_refresh.LIMIT_WAIT // 60)
+    )
+    _start_comicvine_wait()
+    try:
+        ledger.record_requeue(item["run_id"], "series", item["entity_id"], reason="comicvine_limit")
+    except ValueError:
+        logger.info("[MASS-ADD] %s was stopped on Activity after its add had begun" % item["entity_id"])
+
+
 def _add_library_import(item, shared, covers):
     """Add one series a library import picked, and record how it went."""
     from comicarr.app.acquisition.models import ItemOutcome
@@ -285,10 +347,25 @@ def _add_library_import(item, shared, covers):
     logger.info("[MASS-ADD] Now adding %s [%s] from a library import" % (name, comicid))
     failure = None
     finish_later = _can_finish_later(comicid)
+    started = time.monotonic()
+    # A manga provider has no part in ComicVine's limit.
+    may_wait = comicid.isdecimal() and item["attempt_count"] + 1 < watchlist_refresh.LIMIT_TRIES
     try:
         with _adding(comicid):
+            folder = _import_folder(item)
             shared.hand_over(comicid)
-            result = comic_add.add_comic(comicid, finish_later=finish_later)
+            result = comic_add.add_comic(
+                comicid,
+                location=folder,
+                finish_later=finish_later,
+                limit_since=started if may_wait else None,
+            )
+            if folder:
+                _unpin_default_folder(comicid)
+        status = result.get("status") if isinstance(result, dict) else None
+        if status != "complete" and may_wait and cv.limit_reached_since(started):
+            _wait_for_comicvine(ledger, item)
+            return
         failure = _report_unfinished_add(comicid, name, result)
     except Exception as e:
         failure = str(e) or type(e).__name__

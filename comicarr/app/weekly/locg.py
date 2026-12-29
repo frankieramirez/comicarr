@@ -207,8 +207,8 @@ def store_week(pull, weeknumber, year):
         conn.execute(
             delete(weekly).where(
                 and_(
-                    weekly.c.weeknumber == int(weeknumber),
-                    weekly.c.year == int(year),
+                    weekly.c.weeknumber == str(int(weeknumber)),
+                    weekly.c.year == str(int(year)),
                 )
             )
         )

@@ -322,7 +322,7 @@ class SABnzbd(object):
         try:
             logger.fdebug("sending now to %s" % self.sab_url)
             tmp_apikey = self.params["queue"].pop("apikey")
-            self.params["queue"].pop("search")
+            self.params["queue"].pop("search", None)  # gone when the job is watched again
             self.params["queue"]["nzo_ids"] = self.params["nzo_id"]
             # A known nzo_id is unique. SAB's category filter hides a job that
             # change_cat or sorting moved out of SAB_CATEGORY, so the monitor

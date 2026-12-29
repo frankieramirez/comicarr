@@ -20,7 +20,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
-from sqlalchemy import text
+from sqlalchemy import event, text
 from starlette.datastructures import UploadFile
 
 from comicarr.app.ai import chat_images, chat_store
@@ -852,3 +852,37 @@ def test_attachment_paths_inside_the_root_resolve(tmp_path, monkeypatch):
     resolved = chat_images.resolve_relative_path("chat_attachments/thread-a/image.png")
 
     assert resolved == (tmp_path / "chat_attachments" / "thread-a" / "image.png").resolve()
+
+
+@pytest.mark.parametrize("answer", ["reply", "error"])
+@pytest.mark.asyncio
+async def test_a_turn_leaves_the_event_loop_free_while_it_uses_the_database(chat_db, answer):
+    """A locked database holds up its thread. On the event loop, that would be every request."""
+    content = '{"pattern_id":"search_series","parameters":{"name":"Harbor"}}\nHere they are.'
+    choices = [SimpleNamespace(message=SimpleNamespace(content=content))]
+
+    class Completions:
+        async def create(self, **_kwargs):
+            if answer == "error":
+                raise RuntimeError("provider down")
+            return SimpleNamespace(choices=choices, usage=None)
+
+    ctx = SimpleNamespace(
+        ai_async_client=SimpleNamespace(chat=SimpleNamespace(completions=Completions())),
+        config=SimpleNamespace(AI_MODEL="model"),
+        ai_circuit_breaker=None,
+        ai_rate_limiter=None,
+    )
+    on_the_loop, elsewhere = [], []
+    loop_thread = threading.current_thread()
+
+    def note(_conn, _cursor, statement, *_args):
+        (on_the_loop if threading.current_thread() is loop_thread else elsewhere).append(statement)
+
+    event.listen(db.get_engine(), "before_cursor_execute", note)
+
+    events = [item async for item in stream_turn("alice", None, "how many", [_image_upload()], ctx)]
+
+    assert events[-1]["type"] == "done"
+    assert elsewhere
+    assert on_the_loop == []

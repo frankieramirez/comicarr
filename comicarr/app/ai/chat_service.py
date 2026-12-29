@@ -10,11 +10,23 @@
 """Application service for persistent Library Chat turns."""
 
 import asyncio
+from functools import partial
+
+from anyio import CancelScope, to_thread
 
 from comicarr.app.ai import chat_images, chat_store
 from comicarr.app.ai.chat import stream_chat_response
 
 _thread_locks = {}
+
+
+async def _in_thread(work, *args, **kwargs):
+    """Run database or file work beside the event loop, which a locked database would hold up.
+
+    A closed connection ends the turn only after the work, as when it ran on the loop.
+    """
+    with CancelScope(shield=True):
+        return await to_thread.run_sync(partial(work, *args, **kwargs))
 
 
 def get_thread_lock(thread_id):
@@ -51,7 +63,9 @@ async def stream_turn(username, thread_id, content, uploads, ctx, retry_message_
 async def _stream_turn(username, thread_id, content, uploads, ctx, retry_message_id=None):
     """Persist a user turn, stream the provider response, then persist it."""
     if retry_message_id:
-        retry_turn = chat_store.get_retry_turn(username, thread_id, retry_message_id) if thread_id else None
+        retry_turn = (
+            await _in_thread(chat_store.get_retry_turn, username, thread_id, retry_message_id) if thread_id else None
+        )
         if uploads or retry_turn is None or content != retry_turn[0]["content"]:
             yield {
                 "type": "error",
@@ -62,7 +76,7 @@ async def _stream_turn(username, thread_id, content, uploads, ctx, retry_message
             yield {"type": "done", "message": None}
             return
         user_message, image_records = retry_turn
-        thread = chat_store.get_thread(username, thread_id)
+        thread = await _in_thread(chat_store.get_thread, username, thread_id)
         created = False
     else:
         create_thread = not thread_id
@@ -71,7 +85,8 @@ async def _stream_turn(username, thread_id, content, uploads, ctx, retry_message
 
         image_records = await chat_images.save_uploads(thread_id, uploads)
         try:
-            thread, user_message, created = chat_store.create_user_turn(
+            thread, user_message, created = await _in_thread(
+                chat_store.create_user_turn,
                 username,
                 thread_id,
                 content,
@@ -80,11 +95,11 @@ async def _stream_turn(username, thread_id, content, uploads, ctx, retry_message
                 create_thread=create_thread,
             )
         except Exception:
-            chat_images.delete_paths(item["relative_path"] for item in image_records)
+            await _in_thread(chat_images.delete_paths, [item["relative_path"] for item in image_records])
             raise
 
     if thread is None:
-        chat_images.delete_paths(item["relative_path"] for item in image_records)
+        await _in_thread(chat_images.delete_paths, [item["relative_path"] for item in image_records])
         yield {"type": "error", "code": "thread_not_found", "content": "Chat thread not found.", "retryable": False}
         yield {"type": "done", "message": None}
         return
@@ -92,7 +107,8 @@ async def _stream_turn(username, thread_id, content, uploads, ctx, retry_message
     if created:
         yield {"type": "thread", "thread": {key: value for key, value in thread.items() if key != "messages"}}
     yield {"type": "user_message", "message": user_message}
-    assistant_message = chat_store.add_assistant_message(
+    assistant_message = await _in_thread(
+        chat_store.add_assistant_message,
         username,
         thread_id,
         "",
@@ -101,8 +117,8 @@ async def _stream_turn(username, thread_id, content, uploads, ctx, retry_message
     )
     assistant_message_id = assistant_message["id"]
 
-    context_messages = chat_store.get_context_messages(username, thread_id)
-    data_urls = [chat_images.as_data_url(item["relative_path"]) for item in image_records]
+    context_messages = await _in_thread(chat_store.get_context_messages, username, thread_id)
+    data_urls = [await _in_thread(chat_images.as_data_url, item["relative_path"]) for item in image_records]
     text_parts = []
     result_data = None
     action_data = None
@@ -140,7 +156,8 @@ async def _stream_turn(username, thread_id, content, uploads, ctx, retry_message
                     if provider_error["code"] != "vision_unsupported":
                         yield provider_error
     except (asyncio.CancelledError, GeneratorExit):
-        chat_store.update_assistant_message(
+        await _in_thread(
+            chat_store.update_assistant_message,
             username,
             assistant_message_id,
             "".join(text_parts),
@@ -154,16 +171,18 @@ async def _stream_turn(username, thread_id, content, uploads, ctx, retry_message
 
     if provider_error:
         if provider_error["code"] == "vision_unsupported":
-            paths = chat_store.compensate_user_turn(
+            paths = await _in_thread(
+                chat_store.compensate_user_turn,
                 username,
                 thread_id,
                 user_message["id"],
                 assistant_message_id,
             )
-            chat_images.delete_paths(paths)
+            await _in_thread(chat_images.delete_paths, paths)
             yield provider_error
         else:
-            chat_store.update_assistant_message(
+            await _in_thread(
+                chat_store.update_assistant_message,
                 username,
                 assistant_message_id,
                 provider_error["content"],
@@ -178,7 +197,8 @@ async def _stream_turn(username, thread_id, content, uploads, ctx, retry_message
     assistant_content = "".join(text_parts)
     if query_error:
         assistant_content = "\n\n".join(part for part in (query_error["content"], assistant_content) if part)
-    assistant_message = chat_store.update_assistant_message(
+    assistant_message = await _in_thread(
+        chat_store.update_assistant_message,
         username,
         assistant_message_id,
         assistant_content,

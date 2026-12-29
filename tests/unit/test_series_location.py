@@ -180,6 +180,32 @@ def test_a_name_collision_refuses_the_move_before_anything_changes(library):
     assert _issue_location("wiz-1") == "Wizard 001.cbz"
 
 
+def test_a_move_cut_off_between_its_two_steps_can_be_finished(library):
+    old_folder = _wizard_with_one_issue(library)
+    new_folder = library.magazines / "Wizard"
+    new_folder.mkdir()
+    os.link(old_folder / "Wizard 001.cbz", new_folder / "Wizard 001.cbz")
+
+    result = series_location.change_series_location(library.ctx, WIZARD, str(new_folder), move_files=True)
+
+    assert (result["success"], result["files_moved"]) == (True, 1)
+    assert not old_folder.exists()
+    assert (new_folder / "Wizard 001.cbz").read_text() == "issue one"
+    assert _issue_location("wiz-1") == "Wizard 001.cbz"
+
+
+def test_one_name_seen_through_two_paths_is_not_a_move_to_finish(tmp_path):
+    """As with a folder that is mounted twice. The seeded copy gives the file a second name elsewhere."""
+    folder, again = tmp_path / "library", tmp_path / "again"
+    folder.mkdir()
+    again.symlink_to(folder)
+    (folder / "a.cbz").write_text("a")
+    os.link(folder / "a.cbz", tmp_path / "seeding.cbz")
+
+    assert not series_location._moved_already(str(folder / "a.cbz"), str(again / "a.cbz"))
+    assert series_location._moved_already(str(folder / "a.cbz"), str(tmp_path / "seeding.cbz"))
+
+
 def test_a_partial_move_keeps_every_file_reachable_and_reports_failure(library, monkeypatch):
     old_folder = _wizard_with_one_issue(library)
     (old_folder / "Wizard 002.cbz").write_text("issue two")

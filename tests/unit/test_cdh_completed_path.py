@@ -259,7 +259,6 @@ def test_cdh_monitor_owned_does_not_requeue_nzb_removed(monkeypatch):
         queuelib.Queue(),
         _terminal_cdh_item(),
         {"status": "nzb removed", "failed": False},
-        readd=False,
     )
 
     assert len(recorded) == 1
@@ -288,7 +287,6 @@ def test_cdh_monitor_owned_requeues_unhandled_status_without_sleeping(monkeypatc
         queuelib.Queue(),
         item,
         {"status": "unhandled status of: Repairing", "failed": False},
-        readd=False,
     )
 
     assert recorded == []
