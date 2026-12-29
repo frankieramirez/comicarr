@@ -575,8 +575,12 @@ class TestMangaRefreshForceRescanErrors:
         mock_emit = MagicMock(return_value={"event_id": 1})
         monkeypatch.setattr("comicarr.app.activity.producers.emit_series_activity", mock_emit)
 
-        watchlist_refresh.refresh_series_list(["mal-161890"], calledfrom="refresh")
+        with pytest.raises(watchlist_refresh.RefreshFailed) as failed:
+            watchlist_refresh.refresh_series_list(["mal-161890"], calledfrom="refresh")
+        assert (failed.value.reason_code, failed.value.detail) == ("rescan_failed", "disk gone")
+        mock_emit.assert_not_called()
 
-        mock_emit.assert_called()
+        watchlist_refresh.refresh_series_list(["mal-161890"])
+
         assert mock_emit.call_args[0][:2] == ("refresh", "failed")
         assert mock_emit.call_args.kwargs.get("reason_code") == "rescan_failed"
