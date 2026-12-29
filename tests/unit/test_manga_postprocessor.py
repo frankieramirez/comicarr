@@ -1555,7 +1555,7 @@ class TestMangaKeepsTheFileWhenTheDownloadFolderIsTheSeriesFolder:
     reported success and the library file was gone.
     """
 
-    def _run(self, tmp_path, tagged_name="Chainsaw Man 165.cbz"):
+    def _run(self, tmp_path, tagged_name="Chainsaw Man 165.cbz", import_dir=None, rename=False):
         # The series folder IS the download folder: this is the whole point.
         series_dir = tmp_path / "manga" / "Chainsaw Man"
         series_dir.mkdir(parents=True)
@@ -1569,7 +1569,7 @@ class TestMangaKeepsTheFileWhenTheDownloadFolderIsTheSeriesFolder:
 
         pp, messages = _make_pp(
             nzb_name="Chainsaw Man 165.cbz",
-            nzb_folder=str(series_dir),
+            nzb_folder=str(import_dir or series_dir),
             comicid="md-csm",
         )
 
@@ -1580,6 +1580,7 @@ class TestMangaKeepsTheFileWhenTheDownloadFolderIsTheSeriesFolder:
         config.IGNORE_SEARCH_WORDS = []
         config.ENABLE_META = True
         config.CBR2CBZ_ONLY = False
+        config.RENAME_FILES = rename
 
         comic_row = {"ComicName": "Chainsaw Man", "ComicLocation": str(series_dir)}
         issue_row = {"IssueID": "md-csm-ch165", "ChapterNumber": "165", "ComicID": "md-csm"}
@@ -1622,6 +1623,18 @@ class TestMangaKeepsTheFileWhenTheDownloadFolderIsTheSeriesFolder:
         assert placed.read_bytes() == b"the tagged volume", "the surviving file must be the tagged one"
         result = messages
         assert "Post Processing SUCCESSFUL" in result[0]["self.log"]
+
+    @pytest.mark.parametrize("rename", [False, True])
+    def test_the_placed_file_survives_when_the_library_is_mounted_twice(self, tmp_path, monkeypatch, rename):
+        """#1889: ``realpath`` resolves links but not mounts, so here it does not resolve a link either."""
+        (tmp_path / "import").symlink_to(tmp_path / "manga")
+        monkeypatch.setattr(os.path, "realpath", lambda path, **_kwargs: os.path.abspath(path))
+
+        placed, messages = self._run(tmp_path, import_dir=tmp_path / "import" / "Chainsaw Man", rename=rename)
+
+        assert placed.read_bytes() == b"the tagged volume"
+        assert [path.name for path in placed.parent.iterdir()] == [placed.name]
+        assert "Post Processing SUCCESSFUL" in messages[0]["self.log"]
 
     def test_a_renamed_tagged_file_still_has_its_download_original_removed(self, tmp_path):
         """The guard must stay narrow: a real .cbr -> .cbz rename leaves a
