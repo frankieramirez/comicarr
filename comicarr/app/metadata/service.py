@@ -982,7 +982,8 @@ def IssueDetails(filelocation, IssueID=None, justinfo=False, comicname=None):
     }
 
 
-def getImage(comicid, url, issueid=None, thumbnail_path=None, apicall=False, overwrite=False):
+def getImage(comicid, url, issueid=None, thumbnail_path=None, apicall=False, overwrite=False, wait=None):
+    """Fetch a cover. ``wait`` replaces the pause before it, which is ComicVine's."""
     if thumbnail_path is None:
         if not os.path.exists(runtime.current().config.CACHE_DIR):
             try:
@@ -999,7 +1000,9 @@ def getImage(comicid, url, issueid=None, thumbnail_path=None, apicall=False, ove
     else:
         coverfile = thumbnail_path
 
-    if runtime.current().config.CVAPI_RATE is None or runtime.current().config.CVAPI_RATE < 2:
+    if wait is not None:
+        wait()
+    elif runtime.current().config.CVAPI_RATE is None or runtime.current().config.CVAPI_RATE < 2:
         time.sleep(2)
     else:
         time.sleep(runtime.current().config.CVAPI_RATE)

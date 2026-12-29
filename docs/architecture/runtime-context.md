@@ -78,9 +78,11 @@ instance to `app.state.ctx`; it does not construct a second view.
    clients, the database, and the context intact for Comicarr.py's terminal
    exit rather than disposing them underneath live work. `get_context()` fails
    closed only after normal teardown.
-   The search worker is the one owner the drain does not wait out: once it is
-   in the gap between two requests (`comicarr/app/core/pacing.py`), it stays
-   there until the process exits, and its search runs again at the next start.
+   Two owners are not waited out. Once the search worker is in the gap
+   between two requests (`comicarr/app/core/pacing.py`), it stays there until
+   the process exits, and its search runs again at the next start. The add of a
+   MangaDex series from a library import (`series_add_resumes`) is left after
+   three more seconds, and the next start repeats it.
    Other long work looks at `stopping` between two items and ends there:
    the download monitors, the direct download and refresh queues, the manga
    sync job, library scans, bulk tagging and the folder scan. Add such a check

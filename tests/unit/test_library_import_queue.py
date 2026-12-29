@@ -249,6 +249,7 @@ def test_a_worker_waiting_for_the_database_still_adds_and_stops(ctx, adds, monke
         naps.append(seconds)
         if len(naps) == 2:
             ctx.add_list.put({"comicid": "single", "comicname": None})
+            ctx.add_list.put({"comicid": "another", "comicname": None})
             ctx.add_list.put("exit")
 
     def unreachable(*_args):
@@ -260,8 +261,8 @@ def test_a_worker_waiting_for_the_database_still_adds_and_stops(ctx, adds, monke
 
     add_workers.run_mass_add_queue(ctx.add_list, ctx.issue_watch_list)
 
-    assert adds.ran == ["single"]
-    assert len(naps) == 3, "two waits for the database, one between the add and what follows it"
+    assert adds.ran == ["single", "another"]
+    assert len(naps) == 3, "two waits for the database, one between the two adds, none before the exit"
     assert _states() == [("1", "accepted")]
 
 
