@@ -184,6 +184,11 @@ jobs:
           COMICARR_TEST_DATABASE_URL: ${{ matrix.database_url }}
         run: uv run pytest tests/integration/test_series_query_dialects.py -q
 
+      - name: Move to another database
+        env:
+          COMICARR_TEST_DATABASE_URL: ${{ matrix.database_url }}
+        run: uv run pytest tests/integration/test_db_migrate_dialects.py -q
+
       # SQLite runs the whole matrix in Backend Tests; servers run the four dialect rows.
       - name: Upgrade matrix
         if: matrix.dialect != 'sqlite'

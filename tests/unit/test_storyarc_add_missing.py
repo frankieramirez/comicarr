@@ -341,6 +341,23 @@ def test_want_all_queues_search_for_unresolved_arc_issue():
     assert any(payload["issueid"] == "A1" for payload, _kw in enqueued)
 
 
+def test_want_all_queues_arc_issues_without_any_date():
+    undated = {"ReleaseDate": None, "IssueDate": None, "IssueYEAR": None}
+    _insert_arc_rows(
+        [
+            _arc_row("A1", "Nowhere", "1") | undated,
+            _arc_row("A2", "Nowhere", "2", status="Wanted") | undated,
+            _arc_row("A3", "Nowhere", "3"),
+        ]
+    )
+
+    with patch("comicarr.app.search.commands.enqueue_search_command") as enqueue:
+        service._read_get_wanted("ARC1", "frankie")
+
+    assert {call.args[0]["issueid"] for call in enqueue.call_args_list} == {"A1", "A2", "A3"}
+    assert [_storyarc_row(row)["Status"] for row in ("A1", "A2", "A3")] == ["Wanted"] * 3
+
+
 def test_read_get_wanted_dual_writes_skipped_library_issue():
     from comicarr.app.search.commands import evaluate_search_candidate
 
