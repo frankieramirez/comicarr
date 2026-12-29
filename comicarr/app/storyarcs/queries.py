@@ -13,7 +13,7 @@ Story Arcs domain queries — storyarcs, readlist, weekly, upcoming tables.
 Uses SQLAlchemy Core via the existing db module.
 """
 
-from sqlalchemy import Integer, and_, case, cast, delete, func, literal, or_, select, update
+from sqlalchemy import Integer, and_, case, cast, delete, func, or_, select, update
 
 from comicarr.app.core import db
 from comicarr.app.core.tables import annuals as t_annuals
@@ -175,8 +175,9 @@ def delete_arc(arc_id, arc_name=None, delete_type=None):
     if delete_type and arc_name:
         db.raw_execute("DELETE from storyarcs WHERE StoryArc=?", [arc_name])
 
-    stid = "S" + str(arc_id) + r"\_%"
-    db.raw_execute("DELETE from nzblog WHERE IssueID LIKE ? ESCAPE '\\'", [stid])
+    # MySQL reads a backslash in a string value as the start of an escape.
+    stid = "S" + str(arc_id) + "!_%"
+    db.raw_execute("DELETE from nzblog WHERE IssueID LIKE ? ESCAPE '!'", [stid])
 
 
 def want_all_issues(arc_id):
@@ -330,7 +331,8 @@ def get_upcoming(week, year, include_downloaded=False):
     else:
         status_list = ["Wanted"]
 
-    padded_weeknumber = func.substr(literal("0").op("||")(t_weekly.c.weeknumber), -2, 2)
+    # Rows are stored without the leading zero; older ones may have it.
+    weeknumbers = (str(int(week)), "%02d" % int(week))
     issue_status = func.coalesce(t_annuals.c.Status, t_issues.c.Status, t_weekly.c.STATUS)
     live_annual = and_(
         t_weekly.c.IssueID == t_annuals.c.IssueID,
@@ -356,8 +358,8 @@ def get_upcoming(week, year, include_downloaded=False):
         )
         .where(t_weekly.c.COMIC.isnot(None))
         .where(t_weekly.c.ISSUE.isnot(None))
-        .where(padded_weeknumber == week)
-        .where(t_weekly.c.year == year)
+        .where(t_weekly.c.weeknumber.in_(weeknumbers))
+        .where(t_weekly.c.year == str(year))
         .where(issue_status.in_(status_list))
         .order_by(t_comics.c.ComicSortName)
     )
