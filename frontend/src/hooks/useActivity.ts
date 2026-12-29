@@ -219,6 +219,9 @@ export function useCancelInFlight() {
         queryClient.invalidateQueries({
           queryKey: ACTIVITY_TIMELINE_QUERY_KEY,
         }),
+        // A stopped download gives its issue back to the wanted list.
+        queryClient.invalidateQueries({ queryKey: ["series"] }),
+        queryClient.invalidateQueries({ queryKey: ["wanted"] }),
       ]);
     },
   });

@@ -81,6 +81,8 @@ _RESNATCH_STAGES = (RESERVED, SNATCHED)
 
 _SUPERSEDABLE_TERMINALS = (FAILED, MANUAL_REVIEW, CANCELLED)
 
+_CONFLICT_REASON = "immutable_payload_conflict"
+
 HIGHCOUNT_FLOOR = 900000
 
 
@@ -500,6 +502,13 @@ def _supersedable_terminal_predicate(stage, *, allow_post_processed=False):
         # A new grab reserves first. A late SNATCHED belongs to the grab that
         # was stopped while it was being sent, and must not revive it.
         clauses.append(pipeline_journal.c.stage == CANCELLED)
+        # Needs you does not show a conflict, so nobody could ever resolve the row (#1892).
+        clauses.append(
+            and_(
+                pipeline_journal.c.stage == MANUAL_REVIEW,
+                pipeline_journal.c.fail_reason.like(_CONFLICT_REASON + ":%"),
+            )
+        )
     if allow_post_processed:
         clauses.append(pipeline_journal.c.stage == POST_PROCESSED)
     return or_(*clauses)
@@ -568,6 +577,8 @@ def _is_supersedable_terminal(mapping, new_stage, *, conn=None):
         return True
     if stage == MANUAL_REVIEW and mapping.get("status") in RESOLVED_STATUSES:
         return True
+    if stage == MANUAL_REVIEW and str(mapping.get("fail_reason") or "").startswith(_CONFLICT_REASON + ":"):
+        return new_stage == RESERVED
     if stage == CANCELLED:
         return new_stage == RESERVED
     if stage == POST_PROCESSED:
@@ -627,7 +638,7 @@ def _apply_transition(conn, key, stage, new_rank, fields, payload, when, only_at
     payload_json = _dump_payload(merged_payload) if merged_payload is not None else None
 
     if conflict and existing_row is not None:
-        reason = "immutable_payload_conflict:%s" % conflict
+        reason = "%s:%s" % (_CONFLICT_REASON, conflict)
         quarantined = conn.execute(
             update(pipeline_journal)
             .where(pipeline_journal.c.release_key == key)
