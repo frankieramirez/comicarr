@@ -179,8 +179,11 @@ def validate_jwt_token(token, secret_key, current_generation):
         return None
 
 
-def require_session(request: Request, ctx: AppContext = Depends(get_context)):
-    """Dependency: require a valid JWT session cookie."""
+async def require_session(request: Request, ctx: AppContext = Depends(get_context)):
+    """Dependency: require a valid JWT session cookie.
+
+    ``async`` for the reason given in ``get_context``; the check is one HMAC.
+    """
     token = request.cookies.get(COOKIE_NAME)
     if not token:
         raise HTTPException(status_code=401, detail="Not authenticated")
@@ -197,7 +200,7 @@ def require_api_key(scope="full"):
     "sse" (ephemeral per app start).
     """
 
-    def dependency(
+    async def dependency(
         api_key: str = Depends(api_key_header),
         ctx: AppContext = Depends(get_context),
     ):
@@ -231,6 +234,7 @@ def require_opds_auth(
     """Dependency: HTTP Basic auth for OPDS feeds.
 
     Supports bcrypt hashes, legacy base64, and plaintext (with auto-upgrade).
+    Not ``async``: the bcrypt check would hold up the event loop.
     """
     if not (ctx.config and getattr(ctx.config, "OPDS_ENABLE", False)):
         # Answer before checking credentials, so a disabled feed cannot be

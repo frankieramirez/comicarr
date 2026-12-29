@@ -253,8 +253,12 @@ class AppContext:
     disposed: bool = False
 
 
-def get_context(request: Request) -> AppContext:
-    """FastAPI dependency — injects the application context."""
+async def get_context(request: Request) -> AppContext:
+    """FastAPI dependency — injects the application context.
+
+    ``async`` although it awaits nothing: FastAPI runs a sync dependency in a
+    worker thread, and nearly every route depends on this one.
+    """
     try:
         ctx = request.app.state.ctx
     except AttributeError as e:

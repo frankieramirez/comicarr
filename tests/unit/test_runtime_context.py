@@ -16,6 +16,7 @@ legacy migration.
 """
 
 import ast
+import asyncio
 import re
 import sqlite3
 from pathlib import Path
@@ -175,7 +176,7 @@ def test_runtime_access_fails_closed_before_initialization():
     with pytest.raises(RuntimeNotInitializedError, match="not initialized"):
         get_runtime()
     with pytest.raises(RuntimeNotInitializedError, match="not initialized"):
-        get_context(request)
+        asyncio.run(get_context(request))
 
 
 def test_current_returns_the_bootstrap_context_before_the_factory_runs():
@@ -291,7 +292,7 @@ async def test_lifespan_attaches_the_factory_runtime_instance(_legacy_runtime_ob
         await cm.__aexit__(None, None, None)
 
     with pytest.raises(RuntimeNotInitializedError, match="disposed"):
-        get_context(SimpleNamespace(app=app))
+        await get_context(SimpleNamespace(app=app))
 
 
 @pytest.mark.asyncio
