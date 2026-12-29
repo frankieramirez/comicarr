@@ -299,10 +299,16 @@ async def chat_action_confirm(
         status = "pending"
     elif result.get("retryable"):
         status = "partial"
-    action, _ = chat_store.resolve_message_action(
-        username, thread_id, message_id, status, result, expected_status="processing"
+    action, _ = await asyncio.to_thread(
+        chat_store.resolve_message_action,
+        username,
+        thread_id,
+        message_id,
+        status,
+        result,
+        expected_status="processing",
     )
-    _log_action_outcome(username, proposal, result, latency_ms, model)
+    await asyncio.to_thread(_log_action_outcome, username, proposal, result, latency_ms, model)
     return JSONResponse(content={"action": action or proposal})
 
 

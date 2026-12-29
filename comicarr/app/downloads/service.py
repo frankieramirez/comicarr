@@ -2120,38 +2120,15 @@ def nzb_monitor(queue):
                     s = sabnzbd.SABnzbd(params=sab_params)
                     sabresponse = s.sender(chkstatus=True)
                     if sabresponse["status"] is False:
-                        pending = runtime.current().return_nzb_queue.qsize()
-                        for _ in range(pending):
-                            qu_retrieve = runtime.current().return_nzb_queue.get(True)
-                            not_before = qu_retrieve.get("_not_before") if isinstance(qu_retrieve, dict) else None
+                        # Watched again from the start: SABnzbd's queue is asked before its
+                        # history, where a job that still downloads is not listed.
+                        for _ in range(runtime.current().return_nzb_queue.qsize()):
+                            waiting = runtime.current().return_nzb_queue.get(True)
+                            not_before = waiting.get("_not_before") if isinstance(waiting, dict) else None
                             if not_before and time.time() < not_before:
-                                runtime.current().return_nzb_queue.put(qu_retrieve)
-                                continue
-                            try:
-                                controller = MaintenanceController()
-                                with controller.lease(
-                                    "nzb-monitor",
-                                    "download-monitor",
-                                    entity_type="release",
-                                    entity_id=qu_retrieve.get("journal_release_key") or qu_retrieve.get("nzo_id"),
-                                ) as lease:
-                                    controller.assert_lease_current(lease)
-                                    nzstat = s.historycheck(qu_retrieve, ignore_category=True)
-                                    cdh_monitor(queue, qu_retrieve, nzstat, readd=True, lease=lease)
-                            except MaintenanceBlocked:
-                                runtime.current().return_nzb_queue.put(qu_retrieve)
-                            except Exception as e:
-                                item_id = _monitor_item_id(qu_retrieve)
-                                logger.error(
-                                    "[DOWNLOADS-NZB] NZB monitor rejected item%s while resuming; continuing\n%s"
-                                    % ((" id=%s" % item_id) if item_id else "", redacted_traceback(e))
-                                )
-                                if _is_transient_monitor_error(e):
-                                    runtime.current().return_nzb_queue.put(qu_retrieve)
-                                else:
-                                    _record_poison_monitor_item("nzb", qu_retrieve, e)
-                            if pacing.stopped_within(5):
-                                break
+                                runtime.current().return_nzb_queue.put(waiting)
+                            else:
+                                queue.put(waiting)
             except Exception as e:
                 logger.error("[DOWNLOADS-NZB] SAB pause probe failed; retrying later\n%s" % redacted_traceback(e))
                 pacing.stopped_within(_maintenance_retry_delay({"clientmode": "sabnzbd"}))
@@ -2201,9 +2178,9 @@ def nzb_monitor(queue):
             pacing.stopped_within(5)
 
 
-def cdh_monitor(queue, item, nzstat, readd=False, lease=None):
+def cdh_monitor(queue, item, nzstat, lease=None):
     if lease is not None:
-        return _cdh_monitor_owned(queue, item, nzstat, readd=readd)
+        return _cdh_monitor_owned(queue, item, nzstat)
 
     from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController
 
@@ -2216,7 +2193,7 @@ def cdh_monitor(queue, item, nzstat, readd=False, lease=None):
             entity_id=item.get("journal_release_key") or item.get("nzo_id") or item.get("NZBID"),
         ) as owned_lease:
             controller.assert_lease_current(owned_lease)
-            return _cdh_monitor_owned(queue, item, nzstat, readd=readd)
+            return _cdh_monitor_owned(queue, item, nzstat)
     except MaintenanceBlocked:
         queue.put(item)
         return
@@ -2483,7 +2460,7 @@ def _cdh_row_already_advanced(item, nzstat):
     return (journal.stage_rank(row.get("stage")) or 0) >= journal.stage_rank(journal.DOWNLOADED)
 
 
-def _cdh_record_terminal_outcome(item, nzstat, readd=False):
+def _cdh_record_terminal_outcome(item, nzstat):
     """Route non-success SAB/NZBGet statuses to attention, failure, or requeue.
 
     File-not-found and ``nzb removed`` are ManualReview. ``failed_no_auto_handling``
@@ -2526,10 +2503,7 @@ def _cdh_record_terminal_outcome(item, nzstat, readd=False):
         return True
     if "unhandled status" in str(status).lower():
         delay = _maintenance_retry_delay(item) if isinstance(item, dict) else 5
-        logger.warn(
-            "NZB %s has unhandled status %s; requeueing with %ss backoff (readd=%s)."
-            % (known_nzb_id, status, delay, readd)
-        )
+        logger.warn("NZB %s has unhandled status %s; requeueing with %ss backoff." % (known_nzb_id, status, delay))
         if isinstance(item, dict):
             item["_not_before"] = time.time() + delay
         runtime.current().return_nzb_queue.put(item)
@@ -2557,10 +2531,10 @@ def _bring_forward_unlisted(queue, unfinished):
     return bool(first)
 
 
-def _cdh_monitor_owned(queue, item, nzstat, readd=False):
+def _cdh_monitor_owned(queue, item, nzstat):
 
     known_nzb_id = item.get("nzo_id") or item.get("NZBID")
-    if _cdh_record_terminal_outcome(item, nzstat, readd=readd):
+    if _cdh_record_terminal_outcome(item, nzstat):
         return
     if nzstat["status"] == "queue_paused":
         if runtime.current().use_sabnzbd is True:
