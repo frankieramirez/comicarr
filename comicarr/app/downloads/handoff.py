@@ -159,7 +159,7 @@ def _attention_identity(fields, *, downloader_type):
 
 def record_acceptance(release_key, route, response, payload=None, **fields):
     """Persist the actual top-level sender identity before monitor handoff."""
-    from comicarr.app.downloads import journal
+    from comicarr.app.downloads import folder_watch, journal
 
     normalized = normalize_route(route)
     explicit_rejection = response is False or response == "fail"
@@ -228,6 +228,8 @@ def record_acceptance(release_key, route, response, payload=None, **fields):
         if not current or current.get("stage") != journal.SNATCHED:
             raise HandoffAcceptanceError("external acceptance did not advance the reserved obligation")
     _record_route_health(normalized, True)
+    if normalized != "ddl":
+        folder_watch.grab_sent()
     return RouteAcceptance(normalized, str(identity), True, False)
 
 

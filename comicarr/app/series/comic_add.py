@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shutil
+import threading
 
 import sqlalchemy.exc
 from sqlalchemy import select, update
@@ -46,6 +47,7 @@ from comicarr.app.search import mb
 from comicarr.app.series import rescan
 from comicarr.app.series import service as series_service
 from comicarr.app.series.add_activity import emit_add_activity
+from comicarr.app.series.queries import is_failed_add_placeholder
 from comicarr.app.weekly import pull
 
 
@@ -195,6 +197,57 @@ def _abandon_add(comicid, dbcomic):
     return {"status": "incomplete"}
 
 
+# One cover at a time, as when each add fetched its own.
+_COVER_LOCK = threading.Lock()
+
+
+def fetch_cover(comicid):
+    """Fetch the cover that an add with ``finish_later`` left out, as the add would have.
+
+    An open page fetches the covers it shows itself, and then this only notes the size.
+    """
+    stmt = select(comics).where(comics.c.ComicID == comicid)
+
+    def without_cover():
+        series = db.select_one(stmt)
+        return series if series and series["ComicImageURL"] and series["FirstImageSize"] is None else None
+
+    if not without_cover():
+        return
+    with _COVER_LOCK:
+        series = without_cover()
+        if not series:
+            return
+        cover = cover_cache_path(comicid)
+        if metadata_service.cached_artwork(runtime.current(), comicid):
+            size = os.path.getsize(cover)
+        else:
+            # Under another name, or an open page could show half a cover.
+            covercheck = metadata_service.getImage("%s.part" % comicid, series["ComicImageURL"])
+            size = covercheck["coversize"]
+            if covercheck["status"] == "retry":
+                metadata_service.getImage("%s.part" % comicid, series["ComicImageALTURL"])
+            part = cover_cache_path("%s.part" % comicid)
+            if os.path.isfile(part):
+                os.replace(part, cover)
+        with db.get_engine().begin() as conn:
+            # Never an upsert: the series may have been deleted meanwhile.
+            conn.execute(update(comics).where(comics.c.ComicID == comicid).values(FirstImageSize=size))
+
+
+def finish_add(comicid):
+    """Do what an add with ``finish_later`` left out. Raises ComicVineError when ComicVine does not answer."""
+    fetch_cover(comicid)
+    series = db.select_one(select(comics).where(comics.c.ComicID == comicid))
+    if series is None or series["Status"] == "Loading" or is_failed_add_placeholder(comicid):
+        return  # Deleted, or the add failed: a retry asks for the annuals again.
+    found = check_annuals(
+        series["ComicName"], series["ComicYear"], comicid, None, None, [], series["Status"], strict=True
+    )
+    if found:
+        rescan.rescan_series(comicid)
+
+
 def add_comic(
     comicid,
     mismatch=None,
@@ -213,7 +266,13 @@ def add_comic(
     location=None,
     metadata_only=False,
     announce=False,
+    finish_later=False,
 ):
+    """Add a series, or read one in the library again.
+
+    ``finish_later`` leaves the cover and the search for annuals of a ComicVine
+    series to ``finish_add``.
+    """
 
     if metadata_only:
         from comicarr.app.imports.metadata import add_series_metadata
@@ -579,6 +638,8 @@ def add_comic(
 
         if FirstImageSize != 0 and (os.path.isfile(cimage) is True and FirstImageSize == coversize):
             logger.fdebug("Cover already exists for series. Not redownloading.")
+        elif finish_later:
+            FirstImageSize = None  # fetch_cover has not run yet
         else:
             covercheck = metadata_service.getImage(comicid, comic["ComicImage"])
             FirstImageSize = covercheck["coversize"]
@@ -683,6 +744,7 @@ def add_comic(
         serieslast_updated=serieslast_updated,
         series_status=series_status,
         suppress_addall=suppress_addall,
+        find_annuals=not finish_later,
     )
     if isinstance(updateddata, dict) and updateddata.get("status") == "failure":
         logger.warn(
@@ -1199,6 +1261,7 @@ def update_issue_data(
     serieslast_updated=None,
     series_status=None,
     suppress_addall=None,
+    find_annuals=True,
 ):
     annualchk = []
     weeklyissue_check = []
@@ -1251,9 +1314,10 @@ def update_issue_data(
         logger.warn("[REFRESH] ComicVine counts %s issues for %s but listed none" % (comicIssues, comicname))
         return {"status": "failure"}
 
-    annualchk = check_annuals(
-        comicname, SeriesYear, comicid, issuetype, issuechk, annualchk, series_status, keep_known=replaces_stored
-    )
+    if find_annuals:
+        annualchk = check_annuals(
+            comicname, SeriesYear, comicid, issuetype, issuechk, annualchk, series_status, keep_known=replaces_stored
+        )
     if annualchk is False:
         return {"status": "failure"}
     if annualchk is None:
@@ -1651,12 +1715,15 @@ def update_issue_data(
     }
 
 
-def check_annuals(ComicName, SeriesYear, comicid, issuetype, issuechk, annualslist, series_status, keep_known=False):
+def check_annuals(
+    ComicName, SeriesYear, comicid, issuetype, issuechk, annualslist, series_status, keep_known=False, strict=False
+):
     """Read the series' known annuals again and search ComicVine for new ones.
 
     With ``keep_known`` the result always holds every known annual: it is still
     returned when the search finds nothing, and is False when a known annual
-    could not be read.
+    could not be read. ``strict`` raises ComicVineError, before anything is
+    stored, when ComicVine does not answer.
     """
     annualids = []
     annload = []
@@ -1712,7 +1779,7 @@ def check_annuals(ComicName, SeriesYear, comicid, issuetype, issuechk, annualsli
 
     annualyear = SeriesYear
     logger.fdebug("[IMPORTER-ANNUAL] - Annual Year:" + str(annualyear))
-    sresults = mb.findComic(annComicName, mode, issue=None, annual_check=True)
+    sresults = mb.findComic(annComicName, mode, issue=None, annual_check=True, strict=strict)
     if not sresults:
         return annualslist if keep_known else None
 
@@ -1761,8 +1828,9 @@ def check_annuals(ComicName, SeriesYear, comicid, issuetype, issuechk, annualsli
                     continue
                 issued = cv.getComic(issueid, "issue")
                 if not issued:
+                    if strict:
+                        raise mb.ComicVineError("no issues for annual %s" % issueid)
                     logger.fdebug("[IMPORTER-ANNUAL] - Could not find any annual information...")
-                    pass
                 else:
                     n = 0
                     if int(sr["issues"]) == 0 and len(issued["issuechoice"]) == 1:

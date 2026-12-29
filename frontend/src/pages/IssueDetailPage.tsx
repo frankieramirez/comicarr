@@ -212,7 +212,7 @@ export default function IssueDetailPage() {
     );
   }
 
-  if (isError && !missingIssue) {
+  if (isError && !data && !missingIssue) {
     return (
       <RouteError
         title={t`Issue`}
@@ -224,7 +224,7 @@ export default function IssueDetailPage() {
     );
   }
 
-  if (isError || !data) {
+  if (missingIssue || !data) {
     return (
       <RouteNotFound
         title={t`Issue not found`}

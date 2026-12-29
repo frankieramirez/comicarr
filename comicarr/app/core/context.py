@@ -94,6 +94,8 @@ class AppContext:
     # The mass-add worker's current series, and when (monotonic) its last add ended.
     series_being_added: str = None
     last_series_add_ended: float = None
+    # That add runs again at the next start, so a stop need not wait for it.
+    series_add_resumes: bool = False
     background_workers: object = field(default_factory=BackgroundWorkerRegistry)
 
     event_bus: object = None
@@ -179,6 +181,8 @@ class AppContext:
     folder_cache: object = None
     check_folder_cache: object = None
 
+    # Looks for finished downloads while a grab is outstanding (downloads/folder_watch.py).
+    folder_watch: object = None
     monitor_status: str = "Waiting"
     search_status: str = "Waiting"
     rss_status: str = "Waiting"
@@ -251,8 +255,12 @@ class AppContext:
     disposed: bool = False
 
 
-def get_context(request: Request) -> AppContext:
-    """FastAPI dependency — injects the application context."""
+async def get_context(request: Request) -> AppContext:
+    """FastAPI dependency — injects the application context.
+
+    ``async`` although it awaits nothing: FastAPI runs a sync dependency in a
+    worker thread, and nearly every route depends on this one.
+    """
     try:
         ctx = request.app.state.ctx
     except AttributeError as e:

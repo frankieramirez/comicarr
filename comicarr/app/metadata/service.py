@@ -484,6 +484,12 @@ def _tag_each_issue(comicinfo, issueinfo):
     failed = 0
     started = time.monotonic()
     for position, ginfo in enumerate(issueinfo, start=1):
+        if runtime.current().stopping.is_set():
+            logger.warn(
+                "[SERIES-METATAGGER][%s (%s)] Comicarr is stopping: %s of %s issues are not tagged. Tag the series again."
+                % (comicinfo["ComicName"], comicinfo["ComicYear"], len(issueinfo) - position + 1, len(issueinfo))
+            )
+            break
         try:
             if not _do_manual_metatag(ginfo["IssueID"], group=True):
                 failed += 1
@@ -976,7 +982,8 @@ def IssueDetails(filelocation, IssueID=None, justinfo=False, comicname=None):
     }
 
 
-def getImage(comicid, url, issueid=None, thumbnail_path=None, apicall=False, overwrite=False):
+def getImage(comicid, url, issueid=None, thumbnail_path=None, apicall=False, overwrite=False, wait=None):
+    """Fetch a cover. ``wait`` replaces the pause before it, which is ComicVine's."""
     if thumbnail_path is None:
         if not os.path.exists(runtime.current().config.CACHE_DIR):
             try:
@@ -993,7 +1000,9 @@ def getImage(comicid, url, issueid=None, thumbnail_path=None, apicall=False, ove
     else:
         coverfile = thumbnail_path
 
-    if runtime.current().config.CVAPI_RATE is None or runtime.current().config.CVAPI_RATE < 2:
+    if wait is not None:
+        wait()
+    elif runtime.current().config.CVAPI_RATE is None or runtime.current().config.CVAPI_RATE < 2:
         time.sleep(2)
     else:
         time.sleep(runtime.current().config.CVAPI_RATE)

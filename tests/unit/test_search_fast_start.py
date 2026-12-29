@@ -29,6 +29,7 @@ def clock(monkeypatch):
     monkeypatch.setattr(fast_start, "time", fake)
     monkeypatch.setattr(fast_start, "_paces", {})
     monkeypatch.setattr(fast_start, "_steady_until", 0)
+    monkeypatch.setattr(fast_start, "_backlog_resumed", False)
     return state
 
 
@@ -85,10 +86,28 @@ def test_a_restart_does_not_give_a_new_allowance(clock, monkeypatch):
 
 
 def test_a_limit_met_again_after_a_restart_is_still_waited_for(clock):
+    fast_start.backlog_resumed()
     fast_start.next_pause(KEY, 60, clock.wall - 600)
     fast_start.limited(KEY, "one", 3000)
 
+    clock.now += 2999
     assert fast_start.holding()
+
+
+@pytest.mark.parametrize("last_search", [0, 10, 600, FULL])
+@pytest.mark.parametrize("asked", [1, 40, fast_start.ALLOWANCE])
+def test_after_a_restart_only_the_searches_since_then_make_the_queue_wait(clock, last_search, asked):
+    """With nothing left from before, the steady pace would not be busy with it either."""
+    start = clock.now
+    _search(clock, asked, clock.wall - last_search)
+    while True:
+        fast_start.failed(KEY, "one")
+        if not fast_start.holding():
+            break
+        while fast_start.holding():
+            clock.now += 5
+
+    assert clock.now <= start + asked * 60 + fast_start.HOLD_MARGIN_SECONDS + 5
 
 
 def test_a_restart_keeps_what_was_refilled_since_the_last_search(clock):

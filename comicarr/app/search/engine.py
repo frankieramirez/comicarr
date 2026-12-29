@@ -3938,7 +3938,8 @@ def searcher(
 
 def notify_snatch(sent_to, comicname, comyear, IssueNumber, nzbprov, pack):
     """Tell the enabled notifiers about a grab. The search worker does not wait for them."""
-    notifiers.send_later(_send_snatch, sent_to, comicname, comyear, IssueNumber, nzbprov, pack)
+    values = (sent_to, comicname, comyear, IssueNumber, nzbprov, pack)
+    notifiers.send_later(_send_snatch, *values, keep=("grab", values))
 
 
 def _send_snatch(sent_to, comicname, comyear, IssueNumber, nzbprov, pack):

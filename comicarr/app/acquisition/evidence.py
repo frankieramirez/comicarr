@@ -108,7 +108,7 @@ def verified_library_files(series_location, issue_locations, retained_locations=
         if not any(owned is not None and folder.is_relative_to(owned) for owned in roots):
             verified.update(location for _, location in files if strict(location))
             continue
-        listed = _list_folder(folder, len(files))
+        listed = list_folder(folder, len(files))
         for name, location in files:
             entry = listed.get(name)
             try:
@@ -123,7 +123,7 @@ def verified_library_files(series_location, issue_locations, retained_locations=
     return verified
 
 
-def _list_folder(folder, wanted):
+def list_folder(folder, wanted):
     """Return entries of ``folder`` by name, or none when a listing would not help or prove anything."""
 
     if wanted < _MIN_FILES_TO_LIST:

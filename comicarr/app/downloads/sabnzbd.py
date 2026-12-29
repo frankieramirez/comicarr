@@ -27,8 +27,11 @@ import requests
 from packaging.version import parse as parse_version
 
 from comicarr.app.common.redaction import redact_sensitive_text
-from comicarr.app.core import logger, runtime
+from comicarr.app.core import logger, pacing, runtime
 from comicarr.app.downloads import cdh_mapping, retired_scripts
+
+# ``SABnzbd.processor``'s status when it left a wait because the app stops.
+STOPPING = "stopping"
 
 
 def _stage_action_text(actions):
@@ -327,7 +330,8 @@ class SABnzbd(object):
             self.params["queue"].pop("category", None)
             logger.fdebug("[SAB-QUEUE] parameters set to %s" % self.params)
             self.params["queue"]["apikey"] = tmp_apikey
-            time.sleep(5)
+            if pacing.stopped_within(5):
+                return {"status": STOPPING, "failed": False}
             h = requests.get(
                 self.sab_url, params=self.params["queue"], verify=runtime.current().config.SAB_VERIFY, timeout=30
             )
@@ -384,7 +388,8 @@ class SABnzbd(object):
                         "status: %s -- mb_left: %s -- time_left: %s"
                         % (queueinfo["status"], queueinfo["mbleft"], queueinfo["timeleft"])
                     )
-                    time.sleep(5)
+                    if pacing.stopped_within(5):
+                        return {"status": STOPPING, "failed": False}
             except Exception as e:
                 logger.warn("error: %s" % e)
 

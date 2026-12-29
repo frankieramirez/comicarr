@@ -340,7 +340,7 @@ def test_an_annual_is_reconciled_as_an_annual(library):
 def test_a_duplicate_run_writes_nothing_twice_and_notifies_once(library):
     _claim("rk-I1", "I1")
     notifiers = MagicMock()
-    notifiers.send_later = lambda send, *args: send(*args)
+    notifiers.send_later = lambda send, *args, keep: send(*args)
     config = Config(SLACK_ENABLED=True)
 
     first = Fakes()

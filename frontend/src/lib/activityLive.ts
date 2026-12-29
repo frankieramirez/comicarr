@@ -21,6 +21,45 @@ export const ACTIVITY_COALESCE_MS = 250;
 /** The library list is the largest payload, so a run of series events refetches it this often at most. */
 export const LIBRARY_REFRESH_MS = 2_000;
 
+/** Refetches a page has in hand for issue events, a second apart. It gets one back every `ISSUE_REFRESH_MS`. */
+export const ISSUE_REFRESHES = 5;
+export const ISSUE_REFRESH_GAP_MS = 1_000;
+export const ISSUE_REFRESH_MS = 15_000;
+/** The same for the library list, which a long run of imports would send over and over. */
+export const LIBRARY_IMPORT_MS = 60_000;
+
+/** The same for the activity surfaces and Wanted. Their answers are small, but a pack import tells several things a second. */
+export const ACTIVITY_REFRESHES = 10;
+export const ACTIVITY_REFRESH_MS = 3_000;
+
+/** How often live events may refetch one thing: `burst` times, `gap` apart, and one more `every` so often. */
+export interface RefreshPace {
+  burst: number;
+  gap: number;
+  every: number;
+}
+
+export const LIBRARY_PACE: RefreshPace = {
+  burst: 1,
+  gap: 0,
+  every: LIBRARY_REFRESH_MS,
+};
+export const ISSUE_PACE: RefreshPace = {
+  burst: ISSUE_REFRESHES,
+  gap: ISSUE_REFRESH_GAP_MS,
+  every: ISSUE_REFRESH_MS,
+};
+/** The library list for imports. The counts beside it keep the pace of an issue page. */
+export const IMPORTED_LIST_PACE: RefreshPace = {
+  ...ISSUE_PACE,
+  every: LIBRARY_IMPORT_MS,
+};
+export const ACTIVITY_PACE: RefreshPace = {
+  burst: ACTIVITY_REFRESHES,
+  gap: 0,
+  every: ACTIVITY_REFRESH_MS,
+};
+
 /** Timeline rows read to work out what a tab missed while it had no stream. */
 export const CATCH_UP_LIMIT = 100;
 
@@ -88,6 +127,86 @@ export function collateralKeys(event: TimelineEvent): string[][] {
     return [["wanted"]];
   }
   return [];
+}
+
+/**
+ * Whether an issue's own status may have moved. A tag, a start and a finished
+ * transfer leave it as it was, so no page has to read it again for them.
+ */
+export function movesIssue(event: TimelineEvent): boolean {
+  if (event.subject_type !== "issue" && event.subject_type !== "annual") {
+    return false;
+  }
+  if (event.activity === "tag" || event.status === "started") return false;
+  return !(event.activity === "download" && event.status === "succeeded");
+}
+
+/** The pages and counts that show the issue whose status moved. */
+export function issueKeys(event: TimelineEvent): string[][] {
+  if (!movesIssue(event)) return [];
+  // A manga volume is no issue, so it has no parent. Its id starts with the series'.
+  const seriesId =
+    event.parent_series_id ||
+    /^(.+)-v[\d.]+$/.exec(event.subject_id)?.[1] ||
+    null;
+  const keys = seriesId
+    ? [
+        ["series", seriesId],
+        ["issue-detail", seriesId, event.subject_id],
+      ]
+    : [];
+  if (event.activity === "import" && event.status === "succeeded") {
+    keys.push(["series"], ["dashboard", "library"]);
+  }
+  return keys;
+}
+
+/** Cached lists of issues from many series: refetched only when they list the one that moved. */
+export const ISSUE_LIST_KEYS = [
+  ["upcoming"],
+  ["dashboard", "upcoming"],
+  ["storyArcs"],
+];
+
+type IssueRow = { IssueID?: unknown; IssueArcID?: unknown };
+
+/** Whether a cached answer of one of those lists has a row for this issue. */
+export function listsIssue(data: unknown, issueId: string): boolean {
+  const { issues, releases } = isRecord(data) ? data : {};
+  const rows = [data, issues, releases].find(Array.isArray) as
+    IssueRow[] | undefined;
+  return (rows ?? []).some(
+    (row) =>
+      String(row.IssueID) === issueId || String(row.IssueArcID) === issueId,
+  );
+}
+
+/** How often a page was refetched for live events, as the two times that decide on the next one. */
+export interface RefreshBudget {
+  last: number;
+  /** When every refetch it spent will have come back. */
+  full: number;
+}
+
+export const FULL_BUDGET: RefreshBudget = { last: -Infinity, full: -Infinity };
+
+/** When the next refetch may run. */
+export function nextRefresh(
+  { last, full }: RefreshBudget,
+  { burst, gap, every }: RefreshPace,
+): number {
+  return Math.max(last + gap, full - (burst - 1) * every);
+}
+
+export function spendRefresh(
+  { full }: RefreshBudget,
+  { burst, every }: RefreshPace,
+  now: number,
+): RefreshBudget {
+  return {
+    last: now,
+    full: Math.min(Math.max(full, now) + every, now + burst * every),
+  };
 }
 
 /**

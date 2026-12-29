@@ -20,7 +20,7 @@ import os
 from contextlib import contextmanager
 from typing import NamedTuple
 
-from comicarr.app.acquisition.evidence import has_verified_library_file
+from comicarr.app.acquisition.evidence import has_verified_library_file, list_folder
 from comicarr.app.common import placement, series_kind
 from comicarr.app.common.library_roots import configured_library_roots, is_strict_library_descendant
 from comicarr.app.core import logger, runtime
@@ -61,12 +61,45 @@ def _real(path):
 
 
 def _overlaps(left, right):
-    left, right = _real(left), _real(right)
+    return _nested(_real(left), _real(right))
+
+
+def _nested(left, right):
     try:
         common = os.path.commonpath([left, right])
     except ValueError:
         return False
     return common in (left, right)
+
+
+def _real_folders(folders):
+    """Return ``_real()`` of each folder, with one listing per parent instead of a question per folder.
+
+    A listed directory that is no link resolves to itself. Any other name is
+    resolved alone: the share may ignore case, normalize Unicode or serve a
+    stale listing, and Windows does not report a junction as a link.
+    """
+    by_parent = {}
+    for folder in dict.fromkeys(folders):
+        by_parent.setdefault(os.path.dirname(folder), []).append(folder)
+    real = {}
+    for parent, children in by_parent.items():
+        listed = {} if os.name == "nt" else list_folder(parent, len(children))
+        real_parent = os.path.realpath(parent) if listed else None
+        for folder in children:
+            entry = listed.get(os.path.basename(folder))
+            try:
+                plain = entry is not None and entry.is_dir(follow_symlinks=False)
+            except OSError:
+                plain = False
+            real[folder] = os.path.normcase(os.path.join(real_parent, entry.name)) if plain else _real(folder)
+    return real
+
+
+def overlapping_folders(folder, others):
+    """Return the ``others`` that are ``folder``, hold it or are inside it."""
+    chosen = _real(folder)
+    return {other for other, real in _real_folders(others).items() if _nested(chosen, real)}
 
 
 def validate_series_folder(folder, config, *, comic_id=None):
@@ -83,13 +116,19 @@ def validate_series_folder(folder, config, *, comic_id=None):
             "Folder must be inside a library root, not the root itself. Allowed roots: %s. "
             "Add another root under Settings → Media → Additional library roots." % roots
         )
-    for other in series_queries.list_other_series_locations(comic_id):
-        for taken in [other.get("ComicLocation"), *retained_locations(other)]:
-            if taken and _overlaps(folder, taken):
-                raise SeriesLocationError(
-                    "Folder overlaps %s's folder (%s). Each Series needs its own folder."
-                    % (other.get("ComicName") or other.get("ComicID"), taken)
-                )
+    others = [
+        (other, taken)
+        for other in series_queries.list_other_series_locations(comic_id)
+        for taken in [other.get("ComicLocation"), *retained_locations(other)]
+        if taken
+    ]
+    overlapping = overlapping_folders(folder, [taken for _, taken in others])
+    for other, taken in others:
+        if taken in overlapping:
+            raise SeriesLocationError(
+                "Folder overlaps %s's folder (%s). Each Series needs its own folder."
+                % (other.get("ComicName") or other.get("ComicID"), taken)
+            )
     return folder
 
 
@@ -148,24 +187,27 @@ class Holding(NamedTuple):
     path: str
 
 
-def _volume_file(stored, folders):
-    """The file a manga volume row names, or None. A rescan stores a bare name, also from a subfolder."""
+def _volume_files(folders):
+    """The first manga file of each name. A volume row stores a bare name, also for a file in a subfolder."""
     from comicarr.app.manga.rescan import list_manga_files
 
-    name = os.path.basename(stored)
+    files = {}
     for folder in folders:
         for path in list_manga_files(folder):
-            if os.path.basename(path) == name:
-                return os.path.realpath(path)
-    return None
+            files.setdefault(os.path.basename(path), path)
+    return files
 
 
 def _held_files(comic_id, previous, retained):
     held = []
+    volume_files = None
     for row in series_queries.get_series_holdings(comic_id):
         stored = row["Location"]
         if row["table"] == "manga_volumes":
-            path = _volume_file(stored, [previous, *retained])
+            if volume_files is None:
+                volume_files = _volume_files([previous, *retained])
+            found = volume_files.get(os.path.basename(stored))
+            path = os.path.realpath(found) if found else None
             # On ComicVine the volume is an issue row too, and that row already holds the file.
             if path and all(holding.path != path for holding in held):
                 held.append(Holding(row["table"], row["IssueID"], path))

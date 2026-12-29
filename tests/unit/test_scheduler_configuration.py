@@ -278,6 +278,34 @@ def test_the_release_check_stays_paused_while_it_is_off(monkeypatch):
     assert job.mock_calls == []
 
 
+@pytest.mark.parametrize(
+    ("hours_ago", "wait_minutes"),
+    [(None, 10), (48, 10), (24, 10), (23, 60), (1, 23 * 60), (-48, 24 * 60)],
+    ids=["never", "long ago", "a day ago", "nearly a day ago", "recent", "clock moved back"],
+)
+def test_the_ledger_sweep_runs_soon_after_a_start_but_once_a_day(monkeypatch, hours_ago, wait_minutes):
+    last_success = None if hours_ago is None else common_dates.utctimestamp() - hours_ago * 3600
+    rows = {} if hours_ago is None else {"Ledger Retention": {"last_success_timestamp": last_success}}
+    monkeypatch.setattr(job_history, "read_many", lambda names: {name: rows[name] for name in names if name in rows})
+    job = MagicMock()
+    job.name = "Ledger Retention"
+
+    lifecycle._arm_ledger_sweep(job)
+
+    due = job.modify.call_args.kwargs["next_run_time"]
+    assert (due - datetime.datetime.utcnow()).total_seconds() == pytest.approx(wait_minutes * 60, abs=5)
+
+
+def test_only_a_start_that_is_not_blocked_arms_the_ledger_sweep():
+    """A blocked start may still need old journal rows as evidence, so it waits its day."""
+    tree = ast.parse(_LIFECYCLE_PATH.read_text(encoding="utf-8"))
+    (start,) = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "start"]
+    calls = [node for node in ast.walk(start) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)]
+    (armed,) = [call.lineno for call in calls if call.func.id == "_arm_ledger_sweep"]
+    blocked_returns = [node.lineno for node in ast.walk(start) if isinstance(node, ast.Return)]
+    assert armed > max(blocked_returns)
+
+
 def test_a_restart_does_not_postpone_a_first_run(tmp_path, monkeypatch):
     """#1799: the first run was planned two intervals ahead, again on every restart."""
     monkeypatch.setattr(runtime.current(), "data_dir", str(tmp_path))

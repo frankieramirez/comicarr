@@ -33,11 +33,11 @@ from sqlalchemy import select
 from comicarr.app.common import series_kind
 from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.common.library_roots import library_scan_dir
-from comicarr.app.core import db, logger, runtime
+from comicarr.app.core import db, logger, pacing, runtime
 from comicarr.app.core.tables import comics, issues
 from comicarr.app.imports.scanutil import COMIC_EXTENSIONS, find_best_match
 from comicarr.app.manga.manga_parser import parse_manga_filename
-from comicarr.app.manga.parse import parse_in_series_context
+from comicarr.app.manga.rescan import parse_folder_files
 from comicarr.app.series.add import queue_library_import
 
 MANGA_SCAN_STATUS = None
@@ -129,6 +129,7 @@ def mangaScan(scan_dir=None, queue=None):
         logger.info("[MANGA-SCAN] Found %d series directories" % len(series_map))
 
         for series_name, files in series_map.items():
+            pacing.leave_if_stopping()
             MANGA_SCAN_PROGRESS["current_series"] = series_name
 
             try:
@@ -176,6 +177,9 @@ def mangaScan(scan_dir=None, queue=None):
                 results["chapters_marked_downloaded"],
             )
         )
+    except pacing.Stopping:
+        logger.info("[MANGA-SCAN] Comicarr is stopping, so the scan was left. Start it again to finish it.")
+        results["status"] = "error"
     except Exception as e:
         logger.error("[MANGA-SCAN] Fatal error during scan: %s\n%s" % (e, traceback.format_exc()))
         results["status"] = "error"
@@ -198,6 +202,7 @@ def _collect_series_files(manga_dir):
     series_map = {}
 
     for root, dirs, files in os.walk(manga_dir):
+        pacing.leave_if_stopping()
         dirs[:] = without_torrent_copies(dirs)
         for filename in files:
             if not any(filename.lower().endswith(ext) for ext in MANGA_EXTENSIONS):
@@ -227,20 +232,7 @@ def _collect_series_files(manga_dir):
 
 def _reparse_series_files(series_name, files, series=None, issues=None):
     """Re-parse a folder with the series BareNumberMode and sibling counts."""
-    names = [os.path.basename(path) for path, _ignored in files]
-    return [
-        (
-            path,
-            parse_in_series_context(
-                os.path.basename(path),
-                series=series,
-                filenames=names,
-                series_name=series_name,
-                issues=issues,
-            ),
-        )
-        for path, _ignored in files
-    ]
+    return parse_folder_files(series, [path for path, _ignored in files], issues=issues, series_name=series_name)
 
 
 def _guess_series_from_filename(filename):

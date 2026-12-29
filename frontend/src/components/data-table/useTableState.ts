@@ -269,8 +269,24 @@ export function useTableState<TData extends RowData>({
   useEffect(() => {
     if (rowCount > 0) seenRows.current = true;
   });
-  // eslint-disable-next-line react-hooks/refs
-  const autoResetPageIndex = seenRows.current;
+  // The same rows with new values are a refetch and not another list, so the
+  // operator keeps the page they are on.
+  const { data } = passthrough;
+  const rowIds = useMemo(
+    () => data.map(getRowId).join("\n"),
+    // Callers pass `getRowId` inline, and it reads nothing but the row.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+  const lastRows = useRef({ data, rowIds });
+  useEffect(() => {
+    lastRows.current = { data, rowIds };
+  }, [data, rowIds]);
+  /* eslint-disable react-hooks/refs */
+  const refetched =
+    lastRows.current.data !== data && lastRows.current.rowIds === rowIds;
+  const autoResetPageIndex = seenRows.current && !refetched;
+  /* eslint-enable react-hooks/refs */
 
   const table = useTable({
     ...passthrough,

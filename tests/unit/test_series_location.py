@@ -18,6 +18,7 @@ from comicarr.app.core import db, runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import metadata
 from comicarr.app.imports import finalization
+from comicarr.app.manga import rescan as manga_rescan
 from comicarr.app.manga import volumes
 from comicarr.app.series import location as series_location
 from comicarr.app.series import service as series_service
@@ -253,6 +254,89 @@ def test_unsafe_folders_are_refused_before_anything_changes(library, tmp_path):
     assert library.rescans == []
 
 
+def _neighbours(library, count):
+    for number in range(count):
+        folder = library.comics / f"Neighbour {number}"
+        folder.mkdir(exist_ok=True)
+        _add_series(f"9{number}", f"Neighbour {number}", folder)
+
+
+def _resolved_by(monkeypatch, call):
+    """Paths ``call`` resolves one by one, each of which a network share answers alone."""
+    resolved = []
+    realpath = os.path.realpath
+    with monkeypatch.context() as patched:
+        patched.setattr(os.path, "realpath", lambda path, **kwargs: resolved.append(path) or realpath(path, **kwargs))
+        call()
+    return len(resolved)
+
+
+def test_choosing_a_folder_does_not_resolve_every_other_series(library, monkeypatch):
+    chosen = str(library.comics / "New")
+
+    def choose():
+        assert series_location.validate_series_folder(chosen, library.config, comic_id=WIZARD) == chosen
+
+    _neighbours(library, 10)
+    few = _resolved_by(monkeypatch, choose)
+    _neighbours(library, 40)
+
+    assert _resolved_by(monkeypatch, choose) == few
+
+
+def test_an_import_of_a_new_series_does_not_resolve_every_other_series(library, monkeypatch):
+    from comicarr.app.imports import metadata as import_metadata
+
+    chosen = library.comics / "New"
+    record = {"IssueID": "5001", "Issue_Number": "1", "IssueDate": "1991-01-01"}
+    values = {"ComicName": "New", "ComicYear": "1991", "ComicLocation": str(chosen)}
+    monkeypatch.setattr(import_metadata, "_comic_metadata", lambda series_id, deadline: (dict(values), [dict(record)]))
+
+    def add(series_id):
+        assert import_metadata.add_series_metadata(series_id)["added"] is True
+        db.raw_execute("DELETE FROM comics WHERE ComicID = ?", [series_id])
+        db.raw_execute("DELETE FROM issues WHERE ComicID = ?", [series_id])
+
+    _neighbours(library, 10)
+    few = _resolved_by(monkeypatch, lambda: add("777"))
+    _neighbours(library, 40)
+    assert _resolved_by(monkeypatch, lambda: add("777")) == few
+
+    os.symlink(library.comics / "Neighbour 7", chosen)
+    with pytest.raises(ValueError, match="overlaps an existing series"):
+        import_metadata.add_series_metadata("777")
+
+
+def test_a_folder_among_many_that_is_really_another_series_folder_is_refused(library):
+    """One listing covers the parent, so links, other spellings and missing folders must still be told apart."""
+    _wizard_with_one_issue(library)
+    _neighbours(library, 10)
+    real = library.magazines / "Real"
+    real.mkdir()
+    os.symlink(real, library.comics / "Linked")
+    _add_series("801", "Linked series", library.comics / "Linked")
+    _add_series("802", "Missing series", library.comics / "Not created yet")
+    _add_series("803", "Slash series", f"{library.comics / 'With slash'}{os.sep}")
+    _add_series("804", "Deep series", library.magazines / "Deep" / "Down")
+    retained = json.dumps([str(library.comics / "Kept elsewhere")])
+    (library.comics / "Kept elsewhere").mkdir()
+    _add_series("805", "Retained series", library.comics / "Retained", RetainedLocations=retained)
+
+    refusals = {
+        "Linked series": real / "Wizard",
+        "Missing series": library.comics / "Not created yet",
+        "Slash series": library.comics / "With slash",
+        "Deep series": library.magazines / "Deep",
+        "Retained series": library.comics / "Kept elsewhere",
+        "Neighbour 3": library.comics / "Neighbour 3" / "Wizard",
+    }
+
+    for name, folder in refusals.items():
+        assert f"Folder overlaps {name}'s folder" in _refused(library, str(folder)).detail
+    chosen = str(library.comics / "neighbour 3 more")
+    assert series_location.validate_series_folder(chosen, library.config, comic_id=WIZARD) == chosen
+
+
 def test_clearing_the_override_restores_the_automatic_folder(library):
     _wizard_with_one_issue(library)
     series_location.change_series_location(library.ctx, WIZARD, str(library.magazines / "Wizard"))
@@ -433,3 +517,47 @@ def test_a_volume_left_in_place_keeps_its_old_folder_on_record(library):
     result = series_location.change_series_location(library.ctx, "md-1", str(new_folder), move_files=True)
     assert (result["files_moved"], result["retained_locations"]) == (2, [])
     assert (new_folder / "Example Manga v01.cbz").is_file()
+
+
+def test_moving_many_volumes_lists_the_series_folder_once(library, monkeypatch):
+    old_folder = library.comics / "Example Manga"
+    _add_series("md-1", "Example Manga", old_folder, ContentType="manga")
+    for number in (10, 2, 1):
+        folder = old_folder / f"Volume {number}"
+        folder.mkdir(parents=True)
+        (folder / f"Example Manga v{number}.cbz").write_text(f"volume {number}")
+        volumes.record_volume("md-1", str(number), volumes.DOWNLOADED, location=f"Example Manga v{number}.cbz")
+    volumes.record_volume("md-1", "11", volumes.DOWNLOADED, location="Example Manga v11.cbz")
+    listed = []
+    list_manga_files = manga_rescan.list_manga_files
+    monkeypatch.setattr(
+        manga_rescan, "list_manga_files", lambda folder: listed.append(folder) or list_manga_files(folder)
+    )
+    new_folder = library.magazines / "Example Manga"
+
+    result = series_location.change_series_location(library.ctx, "md-1", str(new_folder), move_files=True)
+
+    assert listed == [str(old_folder)]
+    assert (result["success"], result["files_moved"], result["files_left"]) == (True, 3, 0)
+    for number in (10, 2, 1):
+        assert (new_folder / f"Example Manga v{number}.cbz").read_text() == f"volume {number}"
+
+
+def test_a_volume_name_in_two_folders_means_the_first_one(library):
+    """Folders are read in name order, the current folder before a retained one."""
+    old_folder = library.comics / "Example Manga"
+    kept = library.comics / "Kept"
+    for folder in (old_folder / "Volume 2", old_folder / "Volume 10", kept):
+        folder.mkdir(parents=True)
+        (folder / "Example Manga v01.cbz").write_text(folder.name)
+    (kept / "Example Manga v02.cbz").write_text("only kept")
+    _add_series("md-1", "Example Manga", old_folder, ContentType="manga", RetainedLocations=json.dumps([str(kept)]))
+    for number in ("1", "2"):
+        volumes.record_volume("md-1", number, volumes.DOWNLOADED, location=f"Example Manga v0{number}.cbz")
+    new_folder = library.magazines / "Example Manga"
+
+    result = series_location.change_series_location(library.ctx, "md-1", str(new_folder), move_files=True)
+
+    assert (result["success"], result["files_moved"]) == (True, 2)
+    assert (new_folder / "Example Manga v01.cbz").read_text() == "Volume 10"
+    assert (new_folder / "Example Manga v02.cbz").read_text() == "only kept"

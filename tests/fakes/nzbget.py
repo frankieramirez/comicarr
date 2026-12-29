@@ -214,9 +214,9 @@ class FakeNzbget:
         template = recording("listgroups_downloading")["result"][0]
         groups = []
         for nzbid, job in list(self.jobs.items()):
-            if job["state"] not in ("QUEUED", "DOWNLOADING"):
+            if job["state"] in OUTCOMES.values():
                 continue
-            if job["state"] == "DOWNLOADING":
+            if job["state"] == "DOWNLOADING" and "polls" in job:
                 if job["polls"] <= 0:
                     self._finish(nzbid, job["then"])
                     continue
@@ -239,7 +239,7 @@ class FakeNzbget:
     def _rpc_history(self, hidden=False):
         entries = []
         for nzbid, job in self.jobs.items():
-            if job["state"] in ("QUEUED", "DOWNLOADING"):
+            if job["state"] not in OUTCOMES.values():
                 continue
             entry = _history_template(job["state"])
             entry.update(NZBID=nzbid, ID=nzbid, Name=job["name"], NZBName=job["name"], Category=job["category"])

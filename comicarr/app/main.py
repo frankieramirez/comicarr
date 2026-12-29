@@ -72,6 +72,19 @@ def _join_search_worker(pool, deadline, parked):
         pool.join(min(remaining, 0.1))
 
 
+# Longer than the add of a series from an import takes, unless MangaDex keeps it waiting.
+_RESUMING_ADD_PATIENCE = 3.0
+
+
+def _join_add_worker(pool, deadline, ctx):
+    """Join the mass-add worker, or return early when its add runs again at the next start."""
+    patience = time.monotonic() + _RESUMING_ADD_PATIENCE
+    while pool.is_alive() and (remaining := deadline - time.monotonic()) > 0:
+        if ctx.series_add_resumes and time.monotonic() >= patience:
+            return
+        pool.join(min(remaining, 0.1))
+
+
 def _drain_worker_pools(timeout, ctx=None):
     """Bounded join of every live worker pool — runs OFF the event loop.
 
@@ -115,6 +128,8 @@ def _drain_worker_pools(timeout, ctx=None):
         try:
             if pool_attr == "search_pool":
                 _join_search_worker(pool, deadline, source.search_parked)
+            elif pool_attr == "mass_add_pool":
+                _join_add_worker(pool, deadline, source)
             else:
                 pool.join(remaining)
         except AssertionError as e:
@@ -209,7 +224,10 @@ async def _drain_notifications(deadline):
     while (left := notifications.pending()) and time.monotonic() < deadline:
         await asyncio.sleep(0.05)
     if left:
-        logger.warn("[SHUTDOWN] %s notification(s) could not be sent in time" % left)
+        logger.warn(
+            "[SHUTDOWN] %s notification(s) could not be sent in time; those not started go out after the next start"
+            % left
+        )
 
 
 def _shutdown_executors(drain_executor, executor):

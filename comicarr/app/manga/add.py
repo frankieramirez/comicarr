@@ -436,7 +436,7 @@ def add_mangadex(mangaid, imported=None, calledfrom=None, location=None, announc
     cover_url = manga.get("cover_url")
     if cover_url:
         try:
-            covercheck = metadata_service.getImage(mangaid, cover_url)
+            covercheck = metadata_service.getImage(mangaid, cover_url, wait=mangadex.cover_wait())
             if covercheck["status"] == "retry":
                 logger.info("[MANGADEX] Retrying alternate cover image for: %s" % manga_name)
             elif covercheck["status"] == "success":

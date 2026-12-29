@@ -164,6 +164,27 @@ def chapter_named_file(match):
     return str((match or {}).get("booktype") or "").strip().lower() == "manga"
 
 
+def _matched_path(match):
+    """Where the file of a FileChecker ``match`` is."""
+    return os.path.join(match["comiclocation"], match["sub"] or "", match["comicfilename"])
+
+
+def chapter_series_volume(comicid, filename):
+    """The volume ``filename`` says it is, in a manga series whose issues are chapters; None otherwise."""
+    from comicarr.app.manga.ledger import is_volume_target
+    from comicarr.app.manga.manga_parser import parse_manga_filename
+
+    parsed = parse_manga_filename(filename) or {}
+    if not is_volume_target(parsed.get("chapter_number"), parsed.get("volume_number")):
+        return None
+    chapter = db.select_one(
+        select(issues.c.IssueID)
+        .where(issues.c.ComicID == comicid, issues.c.ChapterNumber.isnot(None), issues.c.ChapterNumber != "")
+        .limit(1)
+    )
+    return normalize_volume_number(parsed["volume_number"]) if chapter else None
+
+
 def manga_volume_rows(comicid, series_volume):
     """Resolve a manga VOLUME file to its rows via VolumeNumber.
 
@@ -245,6 +266,15 @@ class ArcOnlyMatch:
 
 
 @dataclass(frozen=True)
+class MangaVolumeMatch:
+    """A volume file of a manga series whose issues are chapters."""
+
+    comic_id: str
+    number: str
+    path: str
+
+
+@dataclass(frozen=True)
 class FolderMatches:
     """What a folder scan found, and the request state the rules left behind.
 
@@ -261,6 +291,9 @@ class FolderMatches:
     ``unread`` holds the paths of files accepted because they had not changed
     since an earlier scan read them. The caller checks each one before it
     imports it.
+
+    ``volumes`` holds the volume files of manga series whose issues are
+    chapters. A volume there is no issue, so it has no library match.
     """
 
     library: tuple
@@ -274,6 +307,7 @@ class FolderMatches:
     log: str
     find_snatched: Callable | None = None
     unread: frozenset = frozenset()
+    volumes: tuple = ()
 
 
 class _Scan:
@@ -294,6 +328,7 @@ class _Scan:
         self.manual_list = []
         self.manual_arclist = []
         self.unread = set()
+        self.volumes = []
 
     def _log(self, message):
         self.log += message + "\n"
@@ -323,6 +358,7 @@ class _Scan:
             log=self.log,
             find_snatched=find_snatched,
             unread=frozenset(self.unread),
+            volumes=tuple(self.volumes) if done else (),
         )
 
 
@@ -1000,6 +1036,12 @@ def match_folder(
                 )
                 watchmatch = wm.matchIT(fl)
                 if watchmatch["process_status"] == "fail":
+                    continue
+                elif cs["WatchValues"].get("IsManga") and (
+                    volume := chapter_series_volume(cs["ComicID"], watchmatch["comicfilename"])
+                ):
+                    logger.fdebug("%s %s is volume %s of %s" % (module, fl["comicfilename"], volume, cs["ComicID"]))
+                    scan.volumes.append(MangaVolumeMatch(cs["ComicID"], volume, _matched_path(watchmatch)))
                     continue
                 else:
                     try:

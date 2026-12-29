@@ -30,6 +30,7 @@ import shutil
 import sys
 import tempfile
 
+from comicarr.app.common.redaction import redact_sensitive_text
 from comicarr.app.core import logger, runtime
 from comicarr.app.library import directories
 from comicarr.app.metadata import comicinfo
@@ -483,7 +484,8 @@ def tidyup(filepath, new_filepath, new_folder, manualmeta):
 
 def sendnotify(message, filename, module):
     """Tell the enabled notifiers about a tagging error. An import can be waiting, so it goes out later."""
-    notifiers.send_later(_send_error, message, filename, module)
+    kept = (redact_sensitive_text(message), filename, module)
+    notifiers.send_later(_send_error, message, filename, module, keep=("tagging", kept))
 
 
 def _send_error(message, filename, module):

@@ -114,7 +114,7 @@ class _Worker:
         monkeypatch.setattr(service.mediafire, "MediaFire", lambda: mirror("GC-Media"))
         monkeypatch.setattr(service.pixeldrain, "PixelDrain", lambda: mirror("GC-Pixel"))
         # An idle worker sleeps; that is when the test ends.
-        monkeypatch.setattr(service, "time", SimpleNamespace(sleep=lambda _seconds: self.queue.put("exit")))
+        monkeypatch.setattr(service.pacing, "stopped_within", lambda _seconds: self.queue.put("exit"))
 
     def save_page(self, item_id="post"):
         path = self.tmp_path / "html_cache" / ("getcomics-%s.html" % item_id)

@@ -484,6 +484,11 @@ Table name: **`activity_events`**.
 |---|---|
 | Gap recovery | Refetch only — no `Last-Event-ID` / stream resume. The timeline rows since the last seen event say which caches to refetch |
 | Invalidation | Coalesce/debounce all narrative **and** derived keys on `activity` |
+| Issue pages | An issue event also refetches the open pages that show the issue. A page has five refetches in hand and gets one back every 15 seconds, so a few events show at once and a pack import is folded. The library list gets one back every 60 seconds, because it is the largest answer, and is read once more within 15 seconds after the last event |
+| Activity surfaces, Wanted | Ten refetches in hand and one back every 3 seconds |
+| Slow answers | A refetch on its way is never started over: the events that arrive meanwhile cause one more after it, and that one waits as long as the last answer took, 15 seconds at most (`frontend/src/lib/pacedRefresh.ts`) |
+| Hidden tab | Refetches nothing for live events until it is shown, then each thing once |
+| Reader's place | A refetch that brings the same rows keeps the table page, the selection and the scroll position (`useTableState`) |
 | Brief disconnect | Silent; keep last good query data |
 | Prolonged loss | Status chrome `unreachable` (wire existing `isConnected` / `isReconnecting`) |
 | Fallback poll | Permanent **30s** under SSE |
