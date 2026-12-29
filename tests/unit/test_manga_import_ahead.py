@@ -56,6 +56,8 @@ def ctx(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime, "_runtime", context)
     monkeypatch.setattr(series_service, "ComicSort", lambda **_kwargs: None)
     monkeypatch.setattr(mangadex, "_rate_limit_interval", 0)
+    monkeypatch.setattr(mangadex, "_refusals", mangadex._Refusals())
+    monkeypatch.setattr(mangadex, "_PAUSE_SECONDS", {429: 0, 403: 0})
     monkeypatch.setattr(mangadex_ahead, "_REST_SECONDS", 0)
     monkeypatch.setattr(mangadex_ahead, "import_reads", mangadex_ahead.ImportReads())
     monkeypatch.delenv("DATABASE_URL", raising=False)
@@ -252,14 +254,14 @@ def test_a_shared_answer_that_is_wrong_is_not_used_at_all(ctx, api, covers, monk
     assert {pace for _id, pace in covers} == {"comicvine"}
 
 
-def _refuse(api, monkeypatch, refused):
+def _refuse(api, monkeypatch, refused, status=429, body=None):
     """Answer with HTTP 429 when ``refused(path, manga ID)``."""
     real = api.handle
 
     def handle(method, url, params, headers):
         path = url.split("mangadex.org")[1]
         if refused(path, params.get("manga") or path.split("/")[-2]):
-            return _response(url, {"result": "error"}, status=429)
+            return _response(url, body or {"result": "error"}, status=status)
         return real(method, url, params, headers)
 
     monkeypatch.setattr(api, "handle", handle)
@@ -341,6 +343,179 @@ def test_all_threads_share_one_pace(monkeypatch):
 
     assert len(sent) == 16
     assert time.monotonic() - started >= 15 * 0.02
+
+
+# ---------------------------------------------------------------------------
+# Refusals
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """A clock that only sleeping moves, and what MangaDex answers: (status, headers, body) or an exception."""
+    clock = SimpleNamespace(now=1000.0, slept=[], sent=[], answers=[])
+
+    def sleep(seconds):
+        clock.slept.append(round(seconds, 3))
+        clock.now += seconds
+
+    def get(url, **_kwargs):
+        clock.sent.append(round(clock.now, 3))
+        answer = clock.answers.pop(0) if clock.answers else 200
+        if isinstance(answer, Exception):
+            raise answer
+        status, headers, body = answer if isinstance(answer, tuple) else (answer, {}, {})
+        response = _response(url, body, status=status)
+        response.headers.update(headers)
+        return response
+
+    stopped = SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep, time=lambda: 5000.0 + clock.now)
+    monkeypatch.setattr(mangadex, "time", stopped)
+    monkeypatch.setattr(mangadex.requests, "get", get)
+    monkeypatch.setattr(mangadex, "_refusals", mangadex._Refusals())
+    monkeypatch.setattr(mangadex, "_last_request_time", 0)
+    return clock
+
+
+def _ask(times):
+    return [mangadex._make_request("/manga/x") is not None for _ in range(times)]
+
+
+def test_the_pace_keeps_a_margin_to_the_limit_of_mangadex(clock):
+    assert _ask(5) == [True] * 5
+    assert clock.sent == [1000, 1000.25, 1000.5, 1000.75, 1001]
+
+
+def test_a_refusal_pauses_and_slows_down_what_follows_for_a_while(clock):
+    clock.answers = [429, 200, 200, 429, 200, 200]
+
+    assert _ask(6) == [False, True, True, False, True, True]
+    assert clock.sent == [1000, 1002, 1002.5, 1003, 1005, 1006]
+
+    clock.now += mangadex._SLOW_SECONDS + 1
+    clock.sent.clear()
+    _ask(2)
+    assert clock.sent[1] - clock.sent[0] == 0.25
+
+
+@pytest.mark.parametrize(
+    ("headers", "pause"),
+    [
+        ({}, 2),
+        ({"Retry-After": "4"}, 4),
+        ({"X-RateLimit-Retry-After": "6003"}, 3),
+        ({"X-RateLimit-Retry-After": "6040"}, 40),
+        ({"Retry-After": "900000"}, 600),
+        ({"Retry-After": "-5"}, 2),
+        ({"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"}, 2),
+        ({"Retry-After": "nan"}, 2),
+        ({"X-RateLimit-Retry-After": "soon"}, 2),
+    ],
+)
+def test_the_pause_is_the_one_mangadex_asks_for(clock, headers, pause):
+    clock.answers = [(429, headers, {})]
+    _ask(1)
+
+    assert mangadex.pause_left() == pause
+
+
+def test_nothing_is_sent_and_nobody_waits_during_a_ban(clock):
+    clock.answers = [403]
+
+    assert _ask(3) == [False] * 3
+    assert (clock.sent, clock.slept) == ([1000], [])
+
+    clock.now += 60
+    assert _ask(1) == [True]
+
+
+def test_no_answer_is_a_refusal_only_during_a_ban(clock):
+    timeout = mangadex.requests.exceptions.Timeout()
+    clock.answers = [timeout, 403, timeout]
+
+    _ask(1)
+    assert mangadex.pause_left() == 0
+    _ask(1)
+    assert mangadex.pause_left() == 60
+    clock.now += 60
+    _ask(1)
+    assert mangadex.pause_left() == 120
+
+
+def test_a_forbidden_series_is_not_a_ban(clock):
+    clock.answers = [(403, {}, {"result": "error", "errors": []})]
+
+    assert _ask(2) == [False, True]
+
+
+def test_requests_refused_together_count_once(clock):
+    for _ in range(3):
+        mangadex._refused(429, {}, sent=clock.now - 1)
+        clock.now += 0.1
+
+    assert (mangadex._refusals.slowdowns, mangadex._refusals.in_a_row) == (1, 1)
+
+
+@pytest.mark.parametrize("path", ["", "/chapter", "/aggregate"])
+def test_an_import_waits_for_the_end_of_a_ban_and_misses_nothing(ctx, api, monkeypatch, path):
+    alone = _rows_of_single_adds(IDS)
+    monkeypatch.setattr(mangadex, "_PAUSE_SECONDS", {429: 0, 403: 1})
+    monkeypatch.setattr(mangadex, "_LONGEST_WAIT", 0)
+    banned = []
+
+    def refused(asked_for, _id):
+        if asked_for.endswith(path) and not banned or banned and time.monotonic() - banned[0] < 1:
+            banned.append(time.monotonic())
+        return bool(banned) and time.monotonic() - banned[0] < 1
+
+    _refuse(api, monkeypatch, refused, 403, ["a page for people"])
+
+    _import(ctx, IDS)
+
+    assert _rows() == alone
+    assert _states() == []
+    assert len(banned) <= 3, "only what was on its way with the first one"
+
+
+def test_a_ban_without_end_does_not_hold_an_import_forever(ctx, api, monkeypatch):
+    monkeypatch.setattr(mangadex, "_PAUSE_SECONDS", {429: 0, 403: 0.1})
+    monkeypatch.setattr(mangadex, "_LONGEST_WAIT", 0)
+    refused = []
+    _refuse(api, monkeypatch, lambda path, _id: refused.append(path) or True, 403, ["a page for people"])
+
+    _import(ctx, IDS)
+
+    assert _states() == [], "every series has its outcome"
+    assert len(refused) == mangadex._MOST_REFUSALS + 1, "the last two series fail without a request"
+
+
+def test_a_stop_does_not_wait_for_the_end_of_a_ban(ctx, api, monkeypatch):
+    monkeypatch.setattr(mangadex, "_PAUSE_SECONDS", {429: 0, 403: 60})
+    refused = threading.Event()
+    _refuse(api, monkeypatch, lambda *_args: refused.set() or True, 403, ["a page for people"])
+    add_workers.queue_library_import([{"comicid": "md-" + i, "comicname": i, "seriesyear": ""} for i in IDS])
+    assert refused.wait(10)
+
+    ctx.stopping.set()
+    ctx.add_list.put("exit")
+    ctx.mass_add_pool.join(5)
+
+    assert not ctx.mass_add_pool.is_alive()
+    assert _states() == ["accepted"] * 6
+
+
+def test_a_single_add_goes_before_an_import_that_waits_for_mangadex(ctx, api, monkeypatch):
+    monkeypatch.setattr(mangadex, "import_pause", lambda: 0 if added else 0.01)
+    added = []
+    monkeypatch.setattr(add_workers.comic_add, "add_comic", lambda comicid, **_kwargs: added.append(comicid) or {})
+    add_workers.queue_library_import([{"comicid": "md-" + IDS[0], "comicname": "", "seriesyear": ""}])
+    time.sleep(0.2)
+    assert added == []
+
+    add_workers.queue_series_adds([{"comicid": "5000", "comicname": None}])
+    ctx.mass_add_pool.join(20)
+
+    assert added == ["5000", "md-" + IDS[0]]
 
 
 # ---------------------------------------------------------------------------
