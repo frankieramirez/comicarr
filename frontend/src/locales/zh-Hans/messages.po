@@ -9161,6 +9161,7 @@ msgstr "状态"
 msgid "Status"
 msgstr "状态"
 
+#: src/components/activity/attention/StopWantingProgress.tsx
 #: src/pages/ActivityPage.tsx
 msgid "Stop"
 msgstr "停止"

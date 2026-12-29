@@ -224,12 +224,12 @@ export default function AttentionPage() {
           false,
         );
         addToast({
-          type: "error",
+          type: err.cause ? "error" : "info",
           title: batchInterruptedTitle(action),
           message: batchInterruptedLines(
             err.result,
             err.left,
-            getErrorMessage(err.cause),
+            err.cause ? getErrorMessage(err.cause) : null,
           ).join("\n"),
           duration: BATCH_REASONS_TOAST_MS,
         });
@@ -419,6 +419,7 @@ export default function AttentionPage() {
           {run.progress && (
             <StopWantingProgress
               progress={run.progress}
+              onStop={run.stop}
               className="mx-8 mb-3"
             />
           )}

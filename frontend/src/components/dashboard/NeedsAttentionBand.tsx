@@ -302,12 +302,12 @@ export default function NeedsAttentionBand() {
     } catch (err) {
       if (err instanceof BandBatchInterruptedError) {
         addToast({
-          type: "error",
+          type: err.cause ? "error" : "info",
           title: batchInterruptedTitle(action),
           message: batchInterruptedLines(
             err.result,
             err.left,
-            getErrorMessage(err.cause),
+            err.cause ? getErrorMessage(err.cause) : null,
           ).join("\n"),
           duration: BATCH_REASONS_TOAST_MS,
         });
@@ -436,7 +436,11 @@ export default function NeedsAttentionBand() {
       />
 
       {run.progress && (
-        <StopWantingProgress progress={run.progress} className="mb-3" />
+        <StopWantingProgress
+          progress={run.progress}
+          onStop={run.stop}
+          className="mb-3"
+        />
       )}
 
       <div className="border-t border-border-subtle">

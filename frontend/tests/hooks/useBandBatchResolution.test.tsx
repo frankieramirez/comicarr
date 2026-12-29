@@ -218,13 +218,16 @@ describe("useBandBatchResolution", () => {
     await waitFor(() =>
       expect(result.current.run).toMatchObject({
         busy: true,
-        progress: { done: 0, total: 30 },
+        progress: { done: 0, total: 30, stopping: false },
       }),
     );
     await waitFor(() => expect(open).toHaveLength(1));
     open[0]();
     await waitFor(() =>
-      expect(result.current.run.progress).toEqual({ done: 25, total: 30 }),
+      expect(result.current.run.progress).toMatchObject({
+        done: 25,
+        total: 30,
+      }),
     );
     await waitFor(() => expect(open).toHaveLength(2));
     open[1]();
@@ -232,5 +235,41 @@ describe("useBandBatchResolution", () => {
     await waitFor(() =>
       expect(result.current.run).toMatchObject({ busy: false, progress: null }),
     );
+  });
+
+  it("stops after the request on its way when the user asks for it", async () => {
+    const open: (() => void)[] = [];
+    server.use(
+      http.post("/api/attention/resolve", async ({ request }) => {
+        const body = (await request.json()) as ResolveBody;
+        await new Promise<void>((resolve) => open.push(resolve));
+        return answer(body);
+      }),
+    );
+    const { result, start } = renderBatch();
+    const outcome = start("stop_wanting", keys(80));
+    await waitFor(() => expect(open).toHaveLength(1));
+
+    act(() => void result.current.run.stop());
+    await waitFor(() =>
+      expect(result.current.run.progress).toMatchObject({ stopping: true }),
+    );
+    open[0]();
+    const error = (await outcome) as BandBatchInterruptedError;
+
+    expect(open).toHaveLength(1);
+    expect(error).toBeInstanceOf(BandBatchInterruptedError);
+    expect(error).toMatchObject({
+      left: 55,
+      cause: null,
+      result: { succeeded: 25 },
+    });
+
+    // A stop that comes too late, or none running, does not reach the next run.
+    act(() => void result.current.run.stop());
+    capture();
+    expect(await start("stop_wanting", keys(30))).toMatchObject({
+      succeeded: 30,
+    });
   });
 });

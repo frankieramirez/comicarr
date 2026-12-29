@@ -355,6 +355,7 @@ export class BandBatchError extends Error {
 /**
  * A stop-wanting run that ended part way, with what it did until then. `left`
  * is an upper bound: the request that got no answer may have been applied.
+ * `cause` is null when the user stopped it.
  */
 export class BandBatchInterruptedError extends Error {
   result: BandBatchResult;
@@ -362,7 +363,7 @@ export class BandBatchInterruptedError extends Error {
   cause: unknown;
 
   constructor(result: BandBatchResult, left: number, cause: unknown) {
-    super(cause instanceof Error ? cause.message : String(cause));
+    super(cause instanceof Error ? cause.message : "");
     this.name = "BandBatchInterruptedError";
     this.result = result;
     this.left = left;
@@ -420,10 +421,17 @@ function addBatchResults(
 async function stopWantingRows(
   releaseKeys: string[],
   onProgress: (done: number) => void,
+  isStopped: () => boolean,
 ): Promise<BandBatchResult> {
   let total: BandBatchResult | null = null;
   let refusal: BandBatchError | null = null;
   for (let done = 0; done < releaseKeys.length; done += BAND_BATCH_CAP) {
+    if (total !== null && isStopped())
+      throw new BandBatchInterruptedError(
+        total,
+        releaseKeys.length - done,
+        null,
+      );
     let next: BandBatchResult;
     try {
       next = await resolveBandRows(
@@ -478,10 +486,17 @@ export function useBandBatchResolution() {
       const report = (progress: BandBatchProgress | null) =>
         queryClient.setQueryData(BAND_BATCH_PROGRESS_QUERY_KEY, progress);
       const total = releaseKeys.length;
-      report({ done: 0, total });
+      const progress = () =>
+        queryClient.getQueryData<BandBatchProgress | null>(
+          BAND_BATCH_PROGRESS_QUERY_KEY,
+        );
+      const isStopped = () => progress()?.stopping === true;
+      report({ done: 0, total, stopping: false });
       try {
-        return await stopWantingRows(releaseKeys, (done) =>
-          report({ done, total }),
+        return await stopWantingRows(
+          releaseKeys,
+          (done) => report({ done, total, stopping: isStopped() }),
+          isStopped,
         );
       } finally {
         report(null);
@@ -503,6 +518,8 @@ export function useBandBatchResolution() {
 export interface BandBatchProgress {
   done: number;
   total: number;
+  /** The user asked to stop. The request on its way is still finished. */
+  stopping: boolean;
 }
 
 /**
@@ -521,5 +538,13 @@ export function useBandBatchRun() {
     () => queryClient.isMutating({ mutationKey: BAND_BATCH_MUTATION_KEY }) > 0,
     [queryClient],
   );
-  return { busy, isRunning, progress: busy ? (data ?? null) : null };
+  const stop = useCallback(
+    () =>
+      queryClient.setQueryData<BandBatchProgress | null>(
+        BAND_BATCH_PROGRESS_QUERY_KEY,
+        (progress) => progress && { ...progress, stopping: true },
+      ),
+    [queryClient],
+  );
+  return { busy, isRunning, stop, progress: busy ? (data ?? null) : null };
 }

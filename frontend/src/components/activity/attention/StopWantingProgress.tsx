@@ -1,5 +1,6 @@
 import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
+import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import type { BandBatchProgress } from "@/hooks/useActivity";
 import { cn } from "@/lib/utils";
@@ -7,12 +8,14 @@ import { cn } from "@/lib/utils";
 /** How far a stop-wanting run over many issues is. */
 export function StopWantingProgress({
   progress,
+  onStop,
   className,
 }: {
   progress: BandBatchProgress;
+  onStop: () => void;
   className?: string;
 }) {
-  const { done, total } = progress;
+  const { done, total, stopping } = progress;
   return (
     <Callout
       // The count changes several times a second; the toast announces the end.
@@ -20,12 +23,23 @@ export function StopWantingProgress({
       className={cn("px-3.5 py-3 text-[13px]", className)}
       data-testid="stop-wanting-progress"
     >
-      <p>
-        <Trans>
-          Stop wanting: {done} of {total} issues done. You can leave this page,
-          but keep this tab open.
-        </Trans>
-      </p>
+      <div className="flex items-center justify-between gap-3">
+        <p>
+          <Trans>
+            Stop wanting: {done} of {total} issues done. You can leave this
+            page, but keep this tab open.
+          </Trans>
+        </p>
+        <Button
+          variant="outline"
+          size="compact"
+          type="button"
+          disabled={stopping}
+          onClick={onStop}
+        >
+          <Trans>Stop</Trans>
+        </Button>
+      </div>
       <div
         role="progressbar"
         aria-label={t`Stop wanting`}

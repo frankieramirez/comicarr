@@ -9161,6 +9161,7 @@ msgstr "Status"
 msgid "Status"
 msgstr "Status"
 
+#: src/components/activity/attention/StopWantingProgress.tsx
 #: src/pages/ActivityPage.tsx
 msgid "Stop"
 msgstr "Stoppen"

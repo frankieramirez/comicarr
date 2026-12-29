@@ -131,11 +131,11 @@ export function batchInterruptedTitle(action: BandAction): string {
   return t`“${ph({ verb: actionLabel(action) })}” stopped before the end.`;
 }
 
-/** What an interrupted run did and what is left, then why it stopped. */
+/** What an interrupted run did and what is left, then why it stopped, if the user did not. */
 export function batchInterruptedLines(
   result: BandBatchResult,
   left: number,
-  reason: string,
+  reason: string | null,
 ): string[] {
   const done = result.succeeded;
   const total = result.processed + left;
@@ -143,6 +143,6 @@ export function batchInterruptedLines(
     // "Up to": the request that got no answer may have been applied.
     t`${done} of ${total} issues done, up to ${left} left.`,
     ...batchFailureLines(result.results),
-    reason,
+    ...(reason ? [reason] : []),
   ];
 }

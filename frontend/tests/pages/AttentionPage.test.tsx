@@ -574,6 +574,33 @@ describe("AttentionPage", () => {
     expect(requests).toHaveLength(3);
   });
 
+  it("can be stopped during a run and keeps the rest selected", async () => {
+    const open: (() => void)[] = [];
+    const { requests } = liveList(60, () => {
+      return new Promise<void>((resolve) => open.push(resolve));
+    });
+    openPage();
+    const { user, dialog } = await stopWantingAll(60);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Stop wanting" }),
+    );
+    await waitFor(() => expect(open).toHaveLength(1));
+
+    const progress = await screen.findByTestId("stop-wanting-progress");
+    const stop = within(progress).getByRole("button", { name: "Stop" });
+    await user.click(stop);
+    expect((stop as HTMLButtonElement).disabled).toBe(true);
+    open[0]();
+
+    expect(
+      await screen.findByText("“Stop wanting” stopped before the end."),
+    ).toBeTruthy();
+    expect(
+      await screen.findByRole("checkbox", { name: "Select all 35 issues" }),
+    ).toBeTruthy();
+    expect(requests).toHaveLength(1);
+  });
+
   it("says what is done and what is left when the connection breaks", async () => {
     liveList(60, (request) => {
       if (request === 2) throw new Error("cut");
