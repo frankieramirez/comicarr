@@ -25,6 +25,7 @@ from comicarr.app.core.tables import comics, issues
 from comicarr.app.library import filers
 from comicarr.app.metadata import metron
 from comicarr.app.metadata.series_type import resolve_series_edition
+from comicarr.app.series.location import overlapping_folders
 
 _ADD_LOCK = threading.Lock()
 _MAX_PAGES = 20
@@ -261,13 +262,11 @@ def add_series_metadata(series_id):
             values["ComicLocation"] = existing["ComicLocation"]
         if not is_strict_library_descendant(values["ComicLocation"], runtime.current().config):
             raise ValueError("Series folder must be inside a configured library root")
-        for other in db.select_all(select(comics).where(comics.c.ComicID != series_id)):
-            taken = other.get("ComicLocation")
-            if taken and os.path.commonpath([os.path.realpath(taken), os.path.realpath(values["ComicLocation"])]) in (
-                os.path.realpath(taken),
-                os.path.realpath(values["ComicLocation"]),
-            ):
-                raise ValueError("Series folder overlaps an existing series; add it with a distinct folder first")
+        others = db.select_all(select(comics.c.ComicLocation).where(comics.c.ComicID != series_id))
+        if overlapping_folders(
+            values["ComicLocation"], [row["ComicLocation"] for row in others if row["ComicLocation"]]
+        ):
+            raise ValueError("Series folder overlaps an existing series; add it with a distinct folder first")
         latest = max(records, key=lambda row: configured.issuedigits(row["Issue_Number"]))
         values.update(
             {
