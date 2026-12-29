@@ -422,9 +422,26 @@ describe("useTableState", () => {
       expect(result.current.table.options.autoResetPageIndex).toBe(false);
 
       rerender({ data: rows("a", "b", "c"), pageSize: 2 });
-      rerender({ data: rows("a", "b", "c"), pageSize: 2 });
+      rerender({ data: rows("a", "b", "d"), pageSize: 2 });
 
       expect(result.current.table.options.autoResetPageIndex).toBe(true);
+    });
+
+    it("keeps the page when a refetch brings the same rows with new values", async () => {
+      const { result, rerender } = renderTable({
+        data: rows("a", "b", "c"),
+        pageSize: 2,
+      });
+      rerender({ data: rows("a", "b", "c"), pageSize: 2 });
+      act(() => result.current.table.setPageIndex(1));
+
+      rerender({ data: rows("a", "b", "c"), pageSize: 2 });
+      await act(async () => {});
+      expect(result.current.table.state.pagination.pageIndex).toBe(1);
+
+      act(() => result.current.table.setGlobalFilter("row"));
+      await act(async () => {});
+      expect(result.current.table.state.pagination.pageIndex).toBe(0);
     });
 
     it("resets the page when pageSize changes, the one reset auto-reset cannot see", () => {

@@ -10,12 +10,16 @@ import { MockEventSource } from "../mocks/eventSource";
 import { ACTIVITY_STATUS_QUERY_KEY } from "@/lib/activityKeys";
 import {
   ACTIVITY_COALESCE_MS,
+  ACTIVITY_REFRESHES,
+  ACTIVITY_REFRESH_MS,
   CATCH_UP_LIMIT,
   ISSUE_REFRESHES,
   ISSUE_REFRESH_GAP_MS,
   ISSUE_REFRESH_MS,
+  LIBRARY_IMPORT_MS,
   LIBRARY_REFRESH_MS,
 } from "@/lib/activityLive";
+import { SETTLE_MS } from "@/lib/pacedRefresh";
 import { ApiError } from "@/lib/api";
 import type { TimelineEvent } from "@/components/activity/timeline/types";
 
@@ -685,6 +689,27 @@ describe("pages that show an issue", () => {
     expect(series).toHaveBeenCalledTimes(3);
   });
 
+  it("refetches the library list less often in a long run", async () => {
+    const list = watch(["series"]);
+    const counts = watch(["dashboard", "library"]);
+    await open();
+    for (let i = 1; i < 500; i += 1) await emit({}, 1_000);
+    await emit();
+    expect(list.mock.calls.length - 1).toBeLessThanOrEqual(14);
+    expect(counts.mock.calls.length - 1).toBeLessThanOrEqual(39);
+
+    const beforeLast = list.mock.calls.length;
+    await act(() =>
+      vi.advanceTimersByTimeAsync(ACTIVITY_COALESCE_MS + SETTLE_MS),
+    );
+    expect(list).toHaveBeenCalledTimes(beforeLast + 1);
+
+    // The next one on its own shows at once again.
+    await act(() => vi.advanceTimersByTimeAsync(LIBRARY_IMPORT_MS));
+    await emit({}, ACTIVITY_COALESCE_MS);
+    expect(list).toHaveBeenCalledTimes(beforeLast + 2);
+  });
+
   it("catches up after the connection was down", async () => {
     const series = watch(["series", "42"]);
     const other = watch(["series", "7"]);
@@ -702,6 +727,66 @@ describe("pages that show an issue", () => {
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(series).toHaveBeenCalledTimes(2);
     expect(other).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a long run of events", () => {
+  const run = async (count: number, gap: number) => {
+    for (let i = 1; i <= count; i += 1) {
+      act(() =>
+        MockEventSource.latest.emit("activity", narrative({ event_id: i })),
+      );
+      await act(() => vi.advanceTimersByTimeAsync(gap));
+    }
+  };
+  const mounted = async () => {
+    mount();
+    act(() => MockEventSource.latest.open());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+  };
+
+  it("asks for the activity surfaces and Wanted at a steady pace", async () => {
+    const read = [watch(["activity", "status"]), watch(["wanted"])];
+    await mounted();
+    await run(500, 100);
+    await act(() => vi.advanceTimersByTimeAsync(ACTIVITY_REFRESH_MS));
+    const most = ACTIVITY_REFRESHES + 50_000 / ACTIVITY_REFRESH_MS + 2;
+    for (const query of read) {
+      expect(query.mock.calls.length - 1).toBeGreaterThan(ACTIVITY_REFRESHES);
+      expect(query.mock.calls.length - 1).toBeLessThanOrEqual(most);
+    }
+  });
+
+  it("waits for a slow answer instead of asking again before it arrives", async () => {
+    const answers: (() => void)[] = [];
+    const wanted = watch(["wanted"]);
+    await mounted();
+    wanted.mockImplementation(
+      () => new Promise((resolve) => answers.push(() => resolve([]))),
+    );
+
+    await run(20, 200);
+    expect(answers).toHaveLength(1);
+
+    await act(async () => answers[0]());
+    // Then once more for the rest, after a rest as long as the answer took.
+    expect(answers).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    expect(answers).toHaveLength(2);
+  });
+
+  it("asks for nothing in a hidden tab until it is shown", async () => {
+    serveTimeline([]);
+    const status = watch(["activity", "status"]);
+    const list = watch(["series"]);
+    await mounted();
+    await show(true);
+    act(() => MockEventSource.latest.emit("activity", seriesEvent(1, "42")));
+    await act(() => vi.advanceTimersByTimeAsync(LIBRARY_REFRESH_MS));
+    for (const query of [status, list]) expect(query).toHaveBeenCalledTimes(1);
+
+    await show(false);
+    for (const query of [status, list]) expect(query).toHaveBeenCalledTimes(2);
   });
 });
 
