@@ -17,6 +17,7 @@ import datetime
 
 from sqlalchemy import delete, func, or_, select, update
 
+from comicarr.app.common import dates
 from comicarr.app.core import db
 from comicarr.app.core.database import paginated_query as _paginated_query
 from comicarr.app.core.tables import annuals as t_annuals
@@ -195,13 +196,26 @@ def claim_failed_ddl_retry(item_id):
 
 
 def mark_snatched_post_processed(issue_id):
-    """The manga facade's history write after a chapter is placed, kept as it was.
+    """Record in the history that the newest grab of a manga chapter or volume was imported.
 
-    ``db.upsert`` lays the key over the values, so this leaves ``Status`` at
-    Snatched rather than Post-Processed. Reconciliation must not change which
-    rows are written (#1212); fixing the write is its own change.
+    The import is a row of its own beside the grab, as for comics. A file that
+    was never grabbed has no history to add to.
     """
-    db.upsert("snatched", {"Status": "Post-Processed"}, {"IssueID": issue_id, "Status": "Snatched"})
+    grab = db.select_one(
+        select(t_snatched)
+        .where(t_snatched.c.IssueID == str(issue_id))
+        .where(t_snatched.c.Status == "Snatched")
+        .where(t_snatched.c.Provider.isnot(None))
+        .order_by(t_snatched.c.DateAdded.desc())
+        .limit(1)
+    )
+    if grab is None:
+        return
+    db.upsert(
+        "snatched",
+        {**{column: grab.get(column) for column in ("ComicName", "ComicID", "Issue_Number")}, "DateAdded": dates.now()},
+        {"IssueID": str(issue_id), "Status": "Post-Processed", "Provider": grab.get("Provider")},
+    )
 
 
 def get_issue_file_info(issue_id):

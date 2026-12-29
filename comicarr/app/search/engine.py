@@ -3732,12 +3732,11 @@ def searcher(
 
     else:
         if runtime.current().use_nzbget:
-            ss = nzbget.NZBGet()
             try:
                 send_to_nzbget, _route_acceptance = handoff.perform_handoff(
                     journal_release_key,
                     "nzbget",
-                    lambda: ss.sender(nzbpath),
+                    lambda: nzbget.submit(nzbpath),
                     payload=journal_payload,
                     issueid=journal_issueid,
                     provider=tmpprov,

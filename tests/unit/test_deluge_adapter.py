@@ -22,6 +22,7 @@ from types import SimpleNamespace
 import pytest
 from deluge_client.rencode import dumps, loads
 
+from comicarr.app.common.torrent_hash import info_hash
 from comicarr.app.core import runtime
 from comicarr.app.downloads.torrent import monitor
 from comicarr.app.downloads.torrent.clients import deluge
@@ -187,3 +188,18 @@ def test_connection_test_reports_versions_as_text(daemon):
     result = deluge.TorrentClient().connect("deluge:58846", "user", "password", test=True)
 
     assert result == {"status": True, "daemon_version": "2.2.0", "libtorrent_version": "2.2.0"}
+
+
+def test_a_torrent_deluge_already_has_is_followed(daemon, tmp_path):
+    """#1904"""
+    path = tmp_path / "saga.torrent"
+    data = b"d4:infod6:lengthi5e4:name12:Saga 001.cbz12:piece lengthi16384e6:pieces20:" + b"x" * 20 + b"ee"
+    path.write_bytes(data)
+    known = info_hash(data).lower()
+    daemon.torrents[known] = {**daemon.torrents[daemon.add()], "hash": known}
+
+    result = _connected().load_torrent(str(path))
+
+    assert result["hash"] == known
+    assert "core.add_torrent_file" not in daemon.calls
+    assert "label.set_torrent" not in daemon.calls

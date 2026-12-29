@@ -132,3 +132,34 @@ class TestVolumeLabelParsing:
         assert parsed["series_name"] == "Chainsaw Man"
         assert parsed["issue_number"] == "165"
         assert parsed["series_volume"] is None
+
+
+class TestCopyNumber:
+    """#1896: a second copy of a file is often named "... (2024).1.cbr"."""
+
+    @pytest.mark.parametrize(
+        "filename",
+        [
+            "Example Tales 001 (2024).1.cbr",
+            "Example Tales 001 (2024) (Digital).1.cbz",
+            "Example Tales 001 (2024) (Digital) (Group-Rip).2.cbz",
+            "Example.Tales.001.(2024).1.cbz",
+        ],
+    )
+    def test_the_copy_number_is_not_the_issue_number(self, filename):
+        parsed = _parse(filename)
+
+        assert (parsed["series_name"], parsed["issue_number"]) == ("Example Tales", "001")
+
+    @pytest.mark.parametrize(
+        "filename, series, number",
+        [
+            ("Example Tales (2024).1.cbz", "Example Tales", ".1"),
+            ("Example 2099 (2024).1.cbz", "Example 2099", ".1"),
+            ("Example Tales 001.1 (2024).cbz", "Example Tales", "001.1"),
+        ],
+    )
+    def test_a_number_that_may_be_the_issue_is_kept(self, filename, series, number):
+        parsed = _parse(filename)
+
+        assert (parsed["series_name"], parsed["issue_number"]) == (series, number)

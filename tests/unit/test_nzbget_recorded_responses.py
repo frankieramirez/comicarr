@@ -292,3 +292,11 @@ def test_monitor_requeues_a_still_downloading_job_at_the_back(monkeypatch):
     downloads_service._cdh_monitor_owned(nzb_queue, item, {"status": nzbget.STILL_DOWNLOADING, "failed": False})
 
     assert nzb_queue.get_nowait() is item
+
+
+def test_a_host_without_a_protocol_refuses_the_hand_off(nzb, capture_logs):
+    """#1904"""
+    runtime.current().config.NZBGET_HOST = "nzbget.example"
+
+    assert nzbget.submit(str(nzb.nzb)) == {"status": False}
+    assert "must start with http:// or https://" in capture_logs.text

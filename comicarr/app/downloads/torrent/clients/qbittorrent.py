@@ -10,12 +10,11 @@
 """qBittorrent download client, built on the maintained ``qbittorrent-api`` package."""
 
 import os
-import re
 import time
-from base64 import b16encode, b32decode
 
 import qbittorrentapi
 
+from comicarr.app.common.torrent_hash import info_hash_of_magnet
 from comicarr.app.core import logger, runtime
 from comicarr.app.downloads.torrent.contracts import connection_failure
 
@@ -145,10 +144,7 @@ class TorrentClient(object):
         logger.info("Checking if Torrent Exists!")
 
         if filepath.startswith("magnet"):
-            torrent_hash = re.findall(r"urn:btih:([\w]{32,40})", filepath)[0]
-            if len(torrent_hash) == 32:
-                torrent_hash = b16encode(b32decode(torrent_hash)).lower()
-            hash = torrent_hash.upper()
+            hash = info_hash_of_magnet(filepath)
             logger.debug("Magnet (load_torrent) initiating")
         else:
             hash = self.get_the_hash(filepath)

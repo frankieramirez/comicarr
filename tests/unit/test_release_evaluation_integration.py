@@ -472,8 +472,17 @@ def test_common_release_name_shapes_match_the_plain_form(title):
     assert _reason(title, "Scarlet Witch", "8", "2025", "2024", "v4") == "accepted.issue"
 
 
-def test_html_entity_in_a_release_name_is_decoded():
-    title = "Deadpool &amp; Wolverine 001 (2024)"
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Deadpool &amp; Wolverine 001 (2024)",
+        "Deadpool &amp;amp; Wolverine 001 (2024)",
+        "Deadpool amp; Wolverine 001 (2024)",
+        "Deadpool.amp;.Wolverine.001.2024",
+    ],
+)
+def test_html_entity_in_a_release_name_is_decoded(title):
+    """#1901: some indexers lose the "&" of the entity."""
     assert _reason(title, "Deadpool & Wolverine", "1", "2024", "2024", None) == "accepted.issue"
 
 
