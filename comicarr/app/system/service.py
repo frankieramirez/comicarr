@@ -106,9 +106,10 @@ def recheck_connections(ctx):
     """Forget the stored connection checks and run them again now.
 
     A stored check describes the old settings, so it goes first; then the
-    connection job runs straight away instead of within the hour. Until it
-    answers, the dashboard says "not checked yet" rather than "ready", and
-    only a real answer turns a client or indexer ready.
+    connection job runs within seconds instead of within the hour. Saves that
+    follow each other share that run. Until it answers, the dashboard says
+    "not checked yet" rather than "ready", and only a real answer turns a
+    client or indexer ready.
     """
     from comicarr.app.system import connections
 
@@ -117,7 +118,8 @@ def recheck_connections(ctx):
     try:
         job = scheduler.get_job(connections.JOB_ID) if scheduler is not None else None
         if job is not None and job.next_run_time is not None:
-            job.modify(next_run_time=datetime.datetime.now(datetime.timezone.utc))
+            delay = datetime.timedelta(seconds=connections.SAVES_PAUSE_SECONDS)
+            job.modify(next_run_time=datetime.datetime.now(datetime.timezone.utc) + delay)
     except Exception as e:
         logger.warn("[CONNECTIONS] Could not queue a connection check after a settings change: %s" % e)
 
