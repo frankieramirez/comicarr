@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "../test-utils";
-import PageHeader from "@/components/layout/PageHeader";
+import PageHeader, { Tab, TabRow } from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 
 describe("PageShell", () => {
@@ -22,5 +22,27 @@ describe("PageShell", () => {
     expect(bodyClass).toMatch(/overflow-auto/);
     expect(screen.getByTestId("page-header")).toBeTruthy();
     expect(screen.getByText("body copy")).toBeTruthy();
+  });
+});
+
+describe("TabRow", () => {
+  it("brings the current tab into view and leaves the page where it is", () => {
+    const scrollPage = vi.fn();
+    Element.prototype.scrollIntoView = scrollPage;
+    const rects = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        const isTab = this.tagName === "BUTTON";
+        return new DOMRect(isTab ? 350 : 0, 0, isTab ? 90 : 400, 30);
+      });
+    render(
+      <TabRow ariaLabel="Views">
+        <Tab active label="Settings" onClick={() => {}} />
+      </TabRow>,
+    );
+    rects.mockRestore();
+
+    expect(screen.getByRole("group", { name: "Views" }).scrollLeft).toBe(40);
+    expect(scrollPage).not.toHaveBeenCalled();
   });
 });

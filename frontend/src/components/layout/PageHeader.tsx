@@ -77,10 +77,16 @@ interface TabProps {
 export function Tab({ active, label, onClick, meta }: TabProps) {
   const ref = useRef<HTMLButtonElement>(null);
   const hasMeta = meta != null;
-  // On phones the row scrolls sideways; keep the current tab in view.
+  // On phones the row scrolls sideways; keep the current tab in view. Only the
+  // row moves: `scrollIntoView` would also scroll a page that Back returned to
+  // a place below the tabs.
   useEffect(() => {
-    if (active)
-      ref.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    const row = ref.current?.parentElement;
+    if (!active || !ref.current || !row) return;
+    const tab = ref.current.getBoundingClientRect();
+    const box = row.getBoundingClientRect();
+    if (tab.left < box.left) row.scrollLeft -= box.left - tab.left;
+    else if (tab.right > box.right) row.scrollLeft += tab.right - box.right;
   }, [active, hasMeta]);
   return (
     <button

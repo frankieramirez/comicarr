@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
+import { useHistoryState } from "@/hooks/useHistoryPlace";
 
 /**
  * The page for tables that paginate outside TanStack — server offset/limit.
@@ -16,23 +17,32 @@ import { useCallback, useMemo, useState } from "react";
  * `resetPage` is explicit rather than automatic because TanStack's
  * `autoResetPageIndex` is inert under `manualPagination` — for this model the
  * reset-on-sort-or-filter invariant has no owner but the caller.
+ *
+ * `keepOnBack` returns to the same page after Back or Forward. It is for a
+ * caller that keeps its filters the same way.
  */
-export function useServerPage(pageSize: number) {
-  const [page, setPage] = useState(0);
+export function useServerPage(
+  pageSize: number,
+  { keepOnBack = false }: { keepOnBack?: boolean } = {},
+) {
+  const [page, setPage] = useHistoryState(keepOnBack ? "page" : null, 0);
 
-  const nextPage = useCallback(() => setPage((current) => current + 1), []);
+  const nextPage = useCallback(
+    () => setPage((current) => current + 1),
+    [setPage],
+  );
   const prevPage = useCallback(
     () => setPage((current) => Math.max(0, current - 1)),
-    [],
+    [setPage],
   );
-  const resetPage = useCallback(() => setPage(0), []);
+  const resetPage = useCallback(() => setPage(0), [setPage]);
   /** Back to the last page that has rows, after the ones on this page are gone. */
   const leaveEmptyPage = useCallback(
     (total: number) =>
       setPage((current) =>
         Math.min(current, Math.max(0, Math.ceil(total / pageSize) - 1)),
       ),
-    [pageSize],
+    [pageSize, setPage],
   );
 
   return useMemo(

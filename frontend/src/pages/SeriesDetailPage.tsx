@@ -35,6 +35,7 @@ import {
 import { SeriesContentKind } from "@/components/series/SeriesContentKind";
 import { SeriesSearchProviders } from "@/components/series/SeriesSearchProviders";
 import { SeriesFolder } from "@/components/series/SeriesFolder";
+import { useHistoryScroll, useHistoryState } from "@/hooks/useHistoryPlace";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useSearchBlockers } from "@/hooks/useAcquisitionHealth";
@@ -283,9 +284,25 @@ export default function SeriesDetailPage() {
       mutationObserver.disconnect();
     };
   }, []);
+  const keepBodyScroll = useHistoryScroll("body");
+  const keepListScroll = useHistoryScroll("list");
+  const bodyRef = useCallback(
+    (body: HTMLDivElement | null) => {
+      const stopObserving = observeBody(body);
+      const stopKeeping = keepBodyScroll(body);
+      return () => {
+        stopObserving?.();
+        stopKeeping?.();
+      };
+    },
+    [observeBody, keepBodyScroll],
+  );
   const confirm = useConfirm();
-  const [filter, setFilter] = useState<IssueFilter>("all");
-  const [tab, setTab] = useState<"issues" | "volumes" | "settings">("issues");
+  const [filter, setFilter] = useHistoryState<IssueFilter>("filter", "all");
+  const [tab, setTab] = useHistoryState<"issues" | "volumes" | "settings">(
+    "tab",
+    "issues",
+  );
   const [searchDialogOpen, setSearchDialogOpen] = useState(false);
   const [preview, setPreview] = useState<SearchMissingPreview | null>(null);
   const [searchOutcome, setSearchOutcome] =
@@ -873,7 +890,7 @@ export default function SeriesDetailPage() {
         table the inner scroller.
       */}
       <div
-        ref={observeBody}
+        ref={bodyRef}
         onScroll={onBodyScroll}
         className={`min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden ${headerFits ? "split:flex split:flex-col split:overflow-hidden" : ""}`}
         data-testid="series-body-scroll"
@@ -1262,6 +1279,7 @@ export default function SeriesDetailPage() {
             )}
 
             <div
+              ref={keepListScroll}
               className={`@container min-w-0 md:overflow-x-auto ${headerFits ? "split:min-h-0 split:flex-1 split:overflow-auto" : ""}`}
               data-testid="series-issue-list"
             >
