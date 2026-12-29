@@ -24,6 +24,7 @@ import requests
 
 import comicarr
 from comicarr.app.common import configured as configured
+from comicarr.app.common import dates as common_dates
 from comicarr.app.common import placement
 from comicarr.app.common import strings as common_strings
 from comicarr.app.core import db, logger, runtime
@@ -893,13 +894,7 @@ def clear_read_issues():
 
 def get_current_week(today=None):
     """Return the application current Sunday-based week and year."""
-    today = today or datetime.date.today()
-    if today.strftime("%U") == "00":
-        weekday = 0 if today.isoweekday() == 7 else today.isoweekday()
-        sunday = today - datetime.timedelta(days=weekday)
-        return sunday.strftime("%U"), sunday.strftime("%Y")
-
-    return today.strftime("%U"), today.strftime("%Y")
+    return common_dates.current_week(today)
 
 
 def get_upcoming(include_downloaded=False, week=None, year=None, *, preview_limit=None):

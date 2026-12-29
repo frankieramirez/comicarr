@@ -720,23 +720,31 @@ def set_issue_status(issue_id, status, audit_identity, *, table, conn=None):
     return _update_one(stmt.values(**values), conn=conn)
 
 
+# SQLite accepts 32,766 bind parameters per statement, and 999 before version 3.32.
+_IDS_PER_QUERY = 900
+
+
+def _id_batches(ids):
+    return (ids[start : start + _IDS_PER_QUERY] for start in range(0, len(ids), _IDS_PER_QUERY))
+
+
 def find_issue_status_targets(issue_ids, entity_type=None):
     """Resolve many issue ids as ``find_issue_status_target`` does, as ``{id: table}``."""
     normalized = str(entity_type or "").strip().lower()
-    ids = [str(issue_id) for issue_id in issue_ids]
-    targets = {}
-    if normalized in ("", "annual"):
-        rows = db.select_all(
-            select(t_annuals.c.IssueID).where(
-                t_annuals.c.IssueID.in_(ids),
-                or_(t_annuals.c.Deleted.is_(None), t_annuals.c.Deleted != 1),
+    annual_ids, regular_ids = set(), set()
+    for ids in _id_batches([str(issue_id) for issue_id in issue_ids]):
+        if normalized in ("", "annual"):
+            rows = db.select_all(
+                select(t_annuals.c.IssueID).where(
+                    t_annuals.c.IssueID.in_(ids),
+                    or_(t_annuals.c.Deleted.is_(None), t_annuals.c.Deleted != 1),
+                )
             )
-        )
-        targets.update((row["IssueID"], "annuals") for row in rows)
-    if normalized in ("", "issue"):
-        rows = db.select_all(select(t_issues.c.IssueID).where(t_issues.c.IssueID.in_(ids)))
-        targets.update((row["IssueID"], "issues") for row in rows)
-    return targets
+            annual_ids.update(row["IssueID"] for row in rows)
+        if normalized in ("", "issue"):
+            rows = db.select_all(select(t_issues.c.IssueID).where(t_issues.c.IssueID.in_(ids)))
+            regular_ids.update(row["IssueID"] for row in rows)
+    return {**dict.fromkeys(annual_ids, "annuals"), **dict.fromkeys(regular_ids, "issues")}
 
 
 def set_issue_statuses(targets, status, audit_identity):
@@ -890,9 +898,13 @@ def get_latest_search_items_by_entity_ids(entity_ids):
             continue
         seen.add(entity_id)
         ids.append(entity_id)
-    if not ids:
-        return {}
+    latest = {}
+    for batch in _id_batches(ids):
+        latest.update(_latest_search_items(batch))
+    return latest
 
+
+def _latest_search_items(ids):
     row_number = func.row_number(type_=Integer).over(
         partition_by=(
             t_acquisition_run_items.c.entity_type,

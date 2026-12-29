@@ -39,6 +39,7 @@ from comicarr.app.core.tables import (
     issues,
     jobhistory,
 )
+from comicarr.app.core.workers import queued_series
 from comicarr.app.metadata import cv, series_metadata
 from comicarr.app.series import add, rescan
 from comicarr.app.series import queries as series_queries
@@ -104,6 +105,17 @@ def _refresh_turn():
         yield
     finally:
         runtime.current().last_refresh_ended = time.monotonic()
+
+
+def refresh_is_queued(comicid, *covered_by, manual_comicid=None):
+    """Whether a full refresh of this series waits in the queue, or one of the lighter ``covered_by`` modes.
+
+    With ``manual_comicid``, whether adding that annual to the series waits there.
+    """
+    waiting = [item for item in queued_series(runtime.current().refresh_queue) if item["comicid"] == str(comicid)]
+    if manual_comicid is not None:
+        return any(str(item.get("manual_comicid")) == str(manual_comicid) for item in waiting)
+    return any(item.get("r_mode") in (None, *covered_by) for item in waiting)
 
 
 def run_refresh_queue(queue, ledger=None, maintenance=None):
@@ -1078,7 +1090,7 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
 
     watch = []
     for x in to_check:
-        if {"comicid": x["comicid"], "comicname": x["comicname"]} not in runtime.current().refresh_queue.queue:
+        if not refresh_is_queued(x["comicid"]):
             watch.append({"comicid": x["comicid"], "comicname": x["comicname"], "seriesyear": x["seriesyear"]})
 
     if len(watch) > 0:

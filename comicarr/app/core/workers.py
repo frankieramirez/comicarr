@@ -13,7 +13,15 @@ from __future__ import annotations
 
 import threading
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+
+
+def queued_series(queue):
+    """The series waiting in an add or refresh queue, as new dicts with lower-case keys and a bare ``comicid``."""
+    with queue.mutex:
+        pending = list(queue.queue)
+    items = [{str(key).lower(): value for key, value in item.items()} for item in pending if isinstance(item, Mapping)]
+    return [{**item, "comicid": str(item.get("comicid")).removeprefix("4050-")} for item in items]
 
 
 class _FutureWorker:

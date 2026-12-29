@@ -450,6 +450,38 @@ def _manga_series_by_rebuilt_key(loopchk):
     return [row for row in rows if row.get("ComicName") and filechecker.dynamic_series_key(row["ComicName"]) in wanted]
 
 
+_CHAPTER_WORD = re.compile(r"[\s\-]+ch(?:apter)?\.?\s*$", re.I)
+
+
+def _without_chapter_word(fl, alt_list):
+    """``fl`` under the name of its manga series, when the name took in the word before the chapter number.
+
+    "Night Garden Chapter 001.cbz" reads as a series called "Night Garden Chapter".
+    A series that is really called that, such as "The Final Chapter", keeps its files.
+    """
+    if not chapter_named_file(fl) or not fl["series_name"]:
+        return fl
+    name = _CHAPTER_WORD.sub("", fl["series_name"])
+    if name in ("", fl["series_name"]):
+        return fl
+    full_key = filechecker.dynamic_series_key(fl["series_name"])
+    key = filechecker.dynamic_series_key(name)
+
+    def names(alt):
+        return [filechecker.dynamic_series_key(x) for x in alt["AS_Alt"] if x]
+
+    if (
+        db.select_one(select(comics.c.ComicID).where(func.lower(comics.c.DynamicComicName) == full_key))
+        or _manga_series_by_rebuilt_key([full_key])
+        or any(full_key in names(alt) for alt in alt_list)
+    ):
+        return fl
+    if not _manga_series_by_rebuilt_key([key]) and not any(alt["AS_Manga"] and key in names(alt) for alt in alt_list):
+        return fl
+    decoded = fl["series_name_decoded"]
+    return {**fl, "series_name": name, "series_name_decoded": decoded and _CHAPTER_WORD.sub("", decoded)}
+
+
 def match_folder(
     nzb_name: str,
     nzb_folder: str,
@@ -549,10 +581,12 @@ def match_folder(
                     {
                         "AS_Alt": as_dinfo["AS_Alt"],
                         "AS_DyComicName": aldb["DynamicComicName"],
+                        "AS_Manga": series_kind.is_manga(aldb),
                     }
                 )
 
         for fl in filelist["comiclist"]:
+            fl = _without_chapter_word(fl, alt_list)
             manual_list_start = len(manual_list)
             manual_arclist_start = len(manual_arclist)
             if (
@@ -1392,9 +1426,10 @@ def match_folder(
                                             else:
                                                 tmp_weeknumber = int(test["weeknumber"])
                                                 tmp_weekyear = int(test["year"])
-                                                if (
-                                                    tmp_weekyear == int(runtime.current().current_year)
-                                                ) and tmp_weeknumber + 2 >= int(runtime.current().current_weeknumber):
+                                                this_week, this_year = common_dates.current_week()
+                                                if tmp_weekyear == int(this_year) and tmp_weeknumber + 2 >= int(
+                                                    this_week
+                                                ):
                                                     logger.fdebug(
                                                         "%s %s should have current weekly data if this was an ongoing publication."
                                                         % (watchmatch["series_name"], watchmatch["justthedigits"])

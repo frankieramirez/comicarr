@@ -341,7 +341,7 @@ def _configure_updater(monkeypatch, *, annuals_on, rows, cv_results):
     )
     monkeypatch.setattr(runtime.current(), "db_backfill", False)
     monkeypatch.setattr(runtime.current(), "updater_status", "Waiting")
-    monkeypatch.setattr(runtime.current(), "refresh_queue", SimpleNamespace(queue=[]))
+    monkeypatch.setattr(runtime.current(), "refresh_queue", queue.Queue())
     monkeypatch.setattr(add, "refresh_series", refresh_thread)
     monkeypatch.setattr(
         watchlist_refresh,
@@ -396,6 +396,31 @@ def test_watchlist_updater_skips_non_comicvine_series_ids(monkeypatch):
     watchlist_refresh.run_scheduled_refresh()
 
     refresh_thread.assert_called_once_with([{"comicid": 123, "comicname": "Comic Series", "seriesyear": "2026"}])
+
+
+@pytest.mark.parametrize("r_mode, refreshed", [(None, False), ("manualannual", True)])
+def test_watchlist_updater_does_not_queue_a_waiting_series_again(monkeypatch, r_mode, refreshed):
+    refresh_thread = _configure_updater(
+        monkeypatch,
+        annuals_on=False,
+        cv_results=[{"comicid": {"id": 123}, "last_updated": "2026-07-10 08:00:00"}],
+        rows=[
+            {
+                "ComicID": "123",
+                "ComicName": "Comic Series",
+                "Status": "Active",
+                "ComicYear": "2026",
+                "LastUpdated": "2026-07-01 08:00:00",
+                "Total": 10,
+            }
+        ],
+    )
+    waiting = {"comicid": "123", "comicname": "Comic Series", "seriesyear": "2026", "run_id": "r", "r_mode": r_mode}
+    runtime.current().refresh_queue.put(waiting)
+
+    watchlist_refresh.run_scheduled_refresh()
+
+    assert refresh_thread.called is refreshed
 
 
 def test_watchlist_updater_keeps_annual_release_lookup_id_as_text(monkeypatch):

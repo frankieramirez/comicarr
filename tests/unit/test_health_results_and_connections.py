@@ -187,8 +187,7 @@ def test_library_refresh_counts_series(health_db):
 
 
 def test_weekly_counts_issues_for_followed_series(health_db, monkeypatch):
-    monkeypatch.setattr(runtime.current(), "current_weeknumber", 46)
-    monkeypatch.setattr(runtime.current(), "current_year", 2026)
+    monkeypatch.setattr(job_results.common_dates, "current_week", lambda: ("46", "2026"))
     with health_db.begin() as conn:
         conn.execute(insert(comics).values(ComicID="101", ComicName="Saga"))
         conn.execute(
@@ -564,3 +563,57 @@ def test_saves_that_follow_each_other_share_one_check(monkeypatch):
         assert runs == [1]
     finally:
         scheduler.shutdown()
+
+
+def _comicvine_config():
+    return SimpleNamespace(COMICVINE_API="example", CV_USER_AGENT=None)
+
+
+def _comicvine_answers(monkeypatch, status):
+    asked = []
+
+    def get(url, **_kwargs):
+        asked.append(url)
+        return SimpleNamespace(status_code=200, json=lambda: {"status_code": status})
+
+    monkeypatch.setattr(connections.requests, "get", get)
+    return asked
+
+
+def test_the_comicvine_check_takes_its_turn_with_the_other_comicvine_requests(monkeypatch):
+    asked = _comicvine_answers(monkeypatch, 1)
+    before = []
+    limiter = SimpleNamespace(acquire=lambda timeout: before.append((list(asked), timeout)))
+    monkeypatch.setattr(runtime.current(), "cv_rate_limiter", limiter)
+
+    probe = connections._probe_comicvine(_comicvine_config())
+
+    assert (probe.ok, probe.result) == (True, "Reachable")
+    assert before == [([], connections._TIMEOUT)]
+
+
+def test_the_comicvine_check_does_not_ask_when_its_turn_does_not_come(monkeypatch):
+    asked = _comicvine_answers(monkeypatch, 1)
+
+    def busy(timeout):
+        raise TimeoutError
+
+    monkeypatch.setattr(runtime.current(), "cv_rate_limiter", SimpleNamespace(acquire=busy))
+
+    probe = connections._probe_comicvine(_comicvine_config())
+
+    assert probe.ok is None
+    assert probe.result.startswith("Not checked")
+    assert asked == []
+
+
+@pytest.mark.parametrize(
+    "status, result", [(107, "Rate limited by ComicVine"), (100, "ComicVine rejected the API key")]
+)
+def test_the_comicvine_check_tells_the_limit_from_a_wrong_key(monkeypatch, status, result):
+    _comicvine_answers(monkeypatch, status)
+    monkeypatch.setattr(runtime.current(), "cv_rate_limiter", None)
+
+    probe = connections._probe_comicvine(_comicvine_config())
+
+    assert (probe.ok, probe.result) == (False, result)
