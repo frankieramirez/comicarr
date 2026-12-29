@@ -14,10 +14,12 @@ An add asks ComicVine for the series and then for its issues, 100 at a time.
 apart, and leaves each series' part in the ComicVine cache, where its add looks
 first.
 
-ComicVine does not document how it answers a filter with several series, so
-nothing is used unchecked. A series whose part is not provably whole is left to
-its add, which asks for it alone. An answer that is wrong as a whole ends the
-shared requests for the rest of the run.
+ComicVine does not document how it answers a filter with several series, though
+ComicTagger and Kapowarr send it too, so nothing is used unchecked. A series
+whose part is not provably whole is left to its add, which asks for it alone. An
+answer that is wrong as a whole ends the shared requests for the rest of the run.
+So do shared requests that save the adds nothing: an import asks ComicVine at
+most ``_MOST_UNPAID`` times more than it would without this module.
 """
 
 import time
@@ -27,9 +29,13 @@ from comicarr.app.metadata import cv
 
 _SERIES_PER_REQUEST = 100
 _PAGE = 100
+# What Kapowarr asks for the issues of in one request.
+_SERIES_PER_GROUP = 50
 # What is held in memory. A longer series saves nothing by sharing its pages.
 _MOST_ISSUES = 500
 _MOST_FAILURES = 3
+# Shared requests ahead of what they saved: the series, five pages of issues and two failures.
+_MOST_UNPAID = 8
 
 _ANSWER = (
     "<response><error>OK</error><status_code>1</status_code>"
@@ -68,6 +74,7 @@ class SharedReads:
     def __init__(self):
         self._off = False
         self._failures = 0
+        self._unpaid = 0  # shared requests, less the requests that adds did not have to make
         self._alone = set()  # series whose add asks for itself
         self._series = {}  # ID: (number of issues, the series' fields as XML)
         self._series_read_at = 0
@@ -97,6 +104,9 @@ class SharedReads:
                 ids = [i for i in dict.fromkeys(waiting()) if i not in self._alone]
                 if comicid not in ids[:_SERIES_PER_REQUEST]:
                     return False  # A manga, for example: no shared answer will ever hold it.
+                if len(ids) < 2:
+                    self._alone.add(comicid)
+                    return False
                 if comicid not in self._series:
                     return self._read_series(ids[:_SERIES_PER_REQUEST])
                 self._group = self._next_group(ids)
@@ -124,6 +134,7 @@ class SharedReads:
             if cache and ttl > 0:
                 url = cv.details_url(runtime.current().config.COMICVINE_API, comicid, rtype, None, offset)
                 cache.set(url, answer.encode("utf-8"), ttl)
+                self._unpaid -= 1
 
     def _stop(self):
         self._off = True
@@ -136,9 +147,16 @@ class SharedReads:
             self._stop()
         return True
 
+    def _ask(self, rtype, offset, ids):
+        """The answer to one shared request, or None. Every shared request is made here."""
+        if self._unpaid >= _MOST_UNPAID:
+            raise _Untrusted("the last %d requests saved none" % self._unpaid)
+        self._unpaid += 1
+        return cv.pulldetails(None, rtype, offset=offset, comicidlist="|".join(ids))
+
     def _read_series(self, ids):
         self._series_read_at = time.monotonic()
-        dom = cv.pulldetails(None, "shared_series", offset=0, comicidlist="|".join(ids))
+        dom = self._ask("shared_series", 0, ids)
         if dom is None:
             return self._failed()
         rows, total = _results(dom, "volume")
@@ -163,7 +181,7 @@ class SharedReads:
     def _next_group(self, ids):
         """The next series whose issues fit in the shared pages together."""
         group, issues = {}, 0
-        for comicid in ids:
+        for comicid in ids[:_SERIES_PER_GROUP]:
             issues += self._series.get(comicid, (_MOST_ISSUES + 1,))[0]
             if issues > _MOST_ISSUES:
                 break
@@ -173,7 +191,7 @@ class SharedReads:
 
     def _read_issues(self):
         read = len(self._issue_ids)
-        dom = cv.pulldetails(None, "shared_issues", offset=read, comicidlist="|".join(self._group))
+        dom = self._ask("shared_issues", read, self._group)
         if dom is None:
             return self._failed()
         rows, total = _results(dom, "issue")

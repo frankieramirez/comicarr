@@ -32,7 +32,7 @@ from comicarr.app.core.tables import acquisition_run_items, annuals, comics, iss
 from comicarr.app.metadata import cv
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.metadata.cv_cache import CVCache
-from comicarr.app.metadata.cv_shared import SharedReads
+from comicarr.app.metadata.cv_shared import _MOST_UNPAID, SharedReads
 from comicarr.app.series import add_workers, comic_add, folder_rescan, watchlist_refresh
 
 REFUSED = "<response><error>Rate limit exceeded</error><status_code>107</status_code><results/></response>"
@@ -263,6 +263,25 @@ WRONG = {
         else [],
         1000000,
     ),
+    # What other tools and the ComicVine forum report, or its documentation allows.
+    "a filter that is ignored": lambda ids, offset, rows, total: (_swap_volume(rows, "9"), 1100000),
+    "the last series only": lambda ids, offset, rows, total: ([r for r in rows if "<id>%s<" % ids[-1] in r], 30),
+    "the series from the first to the last": lambda ids, offset, rows, total: (
+        _swap_volume(rows[:50], "9") + rows[50:],
+        total,
+    ),
+    "a total without issues": lambda ids, offset, rows, total: ([], total),
+    "an empty page in the middle": lambda ids, offset, rows, total: ([] if offset == 100 else rows, total),
+    "the total of one page": lambda ids, offset, rows, total: (rows, len(rows)),
+    "a total that is too small": lambda ids, offset, rows, total: (rows[: total - 60 - offset], total - 60),
+    "the last issues twice": lambda ids, offset, rows, total: (
+        rows if offset < 300 else rows[:-1] + rows[:1],
+        total,
+    ),
+    "all pages at once": lambda ids, offset, rows, total: (
+        [row.replace("0001<", "%04d<" % n) for row in rows if "0001<" in row for n in range(1, 31)] or rows,
+        total,
+    ),
 }
 
 
@@ -277,6 +296,94 @@ def test_a_wrong_answer_ends_the_shared_requests_and_no_issue_is_missing(ctx, wr
     assert len([name for name in comicvine.asked if name.startswith("issues 10")]) == 12
     assert "shared issues" not in comicvine.asked[comicvine.asked.index("issues 1001") :]
     assert comicvine.asked.count("shared issues") <= 4
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        lambda ids, rows: ([], 0),
+        lambda ids, rows: ([], len(ids)),
+        lambda ids, rows: (rows[:1], 1),
+        lambda ids, rows: (rows[:5], len(rows)),
+        lambda ids, rows: (rows, 160000),
+        lambda ids, rows: (rows + rows[:1], len(rows) + 1),
+        lambda ids, rows: ([row.replace("<volume><id>", "<volume><id>9") for row in rows], len(rows)),
+        lambda ids, rows: ([row.replace("<volume><id>", "<volume><id>4050-") for row in rows], len(rows)),
+        lambda ids, rows: ([re.sub("<volume><id>[0-9]+</id>", "<volume>", row) for row in rows], len(rows)),
+        lambda ids, rows: ([re.sub("<count_of_issues>30", "<count_of_issues>7", row) for row in rows], len(rows)),
+        lambda ids, rows: ([re.sub("<count_of_issues>30", "<count_of_issues>", row) for row in rows], len(rows)),
+    ],
+    ids="empty,total only,first,few,ignored,twice,other,prefix,no ID,old count,no count".split(","),
+)
+def test_a_wrong_answer_about_the_series_costs_a_few_requests_and_no_issue(ctx, wrong):
+    comicvine = _ComicVine(TWELVE)
+    comicvine.answer = lambda kind, ids, offset, rows, total: wrong(ids, rows) if kind == "series" else (rows, total)
+
+    _import(ctx, comicvine)
+
+    assert _stored() == _everything(comicvine)
+    assert len(_reads(comicvine)) <= 2 * 12 + _MOST_UNPAID
+
+
+def _reads(comicvine):
+    """The requests for the fields and the issues of series, alone or shared."""
+    return [name for name in comicvine.asked if name != "search"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<html><title>502 Bad Gateway</title></html>",
+        "<html><title>Abnormal Traffic Detected</title><br></html>",
+        "<response><error>Filter Error</error><status_code>104</status_code><results/></response>",
+        "<response><error>Error in URL Format</error><status_code>102</status_code><results/></response>",
+        "<response><error>OK</error><status_code>1</status_code></response>",
+        "",
+    ],
+)
+@pytest.mark.parametrize("kind", ["shared series", "shared issues"])
+def test_a_refused_filter_is_not_asked_for_again_and_again(ctx, monkeypatch, kind, body):
+    comicvine = _ComicVine(TWELVE)
+    monkeypatch.setitem(globals(), "REFUSED", body)
+    comicvine.refuse = lambda name: name == kind
+
+    _import(ctx, comicvine)
+
+    assert _stored() == _everything(comicvine)
+    assert comicvine.asked.count(kind) <= 3
+
+
+def test_requests_that_save_nothing_come_to_an_end(ctx):
+    """Pairs of a long series, whose count is out of date, and a series of one issue."""
+    series = {str(1000 + n): 450 if n % 2 else 1 for n in range(41)}
+    comicvine = _ComicVine(series)
+    comicvine.count_says = {i: 449 for i, count in series.items() if count == 450}
+
+    _import(ctx, comicvine)
+
+    assert _stored() == _everything(comicvine)
+    alone = sum(1 + (count + 99) // 100 for count in series.values())
+    assert alone < len(_reads(comicvine)) <= alone + _MOST_UNPAID
+
+
+@pytest.mark.parametrize(("series", "shared"), [(1, 0), (2, 0), (3, 2)])
+def test_a_shared_request_needs_two_series_to_share_it(ctx, series, shared):
+    comicvine = _ComicVine(dict(list(TWELVE.items())[:series]))
+
+    _import(ctx, comicvine)
+
+    assert _stored() == _everything(comicvine)
+    assert len([name for name in comicvine.asked if name.startswith("shared")]) == shared
+
+
+def test_no_more_series_are_asked_for_at_once_than_other_tools_ask_for(ctx):
+    comicvine, asked = _ComicVine({str(1000 + n): 2 for n in range(61)}), []
+    comicvine.answer = lambda kind, ids, offset, rows, total: (asked.append((kind, len(ids))) or rows, total)
+
+    _import(ctx, comicvine)
+
+    assert _stored() == _everything(comicvine)
+    assert asked == [("series", 60), ("issues", 50), ("issues", 10)]
 
 
 def test_a_shared_request_that_keeps_failing_is_given_up(ctx, monkeypatch):
