@@ -28,6 +28,10 @@ msgstr "-1007356238347 ou -1007356238347:15"
 msgid "· see why"
 msgstr "· ver motivo"
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "“{verb}” stopped before the end."
+msgstr "“{verb}” parou antes do fim."
+
 #: src/components/import/LibraryScanResults.tsx
 msgid "({count} selected)"
 msgstr "({count} selecionados)"
@@ -594,6 +598,10 @@ msgstr "{deferred, plural, one {# produtor adiado} other {# produtores adiados}}
 #: src/components/dashboard/SetupChecklist.tsx
 msgid "{done} of {length} set up"
 msgstr "{done} de {length} configurados"
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "{done} of {total} issues done, up to {left} left."
+msgstr "{done} de {total} edições concluídas, restam até {left}."
 
 #: src/hooks/useQueue.ts
 msgid "{done} of {total} issues marked archived"
@@ -1259,10 +1267,6 @@ msgstr "1. Criar"
 #: src/components/settings/SupportBundleSection.tsx
 msgid "2. Inspect"
 msgstr "2. Inspecionar"
-
-#: src/pages/AttentionPage.tsx
-msgid "25 at a time — the rest stay here"
-msgstr "25 por vez — o restante fica aqui"
 
 #: src/components/settings/SupportBundleSection.tsx
 msgid "3. Share"
@@ -9157,6 +9161,7 @@ msgstr "status"
 msgid "Status"
 msgstr "Status"
 
+#: src/components/activity/attention/StopWantingProgress.tsx
 #: src/pages/ActivityPage.tsx
 msgid "Stop"
 msgstr "Parar"
@@ -9174,6 +9179,7 @@ msgid "Stop response"
 msgstr "Parar resposta"
 
 #: src/components/activity/attention/StopWantingDialog.tsx
+#: src/components/activity/attention/StopWantingProgress.tsx
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Stop wanting"
 msgstr "Deixar de procurar"
@@ -9181,6 +9187,14 @@ msgstr "Deixar de procurar"
 #: src/components/activity/attention/StopWantingDialog.tsx
 msgid "Stop wanting {count} issues?"
 msgstr "Deixar de procurar {count} edições?"
+
+#: src/pages/AttentionPage.tsx
+msgid "Stop wanting takes all of them. Other actions take {cap} at a time and leave the rest here."
+msgstr "“Deixar de procurar” vale para todas. As outras ações pegam {cap} por vez e deixam o restante aqui."
+
+#: src/components/activity/attention/StopWantingProgress.tsx
+msgid "Stop wanting: {done} of {total} issues done. You can leave this page, but keep this tab open."
+msgstr "Deixar de procurar: {done} de {total} edições concluídas. Você pode sair desta página, mas mantenha esta aba aberta."
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Stopped downloading {label}"
@@ -10717,6 +10731,10 @@ msgstr "Ontem"
 #: src/pages/SettingsPage.tsx
 msgid "You"
 msgstr "Você"
+
+#: src/components/activity/attention/StopWantingDialog.tsx
+msgid "You can leave this page while it runs, but keep this tab open until it is done."
+msgstr "Você pode sair desta página enquanto isso, mas mantenha esta aba aberta até terminar."
 
 #: src/components/activity/timeline/sentences.ts
 msgid "you ignored this"

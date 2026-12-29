@@ -1,4 +1,4 @@
-import { plural, t } from "@lingui/core/macro";
+import { ph, plural, t } from "@lingui/core/macro";
 /**
  * Stage display for needs-attention groups.
  *
@@ -9,7 +9,7 @@ import { plural, t } from "@lingui/core/macro";
  */
 
 import type { Tone } from "@/lib/tone";
-import type { BandBatchResultRow } from "@/hooks/useActivity";
+import type { BandBatchResult, BandBatchResultRow } from "@/hooks/useActivity";
 import type { BandAction } from "./types";
 
 export function stageTone(stage: string): Tone {
@@ -124,4 +124,25 @@ export function batchFailureTitle(action: BandAction, failed: number): string {
     one: `“${verb}” did not work for # issue.`,
     other: `“${verb}” did not work for # issues.`,
   });
+}
+
+/** Headline for a run that ended before every row was sent. */
+export function batchInterruptedTitle(action: BandAction): string {
+  return t`“${ph({ verb: actionLabel(action) })}” stopped before the end.`;
+}
+
+/** What an interrupted run did and what is left, then why it stopped, if the user did not. */
+export function batchInterruptedLines(
+  result: BandBatchResult,
+  left: number,
+  reason: string | null,
+): string[] {
+  const done = result.succeeded;
+  const total = result.processed + left;
+  return [
+    // "Up to": the request that got no answer may have been applied.
+    t`${done} of ${total} issues done, up to ${left} left.`,
+    ...batchFailureLines(result.results),
+    ...(reason ? [reason] : []),
+  ];
 }

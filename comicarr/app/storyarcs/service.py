@@ -18,6 +18,7 @@ import os
 import random
 import re
 import time
+import uuid
 
 import requests
 
@@ -131,16 +132,14 @@ def set_issue_status(issue_arc_id, status):
 def want_all_issues(arc_id, audit_identity):
     """Mark all eligible arc issues as Wanted and trigger search.
 
-    Restores the original ``want_all_issues`` → ``_read_get_wanted`` flow so
-    arc issues whose series is not in the library still get a one-off search
-    and the toast count includes those rows. Dual-write of library Status +
-    AcquisitionIntent happens in ``_read_get_wanted``.
+    The count holds the rows that were not Wanted yet. The search covers every
+    Wanted row, so pressing it again searches the ones that found nothing.
     """
     mismatched = arc_queries.count_wanted_intent_divergence()
     if mismatched:
         logger.warn("[STORYARC] %s library issue(s) have Status=Wanted but skipped/ignored intent" % mismatched)
     queued, skipped = arc_queries.want_all_issues(arc_id)
-    if queued > 0:
+    if queued or skipped:
         start_background_thread(
             _read_get_wanted,
             args=(arc_id, audit_identity),
@@ -347,15 +346,7 @@ def _want_arc_issues(arc_id, audit_identity):
             skipped += 1
             continue
 
-        issue = None
-        if row["IssueID"]:
-            issue = arc_queries.find_library_issue(issue_id=row["IssueID"])
-        if issue is None and row["ComicID"]:
-            issue = arc_queries.find_library_issue(
-                comic_id=row["ComicID"],
-                int_issue_number=configured.issuedigits(row["IssueNumber"]),
-            )
-
+        issue = _library_issue(row)
         if issue is None:
             unresolved += 1
             arc_queries.set_arc_issue_fields(row["IssueArcID"], {"Status": "Wanted"})
@@ -385,21 +376,35 @@ def _want_arc_issues(arc_id, audit_identity):
     return {"wanted": wanted, "unresolved": unresolved, "skipped": skipped}
 
 
+def _library_issue(row):
+    """The library issue that a story arc row stands for, or None."""
+    issue = None
+    if row["IssueID"]:
+        issue = arc_queries.find_library_issue(issue_id=row["IssueID"])
+    if issue is None and row["ComicID"]:
+        issue = arc_queries.find_library_issue(
+            comic_id=row["ComicID"],
+            int_issue_number=configured.issuedigits(row["IssueNumber"]),
+        )
+    return issue
+
+
+def _library_search(issue):
+    return {
+        "issueid": issue["IssueID"],
+        "comicid": issue["ComicID"],
+        "comicname": issue["ComicName"],
+        "seriesyear": issue["ComicYear"],
+        "issuenumber": issue["Issue_Number"],
+        "booktype": issue["Type"],
+    }
+
+
 def _enqueue_arc_search(issue):
     from comicarr.app.search.commands import enqueue_search_command
 
     try:
-        enqueue_search_command(
-            {
-                "issueid": issue["IssueID"],
-                "comicid": issue["ComicID"],
-                "comicname": issue["ComicName"],
-                "seriesyear": issue["ComicYear"],
-                "issuenumber": issue["Issue_Number"],
-                "booktype": issue["Type"],
-            },
-            trigger="storyarc_wanted",
-        )
+        enqueue_search_command(_library_search(issue), trigger="storyarc_wanted")
     except Exception as e:
         logger.error("[STORYARC] Failed to queue search for %s: %s" % (issue["IssueID"], e))
 
@@ -475,167 +480,50 @@ def add_arc(params):
     return {"success": True, "message": "Adding %s from ComicVine" % name}
 
 
-def _read_get_wanted(StoryArcID, audit_identity):
-    """Queue story arc issues as Wanted and add to search queue.
+def _read_get_wanted(arc_id, audit_identity):
+    """Mark every issue the arc still needs as Wanted and queue its search.
 
-    Extracted from WebInterface.ReadGetWanted — standalone, no CherryPy deps.
-    Library issues dual-write AcquisitionIntent with Status via
-    ``set_issue_status`` so Want all actually wants skipped/ignored rows.
+    An issue that the library lists is wanted and searched there, also when it
+    was skipped or ignored before. Any other one is searched for the arc alone.
     """
-    stupdate = []
-    add_to_search_queue = []
-    wantedlist = db.raw_select_all(
-        "SELECT * FROM storyarcs WHERE StoryArcID=? AND COALESCE(Manual, '') != 'deleted' AND Status NOT IN ('Downloaded', 'Archived', 'Snatched', 'Read')",
-        [StoryArcID],
+    from comicarr.app.search.commands import SearchCommand, enqueue_search_commands, waiting_searches
+    from comicarr.app.series import queries as series_queries
+
+    waiting = waiting_searches()
+    commands = []
+    for row in arc_queries.get_arc_rows(arc_id):
+        if row["Status"] in ("Downloaded", "Archived", "Snatched", "Read"):
+            continue
+        issue = _library_issue(row)
+        if issue is None:
+            arc_queries.set_arc_issue_fields(row["IssueArcID"], {"Status": "Wanted"})
+            command = SearchCommand(
+                issueid=row["IssueArcID"],
+                comicid=row["ComicID"],
+                comicname=row["ComicName"],
+                seriesyear=row["SeriesYear"],
+                issuenumber=row["IssueNumber"],
+                booktype=row["Type"],
+                entity_type="story_arc",
+            )
+        else:
+            fields = {"IssueID": issue["IssueID"], "ComicID": issue["ComicID"], "Status": "Wanted"}
+            if issue["Status"] in ("Downloaded", "Archived", "Snatched"):
+                arc_queries.set_arc_issue_fields(row["IssueArcID"], fields | {"Status": issue["Status"]})
+                continue
+            series_queries.set_issue_status(issue["IssueID"], "Wanted", audit_identity, table="issues")
+            arc_queries.set_arc_issue_fields(row["IssueArcID"], fields)
+            command = SearchCommand.from_mapping(_library_search(issue))
+        if (command.entity_type, command.issueid) not in waiting:
+            commands.append(command)
+
+    if not commands:
+        return
+    failures = enqueue_search_commands(
+        commands, trigger="storyarc_wanted", run_id=str(uuid.uuid4()), scope_type="story_arc", scope_id=arc_id
     )
-    if wantedlist is not None:
-        for want in wantedlist:
-            issuechk = db.raw_select_one(
-                "SELECT a.Type, a.ComicYear as SeriesYear, b.ComicName, b.Issue_Number, b.ComicID, b.IssueID FROM comics as a INNER JOIN issues as b on a.ComicID = b.ComicID WHERE b.IssueID=?",
-                [want["IssueArcID"]],
-            )
-            SARC = want["StoryArc"]
-            IssueArcID = want["IssueArcID"]
-            if issuechk is None:
-                s_comicid = want["ComicID"]
-                s_issueid = want["IssueArcID"]
-                actual_issueid = None
-                BookType = want["Type"]
-                stdate = want["ReleaseDate"]
-                issdate = want["IssueDate"]
-                logger.fdebug("-- NOT a watched series queue.")
-                logger.fdebug("%s -- #%s" % (want["ComicName"], want["IssueNumber"]))
-                logger.fdebug("Story Arc %s : queueing the selected issue..." % SARC)
-                logger.fdebug("IssueArcID : %s" % IssueArcID)
-                logger.fdebug("ComicID: %s --- IssueID: %s" % (s_comicid, s_issueid))
-                logger.fdebug("ReleaseDate: %s --- IssueDate: %s" % (stdate, issdate))
-                issueyear = want["IssueYEAR"]
-                logger.fdebug("IssueYear: %s" % issueyear)
-                if issueyear is None or issueyear == "None":
-                    try:
-                        logger.fdebug("issdate:" + str(issdate))
-                        issueyear = issdate[:4]
-                        if not issueyear.startswith("19") and not issueyear.startswith("20"):
-                            issueyear = stdate[:4]
-                    except Exception as e:
-                        logger.fdebug("[STORYARC] Error parsing issue year: %s" % e)
-                        issueyear = stdate[:4]
-
-                passinfo = {
-                    "issueid": s_issueid,
-                    "comicname": want["ComicName"],
-                    "seriesyear": want["SeriesYear"],
-                    "comicid": s_comicid,
-                    "issuenumber": want["IssueNumber"],
-                    "booktype": BookType,
-                }
-            else:
-                s_comicid = issuechk["ComicID"]
-                s_issueid = issuechk["IssueID"]
-                actual_issueid = None
-                logger.fdebug("-- watched series queue.")
-                logger.fdebug("%s --- #%s" % (issuechk["ComicName"], issuechk["Issue_Number"]))
-                passinfo = {
-                    "issueid": s_issueid,
-                    "comicname": issuechk["ComicName"],
-                    "seriesyear": issuechk["SeriesYear"],
-                    "comicid": s_comicid,
-                    "issuenumber": issuechk["Issue_Number"],
-                    "booktype": issuechk["Type"],
-                }
-
-            add_to_search_queue.append(passinfo)
-
-            logger.fdebug(
-                "Marking %s #%s (%s) as Wanted for future searches."
-                % (want["ComicName"], want["IssueNumber"], want["SeriesYear"])
-            )
-            stupdate.append({"Status": "Wanted", "IssueArcID": IssueArcID, "IssueID": actual_issueid})
-
-    watchlistchk = db.raw_select_all(
-        "SELECT * FROM storyarcs WHERE StoryArcID=? AND COALESCE(Manual, '') != 'deleted' AND Status='Wanted'",
-        [StoryArcID],
-    )
-    if watchlistchk is not None:
-        for watchchk in watchlistchk:
-            logger.fdebug("Watchlist hit - %s" % watchchk["ComicName"])
-            issuechk = db.raw_select_one(
-                "SELECT a.Type, a.ComicYear as SeriesYear, b.ComicName, b.Issue_Number, b.ComicID, b.IssueID FROM comics as a INNER JOIN issues as b on a.ComicID = b.ComicID WHERE b.IssueID=?",
-                [watchchk["IssueArcID"]],
-            )
-            SARC = watchchk["StoryArc"]
-            IssueArcID = watchchk["IssueArcID"]
-            if issuechk is None:
-                try:
-                    s_comicid = watchchk["ComicID"]
-                except Exception as e:
-                    logger.fdebug("[STORYARC] Error getting ComicID: %s" % e)
-                    s_comicid = None
-
-                try:
-                    s_issueid = watchchk["IssueArcID"]
-                except Exception as e:
-                    logger.fdebug("[STORYARC] Error getting IssueArcID: %s" % e)
-                    s_issueid = None
-
-                actual_issueid = None
-                logger.fdebug("-- NOT a watched series queue.")
-                logger.fdebug("%s -- #%s" % (watchchk["ComicName"], watchchk["IssueNumber"]))
-                logger.fdebug("Story Arc : %s queueing up the selected issue..." % SARC)
-                logger.fdebug("IssueArcID : %s" % IssueArcID)
-                try:
-                    issueyear = watchchk["IssueYEAR"]
-                    logger.fdebug("issueYEAR : %s" % issueyear)
-                except Exception as e:
-                    logger.fdebug("[STORYARC] Error getting IssueYEAR: %s" % e)
-                    try:
-                        issueyear = watchchk["IssueDate"][:4]
-                    except Exception as e:
-                        logger.fdebug("[STORYARC] Error getting IssueDate year: %s" % e)
-                        issueyear = watchchk["ReleaseDate"][:4]
-
-                passinfo = {
-                    "issueid": s_issueid,
-                    "comicname": watchchk["ComicName"],
-                    "seriesyear": watchchk["SeriesYear"],
-                    "comicid": s_comicid,
-                    "issuenumber": watchchk["IssueNumber"],
-                    "booktype": watchchk["Type"],
-                }
-
-            else:
-                s_comicid = issuechk["ComicID"]
-                s_issueid = issuechk["IssueID"]
-                actual_issueid = issuechk["IssueID"]
-                logger.fdebug("-- watched series queue.")
-                logger.fdebug("%s -- #%s" % (issuechk["ComicName"], issuechk["Issue_Number"]))
-                passinfo = {
-                    "issueid": s_issueid,
-                    "comicname": issuechk["ComicName"],
-                    "seriesyear": issuechk["SeriesYear"],
-                    "comicid": s_comicid,
-                    "issuenumber": issuechk["Issue_Number"],
-                    "booktype": issuechk["Type"],
-                }
-
-            add_to_search_queue.append(passinfo)
-
-            stupdate.append({"Status": "Wanted", "IssueArcID": IssueArcID, "IssueID": actual_issueid})
-
-    if len(stupdate) > 0:
-        from comicarr.app.series import queries as series_queries
-
-        logger.fdebug("%s issues need to get updated to Wanted Status" % len(stupdate))
-        for st in stupdate:
-            ctrlVal = {"IssueArcID": st["IssueArcID"]}
-            newVal = {"Status": st["Status"]}
-            db.upsert("storyarcs", newVal, ctrlVal)
-            if st["IssueID"]:
-                series_queries.set_issue_status(st["IssueID"], "Wanted", audit_identity, table="issues")
-    for item in add_to_search_queue:
-        from comicarr.app.search.commands import enqueue_search_command
-
-        enqueue_search_command(item, trigger="storyarc_wanted")
+    for command, error in failures:
+        logger.error("[STORYARC] Failed to queue search for %s: %s" % (command.issueid, error))
 
 
 def _arc_watchlist(StoryArcID=None):

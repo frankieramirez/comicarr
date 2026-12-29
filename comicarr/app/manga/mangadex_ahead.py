@@ -172,7 +172,8 @@ class ImportReads:
     def prepare(self, comicid):
         """Give this thread the answers for the add of ``comicid``, and have the next series read.
 
-        False when Comicarr is stopping. The add must not begin then.
+        False when Comicarr is stopping, or MangaDex wants a pause. The add must not begin
+        then, and the worker comes back to it after the single adds that wait.
         """
         ctx = runtime.current()
         mangadex.use_answers(None)
@@ -180,6 +181,8 @@ class ImportReads:
             return False
         if series_kind.provider_of(comicid) is not series_kind.SeriesProvider.MANGADEX:
             return True
+        if self._must_pause():
+            return False
         if comicid not in self._batch or time.monotonic() - self._read_at > _MOST_AGE:
             if not self._read_batch(comicid):
                 return False
@@ -198,6 +201,8 @@ class ImportReads:
                     return False
                 if series.reading.result:
                     self._failures = 0
+                elif self._must_pause():
+                    return False
                 else:
                     self._failures += 1
                     if pacing.stopped_within(_REST_SECONDS):
@@ -223,9 +228,17 @@ class ImportReads:
                 return False
             for manga_id, details in (reading.result or {}).items():
                 self._batch[manga_ids[manga_id]] = _Series(manga_id, details)
-            if not reading.result and pacing.stopped_within(_REST_SECONDS):
+            if not reading.result and (self._must_pause() or pacing.stopped_within(_REST_SECONDS)):
                 return False
         return True
+
+    @staticmethod
+    def _must_pause():
+        """Whether MangaDex wants no requests now. Waits a moment of that time, as the worker calls again."""
+        pause = mangadex.import_pause()
+        if pause:
+            pacing.stopped_within(min(pause, 1))
+        return pause > 0
 
 
 import_reads = ImportReads()

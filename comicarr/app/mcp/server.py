@@ -24,7 +24,6 @@ Both settings are read on every request, so changes apply without a restart.
 """
 
 import hmac
-import json
 import logging
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
@@ -41,6 +40,7 @@ from starlette.middleware.authentication import AuthenticationMiddleware
 
 from comicarr.app.core import logger
 from comicarr.app.mcp.contracts import ContractError, tool_error
+from comicarr.app.mcp.endpoint import mcp_enabled, send_json
 from comicarr.app.mcp.tools import activity as activity_tools
 from comicarr.app.mcp.tools import downloads as downloads_tools
 from comicarr.app.mcp.tools import library as library_tools
@@ -180,18 +180,6 @@ def register_aliases(server, registry=DEPRECATIONS):
             server.alias(entry.mcp_tool, entry.mcp_replacement)
 
 
-async def _send_json(send, status, detail):
-    body = json.dumps({"detail": detail}).encode()
-    await send(
-        {
-            "type": "http.response.start",
-            "status": status,
-            "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())],
-        }
-    )
-    await send({"type": "http.response.body", "body": body})
-
-
 def _header(scope, name):
     for key, value in scope.get("headers") or ():
         if key == name:
@@ -215,8 +203,8 @@ def _with_bearer_from_api_key(scope):
     return {**scope, "headers": headers}
 
 
-class McpEndpoint:
-    """The ``/mcp`` ASGI endpoint. Serve it inside ``async with endpoint.run():``."""
+class LoadedMcpEndpoint:
+    """What :class:`~comicarr.app.mcp.endpoint.McpEndpoint` loads and passes its requests to."""
 
     def __init__(self, get_ctx):
         self._get_ctx = get_ctx
@@ -257,23 +245,19 @@ class McpEndpoint:
             finally:
                 self._authenticated = None
 
-    def _enabled(self):
-        config = self._get_ctx().config
-        return bool(getattr(config, "MCP_ENABLED", False)) if config else False
-
     async def __call__(self, scope, receive, send):
-        if not self._enabled():
-            return await _send_json(send, 404, "Not Found")
+        if not mcp_enabled(self._get_ctx):
+            return await send_json(send, 404, "Not Found")
         if self._authenticated is None:
-            return await _send_json(send, 503, "MCP is starting up")
+            return await send_json(send, 503, "MCP is starting up")
         if _foreign_origin(scope):
-            return await _send_json(send, 403, "Origin not allowed")
+            return await send_json(send, 403, "Origin not allowed")
 
         limiter = login_rate_limiter()
         client = scope.get("client")
         ip = client[0] if client else "unknown"
         if limiter.is_locked_out(ip):
-            return await _send_json(send, 429, "Too many failed API key attempts")
+            return await send_json(send, 429, "Too many failed API key attempts")
 
         async def counting_send(message):
             if message["type"] == "http.response.start" and message["status"] == 401:

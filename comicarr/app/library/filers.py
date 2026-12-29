@@ -461,7 +461,7 @@ class FileHandlers(object):
             fcdigit = configured.issuedigits(temploc)
 
             if int(fcdigit) == int_iss:
-                logger.fdebug("[%s] Issue match - #%s" % (self.issueid, self.issue["Issue_Number"]))
+                logger.fdebug("[%s] Issue match - #%s" % (self.issueid or self.arcid, issuenumber))
                 local_status = True
                 if watchmatch["sub"] is None:
                     filepath = watchmatch["comiclocation"]

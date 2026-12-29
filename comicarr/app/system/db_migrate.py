@@ -18,7 +18,7 @@ Usage:
     python3 Comicarr.py migrate --from sqlite:///old.db --to postgresql://... --yes
 
 Data cleaning during migration:
-    - String "None" in TEXT columns -> NULL
+    - String "None" in TEXT columns -> NULL, unless the column must have a value
     - Empty string "" in INTEGER columns -> NULL
     - Non-numeric strings in INTEGER columns -> NULL (logged)
     - Preserves NULL vs empty string distinction for TEXT columns
@@ -30,7 +30,7 @@ import re
 
 from sqlalchemy import create_engine, func, inspect, select, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
+from sqlalchemy.exc import DBAPIError
 
 from comicarr.app.core.schema import current_revision, upgrade_database
 from comicarr.app.core.tables import UPSERT_KEYS, metadata
@@ -47,39 +47,22 @@ def _mask_password(url):
 
 logger = logging.getLogger("comicarr.app.system.db_migrate")
 
-INDEPENDENT_TABLES = [
-    "comics",
-    "rssdb",
-    "ref32p",
-    "mylar_info",
-    "searchresults",
-    "weekly",
-    "provider_searches",
-    "jobhistory",
-    "exceptions_log",
-    "tmp_searches",
-    "notifs",
-    "ddl_info",
-    "manualresults",
-    "futureupcoming",
-]
+# Left behind on purpose. Every other table is copied, so a new one cannot be forgotten here.
+NOT_COPIED = {
+    "acquisition_schema_versions": "written by the upgrade of the target",
+    "acquisition_maintenance_leases": "belongs to the process that ran on the old database",
+    "acquisition_search_previews": "expires within minutes",
+    "interactive_search_sessions": "expires within minutes",
+    "interactive_search_candidates": "expires within minutes",
+}
 
-DEPENDENT_TABLES = [
-    "issues",
-    "annuals",
-    "snatched",
-    "upcoming",
-    "nzblog",
-    "importresults",
-    "readlist",
-    "failed",
-    "storyarcs",
-    "oneoffhistory",
-    "manga_volumes",
-    "physical_copies",
-]
+ALL_TABLES = [name for name in metadata.tables if name not in NOT_COPIED]
 
-ALL_TABLES = INDEPENDENT_TABLES + DEPENDENT_TABLES
+# The upgrade of the target already writes a row here, which the source's row replaces.
+_CONTROL_TABLES = {"acquisition_maintenance", "acquisition_reconciliation"}
+
+# In a source database, but not tables of Comicarr.
+_BOOKKEEPING_TABLES = {"alembic_version", "sqlite_sequence", "sqlite_stat1", "sqlite_stat4"}
 
 
 def _validate_sqlite_file(path):
@@ -107,13 +90,15 @@ def _get_integer_columns(table_name):
 
 
 def _get_text_columns(table_name):
-    """Return set of column names that are TEXT/String type for a table."""
+    """Return set of column names that are TEXT/String type and may be NULL for a table."""
     table = metadata.tables.get(table_name)
     if table is None:
         return set()
     text_cols = set()
     for col in table.columns:
         type_name = str(col.type).upper()
+        if not col.nullable:
+            continue
         if "TEXT" in type_name or "VARCHAR" in type_name or "STRING" in type_name or "CLOB" in type_name:
             text_cols.add(col.name)
     return text_cols
@@ -174,6 +159,30 @@ def _stable_source_order(source_inspector, table_name):
     return "rowid"
 
 
+def _continue_numbering(target_engine, table):
+    """Let PostgreSQL number new rows after the copied ones.
+
+    Its sequence does not move when rows are inserted with their number, so
+    the next row that Comicarr adds would get a number that is taken.
+    """
+    column = table.autoincrement_column
+    if column is None or target_engine.dialect.name != "postgresql":
+        return
+    sequence = func.pg_get_serial_sequence(_quote_identifier(table.name), column.name)
+    with target_engine.begin() as conn:
+        conn.execute(select(func.setval(sequence, func.max(column))).select_from(table))
+
+
+def _print_left_behind(source_engine, source_tables):
+    """Name the source tables with rows that the migration does not copy."""
+    for table_name in sorted(source_tables - set(ALL_TABLES) - _BOOKKEEPING_TABLES):
+        with source_engine.connect() as conn:
+            row_count = conn.execute(text(f"SELECT COUNT(*) FROM {_quote_identifier(table_name)}")).scalar()
+        if row_count:
+            reason = NOT_COPIED.get(table_name, "not a table of this Comicarr version")
+            print(f"  {row_count:>8,d} rows  {table_name:25s}  NOT COPIED ({reason})")
+
+
 def validate(source_url, target_url):
     """Dry-run validation: report type mismatches, duplicates, and row counts."""
     print("\n=== Validation Mode ===")
@@ -214,6 +223,8 @@ def validate(source_url, target_url):
         total_cleaning += cleaning_count
         status = "OK" if cleaning_count == 0 else f"{cleaning_count} cleanings (sampled)"
         print(f"  {row_count:>8,d} rows  {table_name:25s}  {status}")
+
+    _print_left_behind(source_engine, source_tables)
 
     target_inspector = inspect(target_engine)
     target_tables = set(target_inspector.get_table_names())
@@ -340,6 +351,9 @@ def migrate(source_url, target_url, batch_size=5000):
 
                     if batch:
                         with target_engine.begin() as target_conn:
+                            if table_name in _CONTROL_TABLES:
+                                control_ids = [row["control_id"] for row in batch]
+                                target_conn.execute(table_obj.delete().where(table_obj.c.control_id.in_(control_ids)))
                             target_conn.execute(table_obj.insert(), batch)
                         table_migrated += len(batch)
                         total_migrated += len(batch)
@@ -348,6 +362,7 @@ def migrate(source_url, target_url, batch_size=5000):
 
                     offset += batch_size
 
+                _continue_numbering(target_engine, table_obj)
                 total_deduped[table_name] = table_deduped
                 parts = []
                 if table_cleaned:
@@ -357,7 +372,7 @@ def migrate(source_url, target_url, batch_size=5000):
                 status = f"({', '.join(parts)})" if parts else ""
                 print(f"  {table_name:25s}  {table_migrated:>8,d} rows migrated  {status}")
 
-        except (IntegrityError, OperationalError, ProgrammingError) as e:
+        except DBAPIError as e:
             failed_tables.append((table_name, str(e)))
             print(f"  FAIL  {table_name}: {e}")
 
@@ -383,12 +398,16 @@ def migrate(source_url, target_url, batch_size=5000):
             verify_ok = False
         elif src_count == tgt_count:
             match = "OK"
+        elif table_name in _CONTROL_TABLES and tgt_count > src_count:
+            match = "OK (written by the upgrade)"
         elif deduped and src_count == tgt_count + deduped:
             match = f"OK ({deduped} deduped)"
         else:
             match = "MISMATCH"
             verify_ok = False
         print(f"  {table_name:25s}  source={src_count:>8,d}  target={tgt_count:>8,d}  {match}")
+
+    _print_left_behind(source_engine, source_tables)
 
     actual_revision = current_revision(target_engine)
     if actual_revision != target_head:

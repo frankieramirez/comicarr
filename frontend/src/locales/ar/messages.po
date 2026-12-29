@@ -28,6 +28,10 @@ msgstr "-1007356238347 أو -1007356238347:15"
 msgid "· see why"
 msgstr "· اعرف السبب"
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "“{verb}” stopped before the end."
+msgstr "توقّف «{verb}» قبل أن يكتمل."
+
 #: src/components/import/LibraryScanResults.tsx
 msgid "({count} selected)"
 msgstr "(تم تحديد {count})"
@@ -594,6 +598,10 @@ msgstr "{deferred, plural, one {منتج واحد مؤجل} two {منتجان م
 #: src/components/dashboard/SetupChecklist.tsx
 msgid "{done} of {length} set up"
 msgstr "تم إعداد {done} من {length}"
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "{done} of {total} issues done, up to {left} left."
+msgstr "اكتمل {done} من {total} من الأعداد، وبقي {left} على الأكثر."
 
 #: src/hooks/useQueue.ts
 msgid "{done} of {total} issues marked archived"
@@ -1259,10 +1267,6 @@ msgstr "1. الإنشاء"
 #: src/components/settings/SupportBundleSection.tsx
 msgid "2. Inspect"
 msgstr "2. الفحص"
-
-#: src/pages/AttentionPage.tsx
-msgid "25 at a time — the rest stay here"
-msgstr "25 في كل مرة — يبقى الباقي هنا"
 
 #: src/components/settings/SupportBundleSection.tsx
 msgid "3. Share"
@@ -9157,6 +9161,7 @@ msgstr "الحالة"
 msgid "Status"
 msgstr "الحالة"
 
+#: src/components/activity/attention/StopWantingProgress.tsx
 #: src/pages/ActivityPage.tsx
 msgid "Stop"
 msgstr "إيقاف"
@@ -9174,6 +9179,7 @@ msgid "Stop response"
 msgstr "إيقاف الاستجابة"
 
 #: src/components/activity/attention/StopWantingDialog.tsx
+#: src/components/activity/attention/StopWantingProgress.tsx
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Stop wanting"
 msgstr "إلغاء الطلب"
@@ -9181,6 +9187,14 @@ msgstr "إلغاء الطلب"
 #: src/components/activity/attention/StopWantingDialog.tsx
 msgid "Stop wanting {count} issues?"
 msgstr "إلغاء طلب {count} من الأعداد؟"
+
+#: src/pages/AttentionPage.tsx
+msgid "Stop wanting takes all of them. Other actions take {cap} at a time and leave the rest here."
+msgstr "«إلغاء الطلب» يشمل الكل. الإجراءات الأخرى تأخذ {cap} في كل مرة وتترك الباقي هنا."
+
+#: src/components/activity/attention/StopWantingProgress.tsx
+msgid "Stop wanting: {done} of {total} issues done. You can leave this page, but keep this tab open."
+msgstr "إلغاء الطلب: اكتمل {done} من {total} من الأعداد. يمكنك مغادرة هذه الصفحة، لكن أبقِ هذا التبويب مفتوحًا."
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Stopped downloading {label}"
@@ -10717,6 +10731,10 @@ msgstr "أمس"
 #: src/pages/SettingsPage.tsx
 msgid "You"
 msgstr "أنت"
+
+#: src/components/activity/attention/StopWantingDialog.tsx
+msgid "You can leave this page while it runs, but keep this tab open until it is done."
+msgstr "يمكنك مغادرة هذه الصفحة أثناء التنفيذ، لكن أبقِ هذا التبويب مفتوحًا حتى يكتمل."
 
 #: src/components/activity/timeline/sentences.ts
 msgid "you ignored this"

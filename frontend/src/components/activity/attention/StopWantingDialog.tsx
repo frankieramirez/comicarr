@@ -4,8 +4,7 @@ import { Trans } from "@lingui/react/macro";
  * Consequence confirmation for multi-member stop-wanting (#525).
  *
  * Stop-wanting is the one band exit that changes the library rather than
- * re-driving the pipeline, and a group button can reach dozens of issues at
- * once. The dialog names the series, the count, and what actually happens —
+ * re-driving the pipeline, and one confirmation can reach hundreds of issues. The dialog names the series, the count, and what actually happens —
  * there is no timed undo, so the sentence has to carry the weight.
  */
 
@@ -19,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { stopWantingConsequence } from "@/components/activity/timeline";
+import { BAND_BATCH_CAP } from "@/hooks/useActivity";
 
 export function StopWantingDialog({
   count,
@@ -43,6 +43,14 @@ export function StopWantingDialog({
           <DialogDescription>
             {stopWantingConsequence(count, seriesLabel)}
           </DialogDescription>
+          {count > BAND_BATCH_CAP && (
+            <p className="text-sm text-muted-foreground">
+              <Trans>
+                You can leave this page while it runs, but keep this tab open
+                until it is done.
+              </Trans>
+            </p>
+          )}
         </DialogHeader>
 
         <DialogFooter>

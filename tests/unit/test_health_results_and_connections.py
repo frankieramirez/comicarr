@@ -10,6 +10,8 @@
 """Activity > Health: job result summaries and connection checks."""
 
 import datetime
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -252,8 +254,10 @@ def _sab_config(**overrides):
 @pytest.fixture(autouse=True)
 def _forget_connections():
     connections.reset()
+    connections._INDEXER_ANSWERS.clear()
     yield
     connections.reset()
+    connections._INDEXER_ANSWERS.clear()
 
 
 def test_sabnzbd_check_reports_version_queue_and_latency(monkeypatch):
@@ -320,7 +324,7 @@ def test_indexers_report_a_median_and_failures(monkeypatch):
     monkeypatch.setattr(connections.requests, "get", fake_get)
     result = connections.test_connection("indexers", config)
 
-    assert seen == ["https://geek.example/api", "https://slug.example/api", "https://dead.example/api"]
+    assert sorted(seen) == ["https://dead.example/api", "https://geek.example/api", "https://slug.example/api"]
     assert result["ok"] is False
     assert result["result"].startswith("1 of 3 not responding")
     assert result["latency_label"] == "median"
@@ -387,3 +391,176 @@ def test_scheduled_connection_check_runs_and_leaves_a_summary(monkeypatch):
 
     assert [row["ok"] for row in rows] == [True]
     assert job_results.summarize(connections.JOB_ID, T0.timestamp()) == "1 of 1 reachable"
+
+
+def _indexer_config(*hosts, **overrides):
+    entries = [("i%d" % n, host, "1", "k%d" % n, "1#7030", "1", n) for n, host in enumerate(hosts, 1)]
+    return _sab_config(
+        **{"SAB_HOST": None, "NZB_DOWNLOADER": 3, "NEWZNAB": True, "EXTRA_NEWZNABS": entries, **overrides}
+    )
+
+
+def test_indexers_on_different_hosts_are_asked_at_the_same_time(monkeypatch):
+    """Each answer waits for the other two requests, so asking in turn would never finish."""
+    together = threading.Barrier(3, timeout=10)
+
+    def fake_get(url, **kwargs):
+        together.wait()
+        return FakeResponse(status_code=503 if "b.example" in url or "c.example" in url else 200, text="<caps/>")
+
+    monkeypatch.setattr(connections.requests, "get", fake_get)
+    config = _indexer_config("https://a.example", "https://b.example", "https://c.example")
+    result = connections.test_connection("indexers", config)
+
+    assert result["result"] == "2 of 3 not responding: i2 answered with HTTP 503"
+    assert result["responding"] == 1
+
+
+def test_the_first_failure_shown_follows_the_indexer_order(monkeypatch):
+    second_failed = threading.Event()
+
+    def fake_get(url, **kwargs):
+        if "a.example" in url:
+            assert second_failed.wait(10)
+            raise requests.exceptions.Timeout()
+        second_failed.set()
+        return FakeResponse(status_code=503)
+
+    monkeypatch.setattr(connections.requests, "get", fake_get)
+    config = _indexer_config("https://a.example", "https://b.example", "https://c.example")
+    result = connections.test_connection("indexers", config)
+    assert result["result"] == "None responding"
+    config = _indexer_config("https://a.example", "https://b.example")
+    config.EXTRA_NEWZNABS.append(("ok", "https://a.example/ok", "1", "k", "1#7030", "1", 9))
+    second_failed.clear()
+    monkeypatch.setattr(
+        connections.requests,
+        "get",
+        lambda url, **kwargs: FakeResponse(text="<caps/>") if "/ok" in url else fake_get(url, **kwargs),
+    )
+    result = connections.test_connection("indexers", config)
+    assert result["result"] == "2 of 3 not responding: i1 didn't answer within 10s"
+
+
+def test_indexers_behind_one_prowlarr_are_asked_one_after_another(monkeypatch):
+    open_now, most_open, seen = [], [], []
+
+    def fake_get(url, **kwargs):
+        open_now.append(url)
+        most_open.append(len(open_now))
+        seen.append(url)
+        time.sleep(0.01)
+        open_now.remove(url)
+        return FakeResponse(text="<caps/>")
+
+    def native(host, api_key, **kwargs):
+        fake_get(host)
+        return {"success": True}
+
+    monkeypatch.setattr(connections.requests, "get", fake_get)
+    monkeypatch.setattr("comicarr.app.search.prowlarr.check_connection", native)
+    hosts = ["http://prowlarr:9696/%d/api" % n for n in range(1, 7)]
+    config = _indexer_config(
+        *hosts, ENABLE_PROWLARR=True, PROWLARR_HOST="http://prowlarr:9696", PROWLARR_APIKEY="key", PROWLARR_VERIFY=True
+    )
+    result = connections.test_connection("indexers", config)
+
+    assert result["result"] == "All responding"
+    assert seen == [*hosts, "http://prowlarr:9696"]
+    assert max(most_open) == 1
+
+
+def test_all_connections_are_checked_at_the_same_time_in_display_order(monkeypatch):
+    together = threading.Barrier(2, timeout=10)
+
+    def fake_get(url, params=None, **kwargs):
+        if "a.example" in url or (params or {}).get("mode") == "version":
+            together.wait()
+        return FakeResponse(payload={"version": "4", "queue": {"noofslots": 0}}, text="<caps/>")
+
+    monkeypatch.setattr(connections.requests, "get", fake_get)
+    config = _indexer_config("https://a.example", SAB_HOST="http://sab:8080", NZB_DOWNLOADER=0)
+    rows = connections.test_all(config)
+
+    assert [(row["key"], row["ok"]) for row in rows] == [("sabnzbd", True), ("indexers", True)]
+
+
+def test_a_check_after_a_save_asks_only_what_changed(monkeypatch):
+    seen = []
+
+    def fake_get(url, **kwargs):
+        seen.append(url)
+        if "silent" in url:
+            raise requests.exceptions.Timeout()
+        return FakeResponse(status_code=429 if "limit" in url else 200, text="<caps/>")
+
+    clock = [1000.0]
+    monkeypatch.setattr(connections, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
+    monkeypatch.setattr(connections.requests, "get", fake_get)
+    config = _indexer_config("https://a.example", "https://limit.example", "https://silent.example")
+    monkeypatch.setattr(runtime.current(), "config", config)
+    first = connections.run()[0]
+    assert len(seen) == 3
+
+    # Only the one that gave no answer is asked again, and the result reads the same.
+    seen.clear()
+    assert connections.run()[0]["result"] == first["result"] == "2 of 3 not responding: i2 answered with HTTP 429"
+    assert seen == ["https://silent.example/api"]
+
+    # A new key is a new question.
+    seen.clear()
+    config.EXTRA_NEWZNABS[0] = ("i1", "https://a.example", "1", "new", "1#7030", "1", 1)
+    connections.run()
+    assert sorted(seen) == ["https://a.example/api", "https://silent.example/api"]
+
+    # The Test button and the hourly job ask everything.
+    for check in (lambda: connections.test_connection("indexers"), connections.test_all):
+        seen.clear()
+        check()
+        assert len(seen) == 3
+    seen.clear()
+    clock[0] += connections.CHECK_INTERVAL_MINUTES * 60
+    connections.run()
+    assert len(seen) == 3
+
+
+def test_a_changed_prowlarr_address_is_asked_at_once(monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        "comicarr.app.search.prowlarr.check_connection",
+        lambda host, api_key, **kwargs: seen.append(host) or {"success": True},
+    )
+    config = _sab_config(
+        SAB_HOST=None, NZB_DOWNLOADER=3, ENABLE_PROWLARR=True, PROWLARR_HOST="http://old:9696", PROWLARR_APIKEY="key"
+    )
+    monkeypatch.setattr(runtime.current(), "config", config)
+    connections.run()
+    config.PROWLARR_HOST = "http://new:9696"
+    connections.run()
+    assert seen == ["http://old:9696", "http://new:9696"]
+
+
+def test_saves_that_follow_each_other_share_one_check(monkeypatch):
+    """A Prowlarr sync saves every indexer on its own; each save used to start a check."""
+    from apscheduler.schedulers.background import BackgroundScheduler
+    from apscheduler.triggers.interval import IntervalTrigger
+
+    from comicarr.app.system import service as system_service
+
+    runs = []
+    checked = threading.Event()
+    monkeypatch.setattr(connections, "SAVES_PAUSE_SECONDS", 0.4, raising=False)
+    scheduler = BackgroundScheduler(timezone="UTC")
+    scheduler.add_job(
+        lambda: (runs.append(1), checked.set()), IntervalTrigger(minutes=60), id=connections.JOB_ID, max_instances=1
+    )
+    scheduler.start()
+    try:
+        for _ in range(20):
+            system_service.recheck_connections(SimpleNamespace(scheduler=scheduler))
+            time.sleep(0.02)
+        assert checked.wait(10)
+        time.sleep(0.6)
+        assert runs == [1]
+    finally:
+        scheduler.shutdown()

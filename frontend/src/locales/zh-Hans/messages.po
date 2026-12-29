@@ -28,6 +28,10 @@ msgstr "-1007356238347 或 -1007356238347:15"
 msgid "· see why"
 msgstr "· 查看原因"
 
+#: src/components/activity/timeline/attentionStage.ts
+msgid "“{verb}” stopped before the end."
+msgstr "“{verb}”未完成就停止了。"
+
 #: src/components/import/LibraryScanResults.tsx
 msgid "({count} selected)"
 msgstr "（已选 {count} 项）"
@@ -594,6 +598,10 @@ msgstr "{deferred, plural, other {# 个生产者已推迟}}"
 #: src/components/dashboard/SetupChecklist.tsx
 msgid "{done} of {length} set up"
 msgstr "已设置 {done}/{length}"
+
+#: src/components/activity/timeline/attentionStage.ts
+msgid "{done} of {total} issues done, up to {left} left."
+msgstr "已完成 {done}/{total} 期，最多还剩 {left} 期。"
 
 #: src/hooks/useQueue.ts
 msgid "{done} of {total} issues marked archived"
@@ -1259,10 +1267,6 @@ msgstr "1. 创建"
 #: src/components/settings/SupportBundleSection.tsx
 msgid "2. Inspect"
 msgstr "2. 检查"
-
-#: src/pages/AttentionPage.tsx
-msgid "25 at a time — the rest stay here"
-msgstr "每次 25 个 — 其余留在这里"
 
 #: src/components/settings/SupportBundleSection.tsx
 msgid "3. Share"
@@ -9157,6 +9161,7 @@ msgstr "状态"
 msgid "Status"
 msgstr "状态"
 
+#: src/components/activity/attention/StopWantingProgress.tsx
 #: src/pages/ActivityPage.tsx
 msgid "Stop"
 msgstr "停止"
@@ -9174,6 +9179,7 @@ msgid "Stop response"
 msgstr "停止响应"
 
 #: src/components/activity/attention/StopWantingDialog.tsx
+#: src/components/activity/attention/StopWantingProgress.tsx
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Stop wanting"
 msgstr "不再待获取"
@@ -9181,6 +9187,14 @@ msgstr "不再待获取"
 #: src/components/activity/attention/StopWantingDialog.tsx
 msgid "Stop wanting {count} issues?"
 msgstr "不再待获取这 {count} 期？"
+
+#: src/pages/AttentionPage.tsx
+msgid "Stop wanting takes all of them. Other actions take {cap} at a time and leave the rest here."
+msgstr "“不再待获取”会处理全部。其他操作每次处理 {cap} 个，其余留在这里。"
+
+#: src/components/activity/attention/StopWantingProgress.tsx
+msgid "Stop wanting: {done} of {total} issues done. You can leave this page, but keep this tab open."
+msgstr "不再待获取：已完成 {done}/{total} 期。您可以离开此页面，但请保持此标签页打开。"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Stopped downloading {label}"
@@ -10717,6 +10731,10 @@ msgstr "昨天"
 #: src/pages/SettingsPage.tsx
 msgid "You"
 msgstr "你"
+
+#: src/components/activity/attention/StopWantingDialog.tsx
+msgid "You can leave this page while it runs, but keep this tab open until it is done."
+msgstr "运行期间您可以离开此页面，但请保持此标签页打开，直到完成。"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "you ignored this"

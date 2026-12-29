@@ -18,11 +18,14 @@ import {
   actionLabel,
   batchFailureLines,
   batchFailureTitle,
+  batchInterruptedLines,
+  batchInterruptedTitle,
   stageTone,
   type AttentionCause,
   type BandAction,
 } from "@/components/activity/timeline";
 import { StopWantingDialog } from "@/components/activity/attention/StopWantingDialog";
+import { StopWantingProgress } from "@/components/activity/attention/StopWantingProgress";
 import { PanelUnavailable } from "@/components/dashboard/DashboardPanel";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -37,8 +40,10 @@ import {
 import { useToast } from "@/components/ui/toast";
 import {
   BandBatchError,
+  BandBatchInterruptedError,
   useActivityBand,
   useBandBatchResolution,
+  useBandBatchRun,
   type BandBatchResult,
 } from "@/hooks/useActivity";
 import {
@@ -49,6 +54,7 @@ import type { SearchBlocker } from "@/lib/searchBlockers";
 import { setupSteps } from "@/lib/setupSteps";
 import SetupChecklist from "@/components/dashboard/SetupChecklist";
 import { useConfig } from "@/hooks/useConfig";
+import { getErrorMessage } from "@/lib/api";
 import { useDashboardLibrary } from "@/hooks/useDashboard";
 
 /**
@@ -276,6 +282,7 @@ export default function NeedsAttentionBand() {
   const config = useConfig();
   const library = useDashboardLibrary();
   const batch = useBandBatchResolution();
+  const run = useBandBatchRun();
   const { addToast } = useToast();
   const [confirming, setConfirming] = useState<{
     releaseKeys: string[];
@@ -283,7 +290,7 @@ export default function NeedsAttentionBand() {
   } | null>(null);
 
   const runAction = async (action: BandAction, releaseKeys: string[]) => {
-    if (releaseKeys.length === 0) return;
+    if (releaseKeys.length === 0 || run.isRunning()) return;
     try {
       const result = await batch.mutateAsync({ action, releaseKeys });
       const reasons = batchFailureLines(result.results);
@@ -293,6 +300,19 @@ export default function NeedsAttentionBand() {
         duration: reasons.length > 0 ? BATCH_REASONS_TOAST_MS : undefined,
       });
     } catch (err) {
+      if (err instanceof BandBatchInterruptedError) {
+        addToast({
+          type: err.cause ? "error" : "info",
+          title: batchInterruptedTitle(action),
+          message: batchInterruptedLines(
+            err.result,
+            err.left,
+            err.cause ? getErrorMessage(err.cause) : null,
+          ).join("\n"),
+          duration: BATCH_REASONS_TOAST_MS,
+        });
+        return;
+      }
       if (err instanceof BandBatchError) {
         addToast({
           type: "error",
@@ -415,6 +435,14 @@ export default function NeedsAttentionBand() {
         action={total > 0 ? { label: t`See all`, to: TRIAGE_HREF } : undefined}
       />
 
+      {run.progress && (
+        <StopWantingProgress
+          progress={run.progress}
+          onStop={run.stop}
+          className="mb-3"
+        />
+      )}
+
       <div className="border-t border-border-subtle">
         {blockers.map((blocker, index) => (
           <BlockerRow
@@ -428,7 +456,7 @@ export default function NeedsAttentionBand() {
             key={cause.cause_key}
             cause={cause}
             primaryRow={blockers.length === 0 && index === 0}
-            busy={batch.isPending}
+            busy={run.busy}
             onAction={onCauseAction}
           />
         ))}
@@ -450,7 +478,7 @@ export default function NeedsAttentionBand() {
         <StopWantingDialog
           count={confirming.releaseKeys.length}
           seriesLabel={confirming.seriesLabel}
-          busy={batch.isPending}
+          busy={run.busy}
           onCancel={() => setConfirming(null)}
           onConfirm={() => {
             const { releaseKeys } = confirming;

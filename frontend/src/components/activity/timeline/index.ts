@@ -6,6 +6,8 @@ export {
   actionLabel,
   batchFailureLines,
   batchFailureTitle,
+  batchInterruptedLines,
+  batchInterruptedTitle,
   resolutionProblemText,
   stageTone,
   stageDescription,

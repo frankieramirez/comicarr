@@ -1625,6 +1625,9 @@ def test_scheduled_scan_leaves_a_waiting_story_arc_issue(acquisition_ledger, wan
 
     assert _scan() == 1
     assert _scan() == 0
+    # The library does not list the issue, so only the arc's own id finds it.
+    [command] = _drain(wanted_scan_queue)
+    assert (command["entity_type"], command["issueid"]) == ("story_arc", "arc_1")
 
 
 def test_manual_scan_still_queues_issues_that_are_already_waiting(acquisition_ledger, wanted_scan_queue, monkeypatch):

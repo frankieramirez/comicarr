@@ -28,6 +28,15 @@ from comicarr.app.core.tables import annuals, comics, issues
 from comicarr.app.library import directories, filechecker, filers
 
 
+def _status(table):
+    """The status of a row, for a query that already names the series.
+
+    SQLite without statistics may choose a status index over the series index
+    and then read every issue of that status in the library. No index fits this.
+    """
+    return func.coalesce(table.c.Status, "")
+
+
 def _bulk_update_issue_rows(table, rows, fields, *, comic_id=None):
     """Persist issue updates without colliding with SQLAlchemy's SET bind names."""
     if not rows:
@@ -754,7 +763,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
         for table, matches in ((issues, d_issues), (annuals, d_annuals)):
             matched_ids = {row["IssueID"] for row in matches}
             stmt = select(table.c.IssueID, table.c.Location).where(
-                table.c.ComicID == ComicID, table.c.Status == "Downloaded"
+                table.c.ComicID == ComicID, _status(table) == "Downloaded"
             )
             if table is annuals:
                 stmt = stmt.where(table.c.Deleted != 1)
@@ -778,7 +787,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
     arcfiles = 0
     arcanns = 0
     arcissues_row = db.select_one(
-        select(func.count()).select_from(issues).where((issues.c.ComicID == ComicID) & (issues.c.Status == "Archived"))
+        select(func.count()).select_from(issues).where((issues.c.ComicID == ComicID) & (_status(issues) == "Archived"))
     )
     arcissues_cnt = list(arcissues_row.values())[0] if arcissues_row else 0
     if int(arcissues_cnt) > 0:
@@ -813,7 +822,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
         ignoresi_row = db.select_one(
             select(func.count())
             .select_from(issues)
-            .where((issues.c.ComicID == ComicID) & (issues.c.Status == "Ignored"))
+            .where((issues.c.ComicID == ComicID) & (_status(issues) == "Ignored"))
         )
         ignoresa_row = db.select_one(
             select(func.count())
@@ -834,7 +843,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
         snatches_row = db.select_one(
             select(func.count())
             .select_from(issues)
-            .where((issues.c.ComicID == ComicID) & (issues.c.Status == "Snatched"))
+            .where((issues.c.ComicID == ComicID) & (_status(issues) == "Snatched"))
         )
         snatches_cnt = list(snatches_row.values())[0] if snatches_row else 0
         if int(snatches_cnt) > 0:
@@ -849,7 +858,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
         ignoresa_row = db.select_one(
             select(func.count())
             .select_from(issues)
-            .where((issues.c.ComicID == ComicID) & (issues.c.Status == "Ignored"))
+            .where((issues.c.ComicID == ComicID) & (_status(issues) == "Ignored"))
         )
         ignoresb_row = db.select_one(
             select(func.count())

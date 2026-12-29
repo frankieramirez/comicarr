@@ -508,6 +508,90 @@ describe("ActivityPage", () => {
     expect(timelineCalls).toBe(0);
   });
 
+  it("refreshes the in-flight tab from its empty state and keeps the rows when a refresh fails", async () => {
+    const page = {
+      results: [
+        {
+          kind: "journal",
+          release_key: "rk-1",
+          stage: "snatched",
+          label: "Saga #1",
+          updated_at: "2026-07-10 10:01:00",
+        },
+      ],
+      total: 1,
+    };
+    let respond = () => HttpResponse.json({ results: [], total: 0 });
+    server.use(http.get("/api/activity/in-flight", () => respond()));
+    const user = userEvent.setup();
+    render(<ActivityPage />, {
+      route: "/activity?state=in_flight",
+      useMemoryRouter: true,
+    });
+
+    await screen.findByText("Nothing in flight");
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+
+    respond = () => HttpResponse.json(page);
+    await user.click(refresh);
+    expect(await screen.findByText("Saga #1")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Refresh" })).toBe(refresh);
+
+    respond = () =>
+      HttpResponse.json({ detail: "Database is locked" }, { status: 500 });
+    await waitFor(() => expect(refresh).toHaveProperty("disabled", false));
+    await user.click(refresh);
+    expect(
+      await screen.findByText("Unable to load in-flight work"),
+    ).toBeTruthy();
+    expect(screen.getByText("Saga #1")).toBeTruthy();
+
+    respond = () => HttpResponse.json(page);
+    await waitFor(() => expect(refresh).toHaveProperty("disabled", false));
+    await user.click(refresh);
+    await waitFor(() =>
+      expect(screen.queryByText("Unable to load in-flight work")).toBeNull(),
+    );
+    expect(screen.getByText("Saga #1")).toBeTruthy();
+  });
+
+  it("disables Refresh while the in-flight items load", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get("/api/activity/in-flight", async () => {
+        await gate;
+        return HttpResponse.json({ results: [], total: 0 });
+      }),
+    );
+    render(<ActivityPage />, {
+      route: "/activity?state=in_flight",
+      useMemoryRouter: true,
+    });
+
+    const refresh = await screen.findByRole("button", { name: "Refresh" });
+    expect(refresh).toHaveProperty("disabled", true);
+    release();
+    await waitFor(() => expect(refresh).toHaveProperty("disabled", false));
+  });
+
+  it("shows only the error when the in-flight items never loaded", async () => {
+    server.use(
+      http.get("/api/activity/in-flight", () =>
+        HttpResponse.json({ detail: "Database is locked" }, { status: 500 }),
+      ),
+    );
+    render(<ActivityPage />, {
+      route: "/activity?state=in_flight",
+      useMemoryRouter: true,
+    });
+
+    await screen.findByText("Unable to load in-flight work");
+    expect(screen.queryByText("Nothing in flight")).toBeNull();
+  });
+
   it("stops an in-flight row through the cancel endpoint", async () => {
     let cancelBody: unknown;
     server.use(

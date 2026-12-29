@@ -333,12 +333,66 @@ def test_want_all_queues_search_for_unresolved_arc_issue():
     bg.assert_called_once()
     assert bg.call_args.kwargs["args"] == ("ARC1", "frankie")
 
-    enqueued = []
-    with patch("comicarr.app.search.commands.enqueue_search_command") as enqueue:
-        enqueue.side_effect = lambda payload, **kw: enqueued.append((payload, kw))
-        service._read_get_wanted("ARC1", "frankie")
+    assert _queued_by_want_all() == [("story_arc", "A1")]
 
-    assert any(payload["issueid"] == "A1" for payload, _kw in enqueued)
+
+def _queued_by_want_all(waiting=()):
+    with (
+        patch("comicarr.app.search.commands.waiting_searches", return_value=set(waiting)),
+        patch("comicarr.app.search.commands.enqueue_search_commands", return_value=[]) as enqueue,
+    ):
+        service._read_get_wanted("ARC1", "frankie")
+    assert enqueue.call_count <= 1
+    return [(c.entity_type, c.issueid) for call in enqueue.call_args_list for c in call.args[0]]
+
+
+def test_want_all_searches_again_when_every_issue_is_wanted():
+    _insert_arc_rows([_arc_row("A1", "Nowhere", "1", status="Wanted")])
+
+    with patch.object(service, "start_background_thread") as bg:
+        result = service.want_all_issues("ARC1", "frankie")
+
+    assert result["data"] == {"queued": 0, "skipped": 1}
+    bg.assert_called_once()
+
+
+def test_want_all_searches_each_issue_where_it_is_listed():
+    _insert_comic("C9", "Flashpoint")
+    _insert_issue("I1", "C9", "Flashpoint", "1", int_number=1000)
+    _insert_issue("I2", "C9", "Flashpoint", "2", int_number=2000, status="Downloaded")
+    _insert_issue("I3", "C9", "Flashpoint", "3", int_number=3000)
+    _insert_arc_rows(
+        [
+            _arc_row("ARC1_I1", "Flashpoint", "1", comic_id="C9", issue_id="I1"),
+            _arc_row("ARC1_I2", "Flashpoint", "2", comic_id="C9", issue_id="I2", reading_order=2),
+            _arc_row("ARC1_X3", "Flashpoint", "3", comic_id="C9", reading_order=3),
+            _arc_row("ARC1_I4", "Nowhere", "1", comic_id="C8", issue_id="I4", reading_order=4),
+            _arc_row("ARC1_I5", "Nowhere", "2", comic_id="C8", issue_id="I5", reading_order=5),
+            _arc_row("ARC1_I6", "Nowhere", "3", issue_id="I6", reading_order=6, status="Read"),
+        ]
+    )
+
+    queued = _queued_by_want_all(waiting=[("story_arc", "ARC1_I5")])
+
+    assert queued == [("issue", "I1"), ("issue", "I3"), ("story_arc", "ARC1_I4")]
+    assert [_issue_row(i)["Status"] for i in ("I1", "I2", "I3")] == ["Wanted", "Downloaded", "Wanted"]
+    statuses = [_storyarc_row("ARC1_" + i)["Status"] for i in ("I1", "I2", "X3", "I4", "I5", "I6")]
+    assert statuses == ["Wanted", "Downloaded", "Wanted", "Wanted", "Wanted", "Read"]
+    assert _storyarc_row("ARC1_X3")["IssueID"] == "I3"
+
+
+def test_want_all_queues_arc_issues_without_any_date():
+    undated = {"ReleaseDate": None, "IssueDate": None, "IssueYEAR": None}
+    _insert_arc_rows(
+        [
+            _arc_row("A1", "Nowhere", "1") | undated,
+            _arc_row("A2", "Nowhere", "2", status="Wanted") | undated,
+            _arc_row("A3", "Nowhere", "3"),
+        ]
+    )
+
+    assert _queued_by_want_all() == [("story_arc", "A1"), ("story_arc", "A2"), ("story_arc", "A3")]
+    assert [_storyarc_row(row)["Status"] for row in ("A1", "A2", "A3")] == ["Wanted"] * 3
 
 
 def test_read_get_wanted_dual_writes_skipped_library_issue():
@@ -356,8 +410,7 @@ def test_read_get_wanted_dual_writes_skipped_library_issue():
     )
     _insert_arc_rows([_arc_row("I9", "Flashpoint", "1", comic_id="C9", issue_id="I9", status="Wanted")])
 
-    with patch("comicarr.app.search.commands.enqueue_search_command"):
-        service._read_get_wanted("ARC1", "frankie")
+    assert _queued_by_want_all() == [("issue", "I9")]
 
     issue = _issue_row("I9")
     assert issue["Status"] == "Wanted"
