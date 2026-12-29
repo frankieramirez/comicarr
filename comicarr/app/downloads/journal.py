@@ -913,6 +913,14 @@ def record_transition(release_key, stage, payload=None, conn=None, _activity_sin
     )
 
 
+def publish_committed(payloads):
+    """Announce the rows ``record_transition(conn=..., _activity_sink=payloads)`` wrote. Call after the commit."""
+    from comicarr.app.activity.events import publish_activity
+
+    for payload in payloads:
+        publish_activity(payload)
+
+
 def mark_failed(release_key, fail_reason, payload=None, conn=None, _activity_sink=None, **fields):
     """Advance a row to the terminal `failed` stage, retaining payload/reason
     so a future manual-retry layer (R9) can act on it."""

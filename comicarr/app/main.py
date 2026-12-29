@@ -209,7 +209,10 @@ async def _drain_notifications(deadline):
     while (left := notifications.pending()) and time.monotonic() < deadline:
         await asyncio.sleep(0.05)
     if left:
-        logger.warn("[SHUTDOWN] %s notification(s) could not be sent in time" % left)
+        logger.warn(
+            "[SHUTDOWN] %s notification(s) could not be sent in time; those not started go out after the next start"
+            % left
+        )
 
 
 def _shutdown_executors(drain_executor, executor):

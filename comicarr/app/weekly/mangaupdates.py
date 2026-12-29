@@ -42,7 +42,7 @@ from urllib.parse import quote
 import requests
 
 from comicarr.app.common.user_agent import app_user_agent
-from comicarr.app.core import logger, runtime
+from comicarr.app.core import logger, pacing, runtime
 
 API_BASE = "https://api.mangaupdates.com/v1"
 SOURCE = "mangaupdates"
@@ -142,7 +142,9 @@ def _save(data):
 def _request(method, path, *, params=None, body=None):
     wait = REQUEST_SPACING - (time.monotonic() - _last_request[0])
     if wait > 0:
-        time.sleep(wait)
+        pacing.stopped_within(wait)
+    # Saved releases stay, and ``fetched_at`` does not move: the next start refreshes again.
+    pacing.leave_if_stopping()
     headers = {"User-Agent": app_user_agent(), "Accept": "application/json"}
     try:
         response = requests.request(
@@ -306,6 +308,8 @@ def _run_refresh():
         refresh()
         with _STATE_LOCK:
             _state["last_error"] = None
+    except pacing.Stopping:
+        logger.info("[MANGAUPDATES] Comicarr is stopping, so the refresh was left.")
     except Exception as e:
         logger.warn("[MANGAUPDATES] Release refresh failed: %s" % e)
         with _STATE_LOCK:

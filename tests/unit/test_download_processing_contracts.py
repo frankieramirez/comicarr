@@ -1178,7 +1178,7 @@ def test_worker_main_survives_poison_item_and_processes_the_next(sqlite_ddl_db, 
         return {"snatch_status": "IN PROGRESS"}
 
     monkeypatch.setattr("comicarr.app.search.service.torrentinfo", fake_torrentinfo)
-    monkeypatch.setattr(service.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(service.pacing, "stopped_within", lambda _s: False)
 
     q = queue.Queue()
     q.put({"hash": "hash-a", "issueid": "ia", "comicid": "ca", "provider": "torznab", "nzbname": "A.cbz"})
@@ -1206,7 +1206,7 @@ def test_nzb_monitor_requeues_connection_error_and_continues(sqlite_ddl_db, monk
     monkeypatch.setattr(service.sabnzbd, "SABnzbd", Boom)
     monkeypatch.setattr(runtime.current(), "return_nzb_queue", queue.Queue(), raising=False)
     monkeypatch.setattr(runtime.current(), "use_sabnzbd", True, raising=False)
-    monkeypatch.setattr(service.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(service.pacing, "stopped_within", lambda _s: False)
 
     service.nzb_monitor(q)
 
@@ -1231,7 +1231,7 @@ def test_nzb_monitor_survives_pause_probe_error(sqlite_ddl_db, monkeypatch):
     monkeypatch.setattr(runtime.current(), "return_nzb_queue", return_q, raising=False)
     monkeypatch.setattr(runtime.current(), "use_sabnzbd", True, raising=False)
     monkeypatch.setattr(runtime.current().config, "SAB_APIKEY", "k", raising=False)
-    monkeypatch.setattr(service.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(service.pacing, "stopped_within", lambda _s: False)
 
     service.nzb_monitor(q)
 
@@ -1251,7 +1251,7 @@ def test_worker_main_transient_backoff_grows(sqlite_ddl_db, monkeypatch):
         delays.append(seconds)
 
     monkeypatch.setattr("comicarr.app.search.service.torrentinfo", fake_torrentinfo)
-    monkeypatch.setattr(service.time, "sleep", capture_sleep)
+    monkeypatch.setattr(service.pacing, "stopped_within", capture_sleep)
     monkeypatch.setattr(runtime.current(), "snatched_queue", MagicMock(), raising=False)
 
     q = queue.Queue()

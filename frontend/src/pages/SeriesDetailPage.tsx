@@ -452,7 +452,7 @@ export default function SeriesDetailPage() {
     );
   }
 
-  if (error && !isNotFoundError(error)) {
+  if (error && !seriesData && !isNotFoundError(error)) {
     return (
       <RouteError
         title={t`Series`}

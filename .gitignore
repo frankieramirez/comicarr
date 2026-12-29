@@ -23,6 +23,7 @@ venv/
 # Generated Python packaging metadata and runtime backups
 *.egg-info/
 /backup/
+/waiting_notifications/
 config.ini-v*.backup*
 
 # Runtime database files

@@ -34,7 +34,7 @@ from comicarr.app.core.tables import (
     metadata,
 )
 from comicarr.app.manga import volumes
-from comicarr.app.search import service
+from comicarr.app.search import fast_start, service
 from comicarr.app.search.commands import (
     SearchCommand,
     dispatch_pending_search_commands,
@@ -290,6 +290,18 @@ def test_replayed_search_commands_are_marked_lower_priority(acquisition_ledger):
     assert replay_search_obligations(work_queue=work, ledger=acquisition_ledger) == 1
     assert work.get_nowait()["queue_priority"] == "recovery"
     assert acquisition_ledger.get_item("replay-priority", "issue", "issue-1")["queue_priority"] == "recovery"
+
+
+def test_replay_tells_the_fast_start_about_a_backlog_from_before(acquisition_ledger, monkeypatch):
+    monkeypatch.setattr(fast_start, "_backlog_resumed", False)
+    replay_search_obligations(work_queue=FairSearchQueue(), ledger=acquisition_ledger)
+    assert fast_start._backlog_resumed is False
+
+    acquisition_ledger.create_run("replay-pace", "search", "wanted_scan")
+    acquisition_ledger.accept_item("replay-pace", "issue", "issue-1", payload={"issueid": "issue-1"})
+    replay_search_obligations(work_queue=FairSearchQueue(), ledger=acquisition_ledger)
+
+    assert fast_start._backlog_resumed is True
 
 
 def test_replay_counts_each_redrive(acquisition_ledger):

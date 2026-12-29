@@ -284,12 +284,15 @@ def _reopen_import(item, key):
     claimed row that recovery continues.
     """
     fields = {"issueid": item.get("issueid"), "provider": item.get("provider")}
+    narrated = []
     with db.get_engine().begin() as conn:
         journal.stamp_resolution(key, journal.STATUS_IMPORTED, conn=conn)
         journal.record_transition(key, journal.RESERVED, conn=conn, **fields)
-        return journal.record_transition(
-            key, journal.POST_PROCESSING, payload=_claim_payload(item), conn=conn, **fields
+        won = journal.record_transition(
+            key, journal.POST_PROCESSING, payload=_claim_payload(item), conn=conn, _activity_sink=narrated, **fields
         )
+    journal.publish_committed(narrated)
+    return won
 
 
 def _quarantine(item, reason, release_key=None):

@@ -11,6 +11,9 @@ import { ACTIVITY_STATUS_QUERY_KEY } from "@/lib/activityKeys";
 import {
   ACTIVITY_COALESCE_MS,
   CATCH_UP_LIMIT,
+  ISSUE_REFRESHES,
+  ISSUE_REFRESH_GAP_MS,
+  ISSUE_REFRESH_MS,
   LIBRARY_REFRESH_MS,
 } from "@/lib/activityLive";
 import { ApiError } from "@/lib/api";
@@ -183,6 +186,9 @@ describe("coalesced invalidation", () => {
       "activity/status",
       "activity/in-flight",
       "wanted",
+      "series",
+      "series/names",
+      "dashboard/library",
     ]);
   });
 
@@ -583,18 +589,123 @@ describe("connection health", () => {
   });
 });
 
-describe("library list", () => {
-  function watch(queryKey: string[]) {
-    const queryFn = vi.fn(() => Promise.resolve([]));
-    const observer = new QueryObserver(queryClient, {
-      queryKey,
-      queryFn,
-      staleTime: Infinity,
-    });
-    observer.subscribe(() => {});
-    return queryFn;
+/** Put a page on the screen that answers with `data`; returns its reads. */
+function watch(queryKey: string[], data: unknown = []) {
+  const queryFn = vi.fn(() => Promise.resolve(data));
+  const observer = new QueryObserver(queryClient, {
+    queryKey,
+    queryFn,
+    staleTime: Infinity,
+  });
+  observer.subscribe(() => {});
+  return queryFn;
+}
+
+describe("pages that show an issue", () => {
+  let event_id = 100;
+  const emit = async (partial: Partial<TimelineEvent> = {}, wait = 0) => {
+    event_id += 1;
+    act(() =>
+      MockEventSource.latest.emit(
+        "activity",
+        narrative({ event_id, parent_series_id: "42", ...partial }),
+      ),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(wait));
+  };
+
+  async function open() {
+    mount();
+    act(() => MockEventSource.latest.open());
+    await act(() => vi.advanceTimersByTimeAsync(0));
   }
 
+  it("shows an import on its own pages at once, and leaves the others alone", async () => {
+    const related = [
+      watch(["series", "42"]),
+      watch(["issue-detail", "42", "9001"]),
+      watch(["upcoming"], [{ IssueID: "9001" }]),
+      watch(["dashboard", "upcoming"], { releases: [{ IssueID: "9001" }] }),
+      watch(["storyArcs", "a"], { issues: [{ IssueID: "9001" }] }),
+    ];
+    const unrelated = [
+      watch(["series", "7"]),
+      watch(["issue-detail", "42", "9002"]),
+      watch(["storyArcs", "b"], { issues: [{ IssueID: "9002" }] }),
+      // Asks ComicVine.
+      watch(["storyArcs", "a", "missing"], { series: [] }),
+    ];
+    await open();
+
+    await emit({}, ACTIVITY_COALESCE_MS);
+    for (const read of related) expect(read).toHaveBeenCalledTimes(2);
+    for (const read of unrelated) expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows each of a few issues at once", async () => {
+    const series = watch(["series", "42"]);
+    await open();
+    for (let i = 1; i <= ISSUE_REFRESHES; i += 1) {
+      await emit({}, ISSUE_REFRESH_GAP_MS);
+      expect(series).toHaveBeenCalledTimes(1 + i);
+    }
+  });
+
+  it.each([
+    ["50 events in 10 seconds", 50, 200, 6],
+    ["100 imports, one every 2 seconds", 100, 2_000, 19],
+    ["100 imports, one every 10 seconds", 100, 10_000, 72],
+  ])("folds %s", async (_, count, gap, most) => {
+    const series = watch(["series", "42"]);
+    const list = watch(["series"]);
+    await open();
+    for (let i = 1; i < count; i += 1) await emit({}, gap);
+    await emit();
+    const beforeLast = series.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(ISSUE_REFRESH_MS));
+
+    // Whatever was folded, the page is refetched after the last event.
+    expect(series.mock.calls.length).toBeGreaterThan(beforeLast);
+    expect(series.mock.calls.length - 1).toBeLessThanOrEqual(most);
+    expect(list.mock.calls.length - 1).toBeLessThanOrEqual(most);
+  });
+
+  it("waits for a hidden tab to be looked at", async () => {
+    serveTimeline([]);
+    const series = watch(["series", "42"]);
+    await open();
+    await emit({}, ACTIVITY_COALESCE_MS);
+    await emit();
+    await show(true);
+    await act(() => vi.advanceTimersByTimeAsync(ISSUE_REFRESH_GAP_MS * 3));
+    expect(series).toHaveBeenCalledTimes(2);
+
+    await show(false);
+    expect(MockEventSource.instances).toHaveLength(1);
+    expect(series).toHaveBeenCalledTimes(3);
+  });
+
+  it("catches up after the connection was down", async () => {
+    const series = watch(["series", "42"]);
+    const other = watch(["series", "7"]);
+    await open();
+    await emit({ event_id: 10, subject_type: "run", activity: "search" });
+    serveTimeline([
+      narrative({ event_id: 11, parent_series_id: "42" }),
+      narrative({ event_id: 10 }),
+    ]);
+    act(() => MockEventSource.latest.fail());
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(series).toHaveBeenCalledTimes(1);
+
+    act(() => MockEventSource.latest.open());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(series).toHaveBeenCalledTimes(2);
+    expect(other).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("library list", () => {
   it("leaves an unrelated series page alone", async () => {
     const list = watch(["series"]);
     const names = watch(["series", "names"]);

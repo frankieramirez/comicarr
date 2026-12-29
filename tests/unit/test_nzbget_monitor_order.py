@@ -15,7 +15,6 @@ Each test runs the real ``nzb_monitor`` loop against ``FakeNzbget``. Only
 
 import queue
 import socket
-import time
 import types
 from collections import Counter
 from pathlib import Path
@@ -108,7 +107,8 @@ def monitor(tmp_path, monkeypatch):
     handed = types.SimpleNamespace(put=lambda item: running.handed_over.append((item, running.now)))
     monkeypatch.setattr(ctx, "pp_queue", handed, raising=False)
     # The monitor's own clock only: a thread another test left behind would move it too.
-    monkeypatch.setattr(service, "time", types.SimpleNamespace(**{**vars(time), "sleep": running.sleep}))
+    own = types.SimpleNamespace(**{**vars(service.pacing), "stopped_within": running.sleep})
+    monkeypatch.setattr(service, "pacing", own)
     yield running
     db.shutdown_engine()
 

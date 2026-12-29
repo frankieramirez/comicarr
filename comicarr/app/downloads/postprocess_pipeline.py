@@ -20,7 +20,7 @@ import subprocess
 import sys
 import zipfile
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 from sqlalchemy import and_, or_, select, update
@@ -215,6 +215,7 @@ class PostProcessJournalStage:
         issue_arc_id: str | None = None,
         payload: dict[str, Any] | None = None,
         conn=None,
+        activity_sink: list | None = None,
     ) -> PostProcessTransitionResult:
         release_key = None
         try:
@@ -234,6 +235,7 @@ class PostProcessJournalStage:
                 stage,
                 payload=payload,
                 conn=conn,
+                _activity_sink=activity_sink,
                 issueid=issue_id if issue_id is not None else context.issue_id,
             )
             self._log.fdebug(f"{context.log_module} [JOURNAL] {stage} for {release_key}")
@@ -592,12 +594,21 @@ class PostProcessNotifyStage:
         config = self._config
         if config is None:
             config = runtime.current().config
-        cover = self._cover(item, config)
-        if self._notifiers.crowded():
-            # Do not pile up full-size pages in memory: make the small picture now.
-            cover = self._picture(cover)
-        self._notifiers.send_later(self._deliver, item, config, cover)
+        if self._notifiers.full():
+            # Not even small pictures: read the cover when the message goes out.
+            cover = self._cover_later(item, config)
+        else:
+            cover = self._cover(item, config)
+            if self._notifiers.crowded():
+                # Do not pile up full-size pages in memory: make the small picture now.
+                cover = self._picture(cover)
+        self._notifiers.send_later(self._deliver, item, config, cover, keep=("import", [asdict(item)]))
         return True
+
+    def send_kept(self, item):
+        """Send a message the last run left. Its cover comes from the library file, if that is still there."""
+        config = runtime.current().config
+        self._deliver(item, config, self._cover_later(item, config))
 
     def _deliver(self, item, config, cover):
         try:
@@ -620,6 +631,9 @@ class PostProcessNotifyStage:
         except Exception:
             self._log.info("[WARNING] Could not extract image from download in order to send notification")
             return None
+
+    def _cover_later(self, item, config):
+        return lambda: self._picture(self._cover(item, config))
 
     def _picture(self, cover):
         if not callable(cover):
@@ -684,6 +698,12 @@ class PostProcessNotifyStage:
             )
         if config.MATRIX_ENABLED:
             attempt("Matrix", lambda: n.MATRIX().notify(title, prline2, module=module))
+
+
+def send_kept_import(item):
+    from comicarr.app.library import getimage
+
+    PostProcessNotifyStage(read_cover=getimage.read_cover).send_kept(PostProcessNotification(**item))
 
 
 # ---------------------------------------------------------------------------
@@ -3076,6 +3096,17 @@ def dispatch_library_matches(run: PostProcessRun, deps: PostProcessItemDeps, man
             dspcname = ml["ComicName"]
             dspcyear = ml["SeriesYear"]
             deps.settle(ml["ComicLocation"])
+            if (
+                run.nzb_name == "Manual Run"
+                and run.context.canonical_release_key is None
+                and runtime.current().stopping.is_set()
+            ):
+                i -= 1
+                logger.info(
+                    "%s Comicarr is stopping: %s matched files stay in the folder for the next scan."
+                    % (module, len(manual_list) - i)
+                )
+                break
 
             dupthis = downloads_service.duplicate_filecheck(ml["ComicLocation"], ComicID=comicid, IssueID=issueid)
             # Before the library's own copy makes way for this one.

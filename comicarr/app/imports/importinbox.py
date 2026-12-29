@@ -34,6 +34,7 @@ from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import comics
 from comicarr.app.imports.scanutil import COMIC_EXTENSIONS, name_similarity, normalize_title, normalized_similarity
+from comicarr.app.library.filechecker import remembered_names
 from comicarr.app.manga import manga_parser
 
 INBOX_SCAN_STATUS = None
@@ -109,9 +110,10 @@ def inboxScan():
             series_list = _load_library_series()
             matcher = _LibraryMatcher(series_list)
 
-            with ThreadPoolExecutor(max_workers=4) as executor:
+            # Each imported file is followed by a rescan of its series folder.
+            with remembered_names(), ThreadPoolExecutor(max_workers=4) as executor:
                 futures = {}
-                for group_key, group_info in file_groups.items():
+                for group_key, group_info in _titles_together(file_groups):
                     future = executor.submit(_match_group, group_key, group_info, series_list, matcher)
                     futures[future] = group_key
 
@@ -180,6 +182,20 @@ def _collect_file_groups(import_dir):
             file_groups[group_key]["files"].append(filepath)
 
     return file_groups
+
+
+def _titles_together(file_groups):
+    """The groups, loose files first and by title, otherwise in the order found.
+
+    A network share remembers a folder for a few seconds. Files of one series
+    in a row make it answer for that folder once, not once per file.
+    """
+
+    def order(item):
+        group_key, group_info = item
+        return (0, group_info["group_name"]) if group_key.startswith("file:") else (1, "")
+
+    return sorted(file_groups.items(), key=order)
 
 
 def _load_library_series():

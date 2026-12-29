@@ -105,7 +105,7 @@ def test_worker_main_escalates_outage_backoff_and_releases_lease_before_sleep(mo
         recorded.append(entry)
         q.put("exit")
 
-    monkeypatch.setattr(service.time, "sleep", fake_sleep)
+    monkeypatch.setattr(service.pacing, "stopped_within", fake_sleep)
     monkeypatch.setattr(service.time, "monotonic", lambda: clock["now"])
     monkeypatch.setattr(service, "record", capturing_record)
     monkeypatch.setattr(

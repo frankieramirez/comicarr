@@ -236,7 +236,7 @@ export default function ReleasesPage() {
             issues={withLibraryManga(week, mine.data ?? [])}
             isLoading={mine.isLoading}
             isFetching={mine.isFetching}
-            error={mine.error}
+            error={mine.data ? null : mine.error}
             refetch={mine.refetch}
             start={week?.start}
             pullUnavailable={week?.source === "unavailable"}

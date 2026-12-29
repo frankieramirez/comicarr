@@ -179,6 +179,8 @@ class AppContext:
     folder_cache: object = None
     check_folder_cache: object = None
 
+    # Looks for finished downloads while a grab is outstanding (downloads/folder_watch.py).
+    folder_watch: object = None
     monitor_status: str = "Waiting"
     search_status: str = "Waiting"
     rss_status: str = "Waiting"

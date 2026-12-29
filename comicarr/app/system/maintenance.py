@@ -192,6 +192,16 @@ class Maintenance(object):
         if display:
             logger.fdebug("[DB_VERSION_CHECK] Database version is v%s" % (self.db_version))
 
+    def _save_db_version(self, version):
+        self.db_cursor.execute(
+            "UPDATE mylar_info SET DatabaseVersion=? WHERE DatabaseVersion=?",
+            (version, self.db_version),
+        )
+        if self.db_cursor.rowcount == 0:
+            # Only a database that came from Mylar3 starts out with this row. Without
+            # it, every start would search all RSS titles again.
+            self.db_cursor.execute("INSERT INTO mylar_info (DatabaseVersion) VALUES (?)", (version,))
+
     def db_update_check(self):
 
         self.db_version_check()
@@ -248,10 +258,7 @@ class Maintenance(object):
                         if self.db_version == 0:
                             logger.info("Updating database to v1 as no data is present to update")
                             try:
-                                self.db_cursor.execute(
-                                    "UPDATE mylar_info SET DatabaseVersion=? WHERE DatabaseVersion=?",
-                                    (1, self.db_version),
-                                )
+                                self._save_db_version(1)
                             except Exception as e:
                                 print("error: %s" % e)
                             else:
@@ -500,10 +507,7 @@ class Maintenance(object):
             try:
                 self.sql_attach_db()
                 print("status_version: %s / db_version: %s" % (statusinfo["version"], self.db_version))
-                self.db_cursor.execute(
-                    "UPDATE mylar_info SET DatabaseVersion=? WHERE DatabaseVersion=?",
-                    (statusinfo["version"], self.db_version),
-                )
+                self._save_db_version(statusinfo["version"])
             except Exception as e:
                 print("error: %s" % e)
             self.sql_close_db()

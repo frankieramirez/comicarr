@@ -484,6 +484,12 @@ def _tag_each_issue(comicinfo, issueinfo):
     failed = 0
     started = time.monotonic()
     for position, ginfo in enumerate(issueinfo, start=1):
+        if runtime.current().stopping.is_set():
+            logger.warn(
+                "[SERIES-METATAGGER][%s (%s)] Comicarr is stopping: %s of %s issues are not tagged. Tag the series again."
+                % (comicinfo["ComicName"], comicinfo["ComicYear"], len(issueinfo) - position + 1, len(issueinfo))
+            )
+            break
         try:
             if not _do_manual_metatag(ginfo["IssueID"], group=True):
                 failed += 1
