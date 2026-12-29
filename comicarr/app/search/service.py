@@ -761,10 +761,10 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False, 
     import shlex
     import subprocess
     import sys
-    from base64 import b16encode, b32decode
 
     from sqlalchemy import select
 
+    from comicarr.app.common.torrent_hash import hex_info_hash
     from comicarr.app.core.tables import snatched
 
     if issueid:
@@ -793,7 +793,7 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False, 
 
     logger.fdebug("Working on torrent: " + torrent_hash)
     if len(torrent_hash) == 32:
-        torrent_hash = b16encode(b32decode(torrent_hash))
+        torrent_hash = hex_info_hash(torrent_hash)
 
     if not len(torrent_hash) == 40:
         logger.error("Torrent hash is missing, or an invalid hash value has been passed")

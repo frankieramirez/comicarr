@@ -6213,6 +6213,10 @@ msgstr "Kein Indexer, daher kann nichts gesucht werden"
 msgid "No indexers configured"
 msgstr "Keine Indexer eingerichtet"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "no issue in the library matches the downloaded file"
+msgstr "keine Ausgabe in der Bibliothek passt zur heruntergeladenen Datei"
+
 #: src/components/dashboard/LibraryHighlights.tsx
 msgid "No issues are wanted right now."
 msgstr "Gerade werden keine Ausgaben gesucht."
@@ -7060,8 +7064,8 @@ msgid "Post-processing"
 msgstr "Nachbearbeitung"
 
 #: src/components/activity/timeline/sentences.ts
-msgid "post-processing could not finish after several restarts"
-msgstr "Nachbearbeitung konnte nach mehreren Neustarts nicht abgeschlossen werden"
+msgid "post-processing could not finish after several tries"
+msgstr "Nachbearbeitung konnte auch nach mehreren Versuchen nicht abgeschlossen werden"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "post-processing failed"

@@ -72,7 +72,16 @@ def library(tmp_path, monkeypatch):
                     IssueID=f"M1-{number}", ComicID="M1", ComicName="Chainsaw Man", Issue_Number=number, Status=status
                 )
             )
-        conn.execute(insert(snatched).values(IssueID="M1-2", ComicID="M1", Status="Snatched", Provider="nyaa"))
+        conn.execute(
+            insert(snatched).values(
+                IssueID="M1-2",
+                ComicID="M1",
+                ComicName="Chainsaw Man",
+                Issue_Number="2",
+                Status="Snatched",
+                Provider="nyaa",
+            )
+        )
     yield tmp_path
     db.shutdown_engine()
 
@@ -152,10 +161,10 @@ def test_a_placed_manga_chapter_moves_its_history_and_the_series_recount(library
 
     row = _row(issues, "M1-2")
     assert (row["Status"], row["Location"]) == ("Downloaded", "Chainsaw Man 002.cbz")
-    # Pins the inherited write: db.upsert lays the key over the values, and a
-    # NULL Provider never conflicts, so the chapter gains a second Snatched row.
-    history = db.select_all(select(snatched).where(snatched.c.IssueID == "M1-2"))
-    assert sorted((row["Status"], row["Provider"] or "") for row in history) == [("Snatched", ""), ("Snatched", "nyaa")]
+    history = db.select_all(select(snatched).where(snatched.c.IssueID == "M1-2").order_by(snatched.c.Status))
+    assert [(row["Status"], row["Provider"]) for row in history] == [("Post-Processed", "nyaa"), ("Snatched", "nyaa")]
+    assert (history[0]["ComicName"], history[0]["Issue_Number"]) == ("Chainsaw Man", "2")
+    assert history[0]["DateAdded"]
     assert _have("M1") == 2
 
 

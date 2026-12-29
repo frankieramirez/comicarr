@@ -956,15 +956,19 @@ def duplicate_filecheck(filename, ComicID=None, IssueID=None, StoryArcID=None, r
     return rtnval
 
 
-def reverse_the_pack_snatch(pack_id, comicid):
+def reverse_the_pack_snatch(pack_id, comicid, provider="DDL"):
     from sqlalchemy import update
+
+    from comicarr.app.downloads import grabs
 
     logger.info(
         "[REVERSE UNO] Reversal of issues marked as Snatched via pack download reversing due to invalid link retrieval.."
     )
-    reverselist = [
+    reverselist = {
         issueid for issueid, packid in dict(runtime.current().pack_issueids_dont_queue).items() if pack_id == packid
-    ]
+    }
+    # The claims are only in memory. The download history still has the pack's issues after a restart (#1895).
+    reverselist.update(grabs.issues_of_release(pack_id, provider, comicid))
     # Only what is still Snatched: the issue that was searched for is Wanted again, others may be Downloaded by now.
     still_snatched = issues.c.IssueID.in_(reverselist) & (issues.c.Status == "Snatched")
     with db.get_engine().begin() as conn:
@@ -1592,7 +1596,6 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                 ddl_cleanup(item["id"])
             else:
                 if item["site"] == "DDL(GetComics)":
-                    # The pack's claims are only in memory: a restart before this line leaves its issues Snatched.
                     # Not for a post split into several downloads: its issues are claimed under the post's id.
                     reverse_the_pack_snatch(item["id"], item["comicid"])
                     nval = {"status": "Failed", "updated_date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
@@ -1821,6 +1824,8 @@ def worker_main(queue):
                 entity_id=item.get("journal_release_key") or item.get("hash"),
             ) as lease:
                 controller.assert_lease_current(lease)
+                if _stopped_or_replaced(item):
+                    continue
                 snstat = torrentinfo(torrent_hash=item["hash"], download=True, waiting=_waiting_torrents(queue))
                 delay = _handle_torrent_monitor_result(item, snstat)
                 item.pop("_maintenance_retry_attempt", None)
@@ -1847,6 +1852,46 @@ def worker_main(queue):
         if delay is not None:
             queue.put(item)
             pacing.stopped_within(delay)
+
+
+def _stopped_or_replaced(item):
+    """True when the journal says that ``item`` is no longer the download of its release.
+
+    A stopped download stays in the client, and in the queue of the monitor. A new
+    grab of the issue from the same indexer uses the same journal row, so the end
+    of the old one would be taken for the end of the new one (#1891).
+    """
+    from comicarr.app.downloads import journal
+
+    key = item.get("journal_release_key")
+    if not key:
+        return False
+    try:
+        row = journal.read_one(key)
+    except Exception as e:
+        logger.warn(
+            "[DOWNLOADS] Unable to read the journal for %s, so it is still watched: %s" % (key, type(e).__name__)
+        )
+        return False
+    if row is None:
+        return False
+    if row["stage"] in (journal.CANCELLED, journal.RESERVED):
+        # Reserved: a newer grab is being sent. What is watched was already accepted.
+        gone = True
+    else:
+        payload = journal.load_payload(row.get("payload_json")) or {}
+        current = {"hash": row.get("hash") or payload.get("hash")}
+        current.update({name: payload.get(name) for name in ("nzo_id", "NZBID")})
+        gone = any(
+            item.get(name) and value and str(item[name]).lower() != str(value).lower()
+            for name, value in current.items()
+        )
+    if gone:
+        logger.info(
+            "[DOWNLOADS] No longer watching %s: the download was stopped or replaced by a newer one."
+            % (item.get("hash") or item.get("nzo_id") or item.get("NZBID") or key)
+        )
+    return gone
 
 
 def _waiting_torrents(queue):
@@ -2148,6 +2193,8 @@ def nzb_monitor(queue):
                     entity_id=item.get("journal_release_key") or item.get("nzo_id") or item.get("NZBID"),
                 ) as lease:
                     controller.assert_lease_current(lease)
+                    if _stopped_or_replaced(item):
+                        continue
                     if route == "sabnzbd" or (not route and runtime.current().use_sabnzbd is True):
                         nz = sabnzbd.SABnzbd(item)
                         nzstat = nz.processor()
@@ -2561,6 +2608,9 @@ def _cdh_monitor_owned(queue, item, nzstat):
             else:
                 filecondition = check_file_condition(resolved)
                 if not filecondition["status"]:
+                    logger.warn(
+                        "%s was refused: %s" % (os.path.basename(resolved), filecondition.get("quality") or "damaged")
+                    )
                     nzstat["failed"] = True
         if nzstat["failed"] is False:
             logger.info("File successfully downloaded - now initiating completed downloading handling.")

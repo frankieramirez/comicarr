@@ -3,7 +3,7 @@ import { SectionHeader } from "@/components/ui/section-header";
 import { errorText } from "@/lib/api";
 import { Trans } from "@lingui/react/macro";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { CheckCheck, Inbox, RefreshCw, Search } from "lucide-react";
 import {
   useImportConfident,
@@ -129,7 +129,8 @@ function pendingSummary(groups: number, files: number): string {
 }
 
 export default function ImportPage() {
-  const { limit, offset, nextPage, prevPage, resetPage } = useServerPage(50);
+  const { limit, offset, nextPage, prevPage, resetPage, leaveEmptyPage } =
+    useServerPage(50);
   const [bucket, setBucket] = useState<ImportBucket>("needs_pick");
   const [filter, setFilter] = useState("");
   const search = useDeferredValue(filter);
@@ -149,6 +150,12 @@ export default function ImportPage() {
   );
   const imports = data?.imports || [];
   const pagination = data?.pagination;
+  const isPastTheEnd =
+    offset > 0 && data?.imports.length === 0 && (pagination?.total ?? 0) > 0;
+  const total = pagination?.total ?? 0;
+  useEffect(() => {
+    if (isPastTheEnd) leaveEmptyPage(total);
+  }, [isPastTheEnd, leaveEmptyPage, total]);
   const summary = data?.summary;
   const buckets = summary?.buckets;
   const confidentCount = buckets?.confident ?? 0;

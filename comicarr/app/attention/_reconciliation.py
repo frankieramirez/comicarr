@@ -130,23 +130,6 @@ def _entity_type_from_payload(payload):
     return normalize_obligation_entity_type(data.get("mode"))
 
 
-def _has_open_grab(issueid, *, conn=None):
-    """True when another download for the issue is still on its way."""
-    from comicarr.app.core import db
-    from comicarr.app.core.tables import pipeline_journal
-    from comicarr.app.downloads.journal import OPEN_STAGES
-
-    # The failed row itself was closed before this runs, so any open row is another grab.
-    stmt = (
-        select(pipeline_journal.c.release_key)
-        .where(pipeline_journal.c.issueid == str(issueid), pipeline_journal.c.stage.in_(OPEN_STAGES))
-        .limit(1)
-    )
-    if conn is not None:
-        return conn.execute(stmt).first() is not None
-    return db.select_one(stmt) is not None
-
-
 def _rewant_issue(issueid, *, payload=None, conn=None):
     """Return a stranded issue to Wanted.
 
@@ -267,6 +250,8 @@ def reconcile_excluded(
 
     status_kept = False
     if needs_rewant:
+        from comicarr.app.downloads.grabs import has_open_grab
+
         if not resolved_issue:
             if obligation == "rewant_if_issue":
                 logger.fdebug("[BAND-RECONCILE] token=%s has no issue id — nothing to re-want (expected)" % token)
@@ -276,7 +261,8 @@ def reconcile_excluded(
                 return "logged_no_issue"
             return "rewanted_no_issue"
         try:
-            if keep_status or _has_open_grab(resolved_issue, conn=conn):
+            # The failed row itself was closed before this runs, so any open row is another grab.
+            if keep_status or has_open_grab(resolved_issue, conn=conn):
                 rewanted = None
             else:
                 rewanted = _rewant_issue(resolved_issue, payload=payload, conn=conn)

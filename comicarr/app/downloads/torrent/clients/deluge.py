@@ -142,6 +142,7 @@ class TorrentClient(object):
 
         logger.info("filepath to torrent file set to : " + filepath)
         torrent_id = False
+        known = None
 
         if self.client.connected is True:
             logger.info("Checking if Torrent Exists!")
@@ -154,7 +155,8 @@ class TorrentClient(object):
                 logger.debug("FileName (load_torrent): " + str(os.path.basename(filepath)))
 
                 if self.find_torrent(str.lower(hash)):
-                    logger.info("load_torrent: Torrent already exists!")
+                    logger.info("Deluge already has this torrent. Following it instead of adding it again.")
+                    known = hash
                 else:
                     logger.info("Torrent not added yet, trying to add it now!")
                     try:
@@ -190,7 +192,7 @@ class TorrentClient(object):
                         logger.info("Succesfully set label to " + runtime.current().config.DELUGE_LABEL)
 
         try:
-            torrent_info = self.get_torrent(torrent_id)
+            torrent_info = self.get_torrent(torrent_id or known)
             logger.info("Double checking that the torrent was added.")
         except Exception:
             logger.warn("Torrent was not added! Please check logs")

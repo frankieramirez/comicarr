@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { focusManager } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "../test-utils";
+import { Link } from "react-router-dom";
 import {
   acceptSeriesAdd,
   refuseSeriesAdd,
@@ -352,6 +353,27 @@ describe("SearchPage page size", () => {
     await user.click(await screen.findByRole("button", { name: /manga/i }));
     await waitFor(() => expect(requests).toHaveLength(3));
     expect(requests[2]).toMatchObject({ name: "another", limit: 50 });
+  });
+});
+
+describe("SearchPage search box", () => {
+  it("shows the search that the sidebar starts while the page is open", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <Link to="/search?q=batman&type=comic">Sidebar search</Link>
+        <SearchPage />
+      </>,
+      { useMemoryRouter: true, route: "/search?q=spider&type=comic" },
+    );
+    const box = screen.getByRole("textbox") as HTMLInputElement;
+    expect(box.value).toBe("spider");
+    await user.type(box, " man");
+    expect(box.value).toBe("spider man");
+
+    await user.click(screen.getByRole("link", { name: "Sidebar search" }));
+
+    await waitFor(() => expect(box.value).toBe("batman"));
   });
 });
 

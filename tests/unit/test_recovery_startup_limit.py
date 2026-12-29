@@ -219,14 +219,17 @@ def test_every_client_answer_ends_in_the_same_state_with_and_without_the_limit(t
 
 
 @pytest.mark.parametrize(
-    "reply, change, stage",
+    "reply, change, stage, status",
     [
-        ("absent", lambda key: cancel_in_flight("journal", release_key=key), journal.CANCELLED),
-        ("absent", lambda key: journal.record_transition(key, journal.DOWNLOADED), journal.DOWNLOADED),
-        ("complete", lambda key: journal.record_transition(key, journal.DOWNLOADED), journal.DOWNLOADED),
+        # Stop itself puts the issue back on the wanted list.
+        ("absent", lambda key: cancel_in_flight("journal", release_key=key), journal.CANCELLED, "Wanted"),
+        ("absent", lambda key: journal.record_transition(key, journal.DOWNLOADED), journal.DOWNLOADED, "Snatched"),
+        ("complete", lambda key: journal.record_transition(key, journal.DOWNLOADED), journal.DOWNLOADED, "Snatched"),
     ],
 )
-def test_a_late_answer_does_not_touch_a_download_that_changed_meanwhile(tmp_path, monkeypatch, reply, change, stage):
+def test_a_late_answer_does_not_touch_a_download_that_changed_meanwhile(
+    tmp_path, monkeypatch, reply, change, stage, status
+):
     key = _add("1", folder=tmp_path / "one")
 
     def answer(_row):
@@ -238,7 +241,7 @@ def test_a_late_answer_does_not_touch_a_download_that_changed_meanwhile(tmp_path
 
     assert _stage(key) == stage
     # A late "not found" must not put the issue back on the wanted list.
-    assert _status("1") == "Snatched"
+    assert _status("1") == status
     assert _queued("pp_queue") == []
 
 

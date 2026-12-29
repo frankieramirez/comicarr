@@ -57,6 +57,9 @@ _VIDEO = re.compile(
     re.IGNORECASE,
 )
 
+# What is left of "&amp;" when an indexer drops the "&" or escapes it twice.
+_LOST_AMPERSAND = re.compile(r"(?<!\w)&?amp;", re.IGNORECASE)
+
 _BRACKETED_YEAR = re.compile(r"\[((?:19|20)\d{2})\]")
 
 
@@ -74,7 +77,7 @@ def normalize_title(title, series_name, series_year=None):
     start of the run. A run year other than ``series_year`` is left in place,
     so a release from another run still fails to match.
     """
-    title = html.unescape(title)
+    title = _LOST_AMPERSAND.sub("&", html.unescape(title))
     name = _name_pattern(series_name)
     if name is None:
         return title

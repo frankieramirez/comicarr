@@ -43,7 +43,8 @@ REASON_PHRASES = {
     "route_not_restart_safe": "this route can't resume after a restart",
     "download_failed_no_auto_handling": "download failed and auto-handling is off",
     "submission_rejected": "the downloader rejected the submission",
-    "recovery_attempts_exhausted": "post-processing could not finish after several restarts",
+    "recovery_attempts_exhausted": "post-processing could not finish after several tries",
+    "no_matching_issue": "no issue in the library matches the downloaded file",
     "torrent_monitor_item_rejected": "torrent monitor hit an unexpected error on this download",
     "nzb_monitor_item_rejected": "NZB monitor hit an unexpected error on this download",
     "torrent_monitor_unreachable": "torrent client was unreachable while the download was still in progress",
@@ -80,8 +81,13 @@ CAUSE_COPY = {
     "postprocess_error": {"headline": "Post-processing failed", "icon": "failed"},
     "recovered_postprocess_error": {"headline": "Post-processing failed after a restart", "icon": "failed"},
     "recovery_attempts_exhausted": {
-        "headline": "Post-processing couldn't finish after several restarts",
+        "headline": "Post-processing couldn't finish after several tries",
         "icon": "failed",
+    },
+    "no_matching_issue": {
+        "headline": "Downloaded files matched no issue",
+        "hint": "The series, number or year in the file name doesn't fit an issue in the library.",
+        "icon": "file",
     },
     "submission_rejected": {"headline": "The downloader rejected these submissions", "icon": "failed"},
     UNTRACEABLE_RECORD: {

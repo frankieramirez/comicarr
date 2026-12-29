@@ -24,5 +24,6 @@ def handoff_matches(candidates, *, manual_grab=False):
             match = dict(candidate)
         if manual_grab:
             match["downloadit"] = True
+            match["manual_grab"] = True
         matches.append(match)
     return matches

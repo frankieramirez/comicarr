@@ -26,7 +26,9 @@ computes.
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import re
 
 
 class TorrentDecodeError(ValueError):
@@ -66,6 +68,18 @@ def _string_at(data: bytes, pos: int) -> tuple[bytes, int]:
     end = _skip_string(data, pos)
     colon = data.index(b":", pos)
     return data[colon + 1 : end], end
+
+
+def hex_info_hash(value: str) -> str:
+    """The uppercase hex form of an info hash given as 40 hex or 32 base32 characters."""
+    if len(value) == 32:
+        return base64.b32decode(value.upper()).hex().upper()
+    return value.upper()
+
+
+def info_hash_of_magnet(magnet: str) -> str:
+    """The uppercase hex info hash a magnet link names."""
+    return hex_info_hash(re.findall(r"urn:btih:([\w]{32,40})", magnet)[0])
 
 
 def info_hash(data: bytes) -> str:

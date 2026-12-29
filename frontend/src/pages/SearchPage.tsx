@@ -138,6 +138,12 @@ export default function SearchPage() {
   useEffect(startSearchVisit, []);
 
   const [searchQuery, setSearchQuery] = useState(urlQuery);
+  // The sidebar can start another search while this page is open.
+  const [searchedQuery, setSearchedQuery] = useState(urlQuery);
+  if (searchedQuery !== urlQuery) {
+    setSearchedQuery(urlQuery);
+    setSearchQuery(urlQuery);
+  }
   const resultsRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
