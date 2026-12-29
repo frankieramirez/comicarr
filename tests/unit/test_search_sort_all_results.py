@@ -66,7 +66,7 @@ class FakeComicVine:
             self.total_tag % self.total if self.total_tag else "",
             volumes,
         )
-        return SimpleNamespace(content=answer.encode(), status_code=200)
+        return SimpleNamespace(content=answer.encode())
 
 
 @pytest.fixture
@@ -250,16 +250,6 @@ def test_a_page_that_fails_keeps_the_rows_and_is_read_again_after_a_pause(comicv
 def test_no_answer_to_the_first_request_is_an_error(comicvine, monkeypatch):
     no_answer(comicvine, monkeypatch)
     assert "Comic Vine did not answer" in ask()["error"]
-
-
-def test_a_search_in_the_order_of_comicvine_says_why_it_has_no_results(comicvine, monkeypatch):
-    assert len(ask(sort=None)["results"]) == 18  # two are from an ignored publisher
-    comicvine.status, comicvine.total = 107, 0
-    assert "hourly request limit is reached" in ask(sort=None)["error"]
-    comicvine.status = 1
-    assert ask(sort=None)["results"] == []
-    no_answer(comicvine, monkeypatch)
-    assert "Comic Vine did not answer" in ask(sort=None)["error"]
 
 
 def test_a_rejected_api_key_says_so_until_the_key_changes(comicvine, monkeypatch):

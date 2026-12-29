@@ -93,23 +93,15 @@ def find_comic(
             sort=sort,
         )
     else:
-        try:
-            searchresults = mb.findComic(
-                name,
-                mode,
-                issue=issue,
-                limit=parsed_limit,
-                offset=parsed_offset,
-                sort=sort,
-                content_type=content_type,
-                # Without a limit every page is read, and what came is better than an error.
-                strict=parsed_limit is not None,
-            )
-        except mb.ComicVineRefused:
-            return {"error": "Comic Vine's hourly request limit is reached. Try again later."}
-        except mb.ComicVineError as e:
-            logger.warn("[SEARCH] Comic Vine gave no answer to the search for %s: %s" % (name, e))
-            return {"error": "Comic Vine did not answer. Try again in a minute."}
+        searchresults = mb.findComic(
+            name,
+            mode,
+            issue=issue,
+            limit=parsed_limit,
+            offset=parsed_offset,
+            sort=sort,
+            content_type=content_type,
+        )
 
     def add_in_library(comic):
         comic["in_library"] = comic.get("haveit") != "No"
