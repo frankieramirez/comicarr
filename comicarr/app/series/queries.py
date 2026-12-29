@@ -258,6 +258,8 @@ def get_search_candidate_state(issue_id, entity_type=None):
         sources = sources[:1]
     elif normalized_type == "annual":
         sources = sources[1:2]
+    elif normalized_type == "story_arc":
+        sources = sources[2:]
     for table, identity, extra_conditions in sources:
         acquisition_intent = (table.c.AcquisitionIntent if "AcquisitionIntent" in table.c else literal(None)).label(
             "AcquisitionIntent"

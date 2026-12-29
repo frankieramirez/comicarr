@@ -3219,6 +3219,13 @@ def dispatch_library_matches(run: PostProcessRun, deps: PostProcessItemDeps, man
         return run.finish("stop")
 
 
+def _grabbag_dir():
+    config = runtime.current().config
+    if config.GRABBAG_DIR is None:
+        config.GRABBAG_DIR = os.path.join(config.DESTINATION_DIR, "Grabbag")
+    return config.GRABBAG_DIR
+
+
 def process_snatched_match(run: PostProcessRun, deps: PostProcessItemDeps, tinfo=None, manual=None):
     """Process a download identified from what was snatched, not its filename."""
     from comicarr.app.downloads._postprocess_completion import complete
@@ -3318,16 +3325,12 @@ def process_snatched_match(run: PostProcessRun, deps: PostProcessItemDeps, tinfo
                     run.narrate(
                         "One-off mode enabled for Post-Processing. All I'm doing is moving the file untouched into the Grab-bag directory."
                     )
-                    if runtime.current().config.GRABBAG_DIR is None:
-                        runtime.current().config.GRABBAG_DIR = os.path.join(
-                            runtime.current().config.DESTINATION_DIR, "Grabbag"
-                        )
+                    grdst = _grabbag_dir()
                     logger.info(
                         "%s One-off mode enabled for Post-Processing. Will move into Grab-bag directory: %s"
-                        % (module, runtime.current().config.GRABBAG_DIR)
+                        % (module, grdst)
                     )
-                    run.narrate("Grab-Bag Directory set to : %s" % runtime.current().config.GRABBAG_DIR)
-                    grdst = runtime.current().config.GRABBAG_DIR
+                    run.narrate("Grab-Bag Directory set to : %s" % grdst)
 
                 odir = location
 
@@ -3386,6 +3389,9 @@ def process_snatched_match(run: PostProcessRun, deps: PostProcessItemDeps, tinfo
                     grdst = storyarcs_service.arcformat(
                         arcdata["StoryArc"], storyarcs_service.spantheyears(arcdata["StoryArcID"]), arcpub
                     )
+                    if grdst is None:
+                        # Without a story arc folder the issue goes where other one-off downloads go.
+                        grdst = _grabbag_dir()
 
                     if comicid is None:
                         comicid = arcdata["ComicID"]
@@ -3513,6 +3519,8 @@ def process_snatched_match(run: PostProcessRun, deps: PostProcessItemDeps, tinfo
                         dfilename = str(readord) + "-" + dfilename
                     else:
                         dfilename = ofilename
+                    # A direct download's file still carries the id it was grabbed for.
+                    dfilename = re.sub(r"\[__.*?__\]", "", dfilename)
                 grab_dst = os.path.join(grdst, os.path.basename(dfilename))
 
                 run.narrate("Destination Path : %s" % grab_dst)
@@ -3522,7 +3530,11 @@ def process_snatched_match(run: PostProcessRun, deps: PostProcessItemDeps, tinfo
                     "%s[%s] %s into directory : %s" % (module, runtime.current().config.FILE_OPTS, ofilename, grab_dst)
                 )
 
-                run.journal("post_processing", issue_id=issueid, issue_arc_id=issuearcid)
+                # The arc's own download is recorded under the arc's id, not the issue's.
+                journal_id, anchor_ids = issueid, (issueid,)
+                if sandwich is not None and "S" in sandwich:
+                    journal_id, anchor_ids = issuearcid, ("S" + issuearcid, issuearcid)
+                run.journal("post_processing", issue_id=journal_id, issue_arc_id=issuearcid)
 
                 try:
                     checkspace = disk_space.get_free_space(grdst)
@@ -3536,16 +3548,16 @@ def process_snatched_match(run: PostProcessRun, deps: PostProcessItemDeps, tinfo
                     run.narrate("Failed to %s %s: %s" % (runtime.current().config.FILE_OPTS, grab_src, e))
                     return run.finish("stop")
 
-                run.journal("moved", issue_id=issueid, issue_arc_id=issuearcid)
+                run.journal("moved", issue_id=journal_id, issue_arc_id=issuearcid)
 
                 if any([runtime.current().config.FILE_OPTS == "move", runtime.current().config.FILE_OPTS == "copy"]):
                     run.tidy(tag_folder, True, filename=os.path.basename(orig_filename), placed_path=grab_dst)
 
                 completion = complete(
                     run.context,
-                    issue_id=issueid,
+                    issue_id=journal_id,
                     issue_arc_id=issuearcid,
-                    anchor_ids=(issueid,),
+                    anchor_ids=anchor_ids,
                     database=db,
                 )
 
