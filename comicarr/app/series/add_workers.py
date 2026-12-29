@@ -61,12 +61,15 @@ def _pause_between_adds():
 @contextlib.contextmanager
 def _adding(comicid):
     """Name the series being added while it runs, see ``is_being_added``."""
+    from comicarr.app.manga import mangadex_ahead
+
     ctx = runtime.current()
     ctx.series_being_added = re.sub("^4050-", "", str(comicid))
     try:
         yield
     finally:
         ctx.series_being_added = None
+        mangadex_ahead.add_ended()
         ctx.last_series_add_ended = time.monotonic()
 
 
@@ -81,7 +84,8 @@ def is_being_added(comicid):
 def run_mass_add_queue(seriesQueue, issueWantQueue):
     while True:
         if seriesQueue.qsize() >= 1:
-            _pause_between_adds()
+            if seriesQueue.queue[0] != "exit":
+                _pause_between_adds()
             item = seriesQueue.get(True)
             if item == "exit":
                 break
@@ -185,11 +189,17 @@ def _add_library_import(item):
     """Add one series a library import picked, and record how it went."""
     from comicarr.app.acquisition.models import ItemOutcome
     from comicarr.app.acquisition.runs import RunLedger
+    from comicarr.app.manga import mangadex_ahead
     from comicarr.app.series.queries import is_failed_add_placeholder
 
     comicid, name = item["entity_id"], item["payload"]["comicname"]
+    if not mangadex_ahead.import_reads.prepare(comicid):
+        # Comicarr is stopping, and the next start goes on with this series.
+        time.sleep(0.1)
+        return
     ledger = RunLedger()
     if not ledger.claim_item(item["run_id"], "series", comicid):
+        mangadex_ahead.add_ended()
         return
     logger.info("[MASS-ADD] Now adding %s [%s] from a library import" % (name, comicid))
     failure = None
@@ -227,6 +237,8 @@ def mass_add_worker_should_retire(series_queue, issue_queue):
     add cannot land between the worker's empty check and its retirement and
     then sit on the queue with no worker to run it (#1322).
     """
+    from comicarr.app.manga import mangadex_ahead
+
     with _MASS_ADD_WORKER_LOCK:
         if not series_queue.empty() or not issue_queue.empty():
             return False
@@ -237,6 +249,7 @@ def mass_add_worker_should_retire(series_queue, issue_queue):
             # The worker loop reads again, and waits when it still fails.
             return False
         runtime.current().library_import_open = False
+        mangadex_ahead.import_reads.forget()
         ctx = _mass_add_runtime_context()
         worker = ctx.mass_add_pool if ctx is not None else runtime.current().mass_add_pool
         if worker is threading.current_thread():

@@ -94,6 +94,8 @@ class AppContext:
     # The mass-add worker's current series, and when (monotonic) its last add ended.
     series_being_added: str = None
     last_series_add_ended: float = None
+    # That add runs again at the next start, so a stop need not wait for it.
+    series_add_resumes: bool = False
     background_workers: object = field(default_factory=BackgroundWorkerRegistry)
 
     event_bus: object = None
