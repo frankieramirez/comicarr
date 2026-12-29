@@ -566,7 +566,7 @@ def test_a_direct_run_that_matches_nothing_says_so(tmp_path, library, caplog):
 
     messages = _direct(path, caplog)
 
-    assert [m["mode"] for m in messages] == ["stop"]
+    assert [(m["mode"], m["unmatched"]) for m in messages] == [("stop", True)]
     assert "[POST-PROCESSING] No matches for %s ... exiting." % path.name in caplog.messages
     assert path.exists()
 

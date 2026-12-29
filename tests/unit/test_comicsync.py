@@ -468,6 +468,7 @@ class TestComicScan:
         assert result["series_matched"] == 1
         assert len(result["scan_results"]) == 1
         assert result["scan_results"][0]["match"]["comicid"] == "12345"
+        assert result["scan_results"][0]["folder"] == "/comics/Batman"
         assert comicsync.COMIC_SCAN_ID is not None
 
     def test_empty_directory(self, comicsync):
@@ -646,7 +647,20 @@ class TestImportSelectedSeries:
     def _scan(self, comicsync):
         comicsync.COMIC_SCAN_ID = "12345"
         comicsync.COMIC_SCAN_RESULTS = [
-            {"series_name": "Batman", "matched": True, "match": {"comicid": "100", "name": "Batman", "year": "2011"}},
+            {
+                "series_name": "Batman",
+                "matched": True,
+                "match": {"comicid": "100", "name": "Batman", "year": "2011"},
+                "file_count": 9,
+                "folder": "/comics/Batman",
+            },
+            {
+                "series_name": "Batman x",
+                "matched": True,
+                "match": {"comicid": "100", "name": "Batman", "year": "2011"},
+                "file_count": 1,
+                "folder": "/comics/Batman x",
+            },
             {"series_name": "Superman", "matched": True, "match": {"comicid": "200", "name": "Superman"}},
         ]
 
@@ -657,7 +671,9 @@ class TestImportSelectedSeries:
             result = comicsync.import_selected_series(["100", "100"], "12345")
 
         assert result == {"success": True, "queued": 1}
-        queue_import.assert_called_once_with([{"comicid": "100", "comicname": "Batman", "seriesyear": "2011"}])
+        queue_import.assert_called_once_with(
+            [{"comicid": "100", "comicname": "Batman", "seriesyear": "2011", "folder": "/comics/Batman"}]
+        )
         assert comicsync.COMIC_SCAN_RESULTS is None
         assert comicsync.COMIC_SCAN_ID is None
 

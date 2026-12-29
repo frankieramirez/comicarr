@@ -622,31 +622,42 @@ def test_failed_handling_finds_the_history_row_of_a_known_issue(pack, issueid, m
     assert _issue_statuses()[1] == [marked]
 
 
-@pytest.fixture
-def renamed(grab):
-    """The history row of this issue and indexer has another release name."""
-    grab.key = grab.make()
+def test_failed_handling_finds_a_download_with_another_name_by_its_issue(grab, pp_queue):
+    key = grab.make()
     with get_engine().begin() as conn:
         conn.execute(nzblog.update().values(NZBName="Another.Release"))
+
+    _run_sweep(key, pp_queue)
+
+    assert _failed_releases() == ("Failed", [("Beta", "Beta-id")])
+    assert journal.read_one(key)["stage"] == journal.FAILED
+
+
+@pytest.fixture
+def unknown_issue(grab):
+    """The library no longer knows the issue, so failed handling stops without a result."""
+    grab.key = grab.make()
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().values(ComicName=None))
     return grab
 
 
-def test_failed_handling_that_stops_goes_to_review_at_once(renamed, pp_queue):
-    _run_sweep(renamed.key, pp_queue)
+def test_failed_handling_that_stops_goes_to_review_at_once(unknown_issue, pp_queue):
+    _run_sweep(unknown_issue.key, pp_queue)
 
     assert _failed_releases() == ("Snatched", [])
-    assert renamed.retries == []
-    assert journal.read_one(renamed.key)["stage"] == journal.MANUAL_REVIEW
+    assert unknown_issue.retries == []
+    assert journal.read_one(unknown_issue.key)["stage"] == journal.MANUAL_REVIEW
 
 
-def test_failed_handling_of_a_followed_download_still_waits_when_it_stops(renamed, pp_queue):
+def test_failed_handling_of_a_followed_download_still_waits_when_it_stops(unknown_issue, pp_queue):
     """The queue monitor's item names the release itself."""
     assert sab_reconcile.reconcile_completed_sab_downloads()["enqueued"] == 1
     [item] = _drain(pp_queue)
 
     postprocessing.run({**item, "download_info": {"provider": "Beta", "id": "Beta-id"}})
 
-    assert journal.read_one(renamed.key)["stage"] == journal.POST_PROCESSING
+    assert journal.read_one(unknown_issue.key)["stage"] == journal.POST_PROCESSING
 
 
 def test_a_failed_job_without_automatic_retry_needs_no_review(grab, pp_queue, monkeypatch):

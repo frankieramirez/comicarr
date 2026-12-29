@@ -258,7 +258,7 @@ async def stream_chat_response(messages, ctx, current_turn_images=None):
                     }
             elif pattern_id in QUERY_PATTERNS:
                 try:
-                    results = execute_pattern(pattern_id, parameters)
+                    results = await asyncio.to_thread(execute_pattern, pattern_id, parameters)
                     yield {"type": "results", "pattern_id": pattern_id, "data": results}
                 except Exception as e:
                     logger.error("[AI-CHAT] Query execution failed: %s" % e)
@@ -274,7 +274,8 @@ async def stream_chat_response(messages, ctx, current_turn_images=None):
         elif not pattern_data:
             yield {"type": "text", "content": raw_content}
 
-        ai_service.log_activity(
+        await asyncio.to_thread(
+            ai_service.log_activity,
             feature_type="chat",
             action="Library chat query",
             model=model,
@@ -291,7 +292,8 @@ async def stream_chat_response(messages, ctx, current_turn_images=None):
         if circuit_breaker:
             circuit_breaker.record_failure()
 
-        ai_service.log_activity(
+        await asyncio.to_thread(
+            ai_service.log_activity,
             feature_type="chat",
             action="Library chat query",
             model=model or "unknown",

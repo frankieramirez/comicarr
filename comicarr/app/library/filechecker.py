@@ -43,6 +43,14 @@ from comicarr.app.library.directories import validateAndCreateDirectory as valid
 _TRAILING_VOLUME_LABEL = re.compile(r"[\s._-]*\b(?:v|vol|vols|volume)\s*\.?\s*0*(\d+)\s*$", re.IGNORECASE)
 
 
+# "Example Tales 001 (2024).1" is a second copy of issue 001. The number is only
+# a copy number when an issue number stands before the year; "Example (2024).1"
+# and "Example 2099 (2024).1" may be issue 1.
+_COPY_NUMBER = re.compile(
+    r"^(.*(?<!\d)(?!(?:19|20)\d{2}(?!\d))\d[^\s()\[\]]*[\s._]*[(\[](?:19|20)\d{2}[)\]](?:.*[)\]])?)\.\d{1,2}$"
+)
+
+
 def strip_trailing_volume_label(series_name, volume_number):
     """Drop a trailing volume label that was already read off as the volume.
 
@@ -345,6 +353,7 @@ class FileChecker(object):
             filetype = "unknown"
 
         modfilename = re.sub(filetype, "", parse_name).strip()
+        modfilename = _COPY_NUMBER.sub(r"\1", modfilename)
         reading_order = None
 
         if self.sarc and runtime.current().config.READ2FILENAME:

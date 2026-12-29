@@ -17,6 +17,7 @@ so a move that fails part way never leaves a row pointing at nothing.
 
 import json
 import os
+import stat
 from contextlib import contextmanager
 from typing import NamedTuple
 
@@ -250,6 +251,22 @@ def _prepare_folder(target):
         raise SeriesLocationError("Comicarr cannot write to %s." % target)
 
 
+def _moved_already(source, destination):
+    """True when an earlier move was cut off after it linked ``destination`` and before it removed ``source``.
+
+    A folder that is reachable under two paths shows one name twice. That is not
+    two names of a file, and removing either would remove the book.
+    """
+    try:
+        old, new = os.lstat(source), os.lstat(destination)
+        folders = os.stat(os.path.dirname(source)), os.stat(os.path.dirname(destination))
+    except OSError:
+        return False
+    return (
+        stat.S_ISREG(old.st_mode) and old.st_nlink > 1 and os.path.samestat(old, new) and not os.path.samestat(*folders)
+    )
+
+
 def _validated_move_plan(held, target, previous, retained):
     for source_folder in [previous, *retained]:
         if source_folder and _overlaps(target, source_folder) and _real(target) != _real(source_folder):
@@ -262,10 +279,14 @@ def _validated_move_plan(held, target, previous, retained):
         if _inside(holding.path, target):
             continue
         source_folder = os.path.dirname(holding.path)
-        destination = os.path.join(target, os.path.basename(holding.path))
+        destination = os.path.normpath(os.path.join(target, os.path.basename(holding.path)))
+        if not destination.startswith(target + os.sep):
+            raise SeriesLocationError("%s is not inside the new folder. Nothing was moved." % destination)
         if not os.access(source_folder, os.W_OK | os.X_OK):
             raise SeriesLocationError("Comicarr cannot move files out of %s." % source_folder)
-        if _real(destination) in destinations or os.path.lexists(destination):
+        if _real(destination) in destinations or (
+            os.path.lexists(destination) and not _moved_already(holding.path, destination)
+        ):
             raise SeriesLocationError("%s already exists in the new folder. Nothing was moved." % destination)
         destinations.add(_real(destination))
         plan.append((holding, destination))
@@ -291,9 +312,12 @@ def _move_planned_files(plan):
     moved = []
     for holding, destination in plan:
         try:
-            placement.place(
-                holding.path, destination, placement.Purpose.RELOCATE, on_existing=placement.OnExisting.REFUSE
-            )
+            if _moved_already(holding.path, destination):
+                os.unlink(holding.path)
+            else:
+                placement.place(
+                    holding.path, destination, placement.Purpose.RELOCATE, on_existing=placement.OnExisting.REFUSE
+                )
         except OSError as e:
             logger.error(
                 "[SERIES-LOCATION] Moved %d of %d files, then could not move %s: %s"

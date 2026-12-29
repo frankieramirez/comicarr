@@ -78,6 +78,16 @@ def _transport(url, timeout):
     return TimedTransport()
 
 
+def submit(filename):
+    """Hand one NZB file to NZBGet; a host it can't use counts as a refused hand-off."""
+    try:
+        client = NZBGet()
+    except ValueError as e:
+        logger.error("[NZB-GET] %s. Correct it under Settings, Download Clients." % e)
+        return {"status": False}
+    return client.sender(filename)
+
+
 class NZBGet(object):
     def __init__(self, timeout=None):
         """``timeout`` is for status calls only.
@@ -92,11 +102,7 @@ class NZBGet(object):
             protocol = "http"
             nzbget_host = runtime.current().config.NZBGET_HOST[7:]
         else:
-            logger.warn(
-                "[NZB-GET] You need to specify the protocol for your nzbget instance (ie. http:// or https://). You provided: %s"
-                % (runtime.current().config.NZBGET_HOST)
-            )
-            return {"status": False}
+            raise ValueError("The NZBGet host must start with http:// or https://")
         url = "%s://%s:%s"
         val = (protocol, nzbget_host, runtime.current().config.NZBGET_PORT)
         if runtime.current().config.NZBGET_SUB:

@@ -63,7 +63,7 @@ from comicarr.app.core.tables import (
     storyarcs,
     weekly,
 )
-from comicarr.app.downloads import failed, getcomics, handoff, nzbget, sabnzbd, snatch_record, snatch_script
+from comicarr.app.downloads import failed, getcomics, grabs, handoff, nzbget, sabnzbd, snatch_record, snatch_script
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.ddl import external_server as exs
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
@@ -890,7 +890,10 @@ def _search_init(
                             )
                         )
 
-                if interactive:
+                if interactive and chktpb == 1 and 1 < tmp_cmloopit < 4:
+                    # A collected edition is usually named without a number, which the last pass asks for (#1900).
+                    tmp_cmloopit = 1
+                elif interactive:
                     tmp_cmloopit = 0 if (pack_title_pass and tmp_cmloopit > 0) else -1
                 else:
                     tmp_cmloopit -= 1
@@ -3232,6 +3235,11 @@ def searcher(
 
     logger.fdebug("link given by: %s" % nzbprov)
 
+    # Interactive Search may still take it: that is somebody's own choice.
+    if not comicinfo[0].get("manual_grab") and grabs.was_stopped(journal_issueid, tmpprov, nzbid, nzbname):
+        logger.info("[%s] Skipping %s: its download was stopped under Activity." % (tmpprov, nzbname))
+        return "downloadchk-fail"
+
     if runtime.current().config.FAILED_DOWNLOAD_HANDLING:
         logger.info("nzbid: %s" % nzbid)
         logger.info("IssueID: %s" % IssueID)
@@ -3732,12 +3740,11 @@ def searcher(
 
     else:
         if runtime.current().use_nzbget:
-            ss = nzbget.NZBGet()
             try:
                 send_to_nzbget, _route_acceptance = handoff.perform_handoff(
                     journal_release_key,
                     "nzbget",
-                    lambda: ss.sender(nzbpath),
+                    lambda: nzbget.submit(nzbpath),
                     payload=journal_payload,
                     issueid=journal_issueid,
                     provider=tmpprov,

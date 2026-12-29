@@ -6217,6 +6217,10 @@ msgstr "没有索引器，因此无法搜索任何内容"
 msgid "No indexers configured"
 msgstr "未配置索引器"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "no issue in the library matches the downloaded file"
+msgstr "书库中没有与下载文件匹配的期号"
+
 #: src/components/dashboard/LibraryHighlights.tsx
 msgid "No issues are wanted right now."
 msgstr "当前没有待获取的期刊。"
@@ -7064,8 +7068,8 @@ msgid "Post-processing"
 msgstr "后处理"
 
 #: src/components/activity/timeline/sentences.ts
-msgid "post-processing could not finish after several restarts"
-msgstr "多次重启后仍无法完成后处理"
+msgid "post-processing could not finish after several tries"
+msgstr "多次尝试后仍无法完成后处理"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "post-processing failed"

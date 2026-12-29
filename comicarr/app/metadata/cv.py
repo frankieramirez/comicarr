@@ -16,6 +16,8 @@
 #  You should have received a copy of the GNU General Public License
 #  along with Comicarr.  If not, see <http://www.gnu.org/licenses/>.
 
+import contextlib
+import contextvars
 import datetime
 import re
 import time
@@ -91,6 +93,32 @@ def limit_reached_since(started):
     """Whether ComicVine refused a request for its limit after ``started``, a ``time.monotonic()`` value."""
     reached = runtime.current().cv_limit_reached_at
     return reached is not None and reached >= started
+
+
+def updated_at(value):
+    """The epoch seconds of a ``date_last_updated``, which ComicVine writes in US Pacific time."""
+    stamp = datetime.datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
+    return int(pytz.timezone("US/Pacific").localize(stamp).timestamp())
+
+
+# Epoch time. A cached answer from before it is not used in this context.
+_NOT_BEFORE = contextvars.ContextVar("comicvine_answers_not_before", default=None)
+
+
+@contextlib.contextmanager
+def fresh_answers(max_age=0):
+    """Ask ComicVine again for what was cached more than ``max_age`` seconds before the block.
+
+    New answers are cached as usual, so the block asks for each only once.
+    Inside another such block the stricter one counts.
+    """
+    not_before = time.time() - max_age
+    outer = _NOT_BEFORE.get()
+    token = _NOT_BEFORE.set(not_before if outer is None else max(outer, not_before))
+    try:
+        yield
+    finally:
+        _NOT_BEFORE.reset(token)
 
 
 def details_url(comicapi, comicid, rtype, issueid=None, offset=1, arclist=None, comicidlist=None, dateinfo=None):
@@ -274,7 +302,7 @@ def pulldetails(comicid, rtype, issueid=None, offset=1, arclist=None, comicidlis
     PULLURL = details_url(comicapi, comicid, rtype, issueid, offset, arclist, comicidlist, dateinfo)
 
     if runtime.current().config.CV_CACHE_ENABLED and runtime.current().cv_cache:
-        cached_response = runtime.current().cv_cache.get(PULLURL)
+        cached_response = runtime.current().cv_cache.get(PULLURL, not_before=_NOT_BEFORE.get())
         if cached_response:
             logger.fdebug("[CACHE HIT] %s" % rtype)
             try:
@@ -327,6 +355,8 @@ def pulldetails(comicid, rtype, issueid=None, offset=1, arclist=None, comicidlis
             dom = parseString(r.content)
             error = _error_in(dom)
             if error is not None:
+                if _first_text(dom, "status_code") == str(_RATE_LIMITED):
+                    runtime.current().cv_limit_reached_at = time.monotonic()
                 logger.warn("[COMICVINE] ComicVine answered the %s request with an error: %s" % (rtype, error))
                 return
             if cacheable:
@@ -495,7 +525,7 @@ def getComic(
             p_aware = pytz.utc.localize(dtchk1)
             p_start = p_aware.astimezone(p_zone)
 
-            p_now = dtnow.astimezone(p_zone)
+            p_now = pytz.utc.localize(dtnow).astimezone(p_zone)
             dateline_range.append(
                 {
                     "start_date": datetime.datetime.strftime(p_start, "%Y-%m-%d %H:%M:%S"),
@@ -505,8 +535,11 @@ def getComic(
 
         theResults = []
         innerbreak = False
+        complete = True
         for dateline in dateline_range:
             resultlist = pulldetails(None, "db_updater", offset=0, dateinfo=dateline)
+            if not resultlist:
+                return False
 
             totalResults = resultlist["number_of_total_results"]
             logger.fdebug("There are %s total results" % totalResults)
@@ -531,7 +564,8 @@ def getComic(
                 if countResults > 0:
                     offsetcount = countResults
                     resultlist = pulldetails(None, "db_updater", offset=offsetcount, dateinfo=dateline)
-                    if resultlist is False:
+                    if not resultlist:
+                        complete = False
                         logger.info(
                             "reached as far as (%s) of (%s) and CV has returned an error. Stopping here unfortunately..."
                             % (offsetcount, totalResults)
@@ -541,10 +575,15 @@ def getComic(
                 theResults = theResults + resultlist
                 countResults = countResults + 100
 
-            if innerbreak is True:
+            if innerbreak is True or not complete:
                 break
 
-        return {"count": len(theResults), "results": theResults, "totalcount": overallResults}
+        return {
+            "count": len(theResults),
+            "results": theResults,
+            "totalcount": overallResults,
+            "complete": complete,
+        }
 
 
 def GetComicInfo(comicid, dom, safechk=None, series=False):

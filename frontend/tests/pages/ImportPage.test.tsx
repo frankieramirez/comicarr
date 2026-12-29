@@ -3,7 +3,7 @@ import { waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
-import { render, screen } from "../test-utils";
+import { createTestQueryClient, render, screen } from "../test-utils";
 import ImportPage from "@/pages/ImportPage";
 import type { ImportGroup } from "@/types";
 
@@ -479,6 +479,51 @@ describe("ImportPage", () => {
     });
     expect(screen.getByRole("button", { name: "Scan inbox now" })).toBeTruthy();
     expect(screen.getByText("Sources and scans")).toBeTruthy();
+  });
+
+  it("goes back to a page with groups when the last page is empty", async () => {
+    const total = { value: 101 };
+    server.use(
+      http.get("/api/import", ({ request }) => {
+        const offset = Number(new URL(request.url).searchParams.get("offset"));
+        const page = offset / 50 + 1;
+        return HttpResponse.json({
+          imports:
+            offset < total.value
+              ? [
+                  makeGroup({
+                    DynamicName: `folder:page-${page}`,
+                    ComicName: `Series of page ${page}`,
+                  }),
+                ]
+              : [],
+          pagination: {
+            total: total.value,
+            limit: 50,
+            offset,
+            has_more: offset + 50 < total.value,
+          },
+          summary: { group_count: total.value, file_count: total.value },
+        });
+      }),
+    );
+    const user = userEvent.setup();
+    const queryClient = createTestQueryClient();
+    render(<ImportPage />, { queryClient });
+    await screen.findAllByText("Series of page 1");
+    await user.click(screen.getByRole("button", { name: /next/i }));
+    await screen.findAllByText("Series of page 2");
+    await user.click(screen.getByRole("button", { name: /next/i }));
+    await screen.findAllByText("Series of page 3");
+
+    // Its only group was ignored.
+    total.value = 100;
+    await queryClient.invalidateQueries({ queryKey: ["importPending"] });
+
+    expect(
+      (await screen.findAllByText("Series of page 2")).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText("No pending imports")).toBeNull();
   });
 
   it("does not show zero pending counts when pending imports fail to load", async () => {

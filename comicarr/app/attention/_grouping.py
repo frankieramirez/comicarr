@@ -45,8 +45,13 @@ def _group_key(series_identity, reason_token):
     return "%s|%s" % (series_identity, reason_token or "")
 
 
+def _series_name(payload):
+    # A direct download is recorded with its name under "series".
+    return next((name for key in ("comicname", "ComicName", "series") if (name := _text(payload.get(key)))), None)
+
+
 def _series_label(payload, release_key, has_comicid):
-    name = _text(payload.get("comicname")) or _text(payload.get("ComicName"))
+    name = _series_name(payload)
     if name:
         return name
     if has_comicid:
@@ -59,7 +64,7 @@ def _series_label(payload, release_key, has_comicid):
 
 
 def _member_label(row, payload):
-    name = _text(payload.get("comicname")) or _text(payload.get("ComicName"))
+    name = _series_name(payload)
     number = _text(payload.get("issuenumber")) or _text(payload.get("Issue_Number"))
     if name and number:
         return "%s #%s" % (name, number)

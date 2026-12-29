@@ -17,7 +17,9 @@ from types import SimpleNamespace
 import pytest
 
 from comicarr.app.common import solid_rar
+from comicarr.app.core import runtime
 from comicarr.app.downloads.service import check_file_condition
+from comicarr.app.library import getimage
 from comicarr.app.metadata import comicinfo
 
 PAGES = {"page01.jpg": b"one" * 50000, "ComicInfo.xml": b"", "sub/page02.jpg": b"two\r\n", "notes.txt": b"n" * 900}
@@ -47,7 +49,7 @@ class _Archive:
         return self.password
 
     def infolist(self):
-        folder = SimpleNamespace(filename="sub/", is_dir=lambda: True, is_file=lambda: False)
+        folder = SimpleNamespace(filename="sub/", is_dir=lambda: True, isdir=lambda: True, is_file=lambda: False)
         files = [
             SimpleNamespace(
                 filename=name,
@@ -55,6 +57,7 @@ class _Archive:
                 compress_size=len(data),
                 CRC=zlib.crc32(data),
                 is_dir=lambda: False,
+                isdir=lambda: False,
                 is_file=lambda: True,
             )
             for name, data in PAGES.items()
@@ -94,6 +97,25 @@ def tool(monkeypatch, tmp_path):
         return [sys.executable, "-I", "-c", script, str(output)]
 
     monkeypatch.setattr(solid_rar.rarfile, "tool_setup", lambda: SimpleNamespace(open_cmdline=open_cmdline))
+    monkeypatch.setattr(solid_rar.rarfile, "UNAR_TOOL", str(tmp_path / "not-installed"))
+    return state
+
+
+@pytest.fixture
+def unar(monkeypatch, tool, tmp_path):
+    """An installed ``unar``: writes ``unar.output`` and notes its arguments."""
+    state = SimpleNamespace()
+    output, calls, program = tmp_path / "unar-output", tmp_path / "unar-calls", tmp_path / "unar"
+    program.write_text('#!/bin/sh\necho "$@" >> "%s"\ncat "%s"\n' % (calls, output))
+    program.chmod(0o755)
+    monkeypatch.setattr(solid_rar.rarfile, "UNAR_TOOL", str(program))
+
+    def write(data):
+        output.write_bytes(data)
+
+    state.write = write
+    state.calls = lambda: calls.read_text().splitlines() if calls.exists() else []
+    write(RIGHT)
     return state
 
 
@@ -176,3 +198,59 @@ def test_without_a_tool_the_archive_is_read_as_before(archive, cbr, monkeypatch)
 
     assert check_file_condition(str(cbr))["status"] is True
     assert archive.read_alone == list(PAGES)
+
+
+@pytest.mark.parametrize("output", [b"", RIGHT[:-900], b"x" + RIGHT], ids=["nothing", "stops-later", "garbage"])
+def test_a_good_rar_the_first_tool_cannot_read_is_read_with_unar(archive, tool, unar, cbr, output):
+    archive.damaged = tuple(PAGES)
+    tool.output = output
+
+    assert check_file_condition(str(cbr))["status"] is True
+    assert unar.calls() == ["-q -nr -o - %s" % cbr]
+    assert list(_contents(comicinfo.rar_to_cbz(str(cbr))).items()) == list(PAGES.items())
+    assert archive.read_alone == []
+
+
+def test_unar_does_not_run_after_a_tool_that_read_everything(archive, tool, unar, cbr):
+    assert check_file_condition(str(cbr))["status"] is True
+    assert unar.calls() == []
+
+
+def test_unar_runs_once_where_it_is_the_first_choice(archive, tool, unar, cbr, monkeypatch):
+    archive.damaged = tuple(PAGES)
+    unar.write(b"")
+    first = [solid_rar.rarfile.UNAR_TOOL, "first"]
+    monkeypatch.setattr(solid_rar.rarfile, "tool_setup", lambda: SimpleNamespace(open_cmdline=lambda *args: first))
+
+    assert check_file_condition(str(cbr))["status"] is False
+    assert unar.calls() == ["first"]
+
+
+def test_a_rar_neither_tool_can_read_is_reported(archive, tool, unar, cbr):
+    archive.damaged = ("notes.txt",)
+    tool.output = b""
+    unar.write(RIGHT[:-900])
+
+    assert check_file_condition(str(cbr))["quality"] == "Error processing rar compressed file: CRC error."
+    with pytest.raises(comicinfo.CorruptArchive, match="CRC error"):
+        comicinfo.rar_to_cbz(str(cbr))
+    assert cbr.exists()
+
+
+def test_the_cover_of_a_rar_the_first_tool_cannot_read(archive, tool, unar, cbr, monkeypatch):
+    archive.damaged = tuple(PAGES)
+    tool.output = b""
+    archive.getinfo = lambda name: next(m for m in archive.infolist() if m.filename == name)
+    monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(CACHE_DIR=str(cbr.parent)))
+
+    page = getimage.extract_image(str(cbr), single=True, resize=False)["page"]
+
+    assert page == PAGES["page01.jpg"]
+
+
+def test_a_damaged_cover_is_still_an_error(archive, tool, unar, cbr):
+    archive.damaged = tuple(PAGES)
+    tool.output = b""
+    unar.write(b"")
+    with pytest.raises(solid_rar.rarfile.BadRarFile):
+        solid_rar.read_member(archive, str(cbr), archive.infolist()[1])

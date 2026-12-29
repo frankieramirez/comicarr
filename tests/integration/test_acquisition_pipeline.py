@@ -36,7 +36,7 @@ from comicarr.app.core.tables import (
     pipeline_journal,
     snatched,
 )
-from comicarr.app.downloads import handoff, journal, nzbget, postprocessing, recovery
+from comicarr.app.downloads import handoff, journal, nzbget, postprocessing, recovery, sabnzbd
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
 from comicarr.app.manga import add as manga_add
@@ -2031,3 +2031,45 @@ def test_manga_add_failure_is_narrated_in_activity(recorded, monkeypatch):
     assert "MangaDex details fetch failed" in str(event.get("reason_detail"))
     assert any(call["path"] == "/manga/%s" % manga_fake.MISSING_MANGADEX_ID for call in recorded.mangadex.calls)
     assert pipeline.chapters_by_number(missing) == {}
+
+
+def test_a_job_that_waited_out_a_sabnzbd_pause_is_watched_to_its_end(recorded, monkeypatch):
+    """SABnzbd's history does not list a job that still downloads, and that is not a removed job."""
+    from comicarr.app.manga import sync
+
+    with db.get_engine().begin() as conn:
+        series = {"ComicName": pipeline.RECORDED_SERIES, "Status": "Active", "ContentType": "manga"}
+        conn.execute(comics.insert().values(ComicID=MD_COMIC_ID, **series))
+    assert sync.heal_empty_ledgers() == 1
+    pipeline.want_recorded_chapter(MD_COMIC_ID, 3)
+    _response, item = pipeline.send_recorded_chapter(recorded.tmp, MD_COMIC_ID, 3)
+    [nzo_id] = recorded.sab.jobs
+    ctx = runtime.current()
+    monkeypatch.setattr(ctx, "use_sabnzbd", True, raising=False)
+    while not ctx.nzb_queue.empty():
+        ctx.nzb_queue.get_nowait()
+
+    recorded.sab.paused = True
+    assert pipeline.monitor_sab(item)["status"] == "queue_paused"
+    assert ctx.return_nzb_queue.qsize() == 1
+    recorded.sab.paused = False
+    recorded.sab.start(nzo_id)
+    waits = []
+
+    def stopped_within(_seconds):
+        waits.append(1)
+        if len(waits) == 4:
+            name, filename = pipeline.recorded_release(3)
+            archive = pipeline.write_download(recorded.local_complete / recorded.sab.category / name / filename)
+            recorded.sab.complete(nzo_id, str(archive))
+            ctx.nzb_queue.put("exit")
+        assert len(waits) < 50
+        return False
+
+    monkeypatch.setattr(downloads_service, "pacing", SimpleNamespace(stopped_within=stopped_within))
+    monkeypatch.setattr(sabnzbd, "pacing", SimpleNamespace(stopped_within=stopped_within))
+    downloads_service.nzb_monitor(ctx.nzb_queue)
+
+    assert journal.read_one(pipeline.recorded_release_key(MD_COMIC_ID, 3))["stage"] != journal.MANUAL_REVIEW
+    assert pipeline.post_process_next().status == "processed"
+    _assert_chapter_in_library(MD_COMIC_ID, 3)

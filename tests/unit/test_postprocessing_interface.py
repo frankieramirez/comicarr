@@ -569,3 +569,27 @@ def test_recover_move_failure_still_redrives_before_the_bound(monkeypatch, tmp_p
     assert second.action == "post_processing-redrive"
     assert _row(key)["stage"] == journal.POST_PROCESSING
     assert len(calls) == 2
+
+
+def test_a_download_that_matched_no_issue_says_so_once_the_tries_are_spent(monkeypatch, tmp_path):
+    """#1897"""
+    from comicarr.app.acquisition.runs import MAX_RECOVERY_ATTEMPTS
+
+    outcome = {"unmatched": False}
+    monkeypatch.setattr(runtime.current().config, "IGNORE_SEARCH_WORDS", [], raising=False)
+    monkeypatch.setattr(
+        postprocess_pipeline, "process_download", lambda request, *, match, deps: [{"mode": "stop", **outcome}]
+    )
+    for key, unmatched, reason in (
+        ("matched-nothing", True, "no_matching_issue"),
+        ("disk-full", False, "recovery_attempts_exhausted:post_processing"),
+    ):
+        outcome["unmatched"] = unmatched
+        _insert_journal(key, journal.POST_PROCESSING, payload=_stop_payload(tmp_path))
+        for _ in range(MAX_RECOVERY_ATTEMPTS):
+            assert postprocessing.recover(key).status == "processed"
+
+        result = postprocessing.recover(key)
+
+        assert (result.status, result.fail_reason) == ("failed", reason.split(":")[0])
+        assert (_row(key)["stage"], _row(key)["fail_reason"]) == (journal.MANUAL_REVIEW, reason)

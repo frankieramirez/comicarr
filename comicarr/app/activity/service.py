@@ -13,7 +13,8 @@ from comicarr.app.acquisition.models import ItemOutcome
 from comicarr.app.acquisition.runs import RunLedger
 from comicarr.app.activity import queries
 from comicarr.app.activity.producers import emit_search_cancelled
-from comicarr.app.downloads import journal
+from comicarr.app.core import logger
+from comicarr.app.downloads import grabs, journal
 
 
 def get_timeline(limit=None, offset=None, scope_type=None, scope_id=None):
@@ -83,8 +84,6 @@ def cancel_in_flight(kind, item_id=None, release_key=None, actor=None):
                     actor=actor,
                 )
         except Exception as e:
-            from comicarr.app.core import logger
-
             logger.fdebug("[ACTIVITY] search.cancelled emit skipped: %s" % e)
         updated = ledger.get_item_by_id(item["item_id"])
         return {
@@ -114,6 +113,11 @@ def cancel_in_flight(kind, item_id=None, release_key=None, actor=None):
         )
         if not won:
             raise InFlightCancelError("item is no longer in flight", status_code=409)
+        try:
+            grabs.release_stopped(row, payload or {})
+        except Exception as e:
+            # The download is stopped all the same.
+            logger.error("[ACTIVITY] Could not release the issue of the stopped download %s: %s" % (key, e))
         return {
             "ok": True,
             "kind": "journal",

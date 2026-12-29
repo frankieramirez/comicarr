@@ -173,10 +173,12 @@ def _end_loading(comicid):
         return conn.execute(select(comics.c.Status).where(comics.c.ComicID == comicid)).scalar()
 
 
-def _abandon_add(comicid, dbcomic):
+def _abandon_add(comicid, dbcomic, limit_since=None):
     """Undo the ``Loading`` status after ComicVine failed to answer an add or refresh.
 
     ``dbcomic`` is the series row as it was before the run, or None for a new series.
+    With ``limit_since``, nothing is reported when ComicVine's request limit was reached
+    after that ``time.monotonic()`` value: the caller tries again.
     """
     failed_add = dbcomic is None or str(dbcomic.get("ComicName") or "").startswith(("Fetch failed", "Comic ID:"))
     if failed_add:
@@ -192,7 +194,8 @@ def _abandon_add(comicid, dbcomic):
         _end_loading(comicid)
         # Only a new (or still-placeholder) series is a failed add; a
         # failed refresh of a series already in the library is not.
-        emit_add_activity("failed", comicid, reason_detail="Metadata provider fetch failed")
+        if limit_since is None or not cv.limit_reached_since(limit_since):
+            emit_add_activity("failed", comicid, reason_detail="Metadata provider fetch failed")
     return {"status": "incomplete"}
 
 
@@ -247,6 +250,19 @@ def finish_add(comicid):
         rescan.rescan_series(comicid)
 
 
+def _link_manga_files(comicid, added, mismatch):
+    """Link the files the folder of an added manga series already holds. Returns ``added``.
+
+    A refresh, which passes ``mismatch``, rescans the folder itself.
+    """
+    if mismatch is None and added and added.get("status") == "complete":
+        try:
+            rescan.rescan_series(comicid)
+        except Exception as e:
+            logger.error("[ADD-SERIES] Could not read the files in the folder of %s: %s" % (comicid, e))
+    return added
+
+
 def add_comic(
     comicid,
     mismatch=None,
@@ -266,6 +282,7 @@ def add_comic(
     metadata_only=False,
     announce=False,
     finish_later=False,
+    limit_since=None,
 ):
     """Add a series, or read one in the library again.
 
@@ -280,13 +297,15 @@ def add_comic(
 
     provider = series_kind.provider_of(comicid)
     if provider is series_kind.SeriesProvider.MANGADEX:
-        return manga_add.add_mangadex(
+        added = manga_add.add_mangadex(
             comicid, imported=imported, calledfrom=calledfrom, location=location, announce=announce
         )
+        return _link_manga_files(comicid, added, mismatch)
     if provider is series_kind.SeriesProvider.MYANIMELIST:
-        return manga_add.add_myanimelist(
+        added = manga_add.add_myanimelist(
             comicid, imported=imported, calledfrom=calledfrom, location=location, announce=announce
         )
+        return _link_manga_files(comicid, added, mismatch)
 
     from comicarr.app.metadata import metron
 
@@ -386,7 +405,7 @@ def add_comic(
 
     if not comic:
         logger.warn("Error fetching comic. ID for : " + comicid)
-        return _abandon_add(comicid, dbcomic)
+        return _abandon_add(comicid, dbcomic, limit_since)
 
     if comic["ComicName"].startswith("The "):
         sortname = comic["ComicName"][4:]
@@ -438,7 +457,7 @@ def add_comic(
             CV_NoYearGiven = "yes"
             issued = cv.getComic(comicid, "issue")
             if not issued:
-                return _abandon_add(comicid, dbcomic)
+                return _abandon_add(comicid, dbcomic, limit_since)
             SeriesYear = issued["firstdate"][:4]
     else:
         SeriesYear = comic["ComicYear"]
@@ -729,7 +748,7 @@ def add_comic(
         issued = cv.getComic(comicid, "issue")
         if not issued:
             logger.warn("[ADD-SERIES] ComicVine did not return the full issue list for %s" % comic["ComicName"])
-            return _abandon_add(comicid, dbcomic)
+            return _abandon_add(comicid, dbcomic, limit_since)
     logger.info("Successfully retrieved issue details for " + comic["ComicName"])
 
     updateddata = update_issue_data(
@@ -749,7 +768,7 @@ def add_comic(
         logger.warn(
             "Unable to properly retrieve issue details - this is usually due to either irregular issue numbering, or problems with CV"
         )
-        return _abandon_add(comicid, dbcomic)
+        return _abandon_add(comicid, dbcomic, limit_since)
 
     issuedata = updateddata["issuedata"]
     anndata = updateddata["annualchk"]

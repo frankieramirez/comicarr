@@ -10,6 +10,7 @@
 """A library import runs on the mass-add worker and survives a restart."""
 
 import threading
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select, update
@@ -21,9 +22,10 @@ from comicarr.app.activity.service import cancel_in_flight
 from comicarr.app.core import db, runtime
 from comicarr.app.core.context import AppContext
 from comicarr.app.core.db import get_engine, shutdown_engine
-from comicarr.app.core.tables import acquisition_run_items, acquisition_runs, activity_events, metadata
+from comicarr.app.core.tables import acquisition_run_items, acquisition_runs, activity_events, comics, issues, metadata
+from comicarr.app.manga import add as manga_add
 from comicarr.app.series import add as series_add
-from comicarr.app.series import add_workers, comic_add, comicsync, service
+from comicarr.app.series import add_workers, comic_add, comicsync, location, service
 
 
 @pytest.fixture
@@ -374,3 +376,180 @@ def test_an_import_queued_while_the_worker_retires_still_runs(ctx, adds, monkeyp
     _drain(ctx)
 
     assert adds.ran == ["single", "1"]
+
+
+def _import_one(ctx, folder, comicid="1"):
+    ledger = RunLedger()
+    ledger.create_run("run", command_kind="add", trigger="library_import")
+    ledger.accept_series("run", [{**_series(comicid)[0], "folder": str(folder)}])
+    ctx.library_import_open = True
+    add_workers.run_mass_add_queue(ctx.add_list, ctx.issue_watch_list)
+
+
+@pytest.fixture
+def library(ctx, tmp_path):
+    root = tmp_path / "comics"
+    root.mkdir()
+    ctx.config = SimpleNamespace(
+        DESTINATION_DIR=str(root),
+        MANGA_DIR=None,
+        MANGA_DESTINATION_DIR=None,
+        MULTIPLE_DEST_DIRS=None,
+        FOLDER_FORMAT="$Series ($Year)",
+        AUTOWANT_UPCOMING=False,
+        AUTOWANT_ALL=False,
+        CV_ONLY=False,
+        COMIC_COVER_LOCAL=True,
+    )
+    return root
+
+
+def test_an_import_keeps_the_folder_the_scan_found(ctx, library, monkeypatch):
+    folder = library / "Amber Beacon"
+    folder.mkdir()
+    given = []
+    monkeypatch.setattr(
+        comic_add, "add_comic", lambda _id, location=None, **_kw: given.append(location) or {"status": "complete"}
+    )
+
+    _import_one(ctx, folder)
+
+    assert given == [str(folder)]
+
+
+@pytest.mark.parametrize("folder", ["../elsewhere", "Taken/Specials", "Gone", "."])
+def test_a_folder_the_series_cannot_have_leaves_the_choice_to_the_add(ctx, library, monkeypatch, folder):
+    for name in ("../elsewhere", "Taken/Specials"):
+        (library / name).mkdir(parents=True)
+    db.upsert("comics", {"ComicName": "Taken", "ComicLocation": str(library / "Taken")}, {"ComicID": "9"})
+    given = []
+    monkeypatch.setattr(
+        comic_add, "add_comic", lambda _id, location=None, **_kw: given.append(location) or {"status": "complete"}
+    )
+
+    _import_one(ctx, library / folder)
+
+    assert given == [None]
+
+
+@pytest.mark.parametrize("name, custom", [("Amber Beacon (2001)", 0), ("Amber Beacon", 1)])
+def test_only_an_unusual_folder_is_shown_as_custom(ctx, library, monkeypatch, name, custom):
+    folder = library / name
+    folder.mkdir()
+
+    def add(comicid, location=None, **_kw):
+        values = {"ComicName": "Amber Beacon", "ComicYear": "2001", "ComicLocation": location, "dirlocked": 1}
+        db.upsert("comics", values, {"ComicID": comicid})
+        return {"status": "complete"}
+
+    monkeypatch.setattr(comic_add, "add_comic", add)
+    monkeypatch.setattr(
+        location,
+        "default_series_location",
+        lambda row: str(library / ("%s (%s)" % (row["ComicName"], row["ComicYear"]))),
+    )
+
+    _import_one(ctx, folder)
+
+    row = db.select_one(select(comics).where(comics.c.ComicID == "1"))
+    assert (row["dirlocked"], row["ComicLocation"]) == (custom, str(folder))
+
+
+def test_the_files_of_an_imported_manga_are_linked(ctx, library, monkeypatch):
+    folder = library / "Paper Lantern"
+    folder.mkdir()
+    (folder / "Paper Lantern c002.cbz").write_bytes(b"x")
+
+    def add(comicid, location=None, **_kw):
+        db.upsert(
+            "comics",
+            {"ComicName": "Paper Lantern", "ContentType": "manga", "ComicLocation": location},
+            {"ComicID": comicid},
+        )
+        for number in ("1", "2"):
+            db.upsert(
+                "issues",
+                {"ComicID": comicid, "Issue_Number": number, "ChapterNumber": number, "Status": "Wanted"},
+                {"IssueID": "c" + number},
+            )
+        return {"status": "complete", "comicid": comicid}
+
+    monkeypatch.setattr(manga_add, "add_mangadex", add)
+
+    _import_one(ctx, folder, "md-1")
+
+    rows = db.select_all(select(issues).order_by(issues.c.IssueID))
+    assert [(row["Status"], row["Location"]) for row in rows] == [
+        ("Wanted", None),
+        ("Downloaded", "Paper Lantern c002.cbz"),
+    ]
+
+
+class _Clock:
+    """time.monotonic() that only moves when the worker sleeps."""
+
+    def __init__(self, monkeypatch):
+        self.now = 1000.0
+        monkeypatch.setattr(add_workers, "time", self)
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def _refused_add(ctx, comicid):
+    """What add_comic does when ComicVine refuses a request for its limit."""
+
+    def add(limit_since):
+        ctx.cv_limit_reached_at = add_workers.time.monotonic()
+        return comic_add._abandon_add(comicid, None, limit_since)
+
+    return add
+
+
+def test_an_import_waits_for_comicvines_hourly_limit(ctx, monkeypatch):
+    clock = _Clock(monkeypatch)
+    refused_until = clock.now + 1500
+    ran = []
+
+    def add(comicid, limit_since=None, **_kw):
+        ran.append((comicid, clock.now - 1000))
+        if comicid == "2" and clock.now < refused_until:
+            if len(ran) == 2:
+                ctx.add_list.put({"comicid": "single", "comicname": None})
+            return _refused_add(ctx, comicid)(limit_since)
+        return {"status": "complete"}
+
+    monkeypatch.setattr(comic_add, "add_comic", add)
+    _record("1", "2", "3")
+
+    add_workers.run_mass_add_queue(ctx.add_list, ctx.issue_watch_list)
+
+    assert _states() == [("1", "succeeded"), ("2", "succeeded"), ("3", "succeeded")]
+    assert _failures() == []
+    assert [comicid for comicid, _at in ran] == ["1", "2", "single", "2", "2", "2", "3"]
+    # The single add did not wait for the limit, and the import asked every ten minutes.
+    assert ran[2][1] < 60
+    assert [round((b[1] - a[1]) / 600) for a, b in zip(ran[3:5], ran[4:6], strict=True)] == [1, 1]
+
+
+def test_an_import_does_not_wait_forever(ctx, monkeypatch):
+    _Clock(monkeypatch)
+    tries = []
+
+    def add(comicid, limit_since=None, **_kw):
+        tries.append(comicid)
+        if comicid == "1":
+            return _refused_add(ctx, comicid)(limit_since)
+        return {"status": "complete"}
+
+    monkeypatch.setattr(comic_add, "add_comic", add)
+    _record("1", "2")
+
+    add_workers.run_mass_add_queue(ctx.add_list, ctx.issue_watch_list)
+
+    assert tries == ["1"] * 7 + ["2"]
+    assert _states() == [("1", "failed"), ("2", "succeeded")]
+    assert _failures() == [("1", "Metadata provider fetch failed")]

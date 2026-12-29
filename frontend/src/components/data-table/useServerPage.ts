@@ -26,6 +26,14 @@ export function useServerPage(pageSize: number) {
     [],
   );
   const resetPage = useCallback(() => setPage(0), []);
+  /** Back to the last page that has rows, after the ones on this page are gone. */
+  const leaveEmptyPage = useCallback(
+    (total: number) =>
+      setPage((current) =>
+        Math.min(current, Math.max(0, Math.ceil(total / pageSize) - 1)),
+      ),
+    [pageSize],
+  );
 
   return useMemo(
     () => ({
@@ -35,7 +43,8 @@ export function useServerPage(pageSize: number) {
       nextPage,
       prevPage,
       resetPage,
+      leaveEmptyPage,
     }),
-    [page, pageSize, nextPage, prevPage, resetPage],
+    [page, pageSize, nextPage, prevPage, resetPage, leaveEmptyPage],
   );
 }
