@@ -432,17 +432,6 @@ class TestCommonDates:
         result = now()
         assert len(result) == 19  # YYYY-MM-DD HH:MM:SS
 
-    def test_pull_week_follows_the_date(self, monkeypatch):
-        import datetime
-        from types import SimpleNamespace
-
-        from comicarr.app.common import dates
-
-        for day, week in (((2026, 11, 20), ("46", "2026")), ((2027, 1, 4), ("01", "2027"))):
-            clock = SimpleNamespace(date=SimpleNamespace(today=lambda day=day: datetime.date(*day)))
-            monkeypatch.setattr(dates, "datetime", clock)
-            assert dates.pull_week() == week
-
     def test_utctimestamp(self):
         from comicarr.app.common.dates import utctimestamp
 

@@ -30,7 +30,6 @@ import datetime
 from sqlalchemy import and_, case, func, or_, select
 
 from comicarr.app.acquisition.models import ItemOutcome
-from comicarr.app.common.dates import pull_week
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import (
     acquisition_run_items,
@@ -149,7 +148,10 @@ def _library_refresh(since):
 
 
 def _weekly(_since):
-    week, year = pull_week()
+    week = runtime.current().current_weeknumber
+    year = runtime.current().current_year
+    if week in (None, "") or year in (None, ""):
+        return None
     row = db.select_one(
         select(func.count().label("n")).where(
             and_(

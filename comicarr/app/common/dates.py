@@ -24,12 +24,6 @@ def today():
     return datetime.date.isoformat(datetime.date.today())
 
 
-def pull_week():
-    """Return this week's number and year as the pull list counts them."""
-    this_day = datetime.date.today()
-    return this_day.strftime("%U"), this_day.strftime("%Y")
-
-
 def now(format_string=None):
     """Return current datetime as formatted string."""
     if format_string is None:

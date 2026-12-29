@@ -187,7 +187,8 @@ def test_library_refresh_counts_series(health_db):
 
 
 def test_weekly_counts_issues_for_followed_series(health_db, monkeypatch):
-    monkeypatch.setattr(job_results, "pull_week", lambda: ("46", "2026"))
+    monkeypatch.setattr(runtime.current(), "current_weeknumber", 46)
+    monkeypatch.setattr(runtime.current(), "current_year", 2026)
     with health_db.begin() as conn:
         conn.execute(insert(comics).values(ComicID="101", ComicName="Saga"))
         conn.execute(
