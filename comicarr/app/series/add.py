@@ -26,6 +26,13 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from comicarr.app.metadata import cv
+
+# Seconds. A series that is read again uses ComicVine answers up to this old.
+# The refresh worker uses none; the pull list and the Folder Monitor can ask
+# for the same series on every run.
+REREAD_AFTER = 3600
+
 
 def add_series(comic_id: str, *, metadata_only: bool = False, calledfrom: str | None = None) -> Any:
     """Add or update ``comic_id`` now, through ``comic_add.add_comic``.
@@ -72,11 +79,12 @@ def update_issue_data(
     """
     from comicarr.app.series import comic_add
 
-    if serieslast_updated is None:
-        return comic_add.update_issue_data(comic_id, comic_name, calledfrom=calledfrom)
-    return comic_add.update_issue_data(
-        comic_id, comic_name, calledfrom=calledfrom, serieslast_updated=serieslast_updated
-    )
+    with cv.fresh_answers(max_age=REREAD_AFTER):
+        if serieslast_updated is None:
+            return comic_add.update_issue_data(comic_id, comic_name, calledfrom=calledfrom)
+        return comic_add.update_issue_data(
+            comic_id, comic_name, calledfrom=calledfrom, serieslast_updated=serieslast_updated
+        )
 
 
 def reload_series(comic_id: str, mismatch: Any = None, **legacy_kwargs: Any) -> Any:
@@ -88,7 +96,8 @@ def reload_series(comic_id: str, mismatch: Any = None, **legacy_kwargs: Any) -> 
     """
     from comicarr.app.series import comic_add
 
-    return comic_add.add_comic(comic_id, mismatch, **legacy_kwargs)
+    with cv.fresh_answers(max_age=REREAD_AFTER):
+        return comic_add.add_comic(comic_id, mismatch, **legacy_kwargs)
 
 
 def store_issue_rows(issuedata: Any, *, nostatus: Any, serieslast_updated: str | None = None, conn: Any = None) -> Any:

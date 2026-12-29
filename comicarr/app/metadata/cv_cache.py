@@ -95,12 +95,13 @@ class CVCache:
         """
         return hashlib.sha256(url.encode("utf-8")).hexdigest()
 
-    def get(self, url):
+    def get(self, url, not_before=None):
         """
         Retrieve cached response for a URL if not expired.
 
         Args:
             url (str): The API URL
+            not_before (float): Leave out a response cached before this epoch time
 
         Returns:
             bytes: Cached response data, or None if not found or expired
@@ -113,7 +114,7 @@ class CVCache:
                 cursor = conn.cursor()
                 cursor.execute(
                     """
-                    SELECT response_data, expires_at
+                    SELECT response_data, expires_at, cached_at
                     FROM cv_metadata_cache
                     WHERE cache_key = ?
                 """,
@@ -122,7 +123,9 @@ class CVCache:
 
                 row = cursor.fetchone()
                 if row:
-                    response_data, expires_at = row
+                    response_data, expires_at, cached_at = row
+                    if not_before is not None and cached_at < int(not_before):
+                        return None
                     current_time = int(time.time())
 
                     if current_time < expires_at:
