@@ -28,6 +28,7 @@ from operator import itemgetter
 import rarfile
 import requests
 
+from comicarr.app.common.solid_rar import read_member
 from comicarr.app.core import logger, runtime
 
 try:
@@ -120,7 +121,7 @@ def extract_image(location, single=False, imquality=None, comicname=None, resize
                 basename = os.path.basename(infile.filename)
                 if infile.filename == "ComicInfo.xml":
                     logger.fdebug("Extracting ComicInfo.xml to display.")
-                    metadata = location_in.read(infile.filename)
+                    metadata = read_member(location_in, location, infile)
                 filename, extension = os.path.splitext(basename)
                 tmp_infile = re.sub("[^0-9]", "", filename).strip()
                 lenfile = len(infile.filename)
@@ -178,7 +179,7 @@ def extract_image(location, single=False, imquality=None, comicname=None, resize
             ComicImage = local_filename + extension
             try:
                 insidefile = location_in.getinfo(cb_filename)
-                page = location_in.read(insidefile)
+                page = read_member(location_in, location, insidefile)
                 if not resize:
                     return {"page": page}
                 img = Image.open(BytesIO(page))
