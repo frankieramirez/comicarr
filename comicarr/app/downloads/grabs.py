@@ -1,0 +1,125 @@
+#  Copyright (C) 2025–2026 Comicarr contributors
+#
+#  This file is part of Comicarr.
+#
+#  Comicarr is free software: you can redistribute it and/or modify
+#  it under the terms of the GNU General Public License as published by
+#  the Free Software Foundation, either version 3 of the License, or
+#  (at your option) any later version.
+
+"""What the download history says about a grab, and what stopping one does to its issues."""
+
+from __future__ import annotations
+
+from sqlalchemy import select
+
+from comicarr.app.common import dates as common_dates
+from comicarr.app.core import db
+from comicarr.app.core.tables import failed, issues, nzblog, pipeline_journal
+from comicarr.app.downloads import journal
+
+STOPPED = "Stopped"
+STOP_AUDIT_IDENTITY = "user:stopped-download"
+# Anything else was changed by somebody since the grab, or is already in the library.
+_REWANT_FROM_STATUSES = ("Snatched", "Reserved")
+
+
+def _same_source(one, other):
+    """Whether two labels name one indexer. The journal calls every direct download "DDL"."""
+    one, other = journal.normalize_provider(one), journal.normalize_provider(other)
+    return one == other or (one.startswith("ddl") and other.startswith("ddl"))
+
+
+def has_open_grab(issueid, conn=None):
+    """True when a download for the issue is still on its way."""
+    stmt = (
+        select(pipeline_journal.c.release_key)
+        .where(pipeline_journal.c.issueid == str(issueid), pipeline_journal.c.stage.in_(journal.OPEN_STAGES))
+        .limit(1)
+    )
+    if conn is not None:
+        return conn.execute(stmt).first() is not None
+    return db.select_one(stmt) is not None
+
+
+def issues_of_release(release_id, provider, comicid):
+    """Issue ids of a series that the download history has for one release, such as a pack.
+
+    Leaves out an issue that another download is on its way for: the history
+    keeps the row of an earlier release when an issue is grabbed elsewhere.
+    """
+    if release_id in (None, ""):
+        return []
+    logged = db.select_all(select(nzblog).where(nzblog.c.ID == str(release_id)))
+    found = [row["IssueID"] for row in logged if _same_source(row["PROVIDER"], provider)]
+    # Not a join: MySQL refuses to compare columns of tables with different collations.
+    of_series = db.select_all(
+        select(issues.c.IssueID).where(issues.c.IssueID.in_(found), issues.c.ComicID == str(comicid))
+    )
+    return [row["IssueID"] for row in of_series if not has_open_grab(row["IssueID"])]
+
+
+def release_stopped(row, payload):
+    """Let the issues of a stopped download be searched for again (#1899).
+
+    The issue goes back to Wanted, and the release is remembered so that the
+    next automatic search does not take the same one again.
+    """
+    from comicarr.app.downloads.service import reverse_the_pack_snatch
+    from comicarr.app.series import queries as series_queries
+
+    issueid = row.get("issueid") or payload.get("issueid")
+    if issueid in (None, "") or journal.is_synthetic_oneoff(issueid):
+        return
+    issueid = str(issueid)
+    provider = payload.get("provider") or row.get("provider")
+    comicid = payload.get("comicid")
+    logged = None
+    if row.get("stage") != journal.RESERVED:
+        # Until it is accepted, the history still has the grab before this one.
+        found = [
+            grab
+            for grab in db.select_all(select(nzblog).where(nzblog.c.IssueID.in_((issueid, "S" + issueid))))
+            if _same_source(grab["PROVIDER"], provider)
+        ]
+        logged = found[0] if len(found) == 1 else None
+    release_id = (logged or {}).get("ID")
+    name = row.get("nzbname") or payload.get("nzbname") or (logged or {}).get("NZBName")
+    if name or release_id:
+        db.upsert(
+            "failed",
+            {
+                "Status": STOPPED,
+                "ComicName": payload.get("comicname") or payload.get("series"),
+                "Issue_Number": payload.get("issuenumber"),
+                "IssueID": issueid,
+                "ComicID": comicid,
+                "DateFailed": common_dates.now(),
+            },
+            {"ID": str(release_id or ""), "Provider": str(provider or ""), "NZBName": str(name or "")},
+        )
+    if has_open_grab(issueid):
+        return
+    series_queries.update_obligation_intent(
+        issueid,
+        STOP_AUDIT_IDENTITY,
+        intent="wanted",
+        entity_type=series_queries.normalize_obligation_entity_type(payload.get("mode")),
+        only_from_status=_REWANT_FROM_STATUSES,
+    )
+    others = set(issues_of_release(release_id, provider, comicid)) - {issueid}
+    if others:
+        # A pack: the rest is treated as when a pack fails.
+        reverse_the_pack_snatch(release_id, comicid, provider=provider)
+
+
+def was_stopped(issueid, provider, release_id, name):
+    """True when somebody pressed Stop on this release of the issue."""
+    if issueid in (None, ""):
+        return False
+    stmt = select(failed).where(failed.c.IssueID == str(issueid), failed.c.Status == STOPPED)
+    return any(
+        _same_source(row["Provider"], provider)
+        and ((row["ID"] and row["ID"] == str(release_id)) or (row["NZBName"] and row["NZBName"] == name))
+        for row in db.select_all(stmt)
+    )

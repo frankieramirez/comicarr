@@ -63,7 +63,7 @@ from comicarr.app.core.tables import (
     storyarcs,
     weekly,
 )
-from comicarr.app.downloads import failed, getcomics, handoff, nzbget, sabnzbd, snatch_record, snatch_script
+from comicarr.app.downloads import failed, getcomics, grabs, handoff, nzbget, sabnzbd, snatch_record, snatch_script
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.ddl import external_server as exs
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
@@ -3231,6 +3231,11 @@ def searcher(
             logger.info("Found %s (%s) #%s using %s" % (ComicName, comyear, IssueNumber, tmpprov))
 
     logger.fdebug("link given by: %s" % nzbprov)
+
+    # Interactive Search may still take it: that is somebody's own choice.
+    if not comicinfo[0].get("manual_grab") and grabs.was_stopped(journal_issueid, tmpprov, nzbid, nzbname):
+        logger.info("[%s] Skipping %s: its download was stopped under Activity." % (tmpprov, nzbname))
+        return "downloadchk-fail"
 
     if runtime.current().config.FAILED_DOWNLOAD_HANDLING:
         logger.info("nzbid: %s" % nzbid)

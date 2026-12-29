@@ -228,6 +228,19 @@ class FailedProcessor(object):
             stmt = stmt.where(nzblog.c.IssueID == str(self.issueid))
         return db.select_one(stmt)
 
+    def _history_row_of_issue(self):
+        """The one download history row that this issue has for this grab, whatever the file is called, or None."""
+        from comicarr.app.downloads.journal import normalize_provider
+
+        if not self.issueid:
+            return None
+        rows = db.select_all(select(nzblog).where(nzblog.c.IssueID == str(self.issueid)))
+        if self.prov:
+            rows = [row for row in rows if normalize_provider(row["PROVIDER"]) == normalize_provider(self.prov)]
+        if self.id:
+            rows = [row for row in rows if row["ID"] == self.id]
+        return rows[0] if len(rows) == 1 and rows[0]["NZBName"] else None
+
     def Process(self):
         module = "[FAILED-DOWNLOAD]"
 
@@ -259,6 +272,11 @@ class FailedProcessor(object):
                 self._log("trying again with this nzbname: " + str(nzbname))
                 logger.fdebug(module + " Trying to locate nzbfile again with nzbname of : " + str(nzbname))
                 nzbiss = self._history_row(nzbname)
+                if nzbiss is None:
+                    # The file in a download is often not called like the release (#1898).
+                    nzbiss = self._history_row_of_issue()
+                    if nzbiss is not None:
+                        nzbname = nzbiss["NZBName"]
                 if nzbiss is None:
                     logger.error(module + " Unable to locate downloaded file to rename. PostProcessing aborted.")
                     self._log("Unable to locate downloaded file to rename. PostProcessing aborted.")
