@@ -9,7 +9,11 @@
 
 """Tests for comicarr.app.ai.client."""
 
+import subprocess
+import sys
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 
 class _MockConfig:
@@ -22,8 +26,8 @@ class _MockConfig:
 
 
 class TestCreateAiClients:
-    @patch("comicarr.app.ai.client.OpenAI")
-    @patch("comicarr.app.ai.client.AsyncOpenAI")
+    @patch("openai.OpenAI")
+    @patch("openai.AsyncOpenAI")
     def test_valid_config_returns_clients(self, mock_async, mock_sync):
         mock_sync.return_value = MagicMock()
         mock_async.return_value = MagicMock()
@@ -108,8 +112,8 @@ class TestCreateAiClients:
         assert sync_client is None
         assert async_client is None
 
-    @patch("comicarr.app.ai.client.OpenAI")
-    @patch("comicarr.app.ai.client.AsyncOpenAI")
+    @patch("openai.OpenAI")
+    @patch("openai.AsyncOpenAI")
     def test_https_non_local_accepted(self, mock_async, mock_sync):
         mock_sync.return_value = MagicMock()
         mock_async.return_value = MagicMock()
@@ -125,8 +129,8 @@ class TestCreateAiClients:
         assert sync_client is not None
         assert async_client is not None
 
-    @patch("comicarr.app.ai.client.OpenAI")
-    @patch("comicarr.app.ai.client.AsyncOpenAI")
+    @patch("openai.OpenAI")
+    @patch("openai.AsyncOpenAI")
     def test_http_localhost_accepted(self, mock_async, mock_sync):
         mock_sync.return_value = MagicMock()
         mock_async.return_value = MagicMock()
@@ -141,3 +145,31 @@ class TestCreateAiClients:
         sync_client, async_client = create_ai_clients(config)
         assert sync_client is not None
         assert async_client is not None
+
+
+def test_asking_whether_ai_is_set_up_does_not_load_the_library():
+    """The dashboard asks this after every start, and the library takes a second of CPU time."""
+    code = """
+import sys
+from types import SimpleNamespace
+from comicarr.app.ai import service
+from comicarr.app.ai.client import create_ai_clients
+
+off = SimpleNamespace(config=None, ai_circuit_breaker=None, ai_rate_limiter=None)
+service.get_ai_runtime = lambda: off
+service.ai_queries.get_active_series_count = lambda: 0
+assert service.get_ai_status()["configured"] is False
+assert create_ai_clients(None) == (None, None)
+assert "openai" not in sys.modules
+"""
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_missing_library_is_not_reported_as_wrong_settings(monkeypatch):
+    from comicarr.app.ai.client import create_ai_clients
+
+    monkeypatch.setitem(sys.modules, "openai", None)
+    config = _MockConfig(AI_BASE_URL="https://ai.example/v1", AI_API_KEY="k", AI_MODEL="m")
+    with pytest.raises(ImportError):
+        create_ai_clients(config)

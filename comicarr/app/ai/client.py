@@ -17,8 +17,6 @@ Validates configuration before constructing clients:
 
 from urllib.parse import urlparse
 
-from openai import AsyncOpenAI, OpenAI
-
 from comicarr.app.core import logger
 
 
@@ -65,6 +63,9 @@ def create_ai_clients(config):
     if api_key.startswith("gAAAAA"):
         logger.error("[AI-CLIENT] AI_API_KEY appears to be an undecrypted Fernet token — skipping")
         return (None, None)
+
+    # Loading the library takes a second of CPU time, and every page asks whether AI is set up.
+    from openai import AsyncOpenAI, OpenAI
 
     try:
         sync_client = OpenAI(base_url=base_url, api_key=api_key)

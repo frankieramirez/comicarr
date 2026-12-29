@@ -80,7 +80,7 @@ def _config(url, key=None):
 @pytest.mark.parametrize("url", ["http://localhost:11434/v1", "http://192.168.0.2:11434/v1", "http://10.0.0.2/v1"])
 def test_a_server_on_the_local_network_needs_no_key(url):
     assert is_configured(_config(url))
-    with patch("comicarr.app.ai.client.OpenAI") as sync, patch("comicarr.app.ai.client.AsyncOpenAI"):
+    with patch("openai.OpenAI") as sync, patch("openai.AsyncOpenAI"):
         client, _ = create_ai_clients(_config(url))
     assert client is sync.return_value
     assert sync.call_args.kwargs["api_key"]
