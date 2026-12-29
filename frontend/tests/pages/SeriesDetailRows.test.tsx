@@ -145,6 +145,128 @@ describe("series issue rows", { timeout: 20_000 }, () => {
     expect(rowRenders).toHaveBeenCalledTimes(1);
   });
 
+  /** Story issues whose status saves wait until `answer` settles them. */
+  function serveHeldSaves(count: number) {
+    let issues = makeIssues(count);
+    serveSeries(issues);
+    const answers = new Map<string, (saved: boolean) => void>();
+    server.use(
+      http.put("/api/series/issues/:id/status", async ({ params }) => {
+        const id = String(params.id);
+        const saved = await new Promise<boolean>((resolve) =>
+          answers.set(id, resolve),
+        );
+        if (!saved) {
+          return HttpResponse.json({ detail: "No room" }, { status: 500 });
+        }
+        issues = issues.map((issue) =>
+          issue.id === id ? { ...issue, monitored: true } : issue,
+        );
+        serveSeries(issues);
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    return async (id: string, saved = true) => {
+      await waitFor(() => expect(answers.has(id)).toBe(true));
+      answers.get(id)?.(saved);
+    };
+  }
+
+  const want = (name: string) =>
+    screen.queryByRole("button", { name: `Want ${name}` });
+  const statusOf = (name: string) =>
+    screen.getByRole("button", {
+      name: new RegExp(`, Change status for ${name}$`),
+    });
+
+  it("shows one new status at once, in one row, and leaves the others usable", async () => {
+    const answer = serveHeldSaves(60);
+    await openSeries();
+    const user = userEvent.setup();
+
+    rowRenders.mockClear();
+    await user.click(want("Story 2")!);
+
+    expect(statusOf("Story 2").getAttribute("aria-label")).toMatch(/^Wanted,/);
+    expect(statusOf("Story 2").getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(statusOf("Story 2"));
+    expect(statusOf("Story 3").getAttribute("aria-disabled")).toBeNull();
+    expect(want("Story 3")!.hasAttribute("disabled")).toBe(false);
+    expect(rowRenders).toHaveBeenCalledTimes(1);
+
+    // A row that is being saved takes no second change.
+    await user.click(statusOf("Story 2"));
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    await answer("Story-2");
+    await screen.findByRole("button", { name: /^Not wanted 44/ });
+    await waitFor(() =>
+      expect(statusOf("Story 2").getAttribute("aria-disabled")).toBeNull(),
+    );
+    expect(document.activeElement).toBe(statusOf("Story 2"));
+    expect(rowRenders.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
+  it("keeps an unsaved status through a refetch and takes it back when the save fails", async () => {
+    const answer = serveHeldSaves(60);
+    await openSeries();
+    const user = userEvent.setup();
+    await user.click(want("Story 2")!);
+    await user.click(want("Story 3")!);
+
+    // The later save ends first, and its refetch still has the old Story 2.
+    await answer("Story-3");
+    await screen.findByRole("button", { name: /^Not wanted 44/ });
+    await waitFor(() =>
+      expect(statusOf("Story 3").getAttribute("aria-disabled")).toBeNull(),
+    );
+    expect(statusOf("Story 2").getAttribute("aria-label")).toMatch(/^Wanted,/);
+    expect(statusOf("Story 2").getAttribute("aria-disabled")).toBe("true");
+
+    await answer("Story-2", false);
+    await waitFor(() => expect(want("Story 2")).not.toBeNull());
+    expect(want("Story 3")).toBeNull();
+    expect(
+      await screen.findByText("Failed to update status: No room"),
+    ).toBeTruthy();
+  });
+
+  it("reports every failed save, not only the last one", async () => {
+    const answer = serveHeldSaves(60);
+    await openSeries();
+    const user = userEvent.setup();
+    await user.click(want("Story 2")!);
+    await user.click(want("Story 3")!);
+
+    await answer("Story-2", false);
+    expect(
+      await screen.findByText("Failed to update status: No room"),
+    ).toBeTruthy();
+    await answer("Story-3");
+    await screen.findByRole("button", { name: /^Not wanted 44/ });
+  });
+
+  it("keeps a filtered row until its change is saved, with bulk changes waiting", async () => {
+    const answer = serveHeldSaves(60);
+    await openSeries();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^Not wanted 45/ }));
+    await user.click(screen.getByRole("checkbox", { name: "Select Story 3" }));
+    await user.click(want("Story 2")!);
+
+    expect(screen.getByRole("link", { name: "Story 2" })).toBeTruthy();
+    const bulk = screen.getByRole("button", {
+      name: "Set status on selected issues",
+    });
+    expect(bulk.hasAttribute("disabled")).toBe(true);
+
+    await answer("Story-2");
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: "Story 2" })).toBeNull(),
+    );
+    await waitFor(() => expect(bulk.hasAttribute("disabled")).toBe(false));
+  });
+
   it("shows the first rows of a long series at once and adds every other row", async () => {
     const issues = makeIssues(240);
     serveSeries(issues);

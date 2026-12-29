@@ -46,7 +46,6 @@ export interface IssueRowContext {
   /** The manga view names each chapter's volume where a comic shows its arc. */
   showVolume: boolean;
   canSearch: boolean;
-  statusPending: boolean;
   bulkPending: boolean;
   onToggle: (rowKey: string) => void;
   onSetStatus: (issue: Issue, status: SettableIssueStatus) => void;
@@ -60,6 +59,8 @@ export interface IssueRowContext {
 interface IssueRowProps extends IssueRowContext {
   issue: Issue;
   selected: boolean;
+  /** The status being saved for this issue, shown before the answer is here. */
+  pendingStatus: SettableIssueStatus | undefined;
   /** Print copies on the shelf; null when issues have no shelf control. */
   shelfCount: number | null;
 }
@@ -104,7 +105,7 @@ const IssueCells = memo(function IssueCells({
   isManga,
   showVolume,
   canSearch,
-  statusPending,
+  pendingStatus,
   bulkPending,
   onSetStatus,
   onOpenShelf,
@@ -163,9 +164,10 @@ const IssueCells = memo(function IssueCells({
         data-grid-status=""
       >
         <IssueStatusMenu
-          current={status}
+          current={pendingStatus ?? status}
           label={t`Change status for ${rowLabel}`}
-          disabled={!issueId || statusPending || bulkPending}
+          disabled={!issueId || bulkPending}
+          saving={pendingStatus !== undefined}
           onSelect={(next) => onSetStatus(issue, next)}
         />
         {shelfCount !== null && issueId ? (
@@ -183,13 +185,19 @@ const IssueCells = memo(function IssueCells({
             }
           />
         ) : null}
-        {isIssueNotWanted(issue) && issueId && (
+        {isIssueNotWanted(issue) && !pendingStatus && issueId && (
           <button
             type="button"
             className="rounded-control px-1.5 text-[12px] text-foreground-2 underline-offset-2 opacity-0 transition-opacity hover:text-foreground hover:underline focus-visible:opacity-100 group-hover/row:opacity-100 max-md:opacity-100"
             aria-label={t`Want ${rowLabel}`}
-            disabled={statusPending || bulkPending}
-            onClick={() => onSetStatus(issue, "Wanted")}
+            disabled={bulkPending}
+            onClick={(event) => {
+              // This button goes away. The status menu beside it takes focus.
+              event.currentTarget.parentElement
+                ?.querySelector("button")
+                ?.focus({ preventScroll: true });
+              onSetStatus(issue, "Wanted");
+            }}
           >
             <Trans>Want</Trans>
           </button>

@@ -82,6 +82,7 @@ import {
   useSearchMissingPreview,
   useSearchRun,
   useSeriesDetail,
+  usePendingIssueStatuses,
   useSetIssueStatus,
   useUpdateSeriesSearchSettings,
   useUpdateSeriesContentKind,
@@ -315,7 +316,23 @@ export default function SeriesDetailPage() {
   const retrySearchRun = useRetrySearchRun();
   const searchSettingsMutation = useUpdateSeriesSearchSettings();
   const contentKindMutation = useUpdateSeriesContentKind();
-  const setIssueStatus = useSetIssueStatus();
+  const savingStatuses = usePendingIssueStatuses();
+  const pendingStatuses = useMemo(
+    () =>
+      new Map(
+        savingStatuses.flatMap((change) =>
+          change
+            ? [
+                [
+                  issueRowKey({ id: change.issueId, annual: change.annual }),
+                  change.status,
+                ] as const,
+              ]
+            : [],
+        ),
+      ),
+    [savingStatuses],
+  );
   const bulkSetIssueStatus = useBulkSetIssueStatus();
   const { startReview, reviewSheetProps } = useInteractiveReview();
   const searchBlocker = useSearchBlockers().blockers[0];
@@ -415,21 +432,21 @@ export default function SeriesDetailPage() {
     [bulkPending],
   );
 
-  const mutateIssueStatus = setIssueStatus.mutate;
+  const { mutateAsync: mutateIssueStatus } = useSetIssueStatus();
   const handleIssueStatusSelect = useCallback(
     (issue: Issue, status: SettableIssueStatus) => {
       const issueId = issue.id ?? issue.IssueID;
       if (!issueId || bulkPending) return;
-      mutateIssueStatus(
-        { issueId: String(issueId), annual: Boolean(issue.annual), status },
-        {
-          onError: (statusError) =>
-            addToast({
-              type: "error",
-              title: t`Error`,
-              description: t`Failed to update status: ${ph({ message: statusError.message })}`,
-            }),
-        },
+      mutateIssueStatus({
+        issueId: String(issueId),
+        annual: Boolean(issue.annual),
+        status,
+      }).catch((statusError: Error) =>
+        addToast({
+          type: "error",
+          title: t`Error`,
+          description: t`Failed to update status: ${ph({ message: statusError.message })}`,
+        }),
       );
     },
     [addToast, bulkPending, mutateIssueStatus],
@@ -720,7 +737,7 @@ export default function SeriesDetailPage() {
   const handleBulkSetStatus = async (status: SettableIssueStatus) => {
     if (
       bulkSetIssueStatus.isPending ||
-      setIssueStatus.isPending ||
+      savingStatuses.length > 0 ||
       selectedTargets.length === 0
     )
       return;
@@ -1215,7 +1232,7 @@ export default function SeriesDetailPage() {
                 </span>
                 <IssueStatusMenu
                   disabled={
-                    bulkSetIssueStatus.isPending || setIssueStatus.isPending
+                    bulkSetIssueStatus.isPending || savingStatuses.length > 0
                   }
                   trigger={
                     <Button
@@ -1332,6 +1349,7 @@ export default function SeriesDetailPage() {
                     key={comicId}
                     issues={filteredIssues}
                     selectedRows={selectedRows}
+                    pendingStatuses={pendingStatuses}
                     shelfCount={shelfOnIssues ? shelfCount : null}
                     row={{
                       comicId: comicId ?? "",
@@ -1339,7 +1357,6 @@ export default function SeriesDetailPage() {
                       isManga,
                       showVolume: Boolean(mangaView),
                       canSearch: !searchBlocker,
-                      statusPending: setIssueStatus.isPending,
                       bulkPending,
                       onToggle: toggleRowSelected,
                       onSetStatus: handleIssueStatusSelect,

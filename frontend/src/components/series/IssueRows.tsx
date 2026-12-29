@@ -1,7 +1,7 @@
 import { startTransition, useDeferredValue, useEffect, useState } from "react";
 import IssueRow, { type IssueRowContext } from "@/components/series/IssueRow";
 import { issueRowKey } from "@/lib/issueLedger";
-import type { Issue } from "@/types";
+import type { Issue, SettableIssueStatus } from "@/types";
 
 /** More rows than a tall screen shows, and few enough to add without a pause. */
 const CHUNK_ROWS = 100;
@@ -9,6 +9,7 @@ const CHUNK_ROWS = 100;
 interface IssueRowsProps {
   issues: Issue[];
   selectedRows: ReadonlySet<string>;
+  pendingStatuses: ReadonlyMap<string, SettableIssueStatus>;
   shelfCount: ((issue: Issue) => number) | null;
   row: IssueRowContext;
 }
@@ -22,6 +23,7 @@ interface IssueRowsProps {
 export default function IssueRows({
   issues,
   selectedRows,
+  pendingStatuses,
   shelfCount,
   row,
 }: IssueRowsProps) {
@@ -45,6 +47,7 @@ export default function IssueRows({
         {...row}
         issue={issue}
         selected={shownSelection.has(key)}
+        pendingStatus={pendingStatuses.get(key)}
         shelfCount={shelfCount ? shelfCount(issue) : null}
       />
     );

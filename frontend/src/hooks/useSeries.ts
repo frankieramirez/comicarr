@@ -1,6 +1,7 @@
 import {
   useQuery,
   useMutation,
+  useMutationState,
   useQueryClient,
   type QueryClient,
   type UseQueryResult,
@@ -510,18 +511,24 @@ function issueStatusBody(
   };
 }
 
+type SetIssueStatusInput = IssueStatusTarget & { status: SettableIssueStatus };
+
+const SET_ISSUE_STATUS = ["set-issue-status"];
+
 /**
  * Set one issue or annual's status (Wanted / Skipped / Ignored / Archived)
- * without triggering a search.
+ * without triggering a search. A change is pending until the open series shows
+ * the saved answer.
  */
 export function useSetIssueStatus(): UseMutationResult<
   unknown,
   Error,
-  IssueStatusTarget & { status: SettableIssueStatus }
+  SetIssueStatusInput
 > {
   const queryClient = useQueryClient();
 
   return useMutation({
+    mutationKey: SET_ISSUE_STATUS,
     mutationFn: ({ status, ...target }) =>
       apiRequest(
         "PUT",
@@ -529,12 +536,21 @@ export function useSetIssueStatus(): UseMutationResult<
         issueStatusBody(target.annual, status),
       ),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["series"] });
       queryClient.invalidateQueries({ queryKey: ["issue-detail"] });
       queryClient.invalidateQueries({ queryKey: ["wanted"] });
       queryClient.invalidateQueries({ queryKey: ["upcoming"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard", "upcoming"] });
+      return queryClient.invalidateQueries({ queryKey: ["series"] });
     },
+  });
+}
+
+/** The status changes still being saved, oldest first. */
+export function usePendingIssueStatuses(): (SetIssueStatusInput | undefined)[] {
+  return useMutationState({
+    filters: { mutationKey: SET_ISSUE_STATUS, status: "pending" },
+    select: (mutation) =>
+      mutation.state.variables as SetIssueStatusInput | undefined,
   });
 }
 
