@@ -67,6 +67,7 @@ describe("Wanted by series", () => {
             total: 251,
             indexers: 0,
             new_issue_days: 30,
+            older_search_days: 7,
             search_interval_minutes: 1440,
             next_pass_at: null,
           },

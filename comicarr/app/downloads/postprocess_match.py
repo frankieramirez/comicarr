@@ -1392,9 +1392,8 @@ def match_folder(
                                             else:
                                                 tmp_weeknumber = int(test["weeknumber"])
                                                 tmp_weekyear = int(test["year"])
-                                                if (
-                                                    tmp_weekyear == int(runtime.current().current_year)
-                                                ) and tmp_weeknumber + 2 >= int(runtime.current().current_weeknumber):
+                                                this_week, this_year = map(int, common_dates.pull_week())
+                                                if tmp_weekyear == this_year and tmp_weeknumber + 2 >= this_week:
                                                     logger.fdebug(
                                                         "%s %s should have current weekly data if this was an ongoing publication."
                                                         % (watchmatch["series_name"], watchmatch["justthedigits"])

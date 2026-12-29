@@ -129,8 +129,7 @@ clients, DDL and folder-cache state, import progress, first-run secrets, and
 the lifecycle and acquisition gate state (`signal`, `started`, `start_up`,
 `db_empty`, `acquisition_*`, `migration_*`), and the download-client route
 flags (`use_*`) and the search, pull-list and provider state (`keys_32p`,
-`search_tier_date`, `pull*`, `current_weeknumber`, `current_year`, `reqs`,
-`db_backfill`), and maintenance-mode progress (`maintenance`,
+`pull*`, `reqs`, `db_backfill`), and maintenance-mode progress (`maintenance`,
 `maintenance_update`, `maintenance_db_*`), and process and command-line state
 (`full_path`, `args`, `config_file`, `daemon`, `pidfile`, `createpid`,
 `sys_encoding`, `os_detect`, `user_agent`, `umask`), and logging state

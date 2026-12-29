@@ -2097,6 +2097,7 @@ export function mockApiResponse(
         finishes_in_hours: Math.round((waiting / perHour) * 10) / 10,
         next_pass_at: new Date(Date.now() + 18 * 60_000).toISOString(),
         new_issue_days: 14,
+        older_search_days: 7,
         search_interval_minutes: 1440,
         next_search_at: new Date(Date.now() + 6 * 3_600_000).toISOString(),
         indexers: 13,

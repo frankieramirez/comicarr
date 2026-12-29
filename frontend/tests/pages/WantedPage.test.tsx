@@ -25,6 +25,7 @@ function renderWantedWithForceResult(result: Record<string, unknown>) {
           finishes_in_hours: 0.1,
           next_pass_at: null,
           new_issue_days: 14,
+          older_search_days: 7,
           search_interval_minutes: 1440,
           next_search_at: null,
           indexers: 2,

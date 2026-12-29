@@ -636,6 +636,17 @@ class RunLedger:
         with self.engine.connect() as conn:
             return {tuple(row) for row in conn.execute(stmt)}
 
+    def latest_item_ids(self, command_kind):
+        """The newest ``item_id`` of every ``(entity_type, entity_id)``; a higher one was accepted later."""
+        row = acquisition_run_items.c
+        stmt = (
+            select(row.entity_type, row.entity_id, func.max(row.item_id))
+            .where(row.command_kind == str(command_kind).strip().lower())
+            .group_by(row.entity_type, row.entity_id)
+        )
+        with self.engine.connect() as conn:
+            return {(entity_type, entity_id): item_id for entity_type, entity_id, item_id in conn.execute(stmt)}
+
     def claim_recovery(self, item):
         """Count one crash-recovery re-drive, or reap the item if it is spent.
 

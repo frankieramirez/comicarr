@@ -657,7 +657,7 @@ def pullit(forcecheck=None, weeknumber=None, year=None):
                     "COMICID": None,
                     "DYNAMICNAME": dynamic_name,
                     "WEEKNUMBER": int(weeknumber),
-                    "YEAR": runtime.current().current_year,
+                    "YEAR": common_dates.pull_week()[1],
                 }
                 db.upsert("weekly", newValueDict, controlValueDict)
             except Exception:
@@ -994,14 +994,15 @@ def pullitcheck(comic1off_name=None, comic1off_id=None, forcecheck=None, futurep
                                     cstatusid = None
                                     cstatus = None
 
+                                this_week, this_year = common_dates.pull_week()
                                 if date_downloaded is None:
                                     watchlist_match.weekly_update(
                                         ComicName=week["COMIC"],
                                         IssueNumber=ComicIssue,
                                         CStatus=cstatus,
                                         CID=cstatusid,
-                                        weeknumber=runtime.current().current_weeknumber,
-                                        year=runtime.current().current_year,
+                                        weeknumber=this_week,
+                                        year=this_year,
                                         altissuenumber=altissuenum,
                                     )
                                 else:
@@ -1010,8 +1011,8 @@ def pullitcheck(comic1off_name=None, comic1off_id=None, forcecheck=None, futurep
                                         IssueNumber=ComicIssue,
                                         CStatus=date_downloaded,
                                         CID=cstatusid,
-                                        weeknumber=runtime.current().current_weeknumber,
-                                        year=runtime.current().current_year,
+                                        weeknumber=this_week,
+                                        year=this_year,
                                         altissuenumber=altissuenum,
                                     )
                         break
@@ -1329,9 +1330,6 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
                                     continue
 
                     logger.fdebug("Watchlist hit for : " + week["ComicName"] + " #: " + str(week["issue"]))
-                    if runtime.current().current_weeknumber is None:
-                        runtime.current().current_weeknumber = todaydate.strftime("%U")
-
                     statusupdate = watchlist_match.upcoming_update(
                         ComicID=comicid,
                         ComicName=comicname,

@@ -79,6 +79,8 @@ from comicarr.app.search.backlog import (
     PASS_RSS_WANTED,
     PassBudget,
     is_recent_release,
+    new_issue_cutoff,
+    older_searches_due,
     release_pass,
     try_acquire_pass,
 )
@@ -2275,6 +2277,9 @@ def searchforissue(
                     )
 
                 run_commands = []
+                first_new_day = new_issue_cutoff()
+                older_commands = []
+                older_waiting = 0
                 waiting = set()
                 already_waiting = 0
                 if rsschecker is None and acquisition_run_id is None:
@@ -2437,18 +2442,18 @@ def searchforissue(
                         else:
                             DateAdded = result["DateAdded"]
 
-                        if rsschecker is None and (
-                            DateAdded >= runtime.current().search_tier_date or acquisition_run_id is not None
-                        ):
+                        if rsschecker is None:
+                            older = acquisition_run_id is None and DateAdded < first_new_day
                             logger.fdebug(
-                                "[TIER1] Adding: %s #%s [ComicID:%s / IssueiD: %s][ %s >= %s]"
+                                "[%s] %s #%s [ComicID:%s / IssueiD: %s][%s, new since %s]"
                                 % (
+                                    "TIER2" if older else "TIER1",
                                     comicname,
                                     result["Issue_Number"],
                                     result["ComicID"],
                                     result["IssueID"],
                                     DateAdded,
-                                    runtime.current().search_tier_date,
+                                    first_new_day,
                                 )
                             )
                             from comicarr.app.search.commands import SearchCommand
@@ -2468,10 +2473,11 @@ def searchforissue(
                             command = SearchCommand.from_mapping(search_values)
                             if (command.entity_type, command.issueid) in waiting:
                                 already_waiting += 1
+                                older_waiting += older
                             else:
-                                run_commands.append(command)
+                                (older_commands if older else run_commands).append(command)
                             continue
-                        elif rsschecker:
+                        else:
                             if not [x for x in rss_queue if result["IssueID"] == x[8]]:
                                 sqlquery_name = re.sub(r"[\:\-]", "%", comic["ComicName"]).strip()
                                 rss_queue.append(
@@ -2501,12 +2507,6 @@ def searchforissue(
                                         ignore_booktype,
                                     )
                                 )
-                        else:
-                            logger.fdebug(
-                                "[TIER2] %s #%s [%s < %s]"
-                                % (comicname, result["Issue_Number"], DateAdded, runtime.current().search_tier_date)
-                            )
-                            continue
 
                     except Exception as err:
                         error_count += 1
@@ -2539,6 +2539,13 @@ def searchforissue(
                         logger.exception(tracebackline)
                         continue
 
+                if older_commands:
+                    # Behind the new ones, which must not wait for them.
+                    turn = older_searches_due(older_commands, older_waiting)
+                    logger.info(
+                        "%s of %s older Wanted item(s) get a search this time" % (len(turn), len(older_commands))
+                    )
+                    run_commands += turn
                 if run_commands:
                     refused = _queue_run_commands(
                         run_commands, acquisition_run_id or str(uuid.uuid4()), acquisition_trigger

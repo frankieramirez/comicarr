@@ -422,3 +422,21 @@ def test_one_unreadable_pull_row_is_logged_and_the_rest_still_match(pull_db, mon
         ("9", None, None, None),
     ]
     assert _issue_status() == "Wanted"
+
+
+def test_a_new_series_is_matched_against_the_week_it_is_added_in(monkeypatch):
+    from types import SimpleNamespace
+
+    from comicarr.app.weekly import pull
+
+    monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(ALT_PULL=2), raising=False)
+    monkeypatch.setattr(runtime.current(), "pullbyfile", False)
+    check = MagicMock()
+    monkeypatch.setattr(weeklypull, "new_pullcheck", check)
+    for week in ("46", "2026"), ("47", "2026"):
+        monkeypatch.setattr(pull, "pull_week", lambda week=week: week)
+        pull.match_new_series("Saga", "101")
+    assert [(c.kwargs["weeknumber"], c.kwargs["pullyear"]) for c in check.call_args_list] == [
+        ("46", "2026"),
+        ("47", "2026"),
+    ]
