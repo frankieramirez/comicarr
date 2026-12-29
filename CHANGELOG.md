@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.68.1
+
+### Patch Changes
+
+- 80134b1: Docker no longer calls healthy CBR files damaged. The free unpacker in the image cannot read many solid RAR files made with older versions of WinRAR, so Comicarr refused these downloads. The image now also contains `unar`, and Comicarr uses it when the first unpacker cannot read a solid file. This also applies to converting to CBZ, to covers, and to reading over OPDS. A file that is really damaged is still refused. If you run Comicarr without Docker and use `unrar-free`, install `unar` as well.
+- b4af641: Importing a library keeps each series in the folder the scan found it in, instead of making a second, empty folder beside one without a year, and links the files of manga series right away. When ComicVine's hourly request limit is reached, a library import now waits and goes on, instead of failing every series that is left.
+- d175476: Several fixes for downloads and names. A magnet link with a base32 hash no longer counts as failed with qBittorrent. A second copy named like "Example Tales 001 (2024).1.cbr" is imported as issue 1. Releases with a stray "amp;" in the title match their series again. An imported manga chapter shows as Post-Processed in the history. Needs you names the series of a direct download and says when a file matched no issue. An NZBGet host without http:// gives a clear error, and a torrent that Deluge already has is followed instead of counting as failed. The unused `minseeds` setting is gone.
+- 67b2434: Refreshing a series now finds its new issues. A refresh used ComicVine answers that were up to 7 days old, and reported success without the new issues.
+  
+  The daily DB Updater now asks ComicVine for the changes since its last good run. It stopped on almost every run with "CV is having problems", because it could not read its own last run time. It also refreshes a series when one of its annuals changed, and no longer skips changes from the hours after a refresh. (#1890)
+  
+  When ComicVine's hourly limit is reached, a queued refresh now waits and tries again for about an hour. A refresh that got no answer is shown as failed instead of succeeded.
+- 3bd1845: Downloads that wait while SABnzbd is paused are followed again after you resume it. They were listed under Needs you as missing from SABnzbd.
+  
+  Moving a series to a new folder can be finished after the first try was cut off between two steps. Every later try said that the file already exists in the new folder.
+  
+  AI chat no longer holds up the rest of Comicarr while the database is locked.
+- 08bcd06: Interactive Search also asks your indexers for a collected edition by its name alone, because these releases usually have no number in the name. Releases shows the new list after "Refresh releases", also when you were on Health before. The search box on Add a series shows the search that you start from the sidebar. The import page goes back to a page with groups when you clear the last page.
+- 7558707: Several fixes for downloads that hold up an issue. After **Stop** under Activity, the issue goes back to Wanted, and automatic searches skip the release that you stopped. You can still pick it in Interactive Search. The end of a stopped torrent or Usenet download no longer breaks the next download of the same issue. A download with an internal conflict no longer blocks new downloads from that indexer. The issues of a GetComics pack that fails after a restart are released. A damaged download is recognized when its file isn't named like the release, and the log says why the file was refused.
+
 ## 0.68.0
 
 ### Minor Changes
