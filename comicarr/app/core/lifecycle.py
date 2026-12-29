@@ -160,6 +160,20 @@ def _add_inflight_recheck():
     )
 
 
+def _add_new_wanted_search():
+    """Schedule the search for issues that were marked Wanted since the last Auto-Search.
+
+    The job does nothing while Auto-Search is off.
+    """
+    from comicarr.app.search.new_wanted import INTERVAL_MINUTES, JOB_ID, run
+
+    return _add_recurring_job(
+        func=run,
+        id=JOB_ID,
+        trigger=IntervalTrigger(minutes=INTERVAL_MINUTES, timezone="UTC"),
+    )
+
+
 def _ensure_api_key(config):
     """Generate an API key when none is usable, and save it so it survives a restart."""
     if config.API_KEY and len(config.API_KEY) == 32:
@@ -912,6 +926,7 @@ def start(ctx):
                         search_job.modify(next_run_time=search_diff)
 
             queue_schedule("search_queue", "start", ctx=ctx)
+            _add_new_wanted_search()
 
             if all(
                 [
