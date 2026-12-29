@@ -75,7 +75,7 @@ def cancel_in_flight(kind, item_id=None, release_key=None, actor=None):
         )
         try:
             # The narrative row says that a search stopped, which an import is not.
-            if item["command_kind"] != "add":
+            if item["command_kind"] not in ("add", "finish_add"):
                 emit_search_cancelled(
                     item["entity_type"],
                     item["entity_id"],

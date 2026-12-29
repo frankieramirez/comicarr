@@ -162,8 +162,8 @@ def findComic(
     ``page`` is a ComicVine answer that has already been fetched: its rows are
     returned without the imprint check, and nothing is requested.
 
-    ``strict`` raises ComicVineError when ComicVine gives no usable answer to a
-    search with a ``limit``, which otherwise reads as a search without results.
+    ``strict`` raises ComicVineError when ComicVine gives no usable answer, or
+    only a part of it, which otherwise reads as a search without results.
     """
     search_start_time = time.time()
     search_name = name
@@ -262,7 +262,9 @@ def findComic(
 
     else:
         logger.info("[LEGACY] Fetching all results (no pagination parameters)")
-        searched = pullsearch(comicapi, comicquery, 0, search_type, sort=sort)
+        searched = pullsearch(comicapi, comicquery, 0, search_type, sort=sort, strict=strict)
+        if strict and (searched is None or _first_text(searched, "status_code") != "1"):
+            raise ComicVineError("no answer" if searched is None else _first_text(searched, "error"))
         if searched is None:
             return False
 
@@ -326,6 +328,10 @@ def findComic(
                 if searched:
                     all_pages.append((countResults // 100, searched))
                 countResults = countResults + 100
+
+        answered = [page for _offset, page in all_pages if _first_text(page, "status_code") == "1"]
+        if strict and len(answered) < pages_needed:
+            raise ComicVineError("read %d of %d pages" % (len(answered), pages_needed))
 
     for offset, searched in all_pages:
         comicResults = searched.getElementsByTagName(search_type)
