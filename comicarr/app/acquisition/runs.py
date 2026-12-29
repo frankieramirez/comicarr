@@ -51,9 +51,9 @@ PAYLOAD_FIELDS = {
             "manual_comicid",
         }
     ),
-    "add": frozenset({"comicid", "comicname", "seriesyear"}),
+    "add": frozenset({"comicid", "comicname", "seriesyear", "folder"}),
     # The cover and the annuals of a series a library import added.
-    "finish_add": frozenset({"comicid", "comicname", "seriesyear"}),
+    "finish_add": frozenset({"comicid", "comicname", "seriesyear", "folder"}),
 }
 
 

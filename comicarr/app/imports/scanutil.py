@@ -22,6 +22,7 @@ Provides fuzzy title matching, name normalization, and common constants
 used across all scan modules.
 """
 
+import os
 import re
 from difflib import SequenceMatcher
 
@@ -128,3 +129,20 @@ def find_best_match(search_name, results, name_key="name", alt_titles_key="alt_t
                 best_match = result
 
     return best_match, best_score
+
+
+def scanned_folder(root, folder, files):
+    """The folder that holds a scanned series, or None when its files lie loose in the scan root."""
+    root = os.path.normpath(root)
+    if any(os.path.normpath(os.path.dirname(path)) == root for path in files):
+        return None
+    return os.path.join(root, folder)
+
+
+def scanned_folders(results):
+    """The folder of each matched series. Of several folders of one series, the one with most files."""
+    folders = {}
+    for result in sorted(results, key=lambda result: result.get("file_count", 0)):
+        if result.get("matched") and result.get("match"):
+            folders[result["match"]["comicid"]] = result.get("folder")
+    return folders
