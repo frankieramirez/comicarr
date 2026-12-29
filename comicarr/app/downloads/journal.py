@@ -275,6 +275,8 @@ _PAYLOAD_KEYS = frozenset(
         "download_info",
         "fail_detail",
         "fail_cause",
+        # The last import run found no issue for the file.
+        "unmatched",
         # What happened on the way to a successful handoff, such as a failed mirror.
         "handoff_detail",
         "recovery_count",

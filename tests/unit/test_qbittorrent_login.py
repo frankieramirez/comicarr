@@ -15,6 +15,7 @@ cover what ``qbittorrent-api`` actually sends and how the adapter reads it.
 
 import json
 import threading
+from base64 import b32encode
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -329,3 +330,16 @@ def test_a_client_that_stops_answering_fails_the_add_after_one_question(config, 
     assert result["status"] is False
     assert waited == 60 + qbittorrent.ADD_POLL
     assert len(client.asked) == 1
+
+
+@pytest.mark.parametrize("change_case", [str.upper, str.lower])
+def test_a_magnet_with_a_base32_hash_is_followed_under_its_hex_hash(webui, config, change_case):
+    """#1894"""
+    _, host = webui()
+    adapter = qbittorrent.TorrentClient()
+    adapter.connect(host, "user", "pass")
+    info_hash = b32encode(bytes.fromhex(HASH)).decode()
+
+    result = adapter.load_torrent("magnet:?xt=urn:btih:" + change_case(info_hash), comicid="1")
+
+    assert (result["status"], result["hash"]) == (True, HASH)

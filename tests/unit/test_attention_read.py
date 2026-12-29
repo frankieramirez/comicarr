@@ -331,3 +331,17 @@ def test_unmapped_reason_cause_falls_back_to_its_phrase(attention_db):
     (cause,) = serialize_view(read(), preview_cap=PREVIEW_CAP)["causes"]
     assert cause["headline"] == "Post-processing failed"
     assert cause["hint"] is None
+
+
+def test_a_direct_download_is_named_by_its_series(attention_db):
+    """#1897: its record has the name under "series"."""
+    from comicarr.app.attention import read
+
+    payload = json.dumps({"comicid": "1234", "series": "Example Comics"})
+    with attention_db.begin() as conn:
+        conn.execute(insert(pipeline_journal), [_journal(fail_reason="no_matching_issue", payload_json=payload)])
+
+    [group] = read().groups
+
+    assert group.series_label == "Example Comics"
+    assert group.reason_phrase == "no issue in the library matches the downloaded file"

@@ -6217,6 +6217,10 @@ msgstr "لا يوجد مفهرس، لذا لا يمكن البحث عن أي ش�
 msgid "No indexers configured"
 msgstr "لم تُضبط أي مفهرسات"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "no issue in the library matches the downloaded file"
+msgstr "لا يوجد عدد في المكتبة يطابق الملف الذي تم تنزيله"
+
 #: src/components/dashboard/LibraryHighlights.tsx
 msgid "No issues are wanted right now."
 msgstr "لا توجد أعداد مطلوبة حاليًا."
@@ -7064,8 +7068,8 @@ msgid "Post-processing"
 msgstr "المعالجة اللاحقة"
 
 #: src/components/activity/timeline/sentences.ts
-msgid "post-processing could not finish after several restarts"
-msgstr "تعذّر إكمال المعالجة اللاحقة بعد عدة عمليات إعادة تشغيل"
+msgid "post-processing could not finish after several tries"
+msgstr "تعذّر إكمال المعالجة اللاحقة بعد عدة محاولات"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "post-processing failed"

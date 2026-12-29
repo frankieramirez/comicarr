@@ -440,7 +440,6 @@ _KEYS: tuple[ConfigKey, ...] = (
     ConfigKey("CV_BATCH_LIMIT_THRESHOLD", int, "Metatagging", 200),
     ConfigKey("ENABLE_TORRENTS", bool, "Torrents", False, readable=True, writable=True),
     ConfigKey("ENABLE_TORRENT_SEARCH", bool, "Torrents", False, readable=True, writable=True),
-    ConfigKey("MINSEEDS", int, "Torrents", 0),
     ConfigKey("ENABLE_PUBLIC", bool, "Torrents", False),
     ConfigKey("PUBLIC_VERIFY", bool, "Torrents", True),
     ConfigKey("ENABLE_DDL", bool, "DDL", False, readable=True, writable=True),

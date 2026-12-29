@@ -10,15 +10,13 @@
 """rTorrent download client, built on the first-party ``rtorrent_rpc`` module."""
 
 import os
-import re
 import time
-from base64 import b16encode, b32decode
 from urllib.parse import urlparse
 
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common import numbers as common_numbers
 from comicarr.app.common import strings as common_strings
-from comicarr.app.common.torrent_hash import info_hash_of_file
+from comicarr.app.common.torrent_hash import info_hash_of_file, info_hash_of_magnet
 from comicarr.app.core import logger, runtime
 from comicarr.app.downloads.rtorrent_rpc import RTorrentError, Session
 
@@ -153,10 +151,7 @@ class TorrentClient(object):
 
 
 def magnet_hash(magnet):
-    torrent_hash = re.findall(r"urn:btih:([\w]{32,40})", magnet)[0]
-    if len(torrent_hash) == 32:
-        torrent_hash = b16encode(b32decode(torrent_hash)).decode()
-    return torrent_hash.upper()
+    return info_hash_of_magnet(magnet)
 
 
 def connect_from_config():

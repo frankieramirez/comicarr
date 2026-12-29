@@ -790,6 +790,8 @@ class PostProcessRun:
     unread: frozenset = frozenset()
     # The grabbed issue, while this run still has to import it along with others.
     closes_with: str | None = None
+    # The download was scanned, and nothing in it fits an issue of the library.
+    unmatched: bool = False
 
     def narrate(self, message):
         self.log += message + "\n"
@@ -2711,6 +2713,7 @@ def process_folder_matches(run: PostProcessRun, deps: PostProcessItemDeps, match
         return
     if run.nzb_name != "Manual Run" and not (library or arc_only or matches.snatched):
         logger.info("%s No matches for %s ... exiting." % (run.module, run.nzb_name))
+        run.unmatched = True
     dispatch_library_matches(run, deps, library, arc_only)
 
 
@@ -3075,7 +3078,7 @@ def dispatch_library_matches(run: PostProcessRun, deps: PostProcessItemDeps, man
         if len(manual_list) == 0 and len(manual_arclist) == 0:
             if run.nzb_name == "Manual Run":
                 logger.info("%s No matches for Manual Run ... exiting." % module)
-            return run.finish("stop")
+            return run.finish("stop", unmatched=run.unmatched)
         elif len(manual_arclist) > 0:
             if len(manual_arclist) > 1:
                 logger.info(
