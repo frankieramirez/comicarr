@@ -509,17 +509,6 @@ def _read_get_wanted(StoryArcID, audit_identity):
                 logger.fdebug("IssueArcID : %s" % IssueArcID)
                 logger.fdebug("ComicID: %s --- IssueID: %s" % (s_comicid, s_issueid))
                 logger.fdebug("ReleaseDate: %s --- IssueDate: %s" % (stdate, issdate))
-                issueyear = want["IssueYEAR"]
-                logger.fdebug("IssueYear: %s" % issueyear)
-                if issueyear is None or issueyear == "None":
-                    try:
-                        logger.fdebug("issdate:" + str(issdate))
-                        issueyear = issdate[:4]
-                        if not issueyear.startswith("19") and not issueyear.startswith("20"):
-                            issueyear = stdate[:4]
-                    except Exception as e:
-                        logger.fdebug("[STORYARC] Error parsing issue year: %s" % e)
-                        issueyear = stdate[:4]
 
                 passinfo = {
                     "issueid": s_issueid,
@@ -583,16 +572,6 @@ def _read_get_wanted(StoryArcID, audit_identity):
                 logger.fdebug("%s -- #%s" % (watchchk["ComicName"], watchchk["IssueNumber"]))
                 logger.fdebug("Story Arc : %s queueing up the selected issue..." % SARC)
                 logger.fdebug("IssueArcID : %s" % IssueArcID)
-                try:
-                    issueyear = watchchk["IssueYEAR"]
-                    logger.fdebug("issueYEAR : %s" % issueyear)
-                except Exception as e:
-                    logger.fdebug("[STORYARC] Error getting IssueYEAR: %s" % e)
-                    try:
-                        issueyear = watchchk["IssueDate"][:4]
-                    except Exception as e:
-                        logger.fdebug("[STORYARC] Error getting IssueDate year: %s" % e)
-                        issueyear = watchchk["ReleaseDate"][:4]
 
                 passinfo = {
                     "issueid": s_issueid,
