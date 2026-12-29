@@ -71,15 +71,20 @@ def page_count(archive):
     return len(comic_pages(archive))
 
 
-def scale_image(img, iformat, new_width, algorithm=Image.LANCZOS):
+def scale_image(img, iformat, new_width, algorithm=Image.LANCZOS, skip_detail=False):
     scale = new_width / float(img.size[0])
     new_height = int(scale * img.size[1])
+    drafted = None
+    if skip_detail and img.mode in ("RGB", "L"):
+        # The JPEG decoder then makes a smaller picture, for a quarter of the memory. It must stay 1.5 times as
+        # wide as the result, or thin lines look softer.
+        drafted = img.draft(None, (new_width * 3 // 2, new_height * 3 // 2))
     if img.mode in ("RGBA", "P"):
         im = img.convert("RGB")
         img = im.resize((new_width, new_height), algorithm)
         logger.info("converted to webp...")
     else:
-        img = img.resize((new_width, new_height), algorithm)
+        img = img.resize((new_width, new_height), algorithm, box=drafted and drafted[1])
 
     with BytesIO() as output:
         img.save(output, format=iformat)

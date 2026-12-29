@@ -19,6 +19,7 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import quote, urlencode
 from xml.sax.saxutils import escape, quoteattr
 
+from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from sqlalchemy import func, select
@@ -33,11 +34,21 @@ from comicarr.app.core.tables import annuals, comics, issues, manga_volumes, rea
 from comicarr.app.imports.scanutil import COMIC_EXTENSIONS
 from comicarr.app.manga.volumes import COVERING
 from comicarr.app.opds import solid_pages
-from comicarr.app.opds.service import comic_pages, mark_issue_read, open_archive, page_count, scale_image
+from comicarr.app.opds.service import (
+    MOST_PAGES_AT_ONCE,
+    comic_pages,
+    mark_issue_read,
+    open_archive,
+    page_count,
+    resize_page,
+)
 from comicarr.app.series import service as series_service
 from comicarr.app.storyarcs import service as storyarcs_service
 
 router = APIRouter(prefix="/opds", tags=["opds"])
+
+# Pages waiting to be resized must not use up the threads that the rest of the app is served from.
+_resized_pages = CapacityLimiter(MOST_PAGES_AT_ONCE)
 
 OPDS_MEDIA = "application/atom+xml; profile=opds-catalog"
 
@@ -856,7 +867,7 @@ def opds_volume(volume_id: str):
 
 
 @router.get("/stream/{issue_id}", dependencies=[Depends(require_opds_auth)])
-def opds_stream(
+async def opds_stream(
     issue_id: str,
     file: str = Query(None),
     page: int = Query(None),
@@ -867,6 +878,11 @@ def opds_stream(
 
     Streams individual pages from a comic archive for compatible readers.
     """
+    limiter = None if width is None else _resized_pages
+    return await to_thread.run_sync(_page_response, issue_id, page, width, limiter=limiter)
+
+
+def _page_response(issue_id, page, width):
     file_path, filename, resolved_issue_id = _resolve_issue_file(issue_id)
     if file_path is None:
         return _error_xml("Issue Not Found")
@@ -899,7 +915,7 @@ def opds_stream(
             img_width, img_height = img.size
             if width < img_width:
                 iformat = "jpeg"
-                data = scale_image(img, iformat, width)
+                data = resize_page(img, iformat, width)
             else:
                 ifile.seek(0)
                 iformat = img.format.lower() if img.format else "jpeg"
