@@ -161,8 +161,11 @@ def _files(app):
     return sorted(str(path.relative_to(app.root)) for path in app.root.rglob("*.cb?"))
 
 
-def _stop_everywhere(app, prepare, work, finished=lambda: False, continued=None, result=lambda: None):
-    """Returns the outcome, and at how many looks the work was stopped."""
+def _stop_everywhere(app, prepare, work, finished=lambda: False, continued=None, result=lambda: None, later=lambda: None):
+    """Returns the outcome, and at how many looks the work was stopped.
+
+    ``later`` is what the app does by itself some time after, with a stop before it or not.
+    """
 
     def outcome():
         return _database(), _files(app), app.outside, result()
@@ -171,6 +174,7 @@ def _stop_everywhere(app, prepare, work, finished=lambda: False, continued=None,
     prepare()
     app.start(finished=finished)
     work()
+    later()
     undisturbed = outcome()
     look = 1
     while True:
@@ -182,6 +186,7 @@ def _stop_everywhere(app, prepare, work, finished=lambda: False, continued=None,
             return undisturbed, look - 1
         app.start(finished=finished)
         (continued or work)()
+        later()
         assert outcome() == undisturbed, "stopped at look %s" % look
         look += 1
 
@@ -459,7 +464,11 @@ def test_direct_downloads(app, monkeypatch):
 @pytest.mark.parametrize("file_opts", ["move", "copy"])
 @pytest.mark.parametrize("folders", [False, True])
 def test_the_folder_scan(app, file_opts, folders):
-    """With a second file for issue 1, and a file that belongs to no series."""
+    """With a second file for issue 1, and a file that belongs to no series.
+
+    One scan imports one file for an issue. The other one follows with the next
+    scan five minutes later, or with the first one after a stop.
+    """
     app.config = {"FILE_OPTS": file_opts}
 
     def prepare():
@@ -474,11 +483,15 @@ def test_the_folder_scan(app, file_opts, folders):
     def _put(number):
         return app.root / "complete" / ("Job %s" % number if folders else "")
 
-    (rows, files, *_), stops = _stop_everywhere(app, prepare, lambda: folder_monitor.FolderCheck().run())
+    def scan():
+        folder_monitor.FolderCheck().run()
+
+    (rows, files, *_), stops = _stop_everywhere(app, prepare, scan, later=scan)
 
     assert [row[1] for row in rows["issues"]] == ["Downloaded"] * 3
     assert "complete/Nobody Knows This 001 (2024).cbz" in files
-    assert len([name for name in files if name.startswith("library")]) == 3
+    # Whether the other file for issue 1 is imported too depends on the order the disk lists them in.
+    assert len([name for name in files if name.startswith("library")]) in (3, 4)
     assert stops == 3
 
 
