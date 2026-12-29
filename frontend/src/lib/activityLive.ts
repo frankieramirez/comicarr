@@ -25,6 +25,40 @@ export const LIBRARY_REFRESH_MS = 2_000;
 export const ISSUE_REFRESHES = 5;
 export const ISSUE_REFRESH_GAP_MS = 1_000;
 export const ISSUE_REFRESH_MS = 15_000;
+/** The same for the library list, which a long run of imports would send over and over. */
+export const LIBRARY_IMPORT_MS = 60_000;
+
+/** The same for the activity surfaces and Wanted. Their answers are small, but a pack import tells several things a second. */
+export const ACTIVITY_REFRESHES = 10;
+export const ACTIVITY_REFRESH_MS = 3_000;
+
+/** How often live events may refetch one thing: `burst` times, `gap` apart, and one more `every` so often. */
+export interface RefreshPace {
+  burst: number;
+  gap: number;
+  every: number;
+}
+
+export const LIBRARY_PACE: RefreshPace = {
+  burst: 1,
+  gap: 0,
+  every: LIBRARY_REFRESH_MS,
+};
+export const ISSUE_PACE: RefreshPace = {
+  burst: ISSUE_REFRESHES,
+  gap: ISSUE_REFRESH_GAP_MS,
+  every: ISSUE_REFRESH_MS,
+};
+/** The library list for imports. The counts beside it keep the pace of an issue page. */
+export const IMPORTED_LIST_PACE: RefreshPace = {
+  ...ISSUE_PACE,
+  every: LIBRARY_IMPORT_MS,
+};
+export const ACTIVITY_PACE: RefreshPace = {
+  burst: ACTIVITY_REFRESHES,
+  gap: 0,
+  every: ACTIVITY_REFRESH_MS,
+};
 
 /** Timeline rows read to work out what a tab missed while it had no stream. */
 export const CATCH_UP_LIMIT = 100;
@@ -147,7 +181,7 @@ export function listsIssue(data: unknown, issueId: string): boolean {
   );
 }
 
-/** How often a page was refetched for issue events, as the two times that decide on the next one. */
+/** How often a page was refetched for live events, as the two times that decide on the next one. */
 export interface RefreshBudget {
   last: number;
   /** When every refetch it spent will have come back. */
@@ -157,18 +191,22 @@ export interface RefreshBudget {
 export const FULL_BUDGET: RefreshBudget = { last: -Infinity, full: -Infinity };
 
 /** When the next refetch may run. */
-export function nextRefresh({ last, full }: RefreshBudget): number {
-  return Math.max(
-    last + ISSUE_REFRESH_GAP_MS,
-    full - (ISSUE_REFRESHES - 1) * ISSUE_REFRESH_MS,
-  );
+export function nextRefresh(
+  { last, full }: RefreshBudget,
+  { burst, gap, every }: RefreshPace,
+): number {
+  return Math.max(last + gap, full - (burst - 1) * every);
 }
 
 export function spendRefresh(
   { full }: RefreshBudget,
+  { burst, every }: RefreshPace,
   now: number,
 ): RefreshBudget {
-  return { last: now, full: Math.max(full, now) + ISSUE_REFRESH_MS };
+  return {
+    last: now,
+    full: Math.min(Math.max(full, now) + every, now + burst * every),
+  };
 }
 
 /**

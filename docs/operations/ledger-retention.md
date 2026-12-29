@@ -56,12 +56,14 @@ keys and are **not** operator-tunable.
 | Class | Eligible to delete? |
 | --- | --- |
 | `acquisition_run_items` with `state IN (accepted, running)` | **Never** — recovery floor |
+| Items of a run that is not complete (`completed_at` null) | **Never** — the run counts all its items again each time one ends |
 | Other (terminal) item states | Yes, under parameters |
 | Runs that still have any items, or are not complete (`completed_at` null) | **Never** |
 | Completed runs with zero remaining items | Yes, under parameters |
 | `pipeline_journal` open stages | **Never** — recovery / open work |
 | Unresolved `failed` / `manual_review` (needs-attention band predicate) | **Never** |
 | `post_processed` and **resolved** terminals (`status` in `retried` / `ignored` / `imported`) | Yes, under parameters |
+| A journal terminal whose grab still reads as on its way: a `snatched` row with Status `Snatched`, no `Downloaded` or `Post-Processed` row beside it, and an `nzblog` row (a one-off needs none) | **Never** — without the journal row, startup recovery takes the download for a lost one and opens it again |
 | `acquisition_maintenance_events` | All rows (parameter-eligible) |
 | `ai_activity_log` | All rows (parameter-eligible) |
 | `acquisition_maintenance_leases` with `released_at` null | **Never** — the maintenance fence waits for open leases |

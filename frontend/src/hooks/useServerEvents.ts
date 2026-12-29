@@ -15,10 +15,12 @@ import type {
 } from "@/components/activity/timeline/types";
 import {
   ACTIVITY_COALESCE_MS,
+  ACTIVITY_PACE,
   CATCH_UP_LIMIT,
-  FULL_BUDGET,
+  IMPORTED_LIST_PACE,
   ISSUE_LIST_KEYS,
-  LIBRARY_REFRESH_MS,
+  ISSUE_PACE,
+  LIBRARY_PACE,
   NO_TROUBLE,
   collateralKeys,
   comicAddedDetail,
@@ -28,14 +30,12 @@ import {
   latchOnEvent,
   listsIssue,
   movesIssue,
-  nextRefresh,
   openTrouble,
   parseActivityEvent,
-  spendRefresh,
-  type RefreshBudget,
   type TroubleLatch,
   type TroubleToast,
 } from "@/lib/activityLive";
+import { createPacedRefresh } from "@/lib/pacedRefresh";
 
 export type { LiveConnectionState };
 
@@ -104,7 +104,6 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
   const lossTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const coalesceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectDelayRef = useRef(1000); // Start with 1 second
-  const libraryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const releaseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const needsCatchUpRef = useRef(false); // Data was read without a stream open
   const lastEventIdRef = useRef<TimelineEvent["event_id"] | null>(null);
@@ -135,11 +134,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
 
     const pendingCollateral = new Map<string, string[]>();
     const pendingIssuePages = new Map<string, readonly unknown[]>();
-    const issuePages = new Map<
-      string,
-      { budget: RefreshBudget; timer?: ReturnType<typeof setTimeout> }
-    >();
-    let libraryPending = false;
+    const paced = createPacedRefresh();
     let hiddenAt = Date.now();
     let troubleToasts = 0;
 
@@ -149,54 +144,36 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
     };
 
     /** Refetch the library lists alone: `exact` spares open series pages. */
-    const invalidateLibrary = () => {
-      if (libraryTimeoutRef.current) {
-        libraryPending = true;
-        return;
-      }
-      queryClient.invalidateQueries({ queryKey: ["series"], exact: true });
-      queryClient.invalidateQueries({ queryKey: ["series", "names"] });
-      libraryTimeoutRef.current = setTimeout(() => {
-        libraryTimeoutRef.current = null;
-        if (!libraryPending) return;
-        libraryPending = false;
-        invalidateLibrary();
-      }, LIBRARY_REFRESH_MS);
-    };
-
-    /**
-     * Refetch a page for an issue event. A burst is folded once the page has
-     * spent its budget, so a pack of a hundred issues does not refetch it a
-     * hundred times.
-     */
-    const refreshIssuePage = (hash: string, queryKey: readonly unknown[]) => {
-      const page = issuePages.get(hash) ?? { budget: FULL_BUDGET };
-      issuePages.set(hash, page);
-      if (page.timer) return;
-      const refetch = () => {
-        page.timer = undefined;
-        if (document.hidden) {
-          pendingIssuePages.set(hash, queryKey); // Until somebody looks
-          return;
-        }
-        page.budget = spendRefresh(page.budget, Date.now());
-        if (hash === "series") invalidateLibrary();
-        else queryClient.invalidateQueries({ queryKey, exact: true });
-      };
-      const wait = nextRefresh(page.budget) - Date.now();
-      if (wait > 0) page.timer = setTimeout(refetch, wait);
-      else refetch();
-    };
+    const refreshLibrary = () =>
+      paced.request("library", LIBRARY_PACE, () =>
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["series"], exact: true }),
+          queryClient.invalidateQueries({ queryKey: ["series", "names"] }),
+        ]),
+      );
 
     const flushCollateral = () => {
       for (const [key, queryKey] of pendingCollateral) {
-        if (key === "series") invalidateLibrary();
-        else queryClient.invalidateQueries({ queryKey });
+        if (key === "series") refreshLibrary();
+        else {
+          paced.request(key, ACTIVITY_PACE, () =>
+            queryClient.invalidateQueries({ queryKey }),
+          );
+        }
       }
       pendingCollateral.clear();
-      const pages = [...pendingIssuePages];
+      for (const [hash, queryKey] of pendingIssuePages) {
+        if (hash === "series") {
+          paced.request("imported", IMPORTED_LIST_PACE, async () =>
+            refreshLibrary(),
+          );
+        } else {
+          paced.request(`issue:${hash}`, ISSUE_PACE, () =>
+            queryClient.invalidateQueries({ queryKey, exact: true }),
+          );
+        }
+      }
       pendingIssuePages.clear();
-      for (const [hash, queryKey] of pages) refreshIssuePage(hash, queryKey);
     };
 
     /**
@@ -204,14 +181,18 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
      * one batch. Also flushes whatever collateral caches the coalesced burst
      * touched (series/arc adds and refreshes).
      */
-    const invalidateActivitySurfaces = () => {
+    const refreshActivitySurfaces = () => {
       if (coalesceTimeoutRef.current) {
         clearTimeout(coalesceTimeoutRef.current);
         coalesceTimeoutRef.current = null;
       }
-      for (const queryKey of ACTIVITY_INVALIDATION_KEYS) {
-        queryClient.invalidateQueries({ queryKey });
-      }
+      paced.request("activity", ACTIVITY_PACE, () =>
+        Promise.all(
+          ACTIVITY_INVALIDATION_KEYS.map((queryKey) =>
+            queryClient.invalidateQueries({ queryKey }),
+          ),
+        ),
+      );
       flushCollateral();
     };
 
@@ -255,7 +236,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       // Read before the refetched attention count can arm the latch.
       const latch = latchRef.current;
       const toastsBefore = troubleToasts;
-      invalidateActivitySurfaces();
+      refreshActivitySurfaces();
       invalidateAi();
 
       const recent = await readTimeline(CATCH_UP_LIMIT).catch(() => []);
@@ -304,7 +285,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       if (coalesceTimeoutRef.current) return;
       coalesceTimeoutRef.current = setTimeout(() => {
         coalesceTimeoutRef.current = null;
-        invalidateActivitySurfaces();
+        refreshActivitySurfaces();
       }, ACTIVITY_COALESCE_MS);
     };
 
@@ -497,7 +478,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
           eventSourceRef.current?.close();
         }
         retryIfDisconnected();
-        flushCollateral();
+        paced.resume();
       }
     };
 
@@ -518,7 +499,6 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         reconnectTimeoutRef,
         lossTimeoutRef,
         coalesceTimeoutRef,
-        libraryTimeoutRef,
         releaseTimeoutRef,
       ]) {
         if (timer.current) {
@@ -527,7 +507,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         }
       }
       pendingCollateral.clear();
-      for (const { timer } of issuePages.values()) clearTimeout(timer);
+      paced.stop();
 
       if (eventSourceRef.current) {
         console.log("[SSE] Closing connection");
