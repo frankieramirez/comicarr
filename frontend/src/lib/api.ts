@@ -400,6 +400,8 @@ export async function apiRequest<T = unknown>(
   path: string,
   body?: object | null,
   signal?: AbortSignal,
+  /** Finish the request even when the page is being left. */
+  keepalive = false,
 ): Promise<T> {
   if (isMockEnabled()) {
     const mocked = await mockResponse(method, path, body);
@@ -417,6 +419,7 @@ export async function apiRequest<T = unknown>(
     },
     credentials: "include",
     signal,
+    keepalive,
   };
 
   if (body && method !== "GET") {

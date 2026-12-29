@@ -44,6 +44,7 @@ from comicarr.app.search.interactive_sessions import (
     read_session,
     release_candidate_claim,
     search_is_wanted,
+    stop_session,
     update_search_progress,
 )
 from comicarr.app.search.providers import effective_provider_plan, provider_host
@@ -382,8 +383,11 @@ def _record_failure(failures, provider, code, detail):
 
 
 @contextmanager
-def _address_turns(providers):
+def _address_turns(providers, scope=""):
     """Wait until no other Interactive pass is asking an address of these providers.
+
+    A series search also takes turns under a scope of its own, one item at a time,
+    so two of them do not ask their providers closer together than one does.
 
     Held for a whole pass, so the next one on that address reads the cooldown,
     last request time and failure this one left behind. Sorted, so two passes
@@ -393,7 +397,7 @@ def _address_turns(providers):
     deadline = time.monotonic() + MAX_ADDRESS_WAIT_SECONDS
     with ExitStack() as held:
         for address in sorted({provider_host(provider) for provider in providers}):
-            turn = _ADDRESS_LOCKS.setdefault(address, threading.Lock())
+            turn = _ADDRESS_LOCKS.setdefault((scope, address), threading.Lock())
             if turn.acquire(timeout=max(0, deadline - time.monotonic())):
                 held.callback(turn.release)
         yield
@@ -435,7 +439,7 @@ def _shares(providers):
     return [_Share(position, provider.name, [provider]) for position, provider in enumerate(providers)]
 
 
-def _ask_share(entity, share, wanted):
+def _ask_share(entity, share, wanted, unfiltered=False):
     """Run the ordinary item search against one share's provider.
 
     ``wanted`` is asked once the address is free: the wait for it can be long
@@ -445,6 +449,7 @@ def _ask_share(entity, share, wanted):
         with (
             _address_turns(share.providers),
             search.only_provider(share.name),
+            search.unfiltered_series_pass() if unfiltered else nullcontext(),
             progress.report_progress(on_provider_failure=lambda *failure: share.failures.append(failure)),
         ):
             if not wanted():
@@ -455,7 +460,8 @@ def _ask_share(entity, share, wanted):
                 manual=True,
                 entity_type=entity["entity_type"] if entity["entity_type"] != "story_arc_issue" else None,
             )
-        share.searched = result is not None
+        # A dict says why nothing was asked, as when the provider was blocked meanwhile.
+        share.searched = result is not None and not isinstance(result, dict)
     except Exception as e:
         logger.error("[INTERACTIVE-SEARCH] Collection failed: %s" % redact_sensitive_text(e))
         share.failures.append((share.name or "Search", "collection_failed", str(e)))
@@ -467,12 +473,21 @@ def _ask_share(entity, share, wanted):
     ]
 
 
+def _save_history(item_id, shares):
+    """Save the search history of one item once all its shares have answered."""
+    observed = [item for share in shares for item in share.evaluator.take_observed()]
+    # A search over all providers at once has saved its own history.
+    if observed or any(share.searched and share.name is not None for share in shares):
+        search_history.record(item_id, observed[:OBSERVED_LIMIT])
+
+
 def _collect(*, session_id, entity, initial_failures, provider_total, providers):
     """Ask different addresses at the same time and publish what each provider found.
 
     Providers on one address are asked by one worker, in provider order. A
     series search asks for up to eight items, so it keeps asking its providers
-    one after another: at the same time, each would get those searches back to back.
+    one after another: at the same time, each would get those searches back to
+    back, and an indexer that limits its request rate would refuse the later ones.
     """
     if entity.get("entity_type") == "series":
         _collect_series(
@@ -551,108 +566,109 @@ def _collect(*, session_id, entity, initial_failures, provider_total, providers)
     if all(share.crashed for share in shares):
         update_search_progress(engine, state="failed", **progress_so_far())
         return
-    observed = [item for share in shares for item in share.evaluator.take_observed()]
-    # A search over all providers at once has saved its own history.
-    if observed or any(share.searched and share.name is not None for share in shares):
-        search_history.record(entity.get("issue_id", entity["entity_id"]), observed[:OBSERVED_LIMIT])
+    _save_history(entity.get("issue_id", entity["entity_id"]), shares)
     publish(provider_completed=provider_total)
 
 
 def _collect_series(*, session_id, entity, initial_failures, provider_total, providers):
-    collected = {}
-    failures = list(initial_failures)
-    completed_count = 0
+    """Search up to eight items, one provider after another, and publish after each answer.
+
+    The order and the pace of the requests are those of one search over all
+    providers for each item in turn, and so is the final list.
+    """
     engine = db.get_engine()
     missing = entity.get("missing") or []
     targets = entity.get("targets") or _search_targets(missing)
     eligible = {(item["entity_type"], str(item["entity_id"])): item for item in missing}
     unfiltered = entity.get("search_mode") == "unfiltered"
     blocked_count = sum(1 for failure in initial_failures if failure.get("code") == "temporarily_blocked")
-    blocked_offset = blocked_count * max(1, len(targets))
+    completed = blocked_count * max(1, len(targets))
+    asks = [(target, _shares(providers)) for target in targets]
+    in_turn = [share for _target, shares in asks for share in shares]
+    failures = list(initial_failures)
+    collected = {}
+    candidate_ids = defaultdict(lambda: secrets.token_urlsafe(24))
+    published = 0
 
-    def publish_progress(provider=None):
-        update_search_progress(
+    def progress_so_far():
+        asking = next(iter(in_turn), None)
+        return {
+            "session_id": session_id,
+            "provider_completed": min(provider_total, completed),
+            "provider_failures": failures,
+            "current_provider": asking and asking.providers[0].execution_name,
+        }
+
+    def publish(**changes):
+        nonlocal published
+        identities = {id(evaluation): identity for identity, evaluation in collected.items()}
+        evaluations = _order_series_evaluations(collected)
+        # A claimed row keeps its place, so each list starts after the one before it.
+        first = published * PLACES_PER_PROVIDER
+        published += 1
+        return complete_search_session(
             engine,
-            session_id=session_id,
-            state="running",
-            provider_completed=min(provider_total, completed_count + blocked_offset),
-            current_provider=provider,
-            provider_failures=failures,
+            **{
+                **progress_so_far(),
+                "evaluations": evaluations,
+                "places": [
+                    (candidate_ids[identities[id(evaluation)]], first + index)
+                    for index, evaluation in enumerate(evaluations)
+                ],
+                "rewrite": True,
+                **changes,
+            },
         )
 
-    publish_progress()
+    def is_wanted():
+        return search_is_wanted(engine, session_id)
 
-    def _bind_progress():
-        finished_providers = set()
-
-        def on_complete(provider):
-            nonlocal completed_count
-            key = provider.casefold()
-            if key not in finished_providers:
-                finished_providers.add(key)
-                completed_count += 1
-            publish_progress(provider)
-
-        return on_complete
-
-    target_failures = 0
-    for target in targets:
-        evaluator = EvaluationSession(review=True, searched_item=target, eligible=eligible)
-
-        def on_failure(provider, code, detail):
-            if _record_failure(failures, provider, code, detail):
-                publish_progress(provider)
-
-        on_complete = _bind_progress()
-
-        try:
-            with (
-                _address_turns(providers),
-                search.unfiltered_series_pass() if unfiltered else nullcontext(),
-                progress.report_progress(
-                    on_provider_complete=on_complete,
-                    on_provider_failure=on_failure,
-                ),
-            ):
-                result = search.searchforissue(
-                    issueid=target["entity_id"],
-                    evaluator=evaluator,
-                    manual=True,
-                    entity_type=target["entity_type"] if target["entity_type"] != "story_arc_issue" else None,
-                )
-            if isinstance(result, dict) and result.get("status") == "IN PROGRESS":
-                failures.append(
-                    {"provider": "Search", "code": "search_busy", "detail": "Another search is already running"}
-                )
-                target_failures += 1
-        except Exception as e:
-            logger.error("[INTERACTIVE-SEARCH] Series collection failed: %s" % redact_sensitive_text(e))
-            failures.append({"provider": "Search", "code": "collection_failed", "detail": redact_sensitive_text(e)})
-            target_failures += 1
-        for evaluation in evaluator.evaluations:
-            evaluation.reconstruction_hint = dict(
-                evaluation.reconstruction_hint or {}, searched_id=str(target["entity_id"])
-            )
-            if unfiltered:
-                evaluation.reconstruction_hint = dict(evaluation.reconstruction_hint or {}, search_mode="unfiltered")
-            _merge_series_evaluation(collected, evaluation)
-
-    if target_failures == len(targets) and not collected:
-        update_search_progress(
-            engine,
-            session_id=session_id,
-            state="failed",
-            provider_completed=min(provider_total, completed_count + blocked_offset),
-            provider_failures=failures,
-        )
+    update_search_progress(engine, state="running", **progress_so_far())
+    for target, shares in asks:
+        with _address_turns(providers, "series"):
+            for share in shares:
+                share.evaluator = EvaluationSession(review=True, searched_item=target, eligible=eligible)
+                _ask_share(target, share, is_wanted, unfiltered)
+                in_turn.pop(0)
+                known = len(failures)
+                for failure in share.failures:
+                    _record_failure(failures, *failure)
+                for evaluation in share.evaluator.evaluations:
+                    evaluation.reconstruction_hint = dict(
+                        evaluation.reconstruction_hint or {},
+                        searched_id=str(target["entity_id"]),
+                        **({"search_mode": "unfiltered"} if unfiltered else {}),
+                    )
+                    identity = _evaluation_identity(evaluation)
+                    before = collected.get(identity)
+                    _merge_series_evaluation(collected, evaluation)
+                    replaced = before is not None and collected[identity] is not before
+                    if replaced and not evaluation.verdict.get("accepted"):
+                        # Refused for another reason now: the person has not agreed to override this one.
+                        candidate_ids.pop(identity, None)
+                if not share.crashed:
+                    completed += len(share.providers)
+                if not in_turn:
+                    break
+                try:
+                    if share.evaluator.evaluations or len(failures) > known:
+                        going_on = publish(state="running")
+                    else:
+                        going_on = update_search_progress(engine, state="running", **progress_so_far())
+                    if not going_on:
+                        return
+                except Exception as e:
+                    logger.warn("[INTERACTIVE-SEARCH] Partial results not published: %s" % redact_sensitive_text(e))
+        _save_history(target["entity_id"], shares)
+    if not collected and all(share.crashed for _target, shares in asks for share in shares):
+        update_search_progress(engine, state="failed", **progress_so_far())
         return
-    complete_search_session(
-        engine,
-        session_id=session_id,
-        evaluations=_order_series_evaluations(collected),
-        provider_completed=provider_total,
-        provider_failures=failures,
-    )
+    publish(provider_completed=provider_total)
+
+
+def stop_search(*, session_id, actor, browser_session):
+    """Ask no further provider for a search whose results nobody is looking at any more."""
+    stop_session(db.get_engine(), session_id=session_id, actor=actor, browser_session=browser_session)
 
 
 def get_search(*, session_id, actor, browser_session):

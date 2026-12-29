@@ -37,8 +37,17 @@ searches and grabs, so cooldowns and last-request times are read after the
 previous pass wrote them. A pass waits 30 seconds at most and then goes ahead,
 and a search that finds three others under way asks two addresses at a time, so a
 provider that hangs holds up neither later searches nor a grab. A search that
-expired or was started again asks no further provider. A series search covers up to eight items and still asks
-one provider at a time, so that no provider gets those searches back to back.
+expired or was started again asks no further provider.
+
+A series search covers up to eight items and asks one provider at a time, item
+after item, so that no provider gets those searches back to back: an indexer that
+limits its request rate would refuse the later ones. It publishes after each
+answer. A later item can add coverage to a release or improve its verdict, so the
+unclaimed rows are written again each time. A row keeps its id, unless it is now
+refused for another reason than the one an override was offered for. A grab claims
+the row by its fingerprint. Two series searches take turns item by item. Closing
+the review (`DELETE /api/search/interactive/{session_id}`) expires a session that
+still runs, and the search asks no further provider.
 
 The searched item and eligible items supplied to a series review let evaluation
 compute `satisfies`. Series aggregation merges and ranks those results without

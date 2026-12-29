@@ -424,6 +424,114 @@ describe("ReleaseReviewSheet", () => {
     ).toBeTruthy();
   });
 
+  function seriesReview() {
+    let answer: Record<string, unknown> | null = null;
+    server.use(
+      http.get("/api/search/interactive/session-series", () =>
+        answer
+          ? HttpResponse.json({
+              session_id: "session-series",
+              entity_type: "series",
+              entity_id: "series-1",
+              provider_failures: [],
+              expires_at: "2026-08-12T04:10:00Z",
+              ...answer,
+            })
+          : HttpResponse.json({ status: "expired" }, { status: 410 }),
+      ),
+    );
+    const show = (state: string, done: number, ids: string[]) => {
+      const base = sessionCandidate(true, false);
+      answer = {
+        state,
+        candidate_count: ids.length,
+        progress: {
+          provider_total: 40,
+          provider_completed: done,
+          current_provider: state === "running" ? "Beta" : null,
+        },
+        candidates: ids.map((id) => ({
+          ...base,
+          candidate_id: id,
+          candidate: { ...base.candidate, title: `Release ${id}` },
+        })),
+      };
+    };
+    const open = () =>
+      render(
+        <ReleaseReviewSheet
+          issue={{ ComicName: "Example", scope: "series", missingCount: 8 }}
+          sessionId="session-series"
+          startPending={false}
+          startError={null}
+          onRetry={vi.fn()}
+          onClose={vi.fn()}
+          onGrabbed={vi.fn()}
+        />,
+      );
+    return { show, open, expire: () => (answer = null) };
+  }
+
+  const row = (id: string) =>
+    screen.findByRole(
+      "button",
+      { name: new RegExp(`Release ${id}`) },
+      { timeout: 4_000 },
+    );
+  const grabButton = () =>
+    screen.getByRole<HTMLButtonElement>("button", { name: "Review grab" });
+
+  it("chooses the best release of a series only when the search is done", async () => {
+    const { show, open } = seriesReview();
+    show("running", 1, ["early"]);
+    open();
+
+    expect((await row("early")).getAttribute("aria-pressed")).toBe("false");
+    expect(grabButton().disabled).toBe(true);
+    expect(screen.queryByText(/cannot be grabbed/)).toBeNull();
+    expect(
+      screen.getByText("1 of 40 searches done · asking Beta"),
+    ).toBeTruthy();
+
+    show("complete", 40, ["pack", "early"]);
+    expect((await row("pack")).getAttribute("aria-pressed")).toBe("true");
+    expect((await row("early")).getAttribute("aria-pressed")).toBe("false");
+    expect(grabButton().disabled).toBe(false);
+    expect(screen.getByText("40 searches done · 2 candidates")).toBeTruthy();
+  });
+
+  it("keeps the person's own choice when a series search ends", async () => {
+    const user = userEvent.setup();
+    const { show, open } = seriesReview();
+    show("running", 1, ["early"]);
+    open();
+    await user.click(await row("early"));
+    expect(grabButton().disabled).toBe(false);
+
+    show("complete", 40, ["pack", "early"]);
+    expect((await row("pack")).getAttribute("aria-pressed")).toBe("false");
+    expect((await row("early")).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("keeps what an expired series search found, and says it is over", async () => {
+    const user = userEvent.setup();
+    const { show, open, expire } = seriesReview();
+    show("running", 12, ["early"]);
+    open();
+    await user.click(await row("early"));
+    expire();
+
+    expect(
+      await screen.findByText(/found until then/, {}, { timeout: 4_000 }),
+    ).toBeTruthy();
+    expect(await row("early")).toBeTruthy();
+    expect(screen.getByText("Search session expired")).toBeTruthy();
+    expect(grabButton().disabled).toBe(true);
+    expect(
+      screen.getByRole("button", { name: "Start a new search" }),
+    ).toBeTruthy();
+  });
+
   it("explains expiry when a grab hits an expired session", async () => {
     handleSession(true, false);
     server.use(

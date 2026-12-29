@@ -387,6 +387,19 @@ def search_is_wanted(engine, session_id, *, now=None):
     return found is not None
 
 
+def stop_session(engine, *, session_id, actor, browser_session, now=None):
+    """Expire a session whose search still runs, so that it asks no further provider."""
+
+    session = _authorized_row(engine, session_id=session_id, actor=actor, browser_session=browser_session, now=now)
+    with engine.begin() as conn:
+        conn.execute(
+            update(interactive_search_sessions)
+            .where(interactive_search_sessions.c.session_id == session["session_id"])
+            .where(interactive_search_sessions.c.state.in_(("queued", "running")))
+            .values(expires_at=_now(now).isoformat())
+        )
+
+
 def update_search_progress(
     engine,
     *,
@@ -430,12 +443,14 @@ def complete_search_session(
     places=None,
     state="complete",
     current_provider=None,
+    rewrite=False,
 ):
     """Atomically publish the collected candidates and progress.
 
     ``state="running"`` publishes what has arrived so far; the next call adds
     to it. ``places`` holds the ``(candidate_id, ordinal)`` of each evaluation.
     A row already published under its id is left alone, as is any claimed row.
+    ``rewrite`` replaces the unclaimed rows, for a search that can still change them.
     """
 
     completed = _now(now)
@@ -492,11 +507,12 @@ def complete_search_session(
         if not result.rowcount:
             return False
         in_session = interactive_search_candidates.c.session_id == str(session_id)
+        kept = [] if rewrite else [record["candidate_id"] for record in records]
         conn.execute(
             delete(interactive_search_candidates)
             .where(in_session)
             .where(interactive_search_candidates.c.state.in_(("available", "unavailable")))
-            .where(interactive_search_candidates.c.candidate_id.not_in([record["candidate_id"] for record in records]))
+            .where(interactive_search_candidates.c.candidate_id.not_in(kept))
         )
         published = set(conn.execute(select(interactive_search_candidates.c.candidate_id).where(in_session)).scalars())
         records = [record for record in records if record["candidate_id"] not in published]
@@ -699,6 +715,7 @@ def claim_server_candidate(
             .where(interactive_search_candidates.c.candidate_id == row["candidate_id"])
             .where(interactive_search_candidates.c.session_id == session["session_id"])
             .where(interactive_search_candidates.c.state == "available")
+            .where(interactive_search_candidates.c.fingerprint == row["fingerprint"])
             .where(interactive_search_candidates.c.expires_at > timestamp)
             .values(state="submitting", updated_at=timestamp)
         )

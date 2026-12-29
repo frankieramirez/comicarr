@@ -635,6 +635,18 @@ msgstr "اكتمل {done} من {total} من المزوّدين"
 msgid "{done} of {total} providers complete · {provider}"
 msgstr "اكتمل {done} من {total} من المزوّدين · {provider}"
 
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "{done} of {total} searches done"
+msgstr "اكتمل {done} من {total} من عمليات البحث"
+
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "{done} of {total} searches done · asking {provider}"
+msgstr "اكتمل {done} من {total} من عمليات البحث · جارٍ سؤال {provider}"
+
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "{done} searches done · {candidate_count} candidates"
+msgstr "اكتمل {done} من عمليات البحث · {candidate_count} مرشح"
+
 #: src/lib/healthRows.ts
 #: src/lib/releaseState.ts
 msgid "{duration} ago"
@@ -9747,6 +9759,10 @@ msgstr "انتهت صلاحية جلسة البحث هذه قبل أن تكتم�
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "This search session expired. Start a new search to get fresh results."
 msgstr "انتهت صلاحية جلسة البحث هذه. ابدأ بحثًا جديدًا للحصول على نتائج حديثة."
+
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "This search session expired. These are the results found until then, but they can no longer be grabbed. Start a new search to get fresh results."
+msgstr "انتهت صلاحية جلسة البحث هذه. هذه هي النتائج التي عُثر عليها حتى ذلك الحين، لكن لم يعد بالإمكان جلبها. ابدأ بحثًا جديدًا للحصول على نتائج حديثة."
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "This search session has expired, so its results can no longer be grabbed. Close this dialog and start a new search."
