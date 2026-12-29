@@ -2196,6 +2196,18 @@ def _same_book(left, right):
     return filecmp.cmp(left, right, shallow=False)
 
 
+def _is_same_place(left, right):
+    """Whether two paths name one file of one folder, also when that folder is mounted twice.
+
+    ``right`` need not exist. Two hard links are two places.
+    """
+    if os.path.realpath(left) == os.path.realpath(right):
+        return True
+    return os.path.basename(left) == os.path.basename(right) and is_same_file(
+        os.path.dirname(left), os.path.dirname(right)
+    )
+
+
 def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only: str | None = None):
     """Post-process a downloaded manga release for ``run.context.comic_id``, or ``only`` one file of its folder.
 
@@ -2382,7 +2394,7 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
                 wanted = os.path.join(series_folder, _manga_library_name(comicnzb, series_issues, filename, **number))
         try:
             # A file imported from its own place in the library is replaced, by itself with new tags.
-            if rename_files and os.path.realpath(pre_tag_path) != os.path.realpath(dst):
+            if rename_files and not _is_same_place(pre_tag_path, dst):
                 names = [os.path.basename(wanted), filename, *(_another_name(filename, n) for n in range(1, 100))]
                 dst, placed = place_under_free_name(filepath, series_folder, names, same_book=_same_book)
                 filename = os.path.basename(dst)
@@ -2405,12 +2417,11 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
         # which works on the whole folder and would take files this run has
         # not placed yet. Skipped when tagging produced no new path, and when
         # the series folder is the download folder and tagging kept the name:
-        # the file at pre_tag_path is then the one just placed. realpath rather
-        # than samefile, because dst need not exist here.
+        # the file at pre_tag_path is then the one just placed.
         if (
             filepath != pre_tag_path
             and getattr(runtime.current().config, "FILE_OPTS", None) == "move"
-            and os.path.realpath(pre_tag_path) != os.path.realpath(dst)
+            and not _is_same_place(pre_tag_path, dst)
             and os.path.isfile(pre_tag_path)
         ):
             try:
