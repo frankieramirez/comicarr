@@ -384,3 +384,79 @@ def _to_chapter_number(raw):
         return value
     except (ValueError, TypeError):
         return None
+
+
+# A chapter in a release title: "c023", "Ch. 23", "(c023)", "v03 - Chapter 023.5", "c023v2".
+# A lone "c" has to touch its number: "Area C 5" is issue 5 of "Area C".
+_CHAPTER = re.compile(
+    r"(?:[\s._\-([]+v(?:ol(?:ume)?)?[\s._]*(?P<volume>\d{1,3}(?:\.\d{1,2}(?!\d))?)[)\]]?)?"
+    r"[\s._,\-([]+(?:c\.?|ch(?:ap(?:ter)?)?[\s._-]*)(?P<chapter>\d{1,4}(?:\.\d{1,2}(?!\d))?)(?:v\d)?(?![a-z0-9])"
+    r"(?:[\s_]*[(\[]?v(?P<later_volume>\d{2,3})[)\]](?![a-z0-9]))?",
+    re.IGNORECASE,
+)
+# A range or list of chapters, but not a title: "c023 - 100 Nights".
+_MORE_CHAPTERS = re.compile(
+    r"(?!\s+[-\u2013]\s+[1-9]\d*\s+[^\W\d])\s*[-\u2013+&,~]\s*(?:c(?:h(?:ap(?:ter)?)?)?[\s.]*)?\d",
+    re.IGNORECASE,
+)
+_TAGS = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
+_TAGGED_YEAR = re.compile(r"[(\[]\s*((?:19|20)\d{2})(?!\d)")
+_NEXT_YEAR = re.compile(r"[\s._]+((?:19|20)\d{2})(?!\d)")
+
+
+def chapter_release(title, series_name, series_year=None):
+    """Read a title that says which chapter it is, or None when it does not say so after ``series_name``.
+
+    Returns the series as the title names it, the chapter, the volume or None,
+    and the year or None. Only tags and the series' year may stand between the
+    name and the chapter; anything else is ``other_name`` and makes it another
+    series ("Example 2 c023"). A range or list of chapters is not read here.
+    """
+    # "Tom & Jane" is also written "Tom and Jane".
+    parts = [series_name_pattern(part) for part in re.split(r"\s+(?:&|and)\s+", series_name or "", flags=re.IGNORECASE)]
+    name = r"[\W_]+(?:and[\W_]+)?".join(part for part in parts if part)
+    start = (
+        re.match(r"\s*(?:(?:\([^()]*\)|\[[^\[\]]*\])\s*)*(?P<name>%s)" % name, title, re.IGNORECASE) if name else None
+    )
+    if start is None:
+        return None
+    found = _CHAPTER.search(title, start.end())
+    if found is None or _MORE_CHAPTERS.match(title, found.end()):
+        return None
+    as_file = parse_manga_filename(
+        "%s.cbz" % re.sub(r"\.cb[rz7]$", "", title.strip(), flags=re.IGNORECASE), series_name
+    )
+    if as_file is not None and as_file["chapter_number"] != float(found["chapter"]):
+        # An import would file it as something else: "Example c023 v2" reads as volume 2.
+        return None
+    between = title[start.end() : found.start()]
+    other_name = re.sub(r"[\W_]+", " ", _TAGS.sub(" ", between)).strip()
+    if other_name == str(series_year):
+        other_name = ""
+    year = (
+        _NEXT_YEAR.match(title, found.end()) or _TAGGED_YEAR.search(title, found.end()) or _TAGGED_YEAR.search(between)
+    )
+    return {
+        "series": ("%s %s" % (start["name"], other_name)).strip(),
+        "other_name": other_name,
+        "chapter": found["chapter"],
+        "volume": found["volume"] or found["later_volume"],
+        "year": year[1] if year else None,
+    }
+
+
+def parse_chapter_release_filename(filename, series_name):
+    """``chapter_release`` for a file, in the shape of ``parse_manga_filename``; None for another series."""
+    stem, ext = os.path.splitext(os.path.basename(filename))
+    if ext.lower() not in VALID_EXTENSIONS or len(stem) > 512:
+        return None
+    release = chapter_release(stem, series_name)
+    if release is None or release["other_name"]:
+        return None
+    return {
+        "series_name": release["series"],
+        "chapter_number": float(release["chapter"]),
+        "volume_number": int(float(release["volume"])) if release["volume"] else None,
+        "group": None,
+        "quality": None,
+    }

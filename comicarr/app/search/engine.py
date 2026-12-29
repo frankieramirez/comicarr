@@ -448,7 +448,7 @@ def _search_init(
     manga_volume_terms = {}
     # Generated chapter queries ("<series> c002", "<series> chapter 002")
     # already carry their number, so each is searched once as-is.
-    manga_chapter_terms = frozenset()
+    manga_chapter_terms = {}
     manga_volume_target = content_type == "manga" and is_volume_target(chapter_number, volume_number)
     if content_type == "manga":
         logger.fdebug("[SEARCH-MANGA] Manga content detected for %s" % ComicName)
@@ -462,13 +462,8 @@ def _search_init(
         if not manga_volume_target:
             manga_terms = _build_manga_search_terms(ComicName, chapter_number, volume_number)
             if manga_terms:
-                manga_chapter_terms = frozenset(manga_terms)
-                manga_alt_str = "##".join(manga_terms)
+                manga_chapter_terms = dict.fromkeys(manga_terms, ComicName)
                 logger.fdebug("[SEARCH-MANGA] Generated %d search variations: %s" % (len(manga_terms), manga_terms))
-                if AlternateSearch and AlternateSearch != "None":
-                    AlternateSearch = manga_alt_str + "##" + AlternateSearch
-                else:
-                    AlternateSearch = manga_alt_str
 
     provider_list = provider_order(initial_run=True, comic_id=ComicID)
     if content_type == "manga":
@@ -636,6 +631,8 @@ def _search_init(
             manga_volume_terms = {name: name for name in names}
         elif manga_volume_target:
             altnames, manga_volume_terms = manga_volume_altnames(altnames, volume_number)
+        elif manga_chapter_terms and not unfiltered_pass_active():
+            altnames = manga_chapter_altnames(altnames, ComicName, manga_chapter_terms)
 
         while tmp_prov_count > prov_count:
             logger.fdebug("tmp_prov_count: %s / prov_count: %s" % (tmp_prov_count, prov_count))
@@ -1276,8 +1273,10 @@ def NZB_SEARCH(
     manga_match_name = (manga_volume_terms or {}).get(ComicName)
 
     is_info = {
-        "ComicName": ComicName,
+        # A chapter query ("<series> c023") is judged like a query for the plain name.
+        "ComicName": (manga_chapter_terms or {}).get(ComicName, ComicName),
         "manga_match_name": manga_match_name,
+        "manga_chapter_target": bool(manga_chapter_terms),
         "manga_names": tuple((manga_volume_terms or {}).values()),
         "Publisher": Publisher,
         "nzbprov": nzbprov,
@@ -4395,6 +4394,18 @@ def manga_volume_altnames(altnames, volume_num):
         return list(altnames or ()), {}
     logger.fdebug("[SEARCH-MANGA] Volume queries: %s" % ([e["ComicName"] for e in entries],))
     return entries, terms
+
+
+def manga_chapter_altnames(altnames, series_name, terms):
+    """Put the chapter queries after the series name in a finished name list.
+
+    They are not passed through gen_altnames(), which splits on "!" and would
+    turn "Example!! c023" into a query for " c023".
+    """
+    entries = list(altnames or ())
+    at = next((n for n, entry in enumerate(entries, 1) if entry["ComicName"] == series_name), 0)
+    entries[at:at] = [{"ComicName": term, "unaltered_ComicName": term} for term in terms]
+    return entries
 
 
 def get_findcomiciss(IssueNumber):

@@ -48,6 +48,23 @@ def _register_pack_claims(write_valids, valid):
                 claims[wv["issueid"]] = wv["pack_id"]
 
 
+def chapter_satisfies(IssueID, volume):
+    """Whether a release of one chapter, from ``volume`` or None, can be this item.
+
+    A wanted volume is not the chapter of the same number. And some series
+    count their chapters from 1 again in every volume, so a stated volume has
+    to be the chapter's own; if the library does not know that, only volume 1
+    is let through.
+    """
+    from sqlalchemy import select
+
+    row = db.select_one(select(issues.c.ChapterNumber, issues.c.VolumeNumber).where(issues.c.IssueID == IssueID)) or {}
+    known = row.get("VolumeNumber")
+    if is_volume_target(row.get("ChapterNumber"), known):
+        return False
+    return volume is None or volume_numbers_match(volume, known if known not in (None, "") else "1")
+
+
 def _row_released_after(row, cutoff_year):
     """True when the row's first usable date is later than cutoff_year.
 

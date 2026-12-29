@@ -30,6 +30,7 @@ from comicarr.app.common import numbers as common_numbers
 from comicarr.app.common import series_kind
 from comicarr.app.core import logger, runtime
 from comicarr.app.library import filechecker
+from comicarr.app.manga import manga_parser
 from comicarr.app.search import _pack_membership, _release_title
 from comicarr.app.search._release_identity import generate_id
 from comicarr.app.search.diagnostics import log_evaluation, safe_provider_name
@@ -286,8 +287,8 @@ class EvaluationSession:
             elif not selected and fallback is not None:
                 selected = [fallback]
         if self.review and error is None:
-            if (is_info or {}).get("manga_match_name"):
-                # The "vNN" and "vol NN" queries can return the same release,
+            if (is_info or {}).get("manga_match_name") or (is_info or {}).get("manga_chapter_target"):
+                # The "vNN" and "vol NN" (or "cNNN" and "chapter NNN") queries can return the same release,
                 # and a grab needs exactly one match.
                 _add_once(self.evaluations, outcomes)
             else:
@@ -467,6 +468,7 @@ class EvaluationSession:
             # would fail every result. Match against the real name instead.
             match_name = is_info.get("manga_match_name") or ComicName
             manga_volume_pass = bool(is_info.get("manga_match_name"))
+            manga_chapter_target = bool(is_info.get("manga_chapter_target"))
             nzbprov = is_info["nzbprov"]
             RSS = is_info["RSS"]
             UseFuzzy = is_info["UseFuzzy"]
@@ -501,6 +503,7 @@ class EvaluationSession:
         except Exception:
             pack = False
         detected_pack = None
+        chapter_release = None
 
         alt_match = False
 
@@ -787,8 +790,11 @@ class EvaluationSession:
             }
 
         else:
+            from comicarr.app.manga.acquisition import booktype_bypasses_format_gates as _manga_bypass
+
+            if pack is not True and not manga_volume_pass and (manga_chapter_target or _manga_bypass(booktype)):
+                chapter_release = manga_parser.chapter_release(ComicTitle, match_name, SeriesYear)
             if pack is not True and allow_packs and "DDL" not in nzbprov:
-                from comicarr.app.manga.acquisition import booktype_bypasses_format_gates as _manga_bypass
                 from comicarr.app.search.packs import parse_pack_title, parse_series_pack_title
 
                 detected_pack = parse_pack_title(ComicTitle)
@@ -827,6 +833,23 @@ class EvaluationSession:
                     "issue_number": None,
                     "scangroup": None,
                     "reading_order": None,
+                    "sub": None,
+                    "comiclocation": None,
+                    "parse_status": "success",
+                }
+            elif chapter_release is not None:
+                parsed_comic = {
+                    "booktype": "manga",
+                    "comicfilename": ComicTitle,
+                    "series_name": chapter_release["series"],
+                    "series_name_decoded": chapter_release["series"],
+                    "issueid": None,
+                    "series_volume": None,
+                    "alt_series": None,
+                    "alt_issue": None,
+                    "issue_year": chapter_release["year"],
+                    "issue_number": chapter_release["chapter"],
+                    "scangroup": None,
                     "sub": None,
                     "comiclocation": None,
                     "parse_status": "success",
@@ -995,7 +1018,10 @@ class EvaluationSession:
         )
 
         yearmatch = False
-        if ambiguous_v1 and parsed_comic["issue_year"] == str(SeriesYear):
+        if chapter_release is not None and ComVersChk == 0:
+            # A chapter number does not start again every year, and the year may be that of the series.
+            yearmatch = not _year_before(parsed_comic["issue_year"], SeriesYear)
+        elif ambiguous_v1 and parsed_comic["issue_year"] == str(SeriesYear):
             logger.fdebug("The year is the start year of the series. Bypassing Year Match.")
             yearmatch = True
         elif (vers4vol != "no" or vers4year != "no") and not ambiguous_v1:
@@ -1069,6 +1095,13 @@ class EvaluationSession:
 
         if yearmatch is False and pack is False:
             self._reject("rejected.year_mismatch")
+
+        if (
+            chapter_release is not None
+            and configured.issuedigits(chapter_release["chapter"]) == intIss
+            and not _pack_membership.chapter_satisfies(IssueID, chapter_release["volume"])
+        ):
+            self._reject("rejected.volume_mismatch")
 
         annualize = False
         if "annual" in ComicName.lower():
