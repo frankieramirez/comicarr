@@ -1574,6 +1574,57 @@ def test_neither_button_gives_up_a_volume_whose_file_is_here(stuck_volume):
     assert _owned_volumes() == {"1": "Downloaded"}
 
 
+def _scan_folder(manga, *names, **values):
+    """Let the Folder Monitor find ``names`` in the finished downloads, with nothing else known about them."""
+    folder = manga.local_complete / "monitored"
+    for name in names:
+        pipeline.write_download(folder / name)
+    _set_manga(LatestDate="2021-01-10", intLatestIssue=10000, **values)
+    result = postprocessing.run({"nzb_name": "Manual Run", "nzb_folder": str(folder), "source": "monitor"})
+    assert result.status == "processed", result
+    return folder
+
+
+@pytest.mark.parametrize("tagged", [True, False])
+def test_folder_monitor_imports_a_manga_volume_as_a_volume(manga, monkeypatch, tagged):
+    """A volume file was looked up as the chapter with the same number (#1851)."""
+    monkeypatch.setattr(runtime.current().config, "FILE_OPTS", "copy")
+    if not tagged:
+        with db.get_engine().begin() as conn:
+            conn.execute(issues.update().values(VolumeNumber=None))
+    chapters = {key: row["Status"] for key, row in pipeline.manga_issues().items()}
+    name = "%s v02 (2026) (Digital) (Group).cbz" % pipeline.MANGA_SERIES
+
+    _scan_folder(manga, name)
+
+    assert _owned_volumes() == {"2": "Downloaded"}
+    assert _library_files(manga) == [name]
+    assert {key: row["Status"] for key, row in pipeline.manga_issues().items()} == chapters
+    assert _needs_you() == []
+    assert journal.read_open() == []
+
+    # The next scan finds the same file and leaves it.
+    placed = (manga.manga_root / name).stat()
+    assert (_scan_folder(manga) / name).is_file()
+    again = (manga.manga_root / name).stat()
+    assert (again.st_ino, again.st_mtime_ns) == (placed.st_ino, placed.st_mtime_ns)
+
+
+def test_folder_monitor_knows_a_manga_volume_by_an_alternate_name(manga):
+    name = "Another Name - Digital Colored Comics v001 (JK).cbz"
+
+    _scan_folder(manga, name, AlternateSearch="Another Name - Digital Colored Comics")
+
+    assert _owned_volumes() == {"1": "Downloaded"}
+
+
+def test_folder_monitor_still_imports_a_manga_chapter_next_to_a_volume(manga):
+    _scan_folder(manga, _volume_file(1), _chapter_file(10))
+
+    assert _owned_volumes() == {"1": "Downloaded"}
+    assert _downloaded() == ["10"]
+
+
 def test_manga_download_goes_to_needs_you_when_no_file_belongs_to_the_series(manga):
     """A file of another book stays in the download, where Import can still reach it (#1783)."""
     from comicarr.app.manga.ledger import volume_id
