@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.68.2
+
+### Patch Changes
+
+- 30a3e9e: Importing a manga library asks MangaDex a little less often. When MangaDex refuses requests, Comicarr now pauses and goes on more slowly, instead of asking on and leaving out chapters. A comic library import makes fewer needless ComicVine requests when the answers for several series cannot be used.
+- dca7d61: The connection check in Activity > Health asks different indexers and clients at the same time, so a silent one no longer holds up the rest. Indexers behind the same Prowlarr or Jackett are still asked one after another. After a Prowlarr sync, all of its indexers are checked once instead of some of them several times and others not until the next hour.
+- a2287f2: The Docker image starts about a third faster. It now ships its Python code ready to run, where before the container prepared most of it again at every start.
+- c4ae3ab: Activity → In flight now has a Refresh button, like History and Direct downloads. It is there when the list is empty too, so you can check for new work without waiting for the next automatic update.
+- b3768eb: With "Rename downloaded files" on and the file operation "Move", a new manga PDF or CBR is no longer deleted by mistake because it looks like one imported before. This could happen, in rare cases, if both had the same path, size and modification time.
+- 17dd2b2: Reading comics over OPDS with resized pages no longer takes so much memory that a small container is stopped, and the memory is given back when you stop reading. The other pages of Comicarr keep answering while a reading app asks for many pages at once.
+- 05f8409: Refreshing or importing a series takes less work on large libraries. On some databases each folder scan read every downloaded issue in the library to find the ones in that series.
+- 6d90854: Comicarr starts faster and uses about 30 MB less memory when AI and MCP are off, because it now loads them only when they are used. The first page after a start is quicker too. Both help most on a small server. After you switch on MCP in Settings, the first request from an agent takes a moment longer.
+- 04d065a: **Stop wanting** under Needs you now covers everything you selected after one confirmation, instead of 25 issues at a time. The page shows how far it is, you can move to another page meanwhile, and if the connection breaks it says how many issues are done and how many are left. Retry, Search again and Import still take 25 at a time.
+
 ## 0.68.1
 
 ### Patch Changes
