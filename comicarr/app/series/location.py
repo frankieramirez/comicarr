@@ -279,7 +279,9 @@ def _validated_move_plan(held, target, previous, retained):
         if _inside(holding.path, target):
             continue
         source_folder = os.path.dirname(holding.path)
-        destination = os.path.join(target, os.path.basename(holding.path))
+        destination = os.path.normpath(os.path.join(target, os.path.basename(holding.path)))
+        if not destination.startswith(target + os.sep):
+            raise SeriesLocationError("%s is not inside the new folder. Nothing was moved." % destination)
         if not os.access(source_folder, os.W_OK | os.X_OK):
             raise SeriesLocationError("Comicarr cannot move files out of %s." % source_folder)
         if _real(destination) in destinations or (
