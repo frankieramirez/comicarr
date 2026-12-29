@@ -2195,6 +2195,7 @@ def _same_book(left, right):
                 return found == pages(other) and other.testzip() is None
     except Exception as e:  # zipfile raises many kinds for a file it cannot read
         logger.fdebug("[MANGA] Comparing whole files, not pages: %s" % e)
+    filecmp.clear_cache()  # It keeps results by size and time, so a changed file could count as the old one.
     return filecmp.cmp(left, right, shallow=False)
 
 

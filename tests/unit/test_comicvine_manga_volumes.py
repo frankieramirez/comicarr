@@ -1412,6 +1412,18 @@ def test_a_second_pass_over_the_same_pdf_leaves_one_file(tmp_path, renaming, how
     assert _library_files(tmp_path) == ["Example v05.pdf"]
 
 
+def test_another_pdf_of_the_same_size_and_time_is_not_taken_for_the_one_before(tmp_path, renaming):
+    runtime.current().config.FILE_OPTS = "move"
+    for content in (b"%PDF-1.4", b"%PDF-1.4", b"%PDF-1.7"):
+        folder = _download(tmp_path, RELEASES[0] + ".pdf")
+        download = folder / (RELEASES[0] + ".pdf")
+        download.write_bytes(content)
+        os.utime(download, (1, 1))
+        _import(folder, tmp_path)
+
+    assert sorted(path.read_bytes() for path in (tmp_path / "manga").rglob("*.pdf")) == [b"%PDF-1.4", b"%PDF-1.7"]
+
+
 @pytest.mark.parametrize("content", [b"%PDF-1.4", b"a better scan"])
 def test_a_book_the_library_has_under_its_release_name_is_not_added_twice(tmp_path, content):
     runtime.current().config.FILE_OPTS = "copy"
@@ -1609,18 +1621,24 @@ def test_another_program_changes_the_library_file(tmp_path, book, monkeypatch, h
     assert book.read_bytes() == b"book" and not book.is_symlink()
 
 
-def test_a_library_file_overwritten_during_the_comparison_keeps_the_download(tmp_path, book):
+@pytest.mark.parametrize("replaced", [True, False])
+def test_a_library_file_changed_during_the_comparison_keeps_the_download(tmp_path, book, replaced):
     placed = tmp_path / "library" / "a"
     placed.write_bytes(b"book")
 
-    def overwritten_after_it(_source, _path):
-        placed.write_bytes(b"BOOK")  # the same file and size
-        os.utime(placed, (1, 1))
+    def compare(source, path):
+        before = os.stat(path)
+        time.sleep(0.05)
+        changed = tmp_path / "library" / "new" if replaced else placed
+        changed.write_bytes(b"cook")
+        os.utime(changed, ns=(before.st_atime_ns, before.st_mtime_ns))
+        os.replace(changed, placed)
         return True
 
     config = types.SimpleNamespace(FILE_OPTS="move")
-    placement.place_under_free_name(str(book), str(placed.parent), ["a"], same_book=overwritten_after_it, config=config)
-    assert book.read_bytes() == b"book" and placed.read_bytes() == b"BOOK"
+    placement.place_under_free_name(str(book), str(placed.parent), ["a"], same_book=compare, config=config)
+    assert book.read_bytes() == b"book"
+    assert placed.read_bytes() == b"cook"
 
 
 @pytest.mark.parametrize("how", ["move", "softlink"])

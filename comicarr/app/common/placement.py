@@ -569,7 +569,7 @@ def place_under_free_name(source, folder, names, *, same_book, config=None):
             if _is_same_book(source, path, same_book):
                 # A softlink would change what this download contains if only the pages are the same.
                 if mode == "move" and not _is_in_folder(source, folder):
-                    _finish_download(source, path, mode, compared)
+                    _finish_download(source, path, mode, compared, same_name=True)
                 return path, False
 
     _remove_unfinished_copies(folder)
@@ -586,7 +586,7 @@ def place_under_free_name(source, folder, names, *, same_book, config=None):
             if os.path.lexists(fresh):
                 os.remove(fresh)
         except OSError as e:
-            log.warning("Failed to clean up %s: %s" % (fresh, e))
+            log.warning("[PLACEMENT] Failed to clean up %s: %s" % (fresh, e))
 
     _finish_download(source, placed, mode, complete)
     return placed, True
@@ -605,15 +605,18 @@ def _is_in_folder(source, folder):
         with open(os.path.join(folder, probe), "x"):
             return os.path.lexists(os.path.join(os.path.dirname(source), probe))
     except OSError as e:
-        log.warning("Unable to write to %s, so the download stays: %s [%s]" % (folder, source, e))
+        log.warning("[PLACEMENT] Unable to write to %s, so the download stays: %s [%s]" % (folder, source, e))
         return True
     finally:
         with contextlib.suppress(OSError):
             os.remove(os.path.join(folder, probe))
 
 
-def _finish_download(source, placed, mode, expected):
-    """What `mode` does with the download once the library has the file, which had the status `expected`."""
+def _finish_download(source, placed, mode, expected, *, same_name=False):
+    """What `mode` does with the download once the library has the file, which had the status `expected`.
+
+    With `same_name`, that status was read under the name `placed`, so any difference is a change.
+    """
     if mode not in ("move", "softlink"):
         return
     try:
@@ -623,11 +626,15 @@ def _finish_download(source, placed, mode, expected):
             "the library file has gone", purpose=Purpose.SERIES, mode=mode, source=source, destination=placed, cause=e
         )
     except OSError as e:
-        log.warning("Unable to check %s, so the download stays: %s [%s]" % (placed, source, e))
+        log.warning("[PLACEMENT] Unable to check %s, so the download stays: %s [%s]" % (placed, source, e))
         return
     # Not the inode, which can change with the name on network disks. Some disks keep times to 2 seconds only.
-    if found.st_size != expected.st_size or abs(found.st_mtime - expected.st_mtime) > 2:
-        log.warning("%s was changed by another program, so the download stays: %s" % (placed, source))
+    changed = found.st_size != expected.st_size or abs(found.st_mtime - expected.st_mtime) > 2
+    if same_name:
+        # The change time also shows a write that sets the old modification time again.
+        changed = changed or (found.st_mtime_ns, found.st_ctime_ns) != (expected.st_mtime_ns, expected.st_ctime_ns)
+    if changed:
+        log.warning("[PLACEMENT] %s was changed by another program, so the download stays: %s" % (placed, source))
         return
     link = os.path.join(os.path.dirname(source), UNFINISHED_PREFIX + uuid.uuid4().hex)
     try:
@@ -639,7 +646,7 @@ def _finish_download(source, placed, mode, expected):
     except FileNotFoundError:
         pass  # Gone already.
     except OSError as e:
-        log.warning("%s is in the library, but the download stays a file: %s [%s]" % (placed, source, e))
+        log.warning("[PLACEMENT] %s is in the library, but the download stays a file: %s [%s]" % (placed, source, e))
         with contextlib.suppress(OSError):
             os.remove(link)
 
@@ -648,7 +655,7 @@ def _is_same_book(source, path, same_book):
     try:
         return same_book(source, path)
     except OSError as e:
-        log.warning("Unable to compare %s with %s, so it is left alone: %s" % (source, path, e))
+        log.warning("[PLACEMENT] Unable to compare %s with %s, so it is left alone: %s" % (source, path, e))
         return False
 
 
@@ -687,7 +694,7 @@ def _remove_unfinished_copies(folder):
     try:
         names = os.listdir(folder)
     except OSError as e:
-        log.warning("Unable to look for unfinished copies in %s: %s" % (folder, e))
+        log.warning("[PLACEMENT] Unable to look for unfinished copies in %s: %s" % (folder, e))
         return
     for name in names:
         path = os.path.join(folder, name)
@@ -695,7 +702,7 @@ def _remove_unfinished_copies(folder):
             if _UNFINISHED_NAME.fullmatch(name) and os.lstat(path).st_ctime < time.time() - 86400:
                 os.remove(path)
         except OSError as e:
-            log.warning("Unable to remove the unfinished copy %s: %s" % (path, e))
+            log.warning("[PLACEMENT] Unable to remove the unfinished copy %s: %s" % (path, e))
 
 
 def _publish_copy(source, destination, *, purpose, mode):
