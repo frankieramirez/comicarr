@@ -890,7 +890,10 @@ def _search_init(
                             )
                         )
 
-                if interactive:
+                if interactive and chktpb == 1 and 1 < tmp_cmloopit < 4:
+                    # A collected edition is usually named without a number, which the last pass asks for (#1900).
+                    tmp_cmloopit = 1
+                elif interactive:
                     tmp_cmloopit = 0 if (pack_title_pass and tmp_cmloopit > 0) else -1
                 else:
                     tmp_cmloopit -= 1

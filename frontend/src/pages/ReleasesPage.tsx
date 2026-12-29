@@ -68,9 +68,15 @@ export default function ReleasesPage() {
   const [refreshObservedActive, setRefreshObservedActive] = useState(false);
   const refreshAccepted = useRef(false);
   const refreshInvalidated = useRef(false);
-  const { data: jobs } = useScheduledJobs(refreshRequested);
+  const { data: jobs, dataUpdatedAt: jobsReadAt } =
+    useScheduledJobs(refreshRequested);
+  const [refreshAcceptedAt, setRefreshAcceptedAt] = useState(0);
   const { addToast } = useToast();
-  const weeklyJob = jobs?.jobs.find((job) => job.id === "weekly");
+  // A list from before the refresh, as Health leaves behind, still says "waiting".
+  const weeklyJob =
+    jobsReadAt >= refreshAcceptedAt
+      ? jobs?.jobs.find((job) => job.id === "weekly")
+      : undefined;
   const weeklyStatus = weeklyJob?.status?.toLowerCase();
   const refreshMessage = !refreshRequested
     ? null
@@ -145,6 +151,8 @@ export default function ReleasesPage() {
       }
       refreshAccepted.current = result.accepted;
       refreshInvalidated.current = false;
+      setRefreshAcceptedAt(Date.now());
+      void queryClient.invalidateQueries({ queryKey: ["system", "jobs"] });
       setRefreshObservedActive(
         result.state === "queued" || result.state === "running",
       );

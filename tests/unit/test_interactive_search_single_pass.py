@@ -82,10 +82,10 @@ def search_env(monkeypatch):
     return calls
 
 
-def _run_search_init(allow_packs=1, alternate_search=None, *, review=False):
+def _run_search_init(allow_packs=1, alternate_search=None, *, review=False, booktype=None, number="2"):
     return search.search_init(
         "Example Series",
-        "2",
+        number,
         "2024",
         "2024",
         None,
@@ -97,7 +97,7 @@ def _run_search_init(allow_packs=1, alternate_search=None, *, review=False):
         ComicID="comic-1",
         allow_packs=allow_packs,
         manual=True,
-        booktype=None,
+        booktype=booktype,
         evaluator=EvaluationSession(review=review),
     )
 
@@ -137,6 +137,16 @@ def test_interactive_search_keeps_alternate_names_but_stays_bounded(search_env):
     names = [call["ComicName"] for call in search_env]
     assert names[:3] == ["Example Series", "Alias One", "Alias Two"]
     assert names[3:] == ["Example Series", "Alias One", "Alias Two"]
+
+
+@pytest.mark.parametrize("booktype", ["TPB", "HC", "GN"])
+@pytest.mark.parametrize("number, passes", [("2", [3, 1]), ("12", [2, 1]), ("120", [1])])
+def test_interactive_search_also_asks_for_a_collected_edition_without_its_number(search_env, booktype, number, passes):
+    """Pass 1 of a collected edition is the name alone (#1900)."""
+    with _noop_collection():
+        _run_search_init(review=True, booktype=booktype, number=number)
+
+    assert [call["cmloopit"] for call in search_env] == passes
 
 
 def test_search_delay_sleeps_for_automatic_search(monkeypatch):
