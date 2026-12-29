@@ -209,11 +209,41 @@ function inFlightStateLabel(item: InFlightItem): string {
 
 function InFlightView() {
   const inflight = useInFlightItems();
+
+  return (
+    <>
+      <div className="shrink-0 px-8 pt-1 pb-3 flex items-center justify-end">
+        <RefreshButton
+          isRefreshing={inflight.isFetching}
+          onRefresh={() => void inflight.refetch()}
+        />
+      </div>
+      <div className="flex-1 min-h-0 overflow-auto">
+        {inflight.error && (
+          <div className="px-8 py-4">
+            <ErrorDisplay
+              error={inflight.error}
+              title={t`Unable to load in-flight work`}
+              onRetry={() => void inflight.refetch()}
+              isRetrying={inflight.isFetching}
+            />
+          </div>
+        )}
+        <InFlightList inflight={inflight} />
+      </div>
+    </>
+  );
+}
+
+function InFlightList({
+  inflight,
+}: {
+  inflight: ReturnType<typeof useInFlightItems>;
+}) {
   const cancelInFlight = useCancelInFlight();
   const retryPostProcess = useRetryPostProcess();
   const { addToast } = useToast();
   const items = inflight.data?.results ?? [];
-  const hardError = !inflight.data ? inflight.error : null;
 
   const handleCancel = async (item: InFlightItem) => {
     try {
@@ -259,18 +289,8 @@ function InFlightView() {
     return <LoadingRows />;
   }
 
-  if (hardError) {
-    return (
-      <div className="px-8 py-4">
-        <ErrorDisplay
-          error={hardError}
-          title={t`Unable to load in-flight work`}
-          onRetry={() => void inflight.refetch()}
-          isRetrying={inflight.isFetching}
-        />
-      </div>
-    );
-  }
+  // InFlightView shows the error.
+  if (!inflight.data) return null;
 
   if (items.length === 0) {
     return (
@@ -287,10 +307,7 @@ function InFlightView() {
   }
 
   return (
-    <ul
-      className="flex-1 min-h-0 overflow-auto"
-      aria-label={t`In-flight items`}
-    >
+    <ul aria-label={t`In-flight items`}>
       {items.map((item) => {
         const href = inFlightHref(item);
         return (
@@ -366,6 +383,28 @@ function InFlightView() {
   );
 }
 
+function RefreshButton({
+  isRefreshing,
+  onRefresh,
+}: {
+  isRefreshing: boolean;
+  onRefresh: () => void;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      onClick={onRefresh}
+      disabled={isRefreshing}
+      aria-label={t`Refresh`}
+      title={t`Refresh`}
+    >
+      <RefreshCw className={isRefreshing ? "animate-spin" : ""} />
+    </Button>
+  );
+}
+
 function ActivityToolbar({
   value,
   onChange,
@@ -392,17 +431,7 @@ function ActivityToolbar({
           shortcut="/"
         />
       </div>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        onClick={onRefresh}
-        disabled={isRefreshing}
-        aria-label={t`Refresh`}
-        title={t`Refresh`}
-      >
-        <RefreshCw className={isRefreshing ? "animate-spin" : ""} />
-      </Button>
+      <RefreshButton isRefreshing={isRefreshing} onRefresh={onRefresh} />
     </div>
   );
 }
