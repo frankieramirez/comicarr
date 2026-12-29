@@ -21,7 +21,7 @@ ARG COMICARR_BUILD_ID
 ARG COMICARR_BUILD_COMMIT
 WORKDIR /opt/comicarr
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git p7zip-full unrar-free gosu \
+    git p7zip-full unrar-free unar gosu \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=backend-build /app /opt/comicarr
 COPY --from=frontend-build /app/frontend/dist /opt/comicarr/frontend/dist
