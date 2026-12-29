@@ -10,7 +10,10 @@
 
 """The MCP endpoint at /mcp: gating, authentication and list_series (#1302)."""
 
+import asyncio
 import socket
+import subprocess
+import sys
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -21,6 +24,7 @@ import uvicorn
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
+from comicarr.app.mcp import server as mcp_server
 from comicarr.app.mcp.contracts import ContractError
 from comicarr.app.system.service import login_rate_limiter
 from tests.mcp_harness import INIT, KEY, STREAM_HEADERS, http, make_app, mcp_client, seed_library, teardown_library
@@ -267,3 +271,126 @@ async def test_paging_through_tied_sort_names_returns_every_series_once(app):
             seen += [s["series_id"] for s in page["series"]]
             offset = page["next_offset"]
     assert seen == ["2001", "2002", "2003"]
+
+
+def _in_new_process(code):
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.split()
+
+
+def test_the_app_starts_and_answers_while_mcp_is_off_without_the_mcp_library():
+    """The library takes a second of CPU time at each start, and most installs have MCP off."""
+    assert (
+        _in_new_process("""
+import asyncio, sys, types
+import comicarr.app.main as main
+
+app = main.create_app()
+app.state.ctx = types.SimpleNamespace(config=types.SimpleNamespace(MCP_ENABLED=False), setup_token=None)
+sent = []
+
+async def ask():
+    async def send(message):
+        sent.append(message)
+    async with app.state.mcp.run():
+        await app.state.mcp({"type": "http", "headers": []}, None, send)
+
+asyncio.run(ask())
+assert sent[0]["status"] == 404 and sent[1]["body"] == b'{"detail": "Not Found"}', sent
+print(*[name for name in ("mcp", "mcp_types", "openai") if name in sys.modules])
+""")
+        == []
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_first_requests_after_switching_mcp_on_share_one_load(app, monkeypatch):
+    builds = []
+    build = mcp_server._build_server
+
+    def slow_build(get_ctx):
+        builds.append(threading.current_thread())
+        time.sleep(0.2)
+        return build(get_ctx)
+
+    monkeypatch.setattr(mcp_server, "_build_server", slow_build)
+    app.state.ctx.config.MCP_ENABLED = False
+    async with http(app, Authorization="Bearer " + KEY) as client:
+
+        def post():
+            return client.post("/mcp", json=INIT, headers=STREAM_HEADERS)
+
+        assert (await post()).status_code == 404
+        assert builds == []
+        app.state.ctx.config.MCP_ENABLED = True
+        gives_up = asyncio.create_task(post())
+        await asyncio.sleep(0.05)
+        waiting = [asyncio.create_task(post()) for _ in range(8)]
+        await asyncio.sleep(0)
+        gives_up.cancel()
+        assert [answer.status_code for answer in await asyncio.gather(*waiting)] == [200] * 8
+    assert len(builds) == 1
+    assert builds[0] is not threading.main_thread()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_load_reaches_the_request_and_the_next_one_tries_again(app, monkeypatch):
+    build = mcp_server._build_server
+
+    def broken(get_ctx):
+        raise ImportError("no mcp")
+
+    monkeypatch.setattr(mcp_server, "_build_server", broken)
+    app.state.ctx.config.MCP_ENABLED = False
+    async with http(app, Authorization="Bearer " + KEY) as client:
+        app.state.ctx.config.MCP_ENABLED = True
+        for _ in range(2):
+            with pytest.raises(ImportError, match="no mcp"):
+                await client.post("/mcp", json=INIT, headers=STREAM_HEADERS)
+        monkeypatch.setattr(mcp_server, "_build_server", build)
+        assert (await client.post("/mcp", json=INIT, headers=STREAM_HEADERS)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_with_mcp_on_a_broken_library_still_stops_the_start(app, monkeypatch):
+    def broken(get_ctx):
+        raise ImportError("no mcp")
+
+    monkeypatch.setattr(mcp_server, "_build_server", broken)
+    with pytest.raises(ImportError, match="no mcp"):
+        async with app.state.mcp.run():
+            pass
+
+
+@pytest.mark.asyncio
+async def test_stopping_does_not_wait_for_a_load(app, monkeypatch):
+    go_on = threading.Event()
+    loading = threading.Event()
+    build = mcp_server._build_server
+
+    def held(get_ctx):
+        loading.set()
+        assert go_on.wait(10)
+        return build(get_ctx)
+
+    monkeypatch.setattr(mcp_server, "_build_server", held)
+    app.state.ctx.config.MCP_ENABLED = False
+    try:
+        async with http(app, Authorization="Bearer " + KEY) as client:
+            app.state.ctx.config.MCP_ENABLED = True
+            request = asyncio.create_task(client.post("/mcp", json=INIT, headers=STREAM_HEADERS))
+            assert await asyncio.to_thread(loading.wait, 10)
+        assert not go_on.is_set()
+        assert (await request).status_code == 503
+    finally:
+        go_on.set()
+
+
+@pytest.mark.asyncio
+async def test_before_the_app_has_started_mcp_answers_503(app):
+    transport = httpx2.ASGITransport(app=app)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.post("/mcp", json=INIT, headers=STREAM_HEADERS)
+    assert response.status_code == 503
+    assert response.json() == {"detail": "MCP is starting up"}

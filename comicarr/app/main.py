@@ -42,7 +42,7 @@ from comicarr.app.core.runtime import (
     set_runtime_acquisition_status,
     set_runtime_field,
 )
-from comicarr.app.mcp.server import McpEndpoint
+from comicarr.app.mcp.endpoint import McpEndpoint
 
 SHUTDOWN_DRAIN_TIMEOUT = 30.0
 

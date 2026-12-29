@@ -28,9 +28,12 @@ Research: [MCP transport, auth and clients](../research/2026-11-13-mcp-transport
 
 Decision: [ticket](https://github.com/frankieramirez/comicarr/issues/1244).
 
-- Package: `comicarr/app/mcp/`. `server.py` builds the server and its ASGI
+- Package: `comicarr/app/mcp/`. `endpoint.py` is the `/mcp` route and
+  loads the rest when MCP is on, `server.py` builds the server and its ASGI
   app, `tools/<domain>.py` holds the tools for one domain, and `contracts.py`
-  holds the Pydantic input and output models. Only `app/main.py` imports it.
+  holds the Pydantic input and output models. Only `app/main.py` imports it,
+  and only `endpoint.py`: the MCP library costs every start about a second of
+  processor time.
 - Import rule: the router rule from
   [ADR-0005](../adr/0005-legacy-module-boundary.md). A tool calls a domain
   service, a seam module, or a published seam such as `attention.read`. It
@@ -55,8 +58,9 @@ Decision: [ticket](https://github.com/frankieramirez/comicarr/issues/1245).
   2026-07-28 are both supported, as the SDK negotiates them.
 - SDK: `mcp>=2.3,<3`, using `MCPServer`. MIT licensed.
 - Mounting: `Route("/mcp", endpoint=<sdk app>)` is added before the SPA mount
-  in `app/main.py`. The lifespan enters `session_manager.run()` once at
-  startup, whether or not MCP is enabled.
+  in `app/main.py`. The lifespan enters `session_manager.run()` at
+  startup when MCP is enabled. Otherwise the first request after MCP is
+  switched on does, in a task that the lifespan ends.
 - Middleware: `/mcp` joins `CSRF_EXEMPT_PREFIXES`. The setup gate stays in
   front, so `/mcp` answers 503 until first-run setup completes.
 - Origin: the SDK's Host check is off. Comicarr answers 403 to any request
