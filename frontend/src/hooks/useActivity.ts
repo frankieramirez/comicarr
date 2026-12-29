@@ -1,10 +1,13 @@
+import { useCallback } from "react";
 import {
+  skipToken,
   useInfiniteQuery,
+  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { ApiError, apiRequest } from "@/lib/api";
+import { ApiError, apiRequest, apiRequestWithTimeout } from "@/lib/api";
 import {
   ACTIVITY_BAND_QUERY_KEY,
   ACTIVITY_IN_FLIGHT_QUERY_KEY,
@@ -23,6 +26,15 @@ export const ACTIVITY_POLL_MS = 30_000;
 
 /** Event page size for infinite timeline fetches (story page of 25 is client-side). */
 export const TIMELINE_EVENT_PAGE_SIZE = 100;
+
+/** Rows the server changes per resolve request (`BATCH_CAP` in comicarr/app/attention). */
+export const BAND_BATCH_CAP = 25;
+
+/** A connection that dies without an error must not keep a run open for good. */
+const BAND_REQUEST_TIMEOUT_MS = 60_000;
+
+const BAND_BATCH_MUTATION_KEY = ["activity-band-batch"] as const;
+const BAND_BATCH_PROGRESS_QUERY_KEY = ["activity-band-batch-progress"] as const;
 
 export type ActivityScope = {
   scope_type?: string | null;
@@ -329,14 +341,6 @@ export function useActivityBand(scope: ActivityScope = {}) {
 }
 
 /**
- * Fan one action out over many release keys (#525).
- *
- * A partial result is *not* an error: the server resolves what it can and
- * reports the rest per row, so this resolves with the multi-status body and
- * lets the caller phrase "Retried 13 of 16". Only a malformed request or a
- * wholly failed batch rejects.
- */
-/**
  * A batch in which no row could be resolved. The server answers 409 and still
  * sends one result per row; this carries them to the caller so it can say why
  * each row failed instead of only that all of them did (#1616).
@@ -351,6 +355,25 @@ export class BandBatchError extends Error {
   }
 }
 
+/**
+ * A stop-wanting run that ended part way, with what it did until then. `left`
+ * is an upper bound: the request that got no answer may have been applied.
+ * `cause` is null when the user stopped it.
+ */
+export class BandBatchInterruptedError extends Error {
+  result: BandBatchResult;
+  left: number;
+  cause: unknown;
+
+  constructor(result: BandBatchResult, left: number, cause: unknown) {
+    super(cause instanceof Error ? cause.message : "");
+    this.name = "BandBatchInterruptedError";
+    this.result = result;
+    this.left = left;
+    this.cause = cause;
+  }
+}
+
 /** The per-row report inside a failed resolve response, when it has one. */
 export function batchResultFromError(error: unknown): BandBatchResult | null {
   if (!(error instanceof ApiError)) return null;
@@ -359,6 +382,99 @@ export function batchResultFromError(error: unknown): BandBatchResult | null {
   return body as unknown as BandBatchResult;
 }
 
+async function resolveBandRows(
+  action: BandResolutionAction,
+  releaseKeys: string[],
+): Promise<BandBatchResult> {
+  try {
+    return await apiRequestWithTimeout<BandBatchResult>(
+      "POST",
+      "/api/attention/resolve",
+      { action, release_keys: releaseKeys },
+      BAND_REQUEST_TIMEOUT_MS,
+    );
+  } catch (error) {
+    const result = batchResultFromError(error);
+    if (result) throw new BandBatchError((error as Error).message, result);
+    throw error;
+  }
+}
+
+function addBatchResults(
+  a: BandBatchResult,
+  b: BandBatchResult,
+): BandBatchResult {
+  const succeeded = a.succeeded + b.succeeded;
+  const failed = a.failed + b.failed;
+  return {
+    ...a,
+    success: succeeded > 0,
+    partial: succeeded > 0 && failed > 0,
+    requested: a.requested + b.requested,
+    processed: a.processed + b.processed,
+    succeeded,
+    failed,
+    capped: a.capped || b.capped,
+    skipped_for_cap: a.skipped_for_cap + b.skipped_for_cap,
+    results: [...a.results, ...b.results],
+  };
+}
+
+/** Stop wanting any number of rows, one request of the server's cap after another. */
+async function stopWantingRows(
+  releaseKeys: string[],
+  onProgress: (done: number) => void,
+  isStopped: () => boolean,
+): Promise<BandBatchResult> {
+  let total: BandBatchResult | null = null;
+  let refusal: BandBatchError | null = null;
+  for (let done = 0; done < releaseKeys.length; done += BAND_BATCH_CAP) {
+    if (total !== null && isStopped())
+      throw new BandBatchInterruptedError(
+        total,
+        releaseKeys.length - done,
+        null,
+      );
+    let next: BandBatchResult;
+    try {
+      next = await resolveBandRows(
+        "stop_wanting",
+        releaseKeys.slice(done, done + BAND_BATCH_CAP),
+      );
+    } catch (error) {
+      // Rows someone else resolved meanwhile are refused; the others go on.
+      if (error instanceof BandBatchError) {
+        refusal = error;
+        next = error.result;
+      } else if (total === null) throw error;
+      else
+        throw new BandBatchInterruptedError(
+          total,
+          releaseKeys.length - done,
+          error,
+        );
+    }
+    total = total === null ? next : addBatchResults(total, next);
+    onProgress(Math.min(done + BAND_BATCH_CAP, releaseKeys.length));
+  }
+  if (total === null) throw new Error("no release_keys supplied");
+  if (refusal && total.succeeded === 0)
+    throw new BandBatchError(refusal.message, total);
+  return total;
+}
+
+/**
+ * Fan one action out over many release keys (#525).
+ *
+ * A partial result is *not* an error: the server resolves what it can and
+ * reports the rest per row, so this resolves with the multi-status body and
+ * lets the caller phrase "Retried 13 of 16". Only a malformed request, a
+ * wholly failed batch or an interrupted run rejects.
+ *
+ * The cap keeps one click from starting many searches or imports. Stop wanting
+ * starts none, so it alone goes on until every row is done. The run belongs to
+ * the mutation, not to the page that started it.
+ */
 export function useBandBatchResolution() {
   const queryClient = useQueryClient();
   return useMutation<
@@ -366,20 +482,31 @@ export function useBandBatchResolution() {
     Error,
     { releaseKeys: string[]; action: BandResolutionAction }
   >({
+    mutationKey: BAND_BATCH_MUTATION_KEY,
     mutationFn: async ({ releaseKeys, action }) => {
-      try {
-        return await apiRequest<BandBatchResult>(
-          "POST",
-          "/api/attention/resolve",
-          { action, release_keys: releaseKeys },
+      if (action !== "stop_wanting" || releaseKeys.length <= BAND_BATCH_CAP)
+        return resolveBandRows(action, releaseKeys);
+      const report = (progress: BandBatchProgress | null) =>
+        queryClient.setQueryData(BAND_BATCH_PROGRESS_QUERY_KEY, progress);
+      const total = releaseKeys.length;
+      const progress = () =>
+        queryClient.getQueryData<BandBatchProgress | null>(
+          BAND_BATCH_PROGRESS_QUERY_KEY,
         );
-      } catch (error) {
-        const result = batchResultFromError(error);
-        if (result) throw new BandBatchError((error as Error).message, result);
-        throw error;
+      const isStopped = () => progress()?.stopping === true;
+      report({ done: 0, total, stopping: false });
+      try {
+        return await stopWantingRows(
+          releaseKeys,
+          (done) => report({ done, total, stopping: isStopped() }),
+          isStopped,
+        );
+      } finally {
+        report(null);
       }
     },
-    onSuccess: () => {
+    // Also after a failure: rows done before it, or by someone else, are gone.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ACTIVITY_BAND_QUERY_KEY });
       void queryClient.invalidateQueries({
         queryKey: ACTIVITY_TIMELINE_QUERY_KEY,
@@ -389,4 +516,38 @@ export function useBandBatchResolution() {
       });
     },
   });
+}
+
+export interface BandBatchProgress {
+  done: number;
+  total: number;
+  /** The user asked to stop. The request on its way is still finished. */
+  stopping: boolean;
+}
+
+/**
+ * The batch in flight anywhere in the app, so a page opened during a long run
+ * shows it and cannot start a second one.
+ */
+export function useBandBatchRun() {
+  const queryClient = useQueryClient();
+  const busy = useIsMutating({ mutationKey: BAND_BATCH_MUTATION_KEY }) > 0;
+  const { data } = useQuery<BandBatchProgress | null>({
+    queryKey: BAND_BATCH_PROGRESS_QUERY_KEY,
+    queryFn: skipToken,
+  });
+  /** The same answer without waiting for a render, for a quick second click. */
+  const isRunning = useCallback(
+    () => queryClient.isMutating({ mutationKey: BAND_BATCH_MUTATION_KEY }) > 0,
+    [queryClient],
+  );
+  const stop = useCallback(
+    () =>
+      queryClient.setQueryData<BandBatchProgress | null>(
+        BAND_BATCH_PROGRESS_QUERY_KEY,
+        (progress) => progress && { ...progress, stopping: true },
+      ),
+    [queryClient],
+  );
+  return { busy, isRunning, stop, progress: busy ? (data ?? null) : null };
 }

@@ -324,4 +324,46 @@ describe("NeedsAttentionBand", () => {
     expect(await screen.findByText("Needs attention unavailable")).toBeTruthy();
     expect(screen.queryByText("Nothing needs you")).toBeNull();
   });
+
+  it("stops wanting every issue the confirmation counted", async () => {
+    const sent: string[][] = [];
+    server.use(
+      bandHandler([cause({ series: [series("Saga", 60, "42")] })]),
+      http.post("/api/attention/resolve", async ({ request }) => {
+        const body = (await request.json()) as { release_keys: string[] };
+        const n = body.release_keys.length;
+        sent.push(body.release_keys);
+        return HttpResponse.json({
+          success: true,
+          partial: false,
+          action: "stop_wanting",
+          requested: n,
+          processed: n,
+          succeeded: n,
+          failed: 0,
+          capped: false,
+          skipped_for_cap: 0,
+          cap: 25,
+          results: [],
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<NeedsAttentionBand />, { useMemoryRouter: true });
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: "More actions for Post-processing failed",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Stop wanting…" }),
+    );
+    expect(await screen.findByText("Stop wanting 60 issues?")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Stop wanting" }));
+
+    expect(await screen.findByText("Stop wanting — 60 issues.")).toBeTruthy();
+    expect(sent.map((keys) => keys.length)).toEqual([25, 25, 10]);
+  });
 });

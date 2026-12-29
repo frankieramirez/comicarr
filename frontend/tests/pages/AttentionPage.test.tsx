@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
-import { render, screen, waitFor, within } from "../test-utils";
+import {
+  createTestQueryClient,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "../test-utils";
 import AttentionPage from "@/pages/AttentionPage";
 
 interface BatchRequest {
@@ -42,6 +48,93 @@ function group(overrides = {}) {
     ],
     ...overrides,
   };
+}
+
+function bigGroup(count: number, gone: Set<string> = new Set()) {
+  const members = Array.from({ length: count }, (_, i) => ({
+    release_key: `lt-${i}`,
+    issue_label: `Looney Tunes #${i + 1}`,
+    issueid: `lt-iss-${i}`,
+    stage: "manual_review",
+    available_actions: ["import", "search_again", "stop_wanting"],
+    updated_date: "2026-08-03 12:00:00",
+  })).filter((member) => !gone.has(member.release_key));
+  return group({
+    group_key: "big|r",
+    series_label: "Looney Tunes",
+    member_count: members.length,
+    members,
+  });
+}
+
+/**
+ * A list the resolve requests really shrink. `hold` runs before each answer,
+ * so a test can keep a request open or break it.
+ */
+function liveList(
+  count: number,
+  hold: (request: number) => Promise<void> | void = () => {},
+) {
+  const gone = new Set<string>();
+  const requests: BatchRequest[] = [];
+  server.use(
+    http.get("/api/attention", () => {
+      const left = count - gone.size;
+      return HttpResponse.json({
+        results: left ? [bigGroup(count, gone)] : [],
+        total: left ? 1 : 0,
+        member_total: left,
+        preview_cap: 5,
+      });
+    }),
+    http.post("/api/attention/resolve", async ({ request }) => {
+      const body = (await request.json()) as BatchRequest;
+      requests.push(body);
+      try {
+        await hold(requests.length);
+      } catch {
+        return HttpResponse.error();
+      }
+      body.release_keys.forEach((key) => gone.add(key));
+      return HttpResponse.json({
+        success: true,
+        partial: false,
+        action: body.action,
+        requested: body.release_keys.length,
+        processed: body.release_keys.length,
+        succeeded: body.release_keys.length,
+        failed: 0,
+        capped: false,
+        skipped_for_cap: 0,
+        cap: 25,
+        results: body.release_keys.map((release_key) => ({
+          release_key,
+          ok: true,
+          status: "ignored",
+        })),
+      });
+    }),
+  );
+  return { requests };
+}
+
+const openPage = (queryClient = createTestQueryClient()) =>
+  render(<AttentionPage />, {
+    route: "/activity/attention",
+    useMemoryRouter: true,
+    queryClient,
+  });
+
+/** Selects all rows and confirms “Stop wanting” in the dialog. */
+async function stopWantingAll(count: number) {
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("checkbox", { name: `Select all ${count} issues` }),
+  );
+  const bar = screen.getByRole("group", { name: "Selected issues" });
+  await user.click(within(bar).getByRole("button", { name: "Stop wanting…" }));
+  const dialog = await screen.findByRole("dialog");
+  return { user, dialog };
 }
 
 /**
@@ -402,30 +495,11 @@ describe("AttentionPage", () => {
     expect(screen.queryByRole("button", { name: "Import" })).toBeNull();
   });
 
-  it("surfaces the 25-row cap before the operator commits", async () => {
-    server.use(
-      bandHandler([
-        group({
-          group_key: "big|r",
-          series_label: "Looney Tunes",
-          member_count: 30,
-          members: Array.from({ length: 30 }, (_, i) => ({
-            release_key: `lt-${i}`,
-            issue_label: `Looney Tunes #${i + 1}`,
-            issueid: `lt-iss-${i}`,
-            stage: "manual_review",
-            available_actions: ["import", "search_again", "stop_wanting"],
-            updated_date: "2026-08-03 12:00:00",
-          })),
-        }),
-      ]),
-    );
+  it("says which actions take 25 at a time before the operator commits", async () => {
+    server.use(bandHandler([bigGroup(30)]));
 
     const user = userEvent.setup();
-    render(<AttentionPage />, {
-      route: "/activity/attention",
-      useMemoryRouter: true,
-    });
+    openPage();
 
     await screen.findByText("Looney Tunes");
     await user.click(
@@ -435,8 +509,122 @@ describe("AttentionPage", () => {
     const bar = screen.getByRole("group", { name: "Selected issues" });
     expect(within(bar).getByText("1 problem · 30 issues")).toBeTruthy();
     expect(
-      within(bar).getByText("25 at a time — the rest stay here"),
+      within(bar).getByText(
+        "Stop wanting takes all of them. Other actions take 25 at a time and leave the rest here.",
+      ),
     ).toBeTruthy();
+  });
+
+  it("stops wanting all 60 selected issues after one confirmation that says 60", async () => {
+    const { requests } = liveList(60);
+    openPage();
+    const { user, dialog } = await stopWantingAll(60);
+
+    expect(within(dialog).getByText("Stop wanting 60 issues?")).toBeTruthy();
+    expect(
+      within(dialog).getByText(/^These 60 issues in Looney Tunes/),
+    ).toBeTruthy();
+    expect(within(dialog).getByText(/keep this tab open/)).toBeTruthy();
+    expect(requests).toEqual([]);
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Stop wanting" }),
+    );
+
+    expect(await screen.findByText("Stop wanting — 60 issues.")).toBeTruthy();
+    expect(requests.map((r) => r.release_keys.length)).toEqual([25, 25, 10]);
+    await waitFor(() => expect(screen.queryByText("Looney Tunes")).toBeNull());
+    expect(screen.queryByTestId("stop-wanting-progress")).toBeNull();
+  });
+
+  it("shows a run to a page opened during it, and starts no second one", async () => {
+    const open: (() => void)[] = [];
+    const { requests } = liveList(60, () => {
+      return new Promise<void>((resolve) => open.push(resolve));
+    });
+    const queryClient = createTestQueryClient();
+    const first = openPage(queryClient);
+    const { user, dialog } = await stopWantingAll(60);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Stop wanting" }),
+    );
+    await waitFor(() => expect(open).toHaveLength(1));
+    first.unmount();
+
+    openPage(queryClient);
+    const progress = await screen.findByTestId("stop-wanting-progress");
+    expect(progress.textContent).toContain("0 of 60 issues done");
+    const button = await screen.findByRole("button", { name: "Stop wanting…" });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+
+    open[0]();
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId("stop-wanting-progress"))
+          .getByRole("progressbar")
+          .getAttribute("aria-valuenow"),
+      ).toBe("25"),
+    );
+    await waitFor(() => expect(open).toHaveLength(2));
+    open[1]();
+    await waitFor(() => expect(open).toHaveLength(3));
+    open[2]();
+
+    await waitFor(() => expect(screen.queryByText("Looney Tunes")).toBeNull());
+    expect(requests).toHaveLength(3);
+  });
+
+  it("can be stopped during a run and keeps the rest selected", async () => {
+    const open: (() => void)[] = [];
+    const { requests } = liveList(60, () => {
+      return new Promise<void>((resolve) => open.push(resolve));
+    });
+    openPage();
+    const { user, dialog } = await stopWantingAll(60);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Stop wanting" }),
+    );
+    await waitFor(() => expect(open).toHaveLength(1));
+
+    const progress = await screen.findByTestId("stop-wanting-progress");
+    const stop = within(progress).getByRole("button", { name: "Stop" });
+    await user.click(stop);
+    expect((stop as HTMLButtonElement).disabled).toBe(true);
+    open[0]();
+
+    expect(
+      await screen.findByText("“Stop wanting” stopped before the end."),
+    ).toBeTruthy();
+    expect(
+      await screen.findByRole("checkbox", { name: "Select all 35 issues" }),
+    ).toBeTruthy();
+    expect(requests).toHaveLength(1);
+  });
+
+  it("says what is done and what is left when the connection breaks", async () => {
+    liveList(60, (request) => {
+      if (request === 2) throw new Error("cut");
+    });
+    openPage();
+    const { user, dialog } = await stopWantingAll(60);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Stop wanting" }),
+    );
+
+    expect(
+      await screen.findByText("“Stop wanting” stopped before the end."),
+    ).toBeTruthy();
+    expect(screen.getByTestId("toast").textContent).toContain(
+      "25 of 60 issues done, up to 35 left.",
+    );
+    // The list is read again, and what is left is still selected.
+    expect(
+      await screen.findByRole("checkbox", { name: "Select all 35 issues" }),
+    ).toBeTruthy();
+    const bar = screen.getByRole("group", { name: "Selected issues" });
+    expect(within(bar).getByText("1 problem · 35 issues")).toBeTruthy();
+    const again = within(bar).getByRole("button", { name: "Stop wanting…" });
+    expect((again as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("filters by stage without hiding the rest of the queue permanently", async () => {

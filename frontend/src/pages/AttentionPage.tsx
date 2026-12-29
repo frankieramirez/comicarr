@@ -28,16 +28,22 @@ import RelativeTime from "@/components/ui/RelativeTime";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import {
+  BAND_BATCH_CAP,
   BandBatchError,
+  BandBatchInterruptedError,
   useActivityBand,
   useBandBatchResolution,
+  useBandBatchRun,
   type BandBatchResult,
 } from "@/hooks/useActivity";
+import { getErrorMessage } from "@/lib/api";
 import {
   BATCH_REASONS_TOAST_MS,
   actionLabel,
   batchFailureLines,
   batchFailureTitle,
+  batchInterruptedLines,
+  batchInterruptedTitle,
   stageTone,
   stageDescription,
   stageLabel,
@@ -46,6 +52,7 @@ import {
   type BandAction,
 } from "@/components/activity/timeline";
 import { StopWantingDialog } from "@/components/activity/attention/StopWantingDialog";
+import { StopWantingProgress } from "@/components/activity/attention/StopWantingProgress";
 import { ImportManuallyDialog } from "@/components/activity/attention/ImportManuallyDialog";
 import { SystemProblemList } from "@/components/activity/attention/SystemProblems";
 import { useSystemProblems } from "@/hooks/useSystemProblems";
@@ -125,6 +132,7 @@ export default function AttentionPage() {
   const band = useActivityBand({ scope_type, scope_id });
   const systemProblems = useSystemProblems();
   const batch = useBandBatchResolution();
+  const run = useBandBatchRun();
   const { addToast } = useToast();
 
   const groups = useMemo(() => band.data?.results ?? [], [band.data?.results]);
@@ -164,6 +172,7 @@ export default function AttentionPage() {
       ),
     [filtered],
   );
+  const actions = sharedActions(selectedMembers);
   const allSelected =
     filteredKeys.length > 0 && selectedIssues === filteredKeys.length;
 
@@ -197,7 +206,7 @@ export default function AttentionPage() {
   };
 
   const runAction = async (action: BandAction, releaseKeys: string[]) => {
-    if (releaseKeys.length === 0) return;
+    if (releaseKeys.length === 0 || run.isRunning()) return;
     try {
       const result = await batch.mutateAsync({ action, releaseKeys });
       const reasons = batchFailureLines(result.results);
@@ -206,8 +215,26 @@ export default function AttentionPage() {
         message: [batchSummary(result), ...reasons].join("\n"),
         duration: reasons.length > 0 ? BATCH_REASONS_TOAST_MS : undefined,
       });
-      setSelected(new Set());
+      // Only what was sent: rows picked during a long run stay picked.
+      setKeysSelected(releaseKeys, false);
     } catch (err) {
+      if (err instanceof BandBatchInterruptedError) {
+        setKeysSelected(
+          err.result.results.map((row) => row.release_key),
+          false,
+        );
+        addToast({
+          type: err.cause ? "error" : "info",
+          title: batchInterruptedTitle(action),
+          message: batchInterruptedLines(
+            err.result,
+            err.left,
+            err.cause ? getErrorMessage(err.cause) : null,
+          ).join("\n"),
+          duration: BATCH_REASONS_TOAST_MS,
+        });
+        return;
+      }
       if (err instanceof BandBatchError) {
         addToast({
           type: "error",
@@ -389,6 +416,14 @@ export default function AttentionPage() {
             </span>
           </div>
 
+          {run.progress && (
+            <StopWantingProgress
+              progress={run.progress}
+              onStop={run.stop}
+              className="mx-8 mb-3"
+            />
+          )}
+
           {selectedIssues > 0 && (
             <div
               role="group"
@@ -403,12 +438,13 @@ export default function AttentionPage() {
               <span className="font-mono text-[11px]">
                 {problemsSummary(selectedGroupCount, selectedIssues)}
               </span>
-              {selectedIssues > 25 && (
-                <span className="font-mono text-[10px] text-foreground-2">
-                  <Trans>25 at a time — the rest stay here</Trans>
-                </span>
-              )}
-              {sharedActions(selectedMembers).length === 0 ? (
+              {selectedIssues > BAND_BATCH_CAP &&
+                actions.some((action) => action !== "stop_wanting") && (
+                  <span className="font-mono text-[10px] text-foreground-2">
+                    {t`Stop wanting takes all of them. Other actions take ${ph({ cap: BAND_BATCH_CAP })} at a time and leave the rest here.`}
+                  </span>
+                )}
+              {actions.length === 0 ? (
                 <span className="font-mono text-[10px] text-muted-foreground">
                   <Trans>
                     these rows are at different stages — no action fits all of
@@ -416,13 +452,13 @@ export default function AttentionPage() {
                   </Trans>
                 </span>
               ) : (
-                sharedActions(selectedMembers).map((action) => (
+                actions.map((action) => (
                   <Button
                     variant="outline"
                     size="compact"
                     key={action}
                     type="button"
-                    disabled={batch.isPending}
+                    disabled={run.busy}
                     onClick={() => {
                       const keys = selectedMembers.map(
                         ({ member }) => member.release_key,
@@ -492,7 +528,7 @@ export default function AttentionPage() {
                 group={group}
                 selectedKeys={selected}
                 focused={group.group_key === focusedGroup}
-                busy={batch.isPending}
+                busy={run.busy}
                 onSelect={setKeysSelected}
                 onFocusSeen={clearGroupFocus}
                 onAction={(action, releaseKeys) =>
@@ -523,7 +559,7 @@ export default function AttentionPage() {
         <StopWantingDialog
           count={confirming.releaseKeys.length}
           seriesLabel={confirming.seriesLabel}
-          busy={batch.isPending}
+          busy={run.busy}
           onCancel={() => setConfirming(null)}
           onConfirm={() => {
             const { releaseKeys } = confirming;

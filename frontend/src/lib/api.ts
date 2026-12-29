@@ -474,8 +474,19 @@ export async function apiRequest<T = unknown>(
  * its loading state forever, with no error and no Retry (#1500). The
  * query's own signal still cancels it as usual.
  */
-export async function apiGetWithTimeout<T = unknown>(
+export function apiGetWithTimeout<T = unknown>(
   path: string,
+  ms: number,
+  signal?: AbortSignal,
+): Promise<T> {
+  return apiRequestWithTimeout<T>("GET", path, null, ms, signal);
+}
+
+/** `apiRequest` that gives up after `ms`. */
+export async function apiRequestWithTimeout<T = unknown>(
+  method: "GET" | "POST",
+  path: string,
+  body: object | null,
   ms: number,
   signal?: AbortSignal,
 ): Promise<T> {
@@ -485,7 +496,7 @@ export async function apiGetWithTimeout<T = unknown>(
   signal?.addEventListener("abort", cancel, { once: true });
   let failure: unknown;
   try {
-    return await apiRequest<T>("GET", path, null, controller.signal);
+    return await apiRequest<T>(method, path, body, controller.signal);
   } catch (error) {
     failure = error;
   } finally {
