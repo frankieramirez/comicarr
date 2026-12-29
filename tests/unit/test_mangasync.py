@@ -165,6 +165,7 @@ class TestMangaScan:
         assert result["series_matched"] == 1
         assert len(result["scan_results"]) == 1
         assert result["scan_results"][0]["match"]["comicid"] == "md-new"
+        assert result["scan_results"][0]["folder"] == "/manga/NewManga"
 
     def test_all_existing_series_empty_results(self, mangasync, _mock_globals):
         mock_row = MagicMock()
@@ -218,7 +219,12 @@ class TestImportSelectedManga:
     def test_queues_the_selected_series(self, mangasync):
         mangasync.MANGA_SCAN_ID = "12345"
         mangasync.MANGA_SCAN_RESULTS = [
-            {"series_name": "One Piece", "matched": True, "match": {"comicid": "md-100", "name": "One Piece"}},
+            {
+                "series_name": "One Piece",
+                "matched": True,
+                "match": {"comicid": "md-100", "name": "One Piece"},
+                "folder": "/manga/One Piece",
+            },
             {"series_name": "Bleach", "matched": True, "match": {"comicid": "mal-200", "name": "Bleach", "year": 2001}},
             {"series_name": "Naruto", "matched": True, "match": {"comicid": "md-300", "name": "Naruto"}},
         ]
@@ -229,8 +235,8 @@ class TestImportSelectedManga:
         assert result == {"success": True, "queued": 2}
         queue_import.assert_called_once_with(
             [
-                {"comicid": "md-100", "comicname": "One Piece", "seriesyear": None},
-                {"comicid": "mal-200", "comicname": "Bleach", "seriesyear": 2001},
+                {"comicid": "md-100", "comicname": "One Piece", "seriesyear": None, "folder": "/manga/One Piece"},
+                {"comicid": "mal-200", "comicname": "Bleach", "seriesyear": 2001, "folder": None},
             ]
         )
         assert mangasync.MANGA_SCAN_RESULTS is None

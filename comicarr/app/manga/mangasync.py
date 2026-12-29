@@ -35,7 +35,7 @@ from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.common.library_roots import library_scan_dir
 from comicarr.app.core import db, logger, pacing, runtime
 from comicarr.app.core.tables import comics, issues
-from comicarr.app.imports.scanutil import COMIC_EXTENSIONS, find_best_match
+from comicarr.app.imports.scanutil import COMIC_EXTENSIONS, find_best_match, scanned_folder, scanned_folders
 from comicarr.app.manga.manga_parser import parse_manga_filename
 from comicarr.app.manga.rescan import parse_folder_files
 from comicarr.app.series.add import queue_library_import
@@ -145,6 +145,8 @@ def mangaScan(scan_dir=None, queue=None):
                     match_result = _match_series(series_name, files)
                     results["scan_results"].append(match_result)
                     if match_result.get("matched"):
+                        paths = [path for path, _parsed in files]
+                        match_result["folder"] = scanned_folder(manga_dir, series_name, paths)
                         results["series_matched"] += 1
                         MANGA_SCAN_PROGRESS["series_matched"] += 1
                     else:
@@ -419,6 +421,7 @@ def import_selected_manga(selected_ids, scan_id):
         return {"success": False, "error": "No scan results available"}
 
     matches = {r["match"]["comicid"]: r["match"] for r in results if r.get("matched") and r.get("match")}
+    folders = scanned_folders(results)
     selected = list(dict.fromkeys(selected_ids))
     if not all(series_id in matches for series_id in selected):
         return {"success": False, "error": "Some selected series are not in the scan results"}
@@ -430,6 +433,7 @@ def import_selected_manga(selected_ids, scan_id):
                     "comicid": series_id,
                     "comicname": matches[series_id].get("name"),
                     "seriesyear": matches[series_id].get("year"),
+                    "folder": folders[series_id],
                 }
                 for series_id in selected
             ]
