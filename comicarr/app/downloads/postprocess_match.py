@@ -2503,7 +2503,7 @@ def _find_snatched(scan, module, oneoff_issuelist, log):
                     }
                 )
 
-            elif scan.oneoff is not None and any([issueid[0] == "S", "_" in issueid]):
+            elif any([scan.oneoff is not None, sarc]) and any([issueid[0] == "S", "_" in issueid]):
                 issuearcid = re.sub("S", "", issueid).strip()
                 oneinfo = db.select_one(select(storyarcs).where(storyarcs.c.IssueArcID == issuearcid))
                 if oneinfo is None:

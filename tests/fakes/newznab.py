@@ -15,18 +15,19 @@
 #  You should have received a copy of the GNU General Public License
 #  along with Comicarr.  If not, see <http://www.gnu.org/licenses/>.
 
-"""A newznab indexer that serves one NZB download.
+"""A newznab indexer that answers searches and serves NZB downloads.
 
-RSS scenarios read search results from Comicarr's own ``rssdb`` table, so the
-indexer only has to answer the NZB download ``search.py`` makes after a match.
-It answers the way the newznab API documents a ``t=get`` download: the NZB as
+A search lists the published releases whose title has every word asked for. A
+download answers the way the newznab API documents a ``t=get`` download: the NZB as
 the body and its name in ``X-DNZB-Name``, which ``search.py`` requires. Install
 it after the other fakes; other hosts pass through to them.
 """
 
 from __future__ import annotations
 
-from urllib.parse import urlsplit
+import re
+from urllib.parse import parse_qsl, urlsplit
+from xml.sax.saxutils import escape
 
 import requests
 
@@ -73,11 +74,16 @@ class FakeNewznab:
         return self
 
     def handle(self, url, params):
-        query = dict(part.split("=", 1) for part in urlsplit(url).query.split("&") if "=" in part)
+        query = dict(parse_qsl(urlsplit(url).query))
         query.update({k: v for k, v in params.items() if v is not None})
         self.calls.append(query)
         response = requests.Response()
         response.url = url
+        if query.get("t") == "search":
+            response.status_code = 200
+            response._content = self._feed(query.get("q") or "")
+            response.headers["Content-Type"] = "application/rss+xml"
+            return response
         release = self.releases.get(query.get("id"))
         if query.get("t") != "get" or release is None:
             response.status_code = 404
@@ -91,3 +97,20 @@ class FakeNewznab:
         # search.py streams the download with iter_content().
         response._content_consumed = True
         return response
+
+    def _feed(self, asked) -> bytes:
+        words = re.findall(r"\w+", asked.lower())
+        items = "".join(
+            "<item><title>%s</title><guid>%s/details/%s</guid><link>%s</link>"
+            "<pubDate>Fri, 13 Nov 2026 10:00:00 +0000</pubDate>"
+            '<enclosure url="%s" length="52428800" type="application/x-nzb"/>'
+            '<newznab:attr name="size" value="52428800"/></item>'
+            % (escape(title), self.url, release_id, *[escape("%s/api?t=get&id=%s" % (self.url, release_id))] * 2)
+            for release_id, (title, _filename) in self.releases.items()
+            if set(words) <= set(re.findall(r"\w+", title.lower()))
+        )
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" '
+            'xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel><title>%s</title>%s'
+            "</channel></rss>" % (self.name, items)
+        ).encode()

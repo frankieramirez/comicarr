@@ -1918,6 +1918,13 @@ def _manga_volume_source(issueid):
     }
 
 
+def _library_lists_issue(issueid):
+    return any(
+        db.select_one(select(table.c.IssueID).where(table.c.IssueID == issueid)) is not None
+        for table in (issues, annuals)
+    )
+
+
 def _search_source_for_issue(issueid, entity_type=None):
     """Resolve an explicit durable entity identity without table-order ambiguity."""
 
@@ -2455,6 +2462,9 @@ def searchforissue(
                                 "booktype": booktype,
                                 "entity_type": "annual" if result.get("mode") == "want_ann" else "issue",
                             }
+                            if result["mode"] == "story_arc" and not _library_lists_issue(result["IssueID"]):
+                                # Only the arc knows this issue, so the search has to look it up there.
+                                search_values |= {"issueid": result["IssueArcID"], "entity_type": "story_arc"}
                             command = SearchCommand.from_mapping(search_values)
                             if (command.entity_type, command.issueid) in waiting:
                                 already_waiting += 1
@@ -2794,7 +2804,7 @@ def searchforissue(
                     else:
                         issnumb = result["Issue_Number"]
                     checkit = searchforissue_checker(
-                        result["IssueID"],
+                        issueid if smode == "story_arc" else result["IssueID"],
                         result["ReleaseDate"],
                         result["IssueDate"],
                         result["DigitalDate"],
@@ -2802,7 +2812,7 @@ def searchforissue(
                             "ComicName": result["ComicName"],
                             "Issue_Number": issnumb,
                             "ComicID": result["ComicID"],
-                            "entity_type": "annual" if smode == "want_ann" else "issue",
+                            "entity_type": {"want_ann": "annual", "story_arc": "story_arc"}.get(smode, "issue"),
                         },
                     )
                     if checkit["status"] is False:
@@ -2902,14 +2912,11 @@ def searchforissue(
                             manga_volume_number = comicvine_volume
                             booktype = "Manga"
 
-                if all([IssueDate == "0000-00-00", StoreDate == "0000-00-00"]):
-                    IssueYear = SeriesYear
-                else:
-                    if StoreDate == "0000-00-00":
-                        if IssueDate != "0000-00-00":
-                            IssueYear = str(IssueDate)[:4]
-                    else:
-                        IssueYear = str(StoreDate)[:4]
+                IssueYear = SeriesYear
+                for release_date in (StoreDate, IssueDate):
+                    if release_date not in (None, "", "None", "0000-00-00"):
+                        IssueYear = str(release_date)[:4]
+                        break
 
                 foundNZB, prov = search_init(
                     ComicName,
@@ -2962,7 +2969,7 @@ def searchforissue(
                     "err_text": err_text,
                     "traceback": tracebackline,
                     "comicname": result["ComicName"],
-                    "issuenumber": result["Issue_Number"],
+                    "issuenumber": issnumb if smode == "story_arc" else result["Issue_Number"],
                     "issueid": result["IssueID"],
                     "comicid": result["ComicID"],
                     "smode": smode,
@@ -3179,6 +3186,10 @@ def searcher(
         IssueArcID = comicinfo[0]["IssueArcID"]
     except Exception:
         IssueArcID = None
+
+    if IssueArcID is not None and IssueID is not None and not _library_lists_issue(IssueID):
+        # Only the arc knows this issue, so the download carries the arc's id and is filed by it.
+        IssueID = None
 
     journal_issueid = IssueID if IssueID is not None else IssueArcID
     from comicarr.app.downloads import journal as pipeline_journal
@@ -3492,7 +3503,7 @@ def searcher(
                 "year": comicinfo[0]["comyear"],
                 "size": comicinfo[0]["size"],
                 "issues": comicinfo[0]["IssueNumber"],
-                "issueid": comicinfo[0]["IssueID"],
+                "issueid": tmp_issueid,
                 "comicid": comicinfo[0]["ComicID"],
                 "filename": comicinfo[0]["nzbtitle"],
                 "oneoff": comicinfo[0]["oneoff"],
@@ -3760,7 +3771,7 @@ def searcher(
                     if IssueID is not None:
                         send_to_nzbget["issueid"] = IssueID
                     else:
-                        send_to_nzbget["issueid"] = "S" + IssueArcID
+                        send_to_nzbget["issueid"] = IssueArcID
                     send_to_nzbget["apicall"] = True
                     send_to_nzbget["download_info"] = {"provider": nzbprov, "id": nzbid}
                     send_to_nzbget["journal_release_key"] = journal_release_key
@@ -3829,7 +3840,7 @@ def searcher(
                 if IssueID is not None:
                     sendtosab["issueid"] = IssueID
                 else:
-                    sendtosab["issueid"] = "S" + IssueArcID
+                    sendtosab["issueid"] = IssueArcID
                 sendtosab["apicall"] = True
                 sendtosab["download_info"] = {"provider": nzbprov, "id": nzbid}
                 sendtosab["journal_release_key"] = journal_release_key
