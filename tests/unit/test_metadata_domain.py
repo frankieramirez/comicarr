@@ -276,7 +276,7 @@ class TestGetArtwork:
         result = metadata_service.get_artwork(ctx, comic_id)
         assert result == str(cache_file)
 
-    @patch("comicarr.app.metadata.image_fetch.requests.get")
+    @patch("comicarr.app.metadata.image_fetch.requests.Session.get")
     @patch("comicarr.app.core.db")
     def test_mangadex_url_fallback_writes_cache_server_side(self, mock_db, mock_get, tmp_path):
         """Cache miss fetches MangaDex server-side; the browser never hotlinks."""
@@ -299,10 +299,10 @@ class TestGetArtwork:
         mock_get.assert_called_once()
         assert mock_get.call_args.args[0] == "https://uploads.mangadex.org/covers/uuid/cover.jpg"
 
-    @patch("comicarr.app.metadata.image_fetch.requests.get")
+    @patch("comicarr.app.metadata.image_fetch.requests.Session.get")
     @patch("comicarr.app.core.db")
     def test_ssrf_url_does_not_call_network(self, mock_db, mock_get, tmp_path):
-        """Loopback / evil hosts must not trigger requests.get; returns None."""
+        """Loopback / evil hosts must not trigger a request; returns None."""
         ctx = _make_test_ctx()
         ctx.config.CACHE_DIR = str(tmp_path)
         mock_db.select_all.return_value = [
@@ -317,7 +317,7 @@ class TestGetArtwork:
         assert result is None
         mock_get.assert_not_called()
 
-    @patch("comicarr.app.metadata.image_fetch.requests.get")
+    @patch("comicarr.app.metadata.image_fetch.requests.Session.get")
     @patch("comicarr.app.core.db")
     def test_allowlisted_fetch_writes_cache(self, mock_db, mock_get, tmp_path):
         """Allowlisted ComicVine host is fetched and written under CACHE_DIR."""
@@ -345,7 +345,7 @@ class TestGetArtwork:
         assert call_kwargs.get("timeout") == (5, 10)
         assert call_kwargs.get("stream") is True
 
-    @patch("comicarr.app.metadata.image_fetch.requests.get")
+    @patch("comicarr.app.metadata.image_fetch.requests.Session.get")
     @patch("comicarr.app.core.db")
     def test_allowlisted_metron_host(self, mock_db, mock_get, tmp_path):
         """static.metron.cloud is allowed for cover fetches."""
@@ -428,7 +428,7 @@ class TestImageFetch:
         for host in ALLOWED_IMAGE_DOMAINS:
             assert is_allowed_image_url("https://%s/cover.jpg" % host) is True
 
-    @patch("comicarr.app.metadata.image_fetch.requests.get")
+    @patch("comicarr.app.metadata.image_fetch.requests.Session.get")
     def test_fetch_normalizes_legacy_mal_image_url_to_cdn(self, mock_get):
         from comicarr.app.metadata.image_fetch import fetch_allowed_image
 
@@ -440,28 +440,28 @@ class TestImageFetch:
         assert result == (jpeg, "image/jpeg")
         assert mock_get.call_args.args[0] == "https://cdn.myanimelist.net/images/manga/5/260006l.webp"
 
-    @patch("comicarr.app.metadata.image_fetch.requests.get")
+    @patch("comicarr.app.metadata.image_fetch.requests.Session.get")
     def test_fetch_rejects_non_200(self, mock_get):
         from comicarr.app.metadata.image_fetch import fetch_allowed_image
 
         mock_get.return_value = _mock_image_response(b"x", status_code=302)
         assert fetch_allowed_image("https://comicvine.gamespot.com/c.jpg") is None
 
-    @patch("comicarr.app.metadata.image_fetch.requests.get")
+    @patch("comicarr.app.metadata.image_fetch.requests.Session.get")
     def test_fetch_rejects_missing_content_type(self, mock_get):
         from comicarr.app.metadata.image_fetch import fetch_allowed_image
 
         mock_get.return_value = _mock_image_response(b"\xff\xd8", content_type=None)
         assert fetch_allowed_image("https://comicvine.gamespot.com/c.jpg") is None
 
-    @patch("comicarr.app.metadata.image_fetch.requests.get")
+    @patch("comicarr.app.metadata.image_fetch.requests.Session.get")
     def test_fetch_rejects_disallowed_content_type(self, mock_get):
         from comicarr.app.metadata.image_fetch import fetch_allowed_image
 
         mock_get.return_value = _mock_image_response(b"{}", content_type="application/json")
         assert fetch_allowed_image("https://comicvine.gamespot.com/c.jpg") is None
 
-    @patch("comicarr.app.metadata.image_fetch.requests.get")
+    @patch("comicarr.app.metadata.image_fetch.requests.Session.get")
     def test_fetch_rejects_content_length_over_cap(self, mock_get):
         from comicarr.app.metadata import image_fetch as image_fetch_mod
 
@@ -472,7 +472,7 @@ class TestImageFetch:
         assert image_fetch_mod.fetch_allowed_image("https://comicvine.gamespot.com/c.jpg") is None
         mock_get.return_value.iter_content.assert_not_called()
 
-    @patch("comicarr.app.metadata.image_fetch.requests.get")
+    @patch("comicarr.app.metadata.image_fetch.requests.Session.get")
     def test_fetch_aborts_when_stream_exceeds_cap(self, mock_get):
         from comicarr.app.metadata import image_fetch as image_fetch_mod
 
@@ -483,7 +483,7 @@ class TestImageFetch:
         mock_get.return_value = mock_resp
         assert image_fetch_mod.fetch_allowed_image("https://comicvine.gamespot.com/c.jpg") is None
 
-    @patch("comicarr.app.metadata.image_fetch.requests.get")
+    @patch("comicarr.app.metadata.image_fetch.requests.Session.get")
     def test_fetch_success_returns_bytes_and_type(self, mock_get):
         from comicarr.app.metadata.image_fetch import fetch_allowed_image
 

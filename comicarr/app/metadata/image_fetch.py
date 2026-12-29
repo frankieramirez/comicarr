@@ -13,7 +13,9 @@ Shared allowlists and fetch helpers used by get_artwork and /image-proxy
 to prevent SSRF and oversized downloads.
 """
 
+import threading
 import time
+from http.cookiejar import DefaultCookiePolicy
 from urllib.parse import urlsplit
 
 import requests
@@ -38,10 +40,102 @@ UNREACHABLE_HOST_SECONDS = 60
 _HOST_FAILURES_TO_SKIP = 3
 _host_failures = {}
 
+# Covers come in bursts, and a new connection costs several round trips before
+# the first byte. After a cover its connection waits here for the next one, with
+# a session of its own, so no two threads ever share a session. It is not used
+# again this long after it was opened, and closed soon after that.
+KEPT_CONNECTION_SECONDS = 20
+MAX_KEPT_PER_HOST = 6
+_TIMEOUT = (5, 10)
+# A kept connection can be dead without a sign, so it gets less time to answer
+# before a new one is tried. A host where that happens is given new connections
+# only for a while: it may just be slow.
+_KEPT_TIMEOUT = (5, 3)
+NO_REUSE_SECONDS = 60
+_kept = {}
+_no_reuse_until = {}
+_kept_lock = threading.Lock()
+_closer = None
+
 
 def forget_failures():
-    """Try every image host again."""
+    """Try every image host again, on new connections."""
     _host_failures.clear()
+    _no_reuse_until.clear()
+    for origin in list(_kept):
+        _close_kept(origin)
+
+
+def _new_session():
+    session = requests.Session()
+    session.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+    return session
+
+
+def _take_kept(origin):
+    """Return (opened_at, session) for this caller alone, or None."""
+    with _kept_lock:
+        waiting = _kept.get(origin)
+        if waiting and time.monotonic() - waiting[-1][0] < KEPT_CONNECTION_SECONDS:
+            return waiting.pop()
+    return None
+
+
+def _keep(origin, opened_at, session):
+    """Let the next cover from this host use the connection, or close it."""
+    now = time.monotonic()
+    if now < _no_reuse_until.get(origin, now):
+        session.close()
+        return
+    with _kept_lock:
+        waiting = _kept.setdefault(origin, [])
+        waiting.append((opened_at, session))
+        waiting.sort(key=lambda connection: connection[0])
+        surplus = _take_surplus(waiting, now)
+        _start_closer()
+    _close(surplus)
+
+
+def _take_surplus(waiting, now):
+    """Take out the connections that are too old or too many, oldest first."""
+    surplus = []
+    while waiting and (len(waiting) > MAX_KEPT_PER_HOST or now - waiting[0][0] >= KEPT_CONNECTION_SECONDS):
+        surplus.append(waiting.pop(0))
+    return surplus
+
+
+def _close(connections):
+    for _opened_at, session in connections:
+        session.close()
+
+
+def _close_kept(origin):
+    with _kept_lock:
+        waiting = _kept.pop(origin, [])
+    _close(waiting)
+
+
+def _start_closer():
+    """Plan the next closing, unless one is planned. The caller holds the lock."""
+    global _closer
+    if _closer is None:
+        _closer = threading.Timer(KEPT_CONNECTION_SECONDS, _close_expired)
+        _closer.daemon = True
+        _closer.name = "cover-connections"
+        _closer.start()
+
+
+def _close_expired():
+    global _closer
+    expired = []
+    with _kept_lock:
+        now = time.monotonic()
+        for waiting in _kept.values():
+            expired += _take_surplus(waiting, now)
+        _closer = None
+        if any(_kept.values()):
+            _start_closer()
+    _close(expired)
 
 
 def _is_unreachable(host):
@@ -114,10 +208,38 @@ def fetch_allowed_image(url):
 
 
 def _download(url, request_url):
+    """Fetch on a kept connection when there is one, and on a new one when there is none or it fails."""
+    origin = request_url[: request_url.index("/", len("https://"))]
+    kept = _take_kept(origin)
+    if kept is not None:
+        try:
+            return _download_on(kept, _KEPT_TIMEOUT, origin, url, request_url)
+        except Exception as e:
+            logger.fdebug("[METADATA-artwork] Kept connection failed, trying a new one for %s: %s" % (url, e))
+            _no_reuse_until[origin] = time.monotonic() + NO_REUSE_SECONDS
+            _close_kept(origin)
+    return _download_on((time.monotonic(), _new_session()), _TIMEOUT, origin, url, request_url)
+
+
+def _download_on(connection, timeout, origin, url, request_url):
+    opened_at, session = connection
+    image = None
+    try:
+        image = _read_image(session, timeout, url, request_url)
+    finally:
+        # Only an answer that was read to its end leaves the connection ready for another.
+        if image is None:
+            session.close()
+        else:
+            _keep(origin, opened_at, session)
+    return image
+
+
+def _read_image(session, timeout, url, request_url):
     """Return (content_bytes, content_type), or None when the host's answer is unusable."""
-    resp = requests.get(
+    resp = session.get(
         request_url,
-        timeout=(5, 10),
+        timeout=timeout,
         headers={"User-Agent": "Comicarr/1.0"},
         allow_redirects=False,
         stream=True,
