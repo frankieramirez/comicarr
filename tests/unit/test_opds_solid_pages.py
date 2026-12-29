@@ -116,7 +116,7 @@ def comic(cache, tool, monkeypatch, tmp_path):
     monkeypatch.setattr(opds_router, "is_servable_library_file", lambda *args: True)
     monkeypatch.setattr(opds_router, "_resolve_issue_file", lambda issue_id: (str(state.path), issue_id, issue_id))
     monkeypatch.setattr(opds_router, "open_archive", lambda path: (state.archive, "isdir"))
-    state.page = lambda number, width=None: opds_router.opds_stream("i1", page=number, width=width).body
+    state.page = lambda number, width=None: opds_router._page_response("i1", number, width).body
     return state
 
 
