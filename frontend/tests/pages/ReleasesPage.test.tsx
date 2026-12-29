@@ -3,7 +3,7 @@ import { act, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
-import { render, screen } from "../test-utils";
+import { createTestQueryClient, render, screen } from "../test-utils";
 import ReleasesPage from "@/pages/ReleasesPage";
 import { releaseLabel } from "@/components/releases/industryRows";
 import { weeklyReleaseRowKey } from "@/pages/weeklyReleaseRowKey";
@@ -153,6 +153,56 @@ describe("ReleasesPage", () => {
     );
 
     expect(await screen.findByText("Releases refreshed.")).toBeTruthy();
+  });
+
+  it("loads the releases again when the refresh ends, not on an old job status", async () => {
+    let status = "Waiting";
+    let weekLoads = 0;
+    const jobs = () => ({
+      jobs: [
+        {
+          id: "weekly",
+          name: "Weekly Pullist",
+          next_run_time: "2026-07-12T00:00:00Z",
+          trigger: "interval",
+          status,
+          last_success_timestamp: null,
+          last_failure_timestamp: null,
+          last_error: null,
+        },
+      ],
+    });
+    server.use(
+      http.get("/api/system/jobs", () => HttpResponse.json(jobs())),
+      http.get("/api/weekly", () => {
+        weekLoads += 1;
+        return HttpResponse.json(weeklyWeek([]));
+      }),
+      http.post("/api/weekly/refresh", () => {
+        status = "Running";
+        return HttpResponse.json({ accepted: true, state: "queued" });
+      }),
+    );
+    const user = userEvent.setup();
+    // Health in Activity left the list of jobs in the cache.
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryDefaults(["system", "jobs"], { gcTime: 60_000 });
+    queryClient.setQueryData(["system", "jobs"], jobs());
+    render(<ReleasesPage />, { queryClient });
+    await waitFor(() => expect(weekLoads).toBe(1));
+
+    await user.click(
+      await screen.findByRole("button", { name: "Refresh releases" }),
+    );
+
+    expect(await screen.findByText("Refreshing releases…")).toBeTruthy();
+    expect(weekLoads).toBe(1);
+
+    status = "Waiting";
+    expect(
+      await screen.findByText("Releases refreshed.", {}, { timeout: 4_000 }),
+    ).toBeTruthy();
+    await waitFor(() => expect(weekLoads).toBe(2));
   });
 
   const weeklyRow = (overrides: Record<string, unknown> = {}) => ({
