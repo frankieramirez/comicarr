@@ -26,6 +26,7 @@ import threading
 import sqlalchemy as sa
 
 from comicarr.app.core import db, encrypted, logger, runtime
+from comicarr.app.core.tables import mylar_info
 from comicarr.app.system import maintenance
 
 _migration_lock = threading.Lock()
@@ -353,6 +354,9 @@ class Mylar3Migration:
                                     break
                                 write_rows(dest_conn, [dict(zip(columns, tuple(row), strict=True)) for row in batch])
                                 total_rows += len(batch)
+                            if table == "rssdb":
+                                # The next start then checks whether an old Mylar3 left out the parsed names.
+                                dest_conn.execute(sa.delete(mylar_info))
                         logger.info("[MIGRATION][%s] Imported %d rows" % (table.upper(), total_rows))
                     except Exception as e:
                         logger.error("[MIGRATION][%s] Failed: %s" % (table.upper(), e))

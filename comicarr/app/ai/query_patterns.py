@@ -72,7 +72,7 @@ QUERY_PATTERNS = {
     },
     "series_by_year": {
         "description": "Find series by year/decade",
-        "sql": "SELECT ComicID, ComicName, ComicYear, ComicPublisher, Have, Total, ComicImage FROM comics WHERE CAST(ComicYear AS INTEGER) >= ? AND CAST(ComicYear AS INTEGER) <= ? LIMIT ?",
+        "sql": "SELECT ComicID, ComicName, ComicYear, ComicPublisher, Have, Total, ComicImage FROM comics WHERE CAST(ComicYear AS DECIMAL) >= ? AND CAST(ComicYear AS DECIMAL) <= ? LIMIT ?",
         "params": ["year_start", "year_end", "limit"],
         "defaults": {"limit": 20},
     },
@@ -84,7 +84,7 @@ QUERY_PATTERNS = {
     },
     "incomplete_arcs": {
         "description": "Incomplete story arcs",
-        "sql": "SELECT StoryArc, COUNT(*) as total, SUM(CASE WHEN Status = 'Downloaded' THEN 1 ELSE 0 END) as have FROM storyarcs GROUP BY StoryArc HAVING (total - have) >= ? ORDER BY (total - have) DESC LIMIT ?",
+        "sql": "SELECT StoryArc, COUNT(*) as total, SUM(CASE WHEN Status = 'Downloaded' THEN 1 ELSE 0 END) as have FROM storyarcs GROUP BY StoryArc HAVING SUM(CASE WHEN Status = 'Downloaded' THEN 0 ELSE 1 END) >= ? ORDER BY SUM(CASE WHEN Status = 'Downloaded' THEN 0 ELSE 1 END) DESC LIMIT ?",
         "params": ["min_missing", "limit"],
         "defaults": {"min_missing": 1, "limit": 10},
     },

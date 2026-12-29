@@ -5,8 +5,10 @@ import {
   NO_TROUBLE,
   collateralKeys,
   comicAddedDetail,
+  issueKeys,
   latchOnAttention,
   latchOnEvent,
+  listsIssue,
   parseActivityEvent,
 } from "@/lib/activityLive";
 import type { TimelineEvent } from "@/components/activity/timeline/types";
@@ -95,6 +97,62 @@ describe("collateralKeys", () => {
       collateralKeys(event({ activity: "search", subject_type: "run" })),
     ).toEqual([]);
   });
+});
+
+describe("issueKeys", () => {
+  const saga = { parent_series_id: "4050" };
+  const pages = [
+    ["series", "4050"],
+    ["issue-detail", "4050", "9001"],
+  ];
+
+  it("names the pages of the issue that was grabbed, and no list", () => {
+    expect(issueKeys(event({ ...saga, activity: "grab" }))).toEqual(pages);
+  });
+
+  it("adds the library's counts once an import is done", () => {
+    expect(issueKeys(event(saga))).toEqual([
+      ...pages,
+      ["series"],
+      ["dashboard", "library"],
+    ]);
+    expect(issueKeys(event({ ...saga, status: "failed" }))).toEqual(pages);
+  });
+
+  it.each([
+    { activity: "tag" },
+    { status: "started" },
+    { activity: "download" },
+    { subject_type: "series" },
+    { subject_type: "arc" },
+  ])("is silent when no issue changed its status: %o", (partial) => {
+    expect(issueKeys(event({ ...saga, ...partial }))).toEqual([]);
+  });
+
+  it("finds the series of a manga volume, which has no parent", () => {
+    const volume = event({ subject_id: "md-1f-v2-v12.5" });
+    expect(issueKeys(volume)).toContainEqual(["series", "md-1f-v2"]);
+    expect(issueKeys(event())).not.toContainEqual(["series", "9001"]);
+  });
+});
+
+describe("listsIssue", () => {
+  it.each([
+    ["Releases", [{ IssueID: 9001 }]],
+    ["the dashboard's releases", { releases: [{ IssueID: "9001" }] }],
+    ["a story arc", { arc: {}, issues: [{ IssueArcID: "9001" }] }],
+  ])("finds an issue in %s", (_, data) => {
+    expect(listsIssue(data, "9001")).toBe(true);
+    expect(listsIssue(data, "9002")).toBe(false);
+  });
+
+  it.each([[undefined], [null], [{}], [[]], [[{ StoryArcID: "1" }]]])(
+    "finds nothing in %o",
+    (data) => {
+      expect(listsIssue(data, "undefined9001")).toBe(false);
+      expect(listsIssue(data, "9001")).toBe(false);
+    },
+  );
 });
 
 describe("comicAddedDetail", () => {

@@ -16,7 +16,6 @@ call ``app/series/refresh.py``; the parts of the add this still needs go
 through ``app/series/add.py``.
 """
 
-import calendar
 import datetime
 import operator
 import queue as queue_module
@@ -32,7 +31,8 @@ from sqlalchemy import select
 
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common import series_kind
-from comicarr.app.core import db, job_history, logger, runtime
+from comicarr.app.common.redaction import redact_sensitive_text
+from comicarr.app.core import db, job_history, logger, pacing, runtime
 from comicarr.app.core.tables import (
     annuals,
     comics,
@@ -43,6 +43,11 @@ from comicarr.app.metadata import cv, series_metadata
 from comicarr.app.series import add, rescan
 from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
+
+# How often, and for how many seconds, a refresh waits when ComicVine's hourly
+# limit is reached. Together a little over that hour.
+LIMIT_WAIT = 600
+LIMIT_TRIES = 7
 
 # Seconds between the end of one queued refresh and the start of the next, so a
 # batch does not press on ComicVine or MangaDex.
@@ -57,16 +62,44 @@ def _explicit_intent(row):
     return str(value).lower()
 
 
+class RefreshFailed(Exception):
+    """A refresh that left the series as it was. ``detail`` is for the operator."""
+
+    def __init__(self, reason_code="refresh_failed", detail=None):
+        super().__init__(reason_code)
+        self.reason_code = reason_code
+        self.detail = detail
+
+
+def _give_up(calledfrom, comicid, comicname, seriesyear, reason_code="refresh_failed", detail=None):
+    """End a refresh that failed. The refresh worker reports its own, as it may try again."""
+    if calledfrom == "refresh":
+        raise RefreshFailed(reason_code, detail)
+    _report_refresh_failed(comicid, comicname, seriesyear, reason_code, detail)
+
+
+def _require_answer(result):
+    """Raise when an add function says that its source gave no answer."""
+    if isinstance(result, Mapping) and result.get("status") in ("failure", "incomplete"):
+        raise RefreshFailed()
+
+
+def _stopped_before_turn():
+    """Hold one queued refresh back until ``REFRESH_GAP`` seconds after the last one ended.
+
+    True when the app stops meanwhile.
+    """
+    last_ended = runtime.current().last_refresh_ended
+    return pacing.stopped_within(0 if last_ended is None else max(0, last_ended + REFRESH_GAP - time.monotonic()))
+
+
 @contextmanager
 def _refresh_turn():
-    """Hold one queued refresh back until ``REFRESH_GAP`` seconds after the last one ended.
+    """Note when a queued refresh ended.
 
     The end is kept on the runtime because an idle worker retires after a
     second and the next refresh gets a new one.
     """
-    last_ended = runtime.current().last_refresh_ended
-    if last_ended is not None:
-        time.sleep(max(0, last_ended + REFRESH_GAP - time.monotonic()))
     try:
         yield
     finally:
@@ -123,6 +156,10 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
                 time.sleep(1)
                 continue
 
+            if _stopped_before_turn():
+                # Not claimed yet: the ledger queues it again at the next start.
+                break
+
             if command_ledger and run_id:
                 if not command_ledger.claim_item(run_id, "series", comicid):
                     continue
@@ -135,18 +172,21 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
                 entity_type="series",
                 entity_id=comicid,
             )
-            with lease_context as lease, _refresh_turn():
+            started = time.monotonic()
+            with lease_context as lease, _refresh_turn(), cv.fresh_answers():
                 if r_mode == "updateissuedata":
                     logger.info(
                         "[MASS-REFRESH][WEEKLY-UPDATER] Now updating series data for %s (%s) [%s] "
                         % (comicname, display_year, comicid)
                     )
                     worker_maintenance.assert_lease_current(lease)
-                    add.update_issue_data(
-                        comicid,
-                        comicname,
-                        calledfrom=values["calledfrom"],
-                        serieslast_updated=values["serieslast_updated"],
+                    _require_answer(
+                        add.update_issue_data(
+                            comicid,
+                            comicname,
+                            calledfrom=values["calledfrom"],
+                            serieslast_updated=values["serieslast_updated"],
+                        )
                     )
                 elif r_mode == "manualannual":
                     logger.info(
@@ -180,6 +220,19 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
                 queue.put(item)
                 time.sleep(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
                 continue
+            if isinstance(e, RefreshFailed) and cv.limit_reached_since(started):
+                tries = values.get("limit_tries", 0) + 1
+                if tries < LIMIT_TRIES:
+                    logger.info(
+                        "[MASS-REFRESH] ComicVine's hourly limit is reached. Trying %s again in %s minutes"
+                        % (comicid, LIMIT_WAIT // 60)
+                    )
+                    if command_ledger and run_id:
+                        command_ledger.record_requeue(run_id, "series", comicid, reason="comicvine_limit")
+                    queue.put(dict(item, limit_tries=tries))
+                    if pacing.stopped_within(LIMIT_WAIT):
+                        break
+                    continue
             if command_ledger and run_id and comicid is not None:
                 command_ledger.record_outcome(run_id, "series", comicid, ItemOutcome.FAILED, reason=str(e))
             logger.error(
@@ -187,7 +240,13 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
                 % (comicid, e, traceback.format_exc())
             )
             if refreshing:
-                _report_refresh_failed(comicid, comicname, seriesyear)
+                _report_refresh_failed(
+                    comicid,
+                    comicname,
+                    seriesyear,
+                    getattr(e, "reason_code", "refresh_failed"),
+                    getattr(e, "detail", None),
+                )
         finally:
             try:
                 queue.task_done()
@@ -196,7 +255,7 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
     return False
 
 
-def _report_refresh_failed(comicid, comicname, seriesyear):
+def _report_refresh_failed(comicid, comicname, seriesyear, reason_code="refresh_failed", detail=None):
     logger.warn(
         "There was an error when refreshing this series - Make sure directories are writable/exist, and check the logs for any errors/problems."
     )
@@ -209,7 +268,8 @@ def _report_refresh_failed(comicid, comicname, seriesyear):
             comicid,
             comicname=comicname,
             seriesyear=seriesyear,
-            reason_code="refresh_failed",
+            reason_code=reason_code,
+            reason_detail=detail,
         )
     except Exception as emit_err:
         logger.fdebug("[ACTIVITY] refresh.failed emit skipped: %s" % emit_err)
@@ -539,28 +599,13 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
         if series_kind.provider_of(ComicID) in series_kind.MANGA_PROVIDERS or series_kind.is_manga(comic):
             chkstatus = add.reload_series(ComicID, mismatch)
             if chkstatus["status"] != "complete":
-                _report_refresh_failed(ComicID, ComicName, dspyear)
-                return
+                return _give_up(calledfrom, ComicID, ComicName, dspyear)
             try:
                 rescan.rescan_series(ComicID)
             except Exception as e:
                 logger.error("[MANGA-REFRESH] folder rescan failed for %s: %s" % (ComicID, e))
-                try:
-                    from comicarr.app.activity.producers import emit_series_activity
-                    from comicarr.app.common.redaction import redact_sensitive_text
-
-                    emit_series_activity(
-                        "refresh",
-                        "failed",
-                        ComicID,
-                        comicname=ComicName,
-                        seriesyear=dspyear,
-                        reason_code="rescan_failed",
-                        reason_detail=redact_sensitive_text(str(e))[:1000],
-                    )
-                except Exception as emit_err:
-                    logger.fdebug("[ACTIVITY] refresh.failed emit skipped: %s" % emit_err)
-                return
+                detail = redact_sensitive_text(str(e))[:1000]
+                return _give_up(calledfrom, ComicID, ComicName, dspyear, "rescan_failed", detail)
         elif ComicID[:1] == "G":
             # Grand Comics Database series can no longer refresh: the GCD
             # scraper was removed with the site's search (ADR-0007, #1404).
@@ -617,8 +662,7 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                         ComicID, mismatch, calledfrom="dbupdate", annload=annload, csyear=csyear, fixed_type=fixed_type
                     )
                     if chkstatus["status"] != "complete":
-                        _report_refresh_failed(ComicID, ComicName, dspyear)
-                        return
+                        return _give_up(calledfrom, ComicID, ComicName, dspyear)
 
                     icount = db.run_transaction(
                         partial(
@@ -773,7 +817,7 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
 
         cnt += 1
         if isinstance(chkstatus, Mapping) and chkstatus.get("status") == "incomplete":
-            _report_refresh_failed(ComicID, ComicName, dspyear)
+            _give_up(calledfrom, ComicID, ComicName, dspyear)
         elif calledfrom == "refresh":
             try:
                 from comicarr.app.activity.producers import emit_series_activity
@@ -811,8 +855,31 @@ def _stored_epoch(value):
         return None
 
 
+def _utc_text(value):
+    """A stored UTC time, in ISO format or as older versions wrote it, for the ComicVine request. None if unreadable."""
+    try:
+        return common_dates.normalize_utc_datetime(datetime.datetime.fromisoformat(value)).strftime("%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return None
+
+
+def _updater_failed(message):
+    """End a run of the DB Updater that got no answer. The next one asks for the same changes."""
+    logger.warn("[BACKFILL-UPDATE] %s Deferring backfill job until next db update scheduled run time." % message)
+    runtime.current().db_backfill = False
+    job_history.job_management(
+        job="DB Updater",
+        last_run_completed=common_dates.utctimestamp(),
+        status="Waiting",
+        failure=True,
+        failure_message=message,
+    )
+    runtime.current().updater_status = "Waiting"
+
+
 def run_scheduled_refresh(calledfrom=None, sched=False):
 
+    started = time.time()
     last_date = None
     last_run = None
 
@@ -828,7 +895,7 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
     last_runtimestamp = None
     if chk_time:
         last_run = _stored_epoch(chk_time["last_date"])
-        last_date = chk_time["prev_run_datetime"]
+        last_date = _utc_text(chk_time["prev_run_datetime"])
         last_runtimestamp = chk_time["prev_run_timestamp"]
     elif runtime.current().db_backfill is True:
         ld = datetime.datetime.today()
@@ -840,16 +907,15 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
             % (runtime.current().config.BACKFILL_LENGTH, last_date)
         )
 
+    if last_runtimestamp is not None and not runtime.current().db_backfill and started < last_runtimestamp + 900:
+        logger.info("[BACKFILL-UPDATE] Update ran < 15 minutes ago. Not running.")
+        return
     if last_run is not None:
-        last_dater = datetime.datetime.utcfromtimestamp(last_run)
-        last_date = datetime.datetime.strftime(last_dater, "%Y-%m-%d %H:%M:%S")
-    elif last_runtimestamp is not None:
-        rd = datetime.datetime.utcfromtimestamp(last_runtimestamp)
-        rd_mins = rd + datetime.timedelta(seconds=900)
-        rd_now = datetime.datetime.utcfromtimestamp(time.time())
-        if calendar.timegm(rd_mins.utctimetuple()) > calendar.timegm(rd_now.utctimetuple()):
-            logger.info("[BACKFILL-UPDATE] Update ran < 15 minutes ago. Not running.")
-            return
+        last_date = datetime.datetime.strftime(datetime.datetime.utcfromtimestamp(last_run), "%Y-%m-%d %H:%M:%S")
+    elif last_date is None:
+        # The first run. Each series was read when it was added.
+        since = datetime.datetime.utcfromtimestamp(started - 86400)
+        last_date = datetime.datetime.strftime(since, "%Y-%m-%d %H:%M:%S")
 
     job_history.job_management(job="DB Updater", current_run=common_dates.utctimestamp(), status="Running")
     runtime.current().updater_status = "Running"
@@ -858,36 +924,24 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
 
     try:
         update_list = cv.getComic(comicid=None, rtype="db_updater", dateinfo=last_date)
-        if update_list is False:
-            logger.warn(
-                "[BACKFILL-UPDATE] CV is having problems atm. Deferring backfill"
-                " job until next db update scheduled run time."
-            )
-            runtime.current().db_backfill = False
-            job_history.job_management(
-                job="DB Updater", last_run_completed=common_dates.utctimestamp(), status="Waiting"
-            )
-            runtime.current().updater_status = "Waiting"
-            return
-    except Exception:
-        logger.warn(
-            "[BACKFILL-UPDATE] CV is having problems atm. Deferring backfill"
-            " job until next db update scheduled run time."
-        )
+    except Exception as e:
+        logger.error("[BACKFILL-UPDATE] %s" % traceback.format_exc())
+        return _updater_failed("The changes could not be read: %s." % type(e).__name__)
+    if not update_list:
+        return _updater_failed("CV is having problems atm.")
+
+    if update_list["count"] == 0:
+        logger.info("[BACKFILL-UPDATE] Nothing new has been posted to any series in your watchlist")
+        db.upsert("jobhistory", {"last_date": started}, {"JobName": "DB Updater"})
         runtime.current().db_backfill = False
         job_history.job_management(job="DB Updater", last_run_completed=common_dates.utctimestamp(), status="Waiting")
         runtime.current().updater_status = "Waiting"
         return
 
-    if update_list["count"] == 0:
-        logger.info("[BACKFILL-UPDATE] Nothing new has been posted to any series in your watchlist")
-        job_history.job_management(job="DB Updater", current_run=common_dates.utctimestamp(), status="Waiting")
-        runtime.current().updater_status = "Waiting"
-        return
-
     set_the_bar = False
 
-    if update_list["totalcount"] >= 1500:
+    if update_list["totalcount"] >= 1500 or not update_list.get("complete", True):
+        # Only the oldest changes were read. The next run goes on after them.
         set_the_bar = True
         if runtime.current().db_backfill is False:
             logger.info(
@@ -958,20 +1012,13 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
                 )
             else:
                 library[comicvine_id] = {
-                    "comicid": row["ComicID"],
+                    "comicid": comicvine_id,
                     "status": row["Status"],
                     "comicname": row["ComicName"],
                     "seriesyear": row["ComicYear"],
-                    "lastupdated": calendar.timegm(tm.utctimetuple()),
+                    "lastupdated": time.mktime(tm.timetuple()),  # stored in local time
                     "total": row["Total"],
                 }
-        try:
-            if row["ReleaseComicID"] is not None and all(
-                ["ComicID" not in row["ComicName"], row["Status"] != "Loading", row["ComicName"] is not None]
-            ):
-                library[row["ReleaseComicID"]] = {"comicid": row["ComicID"], "status": row["Status"]}
-        except Exception:
-            pass
 
     if len(popthecheck) > 0:
         logger.fdebug("doing the popcheck")
@@ -987,38 +1034,34 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
                 )
                 continue
 
+    if runtime.current().config.ANNUALS_ON is True:
+        # A changed annual is read again with the series it belongs to.
+        for row in db.select_all(
+            select(annuals.c.ReleaseComicID, annuals.c.ComicID).where(annuals.c.Deleted != 1).distinct()
+        ):
+            release_id, comicid = str(row["ReleaseComicID"] or ""), str(row["ComicID"] or "")
+            if release_id.isdecimal() and comicid.isdecimal() and int(comicid) in library:
+                library.setdefault(int(release_id), library[int(comicid)])
+
     to_check = []
     loaddate_stamp = None
     cntr = int(update_list["count"])
-    cntr_chk = 1
+    checked = set()
     for x in update_list["results"]:
-        if all([set_the_bar is True, loaddate_stamp is None, cntr_chk == cntr]) or loaddate_stamp is not None:
-            loaddate = datetime.datetime.strptime(x["last_updated"], "%Y-%m-%d %H:%M:%S")
-            loaddate_stamp = calendar.timegm(loaddate.utctimetuple())
-
         try:
-            if x["comicid"]["id"] in library:
-                tm = datetime.datetime.strptime(x["last_updated"], "%Y-%m-%d %H:%M:%S")
-                if all(
-                    [
-                        library[x["comicid"]["id"]]["lastupdated"] < calendar.timegm(tm.utctimetuple()),
-                    ]
-                ):
-                    x_check = [yy for yy in to_check if yy["comicid"] == x["comicid"]["id"]]
-                    if not x_check:
-                        to_check.append(
-                            {
-                                "comicid": x["comicid"]["id"],
-                                "comicname": library[x["comicid"]["id"]]["comicname"],
-                                "seriesyear": library[x["comicid"]["id"]]["seriesyear"],
-                            }
-                        )
-            cntr_chk += 1
+            changed_at = cv.updated_at(x["last_updated"])
+            series = library.get(x["comicid"]["id"])
         except Exception:
             logger.fdebug(
                 "[BACKFILL-UPDATE] Unable to properly determine item [%s] due to invalid CV entry"
                 " - ignoring (this should be fine)" % (x,)
             )
+            continue
+        if set_the_bar:
+            loaddate_stamp = changed_at
+        if series and series["lastupdated"] < changed_at and series["comicid"] not in checked:
+            checked.add(series["comicid"])
+            to_check.append({key: series[key] for key in ("comicid", "comicname", "seriesyear")})
 
     if len(to_check) > 0:
         logger.info("[BACKFILL-UPDATE] [%s] series to update: %s" % (len(to_check), to_check))
@@ -1027,10 +1070,7 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
             "[BACKFILL-UPDATE] [%s] series need to be updated due to previous"
             " failures: %s" % (len(prev_failed_updates), prev_failed_updates)
         )
-        try:
-            to_check = dict(to_check, **prev_failed_updates)
-        except Exception:
-            to_check = prev_failed_updates
+        to_check += [x for x in prev_failed_updates if x["comicid"] not in checked]
     else:
         logger.info("[BACKFILL-UPDATE] No previous failures on updates detected (checked against %s items)" % (cntr))
 
@@ -1048,7 +1088,9 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
         except Exception:
             pass
 
-    db.upsert("jobhistory", {"last_date": loaddate_stamp}, {"JobName": "DB Updater"})
+    # Without a place to go on from, everything up to the start of this run was read.
+    next_from = started if loaddate_stamp is None else loaddate_stamp
+    db.upsert("jobhistory", {"last_date": next_from}, {"JobName": "DB Updater"})
     if loaddate_stamp is not None:
         logger.info(
             "[BACKFILL-UPDATE] [%s/%s] Setting last date update point temporarily to %s [%s]"

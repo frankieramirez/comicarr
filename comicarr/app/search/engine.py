@@ -1379,27 +1379,14 @@ def NZB_SEARCH(
                 logger.fdebug("Sending request to [%s] RSS for %s : %s" % (nzbprov, ComicName, mod_isssearch))
                 bb = rsscheck.ddl_dbsearch(ComicName, mod_isssearch, ComicID, nzbprov, oneoff)
                 if all([bb != "no results", bb is not None]):
-                    newddl = []
+                    entries = []
                     for bdb in bb["entries"]:
                         ddl_checkpack = rsscheck.ddlrss_pack_detect(bdb["title"], bdb["link"])
-                        if ddl_checkpack is not None:
-                            for dd in bb["entries"]:
-                                if dd["link"] == ddl_checkpack["link"]:
-                                    newddl.append(
-                                        {
-                                            "title": dd["title"],
-                                            "link": dd["link"],
-                                            "pubdate": dd["pubdate"],
-                                            "site": dd["site"],
-                                            "length": dd["length"],
-                                            "issues": ddl_checkpack["issues"],
-                                            "pack": ddl_checkpack["pack"],
-                                        }
-                                    )
-                                else:
-                                    newddl.append(dd)
-                    if len(newddl) > 0:
-                        bb["entries"] = newddl
+                        # A pack keeps its full title; the rest of what was read describes it.
+                        entries.append(
+                            bdb if ddl_checkpack is None else {**bdb, **ddl_checkpack, "title": bdb["title"]}
+                        )
+                    bb["entries"] = entries
             else:
                 logger.fdebug("Sending request to RSS for %s : %s (%s)" % (findcomic, mod_isssearch, ComicYear))
                 if untouched_name is not None:
@@ -1662,8 +1649,16 @@ def NZB_SEARCH(
                                 is_info["foundc"]["rate_limited"] = True
                                 verified_matches = "no results"
                                 is_info["foundc"]["status"] = False
+                                progress.report_provider_failure(nzbprov, "rate_limited", "API limit reached.")
                             else:
                                 logger.warn("API Error. Check the error message and take action if required.")
+                                progress.report_provider_failure(
+                                    nzbprov,
+                                    "request_error",
+                                    redact_sensitive_text(
+                                        verified_matches["feed"]["error"]["description"], secrets=(apikey,)
+                                    ),
+                                )
                                 verified_matches = "no results"
                                 is_info["foundc"]["status"] = False
                             break
@@ -1674,6 +1669,10 @@ def NZB_SEARCH(
                         if verified_matches.get("version") == "" and not entries:
                             # A page instead of a feed, such as a login or a bot check.
                             fast_start.failed(indexer_key, tmpprov)
+                            logger.warn("[NZB-SEARCH] %s answered with something other than a feed." % nzbprov)
+                            progress.report_provider_failure(
+                                nzbprov, "request_error", "The indexer answered with a page instead of search results."
+                            )
                         else:
                             fast_start.answered(indexer_key, tmpprov, returned)
                         if cmloopit == 0 and not unfiltered_pass_active():
@@ -1896,6 +1895,26 @@ def verification(verified_matches, is_info):
     return is_info
 
 
+def _manga_volume_source(issueid):
+    """A recorded manga volume in the shape of an issues row, or None. A volume has no dates."""
+    volume = manga_volumes.find_volume(issueid)
+    comic = volume and db.select_one(select(comics).where(comics.c.ComicID == volume["ComicID"]))
+    if not comic:
+        return None
+    return {
+        "IssueID": volume["VolumeID"],
+        "ComicID": volume["ComicID"],
+        "ComicName": comic["ComicName"],
+        "Issue_Number": volume["VolumeNumber"],
+        "VolumeNumber": volume["VolumeNumber"],
+        "Status": volume["Status"],
+        "SeriesStatus": comic["Status"],
+        "IssueDate": "0000-00-00",
+        "ReleaseDate": "0000-00-00",
+        "DigitalDate": "0000-00-00",
+    }
+
+
 def _search_source_for_issue(issueid, entity_type=None):
     """Resolve an explicit durable entity identity without table-order ambiguity."""
 
@@ -1914,7 +1933,8 @@ def _search_source_for_issue(issueid, entity_type=None):
     if normalized_type == "story_arc":
         return db.select_one(select(storyarcs).where(storyarcs.c.IssueArcID == issueid)), "story_arc", True
     if normalized_type == "issue":
-        return db.select_one(select(issues).where(issues.c.IssueID == issueid)), "want", False
+        result = db.select_one(select(issues).where(issues.c.IssueID == issueid))
+        return result or _manga_volume_source(issueid), "want", False
 
     result = db.select_one(select(issues).where(issues.c.IssueID == issueid, issues.c.ComicID.is_not(None)))
     if result is not None:
@@ -2760,7 +2780,12 @@ def searchforissue(
                     logger.fdebug("Unable to locate IssueID - you probably should delete/refresh the series.")
                     return
 
-                if not manual:
+                is_volume = "SeriesStatus" in result
+                if is_volume:
+                    if not manual and (result["Status"] or result["SeriesStatus"] == "Paused"):
+                        logger.fdebug("Volume %s is grabbed, here, ignored or paused: not searching it" % issueid)
+                        return {"status": "BLOCKED", "reason": "volume is not wanted"}
+                elif not manual:
                     if smode == "story_arc":
                         issnumb = result["IssueNumber"]
                     else:
@@ -2835,6 +2860,8 @@ def searchforissue(
                         # missing or does not carry these columns must still be
                         # searched (by issue number), never fail outright.
                         manga_keys = set(manga_row.keys()) if manga_row is not None else set()
+                        if is_volume:
+                            manga_volume_number = result["VolumeNumber"]
                         if "ChapterNumber" in manga_keys:
                             manga_chapter_number = manga_row["ChapterNumber"]
                         if "VolumeNumber" in manga_keys:
@@ -3911,7 +3938,8 @@ def searcher(
 
 def notify_snatch(sent_to, comicname, comyear, IssueNumber, nzbprov, pack):
     """Tell the enabled notifiers about a grab. The search worker does not wait for them."""
-    notifiers.send_later(_send_snatch, sent_to, comicname, comyear, IssueNumber, nzbprov, pack)
+    values = (sent_to, comicname, comyear, IssueNumber, nzbprov, pack)
+    notifiers.send_later(_send_snatch, *values, keep=("grab", values))
 
 
 def _send_snatch(sent_to, comicname, comyear, IssueNumber, nzbprov, pack):
@@ -3931,77 +3959,94 @@ def _send_snatch(sent_to, comicname, comyear, IssueNumber, nzbprov, pack):
 
     if runtime.current().config.PROWL_ENABLED and runtime.current().config.PROWL_ONSNATCH:
         logger.info("Sending Prowl notification")
-        prowl = notifiers.PROWL()
-        prowl.notify(snatched_name, "Download started using %s" % sent_to)
+        notifiers.attempt(
+            "Prowl", lambda: notifiers.PROWL().notify(snatched_name, "Download started using %s" % sent_to)
+        )
     if runtime.current().config.PUSHOVER_ENABLED and runtime.current().config.PUSHOVER_ONSNATCH:
         logger.info("Sending Pushover notification")
-        pushover = notifiers.PUSHOVER()
-        pushover.notify(snline, snatched_nzb=snatched_name, prov=nzbprov, sent_to=sent_to)
+        notifiers.attempt(
+            "Pushover",
+            lambda: notifiers.PUSHOVER().notify(snline, snatched_nzb=snatched_name, prov=nzbprov, sent_to=sent_to),
+        )
     if runtime.current().config.BOXCAR_ENABLED and runtime.current().config.BOXCAR_ONSNATCH:
         logger.info("Sending Boxcar notification")
-        boxcar = notifiers.BOXCAR()
-        boxcar.notify(snatched_nzb=snatched_name, sent_to=sent_to, snline=snline)
+        notifiers.attempt(
+            "Boxcar", lambda: notifiers.BOXCAR().notify(snatched_nzb=snatched_name, sent_to=sent_to, snline=snline)
+        )
     if runtime.current().config.PUSHBULLET_ENABLED and runtime.current().config.PUSHBULLET_ONSNATCH:
         logger.info("Sending Pushbullet notification")
-        pushbullet = notifiers.PUSHBULLET()
-        pushbullet.notify(
-            snline=snline,
-            snatched=snatched_name,
-            sent_to=sent_to,
-            prov=nzbprov,
-            method="POST",
+        notifiers.attempt(
+            "Pushbullet",
+            lambda: notifiers.PUSHBULLET().notify(
+                snline=snline,
+                snatched=snatched_name,
+                sent_to=sent_to,
+                prov=nzbprov,
+                method="POST",
+            ),
         )
     if runtime.current().config.TELEGRAM_ENABLED and runtime.current().config.TELEGRAM_ONSNATCH:
         logger.info("Sending Telegram notification")
-        telegram = notifiers.TELEGRAM()
-        telegram.notify("%s - %s - Comicarr %s" % (snline, snatched_name, sent_to))
+        notifiers.attempt(
+            "Telegram", lambda: notifiers.TELEGRAM().notify("%s - %s - Comicarr %s" % (snline, snatched_name, sent_to))
+        )
     if runtime.current().config.SLACK_ENABLED and runtime.current().config.SLACK_ONSNATCH:
         logger.info("Sending Slack notification")
-        slack = notifiers.SLACK()
-        slack.notify(
-            "Snatched",
-            snline,
-            snatched_nzb=snatched_name,
-            sent_to=sent_to,
-            prov=nzbprov,
+        notifiers.attempt(
+            "Slack",
+            lambda: notifiers.SLACK().notify(
+                "Snatched",
+                snline,
+                snatched_nzb=snatched_name,
+                sent_to=sent_to,
+                prov=nzbprov,
+            ),
         )
     if runtime.current().config.DISCORD_ENABLED and runtime.current().config.DISCORD_ONSNATCH:
         logger.info("Sending Discord notification")
-        discord = notifiers.DISCORD()
-        discord.notify(
-            "Snatched",
-            snline,
-            snatched_nzb=snatched_name,
-            sent_to=sent_to,
-            prov=nzbprov,
+        notifiers.attempt(
+            "Discord",
+            lambda: notifiers.DISCORD().notify(
+                "Snatched",
+                snline,
+                snatched_nzb=snatched_name,
+                sent_to=sent_to,
+                prov=nzbprov,
+            ),
         )
     if runtime.current().config.EMAIL_ENABLED and runtime.current().config.EMAIL_ONGRAB:
         logger.info("Sending email notification")
-        email = notifiers.EMAIL()
-        email.notify(
-            snline + " - " + snatched_name,
-            "Comicarr notification - Snatch",
-            module="[SEARCH]",
+        notifiers.attempt(
+            "Email",
+            lambda: notifiers.EMAIL().notify(
+                snline + " - " + snatched_name,
+                "Comicarr notification - Snatch",
+                module="[SEARCH]",
+            ),
         )
     if runtime.current().config.GOTIFY_ENABLED and runtime.current().config.GOTIFY_ONSNATCH:
         logger.info("Sending Gotify notification")
-        gotify = notifiers.GOTIFY()
-        gotify.notify(
-            "Snatched",
-            snline,
-            snatched_nzb=snatched_name,
-            sent_to=sent_to,
-            prov=nzbprov,
+        notifiers.attempt(
+            "Gotify",
+            lambda: notifiers.GOTIFY().notify(
+                "Snatched",
+                snline,
+                snatched_nzb=snatched_name,
+                sent_to=sent_to,
+                prov=nzbprov,
+            ),
         )
     if runtime.current().config.MATRIX_ENABLED and runtime.current().config.MATRIX_ONSNATCH:
         logger.info("Sending Matrix notification")
-        matrix = notifiers.MATRIX()
-        matrix.notify(
-            "Snatched",
-            snline,
-            snatched_nzb=snatched_name,
-            sent_to=sent_to,
-            prov=nzbprov,
+        notifiers.attempt(
+            "Matrix",
+            lambda: notifiers.MATRIX().notify(
+                "Snatched",
+                snline,
+                snatched_nzb=snatched_name,
+                sent_to=sent_to,
+                prov=nzbprov,
+            ),
         )
 
     return

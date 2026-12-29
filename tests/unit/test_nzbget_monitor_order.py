@@ -106,7 +106,9 @@ def monitor(tmp_path, monkeypatch):
     running = Monitor(fake)
     handed = types.SimpleNamespace(put=lambda item: running.handed_over.append((item, running.now)))
     monkeypatch.setattr(ctx, "pp_queue", handed, raising=False)
-    monkeypatch.setattr(service.time, "sleep", running.sleep)
+    # The monitor's own clock only: a thread another test left behind would move it too.
+    own = types.SimpleNamespace(**{**vars(service.pacing), "stopped_within": running.sleep})
+    monkeypatch.setattr(service, "pacing", own)
     yield running
     db.shutdown_engine()
 

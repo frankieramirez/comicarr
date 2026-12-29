@@ -94,10 +94,18 @@ def cache(monkeypatch, tmp_path):
     folder = tmp_path / "cache"
     folder.mkdir()
     monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(CACHE_DIR=str(folder)), raising=False)
-    monkeypatch.setattr(runtime.current(), "opds_solid_comics", {}, raising=False)
+    comics = {}
+    monkeypatch.setattr(runtime.current(), "opds_solid_comics", comics, raising=False)
     monkeypatch.setattr(runtime.current(), "background_workers", BackgroundWorkerRegistry(), raising=False)
     monkeypatch.setattr(solid_pages.shutil, "disk_usage", lambda path: SimpleNamespace(free=1 << 40))
-    return folder
+    yield folder
+    # A thread left waiting would outlive the test for 15 minutes.
+    with solid_pages._lock:
+        kept = list(comics.values())
+        comics.clear()
+    for comic in kept:
+        comic.drop()
+        comic.evicted.set()
 
 
 @pytest.fixture
@@ -240,6 +248,21 @@ def test_a_new_comic_takes_the_room_of_one_nobody_reads(comic, tool, cache, monk
     assert comic.page(2) == PAGES[2]
     assert (tool.runs, len(comic.archive.opened)) == (2, 1)
     assert [key[0] for key in runtime.current().opds_solid_comics] == [str(comic.path)]
+
+
+def test_the_thread_of_a_comic_dropped_for_room_ends(comic, monkeypatch):
+    monkeypatch.setattr(solid_pages, "_MOST_BYTES", 2 * sum(map(len, FILES.values())) - 1)
+    monkeypatch.setattr(solid_pages, "_IN_USE_SECONDS", 0)
+    before = set(threading.enumerate())
+    comic.page(2)
+    (first,) = set(threading.enumerate()) - before
+    comic.path = comic.path.with_name("Saga 002.cbr")
+    comic.path.write_bytes(b"Rar!")
+
+    comic.page(2)
+
+    first.join(10)
+    assert not first.is_alive()
 
 
 @pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="counts open files")

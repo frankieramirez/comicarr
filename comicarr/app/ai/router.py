@@ -48,10 +48,10 @@ async def ai_test(request: Request, ctx: AppContext = Depends(get_context)):
     if not api_key and ctx.config:
         api_key = getattr(ctx.config, "AI_API_KEY", "") or ""
 
-    if not base_url or not api_key or not model:
+    if not base_url or not model:
         return JSONResponse(
             status_code=400,
-            content={"success": False, "error": "base_url, api_key, and model are required"},
+            content={"success": False, "error": "base_url and model are required"},
         )
 
     result = await asyncio.to_thread(ai_service.test_connection, base_url, api_key, model)
@@ -299,10 +299,16 @@ async def chat_action_confirm(
         status = "pending"
     elif result.get("retryable"):
         status = "partial"
-    action, _ = chat_store.resolve_message_action(
-        username, thread_id, message_id, status, result, expected_status="processing"
+    action, _ = await asyncio.to_thread(
+        chat_store.resolve_message_action,
+        username,
+        thread_id,
+        message_id,
+        status,
+        result,
+        expected_status="processing",
     )
-    _log_action_outcome(username, proposal, result, latency_ms, model)
+    await asyncio.to_thread(_log_action_outcome, username, proposal, result, latency_ms, model)
     return JSONResponse(content={"action": action or proposal})
 
 

@@ -487,3 +487,44 @@ def test_local_torrent_pp_copies_a_completed_qbittorrent_download(monkeypatch, t
     assert result["snatch_status"] == "MONITOR COMPLETE"
     _assert_copied(result, source, copy_dir)
     fake_client.stop_torrent.assert_not_called()
+
+
+def _pack(tmp_path, *names):
+    """A torrent of several files beside another torrent's file, as a client reports it."""
+    for name in names:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(name.encode())
+    (tmp_path / "Other torrent.cbz").write_bytes(b"other")
+    torrent = _deluge_torrent(finished=True, save_path=str(tmp_path))
+    torrent["files"] = [{"path": name} for name in names]
+    return patch(f"{__name__}._deluge_torrent", return_value=torrent)
+
+
+def test_local_torrent_pp_copies_only_the_comics_of_a_pack(monkeypatch, tmp_path):
+    names = ("Pack/Saga 001.cbz", "Pack/Saga 002.cbz", "Pack/info.nfo")
+    with _pack(tmp_path, *names):
+        result = _completed_deluge_download(monkeypatch, tmp_path)
+
+    copies = result["copied_filepath"]
+    assert result["snatch_status"] == "MONITOR COMPLETE"
+    assert sorted(os.listdir(copies)) == ["Saga 001.cbz", "Saga 002.cbz"]
+    assert all((tmp_path / name).exists() for name in names)
+    assert not os.path.samefile(copies, tmp_path)
+
+
+def test_local_torrent_pp_keeps_files_with_the_same_name_apart(monkeypatch, tmp_path):
+    with _pack(tmp_path, "Pack/A/001.cbz", "Pack/B/001.cbz"):
+        result = _completed_deluge_download(monkeypatch, tmp_path)
+
+    assert sorted(os.listdir(result["copied_filepath"])) == ["001.cbz", "B - 001.cbz"]
+
+
+def test_local_torrent_pp_never_imports_the_originals_of_a_pack(monkeypatch, tmp_path):
+    """A Move import would take the files the torrent client still seeds."""
+    with _pack(tmp_path, "Pack/Saga 001.cbz", "Pack/Saga 002.cbz"), patch("shutil.copy", side_effect=_disk_full_copy):
+        result = _completed_deluge_download(monkeypatch, tmp_path)
+
+    assert result["snatch_status"] == "COPY FAILED"
+    assert result["copied_filepath"] is None
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["Other torrent.cbz", "Pack"]

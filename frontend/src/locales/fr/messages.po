@@ -2651,6 +2651,10 @@ msgstr "La recherche de comics nécessite une clé d'API Comic Vine. <0>Ajoutez-
 msgid "Comic Vine"
 msgstr "Comic Vine"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "Comic Vine allows no more requests for now. Import the series that matched, then scan again in an hour."
+msgstr "Comic Vine n’accepte plus de requêtes pour le moment. Importez les séries trouvées, puis relancez l’analyse dans une heure."
+
 #: src/components/settings/ApiTab.tsx
 msgid "Comic Vine API Key"
 msgstr "Clé d’API Comic Vine"
@@ -2716,6 +2720,10 @@ msgstr "Comicarr n’a pas pu enregistrer les fournisseurs. Réessayez."
 #: src/pages/SeriesDetailPage.tsx
 msgid "Comicarr could not save this classification. Try again."
 msgstr "Comicarr n’a pas pu enregistrer cette classification. Réessayez."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr couldn't copy the finished torrent, so it left its files alone"
+msgstr "Comicarr n'a pas pu copier le torrent terminé et a donc laissé ses fichiers intacts"
 
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr couldn't finish this."
@@ -3794,6 +3802,10 @@ msgstr "Activer Slack"
 msgid "Enable Telegram"
 msgstr "Activer Telegram"
 
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Enable torrent search"
+msgstr "Activer la recherche de torrents"
+
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Enable Torznab indexer {index}"
 msgstr "Activer l’indexeur Torznab {index}"
@@ -4637,8 +4649,8 @@ msgid "How often to check RSS feeds (default: 20 min)"
 msgstr "Fréquence de vérification des flux RSS (par défaut : 20 min)"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "How often to search for wanted issues (default: 360 min)"
-msgstr "Fréquence de recherche des numéros recherchés (par défaut : 360 min)"
+msgid "How often to search for wanted issues (default: 1440 min)"
+msgstr "Fréquence de recherche des numéros recherchés (par défaut : 1440 min)"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "How often to update series metadata from providers, in minutes (default: 1440 = 24 hours)"
@@ -6458,6 +6470,10 @@ msgstr "activité normale, avertissements, erreurs"
 msgid "Not a match"
 msgstr "Pas une correspondance"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "Not checked"
+msgstr "Non vérifié"
+
 #: src/components/settings/DownloadClientsTab.tsx
 #: src/lib/healthRows.ts
 #: src/lib/updateStatus.ts
@@ -6585,7 +6601,7 @@ msgstr "Rien ici pour l’instant"
 
 #: src/pages/SeriesDetailPage.tsx
 msgid "Nothing here yet. If the list does not fill in within a few minutes, refresh the series."
-msgstr ""
+msgstr "Rien ici pour l’instant. Si la liste ne se remplit pas d’ici quelques minutes, actualisez la série."
 
 #: src/components/settings/LogsTab.tsx
 msgid "Nothing in {fileName} yet."
@@ -7182,6 +7198,10 @@ msgstr "Catégories Prowlarr"
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Prowlarr URL"
 msgstr "URL de Prowlarr"
+
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Prowlarr won't be searched. Turn on Enable torrent search or Include Usenet indexers."
+msgstr "Prowlarr ne sera pas interrogé. Cochez « Activer la recherche de torrents » ou « Inclure les indexeurs Usenet »."
 
 #: src/lib/setupSteps.ts
 msgid "Prowlarr, a Newznab or Torznab indexer, or GetComics."
@@ -8491,6 +8511,10 @@ msgstr "Recherchez auprès des fournisseurs que vous avez connectés et ajoutez 
 msgid "Search timed out"
 msgstr "La recherche a expiré"
 
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Search torrent indexers from Prowlarr and Torznab. Set up downloads under Download clients."
+msgstr "Recherche dans les indexeurs de torrents de Prowlarr et de Torznab. Configurez les téléchargements dans « Clients de téléchargement »."
+
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Search unavailable"
 msgstr "Recherche indisponible"
@@ -8508,8 +8532,8 @@ msgid "Search your shelf"
 msgstr "Rechercher sur votre étagère"
 
 #: src/pages/SearchPage.tsx
-msgid "Searched ComicVine and Metron"
-msgstr "Recherche effectuée dans ComicVine et Metron"
+msgid "Searched ComicVine"
+msgstr "Recherche effectuée dans ComicVine"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Searched for {label}"
@@ -8518,6 +8542,14 @@ msgstr "{label} recherché"
 #: src/pages/SearchPage.tsx
 msgid "Searched MangaDex"
 msgstr "Recherche effectuée dans MangaDex"
+
+#: src/pages/SearchPage.tsx
+msgid "Searched Metron"
+msgstr "Recherche effectuée dans Metron"
+
+#: src/pages/SearchPage.tsx
+msgid "Searched MyAnimeList"
+msgstr "Recherche effectuée dans MyAnimeList"
 
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "Searches for this series try providers from the top down. Untick a provider to skip it for this series only."
@@ -9828,10 +9860,6 @@ msgstr "le moniteur de torrents a rencontré une erreur inattendue sur ce télé
 msgid "Torrent results come from a provider named Prowlarr. You can remove the separate Torznab indexers you copied from it."
 msgstr "Les résultats torrent proviennent d’un fournisseur nommé Prowlarr. Vous pouvez supprimer les indexeurs Torznab séparés que vous en aviez copiés."
 
-#: src/components/settings/ProwlarrSettings.tsx
-msgid "Torrent search is off and Usenet indexers are not included, so Prowlarr won't be searched. Turn on Include Usenet indexers, or set enable_torrent_search under [Torrents] in the config file shown in the Settings header."
-msgstr "La recherche de torrents est désactivée et les indexeurs Usenet ne sont pas inclus : Prowlarr ne sera donc pas interrogé. Activez Inclure les indexeurs Usenet, ou définissez enable_torrent_search sous [Torrents] dans le fichier de configuration indiqué dans l’en-tête des Paramètres."
-
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Torznab category IDs, comma-separated. Use the IDs your indexer documents for comics."
 msgstr "ID de catégories Torznab, séparés par des virgules. Utilisez les ID que votre indexeur documente pour les comics."
@@ -10463,9 +10491,17 @@ msgstr "Rechercher {COMIC} {label}"
 msgid "Want {rowLabel}"
 msgstr "Rechercher {rowLabel}"
 
+#: src/components/series/MangaVolumes.tsx
+msgid "Want again"
+msgstr "Rechercher à nouveau"
+
 #: src/components/storyarcs/ArcHeader.tsx
 msgid "Want all"
 msgstr "Tout rechercher"
+
+#: src/components/series/MangaVolumes.tsx
+msgid "Want volume {number} again"
+msgstr "Rechercher à nouveau le volume {number}"
 
 #: src/lib/releaseState.ts
 msgid "wanted"

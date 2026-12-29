@@ -1985,7 +1985,9 @@ def listPull(weeknumber, year):
     from sqlalchemy import select
 
     library = {}
-    rows = db.select_all(select(weekly.c.ComicID).where(weekly.c.weeknumber == weeknumber, weekly.c.year == year))
+    rows = db.select_all(
+        select(weekly.c.ComicID).where(weekly.c.weeknumber == str(weeknumber), weekly.c.year == str(year))
+    )
     for row in rows:
         library[row["ComicID"]] = row["ComicID"]
     return library
@@ -2203,6 +2205,17 @@ def issue_status(IssueID):
         return True
     else:
         return False
+
+
+def want_manga_volume(comic_id, volume_number):
+    """Let the searches look for a volume again after Stop wanting."""
+    from comicarr.app.manga import volumes
+
+    identity = volumes.volume_id(comic_id, volume_number)
+    if identity is None or volumes.find_volume(identity) is None:
+        return {"success": False, "error": "Volume not found", "code": "volume_not_found"}
+    volumes.want_volume(identity, True, only_from_status=[volumes.IGNORED])
+    return {"success": True}
 
 
 def set_manga_volume_end(comic_id, volume_number, last_chapter):

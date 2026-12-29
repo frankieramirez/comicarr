@@ -28,7 +28,7 @@ from comicarr.app.attention import Failure, ManualReview, record
 from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
 from comicarr.app.common.redaction import redacted_traceback
 from comicarr.app.common.solid_rar import unpack_once
-from comicarr.app.core import db, logger, runtime
+from comicarr.app.core import db, logger, pacing, runtime
 from comicarr.app.core.tables import annuals, comics, ddl_info, issues, nzblog, storyarcs, weekly
 from comicarr.app.downloads import getcomics, nzbget, postprocessing, sabnzbd, silent_hosts
 from comicarr.app.downloads import queries as dl_queries
@@ -157,6 +157,22 @@ def _paginated_activity_response(key, query, **options):
     }
 
 
+def _nothing_imported(release_key):
+    """Why a finished post-processing run left this download unimported, or None.
+
+    ``processed`` only means that the run reached its end. The journal row
+    advances past ``post_processing`` when a file was placed.
+    """
+    from comicarr.app.downloads import journal
+
+    stage = (journal.read_one(release_key) or {}).get("stage")
+    if stage in (journal.MANUAL_REVIEW, journal.FAILED):
+        return "Nothing was imported. The download needs your attention."
+    if stage == journal.POST_PROCESSING:
+        return "Nothing was imported. No file in the download matched what was grabbed, or it could not be placed."
+    return None
+
+
 def retry_post_processing(release_key):
     """Retry post-processing of one journaled download, for an approved caller.
 
@@ -184,6 +200,9 @@ def retry_post_processing(release_key):
             paused = "maintenance" in str(result.detail or "")
             return {"success": False, "status": "maintenance" if paused else "busy", "detail": result.detail}
         if result.status == "processed":
+            unplaced = _nothing_imported(key)
+            if unplaced:
+                return {"success": False, "status": "failed", "detail": unplaced}
             return {"success": True, "status": "processed", "detail": result.action}
         if result.status == "ignored":
             return {"success": False, "status": "not_retryable", "detail": "This download is no longer in flight."}
@@ -629,7 +648,9 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
         vals = {"\xbd": ".5", "\xbc": ".25", "\xbe": ".75", "\\u221e": "9999999999", "\xe2": "9999999999"}
     x = [vals[key] for key in vals if key in issuenum]
     if x:
-        issuenum = x[0]
+        # Keep the whole number of "1\xbd", or it takes the file name of "\xbd".
+        whole = re.match(r"\d+", issuenum.strip()) if x[0].startswith(".") else None
+        issuenum = (whole.group() if whole else "") + x[0]
         logger.fdebug("issue number formatted: %s" % issuenum)
 
     issue_except = "None"
@@ -1012,6 +1033,7 @@ def _finalize_ddl_download(item, ddzstat, release_key):
         "download_info": {"provider": "DDL", "id": item.get("id")},
     }
     completed = {"status": "Completed", "updated_date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
+    narrated = []
     try:
         with db.get_engine().begin() as conn:
             db.upsert_conn(conn, "ddl_info", completed, {"ID": item["id"]})
@@ -1020,6 +1042,7 @@ def _finalize_ddl_download(item, ddzstat, release_key):
                 journal.DOWNLOADED,
                 payload=payload,
                 conn=conn,
+                _activity_sink=narrated,
                 issueid=item.get("issueid"),
                 provider="DDL",
                 downloader_type="ddl",
@@ -1050,6 +1073,7 @@ def _finalize_ddl_download(item, ddzstat, release_key):
             )
         raise
 
+    journal.publish_committed(narrated)
     if runtime.current().config.POST_PROCESSING is True:
         runtime.current().pp_queue.put(
             {
@@ -1252,8 +1276,11 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
     while True:
         # Every path out of the previous item comes back here.
         _ACTIVE_DDL_ITEM["id"] = None
+        if runtime.current().stopping.is_set():
+            # What still waits is stored as Queued, and is queued again at the next start.
+            break
         if runtime.current().ddl_lock.locked():
-            time.sleep(5)
+            pacing.stopped_within(5)
         elif not runtime.current().ddl_lock.locked() and queue.qsize() >= 1:
             item = queue.get(True)
             if item == "exit":
@@ -1593,7 +1620,7 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                 recover_queued_ddl_commands(queue)
             except Exception as recover_error:
                 logger.error("[DOWNLOADS-DDL] Live Queued outbox sweep failed: %s" % recover_error)
-            time.sleep(5)
+            pacing.stopped_within(5)
 
 
 def ddl_cleanup(id):
@@ -1775,7 +1802,8 @@ def worker_main(queue):
     from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController
     from comicarr.app.search.service import torrentinfo
 
-    while True:
+    # A torrent that is still watched is in the journal, and is queued again at the next start.
+    while not runtime.current().stopping.is_set():
         try:
             item = queue.get(timeout=15)
         except queue_module.Empty:
@@ -1798,7 +1826,7 @@ def worker_main(queue):
                 item.pop("_maintenance_retry_attempt", None)
         except MaintenanceBlocked:
             queue.put(item)
-            time.sleep(_maintenance_retry_delay(item))
+            pacing.stopped_within(_maintenance_retry_delay(item))
             continue
         except Exception as e:
             item_id = _monitor_item_id(item)
@@ -1808,7 +1836,7 @@ def worker_main(queue):
             )
             if _is_transient_monitor_error(e):
                 queue.put(item)
-                time.sleep(_maintenance_retry_delay(item))
+                pacing.stopped_within(_maintenance_retry_delay(item))
             else:
                 _record_poison_monitor_item("torrent", item, e)
             continue
@@ -1818,7 +1846,7 @@ def worker_main(queue):
             _bring_forward_finished(queue, snstat["finished_waiting"])
         if delay is not None:
             queue.put(item)
-            time.sleep(delay)
+            pacing.stopped_within(delay)
 
 
 def _waiting_torrents(queue):
@@ -1849,6 +1877,19 @@ def _bring_forward_finished(queue, finished):
         queue.queue.extend(first + rest)
 
 
+def _monitored_downloader_type(item, release_key):
+    """The torrent client the journal row names. The journal refuses to change it."""
+    from comicarr.app.downloads import journal
+
+    try:
+        existing = journal.read_one(release_key)
+    except Exception as e:
+        # Leaving the client out changes nothing on the row; a wrong one is a conflict.
+        logger.warn("[DOWNLOADS-WORKER] Unable to read the journal for %s: %s" % (release_key, type(e).__name__))
+        return None
+    return (existing or {}).get("downloader_type") or item.get("clientmode") or "torrent"
+
+
 def _handle_torrent_monitor_result(item, snstat):
     from comicarr.app.downloads import journal
 
@@ -1856,7 +1897,7 @@ def _handle_torrent_monitor_result(item, snstat):
     if status == "IN PROGRESS":
         item.pop("_monitor_error_attempt", None)
         item.pop("_monitor_error_started", None)
-        logger.info("Torrent is still downloading; scheduling another monitor pass.")
+        logger.fdebug("Torrent is still downloading; scheduling another monitor pass.")
         return IN_PROGRESS_POLL_SECONDS
 
     payload = {
@@ -1887,7 +1928,7 @@ def _handle_torrent_monitor_result(item, snstat):
                 payload=payload,
                 issue_id=item.get("issueid"),
                 provider=item.get("provider"),
-                downloader_type="torrent",
+                downloader_type=_monitored_downloader_type(item, rkey),
                 nzb_name=item.get("nzbname"),
                 download_hash=item.get("hash"),
                 comic_id=item.get("comicid"),
@@ -1908,7 +1949,24 @@ def _handle_torrent_monitor_result(item, snstat):
                 payload=payload,
                 issue_id=item.get("issueid"),
                 provider=item.get("provider"),
-                downloader_type="torrent",
+                downloader_type=_monitored_downloader_type(item, rkey),
+                nzb_name=item.get("nzbname"),
+                download_hash=item.get("hash"),
+                comic_id=item.get("comicid"),
+            ),
+            rkey,
+        )
+        return None
+
+    if status == "COPY FAILED":
+        _record_monitor_trouble(
+            ManualReview(
+                release_key=rkey,
+                reason="torrent_copy_failed",
+                payload=payload,
+                issue_id=item.get("issueid"),
+                provider=item.get("provider"),
+                downloader_type=_monitored_downloader_type(item, rkey),
                 nzb_name=item.get("nzbname"),
                 download_hash=item.get("hash"),
                 comic_id=item.get("comicid"),
@@ -1950,7 +2008,7 @@ def _handle_torrent_monitor_result(item, snstat):
                     payload=payload,
                     issue_id=item.get("issueid"),
                     provider=item.get("provider"),
-                    downloader_type="torrent",
+                    downloader_type=_monitored_downloader_type(item, rkey),
                     nzb_name=item.get("nzbname"),
                     download_hash=item.get("hash"),
                     comic_id=item.get("comicid"),
@@ -1977,7 +2035,7 @@ def _handle_torrent_monitor_result(item, snstat):
                     payload=payload,
                     issue_id=item.get("issueid"),
                     provider=item.get("provider"),
-                    downloader_type="torrent",
+                    downloader_type=_monitored_downloader_type(item, rkey),
                     nzb_name=item.get("nzbname"),
                     download_hash=item.get("hash"),
                     comic_id=item.get("comicid"),
@@ -1996,8 +2054,7 @@ def _handle_torrent_monitor_result(item, snstat):
     copied_path = snstat.get("copied_filepath")
     payload.update({"nzb_name": os.path.basename(copied_path or ""), "nzb_folder": copied_path})
     try:
-        existing = journal.read_one(rkey)
-        downloader_type = (existing or {}).get("downloader_type") or item.get("clientmode") or "torrent"
+        downloader_type = _monitored_downloader_type(item, rkey)
         won = journal.record_transition(
             rkey,
             journal.DOWNLOADED,
@@ -2047,7 +2104,8 @@ def _handle_torrent_monitor_result(item, snstat):
 def nzb_monitor(queue):
     from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController
 
-    while True:
+    # A download that is still watched is in the journal, and is queued again at the next start.
+    while not runtime.current().stopping.is_set():
         if runtime.current().return_nzb_queue.qsize() >= 1:
             try:
                 if runtime.current().use_sabnzbd is True:
@@ -2062,40 +2120,18 @@ def nzb_monitor(queue):
                     s = sabnzbd.SABnzbd(params=sab_params)
                     sabresponse = s.sender(chkstatus=True)
                     if sabresponse["status"] is False:
-                        pending = runtime.current().return_nzb_queue.qsize()
-                        for _ in range(pending):
-                            qu_retrieve = runtime.current().return_nzb_queue.get(True)
-                            not_before = qu_retrieve.get("_not_before") if isinstance(qu_retrieve, dict) else None
+                        # Watched again from the start: SABnzbd's queue is asked before its
+                        # history, where a job that still downloads is not listed.
+                        for _ in range(runtime.current().return_nzb_queue.qsize()):
+                            waiting = runtime.current().return_nzb_queue.get(True)
+                            not_before = waiting.get("_not_before") if isinstance(waiting, dict) else None
                             if not_before and time.time() < not_before:
-                                runtime.current().return_nzb_queue.put(qu_retrieve)
-                                continue
-                            try:
-                                controller = MaintenanceController()
-                                with controller.lease(
-                                    "nzb-monitor",
-                                    "download-monitor",
-                                    entity_type="release",
-                                    entity_id=qu_retrieve.get("journal_release_key") or qu_retrieve.get("nzo_id"),
-                                ) as lease:
-                                    controller.assert_lease_current(lease)
-                                    nzstat = s.historycheck(qu_retrieve, ignore_category=True)
-                                    cdh_monitor(queue, qu_retrieve, nzstat, readd=True, lease=lease)
-                            except MaintenanceBlocked:
-                                runtime.current().return_nzb_queue.put(qu_retrieve)
-                            except Exception as e:
-                                item_id = _monitor_item_id(qu_retrieve)
-                                logger.error(
-                                    "[DOWNLOADS-NZB] NZB monitor rejected item%s while resuming; continuing\n%s"
-                                    % ((" id=%s" % item_id) if item_id else "", redacted_traceback(e))
-                                )
-                                if _is_transient_monitor_error(e):
-                                    runtime.current().return_nzb_queue.put(qu_retrieve)
-                                else:
-                                    _record_poison_monitor_item("nzb", qu_retrieve, e)
-                            time.sleep(5)
+                                runtime.current().return_nzb_queue.put(waiting)
+                            else:
+                                queue.put(waiting)
             except Exception as e:
                 logger.error("[DOWNLOADS-NZB] SAB pause probe failed; retrying later\n%s" % redacted_traceback(e))
-                time.sleep(_maintenance_retry_delay({"clientmode": "sabnzbd"}))
+                pacing.stopped_within(_maintenance_retry_delay({"clientmode": "sabnzbd"}))
         if queue.qsize() >= 1:
             item = queue.get(True)
             if item == "exit":
@@ -2115,6 +2151,8 @@ def nzb_monitor(queue):
                     if route == "sabnzbd" or (not route and runtime.current().use_sabnzbd is True):
                         nz = sabnzbd.SABnzbd(item)
                         nzstat = nz.processor()
+                        if nzstat["status"] == sabnzbd.STOPPING:
+                            continue
                     elif route == "nzbget" or (not route and runtime.current().use_nzbget is True):
                         nz = nzbget.NZBGet(timeout=nzbget.STATUS_TIMEOUT)
                         nzstat = nz.processor(item)
@@ -2124,7 +2162,7 @@ def nzb_monitor(queue):
                     cdh_monitor(queue, item, nzstat, lease=lease)
             except MaintenanceBlocked:
                 queue.put(item)
-                time.sleep(_maintenance_retry_delay(item))
+                pacing.stopped_within(_maintenance_retry_delay(item))
             except Exception as e:
                 item_id = _monitor_item_id(item)
                 logger.error(
@@ -2133,16 +2171,16 @@ def nzb_monitor(queue):
                 )
                 if _is_transient_monitor_error(e):
                     queue.put(item)
-                    time.sleep(_maintenance_retry_delay(item))
+                    pacing.stopped_within(_maintenance_retry_delay(item))
                 else:
                     _record_poison_monitor_item("nzb", item, e)
         else:
-            time.sleep(5)
+            pacing.stopped_within(5)
 
 
-def cdh_monitor(queue, item, nzstat, readd=False, lease=None):
+def cdh_monitor(queue, item, nzstat, lease=None):
     if lease is not None:
-        return _cdh_monitor_owned(queue, item, nzstat, readd=readd)
+        return _cdh_monitor_owned(queue, item, nzstat)
 
     from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController
 
@@ -2155,7 +2193,7 @@ def cdh_monitor(queue, item, nzstat, readd=False, lease=None):
             entity_id=item.get("journal_release_key") or item.get("nzo_id") or item.get("NZBID"),
         ) as owned_lease:
             controller.assert_lease_current(owned_lease)
-            return _cdh_monitor_owned(queue, item, nzstat, readd=readd)
+            return _cdh_monitor_owned(queue, item, nzstat)
     except MaintenanceBlocked:
         queue.put(item)
         return
@@ -2422,7 +2460,7 @@ def _cdh_row_already_advanced(item, nzstat):
     return (journal.stage_rank(row.get("stage")) or 0) >= journal.stage_rank(journal.DOWNLOADED)
 
 
-def _cdh_record_terminal_outcome(item, nzstat, readd=False):
+def _cdh_record_terminal_outcome(item, nzstat):
     """Route non-success SAB/NZBGet statuses to attention, failure, or requeue.
 
     File-not-found and ``nzb removed`` are ManualReview. ``failed_no_auto_handling``
@@ -2465,10 +2503,7 @@ def _cdh_record_terminal_outcome(item, nzstat, readd=False):
         return True
     if "unhandled status" in str(status).lower():
         delay = _maintenance_retry_delay(item) if isinstance(item, dict) else 5
-        logger.warn(
-            "NZB %s has unhandled status %s; requeueing with %ss backoff (readd=%s)."
-            % (known_nzb_id, status, delay, readd)
-        )
+        logger.warn("NZB %s has unhandled status %s; requeueing with %ss backoff." % (known_nzb_id, status, delay))
         if isinstance(item, dict):
             item["_not_before"] = time.time() + delay
         runtime.current().return_nzb_queue.put(item)
@@ -2496,10 +2531,10 @@ def _bring_forward_unlisted(queue, unfinished):
     return bool(first)
 
 
-def _cdh_monitor_owned(queue, item, nzstat, readd=False):
+def _cdh_monitor_owned(queue, item, nzstat):
 
     known_nzb_id = item.get("nzo_id") or item.get("NZBID")
-    if _cdh_record_terminal_outcome(item, nzstat, readd=readd):
+    if _cdh_record_terminal_outcome(item, nzstat):
         return
     if nzstat["status"] == "queue_paused":
         if runtime.current().use_sabnzbd is True:
@@ -2509,12 +2544,12 @@ def _cdh_monitor_owned(queue, item, nzstat, readd=False):
         # without a wait when it shows that another one may have finished.
         item.pop("_not_found", None)
         if not _bring_forward_unlisted(queue, nzstat.get("unfinished", ())):
-            time.sleep(10)
+            pacing.stopped_within(10)
         runtime.current().nzb_queue.put(item)
     elif nzstat["status"] is False:
         logger.info("Download %s failed. Requeue NZB to check later..." % known_nzb_id)
         item["_not_found"] = not nzstat.get("unreachable")
-        time.sleep(5)
+        pacing.stopped_within(5)
         if item not in queue.queue:
             runtime.current().nzb_queue.put(item)
     elif nzstat["status"] is True:
@@ -2688,9 +2723,12 @@ magic_numbers = {
 }
 
 
+_RAR5_MAGIC = b"Rar!\x1a\x07\x01\x00"
+
+
 def check_file_condition(file_path):
     logger.fdebug(f"Checking file condition of {file_path}")
-    max_number_length = max(len(m) for m in magic_numbers.values())
+    max_number_length = max(len(m) for m in (_RAR5_MAGIC, *magic_numbers.values()))
     try:
         with open(file_path, "rb") as file:
             header = file.read(max_number_length)
@@ -2709,8 +2747,16 @@ def check_file_condition(file_path):
         return {"status": True, "type": "ZIP", "quality": "Good condition."}
     elif header.startswith(magic_numbers["RAR"]):
         try:
-            with rarfile.RarFile(file_path, mode="r") as rarf:
+            blocks = []
+            with rarfile.RarFile(file_path, mode="r", info_callback=blocks.append) as rarf:
                 members = [member for member in rarf.infolist() if member.is_file()]
+                if not members:
+                    return {"status": False, "type": "RAR", "quality": "No readable files in the archive."}
+                if header.startswith(_RAR5_MAGIC) and not any(
+                    block.type == rarfile.RAR_BLOCK_ENDARC for block in blocks
+                ):
+                    # Older RAR versions may leave the end marker out, so it says nothing there.
+                    return {"status": False, "type": "RAR", "quality": "The archive is cut off."}
                 if sum(1 for _ in unpack_once(rarf, file_path, members)) < len(members):
                     test_result = rarf.testrar()
                     if test_result is not None:

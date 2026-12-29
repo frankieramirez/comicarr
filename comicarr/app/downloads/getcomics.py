@@ -35,6 +35,7 @@ from bs4 import BeautifulSoup
 import comicarr
 from comicarr.app.common import configured as configured
 from comicarr.app.common.remote_artifacts import (
+    DOWNLOAD_READ_SIZE,
     ensure_path_within_directory,
     extract_zip_atomically,
     resolve_remote_artifact_path,
@@ -1277,7 +1278,7 @@ class GC(object):
                         logger.fdebug("%s already exists - replacing it after the download completes" % dst_path)
 
                     chunks = resumable_chunks(
-                        self.session, t, 1024, verify=True, headers=self.headers, timeout=(30, 30)
+                        self.session, t, DOWNLOAD_READ_SIZE, verify=True, headers=self.headers, timeout=(30, 30)
                     )
                     write_chunks_atomically(dst_path, chunks)
             return self.zip_zip(id, dst_path, filename)
@@ -1341,6 +1342,7 @@ class GC(object):
         gc_booktype = None
 
         volume_issues = None
+        year = None
 
         year_check = re.search(r"(\d{4}-\d{4})", title, flags=re.I)
         if not year_check:
@@ -1352,8 +1354,6 @@ class GC(object):
                             year = yc
                             logger.fdebug("year: %s" % year)
                             break
-            else:
-                year = None
         else:
             year = year_check.group()
 

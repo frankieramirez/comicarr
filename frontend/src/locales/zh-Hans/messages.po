@@ -2651,6 +2651,10 @@ msgstr "漫画搜索需要 Comic Vine API 密钥。<0>在“来源和密钥”�
 msgid "Comic Vine"
 msgstr "Comic Vine"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "Comic Vine allows no more requests for now. Import the series that matched, then scan again in an hour."
+msgstr "Comic Vine 暂时不再接受请求。请先导入已匹配的系列，一小时后再重新扫描。"
+
 #: src/components/settings/ApiTab.tsx
 msgid "Comic Vine API Key"
 msgstr "Comic Vine API 密钥"
@@ -2716,6 +2720,10 @@ msgstr "Comicarr 无法保存提供方。请重试。"
 #: src/pages/SeriesDetailPage.tsx
 msgid "Comicarr could not save this classification. Try again."
 msgstr "Comicarr 无法保存此分类。请重试。"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr couldn't copy the finished torrent, so it left its files alone"
+msgstr "Comicarr 无法复制已完成的种子，因此未改动其文件"
 
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr couldn't finish this."
@@ -3794,6 +3802,10 @@ msgstr "启用 Slack"
 msgid "Enable Telegram"
 msgstr "启用 Telegram"
 
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Enable torrent search"
+msgstr "启用种子搜索"
+
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Enable Torznab indexer {index}"
 msgstr "启用 Torznab 索引器 {index}"
@@ -4637,8 +4649,8 @@ msgid "How often to check RSS feeds (default: 20 min)"
 msgstr "检查 RSS 源的频率（默认：20 分钟）"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "How often to search for wanted issues (default: 360 min)"
-msgstr "搜索待获取刊物的频率（默认：360 分钟）"
+msgid "How often to search for wanted issues (default: 1440 min)"
+msgstr "搜索待获取刊物的频率（默认：1440 分钟）"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "How often to update series metadata from providers, in minutes (default: 1440 = 24 hours)"
@@ -6458,6 +6470,10 @@ msgstr "常规活动、警告、错误"
 msgid "Not a match"
 msgstr "不匹配"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "Not checked"
+msgstr "未检查"
+
 #: src/components/settings/DownloadClientsTab.tsx
 #: src/lib/healthRows.ts
 #: src/lib/updateStatus.ts
@@ -6585,7 +6601,7 @@ msgstr "这里还没有内容"
 
 #: src/pages/SeriesDetailPage.tsx
 msgid "Nothing here yet. If the list does not fill in within a few minutes, refresh the series."
-msgstr ""
+msgstr "这里还没有内容。如果列表几分钟内仍未填充，请刷新该系列。"
 
 #: src/components/settings/LogsTab.tsx
 msgid "Nothing in {fileName} yet."
@@ -7182,6 +7198,10 @@ msgstr "Prowlarr 分类"
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Prowlarr URL"
 msgstr "Prowlarr URL"
+
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Prowlarr won't be searched. Turn on Enable torrent search or Include Usenet indexers."
+msgstr "当前不会通过 Prowlarr 搜索。请勾选“启用种子搜索”或“包含 Usenet 索引器”。"
 
 #: src/lib/setupSteps.ts
 msgid "Prowlarr, a Newznab or Torznab indexer, or GetComics."
@@ -8491,6 +8511,10 @@ msgstr "搜索你已连接的提供方并添加系列，开始监控期刊。"
 msgid "Search timed out"
 msgstr "搜索超时"
 
+#: src/components/settings/ProwlarrSettings.tsx
+msgid "Search torrent indexers from Prowlarr and Torznab. Set up downloads under Download clients."
+msgstr "搜索 Prowlarr 和 Torznab 中的种子索引器。请在“下载客户端”中配置下载。"
+
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Search unavailable"
 msgstr "搜索不可用"
@@ -8508,8 +8532,8 @@ msgid "Search your shelf"
 msgstr "搜索你的书架"
 
 #: src/pages/SearchPage.tsx
-msgid "Searched ComicVine and Metron"
-msgstr "已搜索 ComicVine 和 Metron"
+msgid "Searched ComicVine"
+msgstr "已搜索 ComicVine"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Searched for {label}"
@@ -8518,6 +8542,14 @@ msgstr "已搜索 {label}"
 #: src/pages/SearchPage.tsx
 msgid "Searched MangaDex"
 msgstr "已搜索 MangaDex"
+
+#: src/pages/SearchPage.tsx
+msgid "Searched Metron"
+msgstr "已搜索 Metron"
+
+#: src/pages/SearchPage.tsx
+msgid "Searched MyAnimeList"
+msgstr "已搜索 MyAnimeList"
 
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "Searches for this series try providers from the top down. Untick a provider to skip it for this series only."
@@ -9828,10 +9860,6 @@ msgstr "种子监视器在处理此下载时遇到意外错误"
 msgid "Torrent results come from a provider named Prowlarr. You can remove the separate Torznab indexers you copied from it."
 msgstr "种子结果来自名为 Prowlarr 的提供方。你可以移除从中复制的单独 Torznab 索引器。"
 
-#: src/components/settings/ProwlarrSettings.tsx
-msgid "Torrent search is off and Usenet indexers are not included, so Prowlarr won't be searched. Turn on Include Usenet indexers, or set enable_torrent_search under [Torrents] in the config file shown in the Settings header."
-msgstr "种子搜索已关闭且未包含 Usenet 索引器，因此不会搜索 Prowlarr。请开启“包含 Usenet 索引器”，或在设置页顶部显示的配置文件中，于 [Torrents] 下设置 enable_torrent_search。"
-
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Torznab category IDs, comma-separated. Use the IDs your indexer documents for comics."
 msgstr "Torznab 分类 ID，以逗号分隔。请使用你的索引器为漫画提供的 ID。"
@@ -10463,9 +10491,17 @@ msgstr "待获取{COMIC} {label}"
 msgid "Want {rowLabel}"
 msgstr "待获取 {rowLabel}"
 
+#: src/components/series/MangaVolumes.tsx
+msgid "Want again"
+msgstr "重新获取"
+
 #: src/components/storyarcs/ArcHeader.tsx
 msgid "Want all"
 msgstr "全部待获取"
+
+#: src/components/series/MangaVolumes.tsx
+msgid "Want volume {number} again"
+msgstr "重新获取第 {number} 卷"
 
 #: src/lib/releaseState.ts
 msgid "wanted"

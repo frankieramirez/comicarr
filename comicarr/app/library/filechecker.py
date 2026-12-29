@@ -23,6 +23,7 @@ import operator
 import os
 import re
 import unicodedata
+from contextlib import contextmanager
 
 from comicarr.app.common import configured as configured
 from comicarr.app.common.filesystem import without_torrent_copies
@@ -77,6 +78,24 @@ def strip_trailing_volume_label(series_name, volume_number):
 # Comic books start in the 1930s; an earlier four-digit number in a filename is
 # an issue or chapter number, not a year.
 EARLIEST_PUBLICATION_YEAR = 1900
+
+# What ``parseit`` made of each library file name, while ``remembered_names`` is open.
+_parsed_names = None
+
+
+@contextmanager
+def remembered_names():
+    """Read each library file name once while several rescans follow each other.
+
+    The folder is still listed and each file still measured every time. Only the
+    reading of the same name for the same series is not repeated.
+    """
+    global _parsed_names
+    _parsed_names = {}
+    try:
+        yield
+    finally:
+        _parsed_names = None
 
 
 class FileChecker(object):
@@ -177,6 +196,7 @@ class FileChecker(object):
             }
         else:
             filelist = self.traverse_directories(self.dir)
+            parsed_names = self._parsed_names_of_series()
             for files in filelist:
                 filedir = files["directory"]
                 filename = files["filename"]
@@ -189,7 +209,12 @@ class FileChecker(object):
                         continue
 
                 logger.debug("[FILENAME]: %s" % filename)
-                runresults = self.parseit(self.dir, filename, filedir)
+                runresults = parsed_names.get((filename, filedir))
+                if runresults is None:
+                    runresults = self.parseit(self.dir, filename, filedir)
+                    # Only what the name alone decides. An unreadable name may go to the AI parser.
+                    if runresults and "process_status" in runresults:
+                        parsed_names[(filename, filedir)] = runresults
                 if runresults:
                     try:
                         if runresults["parse_status"]:
@@ -266,6 +291,22 @@ class FileChecker(object):
             logger.info("FAILED FILES: %s" % self.failed_files)
 
         return watchmatch
+
+    def _parsed_names_of_series(self):
+        """The names already read with these same settings; a new dict outside ``remembered_names``."""
+        remembered = _parsed_names
+        if remembered is None or self.justparse or self.sarc:
+            return {}
+        config = runtime.current().config
+        read_with = (
+            self.dir,
+            self.watchcomic,
+            self.og_watchcomic,
+            self.AlternateSearch,
+            config.ANNUALS_ON,
+            tuple(config.IGNORE_SEARCH_WORDS),
+        )
+        return remembered.setdefault(read_with, {})
 
     def parseit(self, path, filename, subpath=None):
 

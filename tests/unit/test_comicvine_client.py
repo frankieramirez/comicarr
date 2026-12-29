@@ -351,3 +351,16 @@ def test_a_volume_issue_list_is_read_when_cv_only_is_off(comicvine, monkeypatch)
     # Inherited behavior: ids are read by position from the end of the issue count.
     assert [issue["Issue_ID"] for issue in issues] == ["4000-1", "4000-1"]
     assert firstdate == "2099-00-00"
+
+
+def test_a_reached_request_limit_is_no_answer(comicvine, monkeypatch):
+    """#1818"""
+    warnings = []
+    monkeypatch.setattr(cv.logger, "warn", warnings.append)
+    monkeypatch.setattr(runtime.current(), "cv_limit_reached_at", None)
+    comicvine(json.dumps({"error": "Rate limit exceeded.", "status_code": 107, "results": []}).encode())
+
+    assert cv.limit_reached_since(0) is False
+    assert cv.pulldetails(None, "single_issue", issueid="1") is None
+    assert cv.limit_reached_since(0) is True
+    assert any("Rate limit exceeded" in line for line in warnings)

@@ -48,6 +48,7 @@ REASON_PHRASES = {
     "nzb_monitor_item_rejected": "NZB monitor hit an unexpected error on this download",
     "torrent_monitor_unreachable": "torrent client was unreachable while the download was still in progress",
     "torrent_autosnatch_script_error": "the auto-snatch script failed while retrieving a completed torrent",
+    "torrent_copy_failed": "Comicarr couldn't copy the finished torrent, so it left its files alone",
 }
 
 # Display-only token for a post-process rejection on a row that never recorded

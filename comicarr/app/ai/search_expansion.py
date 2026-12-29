@@ -67,6 +67,9 @@ def expand_search_queries(comic_id, series_name, publisher=None, year=None):
     if current_alternates:
         user_prompt += "\nExisting alternates (don't repeat these): %s" % ", ".join(current_alternates[:10])
 
+    if not ctx.ai_rate_limiter.reserve_request():
+        return []
+
     start_time = time.time()
     try:
         result = request_structured(
@@ -77,6 +80,7 @@ def expand_search_queries(comic_id, series_name, publisher=None, year=None):
             schema_class=SearchExpansion,
             temperature=0.3,
             timeout=ctx.config.AI_TIMEOUT or 30,
+            on_response=ctx.ai_rate_limiter.record_response,
         )
         latency_ms = int((time.time() - start_time) * 1000)
         ctx.ai_circuit_breaker.record_success()

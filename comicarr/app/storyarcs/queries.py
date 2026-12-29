@@ -13,7 +13,7 @@ Story Arcs domain queries — storyarcs, readlist, weekly, upcoming tables.
 Uses SQLAlchemy Core via the existing db module.
 """
 
-from sqlalchemy import Integer, and_, case, cast, delete, func, literal, or_, select, update
+from sqlalchemy import Integer, and_, case, cast, delete, func, or_, select, update
 
 from comicarr.app.core import db
 from comicarr.app.core.tables import annuals as t_annuals
@@ -40,6 +40,20 @@ def _year_expr():
     )
 
 
+def _owned():
+    """An arc row whose file is there. "Read" replaces the status, so those go by the file or the library."""
+    held = (
+        select(t_issues.c.IssueID)
+        .where(t_issues.c.IssueID == t_storyarcs.c.IssueID, t_issues.c.Status.in_(["Downloaded", "Archived"]))
+        .correlate(t_storyarcs)
+        .exists()
+    )
+    has_file = func.coalesce(t_storyarcs.c.Location, "").notin_(["", "None"])
+    return or_(
+        t_storyarcs.c.Status.in_(["Downloaded", "Archived"]), and_(t_storyarcs.c.Status == "Read", or_(has_file, held))
+    )
+
+
 def _arc_stats_columns():
     """Reusable aggregate columns for arc summary queries."""
     return [
@@ -51,7 +65,7 @@ def _arc_stats_columns():
         func.count().label("Total"),
         func.sum(
             case(
-                (t_storyarcs.c.Status.in_(["Downloaded", "Archived"]), 1),
+                (_owned(), 1),
                 else_=0,
             )
         ).label("Have"),
@@ -135,6 +149,13 @@ def set_issue_status(issue_arc_id, status):
     return _update_one(stmt)
 
 
+def set_issue_unread(issue_arc_id):
+    """Take "Read" off an arc issue: Downloaded when its file is there, else Wanted. False when no row exists."""
+    row = t_storyarcs.c.IssueArcID == str(issue_arc_id)
+    owned = db.select_one(select(t_storyarcs.c.IssueArcID).where(row, _owned())) is not None
+    return set_issue_status(issue_arc_id, "Downloaded" if owned else "Wanted")
+
+
 def soft_delete_arc_issue(issue_arc_id, manual=None):
     """Soft-delete or hard-delete an arc issue depending on manual flag.
 
@@ -154,8 +175,9 @@ def delete_arc(arc_id, arc_name=None, delete_type=None):
     if delete_type and arc_name:
         db.raw_execute("DELETE from storyarcs WHERE StoryArc=?", [arc_name])
 
-    stid = "S" + str(arc_id) + r"\_%"
-    db.raw_execute("DELETE from nzblog WHERE IssueID LIKE ? ESCAPE '\\'", [stid])
+    # MySQL reads a backslash in a string value as the start of an escape.
+    stid = "S" + str(arc_id) + "!_%"
+    db.raw_execute("DELETE from nzblog WHERE IssueID LIKE ? ESCAPE '!'", [stid])
 
 
 def want_all_issues(arc_id):
@@ -169,7 +191,7 @@ def want_all_issues(arc_id):
 
     db.raw_execute(
         "UPDATE storyarcs SET Status='Wanted' WHERE StoryArcID=? AND COALESCE(Manual, '') != 'deleted' "
-        "AND Status NOT IN ('Downloaded', 'Archived', 'Snatched', 'Wanted')",
+        "AND Status NOT IN ('Downloaded', 'Archived', 'Snatched', 'Wanted', 'Read')",
         [arc_id],
     )
 
@@ -309,7 +331,8 @@ def get_upcoming(week, year, include_downloaded=False):
     else:
         status_list = ["Wanted"]
 
-    padded_weeknumber = func.substr(literal("0").op("||")(t_weekly.c.weeknumber), -2, 2)
+    # Rows are stored without the leading zero; older ones may have it.
+    weeknumbers = (str(int(week)), "%02d" % int(week))
     issue_status = func.coalesce(t_annuals.c.Status, t_issues.c.Status, t_weekly.c.STATUS)
     live_annual = and_(
         t_weekly.c.IssueID == t_annuals.c.IssueID,
@@ -335,8 +358,8 @@ def get_upcoming(week, year, include_downloaded=False):
         )
         .where(t_weekly.c.COMIC.isnot(None))
         .where(t_weekly.c.ISSUE.isnot(None))
-        .where(padded_weeknumber == week)
-        .where(t_weekly.c.year == year)
+        .where(t_weekly.c.weeknumber.in_(weeknumbers))
+        .where(t_weekly.c.year == str(year))
         .where(issue_status.in_(status_list))
         .order_by(t_comics.c.ComicSortName)
     )

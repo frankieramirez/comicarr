@@ -162,7 +162,18 @@ class FakeMangaDex(_Fake):
         )
         return _response(url, body)
 
+    def _by_id(self, url, ids, params):
+        """A lookup by ID: the recorded search answer around the details of each series."""
+        assert len(ids) <= int(params["limit"]) <= 100
+        rows = [self.manga[i] for i in ids if i in self.manga]
+        rows = [m for m in rows if m["attributes"]["contentRating"] in params["contentRating[]"]]
+        body = copy.deepcopy(recording("mangadex", "search_by_title")["body"])
+        body.update(data=copy.deepcopy(rows), total=len(rows))
+        return _response(url, body)
+
     def _search(self, url, params):
+        if "ids[]" in params:
+            return self._by_id(url, _as_list(params["ids[]"]), params)
         body = self._searches.get(str(params.get("title") or "").casefold())
         if body is None:
             body = copy.deepcopy(recording("mangadex", "search_by_title")["body"])

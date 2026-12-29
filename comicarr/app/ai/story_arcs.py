@@ -61,6 +61,9 @@ def generate_reading_order(arc_description):
 
     user_prompt = "Generate the reading order for this comic story arc: %s" % sanitized
 
+    if not ctx.ai_rate_limiter.reserve_request():
+        return {"success": False, "error": "AI rate limit reached, try again later", "issues": []}
+
     start_time = time.time()
     try:
         result = request_structured(
@@ -71,6 +74,7 @@ def generate_reading_order(arc_description):
             schema_class=ReadingOrder,
             temperature=0.2,
             timeout=getattr(ctx.config, "AI_TIMEOUT", 30) or 30,
+            on_response=ctx.ai_rate_limiter.record_response,
         )
         latency_ms = int((time.time() - start_time) * 1000)
         ctx.ai_circuit_breaker.record_success()

@@ -24,7 +24,9 @@ unchanged; ``tests/unit/notifiers/test_snatch_and_download.py`` pins the outgoin
 """
 
 import base64
+import itertools
 import json
+import os
 import smtplib
 import threading
 import time
@@ -57,56 +59,74 @@ SERVICES = (
     "MATRIX",
 )
 
+# What the message of a finished import begins with; Discord shows the rest as fields.
+COMPLETION_PREFIX = "Comicarr has downloaded and post-processed: "
+
 # Seconds to wait for a service to connect or to answer. Without a limit a host
 # that drops packets holds a send for minutes, and a silent one for good.
 SEND_TIMEOUT = 30
 # Mail servers may greet late on purpose and scan a message before they accept it.
 EMAIL_TIMEOUT = 60
 
-# Above this many waiting messages, the caller waits for a send as it used to.
-MAX_WAITING = 200
-# From this many on, a message should not hold anything large, like a full-size cover page.
+# From this many waiting messages on, a message should not hold a full-size cover page.
 CROWDED = 20
+# From this many on, it should hold no picture at all.
+FULL = 200
 # Seconds between two waiting messages: about what an import takes. Without it a
 # service would get a batch faster than when each import sent its own message.
 SEND_GAP = 0.05
 
+# Each waiting message has a small file in this folder of the data folder, so that
+# the next start can send what a crash or a stop left. It is deleted right before
+# the message goes out: a crash can lose the one being sent, but not send it twice.
+KEPT_FOLDER = "waiting_notifications"
+# Nobody wants to hear days later that a comic arrived.
+MAX_AGE = 24 * 60 * 60
+
 _outbox: deque = deque()
-_changed = threading.Condition()
+_lock = threading.Lock()
+_numbers = itertools.count()
 _sending = False
 
 
-def send_later(send, *args) -> None:
+def send_later(send, *args, keep=None) -> None:
     """Call ``send(*args)`` on a background thread, one call at a time in the order given.
 
     An import and a grab hold up every download behind them, so they do not wait
     for a notification service. Pass values, not a path or a row: both can be
     gone by the time the message goes out.
+
+    ``keep`` is a kind from ``_kept_sender`` and the plain values it takes. They
+    are written to disk until the message goes out, so they must hold no secret.
     """
     global _sending
-    ctx = runtime.current()
-    if not any(getattr(ctx.config, "%s_ENABLED" % name, False) for name in SERVICES):
+    if not _any_enabled():
         return
-    with _changed:
-        for _ in range(2 * SEND_TIMEOUT):
-            if len(_outbox) < MAX_WAITING or ctx.stopping.is_set():
-                break
-            _changed.wait(0.5)
-        _outbox.append((send, args))
+    path = _keep(*keep) if keep else None
+    with _lock:
+        _outbox.append((send, args, path, time.monotonic()))
         if _sending:
             return
         _sending = True
     try:
         # Not drained with the workers: the shutdown gives the outbox a limit of its own.
-        ctx.background_workers.start(_send_outbox, name="NOTIFICATIONS", daemon=True, drain=False)
+        runtime.current().background_workers.start(_send_outbox, name="NOTIFICATIONS", daemon=True, drain=False)
     except RuntimeError:
         # Stopping, or no thread to be had: send here and now.
         _send_outbox()
 
 
+def attempt(name: str, send) -> None:
+    """Call ``send()``, so that an error in one service does not keep the message from the others."""
+    try:
+        send()
+    except Exception as e:
+        logger.warn("[NOTIFICATION] Unable to send the %s notification: %s" % (name, e))
+
+
 def pending() -> int:
     """How many messages are not sent yet, the one being sent included."""
-    with _changed:
+    with _lock:
         return len(_outbox) + _sending
 
 
@@ -115,16 +135,105 @@ def crowded() -> bool:
     return pending() >= CROWDED
 
 
+def full() -> bool:
+    """Whether so many messages wait that the next one should hold nothing but its text."""
+    return pending() >= FULL
+
+
+def _any_enabled() -> bool:
+    config = runtime.current().config
+    return any(getattr(config, "%s_ENABLED" % name, False) for name in SERVICES)
+
+
+def _keep(kind, values):
+    """Write a waiting message to disk. None, and the message is only in memory, when that fails."""
+    try:
+        text = json.dumps([kind, values])
+        folder = os.path.join(runtime.current().data_dir, KEPT_FOLDER)
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        path = os.path.join(folder, "%020d-%06d.json" % (time.time_ns(), next(_numbers)))
+        with open(path, "x", encoding="utf-8") as f:
+            f.write(text)
+        return path
+    except Exception as e:
+        logger.warn("[NOTIFICATION] A waiting notification could not be saved for the next start: %s" % e)
+        return None
+
+
+def _claim(path) -> bool:
+    """Delete the saved copy of a message. False when it is gone: then it was sent already."""
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        return False
+    except OSError as e:
+        logger.warn("[NOTIFICATION] A saved notification could not be deleted: %s" % e)
+    return True
+
+
+def _kept_sender(kind):
+    if kind == "import":
+        from comicarr.app.downloads.postprocess_pipeline import send_kept_import
+
+        return send_kept_import
+    if kind == "grab":
+        from comicarr.app.search.engine import _send_snatch
+
+        return _send_snatch
+    if kind == "tagging":
+        from comicarr.app.metadata.tagging import _send_error
+
+        return _send_error
+    raise ValueError("unknown kind of notification")
+
+
+def send_kept() -> None:
+    """Send what the last run left, oldest first. Called once, at start."""
+    if not _any_enabled():
+        return
+    try:
+        folder = os.path.join(runtime.current().data_dir, KEPT_FOLDER)
+        paths = [os.path.join(folder, name) for name in sorted(os.listdir(folder)) if name.endswith(".json")]
+    except FileNotFoundError:
+        return
+    except Exception as e:
+        logger.warn("[NOTIFICATION] Saved notifications could not be read: %s" % e)
+        return
+    if paths:
+        logger.info("[NOTIFICATION] %s notification(s) were still waiting at the last stop" % len(paths))
+    for path in paths:
+        send_later(_send_kept, path)
+
+
+def _send_kept(path) -> None:
+    age = time.time() - int(os.path.basename(path).split("-")[0]) / 1e9
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        os.remove(path)
+    except FileNotFoundError:
+        return
+    kind, values = json.loads(text)
+    if age > MAX_AGE:
+        logger.info("[NOTIFICATION] Not sending a notification that is more than a day old")
+        return
+    _kept_sender(kind)(*values)
+
+
 def _send_outbox() -> None:
     global _sending
     while True:
-        with _changed:
+        with _lock:
             if not _outbox:
                 _sending = False
                 return
-            send, args = _outbox.popleft()
-            _changed.notify()
+            send, args, path, since = _outbox.popleft()
         try:
+            if path and not _claim(path):
+                continue
+            if time.monotonic() - since > MAX_AGE:
+                logger.info("[NOTIFICATION] Not sending a notification that is more than a day old")
+                continue
             send(*args)
         except Exception as e:
             logger.warn("[NOTIFICATION] Unable to send notification: %s" % e)
@@ -191,7 +300,7 @@ class PUSHOVER:
         if test_apikey is None:
             if runtime.current().config.PUSHOVER_APIKEY is None or runtime.current().config.PUSHOVER_APIKEY == "None":
                 logger.warn("No Pushover Apikey is present. Fix it")
-                return False
+                self.apikey = None
             else:
                 self.apikey = runtime.current().config.PUSHOVER_APIKEY
         else:
@@ -311,7 +420,7 @@ class BOXCAR:
             )
 
             req = urllib.request.Request(self.url)
-            handle = urllib.request.urlopen(req, data, timeout=SEND_TIMEOUT)
+            handle = urllib.request.urlopen(req, data.encode("ascii"), timeout=SEND_TIMEOUT)
             handle.close()
             return True
 
@@ -593,7 +702,7 @@ class SLACK:
             module = ""
         module += "[NOTIFIER]"
 
-        if "snatched" in attachment_text.lower():
+        if snatched_nzb is not None:
             snatched_text = "%s: %s" % (attachment_text, snatched_nzb)
             if all([sent_to is not None, prov is not None]):
                 snatched_text += " from %s and %s" % (prov, sent_to)
@@ -648,7 +757,7 @@ class MATTERMOST:
             module = ""
         module += "[NOTIFIER]"
 
-        if "snatched" in attachment_text.lower():
+        if snatched_nzb is not None:
             snatched_text = "%s: %s" % (attachment_text, snatched_nzb)
             if all([sent_to is not None, prov is not None]):
                 snatched_text += " from %s and %s" % (prov, sent_to)
@@ -656,7 +765,7 @@ class MATTERMOST:
                 snatched_text += " from %s" % prov
             attachment_text = snatched_text
 
-        if not self.test_hook:
+        if not self.test_hook and metadata is not None:
             attachments = [
                 {
                     "title": f"{metadata['series']} ({metadata['year']}) - Issue {metadata['issue']}",
@@ -718,6 +827,7 @@ class DISCORD:
         sent_to: str | None = None,
         module: str | None = None,
         imageFile: str | None = None,
+        error: bool = False,
     ) -> bool:
         if module is None:
             module = ""
@@ -732,7 +842,7 @@ class DISCORD:
         if self.test:
             payload["content"] = attachment_text
         else:
-            if "snatched" in attachment_text.lower():
+            if snatched_nzb is not None:
                 snatched_text = "%s: %s" % (attachment_text, snatched_nzb)
                 if all([sent_to is not None, prov is not None]):
                     snatched_text += " from %s and %s" % (prov, sent_to)
@@ -765,7 +875,7 @@ class DISCORD:
                         "timestamp": timestamp,
                     }
                 ]
-            elif "error" in attachment_text.lower():
+            elif error:
                 payload["content"] = attachment_text
                 payload["embeds"] = [
                     {
@@ -776,9 +886,11 @@ class DISCORD:
                         "timestamp": timestamp,
                     }
                 ]
+            elif not attachment_text.startswith(COMPLETION_PREFIX):
+                payload["content"] = attachment_text
             else:
                 logger.info("attachment_text:%s" % (attachment_text,))
-                series_num = attachment_text[41:]
+                series_num = attachment_text.removeprefix(COMPLETION_PREFIX)
                 series_num_split = series_num.split()
                 issue = series_num_split[len(series_num_split) - 1]
                 series_num_split.pop()
@@ -874,7 +986,7 @@ class GOTIFY:
             module = ""
         module += "[NOTIFIER]"
 
-        if "snatched" in attachment_text.lower():
+        if snatched_nzb is not None:
             snatched_text = "%s: %s" % (attachment_text, snatched_nzb)
             if all([sent_to is not None, prov is not None]):
                 snatched_text += " from %s and %s" % (prov, sent_to)
@@ -945,7 +1057,7 @@ class MATRIX:
             module = ""
         module += "[NOTIFIER]"
 
-        if "snatched" in attachment_text.lower():
+        if snatched_nzb is not None:
             snatched_text = "%s: %s" % (attachment_text, snatched_nzb)
             if all([sent_to is not None, prov is not None]):
                 snatched_text += " from %s and %s" % (prov, sent_to)

@@ -170,6 +170,38 @@ describe("accessible names for unlabeled controls", () => {
     assertEveryHasAccessibleName("button");
   });
 
+  it("says that a folder Comic Vine refused was not checked", () => {
+    render(
+      <LibraryScanResults
+        results={[
+          {
+            series_name: "Refused",
+            file_count: 1,
+            matched: false,
+            error: "server text",
+            error_code: "comicvine_refused",
+          },
+          {
+            series_name: "Broken",
+            file_count: 1,
+            matched: false,
+            error: "Could not process this series.",
+          },
+          { series_name: "Unknown", file_count: 1, matched: false },
+        ]}
+        scanId="scan-1"
+        onConfirm={vi.fn()}
+        isConfirming={false}
+        type="comic"
+      />,
+    );
+    screen.getByText(/scan again in an hour/);
+    expect(screen.queryByText("server text")).toBeNull();
+    screen.getByText("Could not process this series.");
+    expect(screen.getAllByText("Not checked")).toHaveLength(2);
+    expect(screen.getAllByText("No match")).toHaveLength(1);
+  });
+
   it("toggles a scan match once per checkbox, keyboard or row action", async () => {
     const user = userEvent.setup();
     const onConfirm = vi.fn();

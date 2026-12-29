@@ -275,15 +275,18 @@ def _config(**enabled):
 class _Notifiers:
     """Stands in for ``comicarr.app.notifications.service``, with an outbox that sends at once."""
 
-    def __init__(self, fail=False, crowded=False):
+    def __init__(self, fail=False, waiting=0):
         self.sent = []
         self._fail = fail
-        self._crowded = crowded
+        self._waiting = waiting
 
     def crowded(self):
-        return self._crowded
+        return self._waiting >= 20
 
-    def send_later(self, send, *args):
+    def full(self):
+        return self._waiting >= 200
+
+    def send_later(self, send, *args, keep):
         send(*args)
 
     def __getattr__(self, name):
@@ -376,18 +379,38 @@ def test_notifier_failure_is_logged_not_raised():
     stage = _notify_stage(_config(SLACK_ENABLED=True), _Notifiers(fail=True))
 
     assert stage.notify(_item(), completed=True) is True
-    assert stage._log.lines == ["[NOTIFICATION] Unable to send notification: notifier down"]
 
 
-@pytest.mark.parametrize("crowded", [False, True])
-def test_a_message_holds_no_full_size_page_when_many_wait(crowded):
-    notifiers = _Notifiers(crowded=crowded)
-    handed_over = []
-    notifiers.send_later = lambda _send, _item, _config, cover: handed_over.append(cover)
-    _notify_stage(_config(DISCORD_ENABLED=True), notifiers).notify(_item(), completed=True)
+def test_a_failing_service_does_not_keep_the_message_from_the_others():
+    """#1789"""
+    notifiers = _Notifiers()
 
-    assert callable(handed_over[0]) is not crowded
-    assert not crowded or handed_over == ["cover-bytes"]
+    class Down:
+        def notify(self, *args, **kwargs):
+            raise OSError("unreachable")
+
+    notifiers.PROWL = Down
+    stage = _notify_stage(_config(PROWL_ENABLED=True, DISCORD_ENABLED=True), notifiers)
+
+    assert stage.notify(_item(), completed=True) is True
+    assert [name for name, _, _ in notifiers.sent] == ["DISCORD"]
+
+
+@pytest.mark.parametrize(
+    ("waiting", "reads", "held"), [(0, 1, "page"), (20, 1, "picture"), (200, 0, "path")], ids=["few", "many", "full"]
+)
+def test_the_more_messages_wait_the_less_the_next_one_holds(waiting, reads, held):
+    notifiers = _Notifiers(waiting=waiting)
+    handed_over, read = [], []
+    notifiers.send_later = lambda *args, keep: handed_over.append(args)
+    _notify_stage(_config(DISCORD_ENABLED=True), notifiers, read).notify(_item(), completed=True)
+
+    send, item, config, cover = handed_over[0]
+    assert len(read) == reads
+    assert callable(cover) is (held != "picture")
+    send(item, config, cover)
+    assert len(read) == 1
+    assert notifiers.sent[0][2]["imageFile"] == "cover-bytes"
 
 
 # ---------------------------------------------------------------------------

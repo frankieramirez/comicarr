@@ -26,6 +26,8 @@ Provides chapter-level tracking which aligns with Comicarr's issue-level trackin
 API Documentation: https://api.mangadex.org/docs/
 """
 
+import re
+import threading
 import time
 from datetime import datetime
 
@@ -46,20 +48,39 @@ CACHE_TTL = 3600
 
 _last_request_time = 0
 _rate_limit_interval = 0.2
+_rate_limit_lock = threading.Lock()
+
+# Answers read before the add that a thread runs, see mangadex_ahead.
+_ahead = threading.local()
 
 CONTENT_RATING_MAP = {"safe": "safe", "suggestive": "suggestive", "erotica": "erotica", "pornographic": "pornographic"}
 
 
 def _rate_limit():
     """
-    Implement rate limiting for MangaDex API (5 requests/second max).
+    Implement rate limiting for MangaDex API (5 requests/second max, all threads together).
     """
     global _last_request_time
-    current_time = time.time()
-    elapsed = current_time - _last_request_time
-    if elapsed < _rate_limit_interval:
-        time.sleep(_rate_limit_interval - elapsed)
-    _last_request_time = time.time()
+    with _rate_limit_lock:
+        elapsed = time.monotonic() - _last_request_time
+        if elapsed < _rate_limit_interval:
+            time.sleep(_rate_limit_interval - elapsed)
+        _last_request_time = time.monotonic()
+
+
+def request_key(endpoint, params):
+    """What an answer read ahead is kept under."""
+    return endpoint, repr(params)
+
+
+def use_answers(answers):
+    """Let this thread's requests take these answers, by ``request_key``. None ends it."""
+    _ahead.answers = answers
+
+
+def cover_wait():
+    """The pause before a cover when this thread's add was read ahead, else None for the usual one."""
+    return _rate_limit if getattr(_ahead, "answers", None) is not None else None
 
 
 def _make_request(endpoint, params=None, method="GET"):
@@ -74,6 +95,10 @@ def _make_request(endpoint, params=None, method="GET"):
     Returns:
         JSON response data or None on error
     """
+    answer = (getattr(_ahead, "answers", None) or {}).pop(request_key(endpoint, params), None)
+    if answer is not None:
+        return answer
+
     _rate_limit()
 
     url = f"{MANGADEX_API_BASE}{endpoint}"
@@ -248,6 +273,19 @@ def _search_failed(page_limit, page_offset):
     }
 
 
+_TITLE_ID = re.compile(
+    r"(?:(?:https?://)?(?:www\.)?mangadex\.org/(?:title|manga)/|md-)?"
+    r"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:[/?#].*)?",
+    re.IGNORECASE,
+)
+
+
+def id_from(text):
+    """The MangaDex ID when ``text`` is one, or the link of a series; None otherwise."""
+    found = _TITLE_ID.fullmatch(str(text or "").strip())
+    return found.group(1).lower() if found else None
+
+
 def search_manga(name, limit=None, offset=None, sort=None):
     """
     Search for manga series using MangaDex API.
@@ -274,8 +312,9 @@ def search_manga(name, limit=None, offset=None, sort=None):
     page_limit = min(limit, 100) if limit else 50
     page_offset = offset if offset else 0
 
+    manga_id = id_from(name)
     params = {
-        "title": name,
+        **({"ids[]": [manga_id]} if manga_id else {"title": name}),
         "limit": page_limit,
         "offset": page_offset,
         "includes[]": ["cover_art", "author", "artist"],
@@ -416,6 +455,11 @@ def search_manga(name, limit=None, offset=None, sort=None):
         return _search_failed(page_limit, page_offset)
 
 
+def details_request(manga_id):
+    """The request for the details of one manga."""
+    return f"/manga/{manga_id}", {"includes[]": ["cover_art", "author", "artist", "tag"]}
+
+
 def get_manga_details(manga_id):
     """
     Get detailed information about a specific manga.
@@ -437,9 +481,7 @@ def get_manga_details(manga_id):
 
     logger.info("[MANGADEX] Fetching details for manga: %s" % manga_id)
 
-    params = {"includes[]": ["cover_art", "author", "artist", "tag"]}
-
-    data = _make_request(f"/manga/{manga_id}", params=params)
+    data = _make_request(*details_request(manga_id))
 
     if not data or data.get("result") != "ok":
         logger.error("[MANGADEX] Failed to fetch manga details for %s" % manga_id)
@@ -591,6 +633,18 @@ def find_by_mal_id(mal_id, title_hint=None, alternate_titles=None, *, allow_titl
     return None
 
 
+def chapters_request(manga_id, languages=None, limit=100, offset=0):
+    """The request for one page of a manga's chapter list."""
+    return "/chapter", {
+        "manga": manga_id,
+        "translatedLanguage[]": _get_languages() if languages is None else languages,
+        "limit": min(limit, 100),
+        "offset": offset,
+        "order[chapter]": "asc",
+        "includes[]": ["scanlation_group"],
+    }
+
+
 def get_manga_chapters(manga_id, languages=None, limit=100, offset=0):
     """
     Get chapter list for a manga.
@@ -608,19 +662,7 @@ def get_manga_chapters(manga_id, languages=None, limit=100, offset=0):
 
     logger.info("[MANGADEX] Fetching chapters for manga: %s (offset=%s, limit=%s)" % (manga_id, offset, limit))
 
-    if languages is None:
-        languages = _get_languages()
-
-    params = {
-        "manga": manga_id,
-        "translatedLanguage[]": languages,
-        "limit": min(limit, 100),
-        "offset": offset,
-        "order[chapter]": "asc",
-        "includes[]": ["scanlation_group"],
-    }
-
-    data = _make_request("/chapter", params=params)
+    data = _make_request(*chapters_request(manga_id, languages, limit, offset))
 
     if not data or data.get("result") != "ok":
         logger.error("[MANGADEX] Failed to fetch chapters for manga %s" % manga_id)
@@ -684,6 +726,11 @@ def _aggregate_values(container):
     return []
 
 
+def aggregate_request(manga_id):
+    """The request for a manga's volumes and chapter numbers, in every language."""
+    return "/manga/%s/aggregate" % manga_id, {}
+
+
 def get_highest_chapter_number(manga_id):
     """
     Get the highest whole chapter number a manga has reached, in any language.
@@ -709,7 +756,7 @@ def get_highest_chapter_number(manga_id):
 
     logger.info("[MANGADEX] Fetching language-unfiltered aggregate for manga: %s" % manga_id)
 
-    data = _make_request("/manga/%s/aggregate" % manga_id, params={})
+    data = _make_request(*aggregate_request(manga_id))
 
     if not data or data.get("result") != "ok":
         logger.error("[MANGADEX] Failed to fetch unfiltered aggregate for manga %s" % manga_id)

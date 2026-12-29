@@ -151,7 +151,9 @@ def metatag_bulk(
 
     result = metadata_service.bulk_metatag(ctx, comic_id, issue_ids)
     if not result["success"]:
-        return JSONResponse(status_code=500, content={"detail": result.get("error", "Bulk metatag failed")})
+        return JSONResponse(
+            status_code=result.get("status_code", 500), content={"detail": result.get("error", "Bulk metatag failed")}
+        )
     return result
 
 
@@ -170,5 +172,7 @@ def metatag_group(
 
     result = metadata_service.group_metatag(ctx, comic_id)
     if not result["success"]:
-        return JSONResponse(status_code=500, content={"detail": result.get("error", "Group metatag failed")})
+        return JSONResponse(
+            status_code=result.get("status_code", 500), content={"detail": result.get("error", "Group metatag failed")}
+        )
     return result

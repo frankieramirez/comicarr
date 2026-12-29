@@ -19,7 +19,11 @@ from comicarr.app.acquisition.evidence import has_verified_library_file
 from comicarr.app.core import db, logger
 from comicarr.app.core.tables import comics, issues, nzblog, storyarcs
 from comicarr.app.downloads import journal
-from comicarr.app.downloads.postprocess_pipeline import PostProcessContext, PostProcessJournalStage
+from comicarr.app.downloads.postprocess_pipeline import (
+    PostProcessContext,
+    PostProcessJournalStage,
+    PostProcessTransitionResult,
+)
 from comicarr.app.series.location import retained_locations
 
 _JOURNAL_STAGE = PostProcessJournalStage()
@@ -45,6 +49,7 @@ def complete(
     anchor_ids=(),
     arc_scope=_UNSCOPED,
     database=None,
+    close=True,
 ):
     """Atomically delete completion anchors and write ``post_processed``.
 
@@ -54,21 +59,30 @@ def complete(
     ``anchor_ids`` and ``arc_scope`` preserve the caller's exact legacy
     predicates while keeping transaction ownership here. Any journal failure
     propagates and rolls back the anchor deletion.
+
+    ``close=False`` only deletes the anchors: the release holds more files, and
+    the one it was grabbed for is still to come.
     """
     store = database or db
+    narrated = []
     with store.get_engine().begin() as conn:
         for anchor_id in anchor_ids:
             predicate = nzblog.c.IssueID == str(anchor_id)
             if arc_scope is not _UNSCOPED:
                 predicate = and_(predicate, nzblog.c.SARC == arc_scope)
             conn.execute(delete(nzblog).where(predicate))
-        return _JOURNAL_STAGE.transition(
+        if not close:
+            return PostProcessTransitionResult(context.canonical_release_key, journal.POST_PROCESSED, False)
+        result = _JOURNAL_STAGE.transition(
             context,
             journal.POST_PROCESSED,
             issue_id=issue_id,
             issue_arc_id=issue_arc_id,
             conn=conn,
+            activity_sink=narrated,
         )
+    journal.publish_committed(narrated)
+    return result
 
 
 def delete_anchor(conn, row, payload):
@@ -115,6 +129,7 @@ def delete_anchor(conn, row, payload):
 
 def finish_obligation(rkey, row, payload):
     """Finish a physically moved obligation without re-importing it."""
+    narrated = []
     with db.get_engine().begin() as conn:
         delete_anchor(conn, row, payload)
         journal.record_transition(
@@ -122,9 +137,11 @@ def finish_obligation(rkey, row, payload):
             journal.POST_PROCESSED,
             payload=payload,
             conn=conn,
+            _activity_sink=narrated,
             issueid=row.get("issueid"),
             provider=row.get("provider"),
         )
+    journal.publish_committed(narrated)
 
 
 def obligation_already_fulfilled(row, *, include_retained=False):

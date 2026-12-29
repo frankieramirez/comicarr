@@ -7,8 +7,12 @@
 #  the Free Software Foundation, either version 3 of the License, or
 #  (at your option) any later version.
 
+import datetime
+import json
 import queue
+import re
 import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
@@ -20,7 +24,8 @@ from comicarr.app.acquisition.runs import RunLedger
 from comicarr.app.common import dates as common_dates
 from comicarr.app.core import job_history, runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
-from comicarr.app.core.tables import issues, jobhistory, metadata
+from comicarr.app.core.tables import annuals, comics, issues, jobhistory, metadata
+from comicarr.app.metadata import cv
 from comicarr.app.series import add, add_workers, folder_rescan, watchlist_refresh
 
 
@@ -88,7 +93,7 @@ def test_refresh_worker_survives_legacy_missing_year_payload(monkeypatch):
     refresh_queue.put("exit")
     update = MagicMock()
     monkeypatch.setattr(watchlist_refresh, "refresh_series_list", update)
-    monkeypatch.setattr(watchlist_refresh.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(watchlist_refresh.pacing, "stopped_within", lambda _seconds: False)
 
     watchlist_refresh.run_refresh_queue(refresh_queue, maintenance=_OpenMaintenance())
 
@@ -106,6 +111,7 @@ class _RefreshClock:
         self.spans = []
         monkeypatch.setattr(runtime.current(), "last_refresh_ended", None)
         monkeypatch.setattr(watchlist_refresh, "time", self)
+        monkeypatch.setattr(watchlist_refresh.pacing, "stopped_within", self.sleep)
         monkeypatch.setattr(watchlist_refresh, "refresh_series_list", self._refresh)
 
     def monotonic(self):
@@ -301,7 +307,7 @@ def test_durable_refresh_failure_does_not_kill_following_item(monkeypatch, acqui
     refresh_queue = queue.Queue()
     monkeypatch.setattr(runtime.current(), "refresh_queue", refresh_queue)
     monkeypatch.setattr(runtime.current(), "import_lock", False)
-    monkeypatch.setattr(watchlist_refresh.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(watchlist_refresh.pacing, "stopped_within", lambda _seconds: False)
     update = MagicMock(side_effect=[RuntimeError("metadata provider failed"), None])
     monkeypatch.setattr(watchlist_refresh, "refresh_series_list", update)
     add_workers.queue_refreshes(
@@ -341,11 +347,12 @@ def _configure_updater(monkeypatch, *, annuals_on, rows, cv_results):
         watchlist_refresh,
         "cv",
         SimpleNamespace(
+            updated_at=cv.updated_at,
             getComic=lambda **_kwargs: {
                 "count": max(1, len(cv_results)),
                 "totalcount": max(1, len(cv_results)),
                 "results": cv_results,
-            }
+            },
         ),
     )
     monkeypatch.setattr(watchlist_refresh.db, "select_one", MagicMock(return_value=None))
@@ -449,3 +456,110 @@ def test_db_updater_reads_text_last_date(monkeypatch):
 
 def test_db_updater_falls_back_to_previous_run_when_last_date_unreadable(monkeypatch):
     assert _run_db_updater_with_stored(monkeypatch, "not-a-timestamp") == "2026-10-01 00:00:00"
+
+
+def test_db_updater_reads_the_previous_run_in_the_format_it_is_stored(monkeypatch):
+    assert watchlist_refresh._utc_text("2026-10-01T00:00:00+00:00") == "2026-10-01 00:00:00"
+    assert watchlist_refresh._utc_text("2026-10-01 00:00:00") == "2026-10-01 00:00:00"
+    assert watchlist_refresh._utc_text(None) is None
+
+
+@pytest.fixture
+def updater(monkeypatch):
+    """The DB Updater on a real database, with ComicVine's HTTP session faked."""
+    engine = create_engine("sqlite://")
+    metadata.create_all(engine)
+    local = datetime.datetime.fromtimestamp(NOW - 3600).strftime("%Y-%m-%d %H:%M:%S")
+    with engine.begin() as conn:
+        series = {"ComicYear": "2026", "Status": "Active", "LastUpdated": local}
+        conn.execute(comics.insert(), [{**series, "ComicID": i, "ComicName": "Series " + i} for i in ("7001", "7002")])
+        conn.execute(annuals.insert(), {"IssueID": "1", "ComicID": "7002", "ReleaseComicID": "9002", "Deleted": 0})
+    asked, queued = [], []
+    answers = []
+
+    def get(url, **_kwargs):
+        asked.append(re.search(r"date_last_updated:([^&|]*)", url).group(1))
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        total, changes = answer
+        results = [{"id": 1, "issue_number": "1", "volume": {"id": i}, "date_last_updated": at} for i, at in changes]
+        body = {"status_code": 1, "number_of_total_results": total, "results": results}
+        return SimpleNamespace(status_code=200, text=json.dumps(body), content=b"", json=lambda: body)
+
+    ctx = runtime.current()
+    config = SimpleNamespace(
+        ANNUALS_ON=True,
+        COMICVINE_API="key",
+        CV_VERIFY=True,
+        CV_CACHE_ENABLED=False,
+        PROBLEM_DATES=[],
+        BACKFILL_TIMESPAN=10,
+    )
+    monkeypatch.setattr(ctx, "config", config)
+    monkeypatch.setattr(ctx, "cv_url", "https://cv.example/api/")
+    monkeypatch.setattr(ctx, "cv_session", SimpleNamespace(get=get))
+    monkeypatch.setattr(ctx, "cv_rate_limiter", MagicMock())
+    monkeypatch.setattr(ctx, "db_backfill", False)
+    monkeypatch.setattr(ctx, "refresh_queue", queue.Queue())
+    monkeypatch.setattr(ctx, "scheduler", MagicMock(get_job=lambda _id: None))
+    monkeypatch.setattr(job_history, "refresh_statuses", lambda: None)
+    monkeypatch.setattr(watchlist_refresh.db, "get_engine", lambda: engine)
+    monkeypatch.setattr(add, "refresh_series", lambda watch: queued.extend(x["comicid"] for x in watch))
+    clock = [NOW]
+    monkeypatch.setattr(watchlist_refresh, "time", SimpleNamespace(time=lambda: clock[0], mktime=time.mktime))
+    monkeypatch.setattr(common_dates, "utctimestamp", lambda: clock[0])
+
+    def run(at, *replies):
+        clock[0] = at
+        answers[:] = replies
+        asked.clear()
+        queued.clear()
+        watchlist_refresh.run_scheduled_refresh()
+        return list(asked), list(queued)
+
+    def row():
+        with engine.connect() as conn:
+            return dict(conn.execute(select(jobhistory)).mappings().one())
+
+    return SimpleNamespace(run=run, row=row)
+
+
+NOW = 1790000000  # 2026-09-21 14:13:20 UTC, 07:13:20 in ComicVine's time
+
+
+def test_db_updater_asks_for_everything_since_the_last_good_run(updater):
+    day = 86400
+    asked, queued = updater.run(NOW, (1, [(7001, "2026-09-21 07:00:00")]))
+    assert asked == ["2026-09-20 07:13:20"], "the first run asks for a day"
+    assert queued == [7001], "it changed 13 minutes ago, after its refresh an hour ago"
+
+    asked, _ = updater.run(NOW + day, ConnectionError("dropped"))
+    assert asked == ["2026-09-21 07:13:20"]
+    assert updater.row()["last_failure_timestamp"], "an unanswered run is no success"
+
+    asked, _ = updater.run(NOW + 2 * day, (0, []))
+    assert asked == ["2026-09-21 07:13:20"], "what the failed run missed is asked for again"
+
+    asked, _ = updater.run(NOW + 3 * day, (0, []))
+    assert asked == ["2026-09-23 07:13:20"]
+
+
+def test_db_updater_refreshes_the_series_of_a_changed_annual_once(updater):
+    changes = [(7001, "2026-09-21 05:00:00"), (9002, "2026-09-21 07:00:00"), (7002, "2026-09-21 07:01:00")]
+    _, queued = updater.run(NOW, (3, changes))
+    assert queued == [7002], "7001 changed before its last refresh"
+
+
+def test_db_updater_goes_on_after_the_page_comicvine_did_not_send(updater):
+    page = [(7001, "2026-09-21 07:00:00")] * 100
+    _, queued = updater.run(NOW, (150, page), ConnectionError("dropped"))
+    assert queued == [7001]
+    asked, _ = updater.run(NOW + 600, (0, []))
+    assert asked == ["2026-09-21 07:00:00"]
+
+
+def test_db_updater_names_its_own_error(updater, monkeypatch):
+    monkeypatch.setattr(watchlist_refresh.cv, "getComic", MagicMock(side_effect=KeyError("x")))
+    updater.run(NOW)
+    assert "KeyError" in updater.row()["last_error"]

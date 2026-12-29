@@ -99,23 +99,9 @@ def _generate_recommendations(force, collection_patterns):
     usage = {"prompt": 0, "completion": 0}
 
     def record_usage(response, full_user_prompt):
-        response_usage = getattr(response, "usage", None)
-        if response_usage is None:
-            # One UTF-8 byte per token is a conservative budget estimate for
-            # OpenAI-compatible tokenizers when a provider omits usage.
-            try:
-                raw = response.choices[0].message.content or ""
-            except (AttributeError, IndexError, TypeError):
-                raw = ""
-            usage["prompt"] = len((system_prompt + full_user_prompt).encode("utf-8"))
-            usage["completion"] = len(raw.encode("utf-8"))
-        else:
-            usage["prompt"] = int(getattr(response_usage, "prompt_tokens", 0) or 0)
-            usage["completion"] = int(getattr(response_usage, "completion_tokens", 0) or 0)
-            total = int(getattr(response_usage, "total_tokens", 0) or 0)
-            if total > usage["prompt"] + usage["completion"]:
-                usage["completion"] = total - usage["prompt"]
-        ctx.ai_rate_limiter.record_usage(usage["prompt"] + usage["completion"])
+        usage["prompt"], usage["completion"] = ctx.ai_rate_limiter.record_response(
+            response, system_prompt + full_user_prompt
+        )
 
     model_completed = False
     try:

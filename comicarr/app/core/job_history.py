@@ -29,7 +29,7 @@ from comicarr.app.acquisition.models import DispatchState
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common.dates import normalize_utc_datetime
 from comicarr.app.common.redaction import redact_sensitive_text
-from comicarr.app.core import db, logger, runtime
+from comicarr.app.core import db, logger, pacing, runtime
 from comicarr.app.core.jobs import JOB_ID_FOR_NAME, JOBS
 from comicarr.app.core.tables import jobhistory
 
@@ -98,6 +98,9 @@ def persist_scheduler_event(event):
     """Persist APScheduler dispatch outcome without claiming acquisition completion."""
     job_id = str(getattr(event, "job_id", "unknown"))
     job_name = JOBS[job_id].name if job_id in JOBS else job_id
+    if getattr(event, "retval", None) is pacing.Stopping:
+        logger.info("[SCHEDULER] %s was left for the stop and is due again at the next start" % job_name)
+        return False
     timestamp = _event_timestamp(event)
     event_code = getattr(event, "code", None)
     values = {
@@ -197,6 +200,23 @@ def restore_at_startup():
                 last_run = row["last_success_timestamp"] or last_run
             setattr(ctx, last_field, last_run)
         setattr(ctx, status_field, status)
+
+
+def planned_from(job_id, interval_minutes):
+    """The timestamp to plan the first run of a job that never ran from.
+
+    The first run is due one interval after the first start. It is stored, so
+    a restart before then does not start the wait again.
+    """
+    name = JOBS[job_id].name
+    interval = int(interval_minutes) * 60
+    latest = common_dates.utctimestamp() + interval
+    row = db.select_one(select(jobhistory.c.next_run_timestamp).where(jobhistory.c.JobName == name))
+    due = (row or {}).get("next_run_timestamp")
+    if due is None or due > latest:
+        due = latest
+        db.upsert("jobhistory", {"next_run_timestamp": due, "next_run_datetime": _isoformat(due)}, {"JobName": name})
+    return due - interval
 
 
 def job_management(job, status, current_run=None, last_run_completed=None, failure=False, failure_message=None):

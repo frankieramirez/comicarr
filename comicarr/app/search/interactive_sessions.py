@@ -83,6 +83,25 @@ def provider_item_digest(raw_identity):
     return _digest(raw_identity or "")
 
 
+def _stable_identity(raw_identity):
+    """The GUID without its query, which some indexers fill with a new token each time; None without one."""
+    base, query, _ = str(raw_identity or "").partition("?")
+    return base if query and base.lower().startswith(("http://", "https://")) else None
+
+
+def provider_item_stable_digest(raw_identity):
+    """Digest of the part of the GUID that no token can change, or None when it has no query."""
+    base = _stable_identity(raw_identity)
+    return None if base is None else _digest(base)
+
+
+def _release_digest(raw_identity, candidate):
+    """What names a release when only its GUID's query changed: the rest, its title, size and date."""
+    parts = [_stable_identity(raw_identity)]
+    parts += [candidate.get(key) for key in ("title", "size_bytes", "published_at")]
+    return None if any(part in (None, "") for part in parts) else _digest("\0".join(map(str, parts)))
+
+
 def _slot_digest(actor, browser_session, entity_type, entity_id):
     return _digest("\0".join((str(actor), _digest(browser_session), entity_type, entity_id)))
 
@@ -154,6 +173,8 @@ def _candidate_reconstruction(evaluation, public):
         "source_kind": str(candidate.get("source_kind") or "unknown")[:32],
         "provider_item_id": _safe_identifier(raw_identity),
         "provider_item_digest": provider_item_digest(raw_identity),
+        "provider_item_stable_digest": provider_item_stable_digest(raw_identity),
+        "release_digest": _release_digest(raw_identity, candidate),
         "match_kind": str(verdict.get("match_kind") or "none")[:32],
         "pack": bool(candidate.get("pack")),
     }
@@ -352,6 +373,18 @@ def create_pending_session(
         provider_failures=provider_failures,
     )
     return result
+
+
+def search_is_wanted(engine, session_id, *, now=None):
+    """Whether the session still exists: it has not expired, and no newer search replaced it."""
+
+    with engine.connect() as conn:
+        found = conn.execute(
+            select(interactive_search_sessions.c.session_id)
+            .where(interactive_search_sessions.c.session_id == str(session_id))
+            .where(interactive_search_sessions.c.expires_at > _now(now).isoformat())
+        ).first()
+    return found is not None
 
 
 def update_search_progress(

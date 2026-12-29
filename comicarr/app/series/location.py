@@ -17,10 +17,11 @@ so a move that fails part way never leaves a row pointing at nothing.
 
 import json
 import os
+import stat
 from contextlib import contextmanager
 from typing import NamedTuple
 
-from comicarr.app.acquisition.evidence import has_verified_library_file
+from comicarr.app.acquisition.evidence import has_verified_library_file, list_folder
 from comicarr.app.common import placement, series_kind
 from comicarr.app.common.library_roots import configured_library_roots, is_strict_library_descendant
 from comicarr.app.core import logger, runtime
@@ -61,12 +62,45 @@ def _real(path):
 
 
 def _overlaps(left, right):
-    left, right = _real(left), _real(right)
+    return _nested(_real(left), _real(right))
+
+
+def _nested(left, right):
     try:
         common = os.path.commonpath([left, right])
     except ValueError:
         return False
     return common in (left, right)
+
+
+def _real_folders(folders):
+    """Return ``_real()`` of each folder, with one listing per parent instead of a question per folder.
+
+    A listed directory that is no link resolves to itself. Any other name is
+    resolved alone: the share may ignore case, normalize Unicode or serve a
+    stale listing, and Windows does not report a junction as a link.
+    """
+    by_parent = {}
+    for folder in dict.fromkeys(folders):
+        by_parent.setdefault(os.path.dirname(folder), []).append(folder)
+    real = {}
+    for parent, children in by_parent.items():
+        listed = {} if os.name == "nt" else list_folder(parent, len(children))
+        real_parent = os.path.realpath(parent) if listed else None
+        for folder in children:
+            entry = listed.get(os.path.basename(folder))
+            try:
+                plain = entry is not None and entry.is_dir(follow_symlinks=False)
+            except OSError:
+                plain = False
+            real[folder] = os.path.normcase(os.path.join(real_parent, entry.name)) if plain else _real(folder)
+    return real
+
+
+def overlapping_folders(folder, others):
+    """Return the ``others`` that are ``folder``, hold it or are inside it."""
+    chosen = _real(folder)
+    return {other for other, real in _real_folders(others).items() if _nested(chosen, real)}
 
 
 def validate_series_folder(folder, config, *, comic_id=None):
@@ -83,13 +117,19 @@ def validate_series_folder(folder, config, *, comic_id=None):
             "Folder must be inside a library root, not the root itself. Allowed roots: %s. "
             "Add another root under Settings → Media → Additional library roots." % roots
         )
-    for other in series_queries.list_other_series_locations(comic_id):
-        for taken in [other.get("ComicLocation"), *retained_locations(other)]:
-            if taken and _overlaps(folder, taken):
-                raise SeriesLocationError(
-                    "Folder overlaps %s's folder (%s). Each Series needs its own folder."
-                    % (other.get("ComicName") or other.get("ComicID"), taken)
-                )
+    others = [
+        (other, taken)
+        for other in series_queries.list_other_series_locations(comic_id)
+        for taken in [other.get("ComicLocation"), *retained_locations(other)]
+        if taken
+    ]
+    overlapping = overlapping_folders(folder, [taken for _, taken in others])
+    for other, taken in others:
+        if taken in overlapping:
+            raise SeriesLocationError(
+                "Folder overlaps %s's folder (%s). Each Series needs its own folder."
+                % (other.get("ComicName") or other.get("ComicID"), taken)
+            )
     return folder
 
 
@@ -148,10 +188,31 @@ class Holding(NamedTuple):
     path: str
 
 
+def _volume_files(folders):
+    """The first manga file of each name. A volume row stores a bare name, also for a file in a subfolder."""
+    from comicarr.app.manga.rescan import list_manga_files
+
+    files = {}
+    for folder in folders:
+        for path in list_manga_files(folder):
+            files.setdefault(os.path.basename(path), path)
+    return files
+
+
 def _held_files(comic_id, previous, retained):
     held = []
+    volume_files = None
     for row in series_queries.get_series_holdings(comic_id):
         stored = row["Location"]
+        if row["table"] == "manga_volumes":
+            if volume_files is None:
+                volume_files = _volume_files([previous, *retained])
+            found = volume_files.get(os.path.basename(stored))
+            path = os.path.realpath(found) if found else None
+            # On ComicVine the volume is an issue row too, and that row already holds the file.
+            if path and all(holding.path != path for holding in held):
+                held.append(Holding(row["table"], row["IssueID"], path))
+            continue
         if not has_verified_library_file(previous, stored, retained):
             continue
         path = stored if os.path.isabs(stored) else os.path.join(previous, stored)
@@ -190,6 +251,22 @@ def _prepare_folder(target):
         raise SeriesLocationError("Comicarr cannot write to %s." % target)
 
 
+def _moved_already(source, destination):
+    """True when an earlier move was cut off after it linked ``destination`` and before it removed ``source``.
+
+    A folder that is reachable under two paths shows one name twice. That is not
+    two names of a file, and removing either would remove the book.
+    """
+    try:
+        old, new = os.lstat(source), os.lstat(destination)
+        folders = os.stat(os.path.dirname(source)), os.stat(os.path.dirname(destination))
+    except OSError:
+        return False
+    return (
+        stat.S_ISREG(old.st_mode) and old.st_nlink > 1 and os.path.samestat(old, new) and not os.path.samestat(*folders)
+    )
+
+
 def _validated_move_plan(held, target, previous, retained):
     for source_folder in [previous, *retained]:
         if source_folder and _overlaps(target, source_folder) and _real(target) != _real(source_folder):
@@ -202,10 +279,14 @@ def _validated_move_plan(held, target, previous, retained):
         if _inside(holding.path, target):
             continue
         source_folder = os.path.dirname(holding.path)
-        destination = os.path.join(target, os.path.basename(holding.path))
+        destination = os.path.normpath(os.path.join(target, os.path.basename(holding.path)))
+        if not destination.startswith(target + os.sep):
+            raise SeriesLocationError("%s is not inside the new folder. Nothing was moved." % destination)
         if not os.access(source_folder, os.W_OK | os.X_OK):
             raise SeriesLocationError("Comicarr cannot move files out of %s." % source_folder)
-        if _real(destination) in destinations or os.path.lexists(destination):
+        if _real(destination) in destinations or (
+            os.path.lexists(destination) and not _moved_already(holding.path, destination)
+        ):
             raise SeriesLocationError("%s already exists in the new folder. Nothing was moved." % destination)
         destinations.add(_real(destination))
         plan.append((holding, destination))
@@ -231,9 +312,12 @@ def _move_planned_files(plan):
     moved = []
     for holding, destination in plan:
         try:
-            placement.place(
-                holding.path, destination, placement.Purpose.RELOCATE, on_existing=placement.OnExisting.REFUSE
-            )
+            if _moved_already(holding.path, destination):
+                os.unlink(holding.path)
+            else:
+                placement.place(
+                    holding.path, destination, placement.Purpose.RELOCATE, on_existing=placement.OnExisting.REFUSE
+                )
         except OSError as e:
             logger.error(
                 "[SERIES-LOCATION] Moved %d of %d files, then could not move %s: %s"

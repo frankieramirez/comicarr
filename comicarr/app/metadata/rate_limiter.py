@@ -65,5 +65,7 @@ class ComicVineRateLimiter:
                     raise TimeoutError("ComicVine rate limit exceeds the metadata request deadline")
                 self.tokens = 0
                 time.sleep(wait_time)
+                # The wait earned the token this call uses. Counted from before it, the next call would get one too.
+                self.last_update = time.time()
         finally:
             self.lock.release()

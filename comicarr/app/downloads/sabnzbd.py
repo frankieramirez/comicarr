@@ -27,8 +27,11 @@ import requests
 from packaging.version import parse as parse_version
 
 from comicarr.app.common.redaction import redact_sensitive_text
-from comicarr.app.core import logger, runtime
+from comicarr.app.core import logger, pacing, runtime
 from comicarr.app.downloads import cdh_mapping, retired_scripts
+
+# ``SABnzbd.processor``'s status when it left a wait because the app stops.
+STOPPING = "stopping"
 
 
 def _stage_action_text(actions):
@@ -319,7 +322,7 @@ class SABnzbd(object):
         try:
             logger.fdebug("sending now to %s" % self.sab_url)
             tmp_apikey = self.params["queue"].pop("apikey")
-            self.params["queue"].pop("search")
+            self.params["queue"].pop("search", None)  # gone when the job is watched again
             self.params["queue"]["nzo_ids"] = self.params["nzo_id"]
             # A known nzo_id is unique. SAB's category filter hides a job that
             # change_cat or sorting moved out of SAB_CATEGORY, so the monitor
@@ -327,7 +330,8 @@ class SABnzbd(object):
             self.params["queue"].pop("category", None)
             logger.fdebug("[SAB-QUEUE] parameters set to %s" % self.params)
             self.params["queue"]["apikey"] = tmp_apikey
-            time.sleep(5)
+            if pacing.stopped_within(5):
+                return {"status": STOPPING, "failed": False}
             h = requests.get(
                 self.sab_url, params=self.params["queue"], verify=runtime.current().config.SAB_VERIFY, timeout=30
             )
@@ -384,7 +388,8 @@ class SABnzbd(object):
                         "status: %s -- mb_left: %s -- time_left: %s"
                         % (queueinfo["status"], queueinfo["mbleft"], queueinfo["timeleft"])
                     )
-                    time.sleep(5)
+                    if pacing.stopped_within(5):
+                        return {"status": STOPPING, "failed": False}
             except Exception as e:
                 logger.warn("error: %s" % e)
 
@@ -724,11 +729,9 @@ class SABnzbd(object):
         return match_completed_slot(slots + self.list_history_slots(limit=200), names)
 
     def remove_history(self, nzo_id, status):
-        logger.info("[Sabnzbd Completed History Removal] Download is complete - removing item from history..")
-        if (
-            all([status == "Failed", runtime.current().config.SAB_REMOVE_FAILED])
-            or runtime.current().config.SAB_REMOVE_COMPLETED
-        ):
+        config = runtime.current().config
+        if config.SAB_REMOVE_FAILED if status == "Failed" else config.SAB_REMOVE_COMPLETED:
+            logger.info("[Sabnzbd Completed History Removal] Download is complete - removing item from history..")
             hist_params = {
                 "mode": "history",
                 "name": "delete",
@@ -737,7 +740,7 @@ class SABnzbd(object):
                 "apikey": runtime.current().config.SAB_APIKEY,
             }
 
-            if status == "Failed" and runtime.current().config.SAB_REMOVE_FAILED:
+            if status == "Failed":
                 hist_params["del_files"] = 1
 
             try:

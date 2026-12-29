@@ -40,8 +40,8 @@ describe("ActivityFeedDrawer", () => {
             {
               id: "act-1",
               timestamp: "2026-10-08T12:00:00Z",
-              feature: "search",
-              action: "Suggested Absolute Batman",
+              feature_type: "search",
+              action_description: "Suggested Absolute Batman",
               prompt_tokens: 10,
               completion_tokens: 20,
               success: true,

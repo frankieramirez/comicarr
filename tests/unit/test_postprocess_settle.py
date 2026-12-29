@@ -37,6 +37,7 @@ class Clock:
     def __init__(self):
         self.ahead = 0.0
         self.slept = []
+        self.woke = None
         self.while_asleep = lambda: None
 
     def time(self):
@@ -45,7 +46,13 @@ class Clock:
     def sleep(self, seconds):
         self.slept.append(seconds)
         self.ahead += seconds
+        self.woke = self.time()
         self.while_asleep()
+
+
+def _age_when_woken(clock, path):
+    """How old the file was when the wait ended, however long the steps before the wait took."""
+    return clock.woke - path.stat().st_mtime
 
 
 @pytest.fixture
@@ -181,7 +188,8 @@ def test_a_new_file_from_anywhere_else_waits_ten_seconds(tmp_path, library, cloc
 
     assert result.outcome == "completed"
     assert _owned(library) == [ARCHIVE]
-    assert sum(clock.slept) == pytest.approx(10, abs=1)
+    assert len(clock.slept) == 1
+    assert _age_when_woken(clock, path) == pytest.approx(10, abs=0.5)
 
 
 @pytest.mark.parametrize("name", [pipeline.FILENAME, TAGGED])
@@ -225,7 +233,8 @@ def test_the_wait_lasts_only_until_the_file_is_ten_seconds_old(tmp_path, clock, 
 
     postprocess_match.wait_until_settled(str(path))
 
-    assert sum(clock.slept) == pytest.approx(10 - age, abs=0.3)
+    assert len(clock.slept) == 1
+    assert _age_when_woken(clock, path) == pytest.approx(10, abs=0.3)
 
 
 @pytest.mark.parametrize("age", [-60, 10.1])

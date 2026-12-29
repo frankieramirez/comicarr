@@ -36,6 +36,7 @@ from comicarr.app.downloads.postprocess_pipeline import (
     PostProcessItemDeps,
     PostProcessJournalStage,
     PostProcessRun,
+    dispatch_library_matches,
     place_arc_only_matches,
     process_comic_issue,
     process_manga_download,
@@ -339,7 +340,7 @@ def test_an_annual_is_reconciled_as_an_annual(library):
 def test_a_duplicate_run_writes_nothing_twice_and_notifies_once(library):
     _claim("rk-I1", "I1")
     notifiers = MagicMock()
-    notifiers.send_later = lambda send, *args: send(*args)
+    notifiers.send_later = lambda send, *args, keep: send(*args)
     config = Config(SLACK_ENABLED=True)
 
     first = Fakes()
@@ -700,3 +701,153 @@ def test_a_manga_download_with_no_destination_stops(tmp_path):
     assert "No manga destination directory configured" in run.log
     assert (download / "Chainsaw Man 165.cbz").exists()
     assert _journal_rows() == []
+
+
+def test_an_issue_is_not_saved_over_the_file_of_another_issue(library):
+    """A file format without the issue number gives every issue the same name."""
+    other = library.series_folder / "Saga.cbz"
+    other.write_bytes(b"issue two")
+    with get_engine().begin() as conn:
+        conn.execute(
+            insert(issues).values(
+                IssueID="I2", ComicID="C1", Issue_Number="2", Status="Downloaded", Location="Saga.cbz"
+            )
+        )
+    (library.download / "Saga 001.cbz").write_bytes(b"issue one")
+    _claim("rk-I1", "I1")
+
+    with patch.object(runtime.current(), "config", Config(RENAME_FILES=True, FILE_FORMAT="$Series")):
+        result = process_comic_issue(PostProcessComicMatch("C1", "I1", "1"), _run(library.download), Fakes().deps())
+
+    assert result.outcome == COMPLETED
+    assert other.read_bytes() == b"issue two"
+    assert (library.series_folder / "Saga #1.cbz").read_bytes() == b"issue one"
+
+
+def test_an_issue_still_replaces_its_own_file(library):
+    placed = library.series_folder / "Saga.cbz"
+    placed.write_bytes(b"old copy")
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == "I1").values(Location="Saga.cbz"))
+    (library.download / "Saga 001.cbz").write_bytes(b"new copy")
+    _claim("rk-I1", "I1")
+
+    with patch.object(runtime.current(), "config", Config(RENAME_FILES=True, FILE_FORMAT="$Series")):
+        process_comic_issue(PostProcessComicMatch("C1", "I1", "1"), _run(library.download), Fakes().deps())
+
+    assert placed.read_bytes() == b"new copy"
+    assert [path.name for path in library.series_folder.iterdir()] == ["Saga.cbz"]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_download_of_several_issues_is_closed_by_the_grabbed_one(library, fails):
+    """Another issue of the same download must not close it before the grabbed one is in the library."""
+    matches = []
+    with get_engine().begin() as conn:
+        conn.execute(
+            insert(issues).values(
+                IssueID="I2", ComicID="C1", ComicName="Saga", Issue_Number="2", Status="Wanted", IssueDate="2012-04-14"
+            )
+        )
+    for issue_id, number in (("I2", "2"), ("I1", "1")):
+        path = library.download / ("Saga 00%s.cbz" % number)
+        path.write_bytes(comic_archive())
+        matches.append(
+            {
+                "ComicLocation": str(path),
+                "ComicID": "C1",
+                "IssueID": issue_id,
+                "IssueNumber": number,
+                "ComicName": "Saga",
+                "SeriesYear": "2012",
+                "AnnualType": None,
+                "ForcedMatch": False,
+                "One-Off": False,
+            }
+        )
+    _claim("rk-I1", "I1")
+    stages = []
+
+    def _place(src, dst, purpose, **kwargs):
+        stages.append(_stage("rk-I1"))
+        if fails and "001" in src:
+            raise PlacementError("library is read-only")
+        return place(src, dst, purpose, **kwargs)
+
+    deps = Fakes(_place).deps()
+    with patch.object(runtime.current(), "config", Config()):
+        dispatch_library_matches(_run(library.download), deps, matches, [])
+
+    assert stages == [journal.POST_PROCESSING] * 2
+    assert _row(issues, IssueID="I2")["Status"] == "Downloaded"
+    assert _row(issues, IssueID="I1")["Status"] == ("Snatched" if fails else "Downloaded")
+    assert _stage("rk-I1") == (journal.POST_PROCESSING if fails else journal.POST_PROCESSED)
+
+
+@pytest.fixture
+def manga(tmp_path):
+    download = tmp_path / "download"
+    download.mkdir()
+    folder = tmp_path / "manga" / "Example"
+    with get_engine().begin() as conn:
+        conn.execute(
+            insert(comics).values(
+                ComicID="md-1", ComicName="Example", ComicLocation=str(folder), ComicYear="2018", ContentType="manga"
+            )
+        )
+        for number in ("9", "10"):
+            conn.execute(
+                insert(issues).values(
+                    IssueID="c" + number,
+                    ComicID="md-1",
+                    ComicName="Example",
+                    Issue_Number=number,
+                    ChapterNumber=number,
+                    Status="Snatched",
+                    IssueDate="2024-04-01",
+                )
+            )
+    _claim("rk-c9", "c9")
+    return types.SimpleNamespace(download=download, folder=folder, root=tmp_path)
+
+
+def _import_manga(manga, *names, tag_file=None, **config):
+    for name in names:
+        (manga.download / name).write_bytes(comic_archive())
+    deps = Fakes().deps(manga_destination=str(manga.folder.parent))
+    if tag_file:
+        deps.tag_file.side_effect = tag_file
+    run = _run(manga.download, comic_id="md-1", issue_id="c9", release_key="rk-c9", nzb_name="Example 009")
+    with patch.object(runtime.current(), "config", Config(MANGA_DESTINATION_DIR=str(manga.folder.parent), **config)):
+        return process_manga_download(run, deps)
+
+
+def test_a_file_of_another_manga_stays_in_the_download(manga):
+    _import_manga(manga, "Completely Other Title c200.cbz")
+
+    assert (manga.download / "Completely Other Title c200.cbz").exists()
+    assert not manga.folder.exists() or not list(manga.folder.iterdir())
+    assert _stage("rk-c9") == journal.MANUAL_REVIEW
+
+
+def test_the_grabbed_chapter_closes_a_manga_download_of_several(manga):
+    _import_manga(manga, "Example 009.cbz", "Example 010.cbz")
+
+    assert [_row(issues, IssueID=i)["Status"] for i in ("c9", "c10")] == ["Downloaded"] * 2
+    rows = _journal_rows()
+    assert [(row["stage"], row["issueid"]) for row in rows] == [(journal.POST_PROCESSED, "c9")]
+
+
+def test_the_folder_of_a_tagged_manga_copy_is_removed(manga):
+    cache = manga.root / "comicarr_tagged"
+
+    def tag(_folder, issueid=None, filename=None):
+        cache.mkdir()
+        tagged = cache / "Example 009.cbz"
+        tagged.write_bytes(b"tagged")
+        return str(tagged)
+
+    _import_manga(manga, "Example 009.cbz", tag_file=tag, ENABLE_META=True, CACHE_DIR=str(manga.root))
+
+    assert (manga.folder / "Example 009.cbz").read_bytes() == b"tagged"
+    assert not cache.exists()

@@ -36,7 +36,7 @@ from comicarr.app.core.tables import (
     pipeline_journal,
     snatched,
 )
-from comicarr.app.downloads import handoff, journal, nzbget, postprocessing, recovery
+from comicarr.app.downloads import handoff, journal, nzbget, postprocessing, recovery, sabnzbd
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
 from comicarr.app.manga import add as manga_add
@@ -1505,16 +1505,138 @@ def test_manga_download_goes_to_needs_you_when_its_only_file_failed_the_check(ma
     assert _needs_you() == [(NEEDS_YOU, issueid)]
 
 
-def test_manga_download_without_a_failed_file_stays_open_when_nothing_matched(manga):
-    """Only a file that failed the check sends a download to Needs you."""
+@pytest.fixture
+def stuck_volume(manga):
+    """Volume 1, whose download ended under Needs you with a damaged file (#1803)."""
+    from comicarr.app.manga.volumes import SNATCHED, record_volume
+
+    identity = record_volume(pipeline.MANGA_ID, "1", SNATCHED)
+    _import_folder(manga, {_volume_file(1): _cut_short(pipeline.comic_archive())}, issueid=identity)
+    assert _needs_you() == [(NEEDS_YOU, identity)]
+    return identity
+
+
+def _press(action):
+    return resolve(_ctx(), ResolutionRequest(action=action, release_keys=("example|indexer",), actor="operator"))
+
+
+def test_search_again_searches_for_a_manga_volume(stuck_volume, monkeypatch):
+    from comicarr.app.search import engine, routes
+    from comicarr.app.search import service as search_service
+    from comicarr.app.search.commands import SearchCommand
+
+    for module in (search_service, routes):
+        monkeypatch.setattr(module, "route_health", lambda *args, **kwargs: {"success": True})
+    monkeypatch.setattr(engine, "search_providers_available", lambda config: True)
+    monkeypatch.setattr(runtime.current(), "search_queue", queue.Queue())
+    searched = []
+    monkeypatch.setattr(
+        engine,
+        "search_init",
+        lambda *args, **kwargs: searched.append((args[0], args[7], kwargs)) or ({"status": False}, None),
+    )
+
+    assert _press("search_again").success
+    assert _needs_you() == []
+    assert _owned_volumes() == {"1": ""}
+
+    command = SearchCommand.from_mapping(runtime.current().search_queue.get_nowait())
+    search_service._process_search_command(command)
+    [(series, identity, asked)] = searched
+    assert (series, identity) == (pipeline.MANGA_SERIES, stuck_volume)
+    assert (asked["volume_number"], asked["chapter_number"], asked["content_type"]) == ("1", None, "manga")
+
+
+def test_stop_wanting_a_manga_volume_ends_its_searches_until_it_is_wanted_again(stuck_volume):
+    from comicarr.app.search import engine
+    from comicarr.app.series import service as series_service
+
+    def planned():
+        return [target["number"] for target in _manga_plan() if target["kind"] == "volume"]
+
+    assert _press("stop_wanting").success
+    assert _owned_volumes() == {"1": "Ignored"}
+    assert _needs_you() == []
+    assert "1" not in planned()
+    assert engine._manga_volume_source(stuck_volume)["Status"] == "Ignored"
+
+    assert series_service.want_manga_volume(pipeline.MANGA_ID, "1") == {"success": True}
+    assert "1" in planned()
+    assert series_service.want_manga_volume(pipeline.MANGA_ID, "99")["code"] == "volume_not_found"
+
+
+def test_neither_button_gives_up_a_volume_whose_file_is_here(stuck_volume):
+    from comicarr.app.manga.volumes import DOWNLOADED, record_volume
+
+    record_volume(pipeline.MANGA_ID, "1", DOWNLOADED, location=_volume_file(1))
+
+    assert _press("stop_wanting").success
+    assert _owned_volumes() == {"1": "Downloaded"}
+
+
+def _scan_folder(manga, *names, **values):
+    """Let the Folder Monitor find ``names`` in the finished downloads, with nothing else known about them."""
+    folder = manga.local_complete / "monitored"
+    for name in names:
+        pipeline.write_download(folder / name)
+    _set_manga(LatestDate="2021-01-10", intLatestIssue=10000, **values)
+    result = postprocessing.run({"nzb_name": "Manual Run", "nzb_folder": str(folder), "source": "monitor"})
+    assert result.status == "processed", result
+    return folder
+
+
+@pytest.mark.parametrize("tagged", [True, False])
+def test_folder_monitor_imports_a_manga_volume_as_a_volume(manga, monkeypatch, tagged):
+    """A volume file was looked up as the chapter with the same number (#1851)."""
+    monkeypatch.setattr(runtime.current().config, "FILE_OPTS", "copy")
+    if not tagged:
+        with db.get_engine().begin() as conn:
+            conn.execute(issues.update().values(VolumeNumber=None))
+    chapters = {key: row["Status"] for key, row in pipeline.manga_issues().items()}
+    name = "%s v02 (2026) (Digital) (Group).cbz" % pipeline.MANGA_SERIES
+
+    _scan_folder(manga, name)
+
+    assert _owned_volumes() == {"2": "Downloaded"}
+    assert _library_files(manga) == [name]
+    assert {key: row["Status"] for key, row in pipeline.manga_issues().items()} == chapters
+    assert _needs_you() == []
+    assert journal.read_open() == []
+
+    # The next scan finds the same file and leaves it.
+    placed = (manga.manga_root / name).stat()
+    assert (_scan_folder(manga) / name).is_file()
+    again = (manga.manga_root / name).stat()
+    assert (again.st_ino, again.st_mtime_ns) == (placed.st_ino, placed.st_mtime_ns)
+
+
+def test_folder_monitor_knows_a_manga_volume_by_an_alternate_name(manga):
+    name = "Another Name - Digital Colored Comics v001 (JK).cbz"
+
+    _scan_folder(manga, name, AlternateSearch="Another Name - Digital Colored Comics")
+
+    assert _owned_volumes() == {"1": "Downloaded"}
+
+
+def test_folder_monitor_still_imports_a_manga_chapter_next_to_a_volume(manga):
+    _scan_folder(manga, _volume_file(1), _chapter_file(10))
+
+    assert _owned_volumes() == {"1": "Downloaded"}
+    assert _downloaded() == ["10"]
+
+
+def test_manga_download_goes_to_needs_you_when_no_file_belongs_to_the_series(manga):
+    """A file of another book stays in the download, where Import can still reach it (#1783)."""
     from comicarr.app.manga.ledger import volume_id
 
     issueid = volume_id(pipeline.MANGA_ID, "1")
-    _import_folder(manga, {"Bonus Artbook.cbz": pipeline.comic_archive()}, issueid=issueid)
+    folder, _result = _import_folder(manga, {"Bonus Artbook.cbz": pipeline.comic_archive()}, issueid=issueid)
 
+    assert _library_files(manga) == []
+    assert [path.name for path in folder.iterdir()] == ["Bonus Artbook.cbz"]
     assert _owned_volumes() == {}
-    assert journal.read_one("example|indexer")["stage"] == journal.POST_PROCESSING
-    assert _needs_you() == []
+    assert journal.read_one("example|indexer")["stage"] == journal.MANUAL_REVIEW
+    assert _needs_you() == [(NEEDS_YOU, issueid)]
 
 
 def test_manga_download_closes_under_the_grabbed_volume_when_a_later_file_is_good_too(manga, monkeypatch):
@@ -1909,3 +2031,45 @@ def test_manga_add_failure_is_narrated_in_activity(recorded, monkeypatch):
     assert "MangaDex details fetch failed" in str(event.get("reason_detail"))
     assert any(call["path"] == "/manga/%s" % manga_fake.MISSING_MANGADEX_ID for call in recorded.mangadex.calls)
     assert pipeline.chapters_by_number(missing) == {}
+
+
+def test_a_job_that_waited_out_a_sabnzbd_pause_is_watched_to_its_end(recorded, monkeypatch):
+    """SABnzbd's history does not list a job that still downloads, and that is not a removed job."""
+    from comicarr.app.manga import sync
+
+    with db.get_engine().begin() as conn:
+        series = {"ComicName": pipeline.RECORDED_SERIES, "Status": "Active", "ContentType": "manga"}
+        conn.execute(comics.insert().values(ComicID=MD_COMIC_ID, **series))
+    assert sync.heal_empty_ledgers() == 1
+    pipeline.want_recorded_chapter(MD_COMIC_ID, 3)
+    _response, item = pipeline.send_recorded_chapter(recorded.tmp, MD_COMIC_ID, 3)
+    [nzo_id] = recorded.sab.jobs
+    ctx = runtime.current()
+    monkeypatch.setattr(ctx, "use_sabnzbd", True, raising=False)
+    while not ctx.nzb_queue.empty():
+        ctx.nzb_queue.get_nowait()
+
+    recorded.sab.paused = True
+    assert pipeline.monitor_sab(item)["status"] == "queue_paused"
+    assert ctx.return_nzb_queue.qsize() == 1
+    recorded.sab.paused = False
+    recorded.sab.start(nzo_id)
+    waits = []
+
+    def stopped_within(_seconds):
+        waits.append(1)
+        if len(waits) == 4:
+            name, filename = pipeline.recorded_release(3)
+            archive = pipeline.write_download(recorded.local_complete / recorded.sab.category / name / filename)
+            recorded.sab.complete(nzo_id, str(archive))
+            ctx.nzb_queue.put("exit")
+        assert len(waits) < 50
+        return False
+
+    monkeypatch.setattr(downloads_service, "pacing", SimpleNamespace(stopped_within=stopped_within))
+    monkeypatch.setattr(sabnzbd, "pacing", SimpleNamespace(stopped_within=stopped_within))
+    downloads_service.nzb_monitor(ctx.nzb_queue)
+
+    assert journal.read_one(pipeline.recorded_release_key(MD_COMIC_ID, 3))["stage"] != journal.MANUAL_REVIEW
+    assert pipeline.post_process_next().status == "processed"
+    _assert_chapter_in_library(MD_COMIC_ID, 3)

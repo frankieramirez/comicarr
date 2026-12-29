@@ -196,6 +196,8 @@ def test_persisted_rows_never_contain_credentials_urls_or_raw_cookie(engine):
         "source_kind",
         "provider_item_id",
         "provider_item_digest",
+        "provider_item_stable_digest",
+        "release_digest",
         "match_kind",
         "pack",
     }

@@ -272,10 +272,13 @@ export default function SearchPage() {
   const showBothTabs = comicsEnabled && mangaEnabled;
 
   const resultCount = headerCounts?.total ?? 0;
-  const providerNote =
-    searchMode === "manga"
-      ? t`Searched MangaDex`
-      : t`Searched ComicVine and Metron`;
+  const providerNotes = {
+    comicvine: t`Searched ComicVine`,
+    metron: t`Searched Metron`,
+    mangadex: t`Searched MangaDex`,
+    myanimelist: t`Searched MyAnimeList`,
+  };
+  const providerNote = latest?.searched && providerNotes[latest.searched];
 
   return (
     <PageShell scroll="own" className="overflow-hidden">

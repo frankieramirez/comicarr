@@ -151,3 +151,19 @@ def test_folder_named_exactly_like_its_series_still_updates_its_chapters(library
 
     assert (result["existing_updated"], result["chapters_marked_downloaded"]) == (1, 1)
     library.search.assert_not_called()
+
+
+def test_a_scan_reads_the_file_names_of_a_folder_once(library, monkeypatch):
+    """Each file was read with the names of all its siblings, so a long series took quadratic time."""
+    from comicarr.app.manga import parse
+
+    _series(library, "md-title", "Title", "2020", _folder(library, "Title"))
+    for number in range(2, 21):
+        _folder(library, "Title", file="Chapter %d.cbz" % number)
+    siblings = MagicMock(wraps=parse.collect_folder_bare_numbers)
+    monkeypatch.setattr(parse, "collect_folder_bare_numbers", siblings)
+
+    result = mangasync.mangaScan()
+
+    assert (result["existing_updated"], result["chapters_marked_downloaded"]) == (1, 1)
+    assert siblings.call_count == 1

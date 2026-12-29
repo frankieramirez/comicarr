@@ -14,7 +14,10 @@ SQLite accepts it, so ``_strict_grouping`` applies their rule there too. Set
 COMICARR_TEST_DATABASE_URL to run the same statements on a server.
 """
 
+import ast
+import datetime
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -23,13 +26,18 @@ from sqlalchemy import event, select
 from sqlalchemy.sql import Select, visitors
 from sqlalchemy.sql.functions import FunctionElement
 
+import comicarr
+from comicarr.app.ai import query_patterns
 from comicarr.app.common import configured
 from comicarr.app.core import db, job_history, runtime
-from comicarr.app.core.tables import annuals, comics, issues, metadata, snatched, storyarcs
+from comicarr.app.core.tables import annuals, comics, issues, metadata, snatched, storyarcs, weekly
 from comicarr.app.library.filechecker import FileChecker
 from comicarr.app.series import comic_add, folder_rescan, watchlist_refresh
+from comicarr.app.series import refresh as series_refresh
 from comicarr.app.series import service as series_service
 from comicarr.app.storyarcs import queries as storyarc_queries
+from comicarr.app.weekly import pull_list
+from comicarr.app.weekly import queries as weekly_queries
 
 AGGREGATES = {"avg", "count", "max", "min", "sum"}
 
@@ -163,6 +171,22 @@ def test_update_check_queues_a_changed_series_once(library, monkeypatch, annuals
     refresh.assert_called_once_with([{"comicid": 10, "comicname": "Harbor Lights", "seriesyear": "2004"}])
 
 
+def test_update_check_queues_the_changed_series_beside_the_failed_ones(library, monkeypatch):
+    with library.engine.begin() as conn:
+        conn.execute(comics.update().where(comics.c.ComicID == "20").values(LastUpdated=None))
+    changed = [{"comicid": {"id": key}, "last_updated": "2026-07-10 08:00:00"} for key in (10, 15)]
+    answer = {"count": 2, "totalcount": 2, "results": changed}
+    refresh = Mock()
+    monkeypatch.setattr(watchlist_refresh.cv, "getComic", lambda **_kwargs: answer)
+    monkeypatch.setattr(watchlist_refresh.add, "refresh_series", refresh)
+    monkeypatch.setattr(job_history, "job_management", Mock())
+
+    watchlist_refresh.run_scheduled_refresh()
+
+    (queued,) = refresh.call_args.args
+    assert [series["comicid"] for series in queued] == [10, 15, 20]
+
+
 def test_story_arcs_are_listed_by_name(library):
     arcs = [("2", "Beta"), ("1", "Beta"), ("3", "Alpha"), ("2", "Beta")]
     with library.engine.begin() as conn:
@@ -194,3 +218,116 @@ def test_processed_torrent_downloads_are_skipped(library):
     found = FileChecker(pp_mode=True).traverse_directories(str(library.folder))
 
     assert [item["filename"] for item in found] == ["new.cbz"]
+
+
+def test_raw_sql_finds_columns_with_capitals(library):
+    """PostgreSQL reads a name without quotes in lower case, and has no such column."""
+    db.raw_execute("UPDATE comics SET ComicName=? WHERE ComicID=?", ["Status = 'Read'", "10"])
+
+    rows = db.raw_select_all("SELECT ComicID, ComicName FROM comics WHERE Status='Active' AND ComicID=?", ["10"])
+    joined = db.raw_select_one(
+        "SELECT a.ComicYear as SeriesYear, b.IssueID FROM comics as a INNER JOIN annuals as b "
+        "on a.ComicID = b.ComicID WHERE b.IssueID=?",
+        ["a1"],
+    )
+
+    assert rows == [{"ComicID": "10", "ComicName": "Status = 'Read'"}]
+    assert joined == {"SeriesYear": "2004", "IssueID": "a1"}
+
+
+def _raw_statements():
+    """Every literal statement the app gives to a raw helper."""
+    for path in sorted(Path(comicarr.__file__).parent.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            if node.func.attr in {"raw_select_all", "raw_select_one", "raw_execute"} and node.args:
+                if isinstance(node.args[0], ast.Constant):
+                    yield node.args[0].value
+
+
+def test_every_raw_statement_runs(library):
+    statements = sorted(set(_raw_statements()))
+    assert len(statements) > 15
+    for sql in statements:
+        run = db.raw_execute if sql.startswith(("DELETE", "UPDATE")) else db.raw_select_all
+        run(sql, ["1"] * sql.count("?"))
+
+
+@pytest.mark.parametrize("pattern", sorted(query_patterns.QUERY_PATTERNS))
+def test_every_library_question_of_the_chat_runs(library, pattern):
+    assert isinstance(query_patterns.execute_pattern(pattern, {"year_start": 1990, "year_end": 2030}), list)
+
+
+def test_the_chat_lists_the_arcs_that_miss_the_most(library):
+    with library.engine.begin() as conn:
+        for arc, status, number in (("Full", "Downloaded", 1), ("Short", "Wanted", 2), ("Long", "Wanted", 3)):
+            for position in range(number):
+                row = {"IssueArcID": "%s%s" % (arc, position), "StoryArcID": arc, "StoryArc": arc, "Status": status}
+                conn.execute(storyarcs.insert(), row)
+
+    found = query_patterns.execute_pattern("incomplete_arcs", {})
+
+    assert [(row["StoryArc"], row["total"], row["have"]) for row in found] == [("Long", 3, 0), ("Short", 2, 0)]
+
+
+def test_the_pull_list_finds_what_belongs_to_the_library(library):
+    def release(comic_id, name, **values):
+        row = {"ComicID": comic_id, "IssueID": "i-" + name, "COMIC": name, "DynamicName": name.lower(), "ISSUE": "3"}
+        return row | {"weeknumber": "9", "year": "2026", "SHIPDATE": "2026-03-04"} | values
+
+    with library.engine.begin() as conn:
+        conn.execute(comics.update().where(comics.c.ComicID == "20").values(DynamicComicName="same"))
+        for row in (
+            release("10", "By id"),
+            release("900", "By annual"),
+            release("555", "Same"),
+            release("556", "Linked", annuallink="15"),
+            release("777", "Unknown"),
+            release("10", "Other week", weeknumber="10"),
+        ):
+            conn.execute(weekly.insert(), row)
+
+    found = pull_list._watched_releases("09", 2026)
+
+    assert [(row["ComicName"], row["comicid"], row["SeriesYear"]) for row in found] == [
+        ("By annual", "900", None),
+        ("By id", "10", "2004"),
+        ("Linked", "556", "2004"),
+        ("Same", "555", "2004"),
+    ]
+    assert pull_list._weekly_pull_has_data("09", 2026)
+    assert not pull_list._weekly_pull_has_data("11", 2026)
+
+
+def test_a_release_of_a_watched_series_reaches_the_pull_list_and_the_dashboard(library, monkeypatch):
+    library.config.ANNUALS_ON = False
+    library.config.AUTO_MASS_ADD = False
+    library.config.ALT_PULL = 2
+    library.config.PULL_REFRESH = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    monkeypatch.setattr(series_refresh, "refresh_series_metadata", Mock())
+    library.config.WEEKFOLDER_LOC = None
+    library.config.WEEKFOLDER_FORMAT = 0
+    library.config.DESTINATION_DIR = str(library.folder.parent)
+    library.config.BIGGIE_PUB = 55
+    library.config.INDIE_PUB = 75
+    problems = Mock()
+    monkeypatch.setattr(configured, "log_that_exception", problems)
+    recent = (datetime.date.today() - datetime.timedelta(days=7)).isoformat()
+    in_week = configured.weekly_info(9, 2026)["midweek"]
+    watched = {"LatestDate": recent, "LatestIssue": "2", "ComicPublished": "2004 - Present", "Type": "Print"}
+    issue = {"IssueID": "i3", "ComicID": "10", "ComicName": "Harbor Lights", "Issue_Number": "3"}
+    issue |= {"Int_IssueNumber": 3000, "IssueDate": in_week, "ReleaseDate": in_week, "Status": "Wanted"}
+    row = {"ComicID": "10", "COMIC": "Harbor Lights", "DynamicName": "harborlights", "ISSUE": "3", "PUBLISHER": "DC"}
+    row |= {"weeknumber": "9", "year": "2026", "SHIPDATE": in_week}
+    with library.engine.begin() as conn:
+        conn.execute(comics.update().where(comics.c.ComicID == "10").values(DynamicComicName="harborlights", **watched))
+        conn.execute(issues.insert(), issue)
+        conn.execute(weekly.insert(), row)
+
+    pull_list.new_pullcheck(9, "2026")
+
+    assert not problems.called, problems.call_args
+    (listed,) = weekly_queries.get_weekly_releases("9", "2026")
+    assert (listed["ComicID"], listed["IssueID"], listed["STATUS"]) == ("10", "i3", "Wanted")
+    assert [shown["IssueNumber"] for shown in storyarc_queries.get_upcoming("09", "2026")] == ["3"]

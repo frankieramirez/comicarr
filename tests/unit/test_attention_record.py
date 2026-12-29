@@ -395,3 +395,26 @@ def test_torrent_monitor_persistence_quarantine_survives_a_raising_record(monkey
         },
         {"snatch_status": "MONITOR COMPLETE", "copied_filepath": "/tmp/Saga.003.cbz"},
     )
+
+
+def test_an_issue_with_another_open_download_is_not_wanted_again():
+    """#1801: the next search could grab the issue a third time."""
+    from comicarr.app.attention import Failure, record
+    from comicarr.app.downloads import journal
+
+    with db.get_engine().begin() as conn:
+        conn.execute(insert(issues).values(IssueID="iss-2", ComicID="c-1", Status="Snatched"))
+
+    def fails(key):
+        journal.record_transition(key, journal.SNATCHED, issueid="iss-2")
+        return record(Failure(release_key=key, reason="torrent_hash_not_in_client", issue_id="iss-2"))
+
+    def status():
+        return db.select_one(select(issues.c.Status).where(issues.c.IssueID == "iss-2"))["Status"]
+
+    journal.record_transition("iss-2|other", journal.SNATCHED, issueid="iss-2")
+    fails("iss-2|torznab")
+    assert status() == "Snatched"
+
+    fails("iss-2|other")
+    assert status() == "Wanted"

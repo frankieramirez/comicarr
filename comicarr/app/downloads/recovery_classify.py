@@ -579,6 +579,7 @@ def _probe_ddl(row, payload=None):
 
     * status == 'Completed'              ⇒ complete
     * status == 'Failed'                 ⇒ absent (no done-signal ⇒ GONE)
+    * status == 'Queued'                 ⇒ still (the queue survives a restart)
     * status == 'Downloading' + link OK  ⇒ still
     * status == 'Downloading' + dead link ⇒ absent (⇒ GONE)
     * ddl_info row missing               ⇒ absent
@@ -608,6 +609,8 @@ def _probe_ddl(row, payload=None):
     status = rec["status"]
     if status == "Completed":
         return "complete"
+    if status == "Queued":
+        return "still"
     if status == "Downloading":
         alive = _ddl_link_alive(rec["link"] or rec["mainlink"])
         if alive is None:

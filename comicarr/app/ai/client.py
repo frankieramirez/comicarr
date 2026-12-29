@@ -22,13 +22,29 @@ from openai import AsyncOpenAI, OpenAI
 from comicarr.app.core import logger
 
 
+def _is_local(base_url):
+    try:
+        hostname = urlparse(base_url).hostname or ""
+    except ValueError:
+        return False
+    return hostname in ("localhost", "127.0.0.1", "::1") or hostname.startswith(("192.168.", "10."))
+
+
+def is_configured(config):
+    """Whether the AI settings are enough to send a request: a server on the local network needs no key."""
+    base_url = getattr(config, "AI_BASE_URL", None)
+    return bool(
+        base_url and getattr(config, "AI_MODEL", None) and (getattr(config, "AI_API_KEY", None) or _is_local(base_url))
+    )
+
+
 def create_ai_clients(config):
     """Return (sync_client, async_client) or (None, None) if not configured."""
     base_url = getattr(config, "AI_BASE_URL", None)
-    api_key = getattr(config, "AI_API_KEY", None)
-    model = getattr(config, "AI_MODEL", None)
+    # The client library wants some key; a server that needs none ignores it.
+    api_key = getattr(config, "AI_API_KEY", None) or "no-key"
 
-    if not base_url or not api_key or not model:
+    if not is_configured(config):
         logger.fdebug("[AI-CLIENT] AI not configured — missing base_url, api_key, or model")
         return (None, None)
 
@@ -42,11 +58,7 @@ def create_ai_clients(config):
         logger.error("[AI-CLIENT] AI_BASE_URL must use http or https, got: %s" % parsed.scheme)
         return (None, None)
 
-    hostname = parsed.hostname or ""
-    is_local = (
-        hostname in ("localhost", "127.0.0.1", "::1") or hostname.startswith("192.168.") or hostname.startswith("10.")
-    )
-    if parsed.scheme != "https" and not is_local:
+    if parsed.scheme != "https" and not _is_local(base_url):
         logger.error("[AI-CLIENT] AI_BASE_URL requires https for non-local hosts: %s" % base_url)
         return (None, None)
 

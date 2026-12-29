@@ -154,10 +154,10 @@ class TestRunFeedCheck:
         assert batman["Site"] == "nzb.example"
         assert str(batman["Size"]) == "52428800"
         assert batman["ComicName"] == "Absolute Batman"
-        assert batman["Issue_Number"] == "012"
+        assert batman["Issue_Number"] == "12"
         saga = stored["Saga 070 (2025) (Digital)"]
         assert saga["ComicName"] == "Saga"
-        assert saga["Issue_Number"] == "070"
+        assert saga["Issue_Number"] == "70"
 
         assert feed_env.searches == [{"rsschecker": "yes"}]
         assert [job.get("status") for job in feed_env.jobs] == ["Running", "Waiting"]

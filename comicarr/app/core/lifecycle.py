@@ -48,6 +48,7 @@ from comicarr.app.core import db, job_history, logger, runtime
 from comicarr.app.core.jobs import JOBS
 from comicarr.app.downloads import sabnzbd
 from comicarr.app.downloads import service as downloads_service
+from comicarr.app.notifications import service as notifications
 from comicarr.app.search import rss_runner
 from comicarr.app.search import service as search_service
 from comicarr.app.series import service as series_service
@@ -59,6 +60,7 @@ _INITIALIZED = False
 
 _IMPRINTS_URL = "https://mylar3.github.io/publisher_imprints/imprints.json"
 _RELEASE_CHECK_GAP = timedelta(minutes=15)
+_LEDGER_SWEEP_DELAY = timedelta(minutes=10)
 
 # Each copy is a full database, so keep only enough to go back two upgrades.
 UPGRADE_BACKUPS_KEPT = 2
@@ -87,6 +89,21 @@ def _arm_release_check(job, last_run):
     if last_run is not None:
         last_check = datetime.datetime.utcfromtimestamp(float(last_run))
         due = min(max(now, last_check + _RELEASE_CHECK_GAP), now + _RELEASE_CHECK_GAP)
+    job.modify(next_run_time=due)
+
+
+def _arm_ledger_sweep(job):
+    """Clean the ledgers up once the start has settled, if the last sweep is a day old.
+
+    The scheduler alone would wait a day from every start, so a server that is
+    restarted daily would never sweep.
+    """
+    last_sweep = job_history.read_many([job.name]).get(job.name, {}).get("last_success_timestamp")
+    now = datetime.datetime.utcnow()
+    due = now + _LEDGER_SWEEP_DELAY
+    if last_sweep is not None:
+        next_sweep = datetime.datetime.utcfromtimestamp(float(last_sweep)) + timedelta(days=1)
+        due = min(max(due, next_sweep), now + timedelta(days=1))
     job.modify(next_run_time=due)
 
 
@@ -454,6 +471,7 @@ def start_remote_checks():
     runtime.current().imprint_refresh = start(_refresh_imprints, name="IMPRINTS", daemon=True, drain=False)
     start(_check_sab_version, name="SAB-VERSION", daemon=True, drain=False)
     start(versioncheck.load_release_title, name="RELEASE-TITLE", daemon=True, drain=False)
+    notifications.send_kept()
 
 
 def daemonize():
@@ -720,6 +738,10 @@ def start(ctx):
             )
             monitor_job.pause()
 
+            from comicarr.app.downloads import folder_watch
+
+            set_runtime_field(ctx, "folder_watch", folder_watch.FolderWatch(fm))
+
             from comicarr.app.imports import importinbox
 
             importinbox_job = _add_recurring_job(
@@ -739,7 +761,7 @@ def start(ctx):
 
             from comicarr.app.acquisition.retention import run_ledger_retention
 
-            _add_recurring_job(
+            ledger_job = _add_recurring_job(
                 func=run_ledger_retention,
                 id="ledger_retention",
                 trigger=IntervalTrigger(days=1, timezone="UTC"),
@@ -829,8 +851,8 @@ def start(ctx):
                         % common_dates.utc_date_to_local(datetime.datetime.utcfromtimestamp(updater_timestamp))
                     )
                 else:
-                    updater_timestamp = common_dates.utctimestamp() + (
-                        int(runtime.current().config.DBUPDATE_INTERVAL) * 60
+                    updater_timestamp = job_history.planned_from(
+                        "dbupdater", runtime.current().config.DBUPDATE_INTERVAL
                     )
 
                 updater_diff = (common_dates.utctimestamp() - updater_timestamp) / 60
@@ -869,9 +891,7 @@ def start(ctx):
                             % common_dates.utc_date_to_local(datetime.datetime.utcfromtimestamp(search_timestamp))
                         )
                     else:
-                        search_timestamp = common_dates.utctimestamp() + (
-                            int(runtime.current().config.SEARCH_INTERVAL) * 60
-                        )
+                        search_timestamp = job_history.planned_from("search", runtime.current().config.SEARCH_INTERVAL)
 
                     duration_diff = (common_dates.utctimestamp() - search_timestamp) / 60
                     if duration_diff >= int(runtime.current().config.SEARCH_INTERVAL):
@@ -978,7 +998,7 @@ def start(ctx):
                         % common_dates.utc_date_to_local(datetime.datetime.utcfromtimestamp(rss_timestamp))
                     )
                 else:
-                    rss_timestamp = common_dates.utctimestamp() + (int(runtime.current().config.RSS_CHECKINTERVAL) * 60)
+                    rss_timestamp = job_history.planned_from("rss", runtime.current().config.RSS_CHECKINTERVAL)
                 duration_diff = (common_dates.utctimestamp() - rss_timestamp) / 60
                 if duration_diff >= int(runtime.current().config.RSS_CHECKINTERVAL):
                     rss_job.modify(next_run_time=datetime.datetime.utcnow())
@@ -1013,6 +1033,7 @@ def start(ctx):
                     importinbox_job.pause()
 
             _arm_release_check(version_job, ctx.sched_version_last)
+            _arm_ledger_sweep(ledger_job)
 
             if ctx.monitor_status != "Paused":
                 if runtime.current().config.CHECK_FOLDER is not None:
@@ -1042,6 +1063,7 @@ def start(ctx):
                 runtime.current().scheduler.start()
                 logger.info("Background Schedulers successfully started...")
                 job_history.refresh_statuses()
+                folder_watch.grab_sent()
             except Exception as e:
                 logger.info(e)
                 runtime.current().scheduler.print_jobs()

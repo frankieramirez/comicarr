@@ -1,5 +1,0 @@
----
-"comicarr": patch
----
-
-Finished torrents that hold a single comic file are imported again when local torrent post-processing is on. Comicarr copied the file under a name ending in ".copy", which post-processing does not recognise as a comic, so nothing was imported and the download ended in Needs you after three retries. The copy now keeps the file's name inside a folder of its own next to the original, so another torrent with the same file name cannot replace it, and the original stays in place for seeding. If the copy fails, Comicarr tries to import a comic's original file instead, as before; with the Move file operation, that takes it out of the torrent folder, so seeding stops. After an import with Move, the copy folder is removed if it is empty; with the other file operations it stays, and other imports, the Folder Monitor, the Import Inbox and library scans skip it. Torrents with several files are handled as before. If SABnzbd (with direct unpack and a folder set) or NZBGet (with a folder set) is your Usenet client, Comicarr looks for the copy in that folder, so torrents saved elsewhere are still not imported.

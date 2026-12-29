@@ -93,6 +93,9 @@ def reconcile_metadata(cbz_path, issue_id, pre_cmtag_info, post_cmtag_info):
             spotlight_wrap(sources["cv"]),
         )
 
+    if not ctx.ai_rate_limiter.reserve_request():
+        return 0
+
     start_time = time.time()
     try:
         result = request_structured(
@@ -103,6 +106,7 @@ def reconcile_metadata(cbz_path, issue_id, pre_cmtag_info, post_cmtag_info):
             schema_class=ReconciliationChoice,
             temperature=0.1,
             timeout=ctx.config.AI_TIMEOUT or 30,
+            on_response=ctx.ai_rate_limiter.record_response,
         )
         latency_ms = int((time.time() - start_time) * 1000)
         ctx.ai_circuit_breaker.record_success()
