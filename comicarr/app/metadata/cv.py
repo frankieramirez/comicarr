@@ -49,6 +49,9 @@ _RATE_LIMITED = 107
 
 _JSON_RTYPES = frozenset({"single_issue", "db_updater", "weekly_releases", "weekly_volumes"})
 
+# Answers about several series at once. cv_shared caches what it keeps of them.
+_SHARED_RTYPES = frozenset({"shared_series", "shared_issues"})
+
 # ComicVine fills in store dates as a week goes on, so a cached answer for the
 # current week has to expire before the next four-hourly pull-list run (#919).
 WEEKLY_RELEASES_CACHE_TTL = 3600
@@ -90,18 +93,8 @@ def limit_reached_since(started):
     return reached is not None and reached >= started
 
 
-def pulldetails(comicid, rtype, issueid=None, offset=1, arclist=None, comicidlist=None, dateinfo=None):
-    import json
-    from xml.dom.minidom import parseString
-
-    if runtime.current().config.COMICVINE_API == "None" or runtime.current().config.COMICVINE_API is None:
-        logger.warn(
-            "You have not specified your own ComicVine API key - it's a requirement. Get your own @ http://api.comicvine.com."
-        )
-        return
-    else:
-        comicapi = runtime.current().config.COMICVINE_API
-
+def details_url(comicapi, comicid, rtype, issueid=None, offset=1, arclist=None, comicidlist=None, dateinfo=None):
+    """The address ``pulldetails`` reads, which is also the key of the cached answer."""
     if rtype == "comic":
         if not comicid.startswith("4050-"):
             comicid = "4050-" + comicid
@@ -239,6 +232,46 @@ def pulldetails(comicid, rtype, issueid=None, offset=1, arclist=None, comicidlis
             + "&field_list=id,name,start_year,publisher&offset="
             + str(offset)
         )
+    elif rtype == "shared_series":
+        # The fields of "comic" without the issues, see cv_shared.
+        PULLURL = (
+            runtime.current().cv_url
+            + "volumes/?api_key="
+            + str(comicapi)
+            + "&format=xml&filter=id:"
+            + str(comicidlist)
+            + "&field_list=id,name,count_of_issues,start_year,site_detail_url,image,publisher,description,first_issue,deck,aliases"
+            + "&offset="
+            + str(offset)
+        )
+    elif rtype == "shared_issues":
+        # The fields of "issue" and the series each one belongs to, see cv_shared.
+        PULLURL = (
+            runtime.current().cv_url
+            + "issues/?api_key="
+            + str(comicapi)
+            + "&format=xml&filter=volume:"
+            + str(comicidlist)
+            + "&field_list=cover_date,description,id,image,issue_number,name,date_last_updated,store_date,volume"
+            + "&offset="
+            + str(offset)
+        )
+    return PULLURL
+
+
+def pulldetails(comicid, rtype, issueid=None, offset=1, arclist=None, comicidlist=None, dateinfo=None):
+    import json
+    from xml.dom.minidom import parseString
+
+    if runtime.current().config.COMICVINE_API == "None" or runtime.current().config.COMICVINE_API is None:
+        logger.warn(
+            "You have not specified your own ComicVine API key - it's a requirement. Get your own @ http://api.comicvine.com."
+        )
+        return
+    else:
+        comicapi = runtime.current().config.COMICVINE_API
+
+    PULLURL = details_url(comicapi, comicid, rtype, issueid, offset, arclist, comicidlist, dateinfo)
 
     if runtime.current().config.CV_CACHE_ENABLED and runtime.current().cv_cache:
         cached_response = runtime.current().cv_cache.get(PULLURL)
@@ -269,7 +302,12 @@ def pulldetails(comicid, rtype, issueid=None, offset=1, arclist=None, comicidlis
 
     runtime.current().backend_status_cv = "up"
 
-    cacheable = runtime.current().config.CV_CACHE_ENABLED and runtime.current().cv_cache and r.status_code == 200
+    cacheable = (
+        runtime.current().config.CV_CACHE_ENABLED
+        and runtime.current().cv_cache
+        and r.status_code == 200
+        and rtype not in _SHARED_RTYPES
+    )
 
     try:
         if rtype in _JSON_RTYPES:

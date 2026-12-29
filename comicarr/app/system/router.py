@@ -108,7 +108,7 @@ def logout(
 
 
 @router.get("/auth/check-session")
-def check_session(request: Request, ctx: AppContext = Depends(get_context)):
+async def check_session(request: Request, ctx: AppContext = Depends(get_context)):
     """Check if user has a valid JWT session."""
     token = request.cookies.get(COOKIE_NAME)
     if token:
@@ -119,7 +119,7 @@ def check_session(request: Request, ctx: AppContext = Depends(get_context)):
 
 
 @router.get("/auth/check-setup")
-def check_setup(ctx: AppContext = Depends(get_context)):
+async def check_setup(ctx: AppContext = Depends(get_context)):
     """Check if initial setup is needed."""
     needs_setup = not getattr(ctx.config, "HTTP_USERNAME", None) or not getattr(ctx.config, "HTTP_PASSWORD", None)
     return {"success": True, "needs_setup": needs_setup}

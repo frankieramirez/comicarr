@@ -32,7 +32,9 @@ from comicarr.app.core.tables import (
     acquisition_run_items,
     acquisition_runs,
     ai_activity_log,
+    nzblog,
     pipeline_journal,
+    snatched,
 )
 from comicarr.app.downloads.journal import (
     FAILED,
@@ -126,6 +128,13 @@ def run_ledger_retention(now=None):
 def _purge_acquisition_run_items(engine, when):
     age_expr = func.coalesce(acquisition_run_items.c.completed_at, acquisition_run_items.c.updated_at)
     eligible = acquisition_run_items.c.state.notin_(_NONTERMINAL_ITEM_STATES)
+    # An open run counts its items again each time one of them ends.
+    run_is_open = exists(
+        select(1).where(
+            acquisition_runs.c.run_id == acquisition_run_items.c.run_id,
+            acquisition_runs.c.completed_at.is_(None),
+        )
+    )
     cutoff = _iso_cutoff(when, ITEMS_AGE_DAYS)
     return _batched_hybrid_delete(
         engine,
@@ -135,6 +144,7 @@ def _purge_acquisition_run_items(engine, when):
         eligible_clause=eligible,
         cutoff=cutoff,
         keep_newest=ITEMS_KEEP_NEWEST,
+        spared=run_is_open,
     )
 
 
@@ -173,7 +183,42 @@ def _purge_pipeline_journal(engine, when):
         age_expr=pipeline_journal.c.updated_date,
         eligible_clause=eligible,
         cutoff=cutoff,
+        keep=_rebuilt_at_start,
     )
+
+
+def _rebuilt_at_start(conn, release_keys):
+    """The journal rows without which a start would take their download for a lost one.
+
+    Startup recovery opens a grab again when its ``snatched`` and ``nzblog`` rows
+    say that it is on its way and the journal does not know it. Both stay behind
+    after a failed download that was ignored or retried.
+    """
+    row = pipeline_journal.c
+    ids = {
+        key: {str(issue_id), key.split("|", 1)[0]}
+        for key, issue_id in conn.execute(select(row.release_key, row.issueid).where(row.release_key.in_(release_keys)))
+    }
+    issue_ids = set().union(*ids.values())
+    grabs = conn.execute(
+        select(snatched.c.IssueID, snatched.c.Provider, snatched.c.Status).where(
+            snatched.c.IssueID.in_(issue_ids), snatched.c.Status.in_(("Snatched", "Downloaded", "Post-Processed"))
+        )
+    ).all()
+    finished = {(grab.IssueID, grab.Provider) for grab in grabs if grab.Status != "Snatched"}
+    waiting = {grab.IssueID for grab in grabs if (grab.IssueID, grab.Provider) not in finished}
+    logged = set()
+    if waiting:
+        names = waiting | {"S" + issue_id for issue_id in waiting}
+        logged = set(conn.execute(select(nzblog.c.IssueID).where(nzblog.c.IssueID.in_(names))).scalars())
+    # Recovery does not ask ``nzblog`` about a one-off.
+    return {
+        key
+        for key, own in ids.items()
+        if any(
+            key.startswith("oneoff|") or issue_id in logged or "S" + issue_id in logged for issue_id in own & waiting
+        )
+    }
 
 
 def _purge_maintenance_events(engine, when):
@@ -215,8 +260,8 @@ def _purge_released_leases(engine, when):
     )
 
 
-def _batched_hybrid_delete(engine, table, pk_col, age_expr, eligible_clause, cutoff, keep_newest):
-    """Delete eligible rows older than *cutoff* and outside the newest N.
+def _batched_hybrid_delete(engine, table, pk_col, age_expr, eligible_clause, cutoff, keep_newest, spared=None):
+    """Delete eligible rows older than *cutoff* and outside the newest N, but none that *spared* selects.
 
     Hybrid formula (#464): delete only when
     ``eligible AND age > horizon AND not in newest N eligible (age DESC, pk DESC)``.
@@ -237,19 +282,22 @@ def _batched_hybrid_delete(engine, table, pk_col, age_expr, eligible_clause, cut
             return 0
         age, pk = last_kept
         expired = and_(expired, or_(age_expr < age, and_(age_expr == age, pk_col < pk)))
+    if spared is not None:
+        expired = and_(expired, ~spared)
     return _delete_in_batches(engine, table, pk_col, expired)
 
 
-def _batched_age_only_delete(engine, table, pk_col, age_expr, eligible_clause, cutoff):
+def _batched_age_only_delete(engine, table, pk_col, age_expr, eligible_clause, cutoff, keep=None):
     """Delete eligible rows older than *cutoff* (no newest-N floor)."""
-    return _delete_in_batches(engine, table, pk_col, and_(eligible_clause, age_expr < cutoff))
+    return _delete_in_batches(engine, table, pk_col, and_(eligible_clause, age_expr < cutoff), keep=keep)
 
 
-def _delete_in_batches(engine, table, pk_col, expired, walk_col=None):
+def _delete_in_batches(engine, table, pk_col, expired, walk_col=None, keep=None):
     """Delete the rows *expired* selects, a short transaction at a time, until dry or the app stops.
 
     Each lookup starts where the last one ended in the order of *walk_col* (the
     key, unless given), so a long sweep passes over the table once.
+    ``keep(conn, keys)`` names the keys of a batch to leave alone.
     """
     walk_col = pk_col if walk_col is None else walk_col
     stopping = runtime.current().stopping
@@ -259,19 +307,25 @@ def _delete_in_batches(engine, table, pk_col, expired, walk_col=None):
     while not stopping.is_set():
         candidates = select(pk_col, walk_col).where(expired).order_by(walk_col).limit(size)
         if reached is not None:
-            candidates = candidates.where(walk_col >= reached)
+            candidates = candidates.where(pk_col > reached if walk_col is pk_col else walk_col >= reached)
         with engine.connect() as conn:
             rows = conn.execute(candidates).all()
+            keys = [row[0] for row in rows]
+            if keep is not None and keys:
+                kept = keep(conn, keys)
+                keys = [key for key in keys if key not in kept]
         if not rows:
             break
         reached = rows[-1][1]
         started = time.monotonic()
-        with engine.begin() as conn:
-            # The condition again: another thread may have reopened a row since the lookup.
-            deleted = conn.execute(delete(table).where(pk_col.in_([row[0] for row in rows]), expired)).rowcount
+        deleted = 0
+        if keys:
+            with engine.begin() as conn:
+                # The condition again: another thread may have reopened a row since the lookup.
+                deleted = conn.execute(delete(table).where(pk_col.in_(keys), expired)).rowcount
         held = time.monotonic() - started
         deleted_total += deleted
-        if len(rows) < size or not deleted:
+        if len(rows) < size or (walk_col is not pk_col and not deleted):
             break
         size = max(size // 2, smallest) if held > BATCH_SECONDS else min(size * 2, DELETE_BATCH_SIZE)
         stopping.wait(max(PAUSE_SECONDS, held))

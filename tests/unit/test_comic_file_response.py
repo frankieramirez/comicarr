@@ -29,8 +29,8 @@ from comicarr.app.core.security import require_opds_auth, require_session
 from comicarr.app.downloads import router as downloads_router
 from comicarr.app.opds import router as opds_router
 
-CHUNK = FileResponse.chunk_size
-CHUNKS = 40
+CHUNK = ComicFileResponse.chunk_size
+CHUNKS = 12
 
 
 @pytest.fixture
@@ -196,3 +196,11 @@ def test_responses_are_those_of_file_response(comic):
                 kept = [(k, v.replace(boundary, "B")) for k, v in r.headers.items()]
                 answers.append((r.status_code, kept, r.content.replace(boundary.encode(), b"B")))
             assert answers[0] == answers[1], (method, headers)
+
+
+def test_a_comic_is_sent_in_large_pieces(routes, comic):
+    """Every piece costs processor time, which limits the speed on a small server."""
+    pieces = [message for message in _request(routes, "/opds/issues/i1") if message.get("body")]
+
+    assert len(pieces) == CHUNKS
+    assert CHUNK >= 1024 * 1024

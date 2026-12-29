@@ -42,6 +42,8 @@ import requests
 VERSION = "5.1.3"
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "sabnzbd" / VERSION
 REMOTE_COMPLETE = "/config/Downloads/complete"
+# From SABnzbd's constants.py. "Running" is the user's script.
+POST_PROCESSING = ("QuickCheck", "Verifying", "Repairing", "Extracting", "Moving", "Running")
 
 
 def recording(name: str) -> dict:
@@ -200,7 +202,7 @@ class FakeSabnzbd:
         body = _body("queue_paused")
         template = body["queue"]["slots"][0]
         slots = []
-        for index, (nzo_id, job) in enumerate(self._selected(query, ("Queued", "Downloading"))):
+        for index, (nzo_id, job) in enumerate(self._selected(query, ("Queued", "Downloading", "Paused"))):
             slot = copy.deepcopy(template)
             slot.update(nzo_id=nzo_id, filename=job["name"], cat=job["category"], index=index, status=job["state"])
             slots.append(slot)
@@ -219,8 +221,10 @@ class FakeSabnzbd:
         body = _body("history_completed")
         templates = {"Completed": body["history"]["slots"][0], "Failed": _body("history_failed")["history"]["slots"][0]}
         slots = []
-        for nzo_id, job in self._selected(query, ("Completed", "Failed")):
-            slot = copy.deepcopy(templates[job["state"]])
+        # Jobs in post-processing are listed here too, and have no ``storage`` yet.
+        for nzo_id, job in self._selected(query, ("Completed", "Failed", *POST_PROCESSING)):
+            slot = copy.deepcopy(templates.get(job["state"], templates["Completed"]))
+            slot["status"] = job["state"]
             slot.update(
                 nzo_id=nzo_id,
                 name=job["name"],

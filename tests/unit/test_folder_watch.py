@@ -31,6 +31,7 @@ from comicarr.app.core.workers import BackgroundWorkerRegistry
 from comicarr.app.downloads import folder_monitor, folder_watch, handoff, journal, postprocessing
 
 NOW = datetime.datetime(2026, 6, 1, 12, 0, 0)
+GRAB = folder_watch.Grab("1|p", "sabnzbd", "SABnzbd_nzo_1", 1.0)
 
 
 class _Clock:
@@ -325,7 +326,7 @@ def grabs(tmp_path, monkeypatch):
 
 
 def test_nothing_outstanding(grabs):
-    assert grabs.read() == (None, False)
+    assert grabs.read() == ([], False)
 
 
 @pytest.mark.parametrize("route", ["sabnzbd", "nzbget", "qbittorrent", "rtorrent"])
@@ -333,9 +334,10 @@ def test_a_grab_only_the_monitor_can_pick_up_is_waited_for(grabs, route):
     grabs.add("100", route)
     grabs.add("101", route, minutes=20)
 
-    since, hands_off = grabs.read()
+    waiting, hands_off = grabs.read()
 
-    assert datetime.datetime.fromtimestamp(since) == NOW - datetime.timedelta(minutes=21)
+    assert [(grab.release_key, grab.route) for grab in waiting] == [("100|" + route, route), ("101|" + route, route)]
+    assert datetime.datetime.fromtimestamp(waiting[1].sent) == NOW - datetime.timedelta(minutes=21)
     assert hands_off is False
 
 
@@ -348,13 +350,13 @@ def test_the_wait_ends_with_the_import_the_failure_and_the_limit(grabs):
     grabs.add("102", stage=journal.MANUAL_REVIEW)
     grabs.add("103", minutes=121)
 
-    assert grabs.read() == (None, False)
+    assert grabs.read() == ([], False)
 
 
 def test_a_grab_whose_link_is_not_written_yet_counts(grabs):
     grabs.add("100", minutes=0, link=False)
 
-    assert grabs.read()[0] is not None
+    assert grabs.read()[0]
 
 
 def test_a_story_arc_link_counts(grabs):
@@ -362,18 +364,18 @@ def test_a_story_arc_link_counts(grabs):
     with grabs.engine.begin() as conn:
         conn.execute(insert(nzblog).values(IssueID="S77", NZBName="x", PROVIDER="p"))
 
-    assert grabs.read()[0] is not None
+    assert grabs.read()[0]
 
 
 @pytest.mark.parametrize("route, pool", [("sabnzbd", "nzb_pool"), ("nzbget", "nzb_pool"), ("deluge", "sn_pool")])
 def test_a_download_comicarr_follows_itself_is_not_raced(grabs, route, pool):
     setattr(grabs.ctx, pool, _Alive)
     grabs.add("100", route)
-    assert grabs.read() == (None, True)
+    assert grabs.read() == ([], True)
 
     grabs.add("101", "nzbget" if pool == "sn_pool" else "qbittorrent")
-    since, hands_off = grabs.read()
-    assert since is not None and hands_off is True
+    waiting, hands_off = grabs.read()
+    assert len(waiting) == 1 and hands_off is True
 
 
 @pytest.mark.parametrize(
@@ -407,7 +409,7 @@ def ctx(monkeypatch):
 
 
 def test_without_a_grab_no_folder_is_listed_and_the_thread_ends(ctx, monkeypatch):
-    monkeypatch.setattr(folder_watch, "outstanding", lambda _ctx: (None, False))
+    monkeypatch.setattr(folder_watch, "outstanding", lambda _ctx: ([], False))
     watch = folder_watch.FolderWatch(None)
     monkeypatch.setattr(watch, "look", lambda *_a: pytest.fail("looked"))
 
@@ -427,7 +429,7 @@ def test_a_share_that_never_answers_holds_up_neither_grabs_nor_the_stop(ctx, mon
         stuck.set()
         release.wait(30)
 
-    monkeypatch.setattr(folder_watch, "outstanding", lambda _ctx: (1.0, False))
+    monkeypatch.setattr(folder_watch, "outstanding", lambda _ctx: ([GRAB], False))
     watch = folder_watch.FolderWatch(None)
     monkeypatch.setattr(watch, "look", look)
     watch.start()
@@ -449,7 +451,7 @@ def test_a_share_that_never_answers_holds_up_neither_grabs_nor_the_stop(ctx, mon
 
 def test_the_stop_ends_the_pause_between_two_looks(ctx, monkeypatch):
     looked = threading.Event()
-    monkeypatch.setattr(folder_watch, "outstanding", lambda _ctx: (1.0, False))
+    monkeypatch.setattr(folder_watch, "outstanding", lambda _ctx: ([GRAB], False))
     watch = folder_watch.FolderWatch(None)
     monkeypatch.setattr(watch, "look", lambda *_a: looked.set())
     watch.start()
@@ -466,7 +468,7 @@ def test_no_look_while_another_import_owns_the_folder(ctx, monkeypatch):
 
     def outstanding(_ctx):
         asked.set()
-        return 1.0, True
+        return [GRAB], True
 
     monkeypatch.setattr(folder_watch, "outstanding", outstanding)
     watch = folder_watch.FolderWatch(None)

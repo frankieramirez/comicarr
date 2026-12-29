@@ -19,13 +19,17 @@ import datetime
 import random
 import sqlite3
 import threading
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import insert, select
 
+from comicarr.app import attention
 from comicarr.app.acquisition import retention
 from comicarr.app.acquisition.maintenance import MaintenanceController
 from comicarr.app.acquisition.models import ItemOutcome, RunState
+from comicarr.app.acquisition.runs import RunLedger
+from comicarr.app.activity import queries as activity_queries
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import (
@@ -35,9 +39,14 @@ from comicarr.app.core.tables import (
     acquisition_runs,
     ai_activity_log,
     metadata,
+    nzblog,
     pipeline_journal,
+    snatched,
 )
-from comicarr.app.downloads import journal
+from comicarr.app.downloads import journal, recovery
+from comicarr.app.search import queries as search_queries
+from comicarr.app.series import queries as series_queries
+from comicarr.app.system import support_bundle
 
 FIXED_NOW = datetime.datetime(2026, 8, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
 
@@ -105,7 +114,7 @@ def _insert_item(run_id, state, completed_at=None, updated_at=None, entity_id=No
         return result.inserted_primary_key[0]
 
 
-def _insert_journal(release_key, stage, updated_date, status=None):
+def _insert_journal(release_key, stage, updated_date, status=None, **fields):
     with get_engine().begin() as conn:
         conn.execute(
             insert(pipeline_journal).values(
@@ -114,6 +123,7 @@ def _insert_journal(release_key, stage, updated_date, status=None):
                 stage_rank=journal.STAGE_RANK[stage],
                 updated_date=updated_date,
                 status=status,
+                **fields,
             )
         )
 
@@ -190,7 +200,8 @@ def test_never_deletes_accepted_or_running_items(monkeypatch):
     _insert_run("live", RunState.RUNNING.value, completed_at=None, updated_at=_iso(200))
     _insert_item("live", ItemOutcome.ACCEPTED.value, completed_at=None, updated_at=_iso(200), entity_id="a")
     _insert_item("live", ItemOutcome.RUNNING.value, completed_at=None, updated_at=_iso(200), entity_id="b")
-    _insert_item("live", ItemOutcome.SUCCEEDED.value, completed_at=_iso(200), updated_at=_iso(200), entity_id="c")
+    _insert_run("closed", RunState.COMPLETED.value, completed_at=_iso(200))
+    _insert_item("closed", ItemOutcome.SUCCEEDED.value, completed_at=_iso(200), updated_at=_iso(200), entity_id="c")
 
     summary = retention.run_ledger_retention(now=FIXED_NOW)
 
@@ -198,6 +209,24 @@ def test_never_deletes_accepted_or_running_items(monkeypatch):
     assert summary["acquisition_run_items"] == 1
     assert _item_states() == sorted([ItemOutcome.ACCEPTED.value, ItemOutcome.RUNNING.value])
     assert _run_ids() == ["live"]
+
+
+def test_a_run_that_ends_after_a_sweep_still_counts_all_its_items(monkeypatch):
+    """A long queue can keep a run open after its first searches passed the horizon."""
+    monkeypatch.setattr(retention, "ITEMS_KEEP_NEWEST", 0)
+    ledger = RunLedger(get_engine())
+    run_id = ledger.create_run("scan", "search", "wanted_scan")["run_id"]
+    for entity_id in ("1", "2", "3"):
+        ledger.accept_item(run_id, "issue", entity_id, payload={"issueid": entity_id})
+    ledger.record_outcome(run_id, "issue", "1", ItemOutcome.FAILED)
+    ledger.record_outcome(run_id, "issue", "2", ItemOutcome.NO_MATCH)
+    later = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=120)
+
+    assert retention.run_ledger_retention(now=later)["acquisition_run_items"] == 0
+    run = ledger.record_outcome(run_id, "issue", "3", ItemOutcome.SUCCEEDED)
+    assert (run["completion_state"], run["accepted_count"], run["failed_count"]) == ("partial", 3, 1)
+
+    assert retention.run_ledger_retention(now=later)["acquisition_run_items"] == 3
 
 
 def test_never_deletes_incomplete_runs_or_runs_with_remaining_items(monkeypatch):
@@ -330,6 +359,94 @@ def test_journal_age_only_keeps_eligible_under_365_days(monkeypatch):
 
     assert summary["pipeline_journal"] == 1
     assert _journal_keys() == sorted(["pp-364", "failed-resolved-100"])
+
+
+def _insert_grab(issue_id, *statuses, provider="nzb.su", logged_as=None):
+    with get_engine().begin() as conn:
+        for status in statuses:
+            conn.execute(insert(snatched).values(IssueID=issue_id, Status=status, Provider=provider))
+        if logged_as:
+            conn.execute(insert(nzblog).values(IssueID=logged_as, PROVIDER=provider, NZBName="Saga.001"))
+
+
+def test_a_start_after_a_sweep_opens_no_finished_download_again(monkeypatch):
+    """The start rebuilds the journal row of a grab that looks unfinished without one."""
+    monkeypatch.setattr(retention, "DELETE_BATCH_SIZE", 2)
+    monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(HIGHCOUNT=900050), raising=False)
+    kept, deleted = [], []
+    for number in range(12):
+        # Left alone or searched again elsewhere: the grab and its link both stay behind.
+        issue_id = "50%02d" % number
+        _insert_grab(issue_id, "Snatched", logged_as=issue_id)
+        kept.append((issue_id + "|nzb.su", issue_id, journal.FAILED, ("ignored", "retried")[number % 2]))
+        # Imported: post-processing removed the link, or recorded its end.
+        issue_id = "60%02d" % number
+        _insert_grab(issue_id, *(("Snatched",), ("Snatched", "Post-Processed"))[number % 2])
+        deleted.append((issue_id + "|nzb.su", issue_id, journal.POST_PROCESSED, None))
+    _insert_grab("arc-1", "Snatched", logged_as="Sarc-1")
+    kept.append(("arc-1|nzb.su", "7001", journal.FAILED, "ignored"))
+    _insert_grab("900010", "Snatched")
+    row = {"IssueID": "900010", "Provider": "nzb.su", "Status": "Snatched"}
+    row = dict.fromkeys((column.name for column in snatched.columns)) | row
+    kept.append((journal.release_key("900010", "nzb.su", discriminant=row), "900010", journal.POST_PROCESSED, None))
+    for key, issue_id, stage, status in kept + deleted:
+        _insert_journal(key, stage, _journal_ts(400), status=status, issueid=issue_id)
+
+    assert recovery._reconstruct_anchors() == 0
+    assert retention.run_ledger_retention(now=FIXED_NOW)["pipeline_journal"] == len(deleted)
+    assert _journal_keys() == sorted(key for key, *_rest in kept)
+    assert recovery._reconstruct_anchors() == 0
+
+
+def test_a_sweep_changes_no_answer_about_open_or_recent_work(monkeypatch):
+    """Every reader of the swept tables, asked before and after."""
+    for constant in ("ITEMS_KEEP_NEWEST", "RUNS_KEEP_NEWEST", "MAINTENANCE_KEEP_NEWEST", "AI_KEEP_NEWEST"):
+        monkeypatch.setattr(retention, constant, 0)
+    rng = random.Random(7)
+    recent = []
+    for number in range(60):
+        # Runs of the last weeks, old ones, and old ones that still have a search to do.
+        age, is_open = rng.choice(((5, False), (30, True), (200, False), (200, True)))
+        run_id = "run-%02d" % number
+        state = RunState.RUNNING.value if is_open else RunState.PARTIAL.value
+        _insert_run(run_id, state, completed_at=None if is_open else _iso(age), updated_at=_iso(age))
+        states = ["failed", "succeeded", "no_match"] + ["accepted", "running"] * is_open
+        for state in states:
+            ends = None if state in ("accepted", "running") else _iso(age)
+            issue_id = "%s-%d" % (state, number)
+            _insert_item(run_id, state, completed_at=ends, updated_at=_iso(age), entity_id=issue_id)
+            if age < 90 or is_open:
+                recent.append(issue_id)
+        stage = rng.choice((journal.SNATCHED, journal.POST_PROCESSING, journal.FAILED, journal.MANUAL_REVIEW))
+        fields = {"issueid": str(number), "provider": "nzb.su", "fail_reason": "download_failed"}
+        _insert_journal("open-%02d" % number, stage, _journal_ts(500), **fields)
+        _insert_journal("shut-%02d" % number, journal.FAILED, _journal_ts(500), status="retried", **fields)
+    ledger = RunLedger(get_engine())
+    ledger.claim_recovery(ledger.list_recoverable_items()[0])
+
+    def answers():
+        with get_engine().connect() as conn:
+            counts = support_bundle._count_buckets(conn)
+        return {
+            "needs you": attention.read(),
+            "in flight": activity_queries.list_in_flight_items(),
+            "open work": activity_queries.get_open_work_counts(),
+            "open downloads": journal.read_open(),
+            "searches a start resumes": ledger.list_recoverable_items(),
+            "stuck searches": ledger.count_recovery_pending(),
+            "next search": ledger.next_accepted_item("search"),
+            "recent runs": ledger.list_recent_items("search", _iso(60)),
+            "oldest waiting": search_queries.get_oldest_acquisition_backlogs(),
+            "latest run": search_queries.get_acquisition_run_rows(limit=1),
+            "last search": series_queries.get_latest_search_items_by_entity_ids(recent),
+            "diagnostics": counts,
+        }
+
+    before = answers()
+    assert all(before.values())
+    summary = retention.run_ledger_retention(now=FIXED_NOW)
+    assert min(summary["acquisition_run_items"], summary["acquisition_runs"], summary["pipeline_journal"]) > 10
+    assert answers() == before
 
 
 def test_hybrid_keep_newest_floor_even_when_old(monkeypatch):

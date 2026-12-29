@@ -19,7 +19,12 @@ class ComicFileResponse(FileResponse):
     ``FileResponse`` never asks whether the client is still there, and uvicorn
     drops what is sent to a closed connection without an error. A download
     that ends early would read the rest of the comic from disk for nobody.
+
+    Starlette's pieces of 64 KB cost more processor time than the reading and
+    sending itself. A client slower than the disk keeps a few pieces in memory.
     """
+
+    chunk_size = 1024 * 1024
 
     async def __call__(self, scope, receive, send):
         # The server reports a disconnect after a complete response too, so the
