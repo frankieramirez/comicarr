@@ -82,3 +82,15 @@ def test_the_chosen_files_are_tagged(client, started):
     comicinfo, files = started.call_args.kwargs["args"]
     assert comicinfo == {"ComicID": "1", "ComicName": "Harbor", "ComicYear": "2024"}
     assert [file["IssueID"] for file in files] == ["i1", "i3"]
+
+
+@pytest.mark.parametrize("path", ["bulk", "group"])
+def test_an_unexpected_error_is_not_shown_to_the_browser(monkeypatch, path):
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("/secret/path leaked")
+
+    monkeypatch.setattr(service, "_do_%s_metatag" % path, broken)
+    ctx = SimpleNamespace(background_workers=None)
+    result = service.bulk_metatag(ctx, "1", ["2"]) if path == "bulk" else service.group_metatag(ctx, "1")
+
+    assert result == {"success": False, "error": service._TAGGING_FAILED}

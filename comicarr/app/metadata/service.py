@@ -191,16 +191,19 @@ def manual_metatag(ctx, issue_id, comic_id=None):
         return {"success": False, "error": str(e)}
 
 
+_TAGGING_FAILED = "Could not tag the files. See the server log for details."
+
+
 def bulk_metatag(ctx, comic_id, issue_ids):
     """Tag metadata for multiple issues."""
     try:
         _do_bulk_metatag(comic_id, issue_ids, registry=ctx.background_workers)
         return {"success": True, "count": len(issue_ids)}
     except TaggingRefused as e:
-        return {"success": False, "status_code": 409, "error": str(e)}
+        return {"success": False, "status_code": 409, "error": e.reason}
     except Exception as e:
         logger.error("[METADATA] Bulk metatag error: %s" % e)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": _TAGGING_FAILED}
 
 
 def group_metatag(ctx, comic_id):
@@ -209,10 +212,10 @@ def group_metatag(ctx, comic_id):
         _do_group_metatag(comic_id, registry=ctx.background_workers)
         return {"success": True}
     except TaggingRefused as e:
-        return {"success": False, "status_code": 409, "error": str(e)}
+        return {"success": False, "status_code": 409, "error": e.reason}
     except Exception as e:
         logger.error("[METADATA] Group metatag error: %s" % e)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": _TAGGING_FAILED}
 
 
 def cmtag_series_arguments(issueid, comicid, comversion, seriesyear, agerating):
@@ -536,7 +539,11 @@ def _thread_bulk_meta(comicinfo, issueinfo):
 
 
 class TaggingRefused(Exception):
-    """Nothing was tagged. The message tells the person why."""
+    """Nothing was tagged. ``reason`` tells the person why."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
 
 
 def _tag_series_files(comicid, thread, name, threaded, registry, issue_ids=None):
