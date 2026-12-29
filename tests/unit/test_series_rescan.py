@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import create_engine, event, select, text
 
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import annuals, comics, issues, metadata
@@ -154,6 +154,33 @@ def test_a_second_scan_writes_only_the_issue_whose_file_changed(engine, tmp_path
     rescan.rescan_series("4050")
     assert updated == [1]
     assert _issue_rows(engine)["wiz-2"]["ComicSize"] == str(len(b"a better copy"))
+
+
+def test_a_rescan_never_reads_the_issues_of_other_series_by_status(engine, tmp_path):
+    folder = tmp_path / "Wizard (1991)"
+    folder.mkdir()
+    (folder / "Wizard 001 (1991).cbz").write_bytes(b"issue one")
+    _seed_comic(engine, folder, issue_rows=[("wiz-1", "1", "Wanted", None), ("wiz-2", "2", "Downloaded", "gone.cbz")])
+    runtime.current().config.IGNORE_HAVETOTAL = True
+    runtime.current().config.IGNORE_TOTAL = True
+    runtime.current().config.SNATCHED_HAVETOTAL = True
+    # SQLite breaks a tie between indexes by their age, and the order in which a
+    # new database gets them is random. Make the status index the one it prefers.
+    with engine.begin() as conn:
+        conn.execute(text("DROP INDEX issues_status"))
+        conn.execute(text("CREATE INDEX issues_status ON issues (Status)"))
+    plans = []
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def explain(conn, _cursor, statement, parameters, _context, executemany):
+        if "FROM issues" in statement and not executemany:
+            rows = conn.connection.cursor().execute("EXPLAIN QUERY PLAN " + statement, parameters)
+            plans.extend(row[3] for row in rows)
+
+    rescan.rescan_series("4050")
+
+    assert plans
+    assert [plan for plan in plans if "ComicID=?" not in plan and "IssueID=?" not in plan] == []
 
 
 def test_an_issue_changed_while_its_folder_is_read_is_set_to_the_file_found(engine, tmp_path, monkeypatch):
