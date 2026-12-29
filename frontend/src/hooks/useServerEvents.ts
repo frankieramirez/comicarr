@@ -16,15 +16,23 @@ import type {
 import {
   ACTIVITY_COALESCE_MS,
   CATCH_UP_LIMIT,
+  FULL_BUDGET,
+  ISSUE_LIST_KEYS,
   LIBRARY_REFRESH_MS,
   NO_TROUBLE,
   collateralKeys,
   comicAddedDetail,
   eventsSince,
+  issueKeys,
   latchOnAttention,
   latchOnEvent,
+  listsIssue,
+  movesIssue,
+  nextRefresh,
   openTrouble,
   parseActivityEvent,
+  spendRefresh,
+  type RefreshBudget,
   type TroubleLatch,
   type TroubleToast,
 } from "@/lib/activityLive";
@@ -126,6 +134,11 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
     let isMounted = true;
 
     const pendingCollateral = new Map<string, string[]>();
+    const pendingIssuePages = new Map<string, readonly unknown[]>();
+    const issuePages = new Map<
+      string,
+      { budget: RefreshBudget; timer?: ReturnType<typeof setTimeout> }
+    >();
     let libraryPending = false;
     let hiddenAt = Date.now();
     let troubleToasts = 0;
@@ -151,12 +164,39 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       }, LIBRARY_REFRESH_MS);
     };
 
+    /**
+     * Refetch a page for an issue event. A burst is folded once the page has
+     * spent its budget, so a pack of a hundred issues does not refetch it a
+     * hundred times.
+     */
+    const refreshIssuePage = (hash: string, queryKey: readonly unknown[]) => {
+      const page = issuePages.get(hash) ?? { budget: FULL_BUDGET };
+      issuePages.set(hash, page);
+      if (page.timer) return;
+      const refetch = () => {
+        page.timer = undefined;
+        if (document.hidden) {
+          pendingIssuePages.set(hash, queryKey); // Until somebody looks
+          return;
+        }
+        page.budget = spendRefresh(page.budget, Date.now());
+        if (hash === "series") invalidateLibrary();
+        else queryClient.invalidateQueries({ queryKey, exact: true });
+      };
+      const wait = nextRefresh(page.budget) - Date.now();
+      if (wait > 0) page.timer = setTimeout(refetch, wait);
+      else refetch();
+    };
+
     const flushCollateral = () => {
       for (const [key, queryKey] of pendingCollateral) {
         if (key === "series") invalidateLibrary();
         else queryClient.invalidateQueries({ queryKey });
       }
       pendingCollateral.clear();
+      const pages = [...pendingIssuePages];
+      pendingIssuePages.clear();
+      for (const [hash, queryKey] of pages) refreshIssuePage(hash, queryKey);
     };
 
     /**
@@ -185,6 +225,19 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
     const applyEvent = (event: TimelineEvent) => {
       for (const queryKey of collateralKeys(event)) {
         pendingCollateral.set(queryKey.join("/"), queryKey);
+      }
+      for (const queryKey of issueKeys(event)) {
+        pendingIssuePages.set(queryKey.join("/"), queryKey);
+      }
+      if (movesIssue(event)) {
+        for (const queryKey of ISSUE_LIST_KEYS) {
+          for (const query of queryClient.getQueryCache().findAll({
+            queryKey,
+            predicate: ({ state }) => listsIssue(state.data, event.subject_id),
+          })) {
+            pendingIssuePages.set(query.queryHash, query.queryKey);
+          }
+        }
       }
       const detail = comicAddedDetail(event);
       if (detail) {
@@ -216,7 +269,14 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         flushCollateral();
       } else {
         pendingCollateral.clear();
-        for (const queryKey of [["series"], ["wanted"], ["storyArcs"]]) {
+        pendingIssuePages.clear();
+        for (const queryKey of [
+          ["series"],
+          ["wanted"],
+          ["storyArcs"],
+          ["issue-detail"],
+          ["upcoming"],
+        ]) {
           queryClient.invalidateQueries({ queryKey });
         }
       }
@@ -437,6 +497,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
           eventSourceRef.current?.close();
         }
         retryIfDisconnected();
+        flushCollateral();
       }
     };
 
@@ -466,6 +527,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         }
       }
       pendingCollateral.clear();
+      for (const { timer } of issuePages.values()) clearTimeout(timer);
 
       if (eventSourceRef.current) {
         console.log("[SSE] Closing connection");

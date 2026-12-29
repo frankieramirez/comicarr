@@ -22,7 +22,7 @@ export default function SeriesListPage() {
   const summary = useLibrarySummary();
   const navigate = useNavigate();
 
-  if (error) {
+  if (error && series.length === 0) {
     return (
       <RouteError
         title={t`Library`}
