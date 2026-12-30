@@ -223,6 +223,7 @@ class EvaluationSession:
         self._searched_item = searched_item
         self._eligible = eligible
         self._observed = []
+        self._unshared = []
 
     def _reject(self, reason_code, *, cause=None):
         if self._override_reason == reason_code:
@@ -236,6 +237,24 @@ class EvaluationSession:
         """Start a new provider search while retaining collected review results."""
         self._accepted = []
         self.matches = []
+        self._unshared = []
+
+    def without_unshared(self, matches, is_info):
+        """``matches`` but for the torrents that nobody shares by the indexer's number, kept for ``take_unshared``."""
+        if ((is_info or {}).get("provider_stat") or {}).get("type") != "torznab":
+            return matches
+        unshared = [match for match in matches if match.candidate["metrics"].get("seeders") == 0]
+        # The next spelling of the query finds the same releases again.
+        known = [match for answer, _info in self._unshared for match in answer]
+        new = [match for match in unshared if not any(_same_release(match, other) for other in known)]
+        if new:
+            self._unshared.append((new, is_info))
+        return tuple(match for match in matches if match not in unshared)
+
+    def take_unshared(self):
+        """What ``without_unshared`` kept: the matches of each answer, with what was asked."""
+        unshared, self._unshared = self._unshared, []
+        return unshared
 
     def evaluate(self, entries, is_info=None, *, prefer_pack=None):
         """Return ordered verdicts and selected candidates for one collection.

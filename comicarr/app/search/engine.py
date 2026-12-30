@@ -992,11 +992,21 @@ def _search_init(
         logger.info("[SEARCH] I have matched %s files" % len(evaluator.matches))
         return evaluator.matches, "None"
 
+    unshared_from = None
+    if findit["status"] is False:
+        # The number is the indexer's and may be old, so these come last instead of never.
+        for matches, info in evaluator.take_unshared():
+            logger.info("[%s] Nothing else found. Trying a torrent without seeders." % info["nzbprov"])
+            verification(matches, info)
+            if info["foundc"]["status"] is True:
+                findit, unshared_from = info["foundc"], info["nzbprov"]
+                break
+
     if findit["status"] is True:
         if runtime.current().config.SNATCHED_HAVETOTAL and any([oneoff is False, IssueID is not None]):
             logger.fdebug("Adding this to the HAVE total for the series.")
             series_service.incr_snatched(ComicID)
-        found_prov = list(current_prov.keys())[0]
+        found_prov = unshared_from or list(current_prov.keys())[0]
         if manualsearch is None:
             logger.info(
                 _issue_search_summary(
@@ -1791,6 +1801,8 @@ def NZB_SEARCH(
                             entries = kept
                         search_diagnostics.log_query(is_info, "api", comsearch, returned, len(entries))
                         verified_matches = evaluator.evaluate(entries, is_info).selected
+                        if not (manual or evaluator.review):
+                            verified_matches = evaluator.without_unshared(verified_matches, is_info)
 
         if verified_matches != "no results":
             verification(verified_matches, is_info)
@@ -1816,10 +1828,27 @@ def NZB_SEARCH(
     return is_info["foundc"]
 
 
+# So many dead links in one answer mean that the indexer has a problem.
+_DEAD_LINKS = 3
+
+
+def _nzb_link_is_dead(answer):
+    """Whether an indexer that gave no NZB says that this one is gone, not that it refuses for now."""
+    if answer.status_code in (404, 410):
+        return True
+    try:
+        # "No such item" of the Newznab API.
+        return re.search(rb'<error[^>]*\bcode="300"', next(answer.iter_content(chunk_size=1024), b"")) is not None
+    except Exception as e:
+        logger.fdebug("The answer could not be read: %s" % type(e).__name__)
+        return False
+
+
 def verification(verified_matches, is_info):
     if verified_matches != "no results":
         verified_matches = handoff_matches(verified_matches)
     verified_index = 0
+    dead_links = 0
     if verified_matches != "no results":
         # verified_index has to track the candidate actually in hand: the post-loop
         # block reads verified_matches[verified_index] for the pack check, the nzbid
@@ -1866,6 +1895,13 @@ def verification(verified_matches, is_info):
 
                 if searchresult == "downloadchk-fail":
                     is_info["foundc"]["status"] = False
+                    continue
+                elif searchresult == "link-fail":
+                    # The release's own link is dead. The next one may be fine, unless the indexer itself is broken.
+                    is_info["foundc"]["status"] = False
+                    dead_links += 1
+                    if dead_links == _DEAD_LINKS:
+                        return is_info
                     continue
                 elif any(
                     [
@@ -3539,7 +3575,7 @@ def searcher(
                     "[PAYLOAD:PRESENT] Unable to download nzb from link: %s [%s]"
                     % (redact_sensitive_text(errorlink), redact_sensitive_text(link))
                 )
-            return "sab-fail"
+            return "link-fail" if _nzb_link_is_dead(r) else "sab-fail"
         else:
             filen = re.sub(r"\&", "and", filen)
             filen = re.sub(r"[\,\:\?\']", "", filen)
@@ -3748,7 +3784,8 @@ def searcher(
         except Exception as e:
             logger.error("Torrent handoff could not be durably completed: %s" % type(e).__name__)
             return "torrent-fail"
-        if rcheck == "fail":
+        no_torrent = isinstance(rcheck, dict) and "dead_link" in rcheck
+        if rcheck == "fail" or no_torrent:
             if runtime.current().config.FAILED_DOWNLOAD_HANDLING:
                 logger.error(
                     "Unable to send torrent to client. Assuming incomplete link -"
@@ -3781,7 +3818,7 @@ def searcher(
                     "Unable to send torrent - check logs and settings (this would be"
                     " marked as a BAD torrent if Failed Handling was enabled)"
                 )
-                return "torrent-fail"
+                return "link-fail" if no_torrent and rcheck["dead_link"] else "torrent-fail"
         else:
             t_hash = rcheck["hash"]
             rcheck.update({"torrent_filename": nzbname})
