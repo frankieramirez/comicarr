@@ -57,6 +57,7 @@ const REASON_LEXICON = (): Record<string, string> => ({
   download_failed_several_releases: t`three releases of this issue failed to download`,
   submission_rejected: t`the downloader rejected the submission`,
   recovery_attempts_exhausted: t`post-processing could not finish after several tries`,
+  ddl_interrupted_repeatedly: t`Comicarr stopped several times during this direct download`,
   no_matching_issue: t`no issue in the library matches the downloaded file`,
   torrent_monitor_item_rejected: t`torrent monitor hit an unexpected error on this download`,
   nzb_monitor_item_rejected: t`NZB monitor hit an unexpected error on this download`,

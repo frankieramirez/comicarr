@@ -2143,6 +2143,16 @@ def test_replay_leaves_the_status_to_a_newer_grab(queues, answer, action, expect
 
 def test_replay_rewants_when_the_grab_and_its_rebuilt_getcomics_record_are_both_gone(queues):
     _seed_gone_getcomics_grab("Snatched")
+    # A start of an earlier version rebuilt this one beside the grab's own record.
+    _insert_journal(
+        "77|ddl(getcomics)|ddl:Example.3.(2015)",
+        journal.SNATCHED,
+        payload={"issueid": "77", "provider": "DDL(GetComics)"},
+        issueid="77",
+        provider="DDL(GetComics)",
+        downloader_type="ddl",
+        nzbname="Example.3.(2015)",
+    )
     _insert_journal(
         "77|ddl|ddl:1",
         journal.SNATCHED,
@@ -2157,7 +2167,7 @@ def test_replay_rewants_when_the_grab_and_its_rebuilt_getcomics_record_are_both_
 
     summary = recovery.replay_pipeline()
 
-    assert summary["reconstructed"] == 1
+    assert summary["reconstructed"] == 0
     assert summary["actions"] == {"gone-failed": 2}
     assert _issue_status("77") == "Wanted"
 

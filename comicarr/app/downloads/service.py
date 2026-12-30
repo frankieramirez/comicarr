@@ -346,6 +346,8 @@ def recover_queued_ddl_commands(queue=None):
     Only ``Queued`` rows are eligible: ``Downloading`` rows belong to the
     pipeline journal recovery path and must never be duplicated here.
     """
+    from comicarr.app.downloads import recovery
+
     target_queue = queue if queue is not None else runtime.current().ddl_queue
     result = {"enqueued_ids": [], "failed_ids": [], "handoff_failed_ids": []}
 
@@ -360,8 +362,14 @@ def recover_queued_ddl_commands(queue=None):
             logger.error("[DOWNLOADS-DDL] Invalid durable Queued item %s marked Failed: %s" % (item_id, e))
             continue
 
+        if command.id in runtime.current().ddl_queued:
+            continue
         try:
-            if not _enqueue_ddl_queue_item(target_queue, command.to_queue_item()):
+            item = command.to_queue_item()
+            cut_off = recovery.cut_off_release_key(row)
+            if cut_off:
+                item["journal_release_key"] = cut_off
+            if not _enqueue_ddl_queue_item(target_queue, item):
                 continue
         except Exception as e:
             result["handoff_failed_ids"].append(command.id)
@@ -1429,6 +1437,8 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                         status = "Manual Review"
                     elif (ddl_result.get("value") or {}).get("success"):
                         status = "Completed"
+                    elif current and current.get("stage") == journal.CANCELLED:
+                        status = "Failed"
                     elif current and journal.stage_rank(current.get("stage")) >= journal.stage_rank(journal.DOWNLOADED):
                         status = "Completed"
                     else:

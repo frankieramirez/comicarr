@@ -2805,6 +2805,10 @@ msgstr "Comicarr returned the existing handoff outcome."
 msgid "Comicarr skips the failed release and searches again. After three failed releases of one issue it asks you under Needs you."
 msgstr "Comicarr skips the failed release and searches again. After three failed releases of one issue it asks you under Needs you."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr stopped several times during this direct download"
+msgstr "Comicarr stopped several times during this direct download"
+
 #: src/components/import/LibraryImportStatus.tsx
 msgid "Comicarr stopped several times while adding this series."
 msgstr "Comicarr stopped several times while adding this series."

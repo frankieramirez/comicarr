@@ -45,6 +45,7 @@ REASON_PHRASES = {
     "download_failed_several_releases": "three releases of this issue failed to download",
     "submission_rejected": "the downloader rejected the submission",
     "recovery_attempts_exhausted": "post-processing could not finish after several tries",
+    "ddl_interrupted_repeatedly": "Comicarr stopped several times during this direct download",
     "no_matching_issue": "no issue in the library matches the downloaded file",
     "torrent_monitor_item_rejected": "torrent monitor hit an unexpected error on this download",
     "nzb_monitor_item_rejected": "NZB monitor hit an unexpected error on this download",

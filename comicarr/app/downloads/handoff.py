@@ -272,7 +272,9 @@ def perform_handoff(
             controller.assert_lease_current(lease)
             if resume_accepted:
                 current = journal.read_one(release_key)
-                if not current or current.get("stage") != journal.SNATCHED:
+                # Comicarr fetches a direct download itself, so one that a stop cut off was not sent anywhere.
+                resumable = (journal.SNATCHED, journal.RESERVED) if normalized == "ddl" else (journal.SNATCHED,)
+                if not current or current.get("stage") not in resumable:
                     raise HandoffReservationError("accepted handoff cannot be resumed from its current stage")
             else:
                 reserve(release_key, normalized, payload=payload, **fields)

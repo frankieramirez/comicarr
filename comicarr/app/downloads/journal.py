@@ -284,6 +284,8 @@ _PAYLOAD_KEYS = frozenset(
         # What happened on the way to a successful handoff, such as a failed mirror.
         "handoff_detail",
         "recovery_count",
+        # How often a stop cut this direct download off (recovery.MAX_DDL_RESTARTS).
+        "ddl_restarts",
         # Set when startup recovery could not reach the downloader; the
         # in-flight sweep probes the row again (recovery.recheck).
         "recovery_recheck",

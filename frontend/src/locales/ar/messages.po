@@ -2806,6 +2806,10 @@ msgstr "أعاد Comicarr نتيجة التسليم الحالية."
 msgid "Comicarr skips the failed release and searches again. After three failed releases of one issue it asks you under Needs you."
 msgstr "يتخطى Comicarr الإصدار الذي فشل ويبحث من جديد. بعد فشل ثلاثة إصدارات من العدد نفسه يسألك ضمن «بانتظارك»."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr stopped several times during this direct download"
+msgstr "توقف Comicarr عدة مرات أثناء هذا التنزيل المباشر"
+
 #: src/components/import/LibraryImportStatus.tsx
 msgid "Comicarr stopped several times while adding this series."
 msgstr "توقف Comicarr عدة مرات أثناء إضافة هذه السلسلة."
