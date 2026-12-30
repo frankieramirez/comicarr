@@ -16,6 +16,7 @@ import errno
 import re
 import time
 import uuid
+from contextlib import nullcontext
 from dataclasses import replace
 from operator import itemgetter
 from pathlib import Path
@@ -1200,6 +1201,7 @@ def search_queue(queue, ledger=None, maintenance=None):
     import queue as queue_module
 
     from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController, maintenance_retry_delay
+    from comicarr.app.search import new_wanted
 
     worker_maintenance = maintenance
     last_heartbeat = 0.0
@@ -1262,7 +1264,10 @@ def search_queue(queue, ledger=None, maintenance=None):
                 ) as lease:
                     worker_maintenance.assert_lease_current(lease)
                     started = time.monotonic()
-                    result = _process_search_command(command)
+                    run = command_ledger.get_run(command.run_id) if command_ledger and command.run_id else None
+                    engine = comicarr.app.search.engine
+                    with engine.without_feeds() if new_wanted.skips_feeds(run) else nullcontext():
+                        result = _process_search_command(command)
             except Exception as e:
                 if not isinstance(e, MaintenanceBlocked):
                     if command_ledger and command.run_id:

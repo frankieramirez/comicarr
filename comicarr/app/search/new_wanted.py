@@ -16,7 +16,8 @@ in the last ``RECENT_RELEASE_DAYS`` days and queues the ordinary search
 * of each one that no search has asked for yet, and
 * again every ``AGAIN_HOURS`` while it came out less than ``AGAIN_DAYS`` days ago.
 
-With RSS on it does nothing, because the feeds show a new post within minutes.
+With RSS on, the feeds show a new post within minutes. So these searches then ask
+only the providers without a feed, which are Torznab and Prowlarr's own search.
 Only the ``MOST_ISSUES`` newest are looked after, so a large import or
 a long list of missing issues does not add thousands of requests. Everything
 else waits for Auto-Search, which is unchanged.
@@ -44,6 +45,19 @@ MOST_ISSUES = 50
 def _auto_search_is_on():
     job = runtime.current().scheduler.get_job("search")
     return job is not None and job.next_run_time is not None
+
+
+def _covered_by_rss(config):
+    """Whether the RSS check reads the new posts of the providers; holds both answers when they differ."""
+    from comicarr.app.search.providers import effective_provider_plan, has_feed
+
+    return {has_feed(candidate) for candidate in effective_provider_plan(config)}
+
+
+def skips_feeds(run):
+    """Whether the searches of *run* ask only the providers without a feed, as there are both kinds."""
+    config = runtime.current().config
+    return bool(run and run["trigger"] == JOB_ID and config.ENABLE_RSS and len(_covered_by_rss(config)) == 2)
 
 
 def _newest_wanted(today):
@@ -91,7 +105,9 @@ def run():
     from comicarr.app.search.commands import SearchCommand, waiting_searches
 
     ctx = runtime.current()
-    if ctx.config.ENABLE_RSS or ctx.acquisition_workers_blocked or not _auto_search_is_on():
+    if ctx.acquisition_workers_blocked or not _auto_search_is_on():
+        return 0
+    if ctx.config.ENABLE_RSS and False not in _covered_by_rss(ctx.config):
         return 0
     if not engine.search_providers_available(ctx.config):
         return 0
