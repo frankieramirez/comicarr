@@ -26,6 +26,7 @@ from comicarr.app.common import series_kind
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues
 from comicarr.app.library import directories, filechecker, filers
+from comicarr.app.series.bare_files import bare_files
 
 
 def _status(table):
@@ -243,6 +244,15 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
     if comiccnt and not fcb:
         logger.warn(module + " No files could be parsed. Skipping reconciliation.")
         return
+    if archive is None and booktype == "Print":
+        fcb += bare_files(
+            rescan,
+            roster,
+            annscan,
+            tval.failed_files,
+            fcb,
+            lambda location: has_verified_library_file(rescan["ComicLocation"], location, retained),
+        )
 
     havefiles = 0
     if runtime.current().config.ANNUALS_ON:
