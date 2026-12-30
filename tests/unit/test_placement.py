@@ -392,7 +392,7 @@ class TestFallbacks:
         with (
             patch("comicarr.app.common.placement.os.link", side_effect=OSError(errno.EXDEV, "cross-device")),
             patch("comicarr.app.common.placement._cloned", return_value=False),
-            patch("comicarr.app.common.placement.shutil.copy", side_effect=OSError("disk full")),
+            patch("comicarr.app.common.placement.shutil.copyfile", side_effect=OSError("disk full")),
         ):
             with pytest.raises(PlacementError):
                 place(
@@ -521,7 +521,7 @@ class TestDisplace:
 
         with (
             patch("comicarr.app.common.placement._cloned", return_value=False),
-            patch("comicarr.app.common.placement.shutil.copy", side_effect=OSError("disk full")),
+            patch("comicarr.app.common.placement.shutil.copyfile", side_effect=OSError("disk full")),
         ):
             with pytest.raises(PlacementError):
                 place(
@@ -948,3 +948,199 @@ class TestSharedBlocks:
 
         with pytest.raises(shutil.SpecialFileError):
             placement._copy2(source, destination)
+
+
+class TestWholeCopies:
+    """Two volumes: a copy has the final name only once it is complete."""
+
+    OLD = b"the comic that was there before"
+
+    @pytest.fixture
+    def volumes(self, paths):
+        real_link = os.link
+
+        def link(src, dst):
+            if os.path.dirname(src) != os.path.dirname(dst):
+                _cross_device()
+            real_link(src, dst)
+
+        with (
+            patch.object(placement.os, "link", link),
+            patch.object(placement.os, "rename", _cross_device),
+            patch.object(placement, "_cloned", return_value=False),
+        ):
+            yield paths
+
+    def _library(self, destination):
+        folder = os.path.dirname(destination)
+        return {name: open(os.path.join(folder, name), "rb").read() for name in os.listdir(folder)}
+
+    def _place(self, source, destination, mode="move", policy=OnExisting.UNGUARDED):
+        return place(source, destination, Purpose.SERIES, on_existing=policy, config=FakeConfig(mode))
+
+    @pytest.mark.parametrize("old", (False, True))
+    @pytest.mark.parametrize("mode", ("copy", "move", "softlink", "hardlink"))
+    def test_a_copy_that_stops_half_way_changes_nothing(self, volumes, mode, old):
+        source, destination = volumes
+        if old and mode == "hardlink":
+            pytest.skip("a hardlink never replaces a file")
+        if old:
+            with open(destination, "wb") as handle:
+                handle.write(self.OLD)
+        before = self._library(destination)
+        meanwhile = []
+
+        def half(src, dst, **_):
+            with open(dst, "wb") as handle:
+                handle.write(b"pay")
+            library = self._library(destination)
+            meanwhile.append(library.get(os.path.basename(destination)))
+            # A scan goes by the extension.
+            assert not [name for name in library.keys() - before.keys() if os.path.splitext(name)[1]]
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        with patch.object(placement.shutil, "copyfile", half), pytest.raises(PlacementError):
+            self._place(source, destination, mode)
+
+        assert meanwhile == [self.OLD if old else None]
+        assert self._library(destination) == before
+        assert open(source, "rb").read() == b"payload"
+
+    def test_a_softlink_that_becomes_a_copy_puts_no_half_comic_back(self, paths):
+        source, destination = paths
+
+        def half(src, dst, **_):
+            with open(dst, "wb") as handle:
+                handle.write(b"pay")
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        with (
+            patch.object(placement.os, "symlink", side_effect=OSError(errno.EPERM, "no links here")),
+            patch.object(placement, "_cloned", return_value=False),
+            patch.object(placement.shutil, "copyfile", half),
+            pytest.raises(PlacementError),
+        ):
+            self._place(source, destination, "softlink")
+
+        assert os.listdir(os.path.dirname(source)) == []
+        assert open(destination, "rb").read() == b"payload"
+
+    def test_what_a_killed_copy_left_is_removed_a_day_later(self, volumes):
+        source, destination = volumes
+        folder = os.path.dirname(destination)
+        ours = ".comicarr-import-" + "0a" * 16
+        for name in (ours, ".comicarr-import-notes", "Saga 000.cbz"):
+            open(os.path.join(folder, name), "wb").close()
+
+        with patch.object(placement.time, "time", return_value=os.stat(folder).st_ctime + 86_300):
+            self._place(source, destination, "copy")
+        assert ours in os.listdir(folder)
+        with patch.object(placement.time, "time", return_value=os.stat(folder).st_ctime + 86_500):
+            self._place(source, destination, "copy")
+
+        assert sorted(os.listdir(folder)) == [".comicarr-import-notes", "Saga 000.cbz", "Saga 001.cbz"]
+
+    @pytest.mark.parametrize("works", (True, False))
+    def test_a_file_that_a_kill_left_moved_aside_is_not_left_there(self, volumes, works):
+        source, destination = volumes
+        with open(destination + ".comicarr-displaced", "wb") as handle:
+            handle.write(self.OLD)
+
+        if works:
+            self._place(source, destination, policy=OnExisting.DISPLACE)
+        else:
+            with (
+                patch.object(placement.shutil, "copyfile", side_effect=OSError(errno.ENOSPC, "full")),
+                pytest.raises(PlacementError),
+            ):
+                self._place(source, destination, policy=OnExisting.DISPLACE)
+
+        assert self._library(destination) == {os.path.basename(destination): b"payload" if works else self.OLD}
+
+    # The cases below hold without the swap too: each names where it has to stand back.
+
+    def test_the_hardlink_in_an_arc_folder_stays_the_same_file(self, volumes):
+        source, destination = volumes
+        with open(destination, "wb") as handle:
+            handle.write(self.OLD)
+        arc = os.path.join(os.path.dirname(destination), "001-Saga 001.cbz")
+        os.link(destination, arc)
+
+        self._place(source, destination)
+
+        assert open(arc, "rb").read() == b"payload"
+        assert os.path.samefile(destination, arc)
+
+    @pytest.mark.parametrize("free, in_place", ((6, True), (7, False)))
+    def test_an_upgrade_that_only_fits_in_place_of_the_old_file_still_works(self, volumes, free, in_place):
+        source, destination = volumes
+        with open(destination, "wb") as handle:
+            handle.write(b"o")
+        inode = os.stat(destination).st_ino
+
+        with patch.object(placement.shutil, "disk_usage", return_value=shutil._ntuple_diskusage(100, 0, free)):
+            self._place(source, destination)
+
+        assert self._library(destination) == {os.path.basename(destination): b"payload"}
+        assert (os.stat(destination).st_ino == inode) is in_place
+
+    @pytest.mark.parametrize("refused", ("a new file", "the rename"))
+    def test_a_folder_that_refuses_the_swap_gets_the_file_as_before(self, volumes, refused):
+        source, destination = volumes
+        with open(destination, "wb") as handle:
+            handle.write(self.OLD)
+        real_open, real_replace = open, os.replace
+
+        def opened(name, mode="r", *args, **kwargs):
+            if "x" in mode and refused == "a new file":
+                raise PermissionError(errno.EACCES, "refused")
+            return real_open(name, mode, *args, **kwargs)
+
+        def replace(src, dst):
+            if refused == "the rename":
+                raise PermissionError(errno.EPERM, "refused")
+            real_replace(src, dst)
+
+        with (
+            patch.object(placement, "open", opened, create=True),
+            patch.object(placement.os, "replace", replace),
+        ):
+            self._place(source, destination)
+
+        assert self._library(destination) == {os.path.basename(destination): b"payload"}
+        assert not os.path.exists(source)
+
+    @pytest.mark.parametrize("allowed", (True, False))
+    def test_a_replaced_file_keeps_its_owner_where_that_is_allowed(self, volumes, allowed):
+        source, destination = volumes
+        with open(destination, "wb") as handle:
+            handle.write(self.OLD)
+        old = os.stat(destination)
+
+        refused = None if allowed else PermissionError(errno.EPERM, "refused")
+        with patch.object(placement.os, "chown", side_effect=refused) as chown:
+            self._place(source, destination)
+
+        assert [call.args[1:] for call in chown.call_args_list] == [(old.st_uid, old.st_gid)]
+        assert self._library(destination) == {os.path.basename(destination): b"payload"}
+
+    def test_a_share_that_refuses_the_file_mode_still_gets_the_comic(self, volumes):
+        source, destination = volumes
+
+        with (
+            patch.object(placement.shutil, "copystat", side_effect=PermissionError(errno.EPERM, "refused")),
+            pytest.raises(PlacementError),
+        ):
+            self._place(source, destination)
+
+        assert self._library(destination) == {os.path.basename(destination): b"payload"}
+        assert os.path.exists(source)
+
+    def test_on_one_volume_the_file_is_only_renamed(self, paths):
+        source, destination = paths
+        inode = os.stat(source).st_ino
+
+        with patch.object(placement, "_remove_unfinished_copies", side_effect=AssertionError("looked")):
+            self._place(source, destination)
+
+        assert os.stat(destination).st_ino == inode

@@ -566,7 +566,7 @@ class TestCommonFilesystem:
             )
 
         assert result.source_is_symlink is True
-        mock_move.assert_called_once_with(src, dst, copy_function=placement._copy2)
+        mock_move.assert_called_once_with(src, dst, copy_function=placement._copy2_whole)
         mock_lexists.assert_called_once_with(src)
         mock_remove.assert_not_called()
         mock_symlink.assert_called_once_with(dst, src)
@@ -604,7 +604,7 @@ class TestCommonFilesystem:
                 )
                 assert result.effective_mode == "copy"
 
-        mock_move.assert_called_once_with(src, dst, copy_function=placement._copy2)
+        mock_move.assert_called_once_with(src, dst, copy_function=placement._copy2_whole)
         mock_remove.assert_not_called()
         mock_symlink.assert_called_once_with(dst, src)
         mock_copy.assert_called_once_with(dst, src)
