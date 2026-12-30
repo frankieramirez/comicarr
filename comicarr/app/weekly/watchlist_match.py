@@ -49,6 +49,16 @@ def latest_update(ComicID, LatestIssue, LatestDate, ReleaseComicID=None):
     db.upsert("comics", newlatestDict, latestCTRLValueDict)
 
 
+def _is_cover_date_of(cover_date, release_date):
+    """Whether an issue released on ``release_date`` can have this cover date, which is up to some months later."""
+    try:
+        cover = datetime.date.fromisoformat(cover_date)
+        release = datetime.date.fromisoformat(release_date)
+    except (TypeError, ValueError):
+        return False
+    return -45 <= (cover - release).days <= 120
+
+
 def upcoming_update(
     ComicID,
     ComicName,
@@ -159,11 +169,15 @@ def upcoming_update(
                 else:
                     presentline = "%s" % (ComicName)
                 logger.info("[%s][comicid: %s][issueid: %s] " % (presentline, ComicID, issuechk["IssueID"]))
-                if issuechk["Status"] == "Wanted":
-                    control = {"IssueID": issuechk["IssueID"]}
-                    newchk = {"Status": "Skipped"}
-                    db.upsert("issues", newchk, control)
+                dated = {issuechk["ReleaseDate"], issuechk["DigitalDate"]} - {None, "0000-00-00"}
+                if og_status == "Wanted" and not dated and _is_cover_date_of(issuechk["IssueDate"], IssueDate):
+                    # A Wanted issue is searched for from its release date on. The next refresh asks ComicVine again.
+                    table = "annuals" if "ReleaseComicID" in issuechk else "issues"
+                    db.upsert(table, {"ReleaseDate": IssueDate}, {"IssueID": issuechk["IssueID"]})
                 return {"Status": "incorrect_match", "ComicID": ComicID, "IssueID": issuechk["IssueID"]}
+            elif og_status == "Ignored" or issuechk["AcquisitionIntent"] in ("skipped", "ignored"):
+                logger.fdebug("Someone skipped or ignored this issue. Its status stays %s." % og_status)
+                return {"Status": og_status, "ComicID": issuechk["ComicID"], "IssueID": issuechk["IssueID"]}
             else:
                 whackness = refresh.refresh_series_metadata([ComicID], calledfrom="weekly")
                 if any([whackness, og_status is None]):

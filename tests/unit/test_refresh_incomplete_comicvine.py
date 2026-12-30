@@ -64,6 +64,7 @@ class _ComicVine:
     def __init__(self):
         self.volumes = {SERIES: ("Harbor Lights", 250), ANNUAL: ("Harbor Lights Special", 2)}
         self.fail = {}
+        self.dates = {}  # issue number: (cover date, store date), when they are not the usual ones
         self.requests = []
 
     def get(self, url, **_kwargs):
@@ -109,8 +110,9 @@ class _ComicVine:
     def _issues(self, volume_id, offset):
         count = self.volumes[volume_id][1]
         page = "".join(
-            "<issue><cover_date>2004-01-01</cover_date><store_date>2004-01-01</store_date><id>%s%03d</id>"
-            "<issue_number>%d</issue_number><name>N</name></issue>" % (volume_id, n, n)
+            "<issue><cover_date>%s</cover_date><store_date>%s</store_date><id>%s%03d</id>"
+            "<issue_number>%d</issue_number><name>N</name></issue>"
+            % (*self.dates.get(n, ("2004-01-01", "2004-01-01")), volume_id, n, n)
             for n in range(offset + 1, min(offset + 100, count) + 1)
         )
         return self._answer(count, page)
@@ -786,6 +788,76 @@ def test_a_refresh_finds_new_issues_while_old_answers_are_cached(library, monkey
 
     assert sum(library.statuses().values()) == 253
     assert len(set(library.comicvine.requests)) == len(library.comicvine.requests), "nothing is asked twice"
+
+
+def _days_ago(days):
+    return (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
+
+
+def _issue(library, number):
+    with library.engine.connect() as conn:
+        stmt = select(issues).where(issues.c.IssueID == "%s%03d" % (SERIES, number))
+        return dict(conn.execute(stmt).mappings().one())
+
+
+@pytest.mark.parametrize("by", ["refresh", "pull list"])
+@pytest.mark.parametrize(
+    "released, added, series, autowant, status",
+    [
+        (25, 400, "Active", True, "Wanted"),
+        (25, 26, "Active", True, "Wanted"),
+        (25, 20, "Active", True, "Skipped"),
+        (25, None, "Active", True, "Skipped"),
+        (90, 400, "Active", True, "Skipped"),
+        (25, 400, "Paused", True, "Skipped"),
+        (25, 400, "Active", False, "Skipped"),
+    ],
+)
+def test_an_issue_comicvine_lists_late_is_new_when_it_came_out_since_the_add(
+    library, by, released, added, series, autowant, status
+):
+    """The series was refreshed after the release, so the issue is older than the last refresh."""
+    library.config.AUTOWANT_UPCOMING = autowant
+    last_refresh = _days_ago(10) + " 00:00:00"
+    library.set_series(LastUpdated=last_refresh, DateAdded=added and _days_ago(added), Status=series)
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 251)
+    library.comicvine.dates[251] = (_days_ago(released), _days_ago(released))
+
+    if by == "refresh":
+        library.refresh()
+    else:
+        comic_add.update_issue_data(
+            SERIES, "Harbor Lights", calledfrom="weeklycheck", serieslast_updated=last_refresh, find_annuals=False
+        )
+
+    assert _issue(library, 251)["Status"] == status
+    assert library.statuses()["Archived"] == 250
+
+
+@pytest.mark.parametrize("released, status", [(25, "Wanted"), (90, "Skipped")])
+@pytest.mark.parametrize("intent", [None, "skipped"])
+def test_an_issue_that_had_no_date_is_judged_when_it_gets_one(library, released, status, intent):
+    library.config.AUTOWANT_UPCOMING = True
+    library.set_series(LastUpdated=_days_ago(10) + " 00:00:00", DateAdded=_days_ago(400))
+    undated = {"Status": "Skipped", "IssueDate": "0000-00-00", "ReleaseDate": "0000-00-00", "AcquisitionIntent": intent}
+    skipped = {"Status": "Skipped", "IssueDate": _days_ago(25), "ReleaseDate": _days_ago(25)}
+    with library.engine.begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == "%s250" % SERIES).values(undated))
+        conn.execute(issues.update().where(issues.c.IssueID == "%s249" % SERIES).values(skipped))
+    library.comicvine.dates = {n: (_days_ago(day), _days_ago(day)) for n, day in ((249, 25), (250, released))}
+
+    library.refresh()
+
+    assert _issue(library, 250)["Status"] == ("Skipped" if intent else status)
+    assert _issue(library, 249)["Status"] == "Skipped", "it had its date when it was judged"
+
+
+def test_a_refresh_keeps_the_day_the_series_was_added(library):
+    library.set_series(DateAdded="2020-02-03")
+
+    library.refresh()
+
+    assert library.series_row()["DateAdded"] == "2020-02-03"
 
 
 def test_a_reread_by_the_pull_list_uses_recent_answers_only(library, monkeypatch, tmp_path):
