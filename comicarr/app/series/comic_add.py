@@ -1926,7 +1926,9 @@ def check_annuals(
 
                         n += 1
             num_res += 1
-        add_manual_annual(annchk=annualslist, series_status=series_status)
+        # A refresh stores them itself, with the statuses that the stored annuals have by then.
+        if not keep_known:
+            add_manual_annual(annchk=annualslist, series_status=series_status)
         return annualslist
 
 

@@ -17,10 +17,11 @@ from sqlalchemy import select
 
 from comicarr.app.common import configured, placement
 from comicarr.app.core import db, runtime
-from comicarr.app.core.tables import comics, importresults, issues, metadata
+from comicarr.app.core.tables import annuals, comics, importresults, issues, metadata
 from comicarr.app.imports import importinbox
 from comicarr.app.library import filechecker
 from comicarr.app.series import folder_rescan
+from comicarr.app.series import queries as series_queries
 
 SERIES = "4050"
 
@@ -130,6 +131,34 @@ def test_a_scan_reads_each_library_file_name_once(library, names_read):
     assert _downloaded() == {"wiz-%s" % number for number in range(1, 21)}
     assert _rows(comics, "ComicID")[SERIES]["Have"] == 20
     assert not list(library.inbox.iterdir())
+
+
+def test_a_comic_that_lands_while_its_folder_is_read_is_not_missing(library, monkeypatch):
+    runtime.current().config.ANNUALS_ON = True
+    _seed(library, range(1, 6), owned=[1, 2])
+    (library.folder / _name(2)).unlink()
+    annual = {"IssueID": "ann-1", "ComicID": SERIES, "Issue_Number": "1", "Status": "Snatched", "Deleted": 0}
+    with db.get_engine().begin() as conn:
+        conn.execute(annuals.insert(), annual | {"ReleaseComicID": "4051", "ReleaseComicName": "Wizard Annual"})
+    read_folder = filechecker.FileChecker.listFiles
+
+    def import_meanwhile(self):
+        found = read_folder(self)
+        for issue_id, name in (("wiz-3", _name(3)), ("ann-1", "Wizard Annual 001 (1991).cbz")):
+            (library.folder / name).write_bytes(b"new")
+            series_queries.mark_issue_downloaded(issue_id, name, annual=issue_id == "ann-1")
+        series_queries.mark_issue_downloaded("wiz-4", "gone again.cbz")
+        return found
+
+    monkeypatch.setattr(filechecker.FileChecker, "listFiles", import_meanwhile)
+
+    folder_rescan.force_rescan(SERIES)
+
+    status = {key: row["Status"] for key, row in _rows(issues, "IssueID").items()}
+    expected = {"wiz-1": "Downloaded", "wiz-2": "Archived", "wiz-3": "Downloaded", "wiz-4": "Archived"}
+    assert status == {**expected, "wiz-5": "Wanted"}
+    assert _rows(annuals, "IssueID")["ann-1"]["Status"] == "Downloaded"
+    assert _rows(comics, "ComicID")[SERIES]["Have"] == 5, "three files and two in an Archived state"
 
 
 def test_loose_files_of_one_title_follow_each_other():

@@ -279,10 +279,12 @@ def test_rescan_reads_the_issue_roster_once_before_matching(engine, tmp_path, co
     with count_statements(engine) as counter:
         rescan.rescan_series("4050")
 
-    # Filename normalization and matching share the same roster. The second read
-    # comes after matching, to find which rows differ from the files.
+    # Filename normalization and matching share the same roster. The files on record are read
+    # once before the folder and once after matching, to find which rows differ from the files.
     first_update = next(i for i, sql in enumerate(counter.statements) if sql.startswith("UPDATE issues"))
-    assert sum("FROM issues" in sql for sql in counter.statements[:first_update]) == 2
+    reads = [sql for sql in counter.statements[:first_update] if "FROM issues" in sql]
+    assert sum("Issue_Number" in sql for sql in reads) == 1
+    assert len(reads) == 3
 
 
 def test_a_file_found_in_an_archive_folder_is_marked_archived(engine, tmp_path):

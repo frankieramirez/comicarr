@@ -287,6 +287,25 @@ def _report_refresh_failed(comicid, comicname, seriesyear, reason_code="refresh_
         logger.fdebug("[ACTIVITY] refresh.failed emit skipped: %s" % emit_err)
 
 
+def _with_current_state(conn, ComicID, iss_list):
+    """``iss_list`` with the status and file each issue has now, locked until ``conn`` commits.
+
+    ``iss_list`` was read before the refresh waited for ComicVine. An issue wanted, skipped, grabbed
+    or imported since must stay so. Its dates stay those of ``iss_list``: the refresh has already
+    written ComicVine's over the ones a user edited. An issue that was deleted since keeps what it had;
+    the refresh has already stored it again, without a status.
+    """
+    # Changes nothing. SQLite holds off other writers from the first write on, and on a server a
+    # second refresh of this series waits here, or it would look for rows that the first one replaced.
+    conn.execute(comics.update().where(comics.c.ComicID == ComicID).values(ComicID=ComicID))
+    current = {}
+    for table in (issues, annuals):
+        columns = (table.c[name] for name in ("IssueID", "Status", "AcquisitionIntent", "Location", "ComicSize"))
+        stmt = select(*columns).where(table.c.ComicID == ComicID).order_by(table.c.IssueID).with_for_update()
+        current.update((row["IssueID"], row) for row in conn.execute(stmt).mappings() if row["Status"] is not None)
+    return [{**row, **current.get(row["IssueID"], {})} for row in iss_list]
+
+
 def _replace_issue_rows(conn, ComicID, chkstatus, iss_list, lastupdated, pause_status):
     """Swap a series' issues for the ones just fetched, and put back what ``iss_list`` had for them.
 
@@ -294,6 +313,7 @@ def _replace_issue_rows(conn, ComicID, chkstatus, iss_list, lastupdated, pause_s
     rows nor, on SQLite, be allowed to write. The caller commits once, so a
     refresh that stops half way leaves the series as it was.
     """
+    iss_list = _with_current_state(conn, ComicID, iss_list)
     logger.fdebug("Deleting all old issue data to make sure new data is clean...")
     conn.execute(issues.delete().where(issues.c.ComicID == ComicID))
     conn.execute(annuals.delete().where(annuals.c.ComicID == ComicID))
