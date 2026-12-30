@@ -394,6 +394,8 @@ def _replace_issue_rows(conn, ComicID, chkstatus, iss_list, lastupdated, pause_s
                         newVAL["AcquisitionIntent"] = intent
 
                     if newVAL is not None:
+                        if issue["DateAdded"]:
+                            newVAL["DateAdded"] = issue["DateAdded"]
                         if issue["IssueDate_Edit"] is not None:
                             if issue["IssueDate_Edit"] == "0000-00-00":
                                 logger.fdebug(

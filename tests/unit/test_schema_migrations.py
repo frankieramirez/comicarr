@@ -10,7 +10,7 @@
 """Contract tests for the application-owned Alembic migration runner."""
 
 import pytest
-from sqlalchemy import Text, UniqueConstraint, create_engine, inspect, text
+from sqlalchemy import Text, UniqueConstraint, create_engine, create_mock_engine, inspect, text
 from sqlalchemy.dialects import mysql
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.schema import CreateTable
@@ -78,12 +78,17 @@ def test_mysql_baseline_uses_varchar_for_defaulted_comic_classification_fields()
 
 
 def test_mysql_baseline_uses_bounded_types_for_every_indexed_schema_key():
+    created = []
+    server = create_mock_engine("mysql://", lambda ddl, *_args, **_kwargs: created.append(ddl.element))
+    metadata.create_all(server, checkfirst=False)
     for table in metadata.sorted_tables:
         key_columns = set(table.primary_key.columns.keys())
         for constraint in table.constraints:
             key_columns.update(column.name for column in constraint.columns)
         for index in table.indexes:
-            key_columns.update(column.name for column in index.columns)
+            # SQLite's own indexes never reach MySQL.
+            if index in created:
+                key_columns.update(column.name for column in index.columns)
 
         for column_name in key_columns:
             mysql_type = table.c[column_name].type.dialect_impl(mysql.dialect())
@@ -197,8 +202,8 @@ def test_upgrade_database_accepts_a_known_prior_comicarr_revision(tmp_path):
         conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
         conn.execute(text("INSERT INTO alembic_version(version_num) VALUES ('0001_baseline')"))
 
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
-    assert current_revision(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
+    assert current_revision(engine) == "0026_issue_page_indexes"
 
 
 def test_upgrade_database_accepts_pre_chat_revision_without_library_chat_tables(tmp_path):
@@ -219,8 +224,8 @@ def test_upgrade_database_accepts_pre_chat_revision_without_library_chat_tables(
 
     assert "ai_chat_threads" not in set(inspect(engine).get_table_names())
     assert classify_database(engine) is DatabaseState.VERSIONED
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
-    assert current_revision(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
+    assert current_revision(engine) == "0026_issue_page_indexes"
     assert {"ai_chat_threads", "ai_chat_messages", "ai_chat_attachments"}.issubset(
         set(inspect(engine).get_table_names())
     )
@@ -253,8 +258,8 @@ def test_upgrade_database_accepts_pre_activity_revision_without_activity_events(
 
     assert "activity_events" not in set(inspect(engine).get_table_names())
     assert classify_database(engine) is DatabaseState.VERSIONED
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
-    assert current_revision(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
+    assert current_revision(engine) == "0026_issue_page_indexes"
     assert "activity_events" in set(inspect(engine).get_table_names())
 
     activity_indexes = {index["name"] for index in inspect(engine).get_indexes("activity_events")}
@@ -291,7 +296,7 @@ def test_upgrade_accepts_pre_interactive_revision_without_session_tables(tmp_pat
         conn.execute(text("INSERT INTO alembic_version(version_num) VALUES ('0005_activity_events')"))
 
     assert classify_database(engine) is DatabaseState.VERSIONED
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
     assert {"interactive_search_sessions", "interactive_search_candidates"}.issubset(
         set(inspect(engine).get_table_names())
     )
@@ -326,7 +331,7 @@ def test_upgrade_from_session_revision_adds_interactive_progress_columns(tmp_pat
         conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(64) NOT NULL)"))
         conn.execute(text("INSERT INTO alembic_version(version_num) VALUES ('0006_interactive_search_sessions')"))
 
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
     columns = {column["name"] for column in inspect(engine).get_columns("interactive_search_sessions")}
     assert {
         "provider_total",
@@ -419,7 +424,7 @@ def test_upgrade_creates_pipeline_journal_stage_index_when_missing(tmp_path):
         conn.execute(text("INSERT INTO alembic_version(version_num) VALUES ('0003_library_chat')"))
 
     assert "pipeline_journal_stage" not in {index["name"] for index in inspect(engine).get_indexes("pipeline_journal")}
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
     assert "pipeline_journal_stage" in {index["name"] for index in inspect(engine).get_indexes("pipeline_journal")}
 
 
@@ -437,13 +442,13 @@ def test_upgrade_database_builds_a_fresh_database_to_the_single_head(tmp_path):
 
     revision = upgrade_database(engine)
 
-    assert revision == "0025_storyarcs_empty_rows"
+    assert revision == "0026_issue_page_indexes"
     assert set(metadata.tables).issubset(set(inspect(engine).get_table_names()))
 
 
 def test_head_includes_manga_series_mode_columns(tmp_path):
     engine = create_engine("sqlite:///%s" % (tmp_path / "manga-modes.db"))
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
     columns = {column["name"] for column in inspect(engine).get_columns("comics")}
     assert {"BareNumberMode", "MonitorMode", "ContentKindSetBy"}.issubset(columns)
 
@@ -452,7 +457,7 @@ def test_head_includes_ledger_retention_indexes(tmp_path):
     """#478: four retention indexes land at head; pipeline_journal_stage stays."""
 
     engine = create_engine("sqlite:///%s" % (tmp_path / "retention-indexes.db"))
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
 
     inspector = inspect(engine)
     expected = {
@@ -487,7 +492,7 @@ def test_upgrade_from_library_chat_creates_missing_retention_indexes(tmp_path):
         for index_name in retention_indexes:
             conn.execute(text("DROP INDEX IF EXISTS %s" % index_name))
 
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
     inspector = inspect(engine)
     for table_name, index_name in (
         ("acquisition_run_items", "acquisition_run_items_state_completed"),
@@ -511,7 +516,7 @@ def test_upgrade_accepts_pre_backlog_revision_without_search_backlog_tables(tmp_
         conn.execute(text("INSERT INTO alembic_version(version_num) VALUES ('0009_chat_actions')"))
 
     assert classify_database(engine) is DatabaseState.VERSIONED
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
     assert {"search_backlog_state", "rss_search_seen"}.issubset(set(inspect(engine).get_table_names()))
 
 
@@ -538,7 +543,7 @@ def test_upgrade_from_0010_adds_series_retained_locations(tmp_path):
         conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(64) NOT NULL)"))
         conn.execute(text("INSERT INTO alembic_version(version_num) VALUES ('0010_search_backlog_budget')"))
 
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
     assert "RetainedLocations" in {column["name"] for column in inspect(engine).get_columns("comics")}
 
 
@@ -551,7 +556,7 @@ def test_upgrade_from_0011_adds_content_kind_set_by(tmp_path):
         conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(64) NOT NULL)"))
         conn.execute(text("INSERT INTO alembic_version(version_num) VALUES ('0011_series_retained_locations')"))
 
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
     assert "ContentKindSetBy" in {column["name"] for column in inspect(engine).get_columns("comics")}
 
 
@@ -567,7 +572,7 @@ def test_provider_override_migration_upgrades_and_downgrades(tmp_path):
         conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(64) NOT NULL)"))
         conn.execute(text("INSERT INTO alembic_version(version_num) VALUES ('0012_content_kind_set_by')"))
 
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
     with engine.begin() as conn:
         assert conn.execute(text("SELECT ProviderOverride FROM comics WHERE ComicID = 'wizard'")).scalar() is None
 
@@ -576,7 +581,7 @@ def test_provider_override_migration_upgrades_and_downgrades(tmp_path):
     assert current_revision(engine) == "0012_content_kind_set_by"
     assert "ProviderOverride" not in {column["name"] for column in inspect(engine).get_columns("comics")}
 
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
     assert "ProviderOverride" in {column["name"] for column in inspect(engine).get_columns("comics")}
 
 
@@ -586,8 +591,8 @@ def test_upgrade_database_stamps_only_a_verified_legacy_database(tmp_path):
     with engine.begin() as conn:
         conn.execute(text("INSERT INTO mylar_info(DatabaseVersion) VALUES (0)"))
 
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
-    assert current_revision(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
+    assert current_revision(engine) == "0026_issue_page_indexes"
 
 
 def test_upgrade_database_never_stamps_an_unknown_database(tmp_path):
@@ -669,14 +674,14 @@ def test_import_issue_readiness_upgrade_preserves_existing_records_and_retry_sta
         )
         conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(64) NOT NULL)"))
         conn.execute(text("INSERT INTO alembic_version(version_num) VALUES ('0013_series_provider_override')"))
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
     with engine.begin() as conn:
         row = conn.execute(
             text("SELECT Status, IssueNumber, RequiresIssueResolution FROM importresults WHERE impID='pending'")
         ).first()
         assert tuple(row) == ("Not Imported", "99", 0)
         conn.execute(text("UPDATE importresults SET RequiresIssueResolution=1 WHERE impID='pending'"))
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
     with engine.connect() as conn:
         assert (
             conn.execute(text("SELECT RequiresIssueResolution FROM importresults WHERE impID='pending'")).scalar() == 1
@@ -684,7 +689,7 @@ def test_import_issue_readiness_upgrade_preserves_existing_records_and_retry_sta
         command.downgrade(alembic_config(engine, conn), "0013_series_provider_override")
         conn.commit()
     assert "RequiresIssueResolution" not in {column["name"] for column in inspect(engine).get_columns("importresults")}
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
     with engine.connect() as conn:
         assert conn.execute(text("SELECT Status, IssueNumber FROM importresults WHERE impID='pending'")).first() == (
             "Not Imported",

@@ -517,9 +517,9 @@ def test_a_search_claimed_while_its_batch_is_replayed_costs_the_others_nothing(a
     _accept_searches(acquisition_ledger, "run-a", ["issue-1", "issue-2"])
     hand_off = RunLedger.hand_off_recoveries
 
-    def claimed_first(ledger, items, queue_priority):
+    def claimed_first(ledger, items, queue_priority, **options):
         acquisition_ledger.record_outcome("run-a", "issue", "issue-2", ItemOutcome.NO_MATCH)
-        return hand_off(ledger, items, queue_priority)
+        return hand_off(ledger, items, queue_priority, **options)
 
     monkeypatch.setattr(RunLedger, "hand_off_recoveries", claimed_first)
     replay_search_obligations(work_queue=queue.Queue())
@@ -1427,6 +1427,78 @@ def test_older_issues_share_a_bounded_number_of_searches(wanted_scan_queue, inte
     runtime.current().config.SEARCH_INTERVAL = interval
     assert backlog.older_searches_a_scan(total) == a_scan
     assert backlog.older_search_days(total) == days
+
+
+def test_older_searches_run_when_no_other_search_waits(acquisition_ledger, wanted_scan_queue):
+    _seed_wanted_backlog(7, "older")
+    _seed_wanted_backlog(1, "new")
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.ComicID == "new").values(DateAdded="2026-02-01"))
+    _scan()
+    enqueue_search_command({"issueid": "just-out", "comicid": "older"}, trigger="new_wanted_scan")
+    enqueue_search_command({"issueid": "asked", "comicid": "older"}, trigger="issue_wanted")
+
+    queued = [command["issueid"] for command in _drain(wanted_scan_queue)]
+
+    assert queued == ["asked", "new-0", "just-out", "older-0"]
+
+
+def test_older_searches_still_run_last_after_two_restarts(acquisition_ledger, wanted_scan_queue):
+    _seed_wanted_backlog(7, "older")
+    _seed_wanted_backlog(1, "new")
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.ComicID == "new").values(DateAdded="2026-02-01"))
+    _scan()
+
+    for _restart in range(2):
+        work = FairSearchQueue()
+        assert replay_search_obligations(work_queue=work, ledger=acquisition_ledger) == 2
+        assert [(item["issueid"], item["queue_priority"]) for item in _drain(work)] == [
+            ("new-0", "recovery"),
+            ("older-0", "later"),
+        ]
+
+
+@pytest.mark.parametrize(
+    "added, released, older",
+    [
+        ("2025-12-31", "2025-12-31", True),
+        ("2025-12-31", None, True),
+        ("2025-12-31", "0000-00-00", True),
+        ("2025-10-01", "2026-01-01", False),
+        ("2026-01-01", "1990-01-01", False),
+        (None, "1990-01-01", False),
+    ],
+)
+def test_an_issue_that_was_added_long_before_its_release_is_new_when_it_comes_out(added, released, older):
+    from comicarr.app.search.backlog import is_older_issue
+
+    assert is_older_issue(added, released, "2026-01-01") is older
+
+
+def test_a_scan_searches_every_issue_that_has_just_come_out(acquisition_ledger, wanted_scan_queue):
+    _seed_wanted_backlog(14, "announced")
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().values(DateAdded="2025-10-01", ReleaseDate="2026-01-07"))
+    assert _scan() == 14
+
+
+def test_a_scan_searches_what_just_came_out_before_a_backlog_that_was_added_with_it(
+    acquisition_ledger, wanted_scan_queue
+):
+    today = date.today().isoformat()
+    _seed_wanted_backlog(3, "backlog")
+    _seed_wanted_backlog(1, "out")
+    with get_engine().begin() as conn:
+        # A cover date is often two months after the release, so it does not make an issue new.
+        conn.execute(issues.update().values(DateAdded="2026-02-01", IssueDate=today))
+        conn.execute(issues.update().where(issues.c.ComicID == "out").values(ReleaseDate=today))
+    enqueue_search_command({"issueid": "waiting", "comicid": "backlog"}, trigger="new_wanted_scan")
+    assert _scan() == 4
+
+    queued = [command["issueid"] for command in _drain(wanted_scan_queue)]
+
+    assert queued == ["out-0", "waiting", "backlog-0", "backlog-1", "backlog-2"]
 
 
 def test_scheduled_scan_leaves_an_issue_waiting_in_a_search_someone_asked_for(

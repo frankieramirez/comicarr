@@ -36,6 +36,7 @@ from comicarr.app.search.backlog import (
     DEFAULT_ITEM_BUDGET,
     PASS_RSS_WANTED,
     _config_int,
+    is_older_issue,
     new_issue_cutoff,
     older_search_days,
 )
@@ -131,7 +132,11 @@ def pacing(rows, *, config=None, now=None):
     waiting = len(wanted_ids) - checked
 
     first_new_day = new_issue_cutoff()
-    older = sum(1 for row in ordered if row.get("DateAdded") and row["DateAdded"] < first_new_day)
+    older = sum(
+        1
+        for row in ordered
+        if row.get("DateAdded") and is_older_issue(row["DateAdded"], row.get("ReleaseDate"), first_new_day)
+    )
 
     eta = {}
     position = 0

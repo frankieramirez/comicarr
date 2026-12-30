@@ -150,8 +150,8 @@ export function useSetArcIssueStatus(
       }
     },
     onSettled: () => {
+      // Covers the open arc too: its key starts the same way.
       queryClient.invalidateQueries({ queryKey: ["storyArcs"] });
-      queryClient.invalidateQueries({ queryKey: ["storyArcs", storyArcId] });
     },
   });
 }

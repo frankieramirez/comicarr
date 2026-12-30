@@ -14,18 +14,16 @@ Series search lives under ``/api/search``.
 
 """
 
-import os
-
 from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse, Response
 
 from comicarr.app.core import logger
 from comicarr.app.core.context import AppContext, get_context
 from comicarr.app.core.exceptions import NotFoundError
 from comicarr.app.core.security import require_session
 from comicarr.app.metadata import service as metadata_service
-from comicarr.app.metadata.cover_thumbs import CoverWidth, sized_cover
+from comicarr.app.metadata.cover_thumbs import CoverWidth, cover_response
 from comicarr.app.metadata.image_fetch import fetch_allowed_image
 
 router = APIRouter(prefix="/api/metadata", tags=["metadata"])
@@ -67,18 +65,7 @@ async def get_artwork(
         image_path = await to_thread.run_sync(metadata_service.get_artwork, ctx, comic_id, limiter=_provider_fetches)
     if image_path is None:
         raise NotFoundError("No artwork found for comic: %s" % comic_id)
-    if w is not None:
-        image_path = await sized_cover(image_path, w)
-
-    response = FileResponse(
-        image_path,
-        media_type="image/jpeg",
-        stat_result=await to_thread.run_sync(os.stat, image_path),
-    )
-    etag = response.headers["etag"]
-    if etag in [tag.strip().removeprefix("W/") for tag in request.headers.get("if-none-match", "").split(",")]:
-        return Response(status_code=304, headers={"ETag": etag})
-    return response
+    return await cover_response(request, image_path, w)
 
 
 @router.get("/image-proxy", dependencies=[Depends(require_session)])

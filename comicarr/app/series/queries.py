@@ -134,7 +134,7 @@ def _comics_with_wanted():
     # page: SQLite counts before it sorts and applies LIMIT.
     wanted = (
         select(t_issues.c.ComicID, func.count().label("Wanted"))
-        .where(t_issues.c.Status == "Wanted")
+        .where(db.wanted_issues())
         .group_by(t_issues.c.ComicID)
         .subquery()
     )
@@ -829,8 +829,20 @@ def get_wanted_issues(limit=None, offset=None, search=None, comic_id=None):
             )
         )
     if limit is not None:
-        return paginated_query(stmt, limit=limit, offset=offset)
+        # A filter needs the rows, or SQLite's choice of index for that one series.
+        filtered = any(value is not None and str(value).strip() for value in (search, comic_id))
+        count_stmt = None if filtered else _count_wanted_issues()
+        return paginated_query(stmt, limit=limit, offset=offset, count_stmt=count_stmt)
     return db.select_all_at_once(stmt)
+
+
+def _count_wanted_issues():
+    """Count what an unfiltered :func:`get_wanted_issues` lists, without reading the issues."""
+    return (
+        select(func.count())
+        .select_from(t_comics.join(t_issues, t_comics.c.ComicID == t_issues.c.ComicID))
+        .where(db.wanted_issues())
+    )
 
 
 def get_wanted_storyarc_issues():

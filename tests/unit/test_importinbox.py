@@ -971,3 +971,41 @@ def test_unsupported_unnumbered_title_goes_to_review(importinbox):
         )
     assert result == {"auto_imported": 0, "queued_for_review": 1}
     finalize.assert_not_called()
+
+
+@pytest.mark.parametrize("word", ["Annual", "Special", "Unlimited"])
+@pytest.mark.parametrize("extra_in_file", [True, False], ids=["in-the-file", "in-the-library"])
+def test_a_name_with_one_more_word_goes_to_review(importinbox, _mock_globals, word, extra_in_file):
+    name, longer = "Example City Stories", "Example City Stories %s" % word
+    in_file, in_library = (longer, name) if extra_in_file else (name, longer)
+    series = {"ComicID": "main", "ComicName": in_library, "ComicYear": "2021"}
+    with patch("comicarr.app.imports.finalization.finalize_manual_match") as finalize:
+        result = importinbox._match_group(
+            "file:1", {"group_name": in_file, "files": ["/import/%s 005 (2021).cbz" % in_file]}, [series]
+        )
+    assert result == {"auto_imported": 0, "queued_for_review": 1}
+    finalize.assert_not_called()
+    # Review still suggests the closest series.
+    assert _mock_globals["db"].upsert.call_args.args[1]["SuggestedComicID"] == "main"
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        ("Example City Stories", "Example City Stories Annual", True),
+        ("Example City Stories Unlimited", "Example City Stories", True),
+        ("Example City Stories Annual", "Example City Stories Special", True),
+        ("The Amazing Spider-Man", "Amazing Spider Man", False),
+        ("Amazing Spiderman", "Amazing Spider Man", False),
+        ("Flash, The", "The Flash", False),
+        ("Example City Storys", "Example City Stories", False),
+        ("Cloak & Dagger", "Cloak and Dagger", False),
+        ("Stories of Example City", "Example City Stories of", False),
+        ("Absolut Batman", "Absolute Batman", False),
+    ],
+)
+def test_a_word_more_is_told_from_a_spelling(first, second, expected):
+    from comicarr.app.imports.scanutil import differs_by_a_word
+
+    assert differs_by_a_word(first, second) is expected
+    assert differs_by_a_word(second, first) is expected

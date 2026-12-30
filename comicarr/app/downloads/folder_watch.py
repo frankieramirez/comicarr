@@ -15,6 +15,8 @@ monitored folders every few seconds for a few minutes. It imports nothing
 itself: when a new comic has stopped changing it moves the next run of the
 ``monitor`` job to now. Everything it is not sure about waits for the job's own
 interval, and with no grab outstanding nothing here runs at all.
+
+A download that the client gave up on is not waited for: it goes to Needs you.
 """
 
 import datetime
@@ -88,6 +90,8 @@ class FolderWatch:
         # When a client was first seen to be done with a grab, and the grabs that wait for the interval.
         self._done = {}
         self._left = set()
+        # Grabs that a client called failed the last time it was asked.
+        self._failed = set()
         # Clients that did not answer: how often in a row, and when to ask again.
         self._silent = {}
 
@@ -121,6 +125,9 @@ class FolderWatch:
                 # The first look comes before the clients are done, so what lies there by then is old.
                 if not folders or self._clients_done(grabs):
                     self.look(ctx, folders, min(grab.sent for grab in grabs))
+                    if not folders:
+                        # The Folder Monitor is off or slowed down. A failed download is still worth telling.
+                        self._clients_done(grabs)
                 if self._done:
                     pause = 0
             pause = max(LOOK_SECONDS, pause, _PAUSE_PER_LOOK * (time.monotonic() - began))
@@ -130,6 +137,7 @@ class FolderWatch:
         now = time.monotonic()
         self._left.update(grab for grab, since in self._done.items() if now - since >= _LONGEST_INTERVAL * 60)
         self._left.intersection_update(grabs)
+        self._failed.intersection_update(grabs)
         grabs = [grab for grab in grabs if grab not in self._left]
         self._done = {grab: since for grab, since in self._done.items() if grab in grabs}
         return grabs
@@ -158,6 +166,10 @@ class FolderWatch:
             self._silent.pop(route, None)
             for grab in waiting:
                 state = states[grab.client_id]
+                if state == client_state.FAILED:
+                    self._note_failure(grab)
+                    continue
+                self._failed.discard(grab)
                 if state == client_state.DONE:
                     self._done[grab] = time.monotonic()
                 elif state == client_state.UNCLEAR:
@@ -165,6 +177,18 @@ class FolderWatch:
                 elif state == client_state.BUSY:
                     quiet = False
         return quiet and bool(self._done)
+
+    def _note_failure(self, grab):
+        """Send a download that failed to Needs you, once the client has said so twice in a row."""
+        ctx = runtime.current()
+        if ctx.config.FAILED_DOWNLOAD_HANDLING:
+            # Failed-download handling takes it from here, as before.
+            self._left.add(grab)
+        elif grab not in self._failed or ctx.acquisition_workers_blocked:
+            self._failed.add(grab)
+        else:
+            self._left.add(grab)
+            _record_failure(grab)
 
     def look(self, ctx, folders, since):
         """List each folder once, and start the monitor if a new comic is ready."""
@@ -188,6 +212,22 @@ class FolderWatch:
             file.runs += 1
         logger.info("[FOLDER-WATCH] A finished download has landed. Running the Folder Monitor now.")
         job.modify(next_run_time=datetime.datetime.now(datetime.timezone.utc))
+
+
+def _record_failure(grab):
+    """Close a failed download the way startup recovery does, unless it was stopped or sent again meanwhile."""
+    from comicarr.app.downloads import recovery
+
+    try:
+        row = journal.read_one(grab.release_key)
+        if not row or row["stage"] != journal.SNATCHED or _client_id(row) != grab.client_id:
+            return
+        recovery.terminalize_failed_completion(row, journal.load_payload(row["payload_json"]), {})
+        if grab.route == "sabnzbd":
+            recovery.release_sab_history(grab.client_id, True)
+        logger.warn("[FOLDER-WATCH] %s gave up on %s. It is under Needs you." % (grab.route, row["nzbname"]))
+    except Exception as e:
+        logger.error("[FOLDER-WATCH] Could not record that %s failed: %s" % (grab.release_key, type(e).__name__))
 
 
 @dataclass(frozen=True)

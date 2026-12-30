@@ -1,6 +1,6 @@
 import { ph, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   MoreHorizontal,
@@ -173,150 +173,151 @@ export default function ArcIssueTable({
   const { addToast } = useToast();
   const { startReview, reviewSheetProps } = useInteractiveReview();
 
-  const setStatusMutation = useSetArcIssueStatus(storyArcId);
-  const delIssueMutation = useDelArcIssue();
+  const { mutate: setStatus } = useSetArcIssueStatus(storyArcId);
+  const { mutate: removeIssue } = useDelArcIssue();
 
-  const handleStatusChange = (
-    issueArcId: string,
-    status: ArcIssueStatus | "Unread",
-  ) => {
-    setStatusMutation.mutate(
-      { issueArcId, status },
-      {
-        onError: () => {
-          addToast({
-            type: "error",
-            title: t`Error`,
-            description: t`Failed to update status.`,
-          });
+  // Kept between renders: a long list renders every row again when they change.
+  const columns = useMemo(() => {
+    const handleStatusChange = (
+      issueArcId: string,
+      status: ArcIssueStatus | "Unread",
+    ) => {
+      setStatus(
+        { issueArcId, status },
+        {
+          onError: () => {
+            addToast({
+              type: "error",
+              title: t`Error`,
+              description: t`Failed to update status.`,
+            });
+          },
         },
-      },
-    );
-  };
+      );
+    };
 
-  const handleRemove = (issueArcId: string) => {
-    delIssueMutation.mutate(
-      { issueArcId, storyArcId },
-      {
-        onSuccess: () => {
-          addToast({
-            type: "success",
-            title: t`Removed`,
-            description: t`Issue removed from arc.`,
-          });
+    const handleRemove = (issueArcId: string) => {
+      removeIssue(
+        { issueArcId, storyArcId },
+        {
+          onSuccess: () => {
+            addToast({
+              type: "success",
+              title: t`Removed`,
+              description: t`Issue removed from arc.`,
+            });
+          },
+          onError: () => {
+            addToast({
+              type: "error",
+              title: t`Error`,
+              description: t`Failed to remove issue.`,
+            });
+          },
         },
-        onError: () => {
-          addToast({
-            type: "error",
-            title: t`Error`,
-            description: t`Failed to remove issue.`,
-          });
+      );
+    };
+
+    const handleInteractiveSearch = (issue: ArcIssue) => {
+      void startReview(
+        {
+          IssueNumber: issue.IssueNumber,
+          ComicName: issue.ComicName,
+          Status: issue.Status,
         },
-      },
-    );
-  };
+        {
+          entityType: "story_arc_issue",
+          entityId: issue.IssueArcID,
+        },
+      );
+    };
 
-  const handleInteractiveSearch = (issue: ArcIssue) => {
-    void startReview(
-      {
-        IssueNumber: issue.IssueNumber,
-        ComicName: issue.ComicName,
-        Status: issue.Status,
-      },
-      {
-        entityType: "story_arc_issue",
-        entityId: issue.IssueArcID,
-      },
-    );
-  };
-
-  // Rebuilt each render so the row menus see the current handlers; the
-  // menu element type is stable, so rows re-render rather than remount.
-  const columns = columnHelper.columns([
-    columnHelper.accessor("ReadingOrder", {
-      header: "#",
-      cell: ({ getValue }) => (
-        <span className="font-mono text-xs text-muted-foreground">
-          {getValue()}
-        </span>
-      ),
-      size: 48,
-    }),
-    columnHelper.display({
-      id: "issue",
-      header: t`Issue`,
-      cell: ({ row }) => {
-        const issue = row.original;
-        const label = (
-          <>
-            <span className="font-medium text-foreground">
-              {issue.ComicName}
-            </span>
-            <span className="font-mono text-xs text-foreground-2">
-              {" "}
-              #{issue.IssueNumber}
-            </span>
-          </>
-        );
-        return (
-          <div className="min-w-0 py-0.5 text-[13px]">
-            {issue.ComicID && issue.IssueID ? (
-              <Link
-                to={`/library/${issue.ComicID}/issue/${issue.IssueID}`}
-                className="hover:underline"
-              >
-                {label}
-              </Link>
-            ) : (
-              label
-            )}
-            {issue.IssueName && (
-              <p className="line-clamp-1 text-xs text-foreground-2">
-                {issue.IssueName}
-              </p>
-            )}
-          </div>
-        );
-      },
-    }),
-    columnHelper.accessor("IssueDate", {
-      header: t`Date`,
-      cell: ({ getValue }) => (
-        <span className="mono-meta">{getValue() || "—"}</span>
-      ),
-      size: 120,
-    }),
-    columnHelper.accessor(STATUS_COLUMN, {
-      header: t`Status`,
-      cell: ({ getValue }) => (
-        <StatusBadge
-          variant="dot"
-          status={toneFor(getValue())}
-          label={getValue()}
-        />
-      ),
-      size: 128,
-    }),
-    columnHelper.display({
-      id: "actions",
-      header: () => (
-        <span className="sr-only">
-          <Trans>Actions</Trans>
-        </span>
-      ),
-      cell: ({ row }) => (
-        <div className="flex justify-end">
-          <ArcIssueRowMenu
-            issue={row.original}
-            onStatusChange={handleStatusChange}
-            onRemove={handleRemove}
-            onInteractiveSearch={handleInteractiveSearch}
+    return columnHelper.columns([
+      columnHelper.accessor("ReadingOrder", {
+        header: "#",
+        cell: ({ getValue }) => (
+          <span className="font-mono text-xs text-muted-foreground">
+            {getValue()}
+          </span>
+        ),
+        size: 48,
+      }),
+      columnHelper.display({
+        id: "issue",
+        header: t`Issue`,
+        cell: ({ row }) => {
+          const issue = row.original;
+          const label = (
+            <>
+              <span className="font-medium text-foreground">
+                {issue.ComicName}
+              </span>
+              <span className="font-mono text-xs text-foreground-2">
+                {" "}
+                #{issue.IssueNumber}
+              </span>
+            </>
+          );
+          return (
+            <div className="min-w-0 py-0.5 text-[13px]">
+              {issue.ComicID && issue.IssueID ? (
+                <Link
+                  to={`/library/${issue.ComicID}/issue/${issue.IssueID}`}
+                  className="hover:underline"
+                >
+                  {label}
+                </Link>
+              ) : (
+                label
+              )}
+              {issue.IssueName && (
+                <p className="line-clamp-1 text-xs text-foreground-2">
+                  {issue.IssueName}
+                </p>
+              )}
+            </div>
+          );
+        },
+      }),
+      columnHelper.accessor("IssueDate", {
+        header: t`Date`,
+        cell: ({ getValue }) => (
+          <span className="mono-meta">{getValue() || "—"}</span>
+        ),
+        size: 120,
+      }),
+      columnHelper.accessor(STATUS_COLUMN, {
+        header: t`Status`,
+        cell: ({ getValue }) => (
+          <StatusBadge
+            variant="dot"
+            status={toneFor(getValue())}
+            label={getValue()}
           />
-        </div>
-      ),
-      size: 48,
-    }),
-  ]);
+        ),
+        size: 128,
+      }),
+      columnHelper.display({
+        id: "actions",
+        header: () => (
+          <span className="sr-only">
+            <Trans>Actions</Trans>
+          </span>
+        ),
+        cell: ({ row }) => (
+          <div className="flex justify-end">
+            <ArcIssueRowMenu
+              issue={row.original}
+              onStatusChange={handleStatusChange}
+              onRemove={handleRemove}
+              onInteractiveSearch={handleInteractiveSearch}
+            />
+          </div>
+        ),
+        size: 48,
+      }),
+    ]);
+  }, [addToast, removeIssue, setStatus, startReview, storyArcId]);
 
   const { table } = useTableState({
     data: issues,
@@ -326,7 +327,7 @@ export default function ArcIssueTable({
 
   return (
     <>
-      <DataTable table={table} />
+      <DataTable table={table} longList />
       <ReleaseReviewSheet {...reviewSheetProps} />
     </>
   );
