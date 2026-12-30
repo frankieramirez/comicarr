@@ -13,9 +13,10 @@ Story Arcs domain queries — storyarcs, readlist, weekly, upcoming tables.
 Uses SQLAlchemy Core via the existing db module.
 """
 
-from sqlalchemy import Integer, and_, case, cast, delete, func, or_, select, update
+from sqlalchemy import Integer, and_, case, cast, delete, func, literal_column, or_, select, update
 
 from comicarr.app.core import db
+from comicarr.app.core.tables import DATED_ISSUES
 from comicarr.app.core.tables import annuals as t_annuals
 from comicarr.app.core.tables import comics as t_comics
 from comicarr.app.core.tables import issues as t_issues
@@ -393,7 +394,19 @@ def get_library_releases(start, end, include_downloaded=False):
         .select_from(t_issues.join(t_comics, t_issues.c.ComicID == t_comics.c.ComicID))
         .where(func.substr(t_issues.c.ReleaseDate, 1, 10) >= start)
         .where(func.substr(t_issues.c.ReleaseDate, 1, 10) <= end)
-        .where(t_issues.c.Status.in_(status_list))
         .order_by(t_comics.c.ComicSortName)
     )
-    return db.select_all(stmt)
+    if db.get_dialect() != "sqlite":
+        return db.select_all(stmt.where(t_issues.c.Status.in_(status_list)))
+
+    # Find the week in the issues_release_date index and read only its rows. The end is
+    # the first text after every date that starts with ``end``.
+    rowid = literal_column("issues.rowid")
+    after = end[:-1] + chr(ord(end[-1]) + 1)
+    week = select(rowid).select_from(t_issues).where(DATED_ISSUES)
+    week = week.where(t_issues.c.ReleaseDate >= start, t_issues.c.ReleaseDate < after)
+    # The plus keeps SQLite from looking up each row in an index on Status first.
+    status = literal_column('+issues."Status"')
+    stmt = stmt.where(rowid.in_(week.correlate(None)), status.in_(status_list))
+    # Issues with one sort title came by status and then as stored. Keep that order.
+    return db.select_all(stmt.order_by(t_issues.c.Status, rowid))
