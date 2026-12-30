@@ -108,6 +108,8 @@ is the contract: the timeline's position on the page must not depend on how much
 gone wrong.
 
 - Work queue, not notice board: rows clear only when an operator action moves the item.
+  A failed Usenet download is the exception: it also clears when the issue arrives, and
+  `download_failed_no_other_release` when Comicarr grabs another release.
 - Red + actions live **only** on the band and its triage route; stream rows for the same
   trouble are muted history with **no** actions
   ([Decide how failure, retry and degraded states read in the timeline](https://github.com/frankieramirez/comicarr/issues/432)).

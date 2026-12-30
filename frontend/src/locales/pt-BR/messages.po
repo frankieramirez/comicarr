@@ -2803,8 +2803,8 @@ msgid "Comicarr returned the existing handoff outcome."
 msgstr "O Comicarr retornou o resultado de entrega existente."
 
 #: src/components/settings/DownloadClientsTab.tsx
-msgid "Comicarr skips the failed release and searches again. After three failed releases of one issue it asks you under Needs you."
-msgstr "O Comicarr pula o lançamento que falhou e busca de novo. Depois de três lançamentos com falha de uma edição, ele pergunta a você em “Precisa de você”."
+msgid "Comicarr skips the failed release and searches again. It asks you under Needs you after three failed releases of one issue, or when no other release turns up within a day."
+msgstr "O Comicarr pula o lançamento que falhou e busca de novo. Ele pergunta a você em “Precisa de você” depois de três lançamentos com falha de uma edição, ou quando nenhum outro aparece em um dia."
 
 #: src/components/import/LibraryImportStatus.tsx
 msgid "Comicarr stopped several times while adding this series."
@@ -9498,6 +9498,10 @@ msgstr "o diretório de downloads está inacessível"
 #: src/components/activity/timeline/sentences.ts
 msgid "the download failed"
 msgstr "o download falhou"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the download failed and no other release has turned up yet"
+msgstr "o download falhou e nenhum outro lançamento apareceu ainda"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "the download failed, so Comicarr is searching for another copy"

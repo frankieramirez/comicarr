@@ -1171,3 +1171,34 @@ def stamp_resolution(release_key, status, *, increment_retry=False, conn=None):
         None,
         None,
     )
+
+
+def reopen_failed(release_key, reason, new_reason):
+    """Give a settled failure a new reason, so that a person is asked about it. True when this call did it.
+
+    Only while the row is still that failure: another grab may have taken it over.
+    """
+    when = _now()
+    row = pipeline_journal.c
+    with db.get_engine().begin() as conn:
+        changed = conn.execute(
+            update(pipeline_journal)
+            .where(row.release_key == release_key, row.stage == FAILED)
+            .where(row.fail_reason == reason, row.status == STATUS_RETRIED)
+            .values(fail_reason=new_reason, status=None, updated_date=when)
+        )
+        if not changed.rowcount:
+            return False
+        found = conn.execute(select(pipeline_journal).where(row.release_key == release_key)).one()._mapping
+        narrated = _emit_activity_for_won_transition(
+            FAILED,
+            release_key,
+            {"fail_reason": new_reason},
+            load_payload(found["payload_json"]),
+            prior_rank=None,
+            prior_issueid=found["issueid"],
+            prior_provider=found["provider"],
+            conn=conn,
+        )
+    publish_committed([narrated] if narrated else [])
+    return True
