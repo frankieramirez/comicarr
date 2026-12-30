@@ -43,6 +43,7 @@ REASON_PHRASES = {
     "route_not_restart_safe": "this route can't resume after a restart",
     "download_failed_no_auto_handling": "the download failed",
     "download_failed_several_releases": "three releases of this issue failed to download",
+    "download_failed_no_other_release": "the download failed and no other release has turned up yet",
     "submission_rejected": "the downloader rejected the submission",
     "recovery_attempts_exhausted": "post-processing could not finish after several tries",
     "ddl_interrupted_repeatedly": "Comicarr stopped several times during this direct download",
@@ -90,6 +91,11 @@ CAUSE_COPY = {
         "headline": "Downloaded files matched no issue",
         "hint": "The series, number or year in the file name doesn't fit an issue in the library.",
         "icon": "file",
+    },
+    "download_failed_no_other_release": {
+        "headline": "The download failed and no other release has turned up yet",
+        "hint": "Comicarr keeps searching. You can also pick a release in Interactive Search, or stop wanting the issue.",
+        "icon": "failed",
     },
     "submission_rejected": {"headline": "The downloader rejected these submissions", "icon": "failed"},
     UNTRACEABLE_RECORD: {

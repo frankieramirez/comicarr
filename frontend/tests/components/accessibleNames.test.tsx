@@ -239,6 +239,42 @@ describe("accessible names for unlabeled controls", () => {
     expect(onConfirm).toHaveBeenCalledWith("scan-1", ["4050-2"]);
   });
 
+  it("leaves a scan match that is not certain to the person", async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    renderMinimal(
+      <LibraryScanResults
+        results={[
+          ...scanResults,
+          {
+            ...scanResults[0],
+            series_name: "Thor",
+            match: {
+              ...scanResults[0].match!,
+              comicid: "4050-2",
+              name: "Thor",
+              unsure: true,
+            },
+          },
+        ]}
+        scanId="scan-1"
+        onConfirm={onConfirm}
+        isConfirming={false}
+        type="comic"
+      />,
+    );
+    const [unsure, certain] = screen.getAllByRole("checkbox");
+    expect(unsure.getAttribute("aria-label")).toBe("Select Thor");
+    expect(unsure.getAttribute("aria-checked")).toBe("false");
+    expect(certain.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getAllByText(/^Not certain/)).toHaveLength(1);
+    await user.click(unsure);
+    await user.click(
+      screen.getByRole("button", { name: "Import Selected (2)" }),
+    );
+    expect(onConfirm).toHaveBeenCalledWith("scan-1", ["4050-1", "4050-2"]);
+  });
+
   it("names LibraryScanResults checkboxes and buttons", () => {
     renderMinimal(
       <LibraryScanResults
