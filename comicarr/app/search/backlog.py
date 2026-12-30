@@ -32,7 +32,7 @@ import threading
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import delete, select
 
@@ -41,6 +41,8 @@ from comicarr.app.core.tables import rss_search_seen, search_backlog_state
 
 PASS_RSS_WANTED = "rss_wanted"
 PASS_RSSDB = "rssdb"
+OLDER_TURNS = "older_turns"
+INDEXER_LIMIT = "indexer_limit"
 
 DEFAULT_ITEM_BUDGET = 250
 DEFAULT_SECONDS_BUDGET = 120
@@ -50,6 +52,11 @@ RECENT_RELEASE_DAYS = 14
 # days, but all of them together no more than this many a day.
 OLDER_SEARCH_DAYS = 7
 OLDER_SEARCHES_A_DAY = 100
+# An indexer's daily limit is only known once it is reached, and then the new
+# issues go without. So the older ones start with few searches a day, which
+# double each day. Each limit halves them, and they stay there this many days.
+FIRST_OLDER_SEARCHES_A_DAY = 10
+DAYS_AFTER_LIMIT = 7
 
 _PASS_LOCK = threading.Lock()
 _LOOKUP_MEMO: ContextVar[dict | None] = ContextVar("rss_lookup_memo", default=None)
@@ -77,10 +84,51 @@ def new_issue_cutoff(today: date | None = None) -> str:
     return ((today or date.today()) - timedelta(days=_config_int("SEARCH_TIER_CUTOFF", 14))).isoformat()
 
 
-def older_searches_a_scan(total: int) -> int:
+def is_older_issue(date_added, release_date, first_new_day: str) -> bool:
+    """Whether an issue takes turns. One that was added long before its release is new when it comes out."""
+    return max(str(date_added), str(release_date or "")) < first_new_day
+
+
+def _saved_number(pass_kind: str, column: str, default: float = 0) -> float:
+    try:
+        return float((_load_state(pass_kind) or {}).get(column) or default)
+    except (TypeError, ValueError):
+        return default
+
+
+def older_searches_a_day() -> float:
+    """How many older issues may get a search in a day at the moment."""
+    return min(OLDER_SEARCHES_A_DAY, _saved_number(OLDER_TURNS, "cursor_key", FIRST_OLDER_SEARCHES_A_DAY))
+
+
+def indexer_limit_reached() -> None:
+    """Remember that an indexer refused a search because of its request limit."""
+    _save_state(INDEXER_LIMIT, None, "")
+
+
+def older_turn_is_over(queued_at: str) -> bool:
+    """Whether an indexer reached its limit after the older issues of a scan were queued at *queued_at*."""
+    return _saved_number(INDEXER_LIMIT, "updated_at") > datetime.fromisoformat(queued_at).timestamp()
+
+
+def _adjust_older_searches(total: int) -> None:
+    """Halve the searches of older issues after a limit since the last scan, or let them grow again."""
+    allowed = older_searches_a_day()
+    scanned_at = _saved_number(OLDER_TURNS, "updated_at")
+    limited_at = _saved_number(INDEXER_LIMIT, "updated_at")
+    now = float(_now_iso())
+    if limited_at > scanned_at:
+        allowed = max(1, min(allowed, total / OLDER_SEARCH_DAYS) / 2)
+    elif scanned_at and now - limited_at > DAYS_AFTER_LIMIT * 86400:
+        allowed *= 2 ** min(1, max(0, now - scanned_at) / 86400)
+    _save_state(OLDER_TURNS, str(min(OLDER_SEARCHES_A_DAY, allowed)), "")
+
+
+def older_searches_a_scan(total: int, a_day: float | None = None) -> int:
     """How many of *total* older Wanted issues one scheduled scan searches."""
+    a_day = older_searches_a_day() if a_day is None else a_day
     scan_days = max(1, _config_int("SEARCH_INTERVAL", 1440)) / 1440
-    return min(total, math.ceil(min(total / OLDER_SEARCH_DAYS, OLDER_SEARCHES_A_DAY) * scan_days))
+    return min(total, math.ceil(min(total / OLDER_SEARCH_DAYS, a_day) * scan_days))
 
 
 def older_search_days(total: int) -> int:
@@ -88,7 +136,10 @@ def older_search_days(total: int) -> int:
     if not total:
         return OLDER_SEARCH_DAYS
     scan_days = max(1, _config_int("SEARCH_INTERVAL", 1440)) / 1440
-    return max(1, round(total / older_searches_a_scan(total) * scan_days))
+    # Without a limit lately the slow start is over in a few days, so leave it out.
+    limited = float(_now_iso()) - _saved_number(INDEXER_LIMIT, "updated_at") <= DAYS_AFTER_LIMIT * 86400
+    a_scan = older_searches_a_scan(total, None if limited else OLDER_SEARCHES_A_DAY)
+    return max(1, round(total / a_scan * scan_days))
 
 
 def older_searches_due(commands, already_waiting: int = 0, *, ledger=None) -> list:
@@ -99,7 +150,9 @@ def older_searches_due(commands, already_waiting: int = 0, *, ledger=None) -> li
     """
     from comicarr.app.acquisition.runs import RunLedger
 
-    share = older_searches_a_scan(len(commands) + already_waiting) - already_waiting
+    total = len(commands) + already_waiting
+    _adjust_older_searches(total)
+    share = older_searches_a_scan(total) - already_waiting
     if share <= 0:
         return []
     try:

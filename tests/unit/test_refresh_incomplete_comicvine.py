@@ -252,6 +252,20 @@ def test_a_complete_refresh_keeps_every_status(library):
     assert library.emit.call_args.args[:2] == ("refresh", "succeeded")
 
 
+def test_a_refresh_keeps_the_day_an_issue_was_added(library):
+    """Without it the next daily search takes every old Wanted issue for a new one."""
+    library.add_annuals()
+    with library.engine.begin() as conn:
+        conn.execute(issues.update().values(Status="Wanted", DateAdded="2020-02-03"))
+        conn.execute(annuals.update().values(Status="Wanted", DateAdded="2020-02-03"))
+
+    library.refresh()
+
+    with library.engine.connect() as conn:
+        for table, count in ((issues, 250), (annuals, 2)):
+            assert conn.execute(select(table.c.Status, table.c.DateAdded)).all() == [("Wanted", "2020-02-03")] * count
+
+
 def test_a_refresh_does_not_write_each_issue_on_its_own(library):
     with library.engine.begin() as conn:
         skipped = issues.c.IssueID.like("%5")

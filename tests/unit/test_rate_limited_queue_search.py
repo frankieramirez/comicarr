@@ -14,6 +14,7 @@ session and the clock are fakes.
 """
 
 import threading
+import time
 import types
 from urllib.parse import urlparse
 
@@ -27,9 +28,9 @@ from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import comics, issues, metadata
 from comicarr.app.search import engine as search
-from comicarr.app.search import failures, fast_start, search_history, service
+from comicarr.app.search import backlog, failures, fast_start, search_history, service
 from comicarr.app.search.commands import SearchCommand, enqueue_search_commands
-from comicarr.app.search.queue import FairSearchQueue
+from comicarr.app.search.queue import LATER, FairSearchQueue
 
 RETRY_AFTER = 3600
 EMPTY = b'<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>'
@@ -144,12 +145,12 @@ def world(tmp_path, monkeypatch):
         state.answers = {"%s.example" % name: answer for name, answer in answers.items()}
         monkeypatch.setattr(runtime.current(), "config", Config(list(state.answers)), raising=False)
 
-    def run(run_id, work=None):
+    def run(run_id, work=None, queue_priority="routine"):
         state.calls.clear()
         state.sleeps.clear()
         work = work or _UntilEmpty()
         enqueue_search_commands(
-            [SearchCommand(comicid="900", issueid="i%s" % n) for n in (1, 2, 3)],
+            [SearchCommand(comicid="900", issueid="i%s" % n, queue_priority=queue_priority) for n in (1, 2, 3)],
             run_id=run_id,
             trigger="test",
             scope_type="library",
@@ -260,6 +261,38 @@ def test_a_request_limit_in_the_body_is_a_rate_limit(world, answer):
 
     assert _states(items) == ["blocked"] * 3
     assert {item["reason"] for item in items} == {search.RATE_LIMITED_REASON}
+
+
+@pytest.mark.parametrize(
+    "answer, yields",
+    [
+        (LIMITED, True),
+        ((200, DAILY_LIMIT), True),
+        (_error(500, "Request limit reached"), True),
+        (_error(429, "Too Many Requests"), True),
+        (NOTHING, False),
+        ((503, b""), False),
+        (_error(100, "Incorrect user credentials"), False),
+        (requests.exceptions.ReadTimeout("slow"), False),
+    ],
+)
+def test_older_issues_leave_what_an_indexer_still_answers_to_the_new_ones(world, monkeypatch, answer, yields):
+    """The first of three older issues meets the limit of one indexer. The other indexer still answers."""
+    world.use(one=answer, two=NOTHING)
+    monkeypatch.setattr(backlog, "_now_iso", lambda: str(int(time.time()) + 60))
+
+    items = world.run("older", queue_priority=LATER)
+
+    assert _states(items) == ["no_match"] + (["blocked"] * 2 if yields else ["no_match"] * 2)
+    if yields:
+        assert {item["reason"] for item in items[1:]} == {search.RATE_LIMITED_REASON}
+
+
+def test_new_issues_still_ask_the_other_indexer_after_a_limit(world, monkeypatch):
+    world.use(one=LIMITED, two=NOTHING)
+    monkeypatch.setattr(backlog, "_now_iso", lambda: str(int(time.time()) + 60))
+
+    assert _states(world.run("new")) == ["no_match"] * 3
 
 
 def test_a_request_limit_without_retry_after_does_not_use_up_the_queue(world):

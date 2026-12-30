@@ -1425,8 +1425,106 @@ def test_older_issues_share_a_bounded_number_of_searches(wanted_scan_queue, inte
     from comicarr.app.search import backlog
 
     runtime.current().config.SEARCH_INTERVAL = interval
+    # The page leaves out the days in which the number still grows.
+    assert backlog.older_search_days(total) == days
+    backlog._save_state(backlog.OLDER_TURNS, "100", "")
     assert backlog.older_searches_a_scan(total) == a_scan
     assert backlog.older_search_days(total) == days
+
+
+@pytest.fixture
+def day(monkeypatch):
+    """The day that the backlog's clock shows."""
+    from comicarr.app.search import backlog
+
+    clock = SimpleNamespace(now=0)
+    monkeypatch.setattr(backlog, "_now_iso", lambda: str(int(1_800_000_000 + clock.now * 86400)))
+    return clock
+
+
+def test_older_searches_start_small_and_yield_when_an_indexer_reaches_its_limit(wanted_scan_queue, day):
+    from comicarr.app.search import backlog
+
+    waiting = [SimpleNamespace(entity_type="issue", issueid=str(n)) for n in range(5000)]
+
+    def searched(at):
+        day.now = at
+        return len(backlog.older_searches_due(waiting))
+
+    assert [searched(n) for n in range(6)] == [10, 20, 40, 80, 100, 100]
+    day.now = 5.5
+    backlog.indexer_limit_reached()
+    backlog.indexer_limit_reached()
+    assert [searched(n) for n in range(6, 13)] == [50] * 7
+    # A week without a limit.
+    assert [searched(n) for n in (13, 14)] == [100, 100]
+    for n in range(15, 25):
+        day.now = n - 0.5
+        backlog.indexer_limit_reached()
+        searched(n)
+    # A limit every day never ends the search for older issues.
+    assert searched(25) == 1
+    assert backlog.older_search_days(5000) == 5000
+
+
+def test_scans_or_restarts_close_together_do_not_raise_the_number_sooner(wanted_scan_queue, day):
+    from comicarr.app.search import backlog
+
+    waiting = [SimpleNamespace(entity_type="issue", issueid=str(n)) for n in range(5000)]
+    backlog.older_searches_due(waiting)
+    for n in range(1, 25):
+        day.now = n / 24
+        backlog.older_searches_due(waiting)
+    assert backlog.older_searches_a_day() == pytest.approx(20)
+
+
+def test_a_limit_counts_from_the_searches_a_small_library_really_makes(wanted_scan_queue, day):
+    from comicarr.app.search import backlog
+
+    waiting = [SimpleNamespace(entity_type="issue", issueid=str(n)) for n in range(140)]
+    backlog._save_state(backlog.OLDER_TURNS, "100", "")
+    day.now = 0.5
+    backlog.indexer_limit_reached()
+    day.now = 1
+    assert len(backlog.older_searches_due(waiting)) == 10
+
+
+def test_older_searches_run_when_no_other_search_waits(acquisition_ledger, wanted_scan_queue):
+    _seed_wanted_backlog(7, "older")
+    _seed_wanted_backlog(1, "new")
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.ComicID == "new").values(DateAdded="2026-02-01"))
+    _scan()
+    enqueue_search_command({"issueid": "just-out", "comicid": "older"}, trigger="new_wanted_scan")
+    enqueue_search_command({"issueid": "asked", "comicid": "older"}, trigger="issue_wanted")
+
+    queued = [command["issueid"] for command in _drain(wanted_scan_queue)]
+
+    assert queued == ["asked", "new-0", "just-out", "older-0"]
+
+
+@pytest.mark.parametrize(
+    "added, released, older",
+    [
+        ("2025-12-31", "2025-12-31", True),
+        ("2025-12-31", None, True),
+        ("2025-12-31", "0000-00-00", True),
+        ("2025-10-01", "2026-01-01", False),
+        ("2026-01-01", "1990-01-01", False),
+        (None, "1990-01-01", False),
+    ],
+)
+def test_an_issue_that_was_added_long_before_its_release_is_new_when_it_comes_out(added, released, older):
+    from comicarr.app.search.backlog import is_older_issue
+
+    assert is_older_issue(added, released, "2026-01-01") is older
+
+
+def test_a_scan_searches_every_issue_that_has_just_come_out(acquisition_ledger, wanted_scan_queue):
+    _seed_wanted_backlog(14, "announced")
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().values(DateAdded="2025-10-01", ReleaseDate="2026-01-07"))
+    assert _scan() == 14
 
 
 def test_scheduled_scan_leaves_an_issue_waiting_in_a_search_someone_asked_for(

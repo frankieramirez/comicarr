@@ -22,7 +22,7 @@ from comicarr.app.acquisition.policy import (
 )
 from comicarr.app.core import logger, runtime
 from comicarr.app.search import fast_start
-from comicarr.app.search.queue import INTERACTIVE, RECOVERY, ROUTINE
+from comicarr.app.search.queue import INTERACTIVE, LATER, RECOVERY, ROUTINE
 
 
 class SearchCommandError(ValueError):
@@ -96,7 +96,7 @@ def _entity_type(value: Any) -> str:
 
 def _queue_priority(value: Any) -> str:
     priority = str(value or ROUTINE).strip().lower()
-    if priority not in {INTERACTIVE, ROUTINE, RECOVERY}:
+    if priority not in {INTERACTIVE, ROUTINE, RECOVERY, LATER}:
         raise SearchCommandError("Invalid search queue priority")
     return priority
 
@@ -274,7 +274,9 @@ def enqueue_search_commands(
         replace(
             command,
             run_id=run_id,
-            queue_priority=queue_priority_for_trigger(trigger, manual=command.manual),
+            queue_priority=(
+                LATER if command.queue_priority == LATER else queue_priority_for_trigger(trigger, manual=command.manual)
+            ),
         )
         for command in commands
     ]

@@ -20,6 +20,7 @@ from typing import Any
 INTERACTIVE = "interactive"
 ROUTINE = "routine"
 RECOVERY = "recovery"
+LATER = "later"
 CONTROL = "control"
 
 
@@ -66,7 +67,10 @@ class _RunTurns:
 
 
 class FairSearchQueue(queue.Queue):
-    """Favor operator work without indefinitely starving durable recovery."""
+    """Favor operator work without indefinitely starving durable recovery.
+
+    ``LATER`` is for searches that nobody waits for. They run when nothing else is left.
+    """
 
     def __init__(self, maxsize: int = 0, *, interactive_burst: int = 3):
         self.interactive_burst = max(1, int(interactive_burst))
@@ -78,6 +82,7 @@ class FairSearchQueue(queue.Queue):
             INTERACTIVE: _RunTurns(),
             ROUTINE: deque(),
             RECOVERY: _RunTurns(),
+            LATER: deque(),
             CONTROL: deque(),
         }
         self._interactive_streak = 0
@@ -88,7 +93,7 @@ class FairSearchQueue(queue.Queue):
             return CONTROL
         if isinstance(item, dict):
             value = str(item.get("queue_priority") or ROUTINE).strip().lower()
-            if value in {INTERACTIVE, ROUTINE, RECOVERY}:
+            if value in {INTERACTIVE, ROUTINE, RECOVERY, LATER}:
                 return value
         return ROUTINE
 
@@ -111,7 +116,7 @@ class FairSearchQueue(queue.Queue):
             self._interactive_streak += 1
             self._non_recovery_streak += 1
             return self.queue[INTERACTIVE].popleft()
-        for priority in (ROUTINE, RECOVERY, INTERACTIVE):
+        for priority in (ROUTINE, RECOVERY, INTERACTIVE, LATER):
             if self.queue[priority]:
                 self._interactive_streak = 0
                 if priority == RECOVERY:
