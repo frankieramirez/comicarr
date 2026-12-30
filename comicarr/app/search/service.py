@@ -82,26 +82,23 @@ def find_comic(
         from comicarr.app.manga import mangadex
 
         searchresults = mangadex.search_manga(name, limit=parsed_limit, offset=parsed_offset, sort=sort)
-    elif type_ == "story_arc":
-        searchresults = mb.findComic(
-            name,
-            mode,
-            issue=None,
-            search_type="story_arc",
-            limit=parsed_limit,
-            offset=parsed_offset,
-            sort=sort,
-        )
     else:
-        searchresults = mb.findComic(
-            name,
-            mode,
-            issue=issue,
-            limit=parsed_limit,
-            offset=parsed_offset,
-            sort=sort,
-            content_type=content_type,
-        )
+        story_arc = type_ == "story_arc"
+        try:
+            searchresults = mb.findComic(
+                name,
+                mode,
+                issue=None if story_arc else issue,
+                search_type="story_arc" if story_arc else None,
+                limit=parsed_limit,
+                offset=parsed_offset,
+                sort=sort,
+                content_type=None if story_arc else content_type,
+                strict=True,
+            )
+        except mb.ComicVineError as e:
+            logger.warn("[SEARCH] ComicVine gave no results to show: %s" % (e,))
+            return {"error": mb.search_error_text(e)}
 
     def add_in_library(comic):
         comic["in_library"] = comic.get("haveit") != "No"

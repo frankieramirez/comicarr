@@ -24,6 +24,20 @@ def today():
     return datetime.date.isoformat(datetime.date.today())
 
 
+def current_week(today=None):
+    """Return the Sunday-based week and its year that ``today`` is in, as two strings.
+
+    The days before the first Sunday of a year belong to the last week of the year before.
+    """
+    today = today or datetime.date.today()
+    if today.strftime("%U") == "00":
+        weekday = 0 if today.isoweekday() == 7 else today.isoweekday()
+        sunday = today - datetime.timedelta(days=weekday)
+        return sunday.strftime("%U"), sunday.strftime("%Y")
+
+    return today.strftime("%U"), today.strftime("%Y")
+
+
 def now(format_string=None):
     """Return current datetime as formatted string."""
     if format_string is None:

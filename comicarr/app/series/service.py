@@ -19,7 +19,6 @@ import os
 import re
 import shutil
 import threading
-from collections.abc import Mapping
 
 import sqlalchemy
 
@@ -782,30 +781,10 @@ def resume_comic(ctx, comic_id):
     return {"success": True}
 
 
-def _refresh_queue_contains(comic_id):
-    refresh_queue = runtime.current().refresh_queue
-    mutex = getattr(refresh_queue, "mutex", None)
-    if mutex is not None:
-        with mutex:
-            pending = list(refresh_queue.queue)
-    else:
-        pending = list(getattr(refresh_queue, "queue", ()))
-
-    expected = str(comic_id)
-    for item in pending:
-        if isinstance(item, Mapping):
-            values = {str(key).lower(): value for key, value in item.items()}
-            if str(values.get("comicid")) == expected:
-                return True
-        elif str(item) == expected:
-            return True
-    return False
-
-
 def refresh_comic(ctx, comic_id):
     """Refresh comic metadata in the background."""
     from comicarr.app.series import add as series_add
-    from comicarr.app.series import add_workers
+    from comicarr.app.series import add_workers, watchlist_refresh
 
     id_list = [cid.strip() for cid in comic_id.split(",") if cid.strip()]
 
@@ -820,7 +799,7 @@ def refresh_comic(ctx, comic_id):
         chkdb = series_queries.get_comic_for_refresh(cid)
         if not chkdb:
             notfound.append({"comicid": cid})
-        elif _refresh_queue_contains(cid) or add_workers.is_being_added(cid):
+        elif watchlist_refresh.refresh_is_queued(cid) or add_workers.is_being_added(cid):
             already_added.append({"comicid": cid, "comicname": chkdb["ComicName"]})
         else:
             watch.append(

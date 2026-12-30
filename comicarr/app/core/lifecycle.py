@@ -378,10 +378,6 @@ def initialize(config_file):
 
         initialize_metron_session()
 
-        todaydate = datetime.datetime.today()
-        runtime.current().current_weeknumber = todaydate.strftime("%U")
-        runtime.current().current_year = todaydate.strftime("%Y")
-
         runtime.current().cv_url = "https://comicvine.gamespot.com/api/"
 
         _load_local_imprints()
