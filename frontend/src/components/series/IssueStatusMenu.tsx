@@ -45,6 +45,8 @@ interface IssueStatusMenuProps {
   current?: string | null;
   onSelect: (status: SettableIssueStatus) => void;
   disabled?: boolean;
+  /** A change is being saved: closed for now, but it keeps keyboard focus. */
+  saving?: boolean;
   /** Accessible name for the default badge trigger. */
   label?: string;
   /** Custom trigger element (Base UI `render`); defaults to a clickable badge. */
@@ -60,6 +62,7 @@ export default function IssueStatusMenu({
   current,
   onSelect,
   disabled,
+  saving = false,
   label,
   trigger,
 }: IssueStatusMenuProps) {
@@ -70,15 +73,20 @@ export default function IssueStatusMenu({
   const action = label ?? t`Change status`;
   const name = shown ? t`${shown}, ${action}` : action;
   return (
-    <DropdownMenu>
+    <DropdownMenu
+      onOpenChange={(open, details) => {
+        if (open && saving) details.cancel();
+      }}
+    >
       {trigger ? (
         <DropdownMenuTrigger render={trigger} disabled={disabled} />
       ) : (
         <DropdownMenuTrigger
           disabled={disabled}
+          aria-disabled={saving || undefined}
           aria-label={name}
           title={t`Change status`}
-          className="cursor-pointer rounded-full outline-none transition-shadow focus-visible:ring-1 focus-visible:ring-ring data-disabled:cursor-not-allowed data-disabled:opacity-60"
+          className="cursor-pointer rounded-full outline-none transition-shadow focus-visible:ring-1 focus-visible:ring-ring aria-disabled:cursor-not-allowed aria-disabled:opacity-60 data-disabled:cursor-not-allowed data-disabled:opacity-60"
         >
           <StatusBadge status={current} />
         </DropdownMenuTrigger>
