@@ -166,6 +166,19 @@ def _request_limit_answer(key, provider, retry_after):
     progress.report_provider_failure(provider, "rate_limited", "%s." % cause)
 
 
+def _finds_nothing_any_more(key, known_search, verify, headers):
+    """Whether an indexer has no results any more for a search that had some a moment ago."""
+    pacing.wait(fast_start.next_pause(key, check_the_search_delay(), time.time()))
+    try:
+        r = get_http_session(indexer=True).get(known_search, verify=verify, headers=headers, timeout=30)
+        r.raise_for_status()
+        answer = feedparser.parse(r.content)
+    except requests.exceptions.RequestException as e:
+        logger.fdebug("[NZB-SEARCH] The search could not be repeated: %s" % type(e).__name__)
+        return False
+    return bool(answer.get("version")) and not answer["entries"] and not answer["feed"].get("error")
+
+
 _WANTED_SERIES = select(
     comics.c.ComicName,
     comics.c.ComicName_Filesafe,
@@ -1678,7 +1691,21 @@ def NZB_SEARCH(
                                 nzbprov, "request_error", "The indexer answered with a page instead of search results."
                             )
                         else:
-                            fast_start.answered(indexer_key, tmpprov, returned)
+                            fast_start.answered(indexer_key, tmpprov, returned, findurl)
+                            known_search = None
+                            if not (returned or manual or evaluator.review or prowlarr_protocol):
+                                known_search = fast_start.search_to_repeat(indexer_key)
+                            if known_search:
+                                banned = _finds_nothing_any_more(indexer_key, known_search, verify, headers)
+                                # The next search keeps its distance from this one too.
+                                provider_stat = dict(provider_stat, lastrun=time.time(), hits=provider_stat["hits"] + 1)
+                                is_info["foundc"]["lastrun"] = provider_stat["lastrun"]
+                                last_run_check(write={str(nzbprov): provider_stat})
+                                if banned:
+                                    fast_start.banned(indexer_key, tmpprov)
+                                    is_info["foundc"]["rate_limited"] = True
+                                    verified_matches = "no results"
+                                    break
                         if cmloopit == 0 and not unfiltered_pass_active():
                             from comicarr.app.search.packs import pack_shaped
 

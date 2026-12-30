@@ -19,6 +19,10 @@ limit or an error the search queue also waits, but never longer than until about
 the moment the steady pace would have got this far. So a backlog misses no
 search that a slower start would have made, and does not take longer than at the
 steady pace. A search that a person asked for does not wait.
+
+Some indexers may answer with nothing instead of a limit. After a suspicious run
+of empty answers the last search that had releases is sent once more. When that
+finds nothing either, it counts as a limit.
 """
 
 import math
@@ -42,6 +46,11 @@ HOLD_MARGIN_SECONDS = 600
 # first finds from setting the expectation.
 UNLIKELY = 1e-7
 ASSUMED_EMPTY = 10
+# A fast indexer gets a search that had releases again when so many of its answers in
+# a row were empty that about this many of them should have had some.
+CHECK_AFTER_MISSING = 2
+# Asking during a ban can make it longer, so such an indexer is left alone this long.
+BAN_SECONDS = 3600
 
 HOLD_REASON = "waiting for a search provider that refuses searches or does not answer"
 
@@ -63,6 +72,11 @@ class _Pace:
     known: int = 0
     found: int = 0
     empty: int = 0
+    # How many of those had passed at the last check.
+    checked: int = 0
+    # Whether its last pause was the short one, and the last search it had releases for.
+    fast: bool = False
+    known_search: str | None = None
 
 
 _paces = {}
@@ -95,6 +109,7 @@ def next_pause(key, pause, last_search):
         fast = now >= max(pace.steady_until, _steady_until) and ahead <= (ALLOWANCE - 1) * STEADY_SECONDS
         pace.due = now + ahead + STEADY_SECONDS
         pace.caught_up = max(now, pace.caught_up) + STEADY_SECONDS
+        pace.fast = fast
     return GAP_SECONDS if fast else pause
 
 
@@ -158,7 +173,34 @@ def failed(key, provider):
         limited(key, provider, UNREACHABLE_TTL_SECONDS)
 
 
-def answered(key, provider, releases):
+def search_to_repeat(key):
+    """The search that shows whether an indexer hides a ban behind empty answers, or None when there is no need."""
+    with _lock:
+        pace = _paces.get(key)
+        if pace is None or not pace.known_search or not (pace.fast or time.monotonic() < pace.hold_deadline):
+            return None
+        missing = (pace.empty - pace.checked) * pace.found / (pace.known + ASSUMED_EMPTY)
+        if missing < CHECK_AFTER_MISSING:
+            return None
+        pace.checked = pace.empty
+        return pace.known_search
+
+
+def banned(key, provider):
+    """Treat empty answers that hide a ban like a rate limit."""
+    now = time.monotonic()
+    with _lock:
+        pace = _paces[key]
+        # The next empty answer is checked at once.
+        pace.checked = -pace.known - ASSUMED_EMPTY
+        first = now >= pace.limited_at + STEADY_SECONDS_AFTER_LIMIT
+        longest = max(now, pace.caught_up) + HOLD_MARGIN_SECONDS - now - 1
+        wait = min(BAN_SECONDS, longest) if first else STEADY_SECONDS
+    logger.info("[SEARCH-QUEUE] %s has no results any more for a search that had some." % provider)
+    limited(key, provider, wait)
+
+
+def answered(key, provider, releases, search=None):
     """Count an answer, and restore the steady pace when an indexer suddenly finds nothing any more."""
     with _lock:
         pace = _paces.get(key)
@@ -168,14 +210,15 @@ def answered(key, provider, releases):
         if releases:
             pace.known += pace.empty + 1
             pace.found += 1
-            pace.empty = 0
+            pace.empty = pace.checked = 0
+            pace.known_search = search
             return
         pace.empty += 1
         usual = pace.found / (pace.known + ASSUMED_EMPTY)
         if (1 - usual) ** pace.empty >= UNLIKELY:
             return
         empty = pace.empty
-        pace.known = pace.found = pace.empty = 0
+        pace.known = pace.found = pace.empty = pace.checked = 0
         _slow_down(time.monotonic())
     logger.info("[SEARCH-QUEUE] %s found nothing %s times in a row. Slowing down for a day." % (provider, empty))
 

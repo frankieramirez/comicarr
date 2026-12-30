@@ -420,6 +420,43 @@ def test_an_error_that_the_fast_start_met_costs_no_search(paced, answer):
     assert fast_start._steady_until > paced.clock + 80000
 
 
+@pytest.mark.parametrize("ban", [0, 3000])
+def test_a_ban_with_empty_answers_is_noticed_with_a_search_that_had_releases(paced, monkeypatch, ban):
+    paced.use(one=NOTHING, two=NOTHING)
+    sent = []
+
+    def get(url, **_kwargs):
+        host = urlparse(url).hostname
+        banned = host == "one.example" and paced.clock < 1000 + ban
+        if host == "one.example":
+            sent.append((paced.clock, "known" in url, banned))
+        response = requests.Response()
+        response.status_code, response._content = FOUND_ONE if "known" in url and not banned else NOTHING
+        return response
+
+    monkeypatch.setattr(search, "get_http_session", lambda **_kwargs: types.SimpleNamespace(get=get))
+    key = ("newznab", "https://one.example")
+    for _ in range(60):
+        fast_start.next_pause(key, 60, 0)
+        fast_start.answered(key, "one", 1, "https://one.example/api?t=search&q=known")
+
+    items = paced.run("silent")
+
+    assert _states(items) == ["no_match"] * 3
+    checks = [banned for _at, known, banned in sent if known]
+    times = [at for at, _known, _banned in sent]
+    assert all(later - earlier >= 5 for earlier, later in zip(times, times[1:]))
+    if ban:
+        # The search that noticed it runs again after the ban.
+        assert checks[0] is True
+        assert sum(banned for _at, _known, banned in sent) <= 4
+        assert sum(item["attempt_count"] for item in items) == 4
+    else:
+        assert checks and not any(checks)
+        assert sum(item["attempt_count"] for item in items) == 3
+        assert paced.clock < 1000 + 600
+
+
 def test_an_indexer_that_is_always_down_is_given_up(paced):
     paced.use(one=REFUSED, two=NOTHING)
 
