@@ -77,7 +77,7 @@ def test_rescan_keeps_left_behind_files_and_still_archives_missing_ones(monkeypa
     monkeypatch.setattr(
         folder_rescan.filechecker,
         "FileChecker",
-        lambda **kwargs: SimpleNamespace(listFiles=lambda: {"comiccount": 0, "comiclist": []}),
+        lambda **kwargs: SimpleNamespace(listFiles=lambda: {"comiccount": 0, "comiclist": []}, failed_files=[]),
     )
 
     folder_rescan.force_rescan("18692")
