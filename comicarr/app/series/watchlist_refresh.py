@@ -697,6 +697,9 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                     )
                     if chkstatus["status"] != "complete":
                         return _give_up(calledfrom, ComicID, ComicName, dspyear)
+                    if "series_status" in chkstatus:
+                        # It may have been paused or resumed while ComicVine answered.
+                        pause_status = chkstatus["series_status"] == "Paused"
 
                     icount = db.run_transaction(
                         partial(

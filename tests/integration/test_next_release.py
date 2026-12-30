@@ -25,6 +25,7 @@ from comicarr.app.core import db, pacing, runtime
 from comicarr.app.core.tables import (
     acquisition_run_items,
     acquisition_runs,
+    activity_events,
     annuals,
     comics,
     failed,
@@ -35,11 +36,19 @@ from comicarr.app.core.tables import (
     snatched,
     storyarcs,
 )
-from comicarr.app.downloads import folder_watch, journal, next_release, postprocessing, recovery
+from comicarr.app.downloads import (
+    folder_watch,
+    inflight_sweep,
+    journal,
+    next_release,
+    postprocessing,
+    recovery,
+    sab_reconcile,
+)
 from comicarr.app.search import engine
 from comicarr.app.search.commands import SearchCommand, enqueue_search_command
 from comicarr.app.search.evaluation_handoff import handoff_matches
-from comicarr.app.search.queue import ROUTINE
+from comicarr.app.search.queue import LATER, NEW_ISSUE, ROUTINE
 from tests.fakes import pipeline
 from tests.integration.test_acquisition_pipeline import _isolated_db, _ready_search_route, nzb, sab  # noqa: F401
 
@@ -48,10 +57,11 @@ ONE = "Absolute.Batman.001.2024.Digital.Zone-Empire"
 TWO = "Absolute.Batman.001.2024.Digital.Son.of.Ultron-Empire"
 THREE = "Absolute.Batman.001.2024.Digital.Shan-Empire"
 FOUR = "Absolute.Batman.001.2024.Webrip"
-NEXT, ASK, SEVERAL = (
+NEXT, ASK, SEVERAL, NO_OTHER = (
     "download_failed_next_release",
     "download_failed_no_auto_handling",
     "download_failed_several_releases",
+    "download_failed_no_other_release",
 )
 
 
@@ -142,6 +152,13 @@ def _an_hour_passes(hours=1):
                 acquisition_runs.update()
                 .where(acquisition_runs.c.run_id == row["run_id"])
                 .values(created_at=earlier.isoformat())
+            )
+        for row in conn.execute(select(pipeline_journal)).mappings().all():
+            earlier = datetime.datetime.fromisoformat(row["updated_date"]) - datetime.timedelta(hours=hours)
+            conn.execute(
+                pipeline_journal.update()
+                .where(pipeline_journal.c.release_key == row["release_key"])
+                .values(updated_date=earlier.strftime("%Y-%m-%d %H:%M:%S"))
             )
 
 
@@ -554,3 +571,234 @@ def test_a_failure_is_told_when_the_history_cannot_be_read(fail, monkeypatch):
 
     assert fail(ONE) == (ASK, None)
     assert _needs_you() == [(ASK, ISSUE)]
+
+
+def _a_day_later(hours=25):
+    _an_hour_passes(hours)
+    inflight_sweep.sweep()
+
+
+def _set_status(status):
+    with db.get_engine().begin() as conn:
+        conn.execute(issues.update().values(Status=status))
+
+
+def _import_file(sab):  # noqa: F811
+    pipeline.write_download(sab.local_complete / "comics" / pipeline.RELEASE / pipeline.FILENAME)
+    postprocessing.run({"nzb_name": "Manual Run", "nzb_folder": str(sab.local_complete), "source": "monitor"})
+    assert _status() == "Downloaded"
+
+
+@pytest.mark.parametrize("post_processing", [True, False])
+def test_an_issue_that_no_other_release_turned_up_for_is_told_after_a_day(fail, monkeypatch, post_processing):
+    monkeypatch.setattr(runtime.current().config, "POST_PROCESSING", post_processing, raising=False)
+    fail(ONE)
+    _a_day_later(hours=23)
+    assert _needs_you() == []
+
+    _a_day_later(hours=2)
+
+    assert _needs_you() == [(NO_OTHER, ISSUE)]
+    # The daily search goes on.
+    assert _status() == "Wanted"
+    [first, told] = db.select_all(
+        select(activity_events).where(activity_events.c.reason_code.isnot(None)).order_by(activity_events.c.event_id)
+    )
+    assert (first["reason_code"], first["reason_detail"]) == (NEXT, ONE)
+    assert (told["reason_code"], told["reason_detail"], told["subject_id"]) == (NO_OTHER, ONE, ISSUE)
+
+    assert not journal.reopen_failed(pipeline.release_key(), NEXT, NO_OTHER)
+    updated = journal.read_one(pipeline.release_key())["updated_date"]
+    _a_day_later()
+    assert _needs_you() == [(NO_OTHER, ISSUE)]
+    assert journal.read_one(pipeline.release_key())["updated_date"] < updated
+
+
+def test_nobody_is_asked_twice_about_the_same_failure(fail, monkeypatch):
+    fail(ONE)
+    _a_day_later()
+    _ready_search_route(monkeypatch)
+    request = ResolutionRequest(action="retry", release_keys=(pipeline.release_key(),), actor="operator")
+    assert resolve(SimpleNamespace(config=runtime.current().config), request).success
+    assert _queued_search().skips_hold
+
+    _a_day_later()
+
+    assert _needs_you() == []
+
+
+def test_two_failed_releases_of_one_issue_are_one_entry(fail):
+    fail(ONE)
+    _an_hour_passes()
+    fail(TWO, indexer="Another Indexer")
+
+    for _ in range(2):
+        _a_day_later()
+        assert _needs_you() == [(NO_OTHER, ISSUE)]
+    assert journal.read_one(pipeline.release_key())["fail_reason"] == NO_OTHER
+
+
+@pytest.mark.parametrize("status", ["Snatched", "Skipped", "Archived"])
+def test_the_entry_leaves_when_the_issue_is_no_longer_wanted(fail, status):
+    fail(ONE)
+    _a_day_later()
+    assert _needs_you()
+
+    _set_status(status)
+    inflight_sweep.sweep()
+
+    assert _needs_you() == []
+    _set_status("Wanted")
+    _a_day_later()
+    assert _needs_you() == []
+
+
+def test_an_issue_that_is_being_grabbed_or_is_no_longer_wanted_is_not_told(fail):
+    fail(ONE)
+    _set_status("Skipped")
+    _a_day_later()
+    _set_status("Wanted")
+    journal.record_transition("%s|torrents" % ISSUE, journal.SNATCHED, issueid=ISSUE, downloader_type="qbittorrent")
+    inflight_sweep.sweep()
+
+    assert _needs_you() == []
+
+
+def test_the_next_failure_is_told_again_and_the_file_ends_it(fail, sab):  # noqa: F811
+    fail(ONE)
+    _a_day_later()
+    assert fail(TWO, indexer="Another Indexer")[0] == NEXT
+    _a_day_later()
+    assert _needs_you() == [(NO_OTHER, ISSUE)]
+
+    _import_file(sab)
+
+    assert _needs_you() == []
+
+
+def test_a_restart_between_the_failure_and_its_search_does_not_leave_it_silent(fail, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(next_release, "_search_again", lambda _issue: None)
+        fail(ONE)
+
+    _a_day_later()
+
+    assert _needs_you() == [(NO_OTHER, ISSUE)]
+
+
+def test_a_restart_before_the_failure_is_recorded_does_not_count_it_twice(sab, monkeypatch):  # noqa: F811
+    _set_status("Snatched")
+    key = _sent(ISSUE)
+
+    assert next_release._decide(key, True) == next_release._decide(key, True)
+    assert next_release.close_failed_download(key, client_gave_up=True) == NEXT
+
+    assert next_release._releases_failed(ISSUE) == 1
+
+
+def _auto_search(monkeypatch):
+    monkeypatch.setattr(engine, "search_providers_available", lambda _config: True)
+    engine.searchforissue()
+    queue, found = runtime.current().search_queue, []
+    while not queue.empty():
+        found.append(queue.get_nowait()["queue_priority"])
+    return found
+
+
+def test_a_dead_issue_takes_turns_with_the_older_ones_after_three_days(fail, monkeypatch):
+    today = datetime.date.today().isoformat()
+    fail(ONE)
+    with db.get_engine().begin() as conn:
+        conn.execute(issues.update().values(DateAdded=today, ReleaseDate=today))
+
+    assert _auto_search(monkeypatch) == [NEW_ISSUE]
+    _an_hour_passes(hours=71)
+    assert _auto_search(monkeypatch) == [NEW_ISSUE]
+    _an_hour_passes(hours=2)
+    assert _auto_search(monkeypatch) == [LATER]
+
+    monkeypatch.setattr(runtime.current().config, "RETRY_FAILED_DOWNLOADS", False)
+    assert _auto_search(monkeypatch) == [NEW_ISSUE]
+
+
+def _statuses():
+    return {row["NZBName"]: row["Status"] for row in db.select_all(select(failed))}
+
+
+def test_releases_that_failed_in_an_outage_get_one_more_chance(sab, tmp_path, monkeypatch, fail):  # noqa: F811
+    _many_issues(50)
+    _fifty_fail(sab, tmp_path, monkeypatch, count=5)
+    _an_hour_passes()
+    inflight_sweep.sweep()
+    assert next_release.is_put_aside("many-0", "Example Indexer", "Release.0", "Release.0")
+
+    monkeypatch.setattr(runtime.current().config, "SAB_CLIENT_POST_PROCESSING", False)
+    pipeline.send_to_sab(pipeline.cached_nzb(tmp_path))
+    _import_file(sab)
+    inflight_sweep.sweep()
+
+    assert set(_statuses().values()) == {next_release.FORGIVEN}
+    assert not next_release.is_put_aside("many-0", "Example Indexer", "Release.0", "Release.0")
+    assert next_release._releases_failed("many-0") == 0
+
+    # A second failure is the release's own.
+    while not runtime.current().search_queue.empty():
+        runtime.current().search_queue.get_nowait()
+    _fifty_fail(sab, tmp_path, monkeypatch, count=5)
+    assert set(_statuses().values()) == {next_release.DEAD_TWICE}
+    _an_hour_passes()
+    _add(snatched, IssueID=ISSUE, Status="Post-Processed", DateAdded=journal.now())
+    inflight_sweep.sweep()
+    assert next_release.is_put_aside("many-0", "Example Indexer", "Release.0", "Release.0")
+
+
+def test_an_outage_of_more_than_a_day_is_still_one(sab, tmp_path, monkeypatch):  # noqa: F811
+    _many_issues(50)
+    _fifty_fail(sab, tmp_path, monkeypatch, count=5)
+    _an_hour_passes(hours=30)
+    _fifty_fail(sab, tmp_path, monkeypatch, start=5, count=1)
+
+    assert set(_statuses().values()) == {next_release.SUSPECT}
+
+
+def test_four_dead_releases_are_not_an_outage(sab, tmp_path, monkeypatch):  # noqa: F811
+    _many_issues(50)
+    _fifty_fail(sab, tmp_path, monkeypatch, count=4)
+
+    assert set(_statuses().values()) == {next_release.DEAD}
+
+
+def test_a_clock_that_was_wrong_does_not_stop_the_searches(sab, tmp_path, monkeypatch, fail):  # noqa: F811
+    _many_issues(50)
+    _fifty_fail(sab, tmp_path, monkeypatch, count=5)
+    enqueue_search_command({"issueid": ISSUE, "comicid": pipeline.COMIC_ID}, trigger="issue_wanted")
+    while not runtime.current().search_queue.empty():
+        runtime.current().search_queue.get_nowait()
+    _an_hour_passes(hours=-24 * 200)
+
+    assert fail(ONE)[0] == NEXT
+    assert next_release._releases_failed(ISSUE) == 1
+    _an_hour_passes(hours=-24 * 200)
+    inflight_sweep.sweep()
+    assert (NO_OTHER, ISSUE) in _needs_you()
+
+
+@pytest.mark.parametrize("removed", [True, False])
+def test_late_news_of_the_first_download_does_not_hurt_the_second(sab, tmp_path, monkeypatch, removed):  # noqa: F811
+    """The sweep closed the first failure, and the search sent another release under the same journal row."""
+    monkeypatch.setattr(runtime.current().config, "SAB_CLIENT_POST_PROCESSING", True)
+    monkeypatch.setattr(runtime.current().config, "SAB_REMOVE_FAILED", removed)
+    _response, first = pipeline.send_to_sab(pipeline.cached_nzb(tmp_path, ONE), ONE)
+    sab.fail(list(sab.jobs)[-1])
+    key = pipeline.release_key(ONE)
+    assert sab_reconcile.queue_completed_postprocess(journal.read_one(key))["action"] == "failed"
+    monkeypatch.setattr(pipeline, "INDEXER_ID", "id-of-two")
+    pipeline.send_to_sab(pipeline.cached_nzb(tmp_path, TWO), TWO)
+    second = journal.read_one(key)
+
+    for _ in range(4):
+        pipeline.monitor_sab(first)
+
+    assert journal.read_one(key) == second
+    assert _status() == "Snatched"
+    assert set(_statuses()) == {ONE}

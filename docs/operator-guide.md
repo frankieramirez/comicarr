@@ -62,13 +62,19 @@ release again, also not from another indexer; Interactive Search still offers it
 After three failed releases of one issue it asks you under **Needs you**. The
 count starts again when you press **Retry** or search for the issue yourself.
 
+When no other release has turned up a day after the failure, the issue shows
+under **Needs you** as well, once for each failed release. It stays Wanted and
+Comicarr keeps searching: every day for three days, then in turn with your older
+Wanted issues. The entry goes away by itself when Comicarr finds a release.
+
 It asks you at once, and does not search again, for:
 
 - a release you picked in Interactive Search, and a pack
 - a paused series, or when Auto-Search is off
 - a file that is damaged or cannot be found, and a script that failed
 - every download after five failures in a row within a day, because then the
-  Usenet provider or the disk is the likely cause
+  Usenet provider or the disk is the likely cause. The five releases get one
+  more chance once a Usenet download arrives again.
 
 Switch it off with **Settings → Download clients → Failed downloads**, or
 `RETRY_FAILED_DOWNLOADS` in the config file. `FAILED_DOWNLOAD_HANDLING` and

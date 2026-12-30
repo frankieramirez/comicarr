@@ -2804,8 +2804,8 @@ msgid "Comicarr returned the existing handoff outcome."
 msgstr "Comicarr 返回了现有的交接结果。"
 
 #: src/components/settings/DownloadClientsTab.tsx
-msgid "Comicarr skips the failed release and searches again. After three failed releases of one issue it asks you under Needs you."
-msgstr "Comicarr 会跳过失败的发布并重新搜索。同一期有三个发布下载失败后，会在“需要你处理”中询问你。"
+msgid "Comicarr skips the failed release and searches again. It asks you under Needs you after three failed releases of one issue, or when no other release turns up within a day."
+msgstr "Comicarr 会跳过失败的发布并重新搜索。同一期有三个发布下载失败，或一天内没有出现其他发布时，会在“需要你处理”中询问你。"
 
 #: src/components/import/LibraryImportStatus.tsx
 msgid "Comicarr stopped several times while adding this series."
@@ -9507,6 +9507,10 @@ msgstr "无法访问下载目录"
 #: src/components/activity/timeline/sentences.ts
 msgid "the download failed"
 msgstr "下载失败"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the download failed and no other release has turned up yet"
+msgstr "下载失败，目前还没有出现其他发布"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "the download failed, so Comicarr is searching for another copy"

@@ -114,7 +114,9 @@ def files_have_settled(monkeypatch):
     """The import inbox scan takes the files a test has just written, as if they landed an hour ago."""
     from comicarr.app.imports import arriving
 
-    monkeypatch.setattr(arriving, "time", SimpleNamespace(time=lambda: time.time() + 3600))
+    monkeypatch.setattr(arriving, "time", SimpleNamespace(time=lambda: time.time() + 3600, monotonic=time.monotonic))
+    # The comics of these tests are a few bytes without an end.
+    monkeypatch.setattr(arriving, "UNFINISHED_SECONDS", 0)
 
 
 @pytest.fixture(autouse=True)

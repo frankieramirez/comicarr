@@ -936,7 +936,7 @@ export function DownloadClientsTab({
           type="checkbox"
           checked={Boolean(formData.retry_failed_downloads)}
           onChange={(value) => onChange("retry_failed_downloads", value)}
-          helpText={t`Comicarr skips the failed release and searches again. After three failed releases of one issue it asks you under Needs you.`}
+          helpText={t`Comicarr skips the failed release and searches again. It asks you under Needs you after three failed releases of one issue, or when no other release turns up within a day.`}
         />
       </SettingGroup>
     </div>

@@ -2482,19 +2482,21 @@ def _cdh_manual_review_kwargs(item, nzstat, known_nzb_id, status):
 
 
 def _cdh_row_already_advanced(item, nzstat):
-    """True when this job's journal row is already downloaded or further along.
+    """True when this job's journal row is already downloaded or further along, or has another job by now.
 
     The completed-download sweep and startup recovery can claim a finished job
     (and remove its SAB history, or post-processing can move its file) while the
     live monitor still holds it. The monitor's later "nzb removed" or "file not
     found" then describes work that already happened, not a missing download.
     """
-    from comicarr.app.downloads import journal
+    from comicarr.app.downloads import journal, next_release
 
     rkey = _cdh_resolve_release_key(item, nzstat)
     if not rkey:
         return False
     try:
+        if next_release.is_about_an_earlier_download(rkey, item):
+            return True
         row = journal.read_one(rkey)
     except Exception as e:
         logger.warn("[DOWNLOADS-CDH] could not read journal for %s: %s" % (rkey, type(e).__name__))
