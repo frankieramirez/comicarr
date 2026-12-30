@@ -2,7 +2,7 @@ import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { ph, plural, t } from "@lingui/core/macro";
 import { errorText } from "@/lib/api";
 import { Trans } from "@lingui/react/macro";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { RefreshCw, Search, SlidersHorizontal } from "lucide-react";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -33,9 +33,8 @@ import { useSearchBlockers } from "@/hooks/useAcquisitionHealth";
 import { formatNumber } from "@/lib/intl";
 
 export default function WantedPage() {
-  const { limit, offset, nextPage, prevPage, resetPage } = useServerPage(50, {
-    keepOnBack: true,
-  });
+  const { limit, offset, nextPage, prevPage, resetPage, leaveEmptyPage } =
+    useServerPage(50, { keepOnBack: true });
   const [searchQuery, setSearchQueryState] = useHistoryState("search", "");
   const debouncedSearch = useDebounce(searchQuery, 400);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -71,6 +70,18 @@ export default function WantedPage() {
   );
   const issues = data?.issues || [];
   const pagination = data?.pagination;
+  const total = pagination?.total ?? issues.length;
+  // The rows of the last page can be found or skipped while it is open, or
+  // before Back returns to it. A filter that Back restores arrives later than
+  // the page, so until then the total is that of another list.
+  const isPastTheEnd =
+    offset > 0 &&
+    data !== undefined &&
+    offset >= total &&
+    debouncedSearch === searchQuery;
+  useEffect(() => {
+    if (isPastTheEnd) leaveEmptyPage(total);
+  }, [isPastTheEnd, leaveEmptyPage, total]);
 
   const forceSearch = useForceSearch();
   const { pausedReason } = useSearchBlockers();
@@ -213,7 +224,6 @@ export default function WantedPage() {
     }
   };
 
-  const total = pagination?.total ?? issues.length;
   const isFiltering = Boolean(debouncedSearch.trim());
   const matchCount = isFiltering ? total : null;
 
@@ -331,7 +341,7 @@ export default function WantedPage() {
       {/* Body column — the table owns the scrolling inside it. */}
       {view === "issue" && (
         <div className="flex-1 min-h-0 flex flex-col">
-          {isLoading && (
+          {(isLoading || isPastTheEnd) && (
             <div className="px-8 py-4 space-y-2">
               <Skeleton className="h-14" />
               <Skeleton className="h-14" />
@@ -350,7 +360,7 @@ export default function WantedPage() {
             </div>
           )}
 
-          {!isLoading && !error && (
+          {!isLoading && !isPastTheEnd && !error && (
             <WantedTable
               table={table}
               pagination={pagination}

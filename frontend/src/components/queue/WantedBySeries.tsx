@@ -303,6 +303,11 @@ export default function WantedBySeries({
   const keepScroll = useHistoryScroll("list", !query.isPending);
   const counts = data?.counts;
   const pagination = data?.pagination;
+  // Back can return to a page whose series are no longer wanted.
+  if (pagination && offset > 0 && offset >= pagination.total) {
+    const pages = Math.ceil(pagination.total / PAGE_SIZE);
+    setOffset(Math.max(0, pages - 1) * PAGE_SIZE);
+  }
   const allIssues = state === "all" ? data?.counts.all : undefined;
   const allSeries = state === "all" ? data?.pagination.total : undefined;
   useEffect(() => {
