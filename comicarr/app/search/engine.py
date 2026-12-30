@@ -2379,6 +2379,7 @@ def searchforissue(
                 first_new_day = new_issue_cutoff()
                 older_commands = []
                 older_waiting = 0
+                no_release = next_release.without_a_release_for_days()
                 waiting = set()
                 already_waiting = 0
                 if rsschecker is None and acquisition_run_id is None:
@@ -2542,7 +2543,9 @@ def searchforissue(
                             DateAdded = result["DateAdded"]
 
                         if rsschecker is None:
-                            older = acquisition_run_id is None and is_older_issue(DateAdded, StoreDate, first_new_day)
+                            older = acquisition_run_id is None and (
+                                result["IssueID"] in no_release or is_older_issue(DateAdded, StoreDate, first_new_day)
+                            )
                             logger.fdebug(
                                 "[%s] %s #%s [ComicID:%s / IssueiD: %s][%s, new since %s]"
                                 % (
