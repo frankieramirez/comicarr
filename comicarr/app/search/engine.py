@@ -32,6 +32,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from contextlib import contextmanager
+from dataclasses import replace
 from email.utils import parsedate_to_datetime
 from operator import itemgetter
 from threading import Lock
@@ -78,7 +79,10 @@ from comicarr.app.search import service as search_service
 from comicarr.app.search.backlog import (
     PASS_RSS_WANTED,
     PassBudget,
+    indexer_limit_reached,
+    is_older_issue,
     is_recent_release,
+    left_to_new_issues,
     new_issue_cutoff,
     older_searches_due,
     release_pass,
@@ -88,6 +92,7 @@ from comicarr.app.search.evaluation import EvaluationSession
 from comicarr.app.search.evaluation_handoff import handoff_matches
 from comicarr.app.search.health import search_providers_available
 from comicarr.app.search.provider_config import provider_enabled, split_newznab_category_field
+from comicarr.app.search.queue import LATER, NEW_ISSUE
 from comicarr.app.series import service as series_service
 
 _indexer_cooldowns = {}
@@ -151,6 +156,9 @@ def _cool_down_indexer(key, provider, retry_after, cause="HTTP 429"):
     progress.report_provider_failure(
         provider, "rate_limited", "%s; provider cooldown for %.0f seconds." % (cause, seconds)
     )
+    if not value or seconds > 3600:
+        # An indexer that answers again within the hour has no day to save requests for.
+        indexer_limit_reached(key)
     fast_start.limited(key, provider, seconds)
 
 
@@ -164,6 +172,7 @@ def _request_limit_answer(key, provider, retry_after):
     # the rest of the queue, unsearched, before a daily limit resets.
     logger.warn("[PROVIDER-SEARCH-DELAY][%s] Rate limited (%s)." % (provider, cause))
     progress.report_provider_failure(provider, "rate_limited", "%s." % cause)
+    indexer_limit_reached(key)
 
 
 def _finds_nothing_any_more(key, known_search, verify, headers):
@@ -286,6 +295,18 @@ _no_retry_http_session = None
 _UNFILTERED_SERIES_PASS = contextvars.ContextVar("unfiltered_series_pass", default=False)
 
 _ONLY_PROVIDER = contextvars.ContextVar("only_provider", default=None)
+
+_FOR_OLDER_ISSUE = contextvars.ContextVar("search_for_older_issue", default=False)
+
+
+@contextmanager
+def older_issue_search():
+    """Skip an indexer that reached its limit lately: what it still answers is for the new issues."""
+    token = _FOR_OLDER_ISSUE.set(True)
+    try:
+        yield
+    finally:
+        _FOR_OLDER_ISSUE.reset(token)
 
 
 @contextmanager
@@ -1273,6 +1294,10 @@ def NZB_SEARCH(
         if indexer_key is not None and _indexer_cooling_down(indexer_key, tmpprov):
             foundc["rate_limited"] = True
             return foundc
+        if indexer_key is not None and _FOR_OLDER_ISSUE.get() and left_to_new_issues(indexer_key):
+            logger.fdebug("[NZB-SEARCH] Leaving %s to new issues: it reached its request limit lately" % tmpprov)
+            foundc["rate_limited"] = True
+            return foundc
         if indexer_key is not None:
             remembered = search_failures.unreachable(indexer_key[1])
             if remembered is not None:
@@ -1663,6 +1688,7 @@ def NZB_SEARCH(
                             if verified_matches["feed"]["error"]["code"] == "910":
                                 logger.warn("DAILY API limit reached. Disabling %s" % tmpprov)
                                 search_service.disable_provider(tmpprov, "API Limit reached")
+                                indexer_limit_reached(indexer_key)
                                 is_info["foundc"]["rate_limited"] = True
                                 verified_matches = "no results"
                                 is_info["foundc"]["status"] = False
@@ -2469,7 +2495,7 @@ def searchforissue(
                             DateAdded = result["DateAdded"]
 
                         if rsschecker is None:
-                            older = acquisition_run_id is None and DateAdded < first_new_day
+                            older = acquisition_run_id is None and is_older_issue(DateAdded, StoreDate, first_new_day)
                             logger.fdebug(
                                 "[%s] %s #%s [ComicID:%s / IssueiD: %s][%s, new since %s]"
                                 % (
@@ -2501,6 +2527,8 @@ def searchforissue(
                                 already_waiting += 1
                                 older_waiting += older
                             else:
+                                if acquisition_run_id is None and is_recent_release({"StoreDate": StoreDate}):
+                                    command = replace(command, queue_priority=NEW_ISSUE)
                                 (older_commands if older else run_commands).append(command)
                             continue
                         else:
@@ -2566,12 +2594,12 @@ def searchforissue(
                         continue
 
                 if older_commands:
-                    # Behind the new ones, which must not wait for them.
+                    # Behind every other search, which must not wait for them.
                     turn = older_searches_due(older_commands, older_waiting)
                     logger.info(
                         "%s of %s older Wanted item(s) get a search this time" % (len(turn), len(older_commands))
                     )
-                    run_commands += turn
+                    run_commands += [replace(command, queue_priority=LATER) for command in turn]
                 if run_commands:
                     refused = _queue_run_commands(
                         run_commands, acquisition_run_id or str(uuid.uuid4()), acquisition_trigger

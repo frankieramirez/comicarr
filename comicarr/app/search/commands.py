@@ -22,7 +22,7 @@ from comicarr.app.acquisition.policy import (
 )
 from comicarr.app.core import logger, runtime
 from comicarr.app.search import fast_start
-from comicarr.app.search.queue import INTERACTIVE, RECOVERY, ROUTINE
+from comicarr.app.search.queue import INTERACTIVE, LATER, NEW_ISSUE, RECOVERY, ROUTINE
 
 
 class SearchCommandError(ValueError):
@@ -96,7 +96,7 @@ def _entity_type(value: Any) -> str:
 
 def _queue_priority(value: Any) -> str:
     priority = str(value or ROUTINE).strip().lower()
-    if priority not in {INTERACTIVE, ROUTINE, RECOVERY}:
+    if priority not in {INTERACTIVE, NEW_ISSUE, ROUTINE, RECOVERY, LATER}:
         raise SearchCommandError("Invalid search queue priority")
     return priority
 
@@ -274,7 +274,11 @@ def enqueue_search_commands(
         replace(
             command,
             run_id=run_id,
-            queue_priority=queue_priority_for_trigger(trigger, manual=command.manual),
+            queue_priority=(
+                command.queue_priority
+                if command.queue_priority in (LATER, NEW_ISSUE)
+                else queue_priority_for_trigger(trigger, manual=command.manual)
+            ),
         )
         for command in commands
     ]
@@ -496,7 +500,7 @@ def _recovery_command(item):
     command = SearchCommand.from_mapping(
         {**(item["payload"] or {}), "run_id": item["run_id"], "entity_type": item["entity_type"]}
     )
-    return replace(command, queue_priority=RECOVERY)
+    return replace(command, queue_priority=LATER if item["queue_priority"] == LATER else RECOVERY)
 
 
 def _waiting_command(item):
@@ -530,7 +534,7 @@ def _replay_waiting(waiting, work_queue, ledger, maintenance):
             entity_id=items[0]["run_id"],
         ) as lease:
             controller.assert_lease_current(lease)
-            ledger.hand_off_recoveries(items, RECOVERY)
+            ledger.hand_off_recoveries(items, RECOVERY, unless=LATER)
             recorded = True
             for _item, command in waiting:
                 work_queue.put(command.to_mapping())
