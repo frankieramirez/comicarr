@@ -149,3 +149,30 @@ def test_mirror_order_comes_before_hd_quality(tmp_path, monkeypatch):
 
     assert result == {"success": True}
     assert [link["links"] for link in queued] == ["https://mega.example/file"]
+
+
+@pytest.mark.parametrize(
+    "extra, expected",
+    [
+        pytest.param(
+            '<a href="https://pixeldrain.example/file">Pixeldrain</a>', "https://mega.example/file", id="link"
+        ),
+        pytest.param("<span>Soon</span>", "https://mega.example/file", id="no-link"),
+    ],
+)
+def test_a_button_without_a_title_does_not_end_the_grab(tmp_path, monkeypatch, extra, expected):
+    plain = '<p style="text-align: center;"><div class="aio-pulse">%s</div></p>' % extra
+
+    result, queued = _parse(tmp_path, monkeypatch, INFO + plain + MEGA, ["mega", "pixeldrain", "mediafire", "main"])
+
+    assert result == {"success": True}
+    assert [link["links"] for link in queued] == [expected]
+
+
+def test_a_button_without_a_title_is_read_by_its_text(tmp_path, monkeypatch):
+    plain = '<p style="text-align: center;"><div class="aio-pulse"><a href="https://getcomics.org/dls/main">Download Now</a></div></p>'
+
+    result, queued = _parse(tmp_path, monkeypatch, INFO + plain, ["main", "mega", "mediafire", "pixeldrain"])
+
+    assert result == {"success": True}
+    assert [link["links"] for link in queued] == ["https://getcomics.org/dls/main"]

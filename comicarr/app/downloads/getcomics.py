@@ -288,6 +288,8 @@ class GC(object):
             return
         # Read all of it first: a page that breaks off must not replace a saved one.
         page = t.content
+        # Startup makes this folder only when direct downloads are on by then.
+        os.makedirs(os.path.dirname(title), exist_ok=True)
         with open(title + ".html", "wb") as f:
             f.write(page)
 
@@ -439,6 +441,7 @@ class GC(object):
             needle_style = "text-align: center;"
             option_find = f.find("p", {"style": needle_style})
             i = 0
+            size = None
             if option_find is None:
                 excerpt = f.find("p", class_="post-excerpt")
                 if excerpt is not None and needle_style in excerpt.text:
@@ -483,7 +486,7 @@ class GC(object):
                     "title": title,
                     "pubdate": datetime.datetime.fromtimestamp(float(datestamp)).strftime("%a, %d %b %Y %H:%M:%S"),
                     "filename": filename,
-                    "size": re.sub(" ", "", size).strip(),
+                    "size": re.sub(" ", "", size).strip() if size else None,
                     "pack": pack,
                     "series": series,
                     "gc_booktype": gc_booktype,
@@ -613,15 +616,16 @@ class GC(object):
                         i += 1
 
             else:
-                lk = f.find("a")
-                if looped_thru_once is False and lk["title"] == "Read Online":
+                lk = f.find("a", href=True)
+                button = (lk.get("title") or lk.get_text(" ", strip=True)) if lk else ""
+                if looped_thru_once is False and button == "Read Online":
                     valid_links[multiple_links].update({"links": gather_links})
                     looped_thru_once = True
                     gather_links = []
                     i = 0
                     series = None
                 else:
-                    t_site = re.sub("link", "", lk["title"].lower()).strip()
+                    t_site = re.sub("link", "", button.lower()).strip()
                     ltf = False
                     if link_type_failure is not None:
                         if [
@@ -637,7 +641,7 @@ class GC(object):
                             )
                             ltf = True
 
-                    if not ltf:
+                    if lk and not ltf:
                         if "sh.st" not in lk["href"]:
                             gather_links.append(
                                 {

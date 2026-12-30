@@ -81,6 +81,11 @@ raises it when selection is requested. Failed batches do not publish partial
 review results. GetComics review retains structured errors and continues, as
 the previous collect-all path did.
 
+An automatic search sets accepted torrents aside whose indexer says "0 seeders"
+(`EvaluationSession.without_unshared`). It offers them for handoff when no
+provider had anything else. The verdict is not affected, and a missing number
+counts as unknown.
+
 Pack membership currently registers queue-suppression claims during evaluation,
 before handoff. The private adapter preserves that timing, but leaves the claims
 of a pack that is already queued for download. Moving claims to

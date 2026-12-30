@@ -14,6 +14,7 @@ calls the rescan after add, so volume files must go through the manga parser.
 """
 
 import os
+import re
 
 from sqlalchemy import select
 
@@ -26,6 +27,8 @@ from comicarr.app.manga.acquisition import comicvine_volume_number
 from comicarr.app.manga.parse import folder_context, parse_in_series_context
 
 MANGA_EXTENSIONS = COMIC_EXTENSIONS
+
+_ENDS_IN_VOLUME = re.compile(r"(?<![^\W_])vol(?:ume)?\.?$", re.IGNORECASE)
 
 
 def list_manga_files(directory):
@@ -127,6 +130,13 @@ def mark_parsed_files_downloaded(comic_id, files, *, directory=None):
             except (TypeError, ValueError):
                 pass
 
+    # "Example Vol. 2" reads as the number 2. A file that was imported as volume 2 stays that volume.
+    imported = {
+        row["Location"]: row["VolumeNumber"]
+        for row in manga_volumes.volume_rows(comic_id)
+        if row["Location"] and row["Status"] in manga_volumes.COVERING
+    }
+
     count = 0
     volume_files = {}
     volume_paths = {}
@@ -136,6 +146,13 @@ def mark_parsed_files_downloaded(comic_id, files, *, directory=None):
         filename = os.path.basename(filepath)
         chapter_number = parsed.get("chapter_number")
         volume_number = normalize_volume_number(parsed.get("volume_number"))
+        if (
+            volume_number is None
+            and filename in imported
+            and imported[filename] == normalize_volume_number(chapter_number)
+            and _ENDS_IN_VOLUME.search(parsed.get("series_name") or "")
+        ):
+            chapter_number, volume_number = None, imported[filename]
         if is_volume_target(chapter_number, volume_number):
             volume_files.setdefault(volume_number, filename)
             volume_paths.setdefault(volume_number, []).append(filepath)

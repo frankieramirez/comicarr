@@ -155,6 +155,10 @@ All eight stages have landed:
    from the payload alone: at `post_processing` it copies from the library
    file, at `moved` it only records `arc_destination`. The download is never
    re-processed for it.
+   The library copy itself is claimed with its `library_file` and
+   `library_size` just before the move. When a restart cut the run off after
+   the move, `recover` records that file for its issue (`record_placed_file`):
+   the download is gone, and a rescan may not read the issue from its name.
 7. Orchestration (landed). `comicarr/process.py` is deleted. The retry loop
    is `_post_process` in `app/downloads/postprocessing.py`: the folder is
    processed, a failed download goes to `FailedProcessor` unchanged, and a
