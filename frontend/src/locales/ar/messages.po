@@ -4400,6 +4400,10 @@ msgstr "اعثر على الفجوات"
 msgid "Finish setting up"
 msgstr "أكمل الإعداد"
 
+#: src/lib/healthBand.ts
+msgid "Finished torrents are not imported: no completed downloads folder is set"
+msgstr "لا تُستورد التورنتات المكتملة: لم يُضبط مجلد التنزيلات المكتملة"
+
 #: src/lib/healthRows.ts
 msgid "Finished, nothing to report"
 msgstr "انتهى، لا شيء للإبلاغ عنه"
@@ -8759,6 +8763,10 @@ msgstr "إرسال إصدارات التورنت إلى {client}"
 msgid "Send Usenet releases to {client}"
 msgstr "إرسال إصدارات Usenet إلى {client}"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "sent to a watch folder, where Comicarr can't follow it"
+msgstr "أُرسل إلى مجلد مراقبة، حيث لا يستطيع Comicarr متابعته"
+
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "series"
 msgstr "سلسلة"
@@ -9657,6 +9665,18 @@ msgid "the torrent client no longer has this torrent"
 msgstr "لم يعد هذا التورنت موجودًا في عميل التورنت"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the torrent client no longer has this torrent, and it was never imported"
+msgstr "لم يعد هذا التورنت موجودًا في عميل التورنت، ولم يُستورد قط"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent client reports an error for this torrent"
+msgstr "يبلّغ عميل التورنت عن خطأ في هذا التورنت"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent stopped moving, maybe because nobody shares it any more"
+msgstr "توقف التورنت عن التقدم، ربما لأن لا أحد يشاركه بعد الآن"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
 msgstr "قيمة التجزئة (hash) للتورنت غير صالحة"
 
@@ -9748,10 +9768,6 @@ msgstr "يأتي هذا الإصدار من MangaUpdates، لذا يبحث Comic
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "This repair owns the fence; wait for durable progress before another action."
 msgstr "هذا الإصلاح يملك قفل الكتابة؛ انتظر تقدمًا دائمًا قبل أي إجراء آخر."
-
-#: src/components/activity/timeline/sentences.ts
-msgid "this route can't resume after a restart"
-msgstr "لا يمكن لهذا المسار الاستئناف بعد إعادة التشغيل"
 
 #: src/components/ErrorBoundary.tsx
 msgid "This screen needs a fresh start."

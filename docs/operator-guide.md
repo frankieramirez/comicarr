@@ -54,6 +54,28 @@ complete-series releases such as `Solo Leveling (2021-2026) (Digital)` and
 treats them as covering every issue you do not already have, leaving out any
 issue published after the pack's own year span.
 
+## Torrents that do not arrive
+
+Finished torrents are imported from **Settings → Download clients → Completed
+downloads folder**. Without one, or when your client saves somewhere else,
+nothing is imported. The dashboard says so when no folder is set.
+
+Comicarr asks you under **Needs you** when a torrent:
+
+- finished six hours ago and was not imported
+- was removed from the client six hours ago and never imported
+- has an error in the client for an hour
+- got no further for twelve hours, a day or more after it was sent; a queued or
+  paused torrent does not count
+
+The last two need qBittorrent, Transmission or Deluge. rTorrent and uTorrent do
+not say it.
+
+Comicarr changes nothing in the client and does not search again by itself. If
+the comic arrives after all, the entry goes away. **Retry** looks for another
+release, and leaves the stuck one alone for a week. A torrent sent to a watch
+folder is shown when the issue has not arrived after a day.
+
 ## Failed Usenet downloads
 
 When SABnzbd or NZBGet gives up on a download, Comicarr puts that release aside

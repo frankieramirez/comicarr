@@ -4400,6 +4400,10 @@ msgstr "Trouver les manques"
 msgid "Finish setting up"
 msgstr "Terminer la configuration"
 
+#: src/lib/healthBand.ts
+msgid "Finished torrents are not imported: no completed downloads folder is set"
+msgstr "Les torrents terminés ne sont pas importés : aucun dossier des téléchargements terminés n’est défini"
+
 #: src/lib/healthRows.ts
 msgid "Finished, nothing to report"
 msgstr "Terminé, rien à signaler"
@@ -8759,6 +8763,10 @@ msgstr "Envoyer les sorties torrent vers {client}"
 msgid "Send Usenet releases to {client}"
 msgstr "Envoyer les sorties Usenet vers {client}"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "sent to a watch folder, where Comicarr can't follow it"
+msgstr "envoyé dans un dossier surveillé, où Comicarr ne peut pas le suivre"
+
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "series"
 msgstr "série"
@@ -9657,6 +9665,18 @@ msgid "the torrent client no longer has this torrent"
 msgstr "le client torrent n’a plus ce torrent"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the torrent client no longer has this torrent, and it was never imported"
+msgstr "le client torrent n’a plus ce torrent, et il n’a jamais été importé"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent client reports an error for this torrent"
+msgstr "le client torrent signale une erreur pour ce torrent"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent stopped moving, maybe because nobody shares it any more"
+msgstr "le torrent n’avance plus, peut-être parce que plus personne ne le partage"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
 msgstr "le hash du torrent n’est pas valide"
 
@@ -9748,10 +9768,6 @@ msgstr "Cette sortie vient de MangaUpdates : Comicarr cherche donc la même sér
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "This repair owns the fence; wait for durable progress before another action."
 msgstr "Cette réparation détient le verrou ; attendez une progression persistante avant toute autre action."
-
-#: src/components/activity/timeline/sentences.ts
-msgid "this route can't resume after a restart"
-msgstr "cette route ne peut pas reprendre après un redémarrage"
 
 #: src/components/ErrorBoundary.tsx
 msgid "This screen needs a fresh start."

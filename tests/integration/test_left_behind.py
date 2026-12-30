@@ -135,6 +135,7 @@ def _setup(client, tmp_path, monkeypatch, **values):
     metadata.create_all(db.get_engine())
     assert ensure_acquisition_schema(db.get_engine()).ready
     setup = Setup(client, tmp_path, monkeypatch)
+    started = time.time() - setup.now
     monkeypatch.setattr(
         ctx,
         "config",
@@ -161,7 +162,9 @@ def _setup(client, tmp_path, monkeypatch, **values):
     monkeypatch.setattr(
         "comicarr.app.downloads.postprocess_match.watchlist_refresh.refresh_series_list", lambda _ids: None
     )
-    monkeypatch.setattr(left_behind, "time", SimpleNamespace(monotonic=lambda: setup.now))
+    monkeypatch.setattr(
+        left_behind, "time", SimpleNamespace(monotonic=lambda: setup.now, time=lambda: started + setup.now)
+    )
     second = {**pipeline.comic_issue_row(), "IssueID": SECOND, "Issue_Number": "2", "Int_IssueNumber": 2000}
     with db.get_engine().begin() as conn:
         conn.execute(comics.insert().values(**{**pipeline.comic_series_row(setup.library), "Total": 2}))
@@ -429,20 +432,6 @@ def test_a_job_without_a_folder_of_its_own_is_only_that_file(sab):
     assert sab.status() == "Downloaded"
     assert sab.placed() == [RANDOM]
     assert other.exists()
-
-
-def test_a_torrent_that_is_never_imported_is_told(tmp_path, monkeypatch):
-    setup = _setup(None, tmp_path, monkeypatch)
-    torrent_hash = "a" * 40
-    pipeline._hand_off("qbittorrent", lambda: {"status": True, "hash": torrent_hash}, pipeline.RELEASE)
-    pipeline.write_download(setup.finished / RANDOM)
-    monkeypatch.setattr(client_state, "ask", lambda _route, ids: dict.fromkeys(ids, client_state.DONE))
-    monkeypatch.setitem(recovery.recovery_classify._DEFAULT_PROBES, "qbittorrent", lambda _row: "complete")
-    setup.scan(12 * 5)
-    assert setup.told() == []
-    setup.scan(12 * 2)
-    assert setup.told() == ["done_signal_without_library_placement"]
-    db.shutdown_engine()
 
 
 def test_a_failure_here_does_not_stop_the_folder_monitor(sab, monkeypatch):

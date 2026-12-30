@@ -88,6 +88,27 @@ describe("HealthBand", () => {
     expect(screen.getByText("2 of 2 indexers responding")).toBeTruthy();
   });
 
+  it("says when finished torrents would never be imported", async () => {
+    const torrent = { enabled: true, ready: true, downstream: "qbittorrent" };
+    installHealth({
+      ...healthyPayload,
+      routes: { torrent: { ...torrent, imports_finished: false } },
+    });
+    installConfig(1440);
+
+    renderMinimal(<HealthBand />);
+
+    expect((await band()).getAttribute("data-tone")).toBe("degraded");
+    expect(
+      screen.getByText(/^Finished torrents are not imported: no completed/),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: "open download clients" })
+        .getAttribute("href"),
+    ).toBe("/settings?section=clients");
+  });
+
   it("links a blocked route to where it is fixed", async () => {
     installHealth({
       ...healthyPayload,

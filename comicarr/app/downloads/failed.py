@@ -33,6 +33,10 @@ FAIL_REASON_RESEARCHING = "download_failed_researching"
 FAIL_REASON_NO_AUTO_HANDLING = "download_failed_no_auto_handling"
 FAIL_REASON_NEXT_RELEASE = "download_failed_next_release"
 FAIL_REASON_SEVERAL_RELEASES = "download_failed_several_releases"
+FAIL_REASON_TORRENT_ERROR = "torrent_error"
+FAIL_REASON_TORRENT_STILL = "torrent_no_progress"
+FAIL_REASON_TORRENT_REMOVED = "torrent_removed"
+FAIL_REASONS_TORRENT = (FAIL_REASON_TORRENT_ERROR, FAIL_REASON_TORRENT_STILL, FAIL_REASON_TORRENT_REMOVED)
 
 STATUS_RETRIED = "retried"
 

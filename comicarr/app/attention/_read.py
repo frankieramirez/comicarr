@@ -9,6 +9,8 @@
 
 """Private persistence implementation for the Needs attention read interface."""
 
+import datetime
+
 from sqlalchemy import and_, or_, select, union
 
 from comicarr.app.attention._grouping import build_groups
@@ -17,6 +19,10 @@ from comicarr.app.attention.contracts import AttentionView, Scope
 from comicarr.app.core import db
 from comicarr.app.core.tables import annuals, issues, pipeline_journal
 from comicarr.app.downloads.journal import RESOLVED_STATUSES
+
+# A grab in a watch folder is recorded for a person at once, as no client answers for it (ADR-0002).
+# Most are imported within hours, so it is shown when that did not happen.
+_WATCH_FOLDER_WAIT = datetime.timedelta(hours=24)
 
 SCOPE_TYPES = frozenset({"issue", "annual", "series"})
 
@@ -39,13 +45,21 @@ def _normalize_scope(scope):
 
 def unresolved_condition():
     """Return the canonical admission predicate for unresolved obligations."""
+    waited = (datetime.datetime.now() - _WATCH_FOLDER_WAIT).strftime("%Y-%m-%d %H:%M:%S")
+    reason, updated = pipeline_journal.c.fail_reason, pipeline_journal.c.updated_date
     return and_(
         pipeline_journal.c.stage.in_(TROUBLE_STAGES),
         or_(
             pipeline_journal.c.status.is_(None),
             pipeline_journal.c.status.notin_(RESOLVED_STATUSES),
         ),
-        actionable_reason_condition(pipeline_journal.c.fail_reason),
+        actionable_reason_condition(reason),
+        or_(
+            reason.is_(None),
+            reason.not_like("route_not_restart_safe%"),
+            updated.is_(None),
+            updated <= waited,
+        ),
     )
 
 
