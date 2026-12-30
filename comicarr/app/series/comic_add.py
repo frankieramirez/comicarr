@@ -32,11 +32,9 @@ from comicarr.app.common import configured as configured
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common import series_kind
 from comicarr.app.common import strings as common_strings
-from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues
 from comicarr.app.core.workers import start_background_thread
-from comicarr.app.downloads import snatch_record
 from comicarr.app.library import directories, filechecker, filers, moveit
 from comicarr.app.manga import add as manga_add
 from comicarr.app.metadata import cv, series_metadata
@@ -1372,182 +1370,17 @@ def update_issue_data(
             issdate = str(firstval["Issue_Date"])
             storedate = str(firstval["Store_Date"])
             digitaldate = str(firstval["Digital_Date"])
-            int_issnum = None
-            if issnum.isdigit():
-                int_issnum = int(issnum) * 1000
-            else:
-                if "a.i." in issnum.lower() or "ai" in issnum.lower():
-                    issnum = re.sub(r"\.", "", issnum)
-                if "au" in issnum.lower():
-                    int_issnum = (int(issnum[:-2]) * 1000) + ord("a") + ord("u")
-                elif "inh" in issnum.lower():
-                    int_issnum = (int(issnum[:-4]) * 1000) + ord("i") + ord("n") + ord("h")
-                elif "now" in issnum.lower():
-                    int_issnum = (int(issnum[:-4]) * 1000) + ord("n") + ord("o") + ord("w")
-                elif "bey" in issnum.lower():
-                    int_issnum = (int(issnum[:-4]) * 1000) + ord("b") + ord("e") + ord("y")
-                elif "mu" in issnum.lower():
-                    int_issnum = (int(issnum[:-3]) * 1000) + ord("m") + ord("u")
-                elif "lr" in issnum.lower():
-                    int_issnum = (int(issnum[:-3]) * 1000) + ord("l") + ord("r")
-                elif "hu" in issnum.lower():
-                    int_issnum = (int(issnum[:-3]) * 1000) + ord("h") + ord("u")
-                elif "deaths" in issnum.lower():
-                    int_issnum = (
-                        (int(issnum[:-7]) * 1000) + ord("d") + ord("e") + ord("a") + ord("t") + ord("h") + ord("s")
-                    )
-                elif "\xbd" in issnum:
-                    tmpiss = re.sub("[^0-9]", "", issnum).strip()
-                    if len(tmpiss) > 0:
-                        int_issnum = (int(tmpiss) + 0.5) * 1000
-                    else:
-                        int_issnum = 0.5 * 1000
-                    logger.fdebug("1/2 issue detected :" + issnum + " === " + str(int_issnum))
-                elif "\xbc" in issnum:
-                    int_issnum = 0.25 * 1000
-                elif "\xbe" in issnum:
-                    int_issnum = 0.75 * 1000
-                elif "\u221e" in issnum:
-                    int_issnum = 9999999999 * 1000
-                elif "." in issnum or "," in issnum:
-                    if "," in issnum:
-                        issnum = re.sub(",", ".", issnum)
-                    issst = str(issnum).find(".")
-                    if issst == 0:
-                        issb4dec = 0
-                    else:
-                        issb4dec = str(issnum)[:issst]
-                    decis = str(issnum)[issst + 1 :]
-                    if len(decis) == 1:
-                        decisval = int(decis) * 10
-                        issaftdec = str(decisval)
-                    elif len(decis) == 2:
-                        decisval = int(decis)
-                        issaftdec = str(decisval)
-                    else:
-                        decisval = decis
-                        issaftdec = str(decisval)
-                    if issaftdec[-1:] == ".":
-                        logger.fdebug(
-                            "Trailing decimal located within issue number. Irrelevant to numbering. Obliterating."
-                        )
-                        issaftdec = issaftdec[:-1]
-                    try:
-                        int_issnum = (int(issb4dec) * 1000) + (int(issaftdec) * 10)
-                    except ValueError:
-                        try:
-                            ordtot = 0
-                            if any(ext == issaftdec.upper() for ext in ISSUE_EXCEPTIONS):
-                                logger.fdebug("issue_exception detected..")
-                                inu = 0
-                                while inu < len(issaftdec):
-                                    ordtot += ord(issaftdec[inu].lower())
-                                    inu += 1
-                                int_issnum = (int(issb4dec) * 1000) + ordtot
-                        except Exception as e:
-                            logger.warn("error: %s" % e)
-                            ordtot = 0
-                        if ordtot == 0:
-                            logger.error("This has no issue # for me to get - Either a Graphic Novel or one-shot.")
-                            snatch_record.no_searchresults(comicid)
-                            return {"status": "failure"}
-                elif all(["[" in issnum, "]" in issnum]):
-                    issnum_tmp = issnum.find("[")
-                    int_issnum = int(issnum[:issnum_tmp].strip()) * 1000
-                    legacy_num = issnum[issnum_tmp + 1 : issnum.find("]")]
-                else:
-                    try:
-                        x = float(issnum)
-                        if x < 0:
-                            logger.fdebug(
-                                "I have encountered a negative issue #: " + str(issnum) + ". Trying to accomodate."
-                            )
-                            logger.fdebug("value of x is : " + str(x))
-                            int_issnum = (int(x) * 1000) - 1
-                        else:
-                            raise ValueError
-                    except ValueError:
-                        x = 0
-                        tstord = None
-                        issno = None
-                        invchk = "false"
-                        if issnum.lower() != "preview":
-                            while x < len(issnum):
-                                if issnum[x].isalpha():
-                                    tstord = issnum[x:].rstrip()
-                                    tstord = re.sub(r"[\-\,\.\+]", "", tstord).rstrip()
-                                    issno = issnum[:x].rstrip()
-                                    issno = re.sub(r"[\-\,\.\+]", "", issno).rstrip()
-                                    try:
-                                        float(issno)
-                                    except ValueError:
-                                        if len(issnum) == 1 and issnum.isalpha():
-                                            logger.fdebug("detected lone alpha issue. Attempting to figure this out.")
-                                            break
-                                        logger.fdebug(
-                                            "[" + issno + "] invalid numeric for issue - cannot be found. Ignoring."
-                                        )
-                                        issno = None
-                                        tstord = None
-                                        invchk = "true"
-                                    break
-                                x += 1
-
-                        if all([tstord is not None, issno is not None, int_issnum is None]):
-                            a = 0
-                            ordtot = 0
-                            if len(issnum) == 1 and issnum.isalpha():
-                                int_issnum = ord(tstord.lower())
-                            else:
-                                while a < len(tstord):
-                                    ordtot += ord(tstord[a].lower())
-                                    a += 1
-                                int_issnum = (int(issno) * 1000) + ordtot
-                        elif invchk == "true":
-                            if any(
-                                [
-                                    issnum.lower() == "omega",
-                                    issnum.lower() == "alpha",
-                                    issnum.lower() == "fall 2005",
-                                    issnum.lower() == "spring 2005",
-                                    issnum.lower() == "summer 2006",
-                                    issnum.lower() == "winter 2009",
-                                ]
-                            ):
-                                issnum = re.sub("[0-9]+", "", issnum).strip()
-                                inu = 0
-                                ordtot = 0
-                                while inu < len(issnum):
-                                    ordtot += ord(issnum[inu].lower())
-                                    inu += 1
-                                int_issnum = ordtot
-                            else:
-                                logger.fdebug("this does not have an issue # that I can parse properly.")
-                                return {"status": "failure"}
-                        else:
-                            match = re.match(r"(?P<first>\d+)\s?[-&/\\]\s?(?P<last>\d+)", issnum)
-                            if int_issnum is not None:
-                                pass
-                            elif match:
-                                first_num, last_num = map(int, match.groups())
-                                if last_num > first_num:
-                                    int_issnum = (first_num * 1000) + int(((last_num - first_num) * 0.5) * 1000)
-                                else:
-                                    int_issnum = (first_num * 1000) + (0.5 * 1000)
-                            elif issnum.lower() == "preview":
-                                inu = 0
-                                ordtot = 0
-                                while inu < len(issnum):
-                                    ordtot += ord(issnum[inu].lower())
-                                    inu += 1
-                                int_issnum = ordtot
-                            else:
-                                logger.error(
-                                    issnum + " this has an alpha-numeric in the issue # which I cannot account for."
-                                )
-                                return {"status": "failure"}
+            if "a.i." in issnum.lower() or "ai" in issnum.lower():
+                issnum = re.sub(r"\.", "", issnum)
+            elif issnum.lower() in ("fall 2005", "spring 2005", "summer 2006", "winter 2009"):
+                issnum = issnum[:-5]
+            elif "[" in issnum and "]" in issnum:
+                legacy_num = issnum[issnum.find("[") + 1 : issnum.find("]")]
+            elif "," in issnum:
+                issnum = issnum.replace(",", ".")
+            int_issnum = configured.stored_issue_number(issnum)
             if any([firstval["Issue_Date"] >= latestdate, storedate >= latestdate]):
-                if int_issnum > configured.issuedigits(latestiss):
+                if int_issnum != configured.NOT_A_NUMBER and int_issnum > configured.issuedigits(latestiss):
                     latestiss = issnum
                     latestissueid = issid
                 if firstval["Issue_Date"] != "0000-00-00":
@@ -1593,6 +1426,9 @@ def update_issue_data(
             )
 
             n += 1
+
+    if latestissueid is None and issuedata:
+        latestiss, latestissueid = issuedata[-1]["Issue_Number"], issuedata[-1]["IssueID"]
 
     if calledfrom == "futurecheck" and len(issuedata) == 0:
         logger.fdebug(
@@ -1694,7 +1530,7 @@ def update_issue_data(
         "ComicPublished": publishfigure,
         "NewPublish": newpublish,
         "LatestIssue": latestiss,
-        "intLatestIssue": configured.issuedigits(latestiss),
+        "intLatestIssue": configured.stored_issue_number(latestiss),
         "LatestIssueID": latestissueid,
         "LatestDate": latestdate,
         "LastUpdated": common_dates.now(),

@@ -1383,6 +1383,11 @@ class EvaluationSession:
                     now_issue = re.fullmatch(r"(\d+)[\s.]*now", filecomic["justthedigits"].strip(), re.IGNORECASE)
                     if now_issue and comintIss != intIss:
                         comintIss = configured.issuedigits(now_issue.group(1))
+                    if not configured.is_numbered(IssueNumber or "1") and not configured.same_issue_number(
+                        filecomic["justthedigits"], IssueNumber
+                    ):
+                        # The wanted issue is called "FCBD", say, and this one "HC".
+                        comintIss = 11111111111
                     logger.fdebug("integer value of issue we have found : %s" % comintIss)
                 else:
                     comintIss = 11111111111

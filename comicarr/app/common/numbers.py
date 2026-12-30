@@ -214,7 +214,7 @@ def issuedigits(issnum, issue_exceptions=None, log=None):
                     )
 
         except ValueError as e:
-            log.error("[" + issnum + "] Unable to properly determine the issue number. Error: %s", e)
+            log.debug("[" + issnum + "] Unable to properly determine the issue number. Error: %s", e)
             return 9999999999
 
         if int_issnum is not None:

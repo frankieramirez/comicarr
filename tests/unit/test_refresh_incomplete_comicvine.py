@@ -29,6 +29,7 @@ import pytest
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.exc import OperationalError
 
+from comicarr.app.common import configured
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import annuals, comics, issues, metadata
 from comicarr.app.metadata import service as metadata_service
@@ -476,8 +477,7 @@ def test_nothing_changes_an_issue_between_the_last_look_and_the_write(library):
 def test_a_refresh_cut_short_after_the_annual_search_leaves_the_annuals(library, monkeypatch):
     library.add_annuals()
     _found_by_the_annual_search(monkeypatch)
-    page = library.comicvine._issues(SERIES, 200).replace("<issue_number>250<", "<issue_number>no number<")
-    library.comicvine.fail = {"issues:%s:200" % SERIES: page}
+    monkeypatch.setattr(comic_add.configured, "stored_issue_number", MagicMock(side_effect=ValueError("250")))
 
     library.refresh()
 
@@ -797,3 +797,73 @@ def test_a_new_run_stored_as_a_book_is_corrected_by_its_refresh(library):
     row = library.series_row()
     assert (row["Type"], row["ComicVersion"], row["Total"]) == ("Print", "v8", 1)
     assert library.statuses() == {"Archived": 1}
+
+
+def _with_numbers(library, monkeypatch, numbers):
+    """ComicVine lists these issues, a month apart, and the first ones are stored already."""
+    listed = library.comicvine._issues
+
+    def page(volume_id, offset):
+        text = listed(volume_id, offset)
+        for n, number in enumerate(numbers, 1):
+            text = text.replace("<issue_number>%d<" % n, "<issue_number>%s<" % number)
+            text = text.replace(
+                "2004-01-01</cover_date><store_date>2004-01-01</store_date><id>%s%03d<" % (volume_id, n),
+                "2004-%02d-01</cover_date><store_date>2004-%02d-01</store_date><id>%s%03d<" % (n, n, volume_id, n),
+            )
+        return text
+
+    monkeypatch.setattr(library.comicvine, "_issues", page)
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", len(numbers))
+
+
+def _numbers(library):
+    with library.engine.connect() as conn:
+        return dict(conn.execute(select(issues.c.Issue_Number, issues.c.Int_IssueNumber)).all())
+
+
+@pytest.mark.parametrize("odd", ["FCBD", "One-Shot", "Free Comic Book Day", "Special 2", "9.X", "?", "Director's Cut"])
+@pytest.mark.parametrize("known", [False, True])
+def test_an_issue_without_a_number_does_not_stop_the_others(library, monkeypatch, odd, known):
+    with library.engine.begin() as conn:
+        conn.execute(issues.delete())
+    if not known:
+        library.set_series(ComicName=None, Status="Loading", LatestIssue=None)
+    _with_numbers(library, monkeypatch, ["1", odd, "2", "3"])
+
+    library.refresh() if known else comic_add.add_comic(SERIES)
+
+    assert _numbers(library) == {"1": 1000, odd: configured.NOT_A_NUMBER, "2": 2000, "3": 3000}
+    series = library.series_row()
+    assert (series["Status"], series["LatestIssue"], series["intLatestIssue"]) == ("Active", "3", 3000)
+
+
+def test_the_newest_numbered_issue_is_the_latest_one(library, monkeypatch):
+    _with_numbers(library, monkeypatch, ["1", "2", "FCBD"])
+
+    library.refresh()
+
+    series = library.series_row()
+    assert (series["LatestIssue"], series["LatestIssueID"]) == ("2", SERIES + "002")
+    assert series["LatestDate"] == "2004-03-01"
+
+
+def test_a_series_with_only_odd_issues_is_stored(library, monkeypatch):
+    _with_numbers(library, monkeypatch, ["Ashcan", "FCBD"])
+
+    library.refresh()
+
+    assert set(_numbers(library)) == {"Ashcan", "FCBD"}
+    assert library.series_row()["LatestIssue"] == "FCBD"
+
+
+@pytest.mark.parametrize("number", ["12INH", "9NOW"])
+def test_an_issue_is_stored_under_the_number_every_reader_works_out(library, monkeypatch, number):
+    _with_numbers(library, monkeypatch, ["1", number])
+
+    library.refresh()
+
+    stored = _numbers(library)
+    assert stored.pop("1") == 1000
+    ((text, value),) = stored.items()
+    assert value == configured.issuedigits(text)

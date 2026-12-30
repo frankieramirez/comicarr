@@ -274,15 +274,24 @@ def test_a_rescan_works_out_each_number_a_fixed_number_of_times(library, monkeyp
     assert len(calls) == 60 + 2 * 40
 
 
-def test_an_unreadable_issue_number_stops_only_the_files_that_reach_it(library):
-    _seed(library, ["1", "1.A", "2"])
-    (library.folder / _name(1)).write_bytes(b"one")
+def test_an_unreadable_issue_number_stops_no_file(library):
+    _seed(library, ["FCBD", "1.A", "HC", "2"])
+    for number in ("#1.A", "002", "#HC", "#Ashcan"):
+        (library.folder / ("Wizard %s (2024).cbz" % number)).write_bytes(b"one")
+
+    folder_rescan.force_rescan(SERIES)
+
+    assert _downloaded() == {"wiz-1.A", "wiz-2", "wiz-HC"}, "a file goes to the issue that says the same"
+
+
+def test_a_file_that_says_no_number_stays_with_its_issue(library):
+    _seed(library, ["1", "FCBD"], owned=["1", "FCBD"])
+    folder_rescan.force_rescan(SERIES)
+    assert _downloaded() == {"wiz-1", "wiz-FCBD"}
+
+    (library.folder / _name("FCBD")).unlink()
     folder_rescan.force_rescan(SERIES)
     assert _downloaded() == {"wiz-1"}
-
-    (library.folder / _name(2)).write_bytes(b"two")
-    with pytest.raises(ValueError):
-        folder_rescan.force_rescan(SERIES)
 
 
 def test_a_comic_that_is_still_being_copied_stays_in_the_inbox(library):

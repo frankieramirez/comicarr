@@ -391,7 +391,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                 int_iss = configured.issuedigits(reiss["Issue_Number"])
                 issyear = (reiss["IssueDate"] or "")[:4]
 
-                if int(fcdigit) == int_iss:
+                if int(fcdigit) == int_iss and configured.same_words(fcdigit, temploc, reiss["Issue_Number"]):
                     logger.fdebug(
                         module
                         + " ["
@@ -768,7 +768,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
     if not pause_status:
         for table, matches in ((issues, d_issues), (annuals, d_annuals)):
             matched_ids = {row["IssueID"] for row in matches}
-            stmt = select(table.c.IssueID, table.c.Location).where(
+            stmt = select(table.c.IssueID, table.c.Location, table.c.Issue_Number).where(
                 table.c.ComicID == ComicID, _status(table) == "Downloaded"
             )
             if table is annuals:
@@ -778,8 +778,10 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                 if row["IssueID"] in matched_ids:
                     continue
                 # An import may have placed the file after the folder was read.
-                landed = (row["IssueID"], row["Location"]) not in recorded_before
-                if has_verified_library_file(rescan["ComicLocation"] if landed else None, row["Location"], retained):
+                look = (row["IssueID"], row["Location"]) not in recorded_before
+                # "Saga FCBD (2012).cbz" holds no number to match by.
+                look = look or not configured.is_numbered(row["Issue_Number"] or "1")
+                if has_verified_library_file(rescan["ComicLocation"] if look else None, row["Location"], retained):
                     retainedfiles += 1
                     continue
                 missing.append({"IssueID": row["IssueID"], "Status": "Archived"})

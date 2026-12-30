@@ -157,3 +157,24 @@ def test_latest_update_records_the_newest_issue_on_the_series(engine):
     with engine.connect() as conn:
         row = conn.execute(select(comics).where(comics.c.ComicID == "100")).mappings().one()
     assert (row["LatestIssue"], row["intLatestIssue"], row["LatestDate"]) == ("6", 6000, "2024-03-06")
+
+
+def test_an_odd_issue_on_the_pull_list_does_not_become_the_latest_one(engine):
+    watchlist_match.latest_update(ComicID="100", LatestIssue="6", LatestDate="2024-03-06")
+
+    watchlist_match.latest_update(ComicID="100", LatestIssue="FCBD", LatestDate="2024-05-04")
+
+    with engine.connect() as conn:
+        row = conn.execute(select(comics).where(comics.c.ComicID == "100")).mappings().one()
+    assert (row["LatestIssue"], row["intLatestIssue"], row["LatestDate"]) == ("6", 6000, "2024-05-04")
+
+
+def test_an_odd_issue_becomes_wanted_when_its_series_was_out_of_step(engine, series_refresh):
+    _insert_issue(engine, "Skipped", "2024-03-06")
+    with engine.begin() as conn:
+        conn.execute(issues.update().values(Issue_Number="FCBD", Int_IssueNumber=configured.NOT_A_NUMBER))
+    series_refresh.return_value = True
+
+    result = watchlist_match.upcoming_update("100", "Absolute Batman", "FCBD", "2024-03-06", weekinfo=WEEK)
+
+    assert result == {"Status": "Wanted", "ComicID": "100", "IssueID": "i5"}

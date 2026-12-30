@@ -115,6 +115,32 @@ def test_a_library_issue_matches_its_series_and_issue(tmp_path, library):
     }
 
 
+@pytest.mark.parametrize("stored", [-999999999, 999999999999999])
+@pytest.mark.parametrize(
+    "name, matched",
+    [
+        ("Absolute Batman #FCBD (2024).cbz", ["FCBD"]),
+        ("Absolute Batman #fcbd (2024).cbz", ["FCBD"]),
+        ("Absolute Batman #HC (2024).cbz", []),
+        ("Absolute Batman #9.X (2024).cbz", []),
+        ("Absolute Batman (2024).cbz", []),
+        ("Absolute Batman v01 (2024).cbz", []),
+        ("Absolute Batman 001 (2024).cbz", ["1"]),
+    ],
+)
+def test_an_issue_without_a_number_only_takes_the_file_that_says_so(tmp_path, library, name, matched, stored):
+    """Every such text has the same value as a number. An import from a file's own tags stores it as 999999999999999."""
+    odd = [("a1", "FCBD"), ("a2", "One-Shot")]
+    with db.get_engine().begin() as conn:
+        for issue_id, number in odd:
+            row = {**pipeline.comic_issue_row(), "IssueID": issue_id, "Issue_Number": number, "Int_IssueNumber": stored}
+            conn.execute(issues.insert().values(**row))
+
+    found = _scan(_download(tmp_path, name).parent)
+
+    assert [number for _comic, _issue, number, _path in found["library"]] == matched
+
+
 def test_forced_tag_does_not_replace_an_existing_download(tmp_path, library):
     original = _download(tmp_path, "Absolute Batman 001 (2024).cbz")
     tagged = _download(tmp_path, "Absolute Batman 001 (2024) [__523814__].cbz")

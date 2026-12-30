@@ -1342,9 +1342,11 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     )
     logger.fdebug("%s issueid: %s" % (module, issueid))
     logger.fdebug("%s issuenumOG: %s" % (module, issuenumOG))
-    issuenum, issue_except = _split_issue_suffix(issuenzb["Issue_Number"])
-
-    prettycomiss, _issueno = _pretty_issue_number(run, issuenum, issue_except)
+    issuenum = issuenzb["Issue_Number"]
+    prettycomiss = configured.issue_words(issuenum)
+    if prettycomiss is None:
+        issuenum, issue_except = _split_issue_suffix(issuenum)
+        prettycomiss, _issueno = _pretty_issue_number(run, issuenum, issue_except)
     if prettycomiss is False:
         return run.abort()
 
