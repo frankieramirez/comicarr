@@ -54,6 +54,26 @@ complete-series releases such as `Solo Leveling (2021-2026) (Digital)` and
 treats them as covering every issue you do not already have, leaving out any
 issue published after the pack's own year span.
 
+## Failed Usenet downloads
+
+When SABnzbd or NZBGet gives up on a download, Comicarr puts that release aside
+for the issue and searches again, like Auto-Search does. It does not take the
+release again, also not from another indexer; Interactive Search still offers it.
+After three failed releases of one issue it asks you under **Needs you**. The
+count starts again when you press **Retry** or search for the issue yourself.
+
+It asks you at once, and does not search again, for:
+
+- a release you picked in Interactive Search, and a pack
+- a paused series, or when Auto-Search is off
+- a file that is damaged or cannot be found, and a script that failed
+- every download after five failures in a row within a day, because then the
+  Usenet provider or the disk is the likely cause
+
+Switch it off with **Settings → Download clients → Failed downloads**, or
+`RETRY_FAILED_DOWNLOADS` in the config file. `FAILED_DOWNLOAD_HANDLING` and
+`FAILED_AUTO` work as before; with the first one on, this setting does nothing.
+
 ## Logging verbosity
 
 Set verbosity to **0** for warnings and errors, **1** for normal output (the default), or **2** for debug output. The level applies to the console, log file, and web log viewer.

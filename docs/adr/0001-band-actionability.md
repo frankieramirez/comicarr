@@ -68,6 +68,29 @@ the issue stays Snatched while its journal row is open.
 - [ADR-0003](./0003-attention-module-ownership.md) records the later decision
   to consolidate admission, reads, recording, and resolution in one module.
 
+## Amendment (2026-12-30): a failed Usenet download is retried first
+
+The owner decided that Comicarr fetches another release by itself when SABnzbd
+or NZBGet gives up on a download, up to three releases of one issue. Until now
+this reason was admitted because failed-download handling is off by default,
+which was read as "the operator asked to be asked".
+
+- `download_failed_next_release` is excluded. Its obligation is met by a re-want
+  and an ordinary automatic search. The release is put aside for the issue, so
+  no automatic search takes it again at any indexer.
+- `download_failed_several_releases` is admitted. It is recorded for the third
+  release. The count starts again when a person searches for the issue, and
+  after 30 days.
+- `download_failed_no_auto_handling` stays admitted, for every failure where
+  another release is not the answer or a person has a say: a damaged file, a
+  failed script, a release that a person picked, a pack, a paused series, an
+  issue that only a story arc or a manga volume list knows, and every download
+  after five failures in a row within a day.
+- `RETRY_FAILED_DOWNLOADS` switches it off. `FAILED_DOWNLOAD_HANDLING` keeps
+  what it did and takes precedence.
+
+`comicarr/app/downloads/next_release.py` holds the rules.
+
 ## Rejected alternatives
 
 | Alternative | Why rejected |

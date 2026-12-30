@@ -2798,6 +2798,10 @@ msgstr "واجه Comicarr مشكلة أثناء عرض هذه الصفحة. أع
 msgid "Comicarr returned the existing handoff outcome."
 msgstr "أعاد Comicarr نتيجة التسليم الحالية."
 
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Comicarr skips the failed release and searches again. After three failed releases of one issue it asks you under Needs you."
+msgstr "يتخطى Comicarr الإصدار الذي فشل ويبحث من جديد. بعد فشل ثلاثة إصدارات من العدد نفسه يسألك ضمن «بانتظارك»."
+
 #: src/components/import/LibraryImportStatus.tsx
 msgid "Comicarr stopped several times while adding this series."
 msgstr "توقف Comicarr عدة مرات أثناء إضافة هذه السلسلة."
@@ -3588,10 +3592,6 @@ msgid "Download events will appear here."
 msgstr "ستظهر أحداث التنزيل هنا."
 
 #: src/components/activity/timeline/sentences.ts
-msgid "download failed and auto-handling is off"
-msgstr "فشل التنزيل والمعالجة التلقائية متوقفة"
-
-#: src/components/activity/timeline/sentences.ts
 msgid "download finished but was never imported into the library"
 msgstr "اكتمل التنزيل لكنه لم يُستورد إلى المكتبة"
 
@@ -4003,6 +4003,10 @@ msgstr "فشل"
 #: src/pages/AttentionPage.tsx
 msgid "Failed"
 msgstr "فشل"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Failed downloads"
+msgstr "التنزيلات الفاشلة"
 
 #: src/components/search/SearchAddButton.tsx
 msgid "Failed to Add Comic"
@@ -9800,6 +9804,10 @@ msgstr "قائمة سحب هذا الأسبوع غير متاحة بعد"
 msgid "Those are already on your shelf"
 msgstr "هذه موجودة على رفّك بالفعل"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "three releases of this issue failed to download"
+msgstr "فشل تنزيل ثلاثة إصدارات من هذا العدد"
+
 #: src/components/activity/timeline/TimelineView.tsx
 msgid "Time"
 msgstr "الوقت"
@@ -9971,6 +9979,10 @@ msgstr "حاول لاحقًا أو راجع إخفاقات المزوّدين أ
 #: src/pages/ActivityPage.tsx
 msgid "Try again."
 msgstr "حاول مرة أخرى."
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Try another release when a Usenet download fails"
+msgstr "تجربة إصدار آخر عند فشل تنزيل من Usenet"
 
 #: src/components/releases/IndustryReleasesView.tsx
 msgid "Turn off Popular only to see every release MangaUpdates lists."

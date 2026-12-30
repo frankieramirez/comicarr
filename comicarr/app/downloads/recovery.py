@@ -484,13 +484,12 @@ def _nzb_name(row, payload):
 
 
 def terminalize_failed_completion(row, payload, details):
-    """SAB failed the job and failed-download handling is off: close the row."""
-    from comicarr.app.downloads import failed as failed_mod
+    """The client failed the job and failed-download handling is off: close the row. Returns the reason."""
+    from comicarr.app.downloads import next_release
 
-    failed_mod.terminalize_failed_download(
+    return next_release.close_failed_download(
         row.get("release_key"),
-        failed_mod.FAIL_REASON_NO_AUTO_HANDLING,
-        status=None,
+        client_gave_up=details.get("client_gave_up", False),
         issueid=row.get("issueid"),
         provider=row.get("provider"),
         nzbname=row.get("nzbname") or details.get("name") or (payload or {}).get("nzbname"),

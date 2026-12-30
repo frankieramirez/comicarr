@@ -28,7 +28,7 @@ from packaging.version import parse as parse_version
 
 from comicarr.app.common.redaction import redact_sensitive_text
 from comicarr.app.core import logger, pacing, runtime
-from comicarr.app.downloads import cdh_mapping, retired_scripts
+from comicarr.app.downloads import cdh_mapping, client_state, retired_scripts
 
 # ``SABnzbd.processor``'s status when it left a wait because the app stops.
 STOPPING = "stopping"
@@ -585,7 +585,8 @@ class SABnzbd(object):
                     if runtime.current().config.FAILED_DOWNLOAD_HANDLING is True:
                         found = {"status": True, **failed_job}
                     else:
-                        found = {"status": "failed_no_auto_handling", **failed_job}
+                        gave_up = client_state.sabnzbd_state(hq) == client_state.FAILED
+                        found = {"status": "failed_no_auto_handling", "client_gave_up": gave_up, **failed_job}
                     self._consume_history(hq, keep_history)
                     break
                 elif hq["nzo_id"] == sendresponse:

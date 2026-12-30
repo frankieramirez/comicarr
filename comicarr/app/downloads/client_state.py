@@ -67,11 +67,12 @@ def _sabnzbd(ids):
         timeout=_TIMEOUT,
     )
     response.raise_for_status()
-    listed = {slot["nzo_id"]: _sabnzbd_state(slot) for slot in response.json()["history"]["slots"]}
+    listed = {slot["nzo_id"]: sabnzbd_state(slot) for slot in response.json()["history"]["slots"]}
     return {nzo_id: listed.get(nzo_id, WORKING) for nzo_id in ids}
 
 
-def _sabnzbd_state(slot):
+def sabnzbd_state(slot):
+    """The state of one entry of SABnzbd's history."""
     # "loaded" is a job that is still in post-processing.
     if slot["status"] == "Failed" and not slot.get("loaded"):
         # When only the script failed the job, its last line is the message and the file may be good.

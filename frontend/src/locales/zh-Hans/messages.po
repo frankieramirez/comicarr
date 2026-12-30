@@ -2798,6 +2798,10 @@ msgstr "Comicarr 在渲染此页面时遇到问题。重新加载即可重新开
 msgid "Comicarr returned the existing handoff outcome."
 msgstr "Comicarr 返回了现有的交接结果。"
 
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Comicarr skips the failed release and searches again. After three failed releases of one issue it asks you under Needs you."
+msgstr "Comicarr 会跳过失败的发布并重新搜索。同一期有三个发布下载失败后，会在“需要你处理”中询问你。"
+
 #: src/components/import/LibraryImportStatus.tsx
 msgid "Comicarr stopped several times while adding this series."
 msgstr "添加此系列时 Comicarr 多次停止运行。"
@@ -3588,10 +3592,6 @@ msgid "Download events will appear here."
 msgstr "下载事件会显示在这里。"
 
 #: src/components/activity/timeline/sentences.ts
-msgid "download failed and auto-handling is off"
-msgstr "下载失败，且自动处理已关闭"
-
-#: src/components/activity/timeline/sentences.ts
 msgid "download finished but was never imported into the library"
 msgstr "下载已完成，但从未导入书库"
 
@@ -4003,6 +4003,10 @@ msgstr "失败"
 #: src/pages/AttentionPage.tsx
 msgid "Failed"
 msgstr "失败"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Failed downloads"
+msgstr "失败的下载"
 
 #: src/components/search/SearchAddButton.tsx
 msgid "Failed to Add Comic"
@@ -9800,6 +9804,10 @@ msgstr "本周的拉取列表尚不可用"
 msgid "Those are already on your shelf"
 msgstr "这些已在你的书架上"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "three releases of this issue failed to download"
+msgstr "这一期已有三个发布下载失败"
+
 #: src/components/activity/timeline/TimelineView.tsx
 msgid "Time"
 msgstr "时间"
@@ -9971,6 +9979,10 @@ msgstr "请稍后重试，或查看下方的提供方失败。"
 #: src/pages/ActivityPage.tsx
 msgid "Try again."
 msgstr "请重试。"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Try another release when a Usenet download fails"
+msgstr "Usenet 下载失败时尝试其他发布"
 
 #: src/components/releases/IndustryReleasesView.tsx
 msgid "Turn off Popular only to see every release MangaUpdates lists."

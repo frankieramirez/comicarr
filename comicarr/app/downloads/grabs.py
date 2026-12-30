@@ -62,6 +62,16 @@ def issues_of_release(release_id, provider, comicid):
     return [row["IssueID"] for row in of_series if not has_open_grab(row["IssueID"])]
 
 
+def logged_grab(issueid, provider):
+    """The download history's row for the issue and the indexer, or None when it has none or several."""
+    found = [
+        grab
+        for grab in db.select_all(select(nzblog).where(nzblog.c.IssueID.in_((issueid, "S" + issueid))))
+        if _same_source(grab["PROVIDER"], provider)
+    ]
+    return found[0] if len(found) == 1 else None
+
+
 def release_stopped(row, payload):
     """Let the issues of a stopped download be searched for again (#1899).
 
@@ -80,12 +90,7 @@ def release_stopped(row, payload):
     logged = None
     if row.get("stage") != journal.RESERVED:
         # Until it is accepted, the history still has the grab before this one.
-        found = [
-            grab
-            for grab in db.select_all(select(nzblog).where(nzblog.c.IssueID.in_((issueid, "S" + issueid))))
-            if _same_source(grab["PROVIDER"], provider)
-        ]
-        logged = found[0] if len(found) == 1 else None
+        logged = logged_grab(issueid, provider)
     release_id = (logged or {}).get("ID")
     name = row.get("nzbname") or payload.get("nzbname") or (logged or {}).get("NZBName")
     if name or release_id:

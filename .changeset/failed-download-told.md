@@ -2,4 +2,4 @@
 "comicarr": patch
 ---
 
-A download that SABnzbd or NZBGet gives up on now shows under "Needs you" within about a minute, with Retry and Stop wanting. With the settings as shipped it stayed Snatched and nothing told you until the next restart. If you retry it in the download client and the comic arrives, it leaves "Needs you" by itself. Comicarr does not fetch another release on its own.
+Comicarr now notices within about a minute when SABnzbd or NZBGet gives up on a download. With the settings as shipped the issue stayed Snatched and nothing told you until the next restart. A failed download that needs you shows under "Needs you" with Retry and Stop wanting. If you retry it in the download client and the comic arrives, it leaves "Needs you" by itself.
