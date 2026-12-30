@@ -31,8 +31,10 @@ asks different addresses at the same time. `interactive._collect` joins the
 results in provider order, so the list is the one a single search would build, and
 publishes them while others are still being asked. A published row keeps its id
 and place and is never rewritten, so a grab can claim it at any time. Providers on
-one address are asked by one worker, in provider order, and
-`interactive._address_turns` holds a lock per address for a whole pass, across
+one address are asked by one worker, in provider order. The indexers of one
+Prowlarr or Jackett have a path each, which counts as an address of its own
+(`providers.provider_address`), and all searches together ask four of them at a
+time. `interactive._address_turns` holds a lock per address for a whole pass, across
 searches and grabs, so cooldowns and last-request times are read after the
 previous pass wrote them. A pass waits 30 seconds at most and then goes ahead,
 and a search that finds three others under way asks two addresses at a time, so a
