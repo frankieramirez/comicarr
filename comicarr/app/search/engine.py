@@ -3257,6 +3257,14 @@ def searcher(
         logger.info("[%s] Skipping %s: its download was stopped under Activity." % (tmpprov, nzbname))
         return "downloadchk-fail"
 
+    if (
+        nzbprov == "DDL(GetComics)"
+        and not comicinfo[0].get("manual_grab")
+        and grabs.direct_download_rests(journal_issueid, nzbid)
+    ):
+        logger.info("[%s] Skipping %s for now: its download keeps failing." % (tmpprov, nzbname))
+        return "downloadchk-fail"
+
     if runtime.current().config.FAILED_DOWNLOAD_HANDLING:
         logger.info("nzbid: %s" % nzbid)
         logger.info("IssueID: %s" % IssueID)

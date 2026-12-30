@@ -11,17 +11,20 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+import datetime
+
+from sqlalchemy import func, select
 
 from comicarr.app.common import dates as common_dates
 from comicarr.app.core import db
-from comicarr.app.core.tables import failed, issues, nzblog, pipeline_journal
+from comicarr.app.core.tables import activity_events, failed, issues, nzblog, pipeline_journal
 from comicarr.app.downloads import journal
 
 STOPPED = "Stopped"
 STOP_AUDIT_IDENTITY = "user:stopped-download"
 # Anything else was changed by somebody since the grab, or is already in the library.
 _REWANT_FROM_STATUSES = ("Snatched", "Reserved")
+_LONGEST_REST = datetime.timedelta(days=7)
 
 
 def _same_source(one, other):
@@ -123,3 +126,29 @@ def was_stopped(issueid, provider, release_id, name):
         and ((row["ID"] and row["ID"] == str(release_id)) or (row["NZBName"] and row["NZBName"] == name))
         for row in db.select_all(stmt)
     )
+
+
+def direct_download_rests(issueid, release_id):
+    """True when a direct download that failed more than once should not be tried again yet.
+
+    It rests for half as long again as it has been failing, a week at most. One
+    failure never holds it back, and a post that was repaired is found again.
+    """
+    if journal.is_synthetic_oneoff(issueid):
+        return False
+    event = activity_events.c
+    found = db.select_one(
+        select(func.min(event.created_at).label("first"), func.max(event.created_at).label("last")).where(
+            event.subject_id == str(issueid),
+            event.release_key == journal.release_key(issueid, "DDL", discriminant=release_id),
+            event.activity == "download",
+            event.status == "failed",
+        )
+    )
+    if not found or not found["last"]:
+        return False
+    first, last = (
+        common_dates.normalize_utc_datetime(datetime.datetime.fromisoformat(found[name])) for name in ("first", "last")
+    )
+    since = datetime.datetime.now(datetime.timezone.utc) - last
+    return datetime.timedelta(0) <= since < min(1.5 * (last - first), _LONGEST_REST)
