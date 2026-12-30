@@ -10,7 +10,11 @@ import type { ScanResult } from "@/types";
 interface LibraryScanResultsProps {
   results: ScanResult[];
   scanId: string;
-  onConfirm: (scanId: string, selectedIds: string[]) => void;
+  onConfirm: (
+    scanId: string,
+    selectedIds: string[],
+    chosenFolders: Record<string, string>,
+  ) => void;
   isConfirming: boolean;
   type: "comic" | "manga";
 }
@@ -43,13 +47,28 @@ function reconciledLine(
       });
 }
 
+/** Two folders can have one name, below two publishers. */
+function folderKey(result: ScanResult): string {
+  return result.folder ?? result.series_name;
+}
+
 export default function LibraryScanResults({
-  results,
+  results: scanResults,
   scanId,
   onConfirm,
   isConfirming,
   type,
 }: LibraryScanResultsProps) {
+  // The comicid that the person chose for a folder instead of the match.
+  const [chosen, setChosen] = useState<Record<string, string>>({});
+  const results = scanResults.map((result) => {
+    const choice = result.choices?.find(
+      (c) => c.comicid === chosen[folderKey(result)],
+    );
+    return choice && result.match
+      ? { ...result, match: { ...result.match, ...choice } }
+      : result;
+  });
   const matchedResults = results.filter(
     (r) => r.matched && r.match?.comicid && !r.already_in_library,
   );
@@ -63,8 +82,33 @@ export default function LibraryScanResults({
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset selection when server scan results change
     setSelectedIds(certainIds);
+    setChosen({});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [results]);
+  }, [scanResults]);
+
+  const choose = (result: ScanResult, comicId: string) => {
+    // Another folder can have the same match, and keeps it.
+    const previous = results.some(
+      (r) => r !== result && r.match?.comicid === result.match?.comicid,
+    )
+      ? undefined
+      : result.match?.comicid;
+    setChosen((prev) => ({ ...prev, [folderKey(result)]: comicId }));
+    setSelectedIds((prev) => [
+      ...prev.filter((id) => id !== previous && id !== comicId),
+      comicId,
+    ]);
+  };
+
+  const confirm = () => {
+    const chosenFolders = Object.fromEntries(
+      results
+        .filter((r) => chosen[folderKey(r)] && r.match)
+        .filter((r) => selectedIds.includes(r.match!.comicid))
+        .map((r) => [r.match!.comicid, r.folder ?? ""]),
+    );
+    onConfirm(scanId, selectedIds, chosenFolders);
+  };
 
   const toggleSelection = (comicId: string) => {
     setSelectedIds((prev) =>
@@ -140,7 +184,7 @@ export default function LibraryScanResults({
           </Button>
           <Button
             size="sm"
-            onClick={() => onConfirm(scanId, selectedIds)}
+            onClick={confirm}
             disabled={selectedIds.length === 0 || isConfirming}
           >
             <Check className="w-4 h-4 me-1" />
@@ -157,7 +201,7 @@ export default function LibraryScanResults({
 
           return (
             <div
-              key={result.series_name}
+              key={folderKey(result)}
               className={`flex items-center gap-3 px-4 py-3 ${
                 isSelectable ? "hover:bg-muted/50 cursor-pointer" : "opacity-60"
               }`}
@@ -208,6 +252,32 @@ export default function LibraryScanResults({
                     <Trans>
                       Not certain. Select it if this is the right series.
                     </Trans>
+                    {result.choices && (
+                      <select
+                        aria-label={t`Series for ${ph({ series_name: result.series_name })}`}
+                        className="mt-1 block h-8 max-w-full rounded-control border border-border-strong bg-surface-2 px-2 text-foreground"
+                        value={comicId}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={(event) => choose(result, event.target.value)}
+                      >
+                        {result.choices.map((choice) => (
+                          <option key={choice.comicid} value={choice.comicid}>
+                            {[
+                              choice.year
+                                ? `${choice.name} (${choice.year})`
+                                : choice.name,
+                              choice.publisher,
+                              plural(Number(choice.issues) || 0, {
+                                one: "# issue",
+                                other: "# issues",
+                              }),
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
                 )}
                 {result.error && (
