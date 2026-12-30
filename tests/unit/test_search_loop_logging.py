@@ -206,3 +206,38 @@ def test_search_init_calls_gen_altnames_once_per_searchmode(search_env, monkeypa
     _run_search_init(alternate_search="Alias One##Alias Two")
     assert len(calls) == 2
     assert [call["ComicName"] for call in search_env][:3] == ["Example Series", "Alias One", "Alias Two"]
+
+
+@pytest.mark.parametrize(
+    "store_date, issue_date, expected",
+    [
+        ("0000-00-00", "2015-01-01", "01"),
+        (None, "2015-01-01", "01"),
+        ("0000-00-00", "2015-06-01", "no"),
+        ("2014-11-19", "2015-01-01", "11"),
+        ("2014-06-18", "2015-01-01", "no"),
+    ],
+)
+def test_an_empty_store_date_leaves_the_year_tolerance_to_the_cover_date(monkeypatch, store_date, issue_date, expected):
+    seen = []
+    _patch_search_env(monkeypatch, providers=1)
+    monkeypatch.setattr(
+        search,
+        "search_the_matrix",
+        lambda scarios: seen.append(scarios["IssDateFix"]) or {"status": False, "lastrun": 0},
+    )
+    search.search_init(
+        "Example Series",
+        "13",
+        "2015",
+        "2013",
+        None,
+        issue_date,
+        store_date,
+        "issue-1",
+        ComicID="comic-1",
+        booktype="Print",
+        _ai_expanded=True,
+        evaluator=EvaluationSession(),
+    )
+    assert set(seen) == {expected}

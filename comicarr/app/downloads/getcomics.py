@@ -1363,7 +1363,8 @@ class GC(object):
 
         issfind_st = title.find("#")
         if issfind_st != -1:
-            issfind_en = title.find("-", issfind_st)
+            # "#-1" is a number, not the end of a range.
+            issfind_en = title.find("-", issfind_st + 2)
         else:
             issfind_en = title.find("-")
             if title[issfind_en - 2].isdigit():
@@ -1377,7 +1378,7 @@ class GC(object):
                     issfind_st = vol_find + 4
 
         if issfind_en != -1:
-            if all([title[issfind_en + 1] == " ", title[issfind_en + 2].isdigit()]):
+            if all([title[issfind_en + 1 :][:1] == " ", title[issfind_en + 2 :][:1].isdigit()]):
                 iss_en = title.find(" ", issfind_en + 2)
                 if iss_en == -1:
                     iss_en = len(title)
@@ -1416,7 +1417,7 @@ class GC(object):
 
                     pack = True
                     logger.fdebug("issues: %s" % issues)
-            elif title[issfind_en + 1].isdigit():
+            elif title[issfind_en + 1 :][:1].isdigit():
                 iss_en = title.find(" ", issfind_en + 1)
                 if iss_en != -1:
                     issues = title[issfind_st + 1 : iss_en]
@@ -1426,8 +1427,8 @@ class GC(object):
         if not pack and title.find("-") != -1:
             if all(
                 [
-                    title[issfind_en + 1] == " ",
-                    title[issfind_en + 2].isdigit(),
+                    title[issfind_en + 1 :][:1] == " ",
+                    title[issfind_en + 2 :][:1].isdigit(),
                 ]
             ) and all(
                 [
