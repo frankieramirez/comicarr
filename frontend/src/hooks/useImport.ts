@@ -49,6 +49,7 @@ interface UpdateImportMetadataResponse {
 interface RefreshImportResponse {
   success: boolean;
   message: string;
+  arriving?: number;
 }
 
 export function useImportPending(

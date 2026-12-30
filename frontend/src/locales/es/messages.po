@@ -393,6 +393,10 @@ msgstr "{added, plural, one {Se añadió el arco {label} — # número} other {S
 msgid "{age} oldest"
 msgstr "{age} el más antiguo"
 
+#: src/lib/inboxScan.ts
+msgid "{arriving, plural, one {Import inbox scan started. # file is still being copied and waits for a later scan.} other {Import inbox scan started. # files are still being copied and wait for a later scan.}}"
+msgstr "{arriving, plural, one {Análisis de la bandeja de importación iniciado. # archivo aún se está copiando y espera a un análisis posterior.} many {Análisis de la bandeja de importación iniciado. # de archivos aún se están copiando y esperan a un análisis posterior.} other {Análisis de la bandeja de importación iniciado. # archivos aún se están copiando y esperan a un análisis posterior.}}"
+
 #: src/lib/healthBand.ts
 msgid "{blocked, plural, one {# indexer unreachable} other {# indexers unreachable}}"
 msgstr "{blocked, plural, one {# indexador inaccesible} other {# indexadores inaccesibles}}"
@@ -4814,11 +4818,7 @@ msgstr "Carpetas de importación"
 msgid "Import inbox"
 msgstr "Bandeja de importación"
 
-#: src/pages/ImportPage.tsx
-msgid "Import inbox scan started"
-msgstr "Análisis de la bandeja de importación iniciado"
-
-#: src/components/import/ImportInboxSection.tsx
+#: src/lib/inboxScan.ts
 msgid "Import inbox scan started."
 msgstr "Análisis de la bandeja de importación iniciado."
 

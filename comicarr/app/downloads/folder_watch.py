@@ -177,7 +177,7 @@ class FolderWatch:
             return
         files = []
         for path in monitored_folders(ctx.config):
-            files.extend(folders.setdefault(path, _Folder(path)).new_files(since))
+            files.extend(folders.setdefault(path, Folder(path)).new_files(since))
         if not _ready(files):
             return
         monitor = self._monitor
@@ -232,14 +232,15 @@ def _ready(files):
     return ready
 
 
-class _Folder:
-    """What one monitored folder held before the grab (``old``) and what is new."""
+class Folder:
+    """What one monitored folder held before the grab (``old``) and what is new. ``folders`` are those it listed."""
 
     def __init__(self, path):
         self.path = path
         self.old = None
         self.old_folders = 0
         self.fresh = {}
+        self.folders = []
 
     def new_files(self, since):
         """List the names, and read the size and times of the new files only.
@@ -248,10 +249,11 @@ class _Folder:
         landed since the grab counts as new after a restart too.
         """
         first = self.old is None
-        old, old_folders, fresh = set(), 0, {}
+        old, old_folders, fresh, folders = set(), 0, {}, []
         pending = [(self.path, False)]
         while pending:
             folder, half_done = pending.pop()
+            folders.append(folder)
             try:
                 with os.scandir(folder) as entries:
                     entries = list(entries)
@@ -283,7 +285,7 @@ class _Folder:
                         fresh[entry.path] = file
                 except OSError:
                     continue
-        self.old, self.old_folders, self.fresh = old, old_folders, fresh
+        self.old, self.old_folders, self.fresh, self.folders = old, old_folders, fresh, folders
         return list(fresh.values())
 
 

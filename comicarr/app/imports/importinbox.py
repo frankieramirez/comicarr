@@ -33,6 +33,7 @@ from sqlalchemy import select
 from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import comics
+from comicarr.app.imports.arriving import is_arriving
 from comicarr.app.imports.scanutil import COMIC_EXTENSIONS, name_similarity, normalize_title, normalized_similarity
 from comicarr.app.library.filechecker import remembered_names
 from comicarr.app.manga import manga_parser
@@ -50,12 +51,18 @@ INBOX_SCAN_PROGRESS = {
 _SCAN_LOCK = threading.Lock()
 
 
-def inboxScan():
+def is_scanning():
+    return _SCAN_LOCK.locked()
+
+
+def inboxScan(tell_arriving=None):
     """Scan IMPORT_DIR for new comic/manga files.
 
     Groups files by parent directory, fuzzy-matches each group against
     series already in the library. Matches at or above AUTO_IMPORT_CONFIDENCE
     are auto-imported. Lower matches go to importresults for manual review.
+    Files that are still being copied stay for a later scan; ``tell_arriving``
+    is called with how many there are before anything is imported.
 
     Returns dict with scan results.
     """
@@ -91,13 +98,20 @@ def inboxScan():
     results = {
         "status": "completed",
         "total_files": 0,
+        "arriving": 0,
         "auto_imported": 0,
         "queued_for_review": 0,
         "errors": [],
     }
 
     try:
-        file_groups = _collect_file_groups(import_dir)
+        arriving = []
+        file_groups = _collect_file_groups(import_dir, arriving)
+        results["arriving"] = len(arriving)
+        if arriving:
+            logger.info("[IMPORT-INBOX] %d file(s) are still arriving and wait for a later scan" % len(arriving))
+        if tell_arriving is not None:
+            tell_arriving(len(arriving))
 
         total_files = sum(len(group_info["files"]) for group_info in file_groups.values())
         INBOX_SCAN_PROGRESS["total_files"] = total_files
@@ -152,8 +166,10 @@ def inboxScan():
     return results
 
 
-def _collect_file_groups(import_dir):
+def _collect_file_groups(import_dir, arriving=None):
     """Walk import_dir and group comic files by parent directory.
+
+    Files that are still being copied go into the ``arriving`` list instead.
 
     Returns dict: {group_key: {"group_name": str, "files": [filepath, ...]}}
     """
@@ -166,6 +182,10 @@ def _collect_file_groups(import_dir):
                 continue
 
             filepath = os.path.join(root, filename)
+            if is_arriving(filepath):
+                if arriving is not None:
+                    arriving.append(filepath)
+                continue
             rel_path = os.path.relpath(root, import_dir)
 
             if rel_path == ".":

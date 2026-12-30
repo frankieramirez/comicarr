@@ -392,6 +392,10 @@ msgstr "{added, plural, one {Added story arc {label} — # issue} other {Added s
 msgid "{age} oldest"
 msgstr "{age} oldest"
 
+#: src/lib/inboxScan.ts
+msgid "{arriving, plural, one {Import inbox scan started. # file is still being copied and waits for a later scan.} other {Import inbox scan started. # files are still being copied and wait for a later scan.}}"
+msgstr "{arriving, plural, one {Import inbox scan started. # file is still being copied and waits for a later scan.} other {Import inbox scan started. # files are still being copied and wait for a later scan.}}"
+
 #: src/lib/healthBand.ts
 msgid "{blocked, plural, one {# indexer unreachable} other {# indexers unreachable}}"
 msgstr "{blocked, plural, one {# indexer unreachable} other {# indexers unreachable}}"
@@ -4813,11 +4817,7 @@ msgstr "Import folders"
 msgid "Import inbox"
 msgstr "Import inbox"
 
-#: src/pages/ImportPage.tsx
-msgid "Import inbox scan started"
-msgstr "Import inbox scan started"
-
-#: src/components/import/ImportInboxSection.tsx
+#: src/lib/inboxScan.ts
 msgid "Import inbox scan started."
 msgstr "Import inbox scan started."
 

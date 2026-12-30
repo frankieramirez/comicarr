@@ -16,6 +16,7 @@ Module-level functions (not classes) — matches existing codebase style.
 import datetime
 import json
 import os
+import queue
 import re
 import shutil
 import threading
@@ -45,6 +46,8 @@ from comicarr.app.series import queries as series_queries
 
 _COMIC_SCAN_START_LOCK = threading.Lock()
 _MANGA_SCAN_START_LOCK = threading.Lock()
+# How long "Scan now" waits to hear how many files are still arriving.
+_INBOX_LISTING_SECONDS = 2
 
 _DISPLAY_BY_FULFILLMENT = {
     Fulfillment.RESERVED: "Reserved",
@@ -1442,7 +1445,12 @@ def delete_import(ctx, imp_ids):
 
 
 def refresh_import(ctx):
-    """Trigger an import inbox scan in the background."""
+    """Trigger an import inbox scan in the background.
+
+    ``arriving`` in the answer is the number of files the scan leaves alone
+    because they are still being copied; 0 also when a slow folder takes too
+    long to tell.
+    """
     from comicarr.app.imports import importinbox
 
     import_dir = getattr(runtime.current().config, "IMPORT_DIR", None) if runtime.current().config else None
@@ -1451,12 +1459,24 @@ def refresh_import(ctx):
 
     try:
         logger.info("[IMPORT-INBOX] Starting import inbox scan for: %s" % import_dir)
-        start_background_thread(
-            importinbox.inboxScan,
-            name="API-InboxScan",
-            registry=ctx.background_workers,
-        )
-        return {"success": True, "message": "Import inbox scan started for: %s" % import_dir}
+        arriving = queue.SimpleQueue()
+
+        def scan():
+            try:
+                importinbox.inboxScan(tell_arriving=arriving.put)
+            finally:
+                arriving.put(0)
+
+        start_background_thread(scan, name="API-InboxScan", registry=ctx.background_workers)
+        try:
+            still_arriving = arriving.get(timeout=_INBOX_LISTING_SECONDS)
+        except queue.Empty:
+            still_arriving = 0
+        return {
+            "success": True,
+            "message": "Import inbox scan started for: %s" % import_dir,
+            "arriving": still_arriving,
+        }
     except Exception as e:
         logger.error("[IMPORT-INBOX] Error: %s" % e)
         return {"success": False, "error": "Failed to start import scan: %s" % str(e)}
