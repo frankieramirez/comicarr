@@ -75,7 +75,9 @@ def ask(monkeypatch):
     # The verdict is what counts here; nothing is sent to a download client.
     monkeypatch.setattr(search, "verification", lambda matches, is_info: None)
 
-    def run(title, series="Example Manga", number="23", volume=None, chapter=True, packs=False, review=False):
+    def run(
+        title, series="Example Manga", number="23", volume=None, chapter=True, packs=False, review=False, book=False
+    ):
         config.ENABLE_TORRENT_SEARCH = packs
         with engine.begin() as conn:
             conn.execute(issues.delete())
@@ -131,7 +133,8 @@ def ask(monkeypatch):
             ComicID="md-1",
             booktype="Manga",
             content_type="manga",
-            chapter_number=number,
+            chapter_number=None if book else number,
+            volume_number=number if book else None,
             allow_packs=packs,
             manual=review,
             manualsearch=True,
@@ -247,10 +250,20 @@ def test_interactive_search_lists_a_chapter_release_once(ask):
 
 
 def test_chapter_queries_of_a_name_with_exclamation_marks_stay_whole():
-    terms = ["Example!! c023", "Example!! chapter 023"]
+    terms = dict.fromkeys(["Example!! c023", "Example!! chapter 023"], "Example!!")
     names = search.gen_altnames("Example!!", "Other Name", None, "want")
     names = search.manga_chapter_altnames(names, "Example!!", terms)
-    assert [name["ComicName"] for name in names] == ["Example!!", *terms, "Other Name"]
+    own = ["Example!!", "Example!! c023", "Example!! chapter 023"]
+    assert [name["ComicName"] for name in names] == [*own, "Other Name", "Other Name c023"]
+
+
+def test_two_alternate_titles_in_latin_letters_are_asked_as_a_chapter_too():
+    own = dict.fromkeys(["Example c023", "Example chapter 023"], "Example")
+    listed = [{"ComicName": n, "unaltered_ComicName": n} for n in ("Example", "\u4f8b", "First", "Second", "Third")]
+    for _search_mode in ("rss", "api"):
+        names = [entry["ComicName"] for entry in search.manga_chapter_altnames(listed, "Example", own)]
+        assert names == ["Example", *list(own)[:2], "\u4f8b", "First", "First c023", "Second", "Second c023", "Third"]
+    assert own["First c023"] == "First"
 
 
 @pytest.mark.parametrize(

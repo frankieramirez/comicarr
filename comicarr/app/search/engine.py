@@ -79,6 +79,7 @@ from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.ddl import external_server as exs
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
 from comicarr.app.library import filechecker
+from comicarr.app.manga import manga_parser
 from comicarr.app.manga import volumes as manga_volumes
 from comicarr.app.notifications import service as notifiers
 from comicarr.app.search import diagnostics as search_diagnostics
@@ -881,7 +882,8 @@ def _search_init(
                         # A volume or chapter query is the same on every
                         # padding pass; it already ran on this provider's first.
                         continue
-                    if content_type == "manga" and _skip_on_usenet(xx["ComicName"], ComicName, current_prov):
+                    of_title = {**manga_volume_terms, **manga_chapter_terms}.get(xx["ComicName"], xx["ComicName"])
+                    if content_type == "manga" and _skip_on_usenet(of_title, ComicName, current_prov):
                         logger.fdebug("[SEARCH-MANGA] Not searching usenet for non-Latin title %s" % xx["ComicName"])
                         continue
                     logger.fdebug("comicname searched for: %s" % xx["ComicName"])
@@ -1286,7 +1288,8 @@ def NZB_SEARCH(
     comyear = str(ComicYear)
     findcomic = ComicName
 
-    cm1 = re.sub(r"[\/\-]", " ", findcomic)
+    asked = manga_query(findcomic) if manga_volume_terms or manga_chapter_terms else findcomic
+    cm1 = re.sub(r"[\/\-]", " ", asked)
     cm = re.sub("\\band\\b", "", cm1.lower())
 
     cm = re.sub("\\bthe\\b", "", cm.lower())
@@ -4493,6 +4496,28 @@ def _numbered_manga_term(name, manga_volume_terms, manga_chapter_terms):
     return name in (manga_volume_terms or ()) or name in (manga_chapter_terms or ())
 
 
+# A word that release names write in two ways: "Can't" and "Cant", "Caf\u00e9" and "Cafe".
+_APOSTROPHE = re.compile("['\u2019]")
+# What a query has besides the title: "v03", "vol 03", "c012", "chapter 012".
+_QUERY_TOKEN = re.compile(r"the|and|vol|chapter|\w?\d+(?:\.\d+)?", re.IGNORECASE)
+
+
+def manga_query(name):
+    """``name`` as an indexer is asked for it.
+
+    An indexer lists the titles that have every word of the query, so a word
+    with an apostrophe or an accent finds only one of its two spellings. It is
+    left out when two other words remain; the results are compared with the
+    whole title anyway. Otherwise it is asked in plain letters.
+    """
+    # "Spy \u00d7 Family" is written "Spy x Family", but "3\u00d73 Eyes" is "3x3 Eyes".
+    name = re.sub("(?<!\\d)\u00d7|\u00d7(?!\\d)", " x ", name).replace("\u00d7", "x")
+    words = re.sub("[\u2013\u2014]", " ", name).split()
+    kept = [word for word in words if not _APOSTROPHE.search(word) and manga_parser.plain_letters(word) == word]
+    of_title = [word for word in kept if len(re.sub(r"[\W_]", "", word)) > 2 and not _QUERY_TOKEN.fullmatch(word)]
+    return manga_parser.plain_letters(" ".join(kept if len(of_title) > 1 else words)).replace("\u2019", "'")
+
+
 def manga_volume_altnames(altnames, volume_num):
     """Rewrite a finished name list into VOLUME queries.
 
@@ -4530,11 +4555,19 @@ def manga_chapter_altnames(altnames, series_name, terms):
     """Put the chapter queries after the series name in a finished name list.
 
     They are not passed through gen_altnames(), which splits on "!" and would
-    turn "Example!! c023" into a query for " c023".
+    turn "Example!! c023" into a query for " c023". The first two alternate
+    titles in Latin letters are asked as "c023" too, and added to ``terms``.
     """
     entries = list(altnames or ())
     at = next((n for n, entry in enumerate(entries, 1) if entry["ComicName"] == series_name), 0)
-    entries[at:at] = [{"ComicName": term, "unaltered_ComicName": term} for term in terms]
+    own = [term for term, name in terms.items() if name == series_name]
+    entries[at:at] = [{"ComicName": term, "unaltered_ComicName": term} for term in own]
+    number = own[0][len(series_name) :] if own else ""
+    others = [e for e in altnames or () if e["ComicName"] != series_name and _LATIN_LETTER.search(e["ComicName"])]
+    for entry in others[:2] if number else []:
+        term = entry["ComicName"].strip() + number
+        terms[term] = entry["ComicName"]
+        entries.insert(entries.index(entry) + 1, {"ComicName": term, "unaltered_ComicName": term})
     return entries
 
 

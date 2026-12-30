@@ -179,6 +179,9 @@ def _other_edition(title, names):
     return any(words.search(title) and not any(words.search(name) for name in names) for words in _EDITIONS)
 
 
+_NAME_KEYS = ("series_name", "series_name_decoded", "alt_series")
+
+
 def _same_release(left, right):
     identity = "provider_item_id"
     return (
@@ -503,7 +506,7 @@ class EvaluationSession:
         except Exception:
             pack = False
         detected_pack = None
-        chapter_release = None
+        chapter_release = volume_release = None
 
         alt_match = False
 
@@ -794,6 +797,8 @@ class EvaluationSession:
 
             if pack is not True and not manga_volume_pass and (manga_chapter_target or _manga_bypass(booktype)):
                 chapter_release = manga_parser.chapter_release(ComicTitle, match_name, SeriesYear)
+            if pack is not True and manga_volume_pass:
+                volume_release = manga_parser.volume_release(ComicTitle, match_name, SeriesYear)
             if pack is not True and allow_packs and "DDL" not in nzbprov:
                 from comicarr.app.search.packs import parse_pack_title, parse_series_pack_title
 
@@ -837,18 +842,19 @@ class EvaluationSession:
                     "comiclocation": None,
                     "parse_status": "success",
                 }
-            elif chapter_release is not None:
+            elif chapter_release is not None or volume_release is not None:
+                release = chapter_release or volume_release
                 parsed_comic = {
                     "booktype": "manga",
                     "comicfilename": ComicTitle,
-                    "series_name": chapter_release["series"],
-                    "series_name_decoded": chapter_release["series"],
+                    "series_name": release["series"],
+                    "series_name_decoded": release["series"],
                     "issueid": None,
-                    "series_volume": None,
+                    "series_volume": "v%s" % volume_release["volume"] if volume_release else None,
                     "alt_series": None,
                     "alt_issue": None,
-                    "issue_year": chapter_release["year"],
-                    "issue_number": chapter_release["chapter"],
+                    "issue_year": release["year"],
+                    "issue_number": release.get("chapter"),
                     "scangroup": None,
                     "sub": None,
                     "comiclocation": None,
@@ -893,6 +899,16 @@ class EvaluationSession:
             or re.sub("None", "issue", str(booktype)) in parsed_comic["booktype"]
         ):
             try:
+                if manga_volume_pass or manga_chapter_target or booktype_bypasses_format_gates(booktype):
+                    # Release names seldom carry the accents or the "\u00d7" of a title.
+                    release = chapter_release or volume_release
+                    if release and not release.get("other_name") and not match_name.isascii():
+                        parsed_comic["series_name"] = parsed_comic["series_name_decoded"] = match_name
+                    match_name = manga_parser.plain_letters(match_name)
+                    parsed_comic = {
+                        key: manga_parser.plain_letters(value) if key in _NAME_KEYS and value else value
+                        for key, value in parsed_comic.items()
+                    }
                 fcomic = filechecker.FileChecker(watchcomic=match_name)
                 filecomic = fcomic.matchIT(parsed_comic)
                 if manga_volume_pass and filecomic["process_status"] == "fail":
