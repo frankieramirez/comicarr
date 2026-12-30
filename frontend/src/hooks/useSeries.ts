@@ -7,7 +7,12 @@ import {
   type UseQueryResult,
   type UseMutationResult,
 } from "@tanstack/react-query";
-import { apiRequest, errorText } from "@/lib/api";
+import {
+  apiRequest,
+  checkHealth,
+  errorText,
+  isUnreachableError,
+} from "@/lib/api";
 import type { BulkIssueResult } from "@/hooks/useQueue";
 import type {
   Comic,
@@ -38,6 +43,34 @@ function invalidateSeriesAcquisitionQueries(
   queryClient.invalidateQueries({ queryKey: ["series"] });
   queryClient.invalidateQueries({ queryKey: ["series", comicId] });
   queryClient.invalidateQueries({ queryKey: ["wanted"] });
+}
+
+/** A series that is gone, paused or active again changes every list and count. */
+function invalidateSeriesLists(queryClient: QueryClient) {
+  for (const root of ["series", "wanted", "upcoming", "dashboard"]) {
+    queryClient.invalidateQueries({ queryKey: [root] });
+  }
+}
+
+const ISSUE_STATUS_KEYS = [
+  ["issue-detail"],
+  ["wanted"],
+  ["upcoming"],
+  ["dashboard", "upcoming"],
+  ["series"],
+];
+
+/**
+ * A save without an answer may have arrived all the same, so read the status
+ * again. While Comicarr is away the pages keep what they show, and read it the
+ * next time they open.
+ */
+async function rereadAfterLostAnswer(queryClient: QueryClient, error: Error) {
+  if (!isUnreachableError(error)) return;
+  const refetchType = (await checkHealth()) ? "active" : "none";
+  for (const queryKey of ISSUE_STATUS_KEYS) {
+    queryClient.invalidateQueries({ queryKey, refetchType });
+  }
 }
 
 /**
@@ -185,10 +218,7 @@ export function usePauseSeries(): UseMutationResult<unknown, Error, string> {
   return useMutation({
     mutationFn: (comicId: string) =>
       apiRequest("PUT", `/api/series/${comicId}/pause`),
-    onSuccess: (_, comicId) => {
-      queryClient.invalidateQueries({ queryKey: ["series"] });
-      queryClient.invalidateQueries({ queryKey: ["series", comicId] });
-    },
+    onSuccess: () => invalidateSeriesLists(queryClient),
   });
 }
 
@@ -198,10 +228,7 @@ export function useResumeSeries(): UseMutationResult<unknown, Error, string> {
   return useMutation({
     mutationFn: (comicId: string) =>
       apiRequest("PUT", `/api/series/${comicId}/resume`),
-    onSuccess: (_, comicId) => {
-      queryClient.invalidateQueries({ queryKey: ["series"] });
-      queryClient.invalidateQueries({ queryKey: ["series", comicId] });
-    },
+    onSuccess: () => invalidateSeriesLists(queryClient),
   });
 }
 
@@ -403,9 +430,7 @@ export function useDeleteSeries(): UseMutationResult<unknown, Error, string> {
   return useMutation({
     mutationFn: (comicId: string) =>
       apiRequest("DELETE", `/api/series/${comicId}`),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["series"] });
-    },
+    onSuccess: () => invalidateSeriesLists(queryClient),
   });
 }
 
@@ -419,9 +444,7 @@ export function useBulkDeleteSeries(): UseMutationResult<
   return useMutation({
     mutationFn: (ids: string[]) =>
       apiRequest("POST", "/api/series/bulk-delete", { ids }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["series"] });
-    },
+    onSuccess: () => invalidateSeriesLists(queryClient),
   });
 }
 
@@ -435,9 +458,7 @@ export function useBulkPauseSeries(): UseMutationResult<
   return useMutation({
     mutationFn: (ids: string[]) =>
       apiRequest("POST", "/api/series/bulk-pause", { ids }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["series"] });
-    },
+    onSuccess: () => invalidateSeriesLists(queryClient),
   });
 }
 
@@ -451,9 +472,7 @@ export function useBulkResumeSeries(): UseMutationResult<
   return useMutation({
     mutationFn: (ids: string[]) =>
       apiRequest("POST", "/api/series/bulk-resume", { ids }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["series"] });
-    },
+    onSuccess: () => invalidateSeriesLists(queryClient),
   });
 }
 
@@ -466,6 +485,7 @@ export function useQueueIssue(): UseMutationResult<unknown, Error, string> {
   return useMutation({
     mutationFn: (issueId: string) =>
       apiRequest("PUT", `/api/series/issues/${issueId}/queue`),
+    onError: (error) => void rereadAfterLostAnswer(queryClient, error),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["series"] });
       queryClient.invalidateQueries({ queryKey: ["wanted"] });
@@ -484,6 +504,7 @@ export function useUnqueueIssue(): UseMutationResult<unknown, Error, string> {
   return useMutation({
     mutationFn: (issueId: string) =>
       apiRequest("PUT", `/api/series/issues/${issueId}/unqueue`),
+    onError: (error) => void rereadAfterLostAnswer(queryClient, error),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["series"] });
       queryClient.invalidateQueries({ queryKey: ["wanted"] });
@@ -535,6 +556,7 @@ export function useSetIssueStatus(): UseMutationResult<
         `/api/series/issues/${target.issueId}/status`,
         issueStatusBody(target.annual, status),
       ),
+    onError: (error) => void rereadAfterLostAnswer(queryClient, error),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["issue-detail"] });
       queryClient.invalidateQueries({ queryKey: ["wanted"] });
