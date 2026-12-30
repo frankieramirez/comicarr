@@ -4405,6 +4405,10 @@ msgstr "找出缺口"
 msgid "Finish setting up"
 msgstr "完成设置"
 
+#: src/lib/healthBand.ts
+msgid "Finished torrents are not imported: no completed downloads folder is set"
+msgstr "已完成的种子不会被导入：尚未设置已完成下载文件夹"
+
 #: src/lib/healthRows.ts
 msgid "Finished, nothing to report"
 msgstr "已完成，没有可报告的内容"
@@ -8768,6 +8772,10 @@ msgstr "将种子发布发送到 {client}"
 msgid "Send Usenet releases to {client}"
 msgstr "将 Usenet 发布发送到 {client}"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "sent to a watch folder, where Comicarr can't follow it"
+msgstr "已发送到监视文件夹，Comicarr 无法在那里跟踪它"
+
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "series"
 msgstr "系列"
@@ -9674,6 +9682,18 @@ msgid "the torrent client no longer has this torrent"
 msgstr "种子客户端中已没有此种子"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the torrent client no longer has this torrent, and it was never imported"
+msgstr "种子客户端中已没有此种子，且它从未被导入"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent client reports an error for this torrent"
+msgstr "种子客户端报告此种子出错"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent stopped moving, maybe because nobody shares it any more"
+msgstr "种子停止下载，可能是因为已无人做种"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
 msgstr "种子的哈希值无效"
 
@@ -9765,10 +9785,6 @@ msgstr "此发布来自 MangaUpdates，因此 Comicarr 会在你的日漫提供�
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "This repair owns the fence; wait for durable progress before another action."
 msgstr "此修复持有写入锁；请等待持久进度后再执行其他操作。"
-
-#: src/components/activity/timeline/sentences.ts
-msgid "this route can't resume after a restart"
-msgstr "此路由在重启后无法恢复"
 
 #: src/components/ErrorBoundary.tsx
 msgid "This screen needs a fresh start."

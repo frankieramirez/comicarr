@@ -23,6 +23,7 @@ from comicarr.app.downloads.failed import (
     FAIL_REASON_NO_AUTO_HANDLING,
     FAIL_REASON_NO_OTHER_RELEASE,
     FAIL_REASON_SEVERAL_RELEASES,
+    FAIL_REASONS_TORRENT,
 )
 from comicarr.app.downloads.postprocess_pipeline import (
     PostProcessContext,
@@ -33,6 +34,12 @@ from comicarr.app.series.location import retained_locations
 
 _JOURNAL_STAGE = PostProcessJournalStage()
 _UNSCOPED = object()
+_SETTLED_BY_ARRIVAL = (
+    FAIL_REASON_NO_AUTO_HANDLING,
+    FAIL_REASON_SEVERAL_RELEASES,
+    FAIL_REASON_NO_OTHER_RELEASE,
+    *FAIL_REASONS_TORRENT,
+)
 
 
 def _is_story_arc_obligation(issue_id):
@@ -98,11 +105,10 @@ def _settle_failed_downloads(conn, issue_ids):
     the Folder Monitor then imports the file without knowing which grab it was.
     """
     row = pipeline_journal.c
-    reasons = FAIL_REASON_NO_AUTO_HANDLING, FAIL_REASON_SEVERAL_RELEASES, FAIL_REASON_NO_OTHER_RELEASE
     failed = select(row.release_key).where(
         row.issueid.in_(issue_ids),
         row.stage == journal.FAILED,
-        or_(*map(row.fail_reason.startswith, reasons)),
+        or_(*map(row.fail_reason.startswith, _SETTLED_BY_ARRIVAL)),
     )
     for release_key in conn.execute(failed).scalars().all():
         journal.stamp_resolution(release_key, journal.STATUS_IMPORTED, conn=conn)

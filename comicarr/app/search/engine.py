@@ -3411,6 +3411,14 @@ def searcher(
         logger.info("[%s] Skipping %s for now: its download keeps failing." % (tmpprov, nzbname))
         return "downloadchk-fail"
 
+    if (
+        (provider_stat or {}).get("type") == "torznab"
+        and not comicinfo[0].get("manual_grab")
+        and grabs.torrent_does_not_go_on(journal_release_key, nzbname)
+    ):
+        logger.info("[%s] Skipping %s: it is stuck in the torrent client." % (tmpprov, nzbname))
+        return "downloadchk-fail"
+
     # The blackhole name is built from the series and the issue, so it says nothing about the release.
     if (
         "DDL" not in nzbprov

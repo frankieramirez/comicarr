@@ -19,6 +19,7 @@ from comicarr.app.common import dates as common_dates
 from comicarr.app.core import db
 from comicarr.app.core.tables import activity_events, failed, issues, nzblog, pipeline_journal
 from comicarr.app.downloads import journal
+from comicarr.app.downloads.failed import FAIL_REASON_TORRENT_ERROR, FAIL_REASON_TORRENT_STILL
 
 STOPPED = "Stopped"
 STOP_AUDIT_IDENTITY = "user:stopped-download"
@@ -130,6 +131,23 @@ def was_stopped(issueid, provider, release_id, name):
         _same_source(row["Provider"], provider)
         and ((row["ID"] and row["ID"] == str(release_id)) or (row["NZBName"] and row["NZBName"] == name))
         for row in db.select_all(stmt)
+    )
+
+
+def torrent_does_not_go_on(release_key, name):
+    """True when the issue's last torrent from this indexer is still in the client, stuck or with an error.
+
+    The client would refuse to add it again, so Retry under Needs you takes another release.
+    After a week it is tried again: there may be no other, and it may be gone from the client.
+    """
+    row = journal.read_one(release_key)
+    since = (datetime.datetime.now() - _LONGEST_REST).strftime("%Y-%m-%d %H:%M:%S")
+    return bool(
+        row
+        and row["stage"] == journal.FAILED
+        and row["fail_reason"] in (FAIL_REASON_TORRENT_ERROR, FAIL_REASON_TORRENT_STILL)
+        and row["nzbname"] == name
+        and str(row["updated_date"]) >= since
     )
 
 

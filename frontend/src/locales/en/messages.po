@@ -4404,6 +4404,10 @@ msgstr "Find the gaps"
 msgid "Finish setting up"
 msgstr "Finish setting up"
 
+#: src/lib/healthBand.ts
+msgid "Finished torrents are not imported: no completed downloads folder is set"
+msgstr "Finished torrents are not imported: no completed downloads folder is set"
+
 #: src/lib/healthRows.ts
 msgid "Finished, nothing to report"
 msgstr "Finished, nothing to report"
@@ -8767,6 +8771,10 @@ msgstr "Send torrent releases to {client}"
 msgid "Send Usenet releases to {client}"
 msgstr "Send Usenet releases to {client}"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "sent to a watch folder, where Comicarr can't follow it"
+msgstr "sent to a watch folder, where Comicarr can't follow it"
+
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "series"
 msgstr "series"
@@ -9673,6 +9681,18 @@ msgid "the torrent client no longer has this torrent"
 msgstr "the torrent client no longer has this torrent"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the torrent client no longer has this torrent, and it was never imported"
+msgstr "the torrent client no longer has this torrent, and it was never imported"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent client reports an error for this torrent"
+msgstr "the torrent client reports an error for this torrent"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent stopped moving, maybe because nobody shares it any more"
+msgstr "the torrent stopped moving, maybe because nobody shares it any more"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
 msgstr "the torrent's hash is invalid"
 
@@ -9764,10 +9784,6 @@ msgstr "This release comes from MangaUpdates, so Comicarr looks for the same ser
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "This repair owns the fence; wait for durable progress before another action."
 msgstr "This repair owns the fence; wait for durable progress before another action."
-
-#: src/components/activity/timeline/sentences.ts
-msgid "this route can't resume after a restart"
-msgstr "this route can't resume after a restart"
 
 #: src/components/ErrorBoundary.tsx
 msgid "This screen needs a fresh start."

@@ -52,7 +52,7 @@ const REASON_LEXICON = (): Record<string, string> => ({
   done_signal_without_library_placement: t`download finished but was never imported into the library`,
   route_acceptance_missing_identity: t`the downloader accepted it without identifying it`,
   submission_outcome_unknown: t`submission result unknown — check the downloader`,
-  route_not_restart_safe: t`this route can't resume after a restart`,
+  route_not_restart_safe: t`sent to a watch folder, where Comicarr can't follow it`,
   download_failed_no_auto_handling: t`the download failed`,
   download_failed_several_releases: t`three releases of this issue failed to download`,
   download_failed_no_other_release: t`the download failed and no other release has turned up yet`,
@@ -64,6 +64,9 @@ const REASON_LEXICON = (): Record<string, string> => ({
   nzb_monitor_item_rejected: t`NZB monitor hit an unexpected error on this download`,
   torrent_monitor_unreachable: t`torrent client was unreachable while the download was still in progress`,
   torrent_autosnatch_script_error: t`the auto-snatch script failed while retrieving a completed torrent`,
+  torrent_error: t`the torrent client reports an error for this torrent`,
+  torrent_no_progress: t`the torrent stopped moving, maybe because nobody shares it any more`,
+  torrent_removed: t`the torrent client no longer has this torrent, and it was never imported`,
   torrent_copy_failed: t`Comicarr couldn't copy the finished torrent, so it left its files alone`,
   // Download failures Comicarr handles itself, so they never reach Needs you.
   download_gone: t`the downloader no longer has this download`,
