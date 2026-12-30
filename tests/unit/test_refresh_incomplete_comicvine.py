@@ -381,6 +381,95 @@ def test_a_failed_annual_search_keeps_the_known_annuals(library):
     assert library.statuses() == {"Archived": 250}
 
 
+def _found_by_the_annual_search(monkeypatch):
+    """The search for annuals answers with a series that is not one, as ComicVine's nearly always does."""
+    other = {"comicid": "9001", "description": "Another series", "issues": "1", "name": "Harbor Annual"}
+    monkeypatch.setattr(comic_add.mb, "findComic", lambda *_args, **_kwargs: [other])
+
+
+def _rows(library, table):
+    with library.engine.connect() as conn:
+        return {row["IssueID"]: dict(row) for row in conn.execute(select(table)).mappings()}
+
+
+STATE = ("Status", "AcquisitionIntent", "Location", "ComicSize")
+MEANWHILE = {
+    "wanted": ("Wanted", "wanted", None, None),
+    "skipped": ("Skipped", "skipped", None, None),
+    "archived": ("Archived", None, None, None),
+    "grabbed": ("Snatched", "wanted", None, None),
+    "imported": ("Downloaded", "wanted", "A name no rescan can read.cbz", "9"),
+}
+
+
+@pytest.mark.parametrize("asked", ["volume:%s" % SERIES, "issues:%s:200" % SERIES, "issues:%s:0" % ANNUAL])
+def test_what_happens_to_an_issue_during_a_refresh_outlasts_it(library, monkeypatch, asked):
+    """It was read before the refresh waited for ComicVine and written back afterwards."""
+    library.add_annuals()
+    _found_by_the_annual_search(monkeypatch)
+    edited, deleted = "%s250" % SERIES, "%s249" % SERIES
+    with library.engine.begin() as conn:
+        conn.execute(issues.update().values(Status="Skipped"))
+        conn.execute(issues.update().where(issues.c.IssueID.in_(["%s004" % SERIES, deleted])).values(Status="Wanted"))
+        date = {"IssueDate": "1999-12-31", "IssueDate_Edit": "1999-12-31c"}
+        conn.execute(issues.update().where(issues.c.IssueID == edited).values(date))
+    changed = {
+        **{(issues, "%s%03d" % (SERIES, n)): state for n, state in enumerate(MEANWHILE.values(), start=1)},
+        (issues, edited): MEANWHILE["wanted"],
+        (annuals, "%s001" % ANNUAL): MEANWHILE["wanted"],
+        (annuals, "%s002" % ANNUAL): MEANWHILE["grabbed"],
+    }
+    ask = library.comicvine.get
+
+    def get(url, **kwargs):
+        answer = ask(url, **kwargs)
+        if library.comicvine.requests[-1] == asked:
+            with library.engine.begin() as conn:
+                for (table, issue_id), state in changed.items():
+                    conn.execute(table.update().where(table.c.IssueID == issue_id).values(dict(zip(STATE, state))))
+                conn.execute(issues.delete().where(issues.c.IssueID == deleted))
+        return answer
+
+    monkeypatch.setattr(library.comicvine, "get", get)
+
+    library.refresh()
+
+    stored = {table: _rows(library, table) for table in (issues, annuals)}
+    assert {key: tuple(stored[key[0]][key[1]][name] for name in STATE) for key in changed} == changed
+    assert stored[issues][edited]["IssueDate"] == "1999-12-31", "ComicVine's date is not the one the user set"
+    assert stored[issues][deleted]["Status"] == "Wanted", "the refresh stores it again, as it was"
+    assert library.statuses()["Skipped"] == 244, "every other issue is as it was"
+
+
+def test_nothing_changes_an_issue_between_the_last_look_and_the_write(library):
+    refused = []
+
+    def want(_conn, _cursor, statement, *_args):
+        if statement.startswith("DELETE FROM issues"):
+            with sqlite3.connect(library.engine.url.database, timeout=0) as other:
+                try:
+                    other.execute("UPDATE issues SET Status = 'Wanted' WHERE IssueID = '%s001'" % SERIES)
+                except sqlite3.OperationalError as e:
+                    refused.append(str(e))
+
+    event.listen(library.engine, "before_cursor_execute", want)
+    library.refresh()
+
+    assert refused == ["database is locked"], "it waits, and is then written to the new row"
+
+
+def test_a_refresh_cut_short_after_the_annual_search_leaves_the_annuals(library, monkeypatch):
+    library.add_annuals()
+    _found_by_the_annual_search(monkeypatch)
+    page = library.comicvine._issues(SERIES, 200).replace("<issue_number>250<", "<issue_number>no number<")
+    library.comicvine.fail = {"issues:%s:200" % SERIES: page}
+
+    library.refresh()
+
+    assert library.emit.call_args.args[:2] == ("refresh", "failed")
+    assert library.statuses(annuals) == {"Archived": 2}
+
+
 def test_an_issue_comicvine_removed_is_still_removed(library):
     library.comicvine.volumes[SERIES] = ("Harbor Lights", 249)
 
