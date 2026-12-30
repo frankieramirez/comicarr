@@ -33,7 +33,7 @@ from sqlalchemy import select
 from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import comics
-from comicarr.app.imports.arriving import is_arriving
+from comicarr.app.imports.arriving import is_arriving, may_still_grow
 from comicarr.app.imports.scanutil import (
     COMIC_EXTENSIONS,
     differs_by_a_word,
@@ -378,6 +378,11 @@ def _match_group(group_key, group_info, series_list, matcher=None):
                     context,
                 )
                 result["queued_for_review"] += 1
+            elif may_still_grow(filepath):
+                logger.info(
+                    "[IMPORT-INBOX] %s does not have its end yet and waits for a later scan"
+                    % os.path.basename(filepath)
+                )
             else:
                 auto_files.append((filepath, issue_number))
         if not auto_files:

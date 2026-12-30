@@ -154,11 +154,12 @@ msgstr "{0, plural, one {عدد واحد في ترتيب القراءة} two {ع
 msgid "{0, plural, one {# issue is excluded from this run.} other {# issues are excluded from this run.}}"
 msgstr "{0, plural, one {تم استبعاد عدد واحد من هذا التشغيل.} two {تم استبعاد عددان من هذا التشغيل.} few {تم استبعاد # أعداد من هذا التشغيل.} many {تم استبعاد # عددًا من هذا التشغيل.} other {تم استبعاد # عدد من هذا التشغيل.}}"
 
+#. placeholder {0}: Number(choice.issues) || 0
 #. placeholder {0}: Number(result.count_of_issues)
 #. placeholder {0}: candidate.issues
-#. placeholder {0}: data.issues.length
 #: src/components/ai/ChatActionCard.tsx
 #: src/components/discover/RecommendationCard.tsx
+#: src/components/import/LibraryScanResults.tsx
 #: src/components/import/MatchModal.tsx
 #: src/components/storyarcs/ArcMissingSeries.tsx
 #: src/components/storyarcs/ArcSearchResultCard.tsx
@@ -2803,8 +2804,12 @@ msgid "Comicarr returned the existing handoff outcome."
 msgstr "أعاد Comicarr نتيجة التسليم الحالية."
 
 #: src/components/settings/DownloadClientsTab.tsx
-msgid "Comicarr skips the failed release and searches again. After three failed releases of one issue it asks you under Needs you."
-msgstr "يتخطى Comicarr الإصدار الذي فشل ويبحث من جديد. بعد فشل ثلاثة إصدارات من العدد نفسه يسألك ضمن «بانتظارك»."
+msgid "Comicarr skips the failed release and searches again. It asks you under Needs you after three failed releases of one issue, or when no other release turns up within a day."
+msgstr "يتخطى Comicarr الإصدار الذي فشل ويبحث من جديد. يسألك ضمن «بانتظارك» بعد فشل ثلاثة إصدارات من العدد نفسه، أو إذا لم يظهر إصدار آخر خلال يوم."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr stopped several times during this direct download"
+msgstr "توقف Comicarr عدة مرات أثناء هذا التنزيل المباشر"
 
 #: src/components/import/LibraryImportStatus.tsx
 msgid "Comicarr stopped several times while adding this series."
@@ -6504,6 +6509,10 @@ msgid "Not a match"
 msgstr "ليس تطابقًا"
 
 #: src/components/import/LibraryScanResults.tsx
+msgid "Not certain. Select it if this is the right series."
+msgstr "غير مؤكد. حدده إذا كانت هذه هي السلسلة الصحيحة."
+
+#: src/components/import/LibraryScanResults.tsx
 msgid "Not checked"
 msgstr "لم يُفحص"
 
@@ -8794,6 +8803,10 @@ msgstr "عاد مجلد السلسلة تلقائيًا"
 msgid "Series Folders"
 msgstr "مجلدات السلاسل"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "Series for {series_name}"
+msgstr "السلسلة لـ {series_name}"
+
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Series ID"
 msgstr "معرّف السلسلة"
@@ -9506,6 +9519,10 @@ msgstr "تعذّر الوصول إلى مجلد التنزيل"
 #: src/components/activity/timeline/sentences.ts
 msgid "the download failed"
 msgstr "فشل التنزيل"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the download failed and no other release has turned up yet"
+msgstr "فشل التنزيل ولم يظهر إصدار آخر بعد"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "the download failed, so Comicarr is searching for another copy"

@@ -21,6 +21,7 @@ from comicarr.app.core.tables import comics, issues, nzblog, pipeline_journal, s
 from comicarr.app.downloads import journal
 from comicarr.app.downloads.failed import (
     FAIL_REASON_NO_AUTO_HANDLING,
+    FAIL_REASON_NO_OTHER_RELEASE,
     FAIL_REASON_SEVERAL_RELEASES,
     FAIL_REASONS_TORRENT,
 )
@@ -33,7 +34,12 @@ from comicarr.app.series.location import retained_locations
 
 _JOURNAL_STAGE = PostProcessJournalStage()
 _UNSCOPED = object()
-_SETTLED_BY_ARRIVAL = (FAIL_REASON_NO_AUTO_HANDLING, FAIL_REASON_SEVERAL_RELEASES, *FAIL_REASONS_TORRENT)
+_SETTLED_BY_ARRIVAL = (
+    FAIL_REASON_NO_AUTO_HANDLING,
+    FAIL_REASON_SEVERAL_RELEASES,
+    FAIL_REASON_NO_OTHER_RELEASE,
+    *FAIL_REASONS_TORRENT,
+)
 
 
 def _is_story_arc_obligation(issue_id):

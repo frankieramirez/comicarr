@@ -27,7 +27,17 @@ from comicarr.app import attention
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import comics, issues, metadata, nzblog, pipeline_journal
-from comicarr.app.downloads import client_state, folder_monitor, inflight_sweep, journal, left_behind, recovery
+from comicarr.app.downloads import (
+    client_state,
+    folder_monitor,
+    inflight_sweep,
+    journal,
+    left_behind,
+    postprocess_match,
+    postprocess_pipeline,
+    recovery,
+)
+from comicarr.app.series import folder_rescan
 from tests.fakes import pipeline
 from tests.fakes import sabnzbd as sab_fake
 from tests.fakes.nzbget import FakeNzbget
@@ -219,6 +229,9 @@ def test_a_comic_whose_name_says_nothing_is_imported_as_what_was_asked_for(usene
     assert len(usenet.placed()) == 1
     assert usenet.told() == []
     assert journal.read_one(pipeline.release_key())["stage"] == journal.POST_PROCESSED
+    # Its name still says nothing when the series is scanned the next time.
+    folder_rescan.force_rescan(pipeline.COMIC_ID)
+    assert usenet.status() == "Downloaded"
 
 
 @pytest.mark.parametrize(
@@ -342,6 +355,71 @@ def test_a_restart_in_between_changes_nothing(usenet):
     assert usenet.status() == "Downloaded"
     assert len(usenet.placed()) == 1
     assert usenet.told() == []
+
+
+class _Killed(BaseException):
+    pass
+
+
+def _killed(*_args, **_kwargs):
+    raise _Killed
+
+
+def _stopped_at(setup, monkeypatch, moment):
+    """An import that a kill cuts off right after the move, or once the move is on record."""
+    place = postprocess_match.place
+    with monkeypatch.context() as patch:
+        if moment == "moved":
+            patch.setattr(postprocess_match, "place", lambda *args, **kwargs: (place(*args, **kwargs), _killed()))
+        else:
+            patch.setattr(postprocess_pipeline, "_enforce_permissions", _killed)
+        with pytest.raises(_Killed):
+            setup.scan(3)
+    assert setup.status() == "Snatched"
+    assert len(setup.placed()) == 1
+
+
+@pytest.mark.parametrize("file", [RANDOM, pipeline.FILENAME])
+@pytest.mark.parametrize("moment", ["moved", "on record"])
+def test_a_restart_right_after_the_move_loses_no_comic(usenet, monkeypatch, moment, file):
+    usenet.lands(usenet.grab(), file)
+    _stopped_at(usenet, monkeypatch, moment)
+    usenet.restart()
+    usenet.sweep()
+    usenet.scan()
+    assert usenet.status() == "Downloaded"
+    assert usenet.placed() == [file]
+    if file == RANDOM:
+        assert usenet.told() == []
+    series = db.select_one(select(comics.c.Have))
+    assert series["Have"] == 1
+
+
+@pytest.mark.parametrize("change", ["half", "gone", "of another issue"])
+def test_a_restart_takes_only_the_file_that_was_moved(sab, monkeypatch, change):
+    sab.lands(sab.grab(), RANDOM)
+    _stopped_at(sab, monkeypatch, "moved")
+    placed = sab.library / RANDOM
+    whole = placed.read_bytes()
+
+    def second_has(location):
+        with db.get_engine().begin() as conn:
+            conn.execute(update(issues).where(issues.c.IssueID == SECOND).values(Location=location))
+
+    if change == "half":
+        placed.write_bytes(whole[:100])
+    elif change == "gone":
+        placed.unlink()
+    else:
+        second_has(RANDOM)
+    sab.restart()
+    assert sab.status() == "Snatched"
+
+    placed.write_bytes(whole)
+    second_has(None)
+    sab.sweep()
+    assert sab.status() == "Downloaded"
+    assert sab.told() == []
 
 
 def test_a_comic_the_scan_can_read_is_taken_by_the_scan(sab, monkeypatch):

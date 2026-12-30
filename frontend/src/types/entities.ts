@@ -749,6 +749,8 @@ export interface ScanResultMatch {
   issues?: string;
   image?: string | null;
   confidence: number;
+  /** Other series could be meant, so the page does not select it by itself. */
+  unsure?: boolean;
   source?: string;
 }
 
@@ -760,6 +762,12 @@ export interface ScanResult {
   reconciled?: boolean;
   existing_comic_id?: string;
   match?: ScanResultMatch | null;
+  /** The series of this name, when the match is not certain. */
+  choices?: Pick<
+    ScanResultMatch,
+    "comicid" | "name" | "year" | "publisher" | "issues"
+  >[];
+  folder?: string | null;
   error?: string;
   /** Set when the UI words the error itself. */
   error_code?: "comicvine_refused";

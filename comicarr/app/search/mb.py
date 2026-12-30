@@ -181,6 +181,7 @@ def findComic(
     content_type=None,
     page=None,
     strict=False,
+    plain=False,
 ):
     """Search the configured provider for a series, or ComicVine for a story arc.
 
@@ -189,6 +190,8 @@ def findComic(
 
     ``strict`` raises ComicVineError when ComicVine gives no usable answer, or
     only a part of it, which otherwise reads as a search without results.
+
+    ``plain`` leaves out the imprint and the cover of the rows that take a request each.
     """
     search_start_time = time.time()
     search_name = name
@@ -208,7 +211,7 @@ def findComic(
         from comicarr.app.metadata import metron
 
         return metron.search_series(
-            name, mode=mode, issue=issue, limityear=limityear, limit=limit, offset=offset, sort=sort
+            name, mode=mode, issue=issue, limityear=limityear, limit=limit, offset=offset, sort=sort, covers=not plain
         )
 
     comicLibrary = listLibrary()
@@ -576,7 +579,7 @@ def findComic(
                             xmldeck = "None"
 
                         # A fetched page skips this: _sorted_search checks the rows it returns.
-                        if page is None and _checks_imprint(xmlpub):
+                        if page is None and not plain and _checks_imprint(xmlpub):
                             givb = cv.get_imprint_volume_and_booktype(
                                 True,
                                 xmlYr,
@@ -635,6 +638,7 @@ def findComic(
                                 "type": xmltype,
                                 "haveit": haveit,
                                 "lastissueid": xml_lastissueid,
+                                "lastissue": xmllast,
                                 "firstissueid": xml_firstissueid,
                                 "volume": xmlvol,
                                 "imprint": xmlimprint,

@@ -13,8 +13,8 @@
 issue for post-processing. ``record_snatch`` marks the issue Snatched, writes
 the ``snatched`` history row and the journal ``snatched`` transition.
 
-The bodies, ``nzblog``, ``foundsearch`` and ``no_searchresults``, moved here
-from ``comicarr/updater.py`` (#1460) and keep their legacy signatures for the
+The bodies, ``nzblog`` and ``foundsearch``, moved here from
+``comicarr/updater.py`` (#1460) and keep their legacy signatures for the
 search and post-processing callers.
 """
 
@@ -65,12 +65,6 @@ def record_snatch(
         journal_release_key=journal_release_key,
         journal_managed=journal_managed,
     )
-
-
-def no_searchresults(ComicID):
-    controlValue = {"ComicID": ComicID}
-    newValue = {"Status": "Error", "LatestDate": "Error", "LatestIssue": "Error"}
-    db.upsert("comics", newValue, controlValue)
 
 
 def nzblog(IssueID, NZBName, ComicName, SARC=None, IssueArcID=None, id=None, prov=None, alt_nzbname=None, oneoff=False):

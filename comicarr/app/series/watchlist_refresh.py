@@ -44,6 +44,7 @@ from comicarr.app.metadata import cv, rate_limiter, series_metadata
 from comicarr.app.series import add, rescan
 from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
+from comicarr.app.series.new_issues import listed_late
 
 # How often, and for how many seconds, a refresh waits when ComicVine's hourly
 # limit is reached. Together a little over that hour.
@@ -369,6 +370,8 @@ def _replace_issue_rows(conn, ComicID, chkstatus, iss_list, lastupdated, pause_s
 
                     intent = _explicit_intent(issue)
                     if intent is None and all([issuenew["Status"] is None, issue["Status"] == "Skipped"]):
+                        # It is Skipped because it had no date, which ComicVine may have added now.
+                        undated = {issue["ReleaseDate"], issue["IssueDate"]} <= {None, "0000-00-00"}
                         if issuenew["ReleaseDate"] == "0000-00-00":
                             dk = re.sub("-", "", issue["IssueDate"]).strip()
                         else:
@@ -397,7 +400,8 @@ def _replace_issue_rows(conn, ComicID, chkstatus, iss_list, lastupdated, pause_s
                                     newVAL = {"Status": "Wanted"}
                                 elif all(
                                     [
-                                        int(re.sub("-", "", lastupdated).strip()) < int(dk),
+                                        int(re.sub("-", "", lastupdated).strip()) < int(dk)
+                                        or (undated and listed_late(ComicID, dk, conn)),
                                         runtime.current().config.AUTOWANT_UPCOMING is True,
                                     ]
                                 ):
@@ -697,6 +701,9 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                     )
                     if chkstatus["status"] != "complete":
                         return _give_up(calledfrom, ComicID, ComicName, dspyear)
+                    if "series_status" in chkstatus:
+                        # It may have been paused or resumed while ComicVine answered.
+                        pause_status = chkstatus["series_status"] == "Paused"
 
                     icount = db.run_transaction(
                         partial(
@@ -755,7 +762,7 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                                     newstatus = "Wanted"
                                 elif all(
                                     [
-                                        int(re.sub("-", "", lastupdated).strip()) < int(dk),
+                                        int(re.sub("-", "", lastupdated).strip()) < int(dk) or listed_late(ComicID, dk),
                                         runtime.current().config.AUTOWANT_UPCOMING is True,
                                     ]
                                 ):

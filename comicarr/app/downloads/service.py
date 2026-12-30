@@ -346,6 +346,8 @@ def recover_queued_ddl_commands(queue=None):
     Only ``Queued`` rows are eligible: ``Downloading`` rows belong to the
     pipeline journal recovery path and must never be duplicated here.
     """
+    from comicarr.app.downloads import recovery
+
     target_queue = queue if queue is not None else runtime.current().ddl_queue
     result = {"enqueued_ids": [], "failed_ids": [], "handoff_failed_ids": []}
 
@@ -360,8 +362,14 @@ def recover_queued_ddl_commands(queue=None):
             logger.error("[DOWNLOADS-DDL] Invalid durable Queued item %s marked Failed: %s" % (item_id, e))
             continue
 
+        if command.id in runtime.current().ddl_queued:
+            continue
         try:
-            if not _enqueue_ddl_queue_item(target_queue, command.to_queue_item()):
+            item = command.to_queue_item()
+            cut_off = recovery.cut_off_release_key(row)
+            if cut_off:
+                item["journal_release_key"] = cut_off
+            if not _enqueue_ddl_queue_item(target_queue, item):
                 continue
         except Exception as e:
             result["handoff_failed_ids"].append(command.id)
@@ -520,7 +528,7 @@ def get_issue_file_path(issue_id):
 def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=None, annualize=None, arc=False):
     from sqlalchemy import select
 
-    from comicarr.app.common.configured import issuedigits
+    from comicarr.app.common.configured import issue_words, issuedigits
     from comicarr.app.common.dates import fullmonth
     from comicarr.app.common.strings import filesafe, replace_all
 
@@ -641,6 +649,10 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
         comversion = comicnzb["ComicVersion"]
 
     unicodeissue = issuenum
+    words = issue_words(issuenum)
+    if words is not None:
+        # Nothing to pad or shorten: "FCBD" would become "B". The words are put in below.
+        issuenum = "0"
 
     if type(issuenum) == str:
         vals = {"\xbd": ".5", "\xbc": ".25", "\xbe": ".75", "\u221e": "9999999999", "\xe2": "9999999999"}
@@ -770,7 +782,9 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
     elif len(str(issueno)) == 0:
         prettycomiss = str(issueno)
 
-    if runtime.current().config.UNICODE_ISSUENUMBER:
+    if words is not None:
+        prettycomiss = words
+    elif runtime.current().config.UNICODE_ISSUENUMBER:
         prettycomiss = unicodeissue
 
     # The same date as an ordinary series download: cover, then release, then digital, then the series year.
@@ -1429,6 +1443,8 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
                         status = "Manual Review"
                     elif (ddl_result.get("value") or {}).get("success"):
                         status = "Completed"
+                    elif current and current.get("stage") == journal.CANCELLED:
+                        status = "Failed"
                     elif current and journal.stage_rank(current.get("stage")) >= journal.stage_rank(journal.DOWNLOADED):
                         status = "Completed"
                     else:
@@ -2482,19 +2498,21 @@ def _cdh_manual_review_kwargs(item, nzstat, known_nzb_id, status):
 
 
 def _cdh_row_already_advanced(item, nzstat):
-    """True when this job's journal row is already downloaded or further along.
+    """True when this job's journal row is already downloaded or further along, or has another job by now.
 
     The completed-download sweep and startup recovery can claim a finished job
     (and remove its SAB history, or post-processing can move its file) while the
     live monitor still holds it. The monitor's later "nzb removed" or "file not
     found" then describes work that already happened, not a missing download.
     """
-    from comicarr.app.downloads import journal
+    from comicarr.app.downloads import journal, next_release
 
     rkey = _cdh_resolve_release_key(item, nzstat)
     if not rkey:
         return False
     try:
+        if next_release.is_about_an_earlier_download(rkey, item):
+            return True
         row = journal.read_one(rkey)
     except Exception as e:
         logger.warn("[DOWNLOADS-CDH] could not read journal for %s: %s" % (rkey, type(e).__name__))

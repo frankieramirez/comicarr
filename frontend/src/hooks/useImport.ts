@@ -379,14 +379,19 @@ export function useComicScanProgress(): UseQueryResult<ScanProgress> {
 export function useComicScanConfirm(): UseMutationResult<
   ScanConfirmResponse,
   Error,
-  { scanId: string; selectedIds: string[] }
+  {
+    scanId: string;
+    selectedIds: string[];
+    chosenFolders?: Record<string, string>;
+  }
 > {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ scanId, selectedIds }) =>
+    mutationFn: ({ scanId, selectedIds, chosenFolders }) =>
       apiRequest<ScanConfirmResponse>("POST", "/api/import/comic/confirm", {
         scan_id: scanId,
         selected_ids: selectedIds,
+        chosen_folders: chosenFolders,
       }),
     onSuccess: () => {
       clearQueuedScanResults(queryClient, ["comicScanProgress"]);
