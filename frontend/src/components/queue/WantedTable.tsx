@@ -2,6 +2,7 @@ import { useNavigate } from "react-router-dom";
 import EmptyState from "@/components/ui/EmptyState";
 import { DataTable } from "@/components/data-table/DataTable";
 import { DataTableServerPagination } from "@/components/data-table/DataTableServerPagination";
+import { useHistoryScroll } from "@/hooks/useHistoryPlace";
 import type { ComicarrTable } from "@/components/data-table/useTableState";
 import type { WantedIssue, PaginationMeta } from "@/types";
 
@@ -24,6 +25,7 @@ export default function WantedTable({
   onPrevPage,
 }: WantedTableProps) {
   const navigate = useNavigate();
+  const keepScroll = useHistoryScroll("list");
 
   if (table.getCoreRowModel().rows.length === 0) {
     return <EmptyState variant="wanted" />;
@@ -31,7 +33,7 @@ export default function WantedTable({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex-1 min-h-0 overflow-auto">
+      <div ref={keepScroll} className="flex-1 min-h-0 overflow-auto">
         <DataTable
           table={table}
           onRowClick={(row) => navigate(`/library/${row.ComicID}`)}
