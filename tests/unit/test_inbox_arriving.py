@@ -138,6 +138,66 @@ def test_a_file_another_computer_keeps_locked_is_still_arriving(tmp_path, clock,
     assert arriving.is_arriving(path)
 
 
+@pytest.fixture
+def behind(tmp_path, clock, monkeypatch):
+    """An inbox on a share whose clock is 31 minutes behind. Scans it; returns what was filed."""
+    clock.ahead = 31 * 60
+    folder = tmp_path / "inbox"
+    folder.mkdir()
+    config = SimpleNamespace(IMPORT_DIR=str(folder), AUTO_IMPORT_ENABLED=True, AUTO_IMPORT_CONFIDENCE=80)
+    monkeypatch.setattr(runtime.current(), "config", config)
+    monkeypatch.setattr(arriving, "_unfinished", {})
+    monkeypatch.setattr(importinbox, "_load_library_series", lambda: [{"ComicID": "1", "ComicName": "Saga"}])
+    monkeypatch.setattr(importinbox, "_files_pending_import", lambda files: files)
+    monkeypatch.setattr(importinbox, "_pending_auto_import_record", lambda *_args: None)
+    monkeypatch.setattr("comicarr.app.imports.folder_memory.recall", lambda _key: None)
+    monkeypatch.setattr("comicarr.app.imports.queries.get_issue_id", lambda *_args: "i1")
+    filed = []
+
+    def file(paths, *_args):
+        filed.extend(os.path.basename(path) for path in paths)
+        return True
+
+    monkeypatch.setattr(importinbox, "_finalize_auto_import_group", file)
+
+    def scan(minutes=0):
+        clock.ahead += minutes * 60
+        filed.clear()
+        assert importinbox.inboxScan()["status"] == "completed"
+        return filed
+
+    return SimpleNamespace(folder=folder, scan=scan)
+
+
+@pytest.mark.parametrize("name", WHOLE)
+def test_a_copy_to_a_share_whose_clock_is_behind_is_not_filed(behind, name):
+    whole = WHOLE[name]
+    path = behind.folder / ("Saga 001" + os.path.splitext(name)[1])
+    (behind.folder / "Saga 002.cbz").write_bytes(ZIP)
+    path.write_bytes(whole[: len(whole) // 4])
+    assert behind.scan() == ["Saga 002.cbz"]
+    (behind.folder / "Saga 002.cbz").unlink()
+
+    # Every part that comes starts the wait again, however long the copy takes.
+    for part in (2, 3):
+        path.write_bytes(whole[: len(whole) * part // 4])
+        assert behind.scan(25) == []
+    path.write_bytes(whole)
+    assert behind.scan(1) == [path.name]
+    assert arriving._unfinished == {}
+
+
+@pytest.mark.parametrize("minutes_behind", [0, 31])
+def test_a_damaged_comic_waits_for_the_next_scan_only(behind, clock, minutes_behind):
+    clock.ahead = minutes_behind * 60 + 11
+    path = behind.folder / "Saga 001.cbz"
+    path.write_bytes(ZIP[:-30])
+
+    assert behind.scan() == []
+    assert behind.scan(20) == []
+    assert behind.scan(10) == [path.name]
+
+
 class _Job:
     def __init__(self):
         self.next_run_time = "in half an hour"
