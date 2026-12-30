@@ -156,3 +156,23 @@ def test_posts_without_year_size_block_are_skipped():
     session = _Session({1: _Response([post], total_pages=1)})
 
     assert list(_source(session).perform_search_queries("Absolute Batman")) == []
+
+
+def test_a_size_range_does_not_end_the_search():
+    session = _Session(
+        {
+            1: _Response(
+                [
+                    _post(1, "Absolute Batman #24 (2026)", "https://getcomics.org/24/", size="40-60 MB"),
+                    _post(2, "Absolute Batman #23 (2026)", "https://getcomics.org/23/"),
+                ]
+            )
+        }
+    )
+
+    results = list(_source(session).perform_search_queries("Absolute Batman"))
+
+    assert [(result["link"], result["size"]) for result in results] == [
+        ("https://getcomics.org/24/", None),
+        ("https://getcomics.org/23/", "47M"),
+    ]
