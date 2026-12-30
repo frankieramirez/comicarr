@@ -87,3 +87,35 @@ def test_volume_word_in_series_title_does_not_capture_later_issue():
     assert parsed["issue_number"] == "1"
     assert parsed["booktype"] == "issue"
     assert matched["process_status"] == "match"
+
+
+@pytest.mark.parametrize(
+    ("title", "series", "expected"),
+    [
+        ("Sand and Glass", "S and Glass", "fail"),
+        ("Theatre Lights", "Atre Lights", "fail"),
+        ("Space Port", "Spaceport", "fail"),
+        ("Lúna Over Foundry", "Luna Over Foundry", "match"),
+        ("Copper & Ink", "Copper and Ink", "match"),
+        ("ガラス", "カラス", "fail"),
+    ],
+)
+def test_series_matching_compares_complete_words(title, series, expected):
+    _, matched = _match(f"{title} #1 (2024).cbz", series)
+
+    assert matched["process_status"] == expected
+
+
+def test_full_title_matching_keeps_linked_annual_alias(monkeypatch):
+    monkeypatch.setattr(runtime.current().config, "ANNUALS_ON", True)
+    checker = filechecker.FileChecker(
+        file="Kiln & Ash #2 (2024).cbz",
+        watchcomic="Copper and Ink Annual",
+        AlternateSearch="Kiln and Ash!!synthetic-series-id",
+    )
+
+    matched = checker.matchIT(checker.listFiles())
+
+    assert matched["process_status"] == "match"
+    assert matched["justthedigits"] == "Annual 2"
+    assert matched["annual_comicid"] == "synthetic-series-id"

@@ -18,6 +18,7 @@
 """Normalize series names into the key Comicarr matches folders and pull lists by."""
 
 import re
+import unicodedata
 
 DYNAMIC_HANDLERS = [
     "/",
@@ -87,3 +88,25 @@ def dynamic_series_key(series_name):
     writer must store it the same way.
     """
     return re.sub(r"[\|\s]", "", dynamic_series_name(series_name).lower()).strip()
+
+
+def series_title_key(title):
+    """Case- and accent-folded series words, with punctuation as boundaries."""
+    title = title.replace("×", " x ").replace("&", " and ").replace("’", "").replace("'", "")
+    folded = []
+    latin_base = False
+    for char in unicodedata.normalize("NFKD", title.casefold()):
+        if unicodedata.category(char).startswith("M"):
+            if not latin_base and folded and folded[-1] != " ":
+                folded.append(char)
+        else:
+            latin_base = char.isascii() and char.isalpha()
+            folded.append(char if char.isalnum() else " ")
+    words = unicodedata.normalize("NFC", "".join(folded)).split()
+    return words[1:] if len(words) > 1 and words[0] == "the" else words
+
+
+def series_titles_match(release_title, series_title):
+    """Compare complete titles for file matching."""
+    expected = series_title_key(series_title)
+    return bool(expected) and series_title_key(release_title) == expected

@@ -28,7 +28,12 @@ from contextlib import contextmanager
 from comicarr.app.common import configured as configured
 from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
-from comicarr.app.common.series_names import DYNAMIC_HANDLERS, DYNAMIC_REPLACEMENTS, dynamic_series_name
+from comicarr.app.common.series_names import (
+    DYNAMIC_HANDLERS,
+    DYNAMIC_REPLACEMENTS,
+    dynamic_series_name,
+    series_titles_match,
+)
 from comicarr.app.common.series_names import dynamic_series_key as dynamic_series_key
 from comicarr.app.common.text_dates import parse_text_date
 from comicarr.app.core import logger, runtime
@@ -179,9 +184,7 @@ class FileChecker(object):
         self.dynamic_replacements = list(DYNAMIC_REPLACEMENTS)
         self.rippers = ["-empire", "-empire-hd", "minutemen-", "-dcp", "Glorith-HD"]
 
-        AS_Alternates = self.altcheck()
-        self.AS_Alt = AS_Alternates["AS_Alt"]
-        self.AS_Tuple = AS_Alternates["AS_Tuple"]
+        self.altcheck()
 
     def listFiles(self):
         comiclist = []
@@ -1666,155 +1669,50 @@ class FileChecker(object):
         return self.matchIT(series_info)
 
     def matchIT(self, series_info):
-        qmatch_chk = None
         series_name = series_info["series_name"]
         alt_series = series_info["alt_series"]
         filename = series_info["comicfilename"]
-        mod_dynamicinfo = self.dynamic_replace(series_name)
-        mod_seriesname = mod_dynamicinfo["mod_seriesname"]
-        mod_watchcomic = mod_dynamicinfo["mod_watchcomic"]
-        mod_altseriesname = None
-        if series_info["alt_series"] is not None:
-            mod_dynamicalt = self.dynamic_replace(alt_series)
-            mod_altseriesname = mod_dynamicalt["mod_seriesname"]
-        mod_series_decoded = self.dynamic_replace(series_info["series_name_decoded"])
-        mod_seriesname_decoded = mod_series_decoded["mod_seriesname"]
-        mod_watch_decoded = self.dynamic_replace(self.og_watchcomic)
-        mod_watchname_decoded = mod_watch_decoded["mod_watchcomic"]
-
-        nspace_seriesname = re.sub(" ", "", mod_seriesname)
-        nspace_watchcomic = re.sub(" ", "", mod_watchcomic)
-        nspace_altseriesname = None
-        if mod_altseriesname is not None:
-            nspace_altseriesname = re.sub(" ", "", mod_altseriesname)
-        nspace_seriesname_decoded = re.sub(" ", "", mod_seriesname_decoded)
-        nspace_watchname_decoded = re.sub(" ", "", mod_watchname_decoded)
-        justthedigits = series_info["issue_number"]
-
-        annualisation = False
-        n_name = "annual"
+        primary = [series_name, series_info["series_name_decoded"]]
+        alternate = alt_series or ""
+        watch = self.og_watchcomic
+        number = series_info["issue_number"]
+        justthedigits = number
+        section = r"\b(?:(?:19|20)\d{2}\s*)?(?:biannual|annual|special)\b"
         if runtime.current().config.ANNUALS_ON:
-            ann_year_check = re.findall(r"(\d{4})(?=[\s]|annual\b|$)", self.watchcomic, flags=re.I)
-            if all(["annual" in nspace_watchcomic.lower(), "annual" not in series_name.lower()]) or all(
-                ["annual" not in nspace_watchcomic.lower(), "annual" in series_name.lower()]
-            ):
-                annualisation = True
-                justthedigits = "Annual"
-                if series_info["issue_number"] is not None:
-                    if len(justthedigits) == 4:
-                        justthedigits = "%s %s" % (series_info["issue_number"], justthedigits)
-                    else:
-                        justthedigits += " %s" % series_info["issue_number"]
-                if ann_year_check:
-                    n_name = "%s%s" % (ann_year_check[0], "annual")
-                    nspace_seriesname = re.sub(n_name, "", nspace_seriesname.lower()).strip()
-                    nspace_seriesname_decoded = re.sub(n_name, "", nspace_seriesname_decoded.lower()).strip()
-                nspace_seriesname = re.sub("annual", "", nspace_seriesname.lower()).strip()
-                nspace_seriesname_decoded = re.sub("annual", "", nspace_seriesname_decoded.lower()).strip()
-            if alt_series is not None and "annual" in alt_series.lower():
-                if ann_year_check:
-                    n_name = "%s%s" % (ann_year_check[0], "annual")
-                    nspace_altseriesname = re.sub(n_name, "", nspace_altseriesname.lower()).strip()
-                nspace_altseriesname = re.sub("annual", "", nspace_altseriesname.lower()).strip()
-        if runtime.current().config.ANNUALS_ON and "special" not in nspace_watchcomic.lower():
-            if "special" in series_name.lower():
-                justthedigits = "Special"
-                if series_info["issue_number"] is not None:
-                    justthedigits += " %s" % series_info["issue_number"]
-                nspace_seriesname = re.sub("special", "", nspace_seriesname.lower()).strip()
-                nspace_seriesname_decoded = re.sub("special", "", nspace_seriesname_decoded.lower()).strip()
-            if alt_series is not None and "special" in alt_series.lower():
-                nspace_altseriesname = re.sub("special", "", nspace_altseriesname.lower()).strip()
+            annual = r"\b(?:biannual|annual)\b"
+            watch_annual = bool(re.search(annual, watch, re.I))
+            source_annual = bool(re.search(annual, series_name, re.I))
+            if watch_annual != source_annual:
+                justthedigits = ("Annual " + str(number)) if number is not None else "Annual"
+                watch = re.sub(section, " ", watch, flags=re.I)
+                primary = [re.sub(section, " ", value or "", flags=re.I) for value in primary]
+            elif re.search(r"\bspecial\b", series_name, re.I) and not re.search(r"\bspecial\b", watch, re.I):
+                justthedigits = ("Special " + str(number)) if number is not None else "Special"
+                primary = [re.sub(r"\bspecial\b", " ", value or "", flags=re.I) for value in primary]
+            alternate = re.sub(section, " ", alternate, flags=re.I)
 
-        seriesalt = False
-        if nspace_altseriesname is not None:
-            if (
-                re.sub(r"\|", "", nspace_altseriesname.lower()).strip()
-                == re.sub(r"\|", "", nspace_watchcomic.lower()).strip()
-            ):
-                seriesalt = True
-                # "Title - 007" has the title as both.
-                if alt_series.lower() != series_name.lower():
-                    qmatch_chk = "alt_match"
+        matched_alias = next(
+            (
+                alias
+                for alias in self.series_aliases
+                if any(series_titles_match(value or "", alias[0]) for value in primary)
+            ),
+            None,
+        )
+        # "Title - 007" has the title as both; do not label it an alias match.
+        alt_match = series_titles_match(alternate, watch) and alternate.casefold() != series_name.casefold()
+        qmatch_chk = None
+        if alt_match:
+            qmatch_chk = "alt_match"
+        elif matched_alias or any(series_titles_match(value or "", watch) for value in primary):
+            qmatch_chk = "match"
 
-        if (
-            any(
-                [
-                    seriesalt is True,
-                    re.sub(r"\|", "", nspace_seriesname.lower()).strip()
-                    == re.sub(r"\|", "", nspace_watchcomic.lower()).strip(),
-                    re.sub(r"\|", "", nspace_seriesname_decoded.lower()).strip()
-                    == re.sub(r"\|", "", nspace_watchname_decoded.lower()).strip(),
-                ]
-            )
-            or all(
-                [
-                    annualisation is True,
-                    re.sub(n_name, "", re.sub(r"\|", "", nspace_watchcomic.lower()).strip())
-                    == re.sub(r"\|", "", nspace_seriesname.lower()).strip(),
-                ]
-            )
-            or any(
-                re.sub(r"[\|\s]", "", x.lower()).strip() == re.sub(r"[\|\s]", "", nspace_seriesname.lower()).strip()
-                for x in self.AS_Alt
-            )
-        ):
-            if qmatch_chk is None:
-                qmatch_chk = "match"
         if qmatch_chk is not None:
-            enable_annual = False
-            annual_comicid = None
-            if any(
-                re.sub(r"[\|\s]", "", x.lower()).strip() == re.sub(r"[\|\s]", "", nspace_seriesname.lower()).strip()
-                for x in self.AS_Alt
-            ):
-                loopchk = [
-                    x
-                    for x in self.AS_Alt
-                    if re.sub(r"[\|\s]", "", x.lower()).strip()
-                    == re.sub(r"[\|\s]", "", nspace_seriesname.lower()).strip()
-                ]
-                if len(loopchk) > 0 and loopchk[0] != "":
-                    if any(["annual" in series_name.lower(), "special" in series_name.lower()]):
-                        enable_annual = True
-
-                if (
-                    re.sub(r"\|", "", nspace_watchcomic.lower()).strip()
-                    == re.sub(r"\|", "", nspace_seriesname.lower()).strip()
-                    and enable_annual is False
-                ):
-                    if any(["annual" in nspace_seriesname.lower(), "special" in nspace_seriesname.lower()]):
-                        if "biannual" in nspace_seriesname.lower():
-                            nspace_seriesname = re.sub("biannual", "", nspace_seriesname).strip()
-                            enable_annual = True
-                        elif "annual" in nspace_seriesname.lower():
-                            off_year_check = re.findall(r"(\d{4})(?=[\s]|annual\b|$)", self.watchcomic, flags=re.I)
-                            if off_year_check:
-                                n_name = "%s%s" % (off_year_check[0], "annual")
-                                nspace_seriesname = re.sub(n_name, "", nspace_seriesname.lower()).strip()
-                            nspace_seriesname = re.sub("annual", "", nspace_seriesname.lower()).strip()
-                            enable_annual = False
-                        elif "special" in nspace_seriesname.lower():
-                            nspace_seriesname = re.sub("special", "", nspace_seriesname).strip()
-                            enable_annual = False
-
-                for ATS in self.AS_Tuple:
-                    if (
-                        re.sub(r"\|", "", ATS["AS_Alternate"].lower()).strip()
-                        == re.sub(r"\|", "", nspace_seriesname.lower()).strip()
-                    ):
-                        annual_comicid = str(ATS["ComicID"])
-                        break
-
-            if enable_annual:
-                if annual_comicid is not None:
-                    if "biannual" in nspace_watchcomic.lower():
-                        justthedigits = "BiAnnual %s" % justthedigits
-                    elif "annual" in nspace_watchcomic.lower():
-                        justthedigits = "Annual %s" % justthedigits
-                    elif "special" in nspace_watchcomic.lower():
-                        justthedigits = "Special %s" % justthedigits
-
+            annual_comicid = matched_alias[1] if matched_alias else None
+            if annual_comicid:
+                marker = re.search(r"\b(biannual|annual|special)\b", self.og_watchcomic, flags=re.I)
+                if marker and not str(justthedigits).casefold().startswith(marker[1].casefold()):
+                    justthedigits = f"{marker[1].title()} {justthedigits}"
             return {
                 "process_status": qmatch_chk,
                 "sub": series_info["sub"],
@@ -2003,39 +1901,19 @@ class FileChecker(object):
         return {"mod_watchcomic": mod_watchcomic, "mod_seriesname": dynamic_series_name(series_name)}
 
     def altcheck(self):
-        AS_Alt = []
-
-        AS_Tuple = []
-        if self.AlternateSearch is not None and self.AlternateSearch != "None":
-            chkthealt = self.AlternateSearch.split("##")
-            i = 0
-            while i <= len(chkthealt):
-                try:
-                    calt = chkthealt[i]
-                except IndexError:
-                    break
-                AS_tupled = False
-                AS_Alternate = re.sub("##", "", calt)
-                if "!!" in AS_Alternate:
-                    as_start = AS_Alternate.find("!!")
-                    as_end = AS_Alternate.find("##", as_start)
-                    if as_end == -1:
-                        as_end = len(AS_Alternate)
-                    AS_ComicID = AS_Alternate[as_start + 2 : as_end]
-                    AS_Alternate = re.sub("!!" + str(AS_ComicID), "", AS_Alternate)
-                    AS_tupled = True
-                as_dyninfo = self.dynamic_replace(AS_Alternate)
-                altsearchcomic = as_dyninfo["mod_seriesname"]
-
-                if AS_tupled:
-                    AS_Tuple.append({"ComicID": AS_ComicID, "AS_Alternate": altsearchcomic})
-                AS_Alt.append(altsearchcomic)
-                i += 1
-        else:
-            altsearchcomic = "127372873872871091383 abdkhjhskjhkjdhakajhf"
-            AS_Alt.append(altsearchcomic)
-
-        return {"AS_Alt": AS_Alt, "AS_Tuple": AS_Tuple}
+        names = []
+        linked = []
+        self.series_aliases = []
+        for value in (self.AlternateSearch or "").split("##"):
+            if not value or value == "None":
+                continue
+            name, marker, comic_id = value.partition("!!")
+            self.series_aliases.append((name, comic_id if marker and comic_id else None))
+            dynamic_name = dynamic_series_name(name)
+            names.append(dynamic_name)
+            if marker and comic_id:
+                linked.append({"ComicID": comic_id, "AS_Alternate": dynamic_name})
+        return {"AS_Alt": names, "AS_Tuple": linked}
 
     def checkthedate(self, txt, fulldate=False, cnt=0):
         return parse_text_date(txt, fulldate=fulldate, cnt=cnt)
