@@ -28,6 +28,7 @@ from sqlalchemy import select
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import annuals, comics, issues, metadata, nzblog, storyarcs
+from comicarr.app.downloads import service as downloads_service
 from tests.fakes import folder_request, pipeline
 
 
@@ -1002,3 +1003,80 @@ def test_a_manga_volume_matches_whatever_year_its_release_names(tmp_path, year):
     path = _download(tmp_path, "Moon Garden v07 (%s) (Digital) (Group).cbz" % year)
 
     assert [match[2] for match in _scan(path.parent)["library"]] == ["7"]
+
+
+def _process_issue(folder, issueid=pipeline.ISSUE_ID):
+    """What ``POST /api/downloads/process/issue`` does with a folder and an issue."""
+    with patch("comicarr.app.downloads.snatch_record.foundsearch"), patch("comicarr.app.notifications.service"):
+        return downloads_service.process_issue(pipeline.COMIC_ID, str(folder), issueid=issueid)
+
+
+def _snatched(issueid):
+    with db.get_engine().begin() as conn:
+        conn.execute(nzblog.insert().values(IssueID=issueid, NZBName=pipeline.RELEASE, PROVIDER=pipeline.INDEXER))
+
+
+@pytest.mark.parametrize("snatched", [False, True])
+def test_processing_one_issue_places_its_file_once(tmp_path, library, snatched):
+    if snatched:
+        _snatched(pipeline.ISSUE_ID)
+    path = _download(tmp_path, pipeline.FILENAME)
+
+    result = _process_issue(path.parent)
+
+    assert result["success"] is True
+    assert [file.suffix for file in library.iterdir()] == [".cbz"]
+    assert db.select_one(select(issues.c.Status))["Status"] == "Downloaded"
+
+
+def test_processing_a_snatched_issue_places_a_file_whose_name_says_nothing(tmp_path, library):
+    _snatched(pipeline.ISSUE_ID)
+    path = _download(tmp_path, "a1b2c3.cbz")
+
+    result = _process_issue(path.parent)
+
+    assert result["success"] is True
+    assert [file.suffix for file in library.iterdir()] == [".cbz"]
+
+
+@pytest.mark.parametrize(
+    "issueid, filename",
+    [
+        (pipeline.ISSUE_ID, "Detective Comics 027 (1939).cbz"),
+        ("777777", pipeline.FILENAME),
+    ],
+)
+def test_processing_an_issue_that_was_not_snatched_and_matches_no_file_says_so(tmp_path, library, issueid, filename):
+    path = _download(tmp_path, filename)
+
+    result = _process_issue(path.parent, issueid)
+
+    assert result["success"] is True
+    assert [(message["mode"], message["unmatched"]) for message in result["data"]] == [("stop", True)]
+    assert list(library.iterdir()) == []
+    assert path.exists()
+
+
+def test_processing_an_arc_issue_that_was_not_snatched_is_no_error(tmp_path, library):
+    path = _download(tmp_path, pipeline.FILENAME)
+
+    assert _process_issue(path.parent, "arc_1")["success"] is True
+    assert path.exists()
+
+
+def test_processing_an_annual_finds_its_series(tmp_path, library):
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            annuals.insert().values(
+                IssueID="annual-1", ComicID=pipeline.COMIC_ID, Issue_Number="1", Int_IssueNumber=1000, Deleted=0
+            )
+        )
+    path = _download(tmp_path, pipeline.FILENAME)
+
+    from comicarr.app.downloads import postprocess_match
+
+    found = postprocess_match.match_folder(
+        pipeline.COMIC_ID, str(path.parent), issueid="annual-1", refresh_series=None, rename=None
+    )
+
+    assert found.comic_id == pipeline.COMIC_ID
