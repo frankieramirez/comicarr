@@ -1,11 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
 import { render, screen } from "../test-utils";
 import ArcIssueTable from "@/components/storyarcs/ArcIssueTable";
+import { useStoryArcDetail } from "@/hooks/useStoryArcs";
 import type { ArcIssue } from "@/types";
+
+const drawn = vi.hoisted(() => [] as string[]);
+vi.mock("@/components/StatusBadge", () => ({
+  default: ({ label }: { label: string }) => {
+    drawn.push(label);
+    return <span>{label}</span>;
+  },
+}));
 
 const arcIssue: ArcIssue = {
   IssueArcID: "arc-issue-9",
@@ -165,6 +174,82 @@ describe("ArcIssueTable", () => {
         storyArcId: "arc-1",
         issueArcId: "arc-issue-9",
       });
+    });
+  });
+
+  describe("changing one status in an arc that is open", () => {
+    function OpenArc() {
+      const { data } = useStoryArcDetail("arc-1");
+      return data ? (
+        <ArcIssueTable issues={data.issues} storyArcId="arc-1" />
+      ) : null;
+    }
+
+    /** An arc of three wanted issues whose saves wait for `answer`. */
+    async function openArc() {
+      const issues = ["1", "2", "3"].map((number) => ({
+        ...arcIssue,
+        IssueArcID: `arc-issue-${number}`,
+        IssueNumber: number,
+      }));
+      const arc = { reads: 0, answer: (_ok: boolean) => {} };
+      const answered = new Promise<boolean>((resolve) => {
+        arc.answer = resolve;
+      });
+      server.use(
+        http.get("/api/storyarcs/arc-1", () => {
+          arc.reads += 1;
+          return HttpResponse.json({ arc: {}, issues, missing: [] });
+        }),
+        http.put(
+          "/api/storyarcs/arc-1/issues/:id/status",
+          async ({ params }) => {
+            if (!(await answered))
+              return new HttpResponse(null, { status: 500 });
+            issues.find((issue) => issue.IssueArcID === params.id)!.Status =
+              "Read";
+            return HttpResponse.json({ success: true });
+          },
+        ),
+      );
+      const user = userEvent.setup();
+      render(<OpenArc />);
+      const menu = await screen.findByRole("button", {
+        name: "Actions for Absolute Batman #2",
+      });
+      await user.click(menu);
+      const item = screen.getByRole("menuitem", { name: "Mark as Read" });
+      drawn.length = 0;
+      arc.reads = 0;
+      await user.click(item);
+      return { arc, menu };
+    }
+
+    it("draws only that row again, keeps focus in it and reads the arc once", async () => {
+      const { arc, menu } = await openArc();
+      expect(await screen.findByText("Read")).toBeTruthy();
+      await waitFor(() => expect(document.activeElement).toBe(menu));
+
+      arc.answer(true);
+      await waitFor(() => expect(arc.reads).toBeGreaterThan(0));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      expect(arc.reads).toBe(1);
+      expect(new Set(drawn)).toEqual(new Set(["Read"]));
+      expect(screen.getAllByText("Wanted")).toHaveLength(2);
+    });
+
+    it("goes back to the old status when the save fails", async () => {
+      const { arc, menu } = await openArc();
+      expect(await screen.findByText("Read")).toBeTruthy();
+
+      arc.answer(false);
+
+      expect(await screen.findByText("Failed to update status.")).toBeTruthy();
+      await waitFor(() =>
+        expect(screen.getAllByText("Wanted")).toHaveLength(3),
+      );
+      expect(document.activeElement).toBe(menu);
     });
   });
 });
