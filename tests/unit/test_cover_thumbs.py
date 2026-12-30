@@ -246,11 +246,11 @@ def provider(monkeypatch):
     """A fake image host: ``provider.answer`` is called for each request."""
     fake = SimpleNamespace(calls=[], answer=None)
 
-    def get(url, **_kwargs):
+    def get(_session, url, **_kwargs):
         fake.calls.append(url)
         return fake.answer(url)
 
-    monkeypatch.setattr(image_fetch.requests, "get", get)
+    monkeypatch.setattr(image_fetch.requests.Session, "get", get)
     return fake
 
 
