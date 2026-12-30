@@ -32,6 +32,7 @@ from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import nzblog, pipeline_journal
 from comicarr.app.downloads import client_state, journal
+from comicarr.app.downloads.failed import FAIL_REASON_NEXT_RELEASE
 
 # Also how long a file must keep still, like postprocess_match.wait_until_settled.
 LOOK_SECONDS = 10
@@ -222,10 +223,12 @@ def _record_failure(grab):
         row = journal.read_one(grab.release_key)
         if not row or row["stage"] != journal.SNATCHED or _client_id(row) != grab.client_id:
             return
-        recovery.terminalize_failed_completion(row, journal.load_payload(row["payload_json"]), {})
+        payload = journal.load_payload(row["payload_json"])
+        reason = recovery.terminalize_failed_completion(row, payload, {"client_gave_up": True})
+        then = "Searching for another release" if reason == FAIL_REASON_NEXT_RELEASE else "It is under Needs you"
         if grab.route == "sabnzbd":
             recovery.release_sab_history(grab.client_id, True)
-        logger.warn("[FOLDER-WATCH] %s gave up on %s. It is under Needs you." % (grab.route, row["nzbname"]))
+        logger.warn("[FOLDER-WATCH] %s gave up on %s. %s." % (grab.route, row["nzbname"], then))
     except Exception as e:
         logger.error("[FOLDER-WATCH] Could not record that %s failed: %s" % (grab.release_key, type(e).__name__))
 

@@ -63,7 +63,17 @@ from comicarr.app.core.tables import (
     storyarcs,
     weekly,
 )
-from comicarr.app.downloads import failed, getcomics, grabs, handoff, nzbget, sabnzbd, snatch_record, snatch_script
+from comicarr.app.downloads import (
+    failed,
+    getcomics,
+    grabs,
+    handoff,
+    next_release,
+    nzbget,
+    sabnzbd,
+    snatch_record,
+    snatch_script,
+)
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.ddl import external_server as exs
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
@@ -3235,6 +3245,8 @@ def searcher(
         "comicname": ComicName,
         "issuenumber": IssueNumber,
     }
+    if comicinfo[0].get("manual_grab"):
+        journal_payload["picked"] = True
     journal_release_key = pipeline_journal.release_key(
         journal_issueid,
         tmpprov,
@@ -3290,6 +3302,17 @@ def searcher(
         and grabs.direct_download_rests(journal_issueid, nzbid)
     ):
         logger.info("[%s] Skipping %s for now: its download keeps failing." % (tmpprov, nzbname))
+        return "downloadchk-fail"
+
+    # The blackhole name is built from the series and the issue, so it says nothing about the release.
+    if (
+        "DDL" not in nzbprov
+        and (provider_stat or {}).get("type") != "torznab"
+        and not runtime.current().use_blackhole
+        and not comicinfo[0].get("manual_grab")
+        and next_release.is_put_aside(journal_issueid, tmpprov, nzbid, nzbname)
+    ):
+        logger.info("[%s] Skipping %s: its download failed before." % (tmpprov, nzbname))
         return "downloadchk-fail"
 
     if runtime.current().config.FAILED_DOWNLOAD_HANDLING:

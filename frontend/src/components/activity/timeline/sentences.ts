@@ -53,7 +53,8 @@ const REASON_LEXICON = (): Record<string, string> => ({
   route_acceptance_missing_identity: t`the downloader accepted it without identifying it`,
   submission_outcome_unknown: t`submission result unknown — check the downloader`,
   route_not_restart_safe: t`this route can't resume after a restart`,
-  download_failed_no_auto_handling: t`download failed and auto-handling is off`,
+  download_failed_no_auto_handling: t`the download failed`,
+  download_failed_several_releases: t`three releases of this issue failed to download`,
   submission_rejected: t`the downloader rejected the submission`,
   recovery_attempts_exhausted: t`post-processing could not finish after several tries`,
   no_matching_issue: t`no issue in the library matches the downloaded file`,
@@ -65,6 +66,7 @@ const REASON_LEXICON = (): Record<string, string> => ({
   // Download failures Comicarr handles itself, so they never reach Needs you.
   download_gone: t`the downloader no longer has this download`,
   download_failed_researching: t`the download failed, so Comicarr is searching for another copy`,
+  download_failed_next_release: t`the download failed, so Comicarr is searching for another copy`,
   ddl_download_or_artifact_validation_failed: t`the direct download failed or its file didn't pass the checks`,
   "ddl-worker-rejected": t`the direct download hit an unexpected error`,
   ddl_stalled: t`the direct download stalled`,

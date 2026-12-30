@@ -31,6 +31,8 @@ from comicarr.app.series import queries as series_queries
 
 FAIL_REASON_RESEARCHING = "download_failed_researching"
 FAIL_REASON_NO_AUTO_HANDLING = "download_failed_no_auto_handling"
+FAIL_REASON_NEXT_RELEASE = "download_failed_next_release"
+FAIL_REASON_SEVERAL_RELEASES = "download_failed_several_releases"
 
 STATUS_RETRIED = "retried"
 

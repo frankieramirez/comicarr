@@ -41,7 +41,8 @@ REASON_PHRASES = {
     "route_acceptance_missing_identity": "the downloader accepted it without identifying it",
     "submission_outcome_unknown": "submission result unknown — check the downloader",
     "route_not_restart_safe": "this route can't resume after a restart",
-    "download_failed_no_auto_handling": "download failed and auto-handling is off",
+    "download_failed_no_auto_handling": "the download failed",
+    "download_failed_several_releases": "three releases of this issue failed to download",
     "submission_rejected": "the downloader rejected the submission",
     "recovery_attempts_exhausted": "post-processing could not finish after several tries",
     "no_matching_issue": "no issue in the library matches the downloaded file",
@@ -133,6 +134,7 @@ NON_ACTIONABLE_FLAT = frozenset(
     {
         "download_gone",
         "download_failed_researching",
+        "download_failed_next_release",
         "ddl_download_or_artifact_validation_failed",
         "ddl-worker-rejected",
         "ddl_stalled",
@@ -156,6 +158,7 @@ RECONCILIATION = {
     "immutable_payload_conflict": "rewant_and_log",
     "legacy_downloading_without_correlation": "rewant_if_issue",
     "download_failed_researching": "none",
+    "download_failed_next_release": "rewant",
 }
 
 KNOWN_BASE_TOKENS = frozenset(REASON_PHRASES) | NON_ACTIONABLE_FLAT | NON_ACTIONABLE_COMPOSITE

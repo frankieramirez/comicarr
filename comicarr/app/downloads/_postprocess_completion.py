@@ -19,7 +19,7 @@ from comicarr.app.acquisition.evidence import has_verified_library_file
 from comicarr.app.core import db, logger
 from comicarr.app.core.tables import comics, issues, nzblog, pipeline_journal, storyarcs
 from comicarr.app.downloads import journal
-from comicarr.app.downloads.failed import FAIL_REASON_NO_AUTO_HANDLING
+from comicarr.app.downloads.failed import FAIL_REASON_NO_AUTO_HANDLING, FAIL_REASON_SEVERAL_RELEASES
 from comicarr.app.downloads.postprocess_pipeline import (
     PostProcessContext,
     PostProcessJournalStage,
@@ -97,7 +97,7 @@ def _settle_failed_downloads(conn, issue_ids):
     failed = select(row.release_key).where(
         row.issueid.in_(issue_ids),
         row.stage == journal.FAILED,
-        row.fail_reason.startswith(FAIL_REASON_NO_AUTO_HANDLING),
+        or_(*map(row.fail_reason.startswith, (FAIL_REASON_NO_AUTO_HANDLING, FAIL_REASON_SEVERAL_RELEASES))),
     )
     for release_key in conn.execute(failed).scalars().all():
         journal.stamp_resolution(release_key, journal.STATUS_IMPORTED, conn=conn)

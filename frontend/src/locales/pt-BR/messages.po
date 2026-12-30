@@ -2798,6 +2798,10 @@ msgstr "O Comicarr teve um problema ao exibir esta página. Recarregue para inic
 msgid "Comicarr returned the existing handoff outcome."
 msgstr "O Comicarr retornou o resultado de entrega existente."
 
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Comicarr skips the failed release and searches again. After three failed releases of one issue it asks you under Needs you."
+msgstr "O Comicarr pula o lançamento que falhou e busca de novo. Depois de três lançamentos com falha de uma edição, ele pergunta a você em “Precisa de você”."
+
 #: src/components/import/LibraryImportStatus.tsx
 msgid "Comicarr stopped several times while adding this series."
 msgstr "O Comicarr parou várias vezes ao adicionar esta série."
@@ -3588,10 +3592,6 @@ msgid "Download events will appear here."
 msgstr "Os eventos de download aparecerão aqui."
 
 #: src/components/activity/timeline/sentences.ts
-msgid "download failed and auto-handling is off"
-msgstr "o download falhou e o tratamento automático está desativado"
-
-#: src/components/activity/timeline/sentences.ts
 msgid "download finished but was never imported into the library"
 msgstr "o download terminou, mas nunca foi importado para a biblioteca"
 
@@ -4003,6 +4003,10 @@ msgstr "falhou"
 #: src/pages/AttentionPage.tsx
 msgid "Failed"
 msgstr "Com falha"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Failed downloads"
+msgstr "Downloads com falha"
 
 #: src/components/search/SearchAddButton.tsx
 msgid "Failed to Add Comic"
@@ -9800,6 +9804,10 @@ msgstr "A agenda desta semana ainda não está disponível"
 msgid "Those are already on your shelf"
 msgstr "Esses já estão na sua estante"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "three releases of this issue failed to download"
+msgstr "o download de três lançamentos desta edição falhou"
+
 #: src/components/activity/timeline/TimelineView.tsx
 msgid "Time"
 msgstr "Hora"
@@ -9971,6 +9979,10 @@ msgstr "Tente mais tarde ou revise as falhas dos provedores abaixo."
 #: src/pages/ActivityPage.tsx
 msgid "Try again."
 msgstr "Tente de novo."
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Try another release when a Usenet download fails"
+msgstr "Tentar outro lançamento quando um download da Usenet falhar"
 
 #: src/components/releases/IndustryReleasesView.tsx
 msgid "Turn off Popular only to see every release MangaUpdates lists."

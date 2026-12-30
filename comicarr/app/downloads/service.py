@@ -2301,7 +2301,7 @@ def _cdh_terminalize_no_auto_handling(item, nzstat, known_nzb_id):
     ``failed.terminalize_failed_download`` so merge order 1030 → 1047 → 1025
     keeps a single journal transition.
     """
-    from comicarr.app.downloads import failed as failed_mod
+    from comicarr.app.downloads import next_release
 
     ident = _cdh_job_identity(item, nzstat)
     rkey = _cdh_resolve_release_key(item, nzstat)
@@ -2312,10 +2312,9 @@ def _cdh_terminalize_no_auto_handling(item, nzstat, known_nzb_id):
         )
         return False
     try:
-        return failed_mod.terminalize_failed_download(
+        return next_release.close_failed_download(
             rkey,
-            failed_mod.FAIL_REASON_NO_AUTO_HANDLING,
-            status=None,
+            client_gave_up=nzstat.get("client_gave_up", False),
             issueid=ident["issueid"],
             provider=ident["provider"],
             nzbname=ident["nzbname"],
@@ -2402,6 +2401,7 @@ def terminalize_unhandled_failed_download(item):
     or None when no release key resolves.
     """
     from comicarr.app.downloads import failed as failed_mod
+    from comicarr.app.downloads import next_release
 
     info = item.get("download_info") if isinstance(item.get("download_info"), dict) else {}
     issueid = item.get("issueid") or info.get("issueid")
@@ -2422,10 +2422,8 @@ def terminalize_unhandled_failed_download(item):
             "(issueid=%s provider=%s)" % (issueid, provider)
         )
         return None
-    failed_mod.terminalize_failed_download(
+    return next_release.close_failed_download(
         rkey,
-        failed_mod.FAIL_REASON_NO_AUTO_HANDLING,
-        status=None,
         issueid=issueid,
         provider=provider,
         nzbname=nzbname,
@@ -2438,7 +2436,6 @@ def terminalize_unhandled_failed_download(item):
             "failed": True,
         },
     )
-    return failed_mod.FAIL_REASON_NO_AUTO_HANDLING
 
 
 def _cdh_prepare_failed_job(item, nzstat):
