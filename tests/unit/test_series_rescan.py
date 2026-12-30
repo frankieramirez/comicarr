@@ -280,11 +280,11 @@ def test_rescan_reads_the_issue_roster_once_before_matching(engine, tmp_path, co
         rescan.rescan_series("4050")
 
     # Filename normalization and matching share the same roster. The files on record are read
-    # once before the folder and once after matching, to find which rows differ from the files.
+    # once after matching, to find which rows differ from the files.
     first_update = next(i for i, sql in enumerate(counter.statements) if sql.startswith("UPDATE issues"))
     reads = [sql for sql in counter.statements[:first_update] if "FROM issues" in sql]
     assert sum("Issue_Number" in sql for sql in reads) == 1
-    assert len(reads) == 3
+    assert len(reads) == 2
 
 
 def test_a_file_found_in_an_archive_folder_is_marked_archived(engine, tmp_path):
@@ -328,6 +328,49 @@ def test_a_file_that_disappears_moves_its_downloaded_issue_to_archived(engine, t
     assert rows["wiz-3"]["Status"] == "Wanted"
     # Archived issues still count toward Have.
     assert _have(engine) == 2
+
+
+@pytest.mark.parametrize("name", ["6f2a9c0be71d4f35a8c1e90b7d264f13.cbz", "001.cbz", "Wizard.cbz"])
+def test_a_file_on_record_keeps_its_issue_when_its_name_does_not_say_which(engine, tmp_path, name):
+    folder = tmp_path / "Wizard (1991)"
+    folder.mkdir()
+    (folder / name).write_bytes(b"issue two")
+    (folder / "Wizard 003 (1991).cbz").write_bytes(b"issue three")
+    issue_rows = [("wiz-1", "1", "Skipped", None), ("wiz-2", "2", "Downloaded", name), ("wiz-3", "3", "Wanted", None)]
+    _seed_comic(engine, folder, issue_rows=issue_rows)
+
+    for _ in range(2):
+        rescan.rescan_series("4050")
+        rows = _issue_rows(engine)
+        assert {key: row["Status"] for key, row in rows.items()} == {
+            "wiz-1": "Skipped",
+            "wiz-2": "Downloaded",
+            "wiz-3": "Downloaded",
+        }
+        assert rows["wiz-2"]["Location"] == name
+        assert _have(engine) == 2
+
+    (folder / name).unlink()
+    rescan.rescan_series("4050")
+    assert _issue_rows(engine)["wiz-2"]["Status"] == "Archived"
+
+
+def test_a_file_on_record_is_not_kept_by_two_issues(engine, tmp_path):
+    folder = tmp_path / "Wizard (1991)"
+    folder.mkdir()
+    for name in ("Wizard 001 (1991).cbz", "random.cbz"):
+        (folder / name).write_bytes(b"issue")
+    issue_rows = [
+        ("wiz-1", "1", "Wanted", None),
+        ("wiz-2", "2", "Downloaded", "Wizard 001 (1991).cbz"),
+        ("wiz-3", "3", "Downloaded", "random.cbz"),
+    ]
+    _seed_comic(engine, folder, issue_rows=issue_rows)
+
+    rescan.rescan_series("4050")
+
+    statuses = {key: row["Status"] for key, row in _issue_rows(engine).items()}
+    assert statuses == {"wiz-1": "Downloaded", "wiz-2": "Archived", "wiz-3": "Downloaded"}
 
 
 def test_a_paused_series_keeps_the_status_of_an_issue_whose_file_disappeared(engine, tmp_path):

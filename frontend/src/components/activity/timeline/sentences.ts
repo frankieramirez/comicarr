@@ -55,6 +55,7 @@ const REASON_LEXICON = (): Record<string, string> => ({
   route_not_restart_safe: t`this route can't resume after a restart`,
   download_failed_no_auto_handling: t`the download failed`,
   download_failed_several_releases: t`three releases of this issue failed to download`,
+  download_failed_no_other_release: t`the download failed and no other release has turned up yet`,
   submission_rejected: t`the downloader rejected the submission`,
   recovery_attempts_exhausted: t`post-processing could not finish after several tries`,
   no_matching_issue: t`no issue in the library matches the downloaded file`,

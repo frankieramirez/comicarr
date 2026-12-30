@@ -35,6 +35,7 @@ from comicarr.app.core.tables import annuals, comics, issues, metadata
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.metadata.cv_cache import CVCache
 from comicarr.app.series import comic_add, folder_rescan, watchlist_refresh
+from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
 from tests.query_count import count_statements
 
@@ -385,6 +386,71 @@ def test_a_refresh_comicvine_cuts_short_changes_no_issue(library, request_name, 
     assert library.statuses() == {"Archived": 250}
     assert library.statuses(annuals) == {"Archived": 2}
     assert library.series_row()["Status"] == status
+
+
+def _while_comicvine_answers(library, monkeypatch, asked, change):
+    ask = library.comicvine.get
+
+    def get(url, **kwargs):
+        answer = ask(url, **kwargs)
+        if library.comicvine.requests[-1] == asked:
+            monkeypatch.setattr(library.comicvine, "get", ask)
+            change()
+        return answer
+
+    monkeypatch.setattr(library.comicvine, "get", get)
+
+
+PRESSED = [("Active", "pause_comic", "Paused"), ("Paused", "resume_comic", "Active")]
+
+
+@pytest.mark.parametrize("cut_short", [False, True])
+@pytest.mark.parametrize("before, press, after", PRESSED)
+@pytest.mark.parametrize("asked", ["volume:%s" % SERIES, "issues:%s:0" % SERIES, "issues:%s:100" % SERIES])
+def test_a_series_paused_or_resumed_during_a_refresh_stays_so(
+    library, monkeypatch, asked, before, press, after, cut_short
+):
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 251)
+    library.config.AUTOWANT_ALL = True
+    library.set_series(Status=before)
+    _while_comicvine_answers(library, monkeypatch, asked, lambda: getattr(series_queries, press)(SERIES))
+    if cut_short:
+        library.comicvine.fail = {"issues:%s:200" % SERIES: ConnectionError("dropped")}
+
+    library.refresh()
+
+    assert library.series_row()["Status"] == after
+    if not cut_short:
+        new = {"Active": "Wanted", "Paused": "Skipped"}[after]
+        assert library.statuses() == {"Archived": 250, new: 1}, "the issue that came with the refresh"
+
+
+def test_the_folder_and_names_changed_during_a_refresh_stay(library, monkeypatch, tmp_path):
+    library.set_series(AlternateSearch="Harbour Lights")
+    changed = {"ComicLocation": str(tmp_path / "elsewhere"), "dirlocked": 1, "AlternateSearch": "Harbor Light"}
+    _while_comicvine_answers(library, monkeypatch, "volume:%s" % SERIES, lambda: library.set_series(**changed))
+
+    library.refresh()
+
+    row = library.series_row()
+    assert {column: row[column] for column in changed} == changed
+
+
+@pytest.mark.parametrize("before, press, after", PRESSED)
+@pytest.mark.parametrize("asked", ["volume:%s" % SERIES, "issues:%s:100" % SERIES])
+def test_two_refreshes_at_once_keep_the_series_as_it_was(library, monkeypatch, asked, before, press, after):
+    library.set_series(Status=before)
+
+    def again():
+        watchlist_refresh.refresh_series_list([SERIES], calledfrom="refresh")
+
+    _while_comicvine_answers(library, monkeypatch, asked, again)
+    library.refresh()
+    assert library.series_row()["Status"] == before
+
+    _while_comicvine_answers(library, monkeypatch, asked, lambda: (getattr(series_queries, press)(SERIES), again()))
+    library.refresh()
+    assert library.series_row()["Status"] == after
 
 
 def test_a_failed_annual_search_keeps_the_known_annuals(library):

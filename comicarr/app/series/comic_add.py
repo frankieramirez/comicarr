@@ -42,6 +42,7 @@ from comicarr.app.metadata import service as metadata_service
 from comicarr.app.metadata.series_type import resolve_series_edition
 from comicarr.app.search import engine as search
 from comicarr.app.search import mb
+from comicarr.app.series import queries as series_queries
 from comicarr.app.series import rescan
 from comicarr.app.series import service as series_service
 from comicarr.app.series.add_activity import emit_add_activity
@@ -155,22 +156,6 @@ def mark_issue_wanted(issueId):
     logger.fdebug(f"Finished changing status of {comicname} [ID:{comicid}] issue #{issuenumber} to Wanted")
 
 
-def _end_loading(comicid):
-    """Make a series ``Active`` once its add is over, and return its status.
-
-    Its page is open while the issues are still on their way, so a series that
-    was paused meanwhile stays paused.
-    """
-    with db.get_engine().begin() as conn:
-        conn.execute(
-            update(comics)
-            .where(comics.c.ComicID == comicid)
-            .where(comics.c.Status.is_(None) | (comics.c.Status == "Loading"))
-            .values(Status="Active")
-        )
-        return conn.execute(select(comics.c.Status).where(comics.c.ComicID == comicid)).scalar()
-
-
 def _abandon_add(comicid, dbcomic, limit_since=None):
     """Undo the ``Loading`` status after ComicVine failed to answer an add or refresh.
 
@@ -182,18 +167,14 @@ def _abandon_add(comicid, dbcomic, limit_since=None):
     if failed_add:
         # A retry of a failed add fails the same way: keep the marker so
         # the next add retries instead of finding the series "in the library".
-        values = {"ComicName": "Fetch failed, try refreshing. (%s)" % (comicid)}
-    else:
-        # Restore the status the series had before this run set it to
-        # Loading, so a failed refresh does not un-pause it (#1346).
-        values = {"Status": "Paused" if dbcomic.get("Status") == "Paused" else "Active"}
-    db.upsert("comics", values, {"ComicID": comicid})
-    if failed_add:
-        _end_loading(comicid)
-        # Only a new (or still-placeholder) series is a failed add; a
-        # failed refresh of a series already in the library is not.
-        if limit_since is None or not cv.limit_reached_since(limit_since):
-            emit_add_activity("failed", comicid, reason_detail="Metadata provider fetch failed")
+        db.upsert("comics", {"ComicName": "Fetch failed, try refreshing. (%s)" % (comicid)}, {"ComicID": comicid})
+    # Restore the status the series had before this run set it to
+    # Loading, so a failed refresh does not un-pause it (#1346).
+    series_queries.end_loading(comicid)
+    # Only a new (or still-placeholder) series is a failed add; a
+    # failed refresh of a series already in the library is not.
+    if failed_add and (limit_since is None or not cv.limit_reached_since(limit_since)):
+        emit_add_activity("failed", comicid, reason_detail="Metadata provider fetch failed")
     return {"status": "incomplete"}
 
 
@@ -325,19 +306,13 @@ def add_comic(
         dbcomic = next((dict(row._mapping) for row in conn.execute(stmt)), None)
 
     bypass = True
+    series_status = series_queries.status_before_loading(comicid, dbcomic and dbcomic["Status"])
     if dbcomic is not None:
         if chkwant is not None:
             logger.fdebug(
                 "ComicID: " + str(comicid) + " already exists. Not adding from the future pull list at this time."
             )
             return "Exists"
-        if dbcomic["Status"] == "Active":
-            series_status = "Active"
-        elif dbcomic["Status"] == "Paused":
-            series_status = "Paused"
-        else:
-            series_status = "Loading"
-
         newValueDict = {"Status": "Loading"}
         comlocation = dbcomic["ComicLocation"]
         if comlocation is None:
@@ -634,10 +609,10 @@ def add_comic(
         "Corrected_Type": comic["Corrected_Type"],
         "Collects": issue_list,
         "DateAdded": common_dates.today(),
-        "Status": "Loading",
     }
 
-    db.upsert("comics", newValueDict, controlValueDict)
+    # The series is Loading since the start, unless a person has paused or resumed it.
+    db.upsert("comics", series_queries.without_unchanged(newValueDict, dbcomic), controlValueDict)
 
     if announce and dbcomic is None:
         emit_add_activity("started", comicid, comicname=comic["ComicName"])
@@ -775,7 +750,7 @@ def add_comic(
     if any([calledfrom is None, calledfrom == "maintenance"]):
         store_issue_rows(issuedata, nostatus="False", serieslast_updated=serieslast_updated)
         if anndata:
-            add_manual_annual(annchk=anndata, series_status=series_status)
+            add_manual_annual(annchk=anndata, series_status=importantdates["SeriesStatus"])
 
     if runtime.current().config.ALTERNATE_LATEST_SERIES_COVERS is True:
         cimage = cover_cache_path(comicid)
@@ -821,6 +796,7 @@ def add_comic(
             "status": "complete",
             "issuedata": issuedata,
             "anndata": anndata,
+            "series_status": importantdates["SeriesStatus"],
         }
 
     elif calledfrom == "weeklycheck":
@@ -1536,12 +1512,8 @@ def update_issue_data(
         "LastUpdated": common_dates.now(),
     }
 
-    if series_status != "Loading":
-        newValueStat["Status"] = series_status
-
     db.upsert("comics", newValueStat, controlValueStat)
-    if series_status == "Loading":
-        series_status = _end_loading(comicid)
+    series_status = series_queries.end_loading(comicid)
 
     importantdates = {}
     importantdates["LatestIssue"] = latestiss

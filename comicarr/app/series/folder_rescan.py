@@ -86,11 +86,6 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
     from comicarr.app.acquisition.evidence import has_verified_library_file
     from comicarr.app.series.location import retained_locations
 
-    # What was in the library before the folder is read, which can take minutes.
-    downloaded = select(issues.c.IssueID, issues.c.Location).where(
-        issues.c.ComicID == ComicID, _status(issues) == "Downloaded"
-    )
-    recorded_before = {(row["IssueID"], row["Location"]) for row in db.select_all(downloaded)}
     retained = retained_locations(rescan)
 
     if rescan["AlternateSearch"] is not None:
@@ -136,7 +131,6 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
     if annscan is None:
         pass
     else:
-        recorded_before.update((row["IssueID"], row["Location"]) for row in annscan if row["Status"] == "Downloaded")
         for ascan in annscan:
             if ascan["ReleaseComicName"] not in altnames:
                 altnames += ascan["ReleaseComicName"] + "!!" + ascan["ReleaseComicID"] + "##"
@@ -765,6 +759,8 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
     # Reconcile each table once. The series ID is independent of the number
     # of matches, and a file matched anywhere in this scan is never missing.
     retainedfiles = 0
+    # A file this scan gave to one issue is no longer that of another.
+    claimed = {row["Location"] for row in (*d_issues, *d_annuals)}
     if not pause_status:
         for table, matches in ((issues, d_issues), (annuals, d_annuals)):
             matched_ids = {row["IssueID"] for row in matches}
@@ -777,11 +773,10 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
             for row in db.select_all(stmt):
                 if row["IssueID"] in matched_ids:
                     continue
-                # An import may have placed the file after the folder was read.
-                look = (row["IssueID"], row["Location"]) not in recorded_before
-                # "Saga FCBD (2012).cbz" holds no number to match by.
-                look = look or not configured.is_numbered(row["Issue_Number"] or "1")
-                if has_verified_library_file(rescan["ComicLocation"] if look else None, row["Location"], retained):
+                # A file on record that is still there is not missing. An import may have placed it after
+                # the folder was read, or its name does not say its issue: a grab is filed as it came.
+                location = row["Location"]
+                if location not in claimed and has_verified_library_file(rescan["ComicLocation"], location, retained):
                     retainedfiles += 1
                     continue
                 missing.append({"IssueID": row["IssueID"], "Status": "Archived"})

@@ -1128,6 +1128,31 @@ def test_a_series_of_chapters_keeps_its_file_names(tmp_path, comic_id, how, want
     assert _rows(manga_volumes) == []
 
 
+@pytest.mark.parametrize("name", ["Example Vol. 2 (2019).cbz", "Example - Volume 02.cbz"])
+def test_a_rescan_keeps_an_imported_volume_apart_from_the_chapter(tmp_path, name):
+    """The file of volume 2 also marked chapter 2 as here."""
+    _add_series("md-901", rows=[("x2", "2")], MonitorMode="blended")
+    _set(issues, ChapterNumber="2")
+    record_volume("md-901", "2", "Downloaded", location=name)
+    [series] = [row for row in _rows(comics) if row["ComicID"] == "md-901"]
+
+    rescan_manga_series({**series, "ComicLocation": str(_download(tmp_path, name))})
+
+    assert [row["Status"] for row in _rows(issues) if row["IssueID"] == "x2"] == ["Wanted"]
+    assert [(row["VolumeNumber"], row["Status"]) for row in _rows(manga_volumes)] == [("2", "Downloaded")]
+
+
+def test_a_bare_number_becomes_a_chapter_when_the_series_is_set_to_chapters(tmp_path):
+    _add_series("md-901", rows=[("x2", "2")], MonitorMode="blended", BareNumberMode="chapters")
+    _set(issues, ChapterNumber="2")
+    record_volume("md-901", "2", "Downloaded", location="Example 2.cbz")
+    [series] = [row for row in _rows(comics) if row["ComicID"] == "md-901"]
+
+    rescan_manga_series({**series, "ComicLocation": str(_download(tmp_path, "Example 2.cbz"))})
+
+    assert [row["Status"] for row in _rows(issues) if row["IssueID"] == "x2"] == ["Downloaded"]
+
+
 # --- renaming ---------------------------------------------------------------
 
 

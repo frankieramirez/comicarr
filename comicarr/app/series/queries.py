@@ -479,6 +479,49 @@ def resume_comic(comic_id, *, conn=None):
     return _update_one(stmt, conn=conn)
 
 
+# What each series was before an add or refresh made it Loading. Two of them can run at once.
+_before_loading = {}
+
+
+def status_before_loading(comic_id, stored):
+    """Note and return the status that ``end_loading`` gives back to a series.
+
+    ``stored`` is its status now, or None for a new series. "Loading" when it is not known.
+    """
+    if stored in ("Active", "Paused"):
+        _before_loading[str(comic_id)] = stored
+    elif stored is None:
+        _before_loading.pop(str(comic_id), None)
+    return _before_loading.get(str(comic_id), "Loading")
+
+
+def end_loading(comic_id):
+    """Give a series its status back once its add or refresh is over, and return it.
+
+    Its page is open meanwhile, so a series that was paused or resumed since stays so.
+    """
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            update(t_comics)
+            .where(t_comics.c.ComicID == comic_id)
+            .where(t_comics.c.Status.is_(None) | (t_comics.c.Status == "Loading"))
+            .values(Status=_before_loading.get(str(comic_id), "Active"))
+        )
+        status = conn.execute(select(t_comics.c.Status).where(t_comics.c.ComicID == comic_id)).scalar()
+    _before_loading.pop(str(comic_id), None)
+    return status
+
+
+def without_unchanged(values, stored):
+    """``values`` for a series without what an add or refresh only read from ``stored``.
+
+    A person can change these while it waits for the provider.
+    """
+    read = ("ComicLocation", "dirlocked", "AlternateSearch", "ContentType")
+    stored = stored or {}
+    return {key: value for key, value in values.items() if key not in read or value != stored.get(key)}
+
+
 def get_issues(comic_id):
     """Get all issues for a comic, ordered by issue number descending."""
     stmt = select(*ISSUES_COLUMNS).where(t_issues.c.ComicID == comic_id).order_by(t_issues.c.Int_IssueNumber.desc())
