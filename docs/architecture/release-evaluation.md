@@ -84,6 +84,13 @@ The grab of a series review evaluates a pack again for an issue whose search acc
 it, because the years can differ for the other items in `satisfies`. If the pack was
 only accepted for an item it doesn't list, such as an annual, it uses the first one.
 
+A search for one manga chapter reads titles that name their chapter ("Series Ch. 23",
+"[Group] Series - c023", "Series v03 c023") with `manga_parser.chapter_release`, which
+an import uses too; the filename parser reads all others. The queries "Series c023" and "Series chapter 023" are
+judged against the series name, so Automatic search, RSS and Interactive search give the
+same verdict. A volume in the title must be the chapter's own volume, and a title with
+another number between the name and the chapter ("Series 2 c023") is another series.
+
 Provider progress callbacks remain in `progress.py`; they carry only completion
 and failure updates. They do not carry evaluations or determine review mode.
 

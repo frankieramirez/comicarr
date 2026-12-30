@@ -226,7 +226,7 @@ def test_a_chapter_term_is_sent_without_an_appended_number(prowlarr_calls, cmloo
         RSS="no",
         manual=True,
         torznab_host=entry,
-        manga_chapter_terms=frozenset(CHAPTER_TERMS),
+        manga_chapter_terms=dict.fromkeys(CHAPTER_TERMS, SERIES),
         evaluator=EvaluationSession(),
     )
 
