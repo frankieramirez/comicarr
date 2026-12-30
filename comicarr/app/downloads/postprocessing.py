@@ -585,6 +585,21 @@ def _recover_arc_copy(release_key, row, payload):
     return PostProcessResult("processed", action="arc-copy-finished", outcome=COMPLETED)
 
 
+def _record_placed_file(release_key, row, payload):
+    """True when the file that a run was moving when it was cut off is in the library, and now on record.
+
+    Its name need not say which issue it is, so a rescan may not find it.
+    """
+    from comicarr.app.downloads import postprocess_match
+    from comicarr.app.downloads.postprocess_pipeline import record_placed_file
+
+    try:
+        return record_placed_file(row, payload, postprocess_match.pipeline_deps())
+    except Exception as e:
+        logger.warn("[POST-PROCESSING] Could not record the file of %s: %s", release_key, type(e).__name__)
+        return False
+
+
 def _rescan_moved_series(release_key, payload):
     """Record a file placed before a restart that cut off the issue update.
 
@@ -638,7 +653,8 @@ def recover(release_key):
                 return PostProcessResult("processed", action="arc-only-finished", outcome=COMPLETED)
         if row["stage"] == journal.MOVED or obligation_already_fulfilled(row):
             if row["stage"] == journal.MOVED and not obligation_already_fulfilled(row):
-                _rescan_moved_series(release_key, payload)
+                if not _record_placed_file(release_key, row, payload):
+                    _rescan_moved_series(release_key, payload)
             finish_obligation(release_key, row, payload)
             action = "moved-finish-dbfacts" if row["stage"] == journal.MOVED else "post_processing-already-fulfilled"
             return PostProcessResult("processed", action=action, outcome=COMPLETED)
@@ -664,6 +680,15 @@ def recover(release_key):
         if budget is not None:
             budget["count"] += 1
         execution = _execute(item)
+        latest = journal.read_one(release_key)
+        if (
+            latest
+            and latest["stage"] == journal.POST_PROCESSING
+            and _record_placed_file(release_key, latest, journal.load_payload(latest["payload_json"]))
+        ):
+            # The download was moved before the restart, so this run had nothing left to import.
+            finish_obligation(release_key, latest, payload)
+            return PostProcessResult("processed", action="post_processing-already-placed", outcome=COMPLETED)
         if refused := _direct_download_refused(item, execution, release_key):
             return replace(refused, action="post_processing-manual-review")
         _try_note_unfinished_claim(release_key, execution.value if execution else None)

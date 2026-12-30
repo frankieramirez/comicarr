@@ -158,9 +158,13 @@ def scanned_folder(root, folder, files):
 
 
 def scanned_folders(results):
-    """The folder of each matched series. Of several folders of one series, the one with most files."""
+    """The folder of each matched series. Of several folders of one series, a certain one, then the one with most files."""
     folders = {}
-    for result in sorted(results, key=lambda result: result.get("file_count", 0)):
+
+    def order(result):
+        return not (result.get("match") or {}).get("unsure"), result.get("file_count", 0)
+
+    for result in sorted(results, key=order):
         if result.get("matched") and result.get("match"):
             folders[result["match"]["comicid"]] = result.get("folder")
     return folders

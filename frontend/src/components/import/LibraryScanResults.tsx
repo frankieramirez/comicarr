@@ -54,13 +54,15 @@ export default function LibraryScanResults({
     (r) => r.matched && r.match?.comicid && !r.already_in_library,
   );
   const reconciledResults = results.filter((r) => r.reconciled);
-  const [selectedIds, setSelectedIds] = useState<string[]>(
-    matchedResults.map((r) => r.match!.comicid),
-  );
+  // A match that may be another series of the same name waits for the person.
+  const certainIds = matchedResults
+    .filter((r) => !r.match!.unsure)
+    .map((r) => r.match!.comicid);
+  const [selectedIds, setSelectedIds] = useState<string[]>(certainIds);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset selection when server scan results change
-    setSelectedIds(matchedResults.map((r) => r.match!.comicid));
+    setSelectedIds(certainIds);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [results]);
 
@@ -80,14 +82,15 @@ export default function LibraryScanResults({
     setSelectedIds([]);
   };
 
+  // Those that need a decision first, those without a match last.
+  const rank = (result: ScanResult) =>
+    !result.matched || !result.match?.comicid ? 2 : result.match.unsure ? 0 : 1;
+
   const importableResults = results
     .filter((r) => !r.already_in_library)
     .sort((left, right) => {
-      const leftIsMatched = Boolean(left.matched && left.match?.comicid);
-      const rightIsMatched = Boolean(right.matched && right.match?.comicid);
-
-      if (leftIsMatched !== rightIsMatched) {
-        return leftIsMatched ? -1 : 1;
+      if (rank(left) !== rank(right)) {
+        return rank(left) - rank(right);
       }
 
       return left.series_name.localeCompare(right.series_name, undefined, {
@@ -198,6 +201,13 @@ export default function LibraryScanResults({
                         {result.match.source}
                       </span>
                     )}
+                  </div>
+                )}
+                {result.match?.unsure && (
+                  <div className="text-sm text-muted-foreground mt-0.5">
+                    <Trans>
+                      Not certain. Select it if this is the right series.
+                    </Trans>
                   </div>
                 )}
                 {result.error && (
