@@ -172,7 +172,10 @@ All eight stages have landed:
    was snatched and how the rules ended the request. It moves no files,
    writes no rows and sends nothing. Its two old side effects, stripping a
    forced `[__issueid__]` tag and refreshing a series with incomplete dates,
-   are the `rename` and `refresh_series` callables its caller passes. The
+   are the `rename` and `refresh_series` callables its caller passes. The tag
+   is a direct download's grabbed issue. It no longer wins over a name that
+   plainly shows another comic (`tag_contradiction`): such a download goes to
+   Needs you, and Import there files it anyway (`trust_tag`). The
    pipeline does the rest in `process_download`, in the old order: arc-only
    files are placed first (`place_arc_only_matches`), then each snatched
    download (`process_snatched_match`), then the library matches

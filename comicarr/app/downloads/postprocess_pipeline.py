@@ -792,6 +792,8 @@ class PostProcessRun:
     closes_with: str | None = None
     # The download was scanned, and nothing in it fits an issue of the library.
     unmatched: bool = False
+    # A file's name shows another comic than the one it was downloaded for.
+    contradicted: bool = False
 
     def narrate(self, message):
         self.log += message + "\n"
@@ -1630,7 +1632,8 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
             nfilename = nfilename.replace(" ", config.REPLACE_CHAR or "_")
     nfilename = re.sub("[\\,\\:\\?\"']", "", nfilename)
     nfilename = re.sub(r"[\/\*]", "-", nfilename)
-    if ml is not None and ml["ForcedMatch"] is True:
+    if ml is not None:
+        # A tag that named the wrong issue was ignored, and is still in the name.
         nfilename = _strip_forced_issueid(nfilename)
 
     run.narrate("New Filename: %s" % nfilename)
@@ -2546,6 +2549,7 @@ class PostProcessRequest:
 
     ``nzb_name`` is ``"Manual Run"`` for a folder scan. ``journal_release_key``
     is the journal row the caller claimed, so every marker advances it.
+    ``issue_chosen`` says that a person picked the issue for this file.
     """
 
     nzb_name: str
@@ -2556,6 +2560,7 @@ class PostProcessRequest:
     ddl: bool = False
     module: str | None = None
     journal_release_key: str | None = None
+    issue_chosen: bool = False
 
 
 _INPUT = PostProcessInputStage()
@@ -2648,6 +2653,7 @@ def process_download(request: PostProcessRequest, *, match: Callable, deps: Post
         module=module,
         extensions=extensions,
         log=log,
+        trust_tag=request.issue_chosen,
         refresh_series=deps.refresh_series,
         rename=lambda src, dst: _rename(deps, src, dst),
     )
@@ -2690,6 +2696,7 @@ def process_folder_matches(run: PostProcessRun, deps: PostProcessItemDeps, match
     download is processed, then the library matches.
     """
     run.unread = matches.unread
+    run.contradicted = matches.contradicted
     library = [m.values for m in matches.library]
     arc_only = [m.values for m in matches.arc_only]
     if matches.exit is None:
@@ -3079,7 +3086,7 @@ def dispatch_library_matches(run: PostProcessRun, deps: PostProcessItemDeps, man
         if len(manual_list) == 0 and len(manual_arclist) == 0:
             if run.nzb_name == "Manual Run":
                 logger.info("%s No matches for Manual Run ... exiting." % module)
-            return run.finish("stop", unmatched=run.unmatched)
+            return run.finish("stop", unmatched=run.unmatched, contradicted=run.contradicted)
         elif len(manual_arclist) > 0:
             if len(manual_arclist) > 1:
                 logger.info(
