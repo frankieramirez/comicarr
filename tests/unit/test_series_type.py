@@ -188,23 +188,30 @@ def test_a_run_that_began_in_december_is_still_new_until_its_second_issue_is_lis
 @pytest.mark.parametrize(
     "expected, text",
     [
-        ("TPB", {"description": "Trade paperback collecting #1-5. Volume 1."}),
+        ("TPB", {"description": "Trade paperback collecting #1-5. Volume 2."}),
         ("TPB", {"description": "Volume 2.", "deck": "Hardcover."}),
-        ("TPB", {"description": "Original graphic novel. Vol. 1."}),
+        ("TPB", {"description": "Original graphic novel. Vol. 2."}),
         ("TPB", {"description": "Volume 3 collects issues 11-15."}),
-        ("TPB", {"description": "Volume 1. Collected edition."}),
-        ("TPB", {"description": "Volume 1 of the French album."}),
-        ("TPB", {"description": "Volume 1.", "deck": "Book 1 of the series."}),
-        ("TPB", {"description": "Volume 1.", "first_issue_name": "Volume 1"}),
-        ("TPB", {"description": "Volume 1.", "first_issue_name": "Vol. 1: The Wolf"}),
-        ("TPB", {"description": "Volume 1.", "first_issue_name": "HC"}),
-        ("TPB", {"description": "Volume 1.", "issue_names": ["Book 1"]}),
-        ("TPB", {"series_name": "Shepherdess Warriors Vol. 1"}),
-        ("One-Shot", {"description": "Volume 1.", "series_type": "One-Shot"}),
+        ("TPB", {"description": "Volume 2. Collected edition."}),
+        ("TPB", {"description": "Volume 2 of the French album."}),
+        ("TPB", {"description": "Volume 2.", "deck": "Book 2 of the series."}),
+        ("TPB", {"description": "Volume 2.", "first_issue_name": "Volume 2"}),
+        ("TPB", {"description": "Volume 2.", "first_issue_name": "Vol. 2: The Wolf"}),
+        ("TPB", {"description": "Volume 2.", "first_issue_name": "HC"}),
+        ("TPB", {"description": "Volume 2.", "issue_names": ["Book 2"]}),
+        ("TPB", {"series_name": "Shepherdess Warriors Vol. 2"}),
+        ("One-Shot", {"description": "Volume 2.", "series_type": "One-Shot"}),
     ],
 )
 def test_a_new_book_that_says_so_keeps_its_type(expected, text):
     assert _new_series(**text) == expected
+
+
+@pytest.mark.parametrize(
+    "volume, description", [("1", "Volume 1."), ("v1", None), (None, "Vol. 1."), ("2", "Volume 1.")]
+)
+def test_volume_1_of_a_new_series_stays_a_book(volume, description):
+    assert _new_series(volume=volume, description=description, first_issue_name="The Wolf") == "TPB"
 
 
 def test_the_first_issue_name_changes_nothing_for_older_series():

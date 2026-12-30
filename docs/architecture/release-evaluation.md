@@ -102,9 +102,9 @@ another number between the name and the chapter ("Series 2 c023") is another ser
 
 The series type decides whether an issue or a book is accepted, and it comes from
 `metadata/series_type.py` at every add and refresh. A series with one listed issue
-and a volume number counts as a book, except in its start year and up to March of
-the next: "Volume 8" also names a new run whose second issue is not listed yet.
-There the text or the name of the first issue has to say that it is a book.
+and a volume number counts as a book. With a number above 1 that is not so in its
+start year and up to March of the next: "Volume 8" also names a new run whose
+second issue is not listed yet. There the text or the name of the first issue has to say that it is a book.
 
 A search for annual 1 or a one-shot also asks for the name alone. It accepts only
 number 1 or a name without a number ("Annual 1998" and "Annual 98 (1998)" count as
