@@ -91,7 +91,8 @@ class ComicVineRateLimiter:
             raise TimeoutError("ComicVine rate limiter is busy; retry the import")
         try:
             now = time.time()
-            elapsed = now - self.last_update
+            # A clock that was set back must not hold the next request for just as long.
+            elapsed = max(0, now - self.last_update)
 
             self.tokens = min(1.0, self.tokens + elapsed * self.rate)
             self.last_update = now

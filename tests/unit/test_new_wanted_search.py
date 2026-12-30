@@ -10,6 +10,7 @@
 """The search for new issues between two daily runs of Auto-Search."""
 
 import datetime
+import threading
 import types
 
 import pytest
@@ -21,7 +22,8 @@ from comicarr.app.acquisition.runs import RunLedger
 from comicarr.app.core import lifecycle, runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import acquisition_run_items, acquisition_runs, comics, issues, metadata
-from comicarr.app.search import new_wanted
+from comicarr.app.search import engine, new_wanted, service
+from comicarr.app.search.commands import SearchCommand, enqueue_search_commands
 from comicarr.app.search.queue import FairSearchQueue
 
 UTC = datetime.timezone.utc
@@ -179,6 +181,76 @@ def test_a_first_import_queues_the_newest_issues_only(ctx):
     assert {issue_id.rpartition("-")[2] for issue_id in _queued(ctx)} == {"0"}
     _searched(0)
     assert new_wanted.run() == 0
+
+
+def _providers(ctx, *kinds, rss=True):
+    entry = ("https://one.example", "1", "key", "1", "1", 1)
+    ctx.config = types.SimpleNamespace(
+        ENABLE_RSS=rss,
+        NEWZNAB="newznab" in kinds,
+        EXTRA_NEWZNABS=[("Usenet one", *entry)],
+        ENABLE_TORRENT_SEARCH=True,
+        ENABLE_TORZNAB="torznab" in kinds,
+        EXTRA_TORZNABS=[("Torrent one", *entry)],
+        ENABLE_PROWLARR="prowlarr" in kinds,
+        PROWLARR_HOST="http://prowlarr.example:9696",
+        PROWLARR_APIKEY="key",
+        PROWLARR_USENET=True,
+        ENABLE_DDL="getcomics" in kinds,
+        ENABLE_GETCOMICS="getcomics" in kinds,
+    )
+
+
+def _asked(ctx, monkeypatch):
+    """Let the worker do every queued search, and return the providers that each of them asks."""
+    asked = []
+
+    def search(command):
+        asked.append(engine.provider_order()["prov_order"])
+        return {"status": False}
+
+    monkeypatch.setattr(service, "_process_search_command", search)
+    monkeypatch.setattr(service.pacing, "wait", lambda _seconds: None)
+    monkeypatch.setattr(ctx, "provider_blocklist", [])
+    monkeypatch.setattr(ctx, "search_lock", threading.Lock())
+    work = [ctx.search_queue.get() for _ in range(ctx.search_queue.qsize())] + ["exit"]
+    service.search_queue(types.SimpleNamespace(get=lambda timeout: work.pop(0)))
+    return asked
+
+
+@pytest.mark.parametrize(
+    "kinds, asked",
+    [
+        (["newznab"], []),
+        (["newznab", "getcomics"], []),
+        (["torznab"], [["torznab: Torrent one"]]),
+        (["prowlarr"], [["torznab: Prowlarr", "newznab: Prowlarr (Usenet)"]]),
+        (["newznab", "torznab", "getcomics"], [["torznab: Torrent one"]]),
+    ],
+)
+def test_with_rss_on_a_new_issue_is_searched_where_no_feed_shows_it(ctx, monkeypatch, kinds, asked):
+    _providers(ctx, *kinds)
+    _issue("10")
+
+    assert new_wanted.run() == len(asked)
+    assert _asked(ctx, monkeypatch) == asked
+
+
+def test_other_searches_ask_every_provider(ctx, monkeypatch):
+    _providers(ctx, "newznab", "torznab")
+    enqueue_search_commands(
+        [SearchCommand(issueid="10", comicid="1")], trigger="wanted_scan", run_id="r", scope_type="t", scope_id="t"
+    )
+    assert _asked(ctx, monkeypatch) == [["torznab: Torrent one", "newznab: Usenet one"]]
+
+
+def test_turning_rss_off_gives_a_waiting_search_every_provider_again(ctx, monkeypatch):
+    _providers(ctx, "newznab", "torznab")
+    _issue("10")
+    new_wanted.run()
+    _providers(ctx, "newznab", "torznab", rss=False)
+
+    assert _asked(ctx, monkeypatch) == [["torznab: Torrent one", "newznab: Usenet one"]]
 
 
 def test_the_job_is_scheduled(monkeypatch):

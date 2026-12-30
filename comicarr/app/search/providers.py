@@ -65,6 +65,13 @@ def enabled_provider_entries(entries: Iterable[object]):
             continue
 
 
+def has_feed(candidate: ProviderCandidate) -> bool:
+    """Whether the RSS check reads this provider's new posts."""
+    if candidate.kind == "newznab":
+        return not prowlarr.is_search_endpoint(candidate.entry[1])
+    return candidate.name == "DDL(GetComics)"
+
+
 def _sequence_key(value):
     text = str(value).strip()
     return (0, int(text), "") if text.isdigit() else (1, 0, text)

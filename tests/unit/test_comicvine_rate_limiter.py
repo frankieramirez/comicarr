@@ -126,3 +126,12 @@ def test_other_requests_do_not_stand_back(monkeypatch):
     turns.background()
     turns.limiter.acquire()
     assert turns.waits == 0
+
+
+def test_a_clock_that_was_set_back_does_not_hold_the_next_request(monkeypatch):
+    turns = _Turns(monkeypatch)
+    turns.person()
+    turns.now -= 3600
+    turns.person()
+
+    assert turns.starts[-1] == ("person", -3600 + 2)

@@ -330,6 +330,19 @@ def only_provider(name):
         _ONLY_PROVIDER.reset(token)
 
 
+_SKIPS_FEEDS = contextvars.ContextVar("skips_providers_with_a_feed", default=False)
+
+
+@contextmanager
+def without_feeds():
+    """Scope a search to the providers that no RSS feed covers. It does not replace the issue's search history either."""
+    token = _SKIPS_FEEDS.set(True)
+    try:
+        yield
+    finally:
+        _SKIPS_FEEDS.reset(token)
+
+
 def unfiltered_pass_active():
     return bool(_UNFILTERED_SERIES_PASS.get())
 
@@ -405,7 +418,7 @@ def search_init(*args, **kwargs):
 
 
 def _record_search_history(args, kwargs, evaluator, not_searched=False):
-    if _ONLY_PROVIDER.get() is not None:
+    if _ONLY_PROVIDER.get() is not None or _SKIPS_FEEDS.get():
         return
     try:
         issue_id = kwargs.get("IssueID") if "IssueID" in kwargs else (args[7] if len(args) > 7 else None)
@@ -519,6 +532,9 @@ def _search_init(
     if provider_list["totalproviders"] == 0 and provider_list.get("blocked"):
         logger.info("[SEARCH] %s: %s" % (ComicName, PROVIDERS_BLOCKED_REASON))
         findit["providers_blocked"] = True
+        return findit, None
+    if provider_list["totalproviders"] == 0 and _SKIPS_FEEDS.get():
+        logger.fdebug("[SEARCH] Every provider that can be asked for %s has a feed." % ComicName)
         return findit, None
     if provider_list["totalproviders"] == 0 and provider_list.get("series_override"):
         logger.warning(
@@ -1080,7 +1096,12 @@ def _providers_without_ddl(provider_list):
 
 
 def provider_order(initial_run=False, comic_id=None):
-    from comicarr.app.search.providers import effective_provider_plan, parse_provider_override, runtime_provider_entry
+    from comicarr.app.search.providers import (
+        effective_provider_plan,
+        has_feed,
+        parse_provider_override,
+        runtime_provider_entry,
+    )
     from comicarr.app.series.queries import get_comic_provider_override
 
     override = parse_provider_override(get_comic_provider_override(comic_id))
@@ -1090,6 +1111,8 @@ def provider_order(initial_run=False, comic_id=None):
     only = _ONLY_PROVIDER.get()
     if only is not None:
         plan = [candidate for candidate in plan if candidate.name == only]
+    if _SKIPS_FEEDS.get():
+        plan = [candidate for candidate in plan if not has_feed(candidate)]
     tor_candidates = [
         candidate for candidate in plan if candidate.kind in {"torznab", "torrent"} and not candidate.blocked
     ]
