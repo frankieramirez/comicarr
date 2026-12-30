@@ -21,6 +21,7 @@ from comicarr.app.search import engine as search
 from comicarr.app.search import search_history
 from comicarr.app.search.evaluation import EvaluationSession
 from comicarr.app.series import issue_story
+from comicarr.app.system import log_files
 
 
 @pytest.fixture
@@ -140,6 +141,47 @@ def test_story_details_counts_attempts_marks_the_chosen_release_and_finds_log_li
     assert lines[0].endswith("scanning for Absolute Flash #18")
     assert lines[1].endswith("Absolute.Flash.018.2026.Digital not found")
     assert "Saga" not in "".join(details["log"]["lines"])
+
+
+def _log_story(story_db, tmp_path, lines, **journal):
+    with story_db.begin() as conn:
+        conn.execute(insert(issues).values(IssueID="501", ComicName="Saga", Issue_Number="1"))
+        if journal:
+            conn.execute(
+                insert(pipeline_journal).values(
+                    release_key="rk",
+                    issueid="501",
+                    stage="imported",
+                    stage_rank=60,
+                    updated_date="2026-10-26",
+                    **journal,
+                )
+            )
+    (tmp_path / "comicarr.log").write_text("".join("26-Oct-2026 14:09:%s\n" % line for line in lines))
+    ctx = SimpleNamespace(config=SimpleNamespace(LOG_DIR=str(tmp_path), LOG_LEVEL=1), data_dir=str(tmp_path))
+    return [line.split(" :: ")[1] for line in issue_story.story_details(ctx, "501")["log"]["lines"]]
+
+
+def test_log_lines_for_three_texts_come_from_one_read_of_the_log(story_db, tmp_path, monkeypatch):
+    opened = []
+    original = log_files._open
+    monkeypatch.setattr(log_files, "_open", lambda *args: opened.append(args) or original(*args))
+
+    # The same line eight times in one second must not push out the lines of the other two texts.
+    lines = ["01 - INFO :: got Saga.001.Digital", "02 - INFO :: IssueID: 501 done"] + ["03 - INFO :: Saga #1 again"] * 8
+    assert _log_story(story_db, tmp_path, lines, nzbname="Saga.001.Digital") == [
+        "got Saga.001.Digital",
+        "IssueID: 501 done",
+        "Saga #1 again",
+    ]
+    assert len(opened) == 1
+
+
+def test_log_lines_of_issue_1_leave_out_issues_10_and_100(story_db, tmp_path):
+    own = ["Saga #1 wanted", "Found saga #1 (2012)", "done with Saga #1.", "Saga #10, then Saga #1", "IssueID: 501, ok"]
+    others = ["Saga #10 wanted", "Saga #100 wanted", "Saga #1.5 wanted", "IssueID: 5012 wanted"]
+    lines = ["%02d - INFO :: %s" % (second, text) for second, text in enumerate(own + others * 3)]
+    assert _log_story(story_db, tmp_path, lines) == own
 
 
 def test_story_details_without_history_is_empty(story_db, tmp_path):
