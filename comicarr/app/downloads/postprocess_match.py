@@ -68,6 +68,13 @@ from comicarr.app.series import folder_rescan, watchlist_refresh
 from comicarr.app.weekly import pull_list as weeklypull
 
 
+def _size(path):
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return -1
+
+
 def format_scan_summary(filename, candidate_count, selected_items, annual_count, story_arc):
     """Format the bounded Debug summary emitted once for each scanned file."""
     selected = (
@@ -1698,11 +1705,23 @@ def match_folder(
                             % (module, watchmatch["series_name"], cs["ComicID"])
                         )
                         if len(manual_list) > 1:
+                            kept = clocation
+                            if scan.issueid is not None:
+                                # One download: a sample or a file of covers beside the comic is the smaller one.
+                                kept = max(
+                                    (
+                                        item["ComicLocation"]
+                                        for item in manual_list
+                                        if item["IssueID"] == isc["IssueID"]
+                                    ),
+                                    key=_size,
+                                    default=clocation,
+                                )
                             manual_list = [
                                 item
                                 for item in manual_list
                                 if all([item["IssueID"] == isc["IssueID"], item["AnnualType"] is not None])
-                                or all([item["IssueID"] == isc["IssueID"], item["ComicLocation"] == clocation])
+                                or all([item["IssueID"] == isc["IssueID"], item["ComicLocation"] == kept])
                                 or all([item["IssueID"] != isc["IssueID"], item["ComicLocation"] != clocation])
                             ]
                         scan.matched = True

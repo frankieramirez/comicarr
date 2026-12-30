@@ -9,6 +9,7 @@
 
 """Resolve the file Completed Download Handling should open on disk."""
 
+import os
 from pathlib import Path
 
 from comicarr.app.core import logger
@@ -69,6 +70,16 @@ def resolve_completed_download_file(location, name=None):
 
     if archives:
         return max(archives, key=_file_size)
+    # A release can be packed with a folder of its own. With more than one
+    # comic inside this may not be the folder of one job.
+    inside = [
+        Path(root, name)
+        for root, _folders, names in os.walk(loc)
+        for name in names
+        if name.lower().endswith(_COMPLETED_ARCHIVE_SUFFIXES)
+    ]
+    if len(inside) == 1 and _is_regular_file(inside[0]):
+        return inside[0]
     if len(regular) == 1:
         return regular[0]
     return None
