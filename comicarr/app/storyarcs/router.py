@@ -16,10 +16,11 @@ Small, well-bounded, minimal cross-domain dependencies (Phase 3).
 import asyncio
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 
 from comicarr.app.core.exceptions import NotFoundError
 from comicarr.app.core.security import require_session
+from comicarr.app.metadata.cover_thumbs import CoverWidth, cover_response
 from comicarr.app.storyarcs import service as arc_service
 
 router = APIRouter(prefix="/api", tags=["storyarcs"])
@@ -70,12 +71,16 @@ async def save_generated_arc(request: Request):
 
 
 @router.get("/storyarcs/images/{cv_arc_id}", dependencies=[Depends(require_session)])
-def get_arc_image(cv_arc_id: str):
+async def get_arc_image(
+    cv_arc_id: str,
+    request: Request,
+    w: CoverWidth | None = Query(None, description="Slot width in device pixels; omit for the full picture"),
+):
     """The picture of a story arc."""
-    image = arc_service.arc_image(cv_arc_id)
+    image = await asyncio.to_thread(arc_service.arc_image, cv_arc_id)
     if image is None:
         raise NotFoundError("No picture for story arc: %s" % cv_arc_id)
-    return FileResponse(image, media_type="image/jpeg")
+    return await cover_response(request, image, w)
 
 
 @router.post("/storyarcs", dependencies=[Depends(require_session)])
