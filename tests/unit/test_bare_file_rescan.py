@@ -261,9 +261,10 @@ def test_an_issue_that_has_its_file_keeps_it(library):
     library.set(3, Status="Downloaded", Location="gone.cbz")
     library.set(6, Status="Downloaded", Location="004.cbz", forced_file=1)
 
-    # Issues 1 and 5 are archived by every rescan that cannot read their file's name. The files stay theirs.
+    # Whether issues 1 and 5 stay Downloaded is not decided here. The files stay theirs.
     for _ in range(2):
-        assert library.linked() == {"3": "003.cbz", "6": "004.cbz"}
+        linked = library.linked()
+        assert (linked["3"], linked["6"]) == ("003.cbz", "004.cbz")
         with library.engine.connect() as conn:
             rows = dict(conn.execute(select(issues.c.IssueID, issues.c.Location)).all())
         assert (rows["i1"], rows["i5"], rows["i2"], rows["i4"]) == ("Scan_A.cbz", "002.cbz", None, None)

@@ -30,12 +30,14 @@ import re
 import threading
 import time
 from datetime import datetime
+from itertools import zip_longest
 
 import requests
 
 from comicarr.app.common import series_kind
 from comicarr.app.common.user_agent import app_user_agent
 from comicarr.app.core import logger, runtime
+from comicarr.app.manga import manga_parser
 from comicarr.app.series.service import listLibrary
 
 MANGADEX_API_BASE = "https://api.mangadex.org"
@@ -563,6 +565,35 @@ def search_manga(name, limit=None, offset=None, sort=None):
         return _search_failed(page_limit, page_offset)
 
 
+def _titles_for_search(attributes, title):
+    """The alternate titles that release names use: in your languages, English and romaji, and last the original one.
+
+    MangaDex lists them in every language and no useful order, and only the
+    first few are searched. So each language gives its first title before any
+    gives its second. Titles in other languages are left out: a release under
+    one of them is in that language too.
+    """
+    found = {}
+    known = {_title_key(title)}
+    for alt in attributes.get("altTitles") or []:
+        for language, text in alt.items():
+            # "!" and "#" separate the stored titles.
+            text = " ".join(re.sub("[!#]", " ", text or "").split())
+            key = _title_key(text)
+            if key and key not in known:
+                known.add(key)
+                found.setdefault("romaji" if language.endswith("-ro") else language, []).append(text)
+    order = dict.fromkeys([*_get_languages(), "en", "romaji"])
+    turns = zip_longest(*(found.get(language, ()) for language in order))
+    original = attributes.get("originalLanguage") or "ja"
+    last = () if original in order else found.get(original, ())
+    return [text for turn in turns for text in turn if text] + list(last)
+
+
+def _title_key(title):
+    return re.sub(r"[\W_]", "", manga_parser.plain_letters(title or "")).lower()
+
+
 def details_request(manga_id):
     """The request for the details of one manga."""
     return f"/manga/{manga_id}", {"includes[]": ["cover_art", "author", "artist", "tag"]}
@@ -599,11 +630,7 @@ def get_manga_details(manga_id):
     attributes = manga.get("attributes", {})
 
     title = _get_localized_string(attributes.get("title", {}))
-    alt_titles = []
-    for alt in attributes.get("altTitles", []):
-        alt_title = _get_localized_string(alt)
-        if alt_title and alt_title != title:
-            alt_titles.append(alt_title)
+    alt_titles = _titles_for_search(attributes, title)
 
     description = _get_localized_string(attributes.get("description", {}))
 
