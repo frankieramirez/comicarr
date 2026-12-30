@@ -66,7 +66,7 @@ class FakeComicVine:
             self.total_tag % self.total if self.total_tag else "",
             volumes,
         )
-        return SimpleNamespace(content=answer.encode())
+        return SimpleNamespace(status_code=200, content=answer.encode())
 
 
 @pytest.fixture
@@ -561,3 +561,39 @@ def test_a_page_that_was_fetched_is_not_sent_to_metron(comicvine, monkeypatch):
     comicvine.edit = metron_goes_on
     assert ask()["sorting"]["read"] == 20
     assert asked == []
+
+
+def refused(comicvine, broken):
+    broken.setattr(comicvine, "get", lambda *_args, **_kwargs: SimpleNamespace(status_code=420, content=b"slow down"))
+
+
+def key_rejected(comicvine, broken):
+    broken.setattr(comicvine, "status", 100)
+
+
+@pytest.mark.parametrize("type_, sort", [("comic", None), ("comic", "name:asc"), ("story_arc", None)])
+@pytest.mark.parametrize("limit", [20, None])
+@pytest.mark.parametrize(
+    "fail, reason",
+    [
+        (refused, "request limit is used up"),
+        (bad_status, "request limit is used up"),
+        (key_rejected, "rejected the API key"),
+        (no_answer, "did not answer"),
+    ],
+)
+def test_a_search_comicvine_does_not_answer_is_an_error_and_not_an_empty_list(
+    comicvine, monkeypatch, fail, reason, type_, sort, limit
+):
+    fail(comicvine, monkeypatch)
+
+    answer = ask(type_=type_, sort=sort, limit=limit)
+
+    assert list(answer) == ["error"]
+    assert reason in answer["error"]
+
+
+def test_a_search_without_results_is_still_an_empty_list(comicvine):
+    comicvine.total = 0
+
+    assert ask(sort=None)["results"] == []

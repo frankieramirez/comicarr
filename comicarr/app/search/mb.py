@@ -56,6 +56,14 @@ class ComicVineRefused(ComicVineError):
     """ComicVine refused a search because it got too many requests."""
 
 
+class ComicVineKeyRejected(ComicVineError):
+    """ComicVine did not accept the API key."""
+
+
+_KEY_REJECTED = "100"
+_KEY_REJECTED_TEXT = "Comic Vine rejected the API key. Check it in Settings → Sources and keys."
+
+
 def _is_refused(response):
     """True for ComicVine's rate limit: HTTP 420 or 429, status 107 in the body, or the page for a banned address."""
     return (
@@ -63,6 +71,23 @@ def _is_refused(response):
         or re.search(rb"<status_code>\s*107\s*</status_code>", response.content) is not None
         or b"Abnormal Traffic Detected" in response.content
     )
+
+
+def _require_answer(dom):
+    status = None if dom is None else _first_text(dom, "status_code")
+    if status == _KEY_REJECTED:
+        raise ComicVineKeyRejected(_first_text(dom, "error"))
+    if status != "1":
+        raise ComicVineError("no answer" if dom is None else _first_text(dom, "error"))
+
+
+def search_error_text(error):
+    """What to tell the person whose search ended in this ComicVineError."""
+    if isinstance(error, ComicVineRefused):
+        return "Comic Vine's request limit is used up. Try again in an hour."
+    if isinstance(error, ComicVineKeyRejected):
+        return _KEY_REJECTED_TEXT
+    return "Comic Vine did not answer the search. Try again in a minute."
 
 
 def pullsearch(comicapi, comicquery, offset, search_type, sort=None, limit=None, strict=False):
@@ -238,8 +263,8 @@ def findComic(
             searched = pullsearch(
                 comicapi, comicquery, page_offset, search_type, sort=sort, limit=page_limit, strict=strict
             )
-            if strict and (searched is None or _first_text(searched, "status_code") != "1"):
-                raise ComicVineError("no answer" if searched is None else _first_text(searched, "error"))
+            if strict:
+                _require_answer(searched)
         else:
             searched = page
         if searched is None:
@@ -263,8 +288,8 @@ def findComic(
     else:
         logger.info("[LEGACY] Fetching all results (no pagination parameters)")
         searched = pullsearch(comicapi, comicquery, 0, search_type, sort=sort, strict=strict)
-        if strict and (searched is None or _first_text(searched, "status_code") != "1"):
-            raise ComicVineError("no answer" if searched is None else _first_text(searched, "error"))
+        if strict:
+            _require_answer(searched)
         if searched is None:
             return False
 
@@ -764,8 +789,8 @@ def _read_more(listing, limit, name, mode, issue, limityear, comicapi, comicquer
         return _PAGE_MISSING
     status = _first_text(dom, "status_code")
     total = _first_text(dom, "number_of_total_results")
-    if status == "100":
-        return "Comic Vine rejected the API key. Check it in Settings → Sources and keys."
+    if status == _KEY_REJECTED:
+        return _KEY_REJECTED_TEXT
     if status != "1" or not total.isdecimal():
         return _PAGE_MISSING
     total = int(total)
