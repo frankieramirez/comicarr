@@ -7,7 +7,7 @@
 #  the Free Software Foundation, either version 3 of the License, or
 #  (at your option) any later version.
 
-"""Small copies of the cached series covers, for lists and grids.
+"""Small copies of the cached series covers and story arc pictures, for lists and grids.
 
 A cached cover is a full-size image of 100 kB or more, and a list draws it a
 few dozen pixels wide. Each copy is made on first request and kept beside the
@@ -22,6 +22,8 @@ from io import BytesIO
 from uuid import uuid4
 
 from anyio import CapacityLimiter, move_on_after, to_thread
+from fastapi import Response
+from fastapi.responses import FileResponse
 from PIL import ExifTags, Image
 
 from comicarr.app.core import logger
@@ -116,6 +118,21 @@ async def sized_cover(cover_path, width):
     with move_on_after(_MAX_QUEUE_SECONDS):
         return await to_thread.run_sync(make_thumb, cover_path, width, limiter=_generators)
     return cover_path
+
+
+async def cover_response(request, cover_path, width=None):
+    """Send a cover, small when a width is given, or 304 when the browser has this one."""
+    if width is not None:
+        cover_path = await sized_cover(cover_path, width)
+    response = FileResponse(
+        cover_path,
+        media_type="image/jpeg",
+        stat_result=await to_thread.run_sync(os.stat, cover_path),
+    )
+    etag = response.headers["etag"]
+    if etag in [tag.strip().removeprefix("W/") for tag in request.headers.get("if-none-match", "").split(",")]:
+        return Response(status_code=304, headers={"ETag": etag})
+    return response
 
 
 def remove_thumbs(cache_dir, comic_id):

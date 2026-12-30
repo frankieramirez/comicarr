@@ -1,5 +1,5 @@
 import { t } from "@lingui/core/macro";
-import type { Comic } from "@/types";
+import type { Comic, StoryArc } from "@/types";
 
 /**
  * The cover widths the server makes, in device pixels (`CoverWidth` in
@@ -37,6 +37,21 @@ export function coverCardImage(comicId: string | null | undefined) {
       `${seriesCoverSrc(comicId)} 640w`,
     ].join(", "),
     sizes: "auto, 180px",
+  };
+}
+
+/** Image props for a story arc's picture, in a slot up to 120px wide. */
+export function arcImage(arc: Pick<StoryArc, "ArcImage" | "CV_ArcID">) {
+  if (!arc.ArcImage) return null;
+  const src = (width: CoverWidth) =>
+    `/api/storyarcs/images/${arc.CV_ArcID}?w=${width}`;
+  return {
+    src: src(COVER_WIDTH.ROW),
+    srcSet: [
+      `${src(COVER_WIDTH.ROW)} 1x`,
+      `${src(COVER_WIDTH.CARD)} 2x`,
+      `${src(COVER_WIDTH.LARGE)} 3x`,
+    ].join(", "),
   };
 }
 
