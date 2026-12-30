@@ -289,6 +289,15 @@ export function ApiTab({
             helpText={t`Comma-separated ratings: safe, suggestive, erotica, pornographic`}
             error={errors?.mangadex_content_rating}
           />
+          <SettingField
+            label={t`Include unavailable chapter metadata`}
+            type="checkbox"
+            checked={formData.mangadex_include_unavailable}
+            onChange={(checked) =>
+              onChange("mangadex_include_unavailable", checked)
+            }
+            helpText={t`Use publication dates from unavailable MangaDex chapters when adding or refreshing manga, so Wanted chapters can be searched through indexers.`}
+          />
         </SettingGroup>
       )}
     </div>

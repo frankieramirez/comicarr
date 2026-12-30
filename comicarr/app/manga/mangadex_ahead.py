@@ -146,8 +146,11 @@ class _Series:
 
     def _read(self):
         """Whether every request was answered."""
+        include_unavailable = mangadex.include_unavailable_metadata()
         for offset in range(0, _MOST_PAGES * 100, 100):
-            page = self._ask(mangadex.chapters_request(self._id, offset=offset))
+            page = self._ask(
+                mangadex.chapters_request(self._id, offset=offset, include_unavailable_metadata=include_unavailable)
+            )
             if page is None:
                 return False
             if offset + 100 >= page.get("total", 0) or not page.get("data"):

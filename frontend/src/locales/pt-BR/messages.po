@@ -4936,6 +4936,10 @@ msgstr "Incluir anuais"
 msgid "Include cover image"
 msgstr "Incluir imagem da capa"
 
+#: src/components/settings/ApiTab.tsx
+msgid "Include unavailable chapter metadata"
+msgstr "Incluir metadados de capítulos indisponíveis"
+
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Include Usenet indexers"
 msgstr "Incluir indexadores Usenet"
@@ -10323,6 +10327,10 @@ msgstr "Usar o MyAnimeList para busca e metadados de mangá (o MangaDex continua
 #: src/components/settings/ApiTab.tsx
 msgid "Use only Comic Vine for metadata (ignore local cache)"
 msgstr "Usar só o Comic Vine para metadados (ignorar o cache local)"
+
+#: src/components/settings/ApiTab.tsx
+msgid "Use publication dates from unavailable MangaDex chapters when adding or refreshing manga, so Wanted chapters can be searched through indexers."
+msgstr "Use as datas de publicação dos capítulos indisponíveis no MangaDex ao adicionar ou atualizar mangás, para que os capítulos com o status “Procurado” possam ser buscados por meio de indexadores."
 
 #: src/components/search/SearchAddButton.tsx
 #: src/components/series/SeriesFolder.tsx

@@ -30,6 +30,8 @@ from comicarr.app.metadata import service as metadata_service
 from comicarr.app.series import service as series_service
 from comicarr.app.series.add_activity import emit_add_activity
 
+_MISSING_CHAPTER_DATES = (None, "", "Unknown", "0000-00-00")
+
 
 def _refuse_duplicate_manga(attempted_id, existing):
     """Log and return a refused add when the same work is already tracked."""
@@ -99,14 +101,14 @@ def _prune_placeholders_beyond(mangaid, last_chapter, fetched_issue_ids):
     listed instead of the highest one, so a series that splits chapters into
     parts got placeholders for chapters that do not exist (#1607). A refresh
     removes them. Only a whole-numbered placeholder that MangaDex did not
-    return, that has no file, and that is Skipped or Wanted goes; anything
+    return, that has neither a file nor a known date, and that is Skipped or Wanted goes; anything
     snatched, downloaded or archived stays.
     """
     if last_chapter <= 0:
         return 0
     prefix = "%s-ch" % mangaid
     rows = db.select_all(
-        select(issues.c.IssueID, issues.c.Location).where(
+        select(issues.c.IssueID, issues.c.Location, issues.c.ReleaseDate, issues.c.IssueDate).where(
             issues.c.ComicID == mangaid, issues.c.Status.in_(("Skipped", "Wanted"))
         )
     )
@@ -114,6 +116,8 @@ def _prune_placeholders_beyond(mangaid, last_chapter, fetched_issue_ids):
     for row in rows:
         issue_id = row.get("IssueID") or ""
         if issue_id in fetched_issue_ids or row.get("Location") or not issue_id.startswith(prefix):
+            continue
+        if row["ReleaseDate"] not in _MISSING_CHAPTER_DATES or row["IssueDate"] not in _MISSING_CHAPTER_DATES:
             continue
         number = issue_id[len(prefix) :]
         if number.isdigit() and int(number) > last_chapter:
@@ -138,7 +142,7 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
     chapter MangaDex lists (part chapters such as "1.1" included) plus a
     placeholder for each missing whole chapter up to the last one.
 
-    On refresh, existing chapter rows keep their Status and DateAdded so
+    On refresh, existing chapter rows keep known dates, Status and DateAdded so
     Downloaded/Snatched/Wanted/etc. survive metadata updates; only new
     chapters get the default Status. Have is recounted here from chapter
     files and owned volumes, so a refresh never zeroes it.
@@ -157,19 +161,23 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
     latest_chapter = None
     latest_date = None
 
-    existing_issue_ids = {
-        row["IssueID"]
-        for row in db.select_all(select(issues.c.IssueID).where(issues.c.ComicID == mangaid))
-        if row.get("IssueID")
-    }
-
     if mangadex_uuid:
         mdex_id = series_kind.strip_prefix(mangadex_uuid)
 
         logger.info("[MANGA-IMPORT] Fetching chapters for: %s" % manga_name)
-        chapters = mangadex.get_all_chapters(mdex_id)
+        chapters = mangadex.get_all_chapters(
+            mdex_id, include_unavailable_metadata=mangadex.include_unavailable_metadata()
+        )
 
         if chapters:
+            existing_issues = {
+                row["IssueID"]: row
+                for row in db.select_all(
+                    select(issues.c.IssueID, issues.c.ReleaseDate, issues.c.IssueDate).where(
+                        issues.c.ComicID == mangaid
+                    )
+                )
+            }
             with db.UpsertBatch("issues") as batch:
                 for chapter in chapters:
                     chapter_num = chapter.get("chapter")
@@ -178,11 +186,8 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
 
                     issue_id = "%s-ch%s" % (mangaid, chapter_num)
 
-                    release_date = (
-                        chapter.get("release_date") or chapter.get("publish_at", "")[:10]
-                        if chapter.get("publish_at")
-                        else None
-                    )
+                    release_date = chapter.get("release_date") or (chapter.get("publish_at") or "")[:10]
+                    existing = existing_issues.get(issue_id)
 
                     issue_values = {
                         "IssueID": issue_id,
@@ -190,13 +195,15 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
                         "ComicName": manga_name,
                         "Issue_Number": str(chapter_num),
                         "IssueName": chapter.get("title") or ("Chapter %s" % chapter_num),
-                        "ReleaseDate": release_date,
-                        "IssueDate": release_date,
                         "Int_IssueNumber": configured.issuedigits(chapter_num),
                         "ChapterNumber": str(chapter_num),
                         "VolumeNumber": str(chapter.get("volume")) if chapter.get("volume") else None,
                     }
-                    if issue_id not in existing_issue_ids:
+                    if release_date not in _MISSING_CHAPTER_DATES:
+                        for date_field in ("ReleaseDate", "IssueDate"):
+                            if existing is None or existing[date_field] in _MISSING_CHAPTER_DATES:
+                                issue_values[date_field] = release_date
+                    if existing is None:
                         issue_status = "Skipped"
                         if runtime.current().config.AUTOWANT_ALL:
                             issue_status = "Wanted"
@@ -206,6 +213,16 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
                     batch.add(issue_values, {"IssueID": issue_id})
                     fetched_issue_ids.add(issue_id)
                     issue_count += 1
+
+                    if existing:
+                        release_date = next(
+                            (
+                                existing[field]
+                                for field in ("ReleaseDate", "IssueDate")
+                                if existing[field] not in _MISSING_CHAPTER_DATES
+                            ),
+                            release_date,
+                        )
 
                     try:
                         chapter_float = float(chapter_num)

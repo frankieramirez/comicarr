@@ -43,7 +43,7 @@ def engine(monkeypatch):
     )
     monkeypatch.setattr(
         "comicarr.app.manga.mangadex.get_all_chapters",
-        lambda _id: [{"chapter": n, "publish_at": "2020-01-01T00:00:00"} for n in ENGLISH_PARTS],
+        lambda _id, **_kwargs: [{"chapter": n, "publish_at": "2020-01-01T00:00:00"} for n in ENGLISH_PARTS],
     )
     return engine
 
