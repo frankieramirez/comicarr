@@ -17,6 +17,7 @@ const pacing: WantedPacing = {
   finishes_in_hours: 15.4,
   next_pass_at: new Date(Date.now() + 18 * 60_000 + 5_000).toISOString(),
   new_issue_days: 14,
+  older_search_days: 7,
   search_interval_minutes: 1440,
   next_search_at: null,
   indexers: 13,
@@ -52,11 +53,16 @@ describe("Wanted pacing", () => {
     expect(onSearchNow).toHaveBeenCalledOnce();
   });
 
-  it("explains when backlog checks are off and hides when nothing is wanted", () => {
+  it("explains the searches without RSS and hides when nothing is wanted", () => {
     const { rerender } = render(
       <WantedPacingBanner pacing={{ ...pacing, state: "off", per_hour: 0 }} />,
     );
-    expect(screen.getByText("Backlog checks are off")).toBeTruthy();
+    expect(
+      screen.getByText("Checks against new releases are off"),
+    ).toBeTruthy();
+    expect(screen.getByTestId("wanted-pacing").textContent).toContain(
+      "Issues added in the last 14 days get a full search every day. Older ones take turns, each about every 7 days.",
+    );
     expect(screen.queryByRole("progressbar")).toBeNull();
     rerender(<WantedPacingBanner pacing={{ ...pacing, state: "idle" }} />);
     expect(screen.queryByTestId("wanted-pacing")).toBeNull();

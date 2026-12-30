@@ -392,13 +392,6 @@ def initialize(config_file):
 
         initialize_metron_session()
 
-        todaydate = datetime.datetime.today()
-
-        if runtime.current().search_tier_date is None:
-            STD = todaydate - timedelta(days=runtime.current().config.SEARCH_TIER_CUTOFF)
-            runtime.current().search_tier_date = STD.strftime("%Y-%m-%d")
-            logger.fdebug("Search tier date set to : %s" % runtime.current().search_tier_date)
-
         runtime.current().cv_url = "https://comicvine.gamespot.com/api/"
 
         _load_local_imprints()

@@ -358,6 +358,8 @@ export interface WantedPacing {
   finishes_in_hours: number | null;
   next_pass_at: string | null;
   new_issue_days: number;
+  /** About how many days pass between two searches of an older issue. */
+  older_search_days: number;
   search_interval_minutes: number;
   next_search_at: string | null;
   indexers: number;

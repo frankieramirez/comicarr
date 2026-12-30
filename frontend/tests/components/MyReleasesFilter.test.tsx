@@ -8,7 +8,11 @@ import {
 } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
-import { createAllProviders, render } from "../test-utils";
+import {
+  createAllProviders,
+  createTestQueryClient,
+  render,
+} from "../test-utils";
 import ReleasesPage from "@/pages/ReleasesPage";
 import { useUpcomingColumns } from "@/components/queue/upcomingColumns";
 import { releaseNumber } from "@/lib/releaseState";
@@ -71,11 +75,16 @@ async function openReleases(rows = THIS_WEEK) {
       return HttpResponse.json({ success: true });
     }),
   );
+  const queryClient = createTestQueryClient();
   render(<ReleasesPage />, {
     useMemoryRouter: true,
     route: "/releases?view=mine",
+    queryClient,
   });
   await screen.findByText(rows[0].ComicName ?? "");
+  // An answer that comes later renders the rows again, whatever is typed.
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  await settled();
   const box = screen.getByLabelText<HTMLInputElement>("Filter releases");
   return { box, sent };
 }
