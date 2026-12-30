@@ -14,6 +14,7 @@ session and the clock are fakes.
 """
 
 import threading
+import time
 import types
 from urllib.parse import urlparse
 
@@ -26,10 +27,10 @@ from comicarr.app.acquisition.runs import RunLedger
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import comics, issues, metadata
+from comicarr.app.search import backlog, failures, fast_start, search_history, service
 from comicarr.app.search import engine as search
-from comicarr.app.search import failures, fast_start, search_history, service
 from comicarr.app.search.commands import SearchCommand, enqueue_search_commands
-from comicarr.app.search.queue import FairSearchQueue
+from comicarr.app.search.queue import LATER, FairSearchQueue
 
 RETRY_AFTER = 3600
 EMPTY = b'<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>'
@@ -144,12 +145,12 @@ def world(tmp_path, monkeypatch):
         state.answers = {"%s.example" % name: answer for name, answer in answers.items()}
         monkeypatch.setattr(runtime.current(), "config", Config(list(state.answers)), raising=False)
 
-    def run(run_id, work=None):
+    def run(run_id, work=None, queue_priority="routine"):
         state.calls.clear()
         state.sleeps.clear()
         work = work or _UntilEmpty()
         enqueue_search_commands(
-            [SearchCommand(comicid="900", issueid="i%s" % n) for n in (1, 2, 3)],
+            [SearchCommand(comicid="900", issueid="i%s" % n, queue_priority=queue_priority) for n in (1, 2, 3)],
             run_id=run_id,
             trigger="test",
             scope_type="library",
@@ -260,6 +261,81 @@ def test_a_request_limit_in_the_body_is_a_rate_limit(world, answer):
 
     assert _states(items) == ["blocked"] * 3
     assert {item["reason"] for item in items} == {search.RATE_LIMITED_REASON}
+
+
+@pytest.fixture
+def days(monkeypatch):
+    """A clock for the limits that a test can move on."""
+    clock = types.SimpleNamespace(passed=0)
+    monkeypatch.setattr(backlog, "_now_iso", lambda: str(int(time.time() + clock.passed * 86400)))
+    return clock
+
+
+@pytest.mark.parametrize(
+    "answer, limited",
+    [
+        (LIMITED, True),
+        ((200, DAILY_LIMIT), True),
+        (_error(500, "Request limit reached"), True),
+        (_error(429, "Too Many Requests"), True),
+        (NOTHING, False),
+        ((503, b""), False),
+        (_error(100, "Incorrect user credentials"), False),
+        (requests.exceptions.ReadTimeout("slow"), False),
+    ],
+)
+def test_older_issues_leave_what_a_limited_indexer_still_answers_to_the_new_ones(world, days, answer, limited):
+    """The first of three older issues meets the limit. The search goes on at the other indexer."""
+    world.use(one=answer, two=NOTHING)
+
+    assert _states(world.run("older", queue_priority=LATER)) == ["no_match"] * 3
+    assert (world.calls.count("one.example") == 1) is limited
+    assert world.calls.count("two.example") >= 3
+
+
+def test_older_issues_wait_a_day_when_the_only_indexer_is_limited(world, days):
+    world.use(one=_error(500, "Request limit reached"))
+    items = world.run("older", queue_priority=LATER)
+    assert _states(items) == ["blocked"] * 3
+    assert {item["reason"] for item in items} == {search.RATE_LIMITED_REASON}
+    assert world.calls == ["one.example"]
+
+    # Also after a restart, which forgets everything that is only in memory.
+    world.use(one=NOTHING)
+    search._indexer_cooldowns.clear()
+    fast_start._paces.clear()
+    days.passed = 0.9
+    assert _states(world.run("same-day", queue_priority=LATER)) == ["blocked"] * 3
+    assert world.calls == []
+    assert _states(world.run("new")) == ["no_match"] * 3
+
+    days.passed = 1.1
+    assert _states(world.run("next-day", queue_priority=LATER)) == ["no_match"] * 3
+
+
+@pytest.mark.parametrize("retry_after, waits", [(None, True), ("7200", True), ("3600", False), ("60", False)])
+def test_older_issues_wait_no_longer_than_an_hourly_limit(world, days, retry_after, waits):
+    indexer = ("newznab", "https://one.example")
+
+    search._cool_down_indexer(indexer, "one.example", retry_after)
+
+    assert search._indexer_cooling_down(indexer, "one.example")
+    assert backlog.left_to_new_issues(indexer) is waits
+
+
+def test_two_indexers_behind_one_prowlarr_have_a_limit_each(world, days):
+    backlog.indexer_limit_reached(("newznab", "http://prowlarr.example:9696/1"))
+
+    assert backlog.left_to_new_issues(("newznab", "http://prowlarr.example:9696/1"))
+    assert not backlog.left_to_new_issues(("newznab", "http://prowlarr.example:9696/2"))
+
+
+def test_a_clock_that_was_set_back_does_not_keep_older_issues_waiting(world, days):
+    days.passed = 400
+    backlog.indexer_limit_reached(("newznab", "https://one.example"))
+    days.passed = 0
+
+    assert not backlog.left_to_new_issues(("newznab", "https://one.example"))
 
 
 def test_a_request_limit_without_retry_after_does_not_use_up_the_queue(world):
@@ -418,6 +494,43 @@ def test_an_error_that_the_fast_start_met_costs_no_search(paced, answer):
     # One search met the error and ran again, so the first indexer still answered every search.
     assert sum(item["attempt_count"] for item in items) == 4
     assert fast_start._steady_until > paced.clock + 80000
+
+
+@pytest.mark.parametrize("ban", [0, 3000])
+def test_a_ban_with_empty_answers_is_noticed_with_a_search_that_had_releases(paced, monkeypatch, ban):
+    paced.use(one=NOTHING, two=NOTHING)
+    sent = []
+
+    def get(url, **_kwargs):
+        host = urlparse(url).hostname
+        banned = host == "one.example" and paced.clock < 1000 + ban
+        if host == "one.example":
+            sent.append((paced.clock, "known" in url, banned))
+        response = requests.Response()
+        response.status_code, response._content = FOUND_ONE if "known" in url and not banned else NOTHING
+        return response
+
+    monkeypatch.setattr(search, "get_http_session", lambda **_kwargs: types.SimpleNamespace(get=get))
+    key = ("newznab", "https://one.example")
+    for _ in range(60):
+        fast_start.next_pause(key, 60, 0)
+        fast_start.answered(key, "one", 1, "https://one.example/api?t=search&q=known")
+
+    items = paced.run("silent")
+
+    assert _states(items) == ["no_match"] * 3
+    checks = [banned for _at, known, banned in sent if known]
+    times = [at for at, _known, _banned in sent]
+    assert all(later - earlier >= 5 for earlier, later in zip(times, times[1:]))
+    if ban:
+        # The search that noticed it runs again after the ban.
+        assert checks[0] is True
+        assert sum(banned for _at, _known, banned in sent) <= 4
+        assert sum(item["attempt_count"] for item in items) == 4
+    else:
+        assert checks and not any(checks)
+        assert sum(item["attempt_count"] for item in items) == 3
+        assert paced.clock < 1000 + 600
 
 
 def test_an_indexer_that_is_always_down_is_given_up(paced):

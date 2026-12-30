@@ -11,6 +11,7 @@ import {
   useWantAllArcIssues,
   useRefreshStoryArc,
 } from "@/hooks/useStoryArcs";
+import { arcImage } from "@/lib/series-utils";
 import type { StoryArc } from "@/types";
 
 interface ArcHeaderProps {
@@ -31,9 +32,7 @@ export default function ArcHeader({ arc }: ArcHeaderProps) {
     wantAllMutation.isPending ||
     refreshMutation.isPending;
 
-  const bannerUrl = arc.ArcImage
-    ? `/api/storyarcs/images/${arc.CV_ArcID}`
-    : null;
+  const image = arcImage(arc);
 
   const handleWantAll = () => {
     wantAllMutation.mutate(arc.StoryArcID, {
@@ -106,12 +105,12 @@ export default function ArcHeader({ arc }: ArcHeaderProps) {
 
   return (
     <div className="relative shrink-0 overflow-hidden">
-      {bannerUrl && (
+      {image && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 top-0 h-[260px] opacity-[0.16] dark:opacity-25"
           style={{
-            backgroundImage: `url(${bannerUrl})`,
+            backgroundImage: `url(${image.src})`,
             backgroundSize: "cover",
             backgroundPosition: "center 30%",
             filter: "blur(48px) saturate(1.2)",
@@ -139,9 +138,9 @@ export default function ArcHeader({ arc }: ArcHeaderProps) {
 
         <div className="flex flex-col gap-5 md:flex-row md:items-start">
           <div className="grid aspect-[2/3] w-24 shrink-0 place-items-center overflow-hidden rounded-md bg-surface-2 shadow-sm">
-            {bannerUrl ? (
+            {image ? (
               <img
-                src={bannerUrl}
+                {...image}
                 alt={arc.StoryArc}
                 className="h-full w-full object-cover"
                 onError={(event) => {

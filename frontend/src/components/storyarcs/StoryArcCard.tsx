@@ -2,6 +2,7 @@ import { plural, t } from "@lingui/core/macro";
 import { Link } from "react-router-dom";
 import { Image as ImageIcon } from "lucide-react";
 import { StatusDot } from "@/components/ui/status-dot";
+import { arcImage } from "@/lib/series-utils";
 import type { StoryArc } from "@/types";
 
 interface StoryArcCardProps {
@@ -10,9 +11,7 @@ interface StoryArcCardProps {
 
 /** One story arc as a Library list row: art, name, held share, status. */
 export default function StoryArcCard({ arc }: StoryArcCardProps) {
-  const bannerUrl = arc.ArcImage
-    ? `/api/storyarcs/images/${arc.CV_ArcID}`
-    : null;
+  const image = arcImage(arc);
   const missing = Math.max(0, arc.Total - arc.Have);
   const complete = arc.Total > 0 && missing === 0;
   const sub = [arc.Publisher, arc.SpanYears].filter(Boolean).join(" · ");
@@ -23,10 +22,11 @@ export default function StoryArcCard({ arc }: StoryArcCardProps) {
       className="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-4 border-b border-border-subtle px-2 py-2.5 transition-colors hover:bg-surface-1 md:grid-cols-[100px_minmax(0,1fr)_220px_140px]"
     >
       <div className="h-[52px] w-[100px] overflow-hidden rounded-md bg-surface-2">
-        {bannerUrl ? (
+        {image ? (
           <img
-            src={bannerUrl}
+            {...image}
             alt={arc.StoryArc}
+            loading="lazy"
             className="h-full w-full object-cover"
           />
         ) : (

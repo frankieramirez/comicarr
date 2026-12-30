@@ -199,6 +199,63 @@ def test_a_backlog_that_finds_little_stays_fast(clock, answers):
     assert fast_start.next_pause(KEY, 60, 0) == 5
 
 
+def _asked_until_empty(clock, asked):
+    """An indexer that had releases for half of its first *asked* searches, and then a run of empty answers."""
+    for number in range(asked):
+        _search(clock, 1)
+        fast_start.answered(KEY, "one", number % 2, "search %d" % number)
+    empty = 0
+    while not fast_start.search_to_repeat(KEY):
+        _search(clock, 1)
+        fast_start.answered(KEY, "one", 0, "empty")
+        empty += 1
+        assert empty < 50
+    return empty
+
+
+def test_a_suspicious_run_of_empty_answers_asks_for_a_known_search(clock):
+    _search(clock, 1)
+    fast_start.answered(KEY, "one", 0, "empty")
+    assert fast_start.search_to_repeat(KEY) is None
+
+    assert _asked_until_empty(clock, 60) == 5
+    # The known search still has releases: ask again only after another such run.
+    assert fast_start.search_to_repeat(KEY) is None
+    for _ in range(4):
+        fast_start.answered(KEY, "one", 0, "empty")
+    assert fast_start.search_to_repeat(KEY) is None
+    fast_start.answered(KEY, "one", 0, "empty")
+    assert fast_start.search_to_repeat(KEY) == "search 59"
+
+
+def test_no_known_search_is_repeated_at_the_search_delay(clock):
+    _search(clock, 1000)
+    for releases in [1] * 50 + [0] * 5:
+        _search(clock, 1)
+        fast_start.answered(KEY, "one", releases, "known")
+
+    assert fast_start.search_to_repeat(KEY) is None
+
+
+@pytest.mark.parametrize("asked", [30, 60, 200])
+def test_a_ban_with_empty_answers_is_waited_for_once(clock, asked):
+    start = clock.now
+    asked += _asked_until_empty(clock, asked)
+    began = clock.now
+
+    fast_start.banned(KEY, "one")
+
+    assert fast_start.held_since(began)
+    while fast_start.holding():
+        clock.now += 5
+    # An hour, but never longer than the search delay would have needed to get this far.
+    assert began + 1800 < clock.now <= began + 3605
+    assert clock.now <= start + asked * 60 + fast_start.HOLD_MARGIN_SECONDS + 5
+    # Still banned? The very next empty answer is checked.
+    fast_start.answered(KEY, "one", 0, "empty")
+    assert fast_start.search_to_repeat(KEY)
+
+
 def test_a_limit_is_waited_for_until_the_search_delay_would_have_got_this_far(clock):
     start = clock.now
     _search(clock, 100)

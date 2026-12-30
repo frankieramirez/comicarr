@@ -6,6 +6,7 @@
 #  the Free Software Foundation, either version 3 of the License, or
 #  (at your option) any later version.
 
+import io
 import os
 import re
 import stat
@@ -19,6 +20,7 @@ MAX_LOG_RECORDS = 5000
 MAX_RESULT_BYTES = 8 * 1024 * 1024
 MAX_LINE_BYTES = 1024 * 1024
 DOWNLOAD_CHUNK_BYTES = 64 * 1024
+SEARCH_BLOCK_BYTES = 64 * 1024
 HEADER = re.compile(r"^\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2} - ([A-Z]+)\s*:: (.*)")
 SEVERITIES = {
     "DEBUG": 10,
@@ -122,82 +124,156 @@ def _check_unchanged(path, opened):
         raise LogFileError("changed", "The log file changed during rotation. Refresh and search again.")
 
 
+def _blocks(source, size):
+    """Yield ``(position, block)``: whole lines, about SEARCH_BLOCK_BYTES at a time."""
+    position = 0
+    while position < size:
+        block = source.read(min(SEARCH_BLOCK_BYTES, size - position))
+        if not block:
+            raise LogFileError("changed", "The log file changed during rotation. Refresh and search again.")
+        if not block.endswith(b"\n"):
+            block += source.readline(min(MAX_LINE_BYTES + 1, size - position - len(block)))
+        if len(block) - (block.rfind(b"\n", 0, -1) + 1) > MAX_LINE_BYTES:
+            raise LogFileError(
+                "too_large",
+                "A log line exceeds the 1 MiB search limit. Narrowing filters cannot read this file.",
+            )
+        yield position, block
+        position += len(block)
+
+
+def _holds_any(block, queries):
+    folded = block.decode("utf-8", errors="replace").casefold()
+    return any(query in folded for query in queries)
+
+
+def _header(raw):
+    return HEADER.match(raw.decode("utf-8", errors="replace"))
+
+
+def _outer_headers(block):
+    """Yield ``(offset, header)`` of the first and of the last record that starts in a block."""
+    first = 0
+    for raw in io.BytesIO(block):
+        header = _header(raw)
+        if header:
+            yield first, header
+            break
+        first += len(raw)
+    end = len(block)
+    while end > first:
+        last = block.rfind(b"\n", 0, end - 1) + 1
+        header = _header(block[last:end])
+        if header:
+            if last > first:
+                yield last, header
+            break
+        end = last
+
+
+def _result(source, name, path, opened, records, matched, scanned, limit, provider_secrets):
+    total = sum(end - start for start, end in records)
+    while records and total > MAX_RESULT_BYTES:
+        if len(records) == 1:
+            raise LogFileError(
+                "too_large", "A matching log record exceeds the 8 MiB result limit. Use a more specific search."
+            )
+        start, end = records.popleft()
+        total -= end - start
+    logs = []
+    for start, end in records:
+        source.seek(start)
+        record = source.read(end - start)
+        if len(record) != end - start:
+            raise LogFileError("changed", "The log file changed during rotation. Refresh and search again.")
+        logs.extend(
+            redact_sensitive_text(line, provider_secrets)
+            for line in record.decode("utf-8", errors="replace").splitlines(keepends=True)
+        )
+    _check_unchanged(path, opened)
+    return {
+        "logs": logs,
+        "file": _entry(name, opened),
+        "lines_scanned": scanned,
+        "records_matched": matched,
+        "records_returned": len(records),
+        "truncated": matched > len(records),
+        "record_limit": limit,
+        "byte_limit": MAX_RESULT_BYTES,
+    }
+
+
 def search_file(log_dir, selector, query="", component="", severity=None, limit=200, provider_secrets=()):
+    return next(search_file_each(log_dir, selector, [query], component, severity, limit, provider_secrets))
+
+
+def search_file_each(
+    log_dir, selector, queries, component="", severity=None, limit=200, provider_secrets=(), numbered=()
+):
+    """Yield what ``search_file`` returns for each query, after one read of the file.
+
+    A query that is also in ``numbered`` ends in a number and must match all of it: "#1" is not in "#10" or "#1.5".
+    """
     limit = max(1, min(limit, MAX_LOG_RECORDS))
-    query = query.casefold()
+    whole_number = [
+        re.compile(re.escape(query.casefold()) + r"(?!\.?\d)") if query in numbered else None for query in queries
+    ]
+    queries = [query.casefold() for query in queries]
     component = component.casefold().removeprefix("comicarr.")
     floor = SEVERITIES.get(severity) if severity else None
     try:
         name, path, source, opened = _open(log_dir, selector)
         with source:
-            records = deque(maxlen=limit)
-            matched = scanned = 0
-            start = position = 0
+            found = [deque(maxlen=limit) for _ in queries]
+            matched = [0] * len(queries)
+            scanned = start = 0
             record_severity = record_component = None
-            text_match = not query
+            text_match = [not query for query in queries]
 
             def finish(end):
-                nonlocal matched
                 if (
                     end > start
-                    and text_match
                     and (floor is None or (record_severity or 0) >= floor)
                     and (not component or record_component == component)
                 ):
-                    matched += 1
-                    records.append((start, end))
+                    for index, match in enumerate(text_match):
+                        if match:
+                            matched[index] += 1
+                            found[index].append((start, end))
 
-            while position < opened.st_size:
-                raw = source.readline(min(MAX_LINE_BYTES + 1, opened.st_size - position))
-                if not raw:
-                    raise LogFileError("changed", "The log file changed during rotation. Refresh and search again.")
-                if len(raw) > MAX_LINE_BYTES:
-                    raise LogFileError(
-                        "too_large",
-                        "A log line exceeds the 1 MiB search limit. Narrowing filters cannot read this file.",
-                    )
-                line = raw.decode("utf-8", errors="replace")
-                header = HEADER.match(line)
-                if header:
-                    finish(position)
-                    start = position
-                    record_severity = SEVERITIES.get(header[1])
+            def begin(position, header):
+                nonlocal start, record_severity, record_component, text_match
+                finish(position)
+                start = position
+                record_severity = SEVERITIES.get(header[1])
+                if component:
                     parsed_component = _component(header[2])
                     record_component = parsed_component.casefold() if parsed_component else None
-                    text_match = not query
-                text_match = text_match or query in line.casefold()
-                scanned += 1
-                position += len(raw)
-            finish(position)
-            total = sum(end - start for start, end in records)
-            while records and total > MAX_RESULT_BYTES:
-                if len(records) == 1:
-                    raise LogFileError(
-                        "too_large", "A matching log record exceeds the 8 MiB result limit. Use a more specific search."
-                    )
-                start, end = records.popleft()
-                total -= end - start
-            logs = []
-            for start, end in records:
-                source.seek(start)
-                record = source.read(end - start)
-                if len(record) != end - start:
-                    raise LogFileError("changed", "The log file changed during rotation. Refresh and search again.")
-                logs.extend(
-                    redact_sensitive_text(line, provider_secrets)
-                    for line in record.decode("utf-8", errors="replace").splitlines(keepends=True)
-                )
-            _check_unchanged(path, opened)
-            return {
-                "logs": logs,
-                "file": _entry(name, opened),
-                "lines_scanned": scanned,
-                "records_matched": matched,
-                "records_returned": len(records),
-                "truncated": matched > len(records),
-                "record_limit": limit,
-                "byte_limit": MAX_RESULT_BYTES,
-            }
+                text_match = [not query for query in queries]
+
+            for position, block in _blocks(source, opened.st_size):
+                if all(queries) and not _holds_any(block, queries):
+                    # A record that starts and ends in here cannot match, so its header does not matter.
+                    for offset, header in _outer_headers(block):
+                        begin(position + offset, header)
+                    scanned += block.count(b"\n") + (not block.endswith(b"\n"))
+                    continue
+                for raw in io.BytesIO(block):
+                    line = raw.decode("utf-8", errors="replace")
+                    header = HEADER.match(line)
+                    if header:
+                        begin(position, header)
+                    if not all(text_match):
+                        folded = line.casefold()
+                        text_match = [
+                            match or (query in folded and (whole is None or whole.search(folded) is not None))
+                            for match, query, whole in zip(text_match, queries, whole_number, strict=True)
+                        ]
+                    scanned += 1
+                    position += len(raw)
+            finish(opened.st_size)
+            for records, total_matched in zip(found, matched, strict=True):
+                yield _result(source, name, path, opened, records, total_matched, scanned, limit, provider_secrets)
     except FileNotFoundError as e:
         raise LogFileError("missing", "The log file no longer exists. Refresh the file list.") from e
     except OSError as e:

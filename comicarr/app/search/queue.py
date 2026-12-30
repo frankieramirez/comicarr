@@ -18,8 +18,10 @@ from itertools import chain
 from typing import Any
 
 INTERACTIVE = "interactive"
+NEW_ISSUE = "new_issue"
 ROUTINE = "routine"
 RECOVERY = "recovery"
+LATER = "later"
 CONTROL = "control"
 
 
@@ -66,7 +68,11 @@ class _RunTurns:
 
 
 class FairSearchQueue(queue.Queue):
-    """Favor operator work without indefinitely starving durable recovery."""
+    """Favor operator work without indefinitely starving durable recovery.
+
+    ``NEW_ISSUE`` is for issues that just came out. They do not wait behind the rest of a backlog.
+    ``LATER`` is for searches that nobody waits for. They run when nothing else is left.
+    """
 
     def __init__(self, maxsize: int = 0, *, interactive_burst: int = 3):
         self.interactive_burst = max(1, int(interactive_burst))
@@ -76,8 +82,10 @@ class FairSearchQueue(queue.Queue):
         # A restart puts every unfinished search in RECOVERY, so runs take turns there too.
         self.queue = {
             INTERACTIVE: _RunTurns(),
+            NEW_ISSUE: deque(),
             ROUTINE: deque(),
             RECOVERY: _RunTurns(),
+            LATER: deque(),
             CONTROL: deque(),
         }
         self._interactive_streak = 0
@@ -88,7 +96,7 @@ class FairSearchQueue(queue.Queue):
             return CONTROL
         if isinstance(item, dict):
             value = str(item.get("queue_priority") or ROUTINE).strip().lower()
-            if value in {INTERACTIVE, ROUTINE, RECOVERY}:
+            if value in {INTERACTIVE, NEW_ISSUE, ROUTINE, RECOVERY, LATER}:
                 return value
         return ROUTINE
 
@@ -102,7 +110,7 @@ class FairSearchQueue(queue.Queue):
         if self.queue[CONTROL]:
             return self.queue[CONTROL].popleft()
 
-        has_background = bool(self.queue[ROUTINE] or self.queue[RECOVERY])
+        has_background = bool(self.queue[NEW_ISSUE] or self.queue[ROUTINE] or self.queue[RECOVERY])
         if self.queue[RECOVERY] and self._non_recovery_streak >= self.interactive_burst:
             self._interactive_streak = 0
             self._non_recovery_streak = 0
@@ -111,7 +119,7 @@ class FairSearchQueue(queue.Queue):
             self._interactive_streak += 1
             self._non_recovery_streak += 1
             return self.queue[INTERACTIVE].popleft()
-        for priority in (ROUTINE, RECOVERY, INTERACTIVE):
+        for priority in (NEW_ISSUE, ROUTINE, RECOVERY, INTERACTIVE, LATER):
             if self.queue[priority]:
                 self._interactive_streak = 0
                 if priority == RECOVERY:

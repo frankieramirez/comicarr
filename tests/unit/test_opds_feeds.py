@@ -277,10 +277,18 @@ def test_a_remembered_sign_in_is_deleted_after_five_minutes_even_while_in_use(op
 
 
 def test_an_idle_server_forgets_a_sign_in_by_itself(opds, bcrypt_checks, monkeypatch):
+    timers = []
+
+    class Timer(threading.Timer):
+        def start(self):
+            timers.append(self)
+            super().start()
+
     monkeypatch.setattr(security, "_OPDS_VERIFIED_SECONDS", 0.2)
-    earlier = threading.enumerate()
+    monkeypatch.setattr(security, "threading", SimpleNamespace(Timer=Timer))
     assert opds.get("/opds/", auth=LOGIN).status_code == 200
-    [timer] = [t for t in threading.enumerate() if isinstance(t, threading.Timer) and t not in earlier]
+    # On a busy machine it can have run out before the answer is here.
+    [timer] = timers
     assert timer.daemon
     timer.join(10)
     assert not security._opds_verified

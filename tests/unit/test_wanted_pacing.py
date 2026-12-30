@@ -106,6 +106,17 @@ def test_pacing_says_how_often_older_issues_are_searched(pacing_db):
     assert wanted_pacing.pacing(rows[:7], config=config, now=NOW)[0]["older_search_days"] == 2
 
 
+def test_pacing_does_not_count_an_issue_that_has_just_come_out_as_an_older_one(pacing_db):
+    today = datetime.date.today()
+    row = {"ComicID": "c", "DateAdded": str(today - datetime.timedelta(days=60)), "ReleaseDate": str(today)}
+    rows = [{**row, "IssueID": str(n)} for n in range(1400)]
+    summary = wanted_pacing.pacing(rows, config=SimpleNamespace(ENABLE_RSS=False), now=NOW)[0]
+    assert (
+        summary["older_search_days"]
+        == wanted_pacing.pacing([], config=SimpleNamespace(ENABLE_RSS=False), now=NOW)[0]["older_search_days"]
+    )
+
+
 def test_pacing_is_off_without_rss(pacing_db):
     config = SimpleNamespace(ENABLE_RSS=False)
     summary, eta = wanted_pacing.pacing(_rows(), config=config, now=NOW)

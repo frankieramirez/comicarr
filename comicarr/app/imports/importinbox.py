@@ -33,7 +33,13 @@ from sqlalchemy import select
 from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import comics
-from comicarr.app.imports.scanutil import COMIC_EXTENSIONS, name_similarity, normalize_title, normalized_similarity
+from comicarr.app.imports.scanutil import (
+    COMIC_EXTENSIONS,
+    differs_by_a_word,
+    name_similarity,
+    normalize_title,
+    normalized_similarity,
+)
 from comicarr.app.library.filechecker import remembered_names
 from comicarr.app.manga import manga_parser
 
@@ -260,7 +266,8 @@ def _match_group(group_key, group_info, series_list, matcher=None):
     """Match a file group against library series.
 
     If best match >= AUTO_IMPORT_CONFIDENCE, auto-import every file whose
-    parsed issue number exists in that series (or that has no number).
+    parsed issue number exists in that series (or that has no number), and
+    whose name has no word more or less than the series ("Annual", "Unlimited").
     Otherwise, queue each file in importresults for manual review.
 
     Returns dict with auto_imported and queued_for_review counts.
@@ -327,6 +334,7 @@ def _match_group(group_key, group_info, series_list, matcher=None):
                     candidate
                     and re.findall(r"\d+", file_identity) == re.findall(r"\d+", normalize_title(candidate))
                     and name_similarity(file_title, candidate) * 100 >= runtime.current().config.AUTO_IMPORT_CONFIDENCE
+                    and not differs_by_a_word(file_title, candidate)
                     for candidate in selected_titles
                 )
             )

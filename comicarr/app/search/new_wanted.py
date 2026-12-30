@@ -33,6 +33,7 @@ from sqlalchemy import func, select
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import acquisition_run_items, issues
 from comicarr.app.search.backlog import RECENT_RELEASE_DAYS, _config_int
+from comicarr.app.search.queue import NEW_ISSUE
 
 INTERVAL_MINUTES = 20
 JOB_ID = "new_wanted"
@@ -116,6 +117,7 @@ def run():
                     "comicid": row["ComicID"],
                     "comicname": row["ComicName"],
                     "issuenumber": row["Issue_Number"],
+                    "queue_priority": NEW_ISSUE,
                 }
             )
         )

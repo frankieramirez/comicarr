@@ -469,3 +469,97 @@ def test_download_read_error_ends_with_marker_without_exception_detail(log_ctx, 
     monkeypatch.setattr(log_files, "redact_sensitive_text", fail)
     text = b"".join(chunks).decode()
     assert text == "\n[Comicarr] DOWNLOAD INCOMPLETE: Cannot read the selected log file. Check permissions.\n"
+
+
+def _record_by_record(contents, query, severity=None, limit=200):
+    """What a search must return, worked out the slow way: split into records, then test each one."""
+    records = []
+    for raw in contents.split(b"\n"):
+        line = raw.decode("utf-8", errors="replace")
+        if log_files.HEADER.match(line) or not records:
+            records.append([])
+        records[-1].append(line)
+    floor = log_files.SEVERITIES[severity] if severity else 0
+    matching = []
+    for record in records:
+        header = log_files.HEADER.match(record[0])
+        level = log_files.SEVERITIES.get(header[1], 0) if header else 0
+        if level >= floor and any(query.casefold() in line.casefold() for line in record):
+            matching.append("\n".join(record))
+    return "\n".join(matching[-limit:]).rstrip("\n"), len(matching)
+
+
+SEARCH_CONTENTS = (
+    "started before the first header, strasse\n"
+    "11-Aug-2026 14:28:01 - INFO    :: comicarr.search.12 : MainThread : Straße #1 [x].*\n"
+    "11-Aug-2026 14:28:01 - INFO    :: comicarr.search.12 : MainThread : nothing here\r\n"
+    "11-Aug-2026 14:28:02 - ERROR   :: comicarr.search.12 : MainThread : failed\n"
+    "Traceback (most recent call last):\n"
+    "\n"
+    "  RuntimeError: 進撃の巨人 " + "é" * 300 + "\n"
+    "11-Aug-2026 14:28:03 - WARNING :: comicarr.search.12 : MainThread : \u212aelvin Traceback\n"
+    "11-Aug-2026 14:28:04 - ERROR   :: comicarr.search.12 : MainThread : last\n"
+    "  detail without a newline"
+).encode() + b" \xe2\x82"
+
+
+@pytest.mark.parametrize("block_bytes", [1, 7, 60, 150, 400, 64 * 1024])
+@pytest.mark.parametrize(
+    "contents", [SEARCH_CONTENTS, SEARCH_CONTENTS + b"\n", b""], ids=["open-end", "closed", "empty"]
+)
+def test_search_finds_the_same_records_wherever_a_block_ends(log_ctx, tmp_path, monkeypatch, contents, block_bytes):
+    monkeypatch.setattr(log_files, "SEARCH_BLOCK_BYTES", block_bytes, raising=False)
+    (tmp_path / "comicarr.log").write_bytes(contents)
+    queries = ["strasse", "STRASSE #1", "[x].*", "巨人", "kelvin", "traceback", "detail", "\r", "\ufffd", "absent"]
+    for severity in (None, "WARNING", "ERROR"):
+        for query in queries:
+            result = service.search_logs(log_ctx, query=query, severity=severity)
+            text, matched = _record_by_record(contents, query, severity)
+            assert "".join(result["logs"]).rstrip("\n") == text, (query, severity)
+            assert result["records_matched"] == matched
+            assert result["lines_scanned"] == contents.count(b"\n") + (contents[-1:] not in (b"", b"\n"))
+
+
+def test_several_queries_get_the_results_they_get_alone(log_ctx, tmp_path, monkeypatch):
+    header = "11-Aug-2026 14:28:01 - INFO :: comicarr.search.12 : MainThread : "
+    (tmp_path / "comicarr.log").write_text(
+        "".join(header + text + "\n" for text in ["one", "two", "one two", "none", "", "three", "two"] * 40)
+    )
+    monkeypatch.setattr(log_files, "SEARCH_BLOCK_BYTES", 300)
+    queries = ["two", "one", "absent", ""]
+    together = list(log_files.search_file_each(str(tmp_path), "current", queries, limit=3))
+    assert together == [log_files.search_file(str(tmp_path), "current", query, limit=3) for query in queries]
+    assert [result["records_matched"] for result in together] == [120, 120, 0, 280]
+
+
+def test_search_does_not_parse_the_lines_of_blocks_without_the_text(log_ctx, tmp_path, monkeypatch):
+    header = "11-Aug-2026 14:28:01 - INFO :: comicarr.search.12 : MainThread : "
+    (tmp_path / "comicarr.log").write_text((header + "other\n") * 20000 + header + "needle\n")
+    parsed = []
+    pattern = log_files.HEADER
+    monkeypatch.setattr(
+        log_files, "HEADER", SimpleNamespace(match=lambda line: parsed.append(1) or pattern.match(line))
+    )
+    result = service.search_logs(log_ctx, query="needle")
+    assert result["logs"] == [header + "needle\n"]
+    assert result["lines_scanned"] == 20001
+    assert len(parsed) < 2000
+
+
+def test_rotation_between_two_blocks_returns_changed_error(log_ctx, tmp_path, monkeypatch):
+    path = tmp_path / "comicarr.log"
+    path.write_text("old contents\n" * 100)
+    monkeypatch.setattr(log_files, "SEARCH_BLOCK_BYTES", 200)
+    blocks = log_files._blocks
+
+    def rotate(source, size):
+        for number, block in enumerate(blocks(source, size)):
+            if number == 2:
+                path.rename(tmp_path / "comicarr.log.1")
+                path.write_text("new contents\n")
+            yield block
+
+    monkeypatch.setattr(log_files, "_blocks", rotate)
+    with pytest.raises(log_files.LogFileError) as error:
+        service.search_logs(log_ctx, query="contents")
+    assert error.value.code == "changed"

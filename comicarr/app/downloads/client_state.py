@@ -26,7 +26,9 @@ WORKING = "working"
 BUSY = "busy"
 # Finished, scripts included.
 DONE = "done"
-# Failed, unknown to the client, or finished without a way to tell if a script still runs.
+# The client gave up on the download itself.
+FAILED = "failed"
+# Unknown to the client, failed by a script, or finished without a way to tell if a script still runs.
 UNCLEAR = "unclear"
 
 _TIMEOUT = 10
@@ -65,9 +67,17 @@ def _sabnzbd(ids):
         timeout=_TIMEOUT,
     )
     response.raise_for_status()
-    listed = {slot["nzo_id"]: slot["status"] for slot in response.json()["history"]["slots"]}
-    final = {None: WORKING, "Completed": DONE, "Failed": UNCLEAR}
-    return {nzo_id: final.get(listed.get(nzo_id), BUSY) for nzo_id in ids}
+    listed = {slot["nzo_id"]: _sabnzbd_state(slot) for slot in response.json()["history"]["slots"]}
+    return {nzo_id: listed.get(nzo_id, WORKING) for nzo_id in ids}
+
+
+def _sabnzbd_state(slot):
+    # "loaded" is a job that is still in post-processing.
+    if slot["status"] == "Failed" and not slot.get("loaded"):
+        # When only the script failed the job, its last line is the message and the file may be good.
+        message = str(slot.get("fail_message") or "").strip()
+        return FAILED if message and message != str(slot.get("script_line") or "").strip() else UNCLEAR
+    return DONE if slot["status"] == "Completed" else BUSY
 
 
 def _nzbget(ids):
@@ -80,7 +90,8 @@ def _nzbget(ids):
         # A job moves here when its scripts have ended.
         ended = {str(job["NZBID"]): job["Status"] for job in server.history(True)}
         for i in ids:
-            states.setdefault(i, DONE if ended.get(i, "").startswith("SUCCESS") else UNCLEAR)
+            result = ended.get(i, "").split("/")[0]
+            states.setdefault(i, {"SUCCESS": DONE, "FAILURE": FAILED}.get(result, UNCLEAR))
     return states
 
 

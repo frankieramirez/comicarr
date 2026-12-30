@@ -59,6 +59,16 @@ def frozen_time():
 # =============================================================================
 
 
+@pytest.fixture(autouse=True)
+def _no_folder_watch_left_over(monkeypatch):
+    """Start each test without the folder watch that an earlier test's startup left on the shared context.
+
+    The next grab would start its thread, which asks the fake download client
+    while the test counts how often the client is asked.
+    """
+    monkeypatch.setattr(runtime.current(), "folder_watch", None)
+
+
 @pytest.fixture
 def capture_logs(caplog):
     """

@@ -642,9 +642,9 @@ def _collect_series(*, session_id, entity, initial_failures, provider_total, pro
                     identity = _evaluation_identity(evaluation)
                     before = collected.get(identity)
                     _merge_series_evaluation(collected, evaluation)
-                    replaced = before is not None and collected[identity] is not before
-                    if replaced and not evaluation.verdict.get("accepted"):
-                        # Refused for another reason now: the person has not agreed to override this one.
+                    if before is not None and collected[identity] is not before:
+                        # It has another verdict and goes to another issue now. A person who
+                        # still looks at the earlier row did not agree to that.
                         candidate_ids.pop(identity, None)
                 if not share.crashed:
                     completed += len(share.providers)

@@ -38,8 +38,10 @@ import os
 import pathlib
 import re
 import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from difflib import SequenceMatcher
 
 from sqlalchemy import Integer, and_, func, inspect, or_, select
 
@@ -294,6 +296,9 @@ class FolderMatches:
 
     ``volumes`` holds the volume files of manga series whose issues are
     chapters. A volume there is no issue, so it has no library match.
+
+    ``contradicted`` says that a file's name shows another comic than its
+    ``[__issueid__]`` tag, which was ignored.
     """
 
     library: tuple
@@ -308,6 +313,7 @@ class FolderMatches:
     find_snatched: Callable | None = None
     unread: frozenset = frozenset()
     volumes: tuple = ()
+    contradicted: bool = False
 
 
 class _Scan:
@@ -329,6 +335,7 @@ class _Scan:
         self.manual_arclist = []
         self.unread = set()
         self.volumes = []
+        self.contradicted = False
 
     def _log(self, message):
         self.log += message + "\n"
@@ -359,6 +366,7 @@ class _Scan:
             find_snatched=find_snatched,
             unread=frozenset(self.unread),
             volumes=tuple(self.volumes) if done else (),
+            contradicted=self.contradicted,
         )
 
 
@@ -482,6 +490,115 @@ def _without_chapter_word(fl, alt_list):
     return {**fl, "series_name": name, "series_name_decoded": decoded and _CHAPTER_WORD.sub("", decoded)}
 
 
+# Words that say nothing about which series a name belongs to.
+_FILLER_WORDS = frozenset({"the", "a", "an", "and", "of", "in", "on", "to", "for", "vs", "comic", "comics", "magazine"})
+
+
+def _name_words(name):
+    folded = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode().lower()
+    return re.findall(r"[a-z0-9]+", re.sub(r"['.]", "", folded))
+
+
+def _another_name(name, title):
+    """Whether ``name`` and ``title`` have nothing in common, not even as an abbreviation."""
+    ours, theirs = _name_words(name), _name_words(title)
+    telling = [{w for w in words if w not in _FILLER_WORDS and not w.isdigit()} for words in (ours, theirs)]
+    if not all(telling) or telling[0] & telling[1]:
+        return False
+    for short, long in ((ours, theirs), (theirs, ours)):
+        initials = {
+            "".join(w[0] for w in long),
+            "".join(w[0] for w in long if w not in _FILLER_WORDS),
+        }
+        if initials & set(short):
+            return False
+    one, other = "".join(ours), "".join(theirs)
+    return one not in other and other not in one and SequenceMatcher(None, one, other).ratio() < 0.6
+
+
+def _tagged_target(issue_id):
+    """What the library, a story arc or a snatched one-off says about the issue a tag names, or None."""
+    titles, dates, starts = [], [], []
+    number = None
+    annual = by_volume = False
+    arc = db.select_one(select(storyarcs).where(storyarcs.c.IssueID == issue_id))
+    row = db.select_one(select(issues).where(issues.c.IssueID == issue_id))
+    if row is None:
+        row = db.select_one(select(annuals).where(and_(annuals.c.IssueID == issue_id, annuals.c.Deleted != 1)))
+        annual = row is not None
+    if row is not None:
+        series = db.select_one(select(comics).where(comics.c.ComicID == row["ComicID"]))
+        if series is None:
+            return None
+        alternates = str(series["AlternateSearch"] or "").split("##")
+        titles += [series["ComicName"], series["ComicSortName"], *(re.sub("!!.*", "", alt) for alt in alternates)]
+        if annual:
+            titles.append(row["ReleaseComicName"])
+        by_volume = series_kind.is_manga(series) or (series["Corrected_Type"] or series["Type"]) in _COLLECTED_TYPES
+        number = row["Issue_Number"]
+        starts.append(series["ComicYear"])
+        dates += [row["IssueDate"], row["ReleaseDate"], row["DigitalDate"]]
+    if arc is not None:
+        titles.append(arc["ComicName"])
+        number = number or arc["IssueNumber"]
+        starts.append(arc["SeriesYear"])
+        dates += [arc["IssueDate"], arc["ReleaseDate"], arc["DigitalDate"]]
+    if row is None and arc is None:
+        grabbed = db.select_one(select(snatched).where(snatched.c.IssueID == issue_id))
+        if grabbed is None:
+            return None
+        titles.append(grabbed["ComicName"])
+        number = grabbed["Issue_Number"]
+    years = {int(date[:4]) for date in map(_usable_date, dates) if date}
+    if years:
+        # Some releases name the year their series started.
+        years |= {int(date[:4]) for date in map(_usable_date, map(str, starts)) if date}
+    return {
+        "titles": [title for title in titles if title and title != "None"],
+        "number": number,
+        "years": years,
+        "annual": annual,
+        "by_volume": by_volume,
+    }
+
+
+def _plain_number(value):
+    value = str(value or "").strip().lstrip("#")
+    return float(value) if re.fullmatch(r"\d+(\.\d+)?", value) else None
+
+
+def tag_contradiction(fl):
+    """What the name of a tagged file says against the issue its ``[__issueid__]`` tag names, or None.
+
+    A direct download is tagged with the issue it was grabbed for, whatever file
+    the post linked to. File names vary a lot, so only a plain contradiction
+    counts: a name with nothing in common, another issue number, or a year that
+    fits neither the issue nor its series. A name that says too little, such as
+    "download.cbz", keeps its tag.
+    """
+    name, year = fl["series_name"], fl["issue_year"]
+    target = _tagged_target(fl["issueid"])
+    if target is None or not name:
+        return None
+    titles = target["titles"]
+    looks_named = year or (fl["issue_number"] and sum(word.isalpha() for word in _name_words(name)) > 1)
+    if titles and looks_named and all(_another_name(name, title) for title in titles):
+        return "series"
+    title_words = {word for title in titles for word in _name_words(title)}
+    if "annual" in _name_words(name) and not target["annual"] and "annual" not in title_words:
+        return "series"
+    if target["by_volume"] or chapter_named_file(fl):
+        return None
+    number, wanted = _plain_number(fl["issue_number"]), _plain_number(target["number"])
+    # "Spider-Man 2099 (1992)" and "Free Comic Book Day 2021 (2021)" state no issue number.
+    stated = str(fl["issue_number"]) not in title_words | {str(year)}
+    if number is not None and wanted is not None and stated and not target["annual"] and number != wanted:
+        return "issue number"
+    if str(year or "").isdigit() and target["years"] and all(abs(int(year) - known) > 1 for known in target["years"]):
+        return "year"
+    return None
+
+
 def match_folder(nzb_name: str, nzb_folder: str, *, release: str | None = None, **request) -> FolderMatches:
     """Match the files in ``nzb_folder`` by their names, see :func:`_match_files`.
 
@@ -492,7 +609,7 @@ def match_folder(nzb_name: str, nzb_folder: str, *, release: str | None = None, 
     matches = _match_files(nzb_name, nzb_folder, **request)
     if release is None or matches.exit is not None or matches.issue_arc_id is not None:
         return matches
-    if matches.library or matches.arc_only or matches.volumes:
+    if matches.library or matches.arc_only or matches.volumes or matches.contradicted:
         return matches
     try:
         comic = release_evidence.only_comic(nzb_name, nzb_folder, release, request["extensions"])
@@ -525,6 +642,7 @@ def _match_files(
     module: str = "[POST-PROCESSING]",
     extensions: tuple = (".cbr", ".cbz", ".pdf", ".cb7"),
     log: str = "",
+    trust_tag: bool = False,
     refresh_series,
     rename,
     read_as: tuple[str, str] | None = None,
@@ -534,8 +652,11 @@ def _match_files(
     ``refresh_series(comic_ids)`` refreshes series whose issue dates are
     incomplete before the rules re-read them; ``rename(src, dst)`` moves a
     file whose forced ``[__issueid__]`` tag is stripped and returns its new
-    path. ``read_as`` is the path of the only file to match, and the name to
-    read for it.
+    path. A tag that the rest of the file name contradicts is ignored, and the
+    file is matched by its name like any other, unless ``trust_tag`` says that
+    a person chose the issue. A download grabbed for one issue then matches that
+    issue or nothing: filing it as another one would hide that the grab failed.
+    ``read_as`` is the path of the only file to match, and the name to read for it.
     """
     scan = _Scan(nzb_name, nzb_folder, issueid, comicid, apicall is True, module, extensions, log)
     manual_list = []
@@ -577,8 +698,11 @@ def _match_files(
             )
         else:
             if all([scan.comicid is None, "_" not in scan.issueid]):
-                cid = db.select_one(select(issues.c.ComicID).where(issues.c.IssueID == str(scan.issueid)))
-                scan.comicid = cid["ComicID"]
+                for table in (issues, annuals):
+                    cid = db.select_one(select(table.c.ComicID).where(table.c.IssueID == str(scan.issueid)))
+                    if cid is not None:
+                        scan.comicid = cid["ComicID"]
+                        break
             else:
                 if "_" in scan.issueid:
                     scan.issuearcid = scan.issueid
@@ -628,6 +752,15 @@ def _match_files(
 
         for fl in filelist["comiclist"]:
             fl = _without_chapter_word(fl, alt_list)
+            if fl["issueid"] is not None and not trust_tag:
+                contradiction = tag_contradiction(fl)
+                if contradiction:
+                    logger.warn(
+                        "%s %s was downloaded for issue %s, but its name shows another %s. Matching it by its name instead."
+                        % (module, fl["comicfilename"], fl["issueid"], contradiction)
+                    )
+                    fl = {**fl, "issueid": None}
+                    scan.contradicted = True
             manual_list_start = len(manual_list)
             manual_arclist_start = len(manual_arclist)
             if (
@@ -2471,6 +2604,11 @@ def _match_files(
                 % (module, len(manual_list), len(oneoff_issuelist), int(filelist["comiccount"]) - len(manual_list))
             )
 
+    if scan.contradicted and scan.issueid is not None:
+        manual_list, manual_arclist = (
+            [match for match in found if str(match["IssueID"]) == str(scan.issueid)]
+            for found in (manual_list, manual_arclist)
+        )
     scan.matched_files(manual_list, manual_arclist)
     return scan.result(None, find_snatched=lambda log: _find_snatched(scan, module, oneoff_issuelist, log))
 
@@ -2490,6 +2628,9 @@ def _find_snatched(scan, module, oneoff_issuelist, log):
         or (scan.oneoffinlist is True or all([scan.issuearcid is not None, scan.issueid is None]))
     ) and not scan.nzb_name.startswith("0-Day"):
         if scan.oneoffinlist is False:
+            if scan.issueid is not None and scan.manual_list:
+                # Its file was found by name and is placed after this, once.
+                return scan.result(None)
             if any([scan.issueid is not None, scan.issuearcid is not None]):
                 if scan.issuearcid is not None:
                     s_id = scan.issuearcid
@@ -2498,6 +2639,9 @@ def _find_snatched(scan, module, oneoff_issuelist, log):
                 nzbiss = db.select_one(select(nzblog).where(nzblog.c.IssueID == s_id))
                 if nzbiss is None and scan.issuearcid is not None:
                     nzbiss = db.select_one(select(nzblog).where(nzblog.c.IssueID == "S" + s_id))
+                if nzbiss is None:
+                    logger.info("%s Issue %s was not snatched, and no file here matches it by name." % (module, s_id))
+                    return scan.result(None)
 
             else:
                 nzbname = scan.nzb_name

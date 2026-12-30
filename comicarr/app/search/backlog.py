@@ -27,6 +27,7 @@ a caller opens it, and it never outlives the pass or crosses threads.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import threading
 import time
@@ -75,6 +76,27 @@ def _config_int(name: str, default: int) -> int:
 def new_issue_cutoff(today: date | None = None) -> str:
     """The first day whose issues still get a search on every scan. A server can run for months, so ask each time."""
     return ((today or date.today()) - timedelta(days=_config_int("SEARCH_TIER_CUTOFF", 14))).isoformat()
+
+
+def is_older_issue(date_added, release_date, first_new_day: str) -> bool:
+    """Whether an issue takes turns. One that was added long before its release is new when it comes out."""
+    return max(str(date_added), str(release_date or "")) < first_new_day
+
+
+def _limit_of(indexer) -> str:
+    """The key that the last limit of one indexer is saved under. It has 32 characters, too few for an address."""
+    return "limit:" + hashlib.sha256(repr(indexer).encode()).hexdigest()[:24]
+
+
+def indexer_limit_reached(indexer) -> None:
+    """Remember that *indexer* refused a search because of its request limit."""
+    _save_state(_limit_of(indexer), None, "")
+
+
+def left_to_new_issues(indexer) -> bool:
+    """Whether older issues skip *indexer*, because it reached its request limit in the last day."""
+    saved = _load_state(_limit_of(indexer))
+    return saved is not None and 0 <= float(_now_iso()) - float(saved["updated_at"]) < 86400
 
 
 def older_searches_a_scan(total: int) -> int:

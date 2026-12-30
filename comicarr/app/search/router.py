@@ -264,7 +264,9 @@ async def grab_interactive_candidate(
     except InteractiveSearchExpired as e:
         return JSONResponse(status_code=410, content={"detail": str(e), "status": "expired"})
     except InteractiveSearchAuthorizationError:
-        return JSONResponse(status_code=404, content={"detail": "Release candidate not found"})
+        return JSONResponse(
+            status_code=404, content={"detail": "This release changed or is no longer listed. Choose it again."}
+        )
     except InteractiveCandidateConflict as e:
         return JSONResponse(status_code=409, content={"detail": str(e), "status": "conflict"})
     if result.get("success") is False:
