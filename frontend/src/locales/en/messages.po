@@ -153,11 +153,12 @@ msgstr "{0, plural, one {# issue in reading order} other {# issues in reading or
 msgid "{0, plural, one {# issue is excluded from this run.} other {# issues are excluded from this run.}}"
 msgstr "{0, plural, one {# issue is excluded from this run.} other {# issues are excluded from this run.}}"
 
+#. placeholder {0}: Number(choice.issues) || 0
 #. placeholder {0}: Number(result.count_of_issues)
 #. placeholder {0}: candidate.issues
-#. placeholder {0}: data.issues.length
 #: src/components/ai/ChatActionCard.tsx
 #: src/components/discover/RecommendationCard.tsx
+#: src/components/import/LibraryScanResults.tsx
 #: src/components/import/MatchModal.tsx
 #: src/components/storyarcs/ArcMissingSeries.tsx
 #: src/components/storyarcs/ArcSearchResultCard.tsx
@@ -8788,6 +8789,10 @@ msgstr "Series folder is automatic again"
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Series Folders"
 msgstr "Series Folders"
+
+#: src/components/import/LibraryScanResults.tsx
+msgid "Series for {series_name}"
+msgstr "Series for {series_name}"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Series ID"

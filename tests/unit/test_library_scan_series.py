@@ -334,3 +334,42 @@ def test_a_certain_folder_goes_before_one_with_more_files():
         {"matched": True, "match": dict(match, unsure=True), "file_count": 90, "folder": "/c/Batman"},
     ]
     assert scanned_folders(results) == {"7": "/c/Batman (2016)"}
+
+
+def test_a_person_chooses_among_the_series_of_the_name(comicvine, tmp_path, monkeypatch):
+    from comicarr.app.series import service
+
+    words = "Words."
+    comicvine.names["Batman"] = [(1, "Batman", 1940, 715, words), (2, "Batman", 2016, 170, words)]
+    library(tmp_path, "Batman", "Batman (1940)")
+    rows = scan(tmp_path)
+    row = rows["Batman"]
+    assert row["match"]["comicid"] == row["choices"][0]["comicid"] == "1"
+    assert [(choice["comicid"], choice["year"]) for choice in row["choices"]] == [("1", "1940"), ("2", "2016")]
+    assert "choices" not in rows["Batman (1940)"]
+    queued = []
+    monkeypatch.setattr(comicsync, "queue_library_import", queued.extend)
+    scan_id = comicsync.COMIC_SCAN_ID
+
+    # Only what the scan offered for that folder.
+    for folders in ({"2": str(tmp_path / "Batman (1940)")}, {"3": row["folder"]}):
+        refused = service.comic_scan_confirm(None, ["1", *folders], scan_id, folders)
+        assert refused["success"] is False
+        assert queued == []
+
+    assert service.comic_scan_confirm(None, ["1", "2"], scan_id, {"2": row["folder"]})["queued"] == 2
+    assert [(item["comicid"], item["seriesyear"], item["folder"]) for item in queued] == [
+        ("1", "1940", str(tmp_path / "Batman (1940)")),
+        ("2", "2016", str(tmp_path / "Batman")),
+    ]
+
+
+def test_the_choices_go_when_reading_on_settles_the_folder(comicvine, tmp_path):
+    comicvine.names["Batman"] = well_known("Batman", 2016)
+    comicvine.names["Batman"][5] = (6, "Batman", 1970, 9, "Words.")
+    library(tmp_path, "Batman (2016)")
+
+    row = scan(tmp_path)["Batman (2016)"]
+
+    assert row["match"]["year"] == "2016"
+    assert "choices" not in row

@@ -194,21 +194,25 @@ class FolderClues:
         fits = _is_other_edition(named[0]) == self.has_books or not self.highest and not self.has_books
         return named[0] if fits or only_one else None
 
+    def choices(self, rows):
+        """The series of this title, likely ones first."""
+
+        def order(row):
+            far = abs((_start_year(row) or 0) - self.began) if self.began else 0
+            return (
+                not self._has_room(row),
+                _is_other_edition(row) != self.has_books,
+                far,
+                -_whole_number(row.get("issues")),
+            )
+
+        return sorted(self.same_title(rows), key=order)
+
     def likely_match(self, rows):
         """The best guess and its confidence in percent, or None and 0."""
-        named = self.same_title(rows)
+        named = self.choices(rows)
         if named:
-
-            def order(row):
-                far = abs((_start_year(row) or 0) - self.began) if self.began else 0
-                return (
-                    not self._has_room(row),
-                    _is_other_edition(row) != self.has_books,
-                    far,
-                    -_whole_number(row.get("issues")),
-                )
-
-            return min(named, key=order), _UNSURE_CONFIDENCE
+            return named[0], _UNSURE_CONFIDENCE
         if self.began:
             rows = sorted(rows, key=lambda row: _start_year(row) != self.began)
         row, score = find_best_match(self.title, rows)

@@ -70,6 +70,7 @@ _COMICVINE_PAGE = 100
 # needs for its first search, and leaves some to add series with.
 _REQUESTS_WITH_READING_ON = 150
 _MORE_PAGES = 5
+_MAX_CHOICES = 25
 # How many scans searched for the series of a folder and were not certain of it. These
 # folders go last, or a library with many would use up every hour's requests on them.
 _SEARCHED_BEFORE = {}
@@ -487,6 +488,15 @@ def _match_entry(series, confidence, is_certain=True):
     return entry
 
 
+_CHOICE_FIELDS = (
+    ("comicid", "comicid"),
+    ("name", "name"),
+    ("year", "comicyear"),
+    ("publisher", "publisher"),
+    ("issues", "issues"),
+)
+
+
 def _is_settled(result):
     return result["matched"] and not result["match"].get("unsure")
 
@@ -498,6 +508,11 @@ def _judge(result, clues, rows, is_all):
     if best:
         result["matched"] = True
         result["match"] = _match_entry(best, confidence, is_certain=bool(certain))
+    result.pop("choices", None)
+    choices = [] if certain else clues.choices(rows)[:_MAX_CHOICES]
+    if len(choices) > 1:
+        # The page offers these instead of the match, which is the first of them.
+        result["choices"] = [{field: row.get(name) for field, name in _CHOICE_FIELDS} for row in choices]
 
 
 def _newest_year(rows):
@@ -639,12 +654,31 @@ def _match_series(series_name, files, existing_series, tagged=None, search=None)
     return result
 
 
-def import_selected_series(selected_ids, scan_id):
+def _with_choices(results, folders):
+    """The scan results with the series that a person chose for a folder as its match.
+
+    ``folders`` gives the folder of each chosen series, "" for loose files. None when the scan did
+    not offer it for that folder.
+    """
+    results = [dict(result) for result in results]
+    for series_id, folder in folders.items():
+        for result in results:
+            choice = next((row for row in result.get("choices", ()) if row["comicid"] == series_id), None)
+            if choice and (result.get("folder") or "") == folder:
+                result["match"] = choice
+                break
+        else:
+            return None
+    return results
+
+
+def import_selected_series(selected_ids, scan_id, chosen_folders=None):
     """Import user-selected series from scan results.
 
     Args:
         selected_ids: List of ComicVine IDs to import
         scan_id: Timestamp of the scan these results came from
+        chosen_folders: The folder of each selected series that a person chose instead of the match
 
     Queues them for the mass-add worker and returns how many were queued.
     """
@@ -663,6 +697,9 @@ def import_selected_series(selected_ids, scan_id):
     results = COMIC_SCAN_RESULTS
     if not results:
         return {"success": False, "error": "No scan results available"}
+    results = _with_choices(results, chosen_folders or {})
+    if results is None:
+        return {"success": False, "error": "Some selected series are not in the scan results"}
 
     matches = {r["match"]["comicid"]: r["match"] for r in results if r.get("matched") and r.get("match")}
     folders = scanned_folders(results)
