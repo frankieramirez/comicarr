@@ -16,6 +16,7 @@ import time
 
 from comicarr.app.common import dates as common_dates
 from comicarr.app.core import job_history, logger, runtime
+from comicarr.app.downloads.left_behind import LeftBehind
 
 # After a run, no early run for this many times as long as it took.
 _REST = 10
@@ -29,6 +30,7 @@ class FolderCheck:
         # What the folder watch goes by before it asks for a run ahead of time.
         self.running = False
         self.rest_until = 0.0
+        self.left_behind = LeftBehind()
 
     def run(self):
         began = time.monotonic()
@@ -59,6 +61,7 @@ class FolderCheck:
             from comicarr.app.downloads import postprocessing
             from comicarr.app.downloads.pp_commands import monitored_folders
 
+            finished = self._look_after_grabs(self.left_behind.before_scan) or {}
             for folder in monitored_folders(runtime.current().config):
                 if not os.path.isdir(folder) or not os.access(folder, os.R_OK | os.X_OK):
                     logger.warn("%s Skipping monitored folder %s: it is missing or unreadable" % (self.module, folder))
@@ -69,7 +72,15 @@ class FolderCheck:
                     runtime.current().monitor_status = "Waiting"
                     job_history.job_management(job="Folder Monitor", status="Waiting")
                     return {"status": "IN PROGRESS"}
+            self._look_after_grabs(self.left_behind.after_scan, finished)
             logger.info("%s Finished checking for newly snatched downloads" % self.module)
             job_history.job_management(
                 job="Folder Monitor", last_run_completed=common_dates.utctimestamp(), status="Waiting"
             )
+
+    def _look_after_grabs(self, step, *args):
+        """Run ``step``. A failure there must not keep the folders from being scanned."""
+        try:
+            return step(*args)
+        except Exception as e:
+            logger.warn("%s Could not look after unfinished grabs: %s" % (self.module, type(e).__name__))
