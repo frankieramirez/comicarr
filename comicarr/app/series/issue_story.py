@@ -77,15 +77,13 @@ def _issue_label(issue_id):
 
 
 def _log_queries(issue_id, chosen_name):
+    """The texts to look for, and those of them that end in the issue's number or id."""
     queries = []
     stem = _ARCHIVE_EXT.sub("", os.path.basename(str(chosen_name or ""))).strip()
     if len(stem) >= 6:
         queries.append(stem)
-    label = _issue_label(issue_id)
-    if label:
-        queries.append(label)
-    queries.append("IssueID: %s" % issue_id)
-    return queries
+    numbered = [text for text in (_issue_label(issue_id), "IssueID: %s" % issue_id) if text]
+    return queries + numbered, [text for text in numbered if text[-1].isdigit()]
 
 
 def _stamp(line):
@@ -102,10 +100,10 @@ def _log_lines(ctx, issue_id, chosen_name):
     from comicarr.app.system import service as system_service
     from comicarr.app.system.log_files import LogFileError
 
-    queries = _log_queries(issue_id, chosen_name)
+    queries, numbered = _log_queries(issue_id, chosen_name)
     found = {}
     try:
-        for result in system_service.search_current_log_each(ctx, queries, LOG_LINES):
+        for result in system_service.search_current_log_each(ctx, queries, LOG_LINES, numbered):
             for line in result["logs"]:
                 text = line.rstrip("\n")
                 if text and _stamp(text) is not None:

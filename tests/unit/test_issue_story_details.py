@@ -177,6 +177,13 @@ def test_log_lines_for_three_texts_come_from_one_read_of_the_log(story_db, tmp_p
     assert len(opened) == 1
 
 
+def test_log_lines_of_issue_1_leave_out_issues_10_and_100(story_db, tmp_path):
+    own = ["Saga #1 wanted", "Found saga #1 (2012)", "done with Saga #1.", "Saga #10, then Saga #1", "IssueID: 501, ok"]
+    others = ["Saga #10 wanted", "Saga #100 wanted", "Saga #1.5 wanted", "IssueID: 5012 wanted"]
+    lines = ["%02d - INFO :: %s" % (second, text) for second, text in enumerate(own + others * 3)]
+    assert _log_story(story_db, tmp_path, lines) == own
+
+
 def test_story_details_without_history_is_empty(story_db, tmp_path):
     ctx = SimpleNamespace(config=SimpleNamespace(LOG_DIR=str(tmp_path / "none")), data_dir=str(tmp_path))
     details = issue_story.story_details(ctx, "iss-1")

@@ -207,9 +207,17 @@ def search_file(log_dir, selector, query="", component="", severity=None, limit=
     return next(search_file_each(log_dir, selector, [query], component, severity, limit, provider_secrets))
 
 
-def search_file_each(log_dir, selector, queries, component="", severity=None, limit=200, provider_secrets=()):
-    """Yield what ``search_file`` returns for each query, after one read of the file."""
+def search_file_each(
+    log_dir, selector, queries, component="", severity=None, limit=200, provider_secrets=(), numbered=()
+):
+    """Yield what ``search_file`` returns for each query, after one read of the file.
+
+    A query that is also in ``numbered`` ends in a number and must match all of it: "#1" is not in "#10" or "#1.5".
+    """
     limit = max(1, min(limit, MAX_LOG_RECORDS))
+    whole_number = [
+        re.compile(re.escape(query.casefold()) + r"(?!\.?\d)") if query in numbered else None for query in queries
+    ]
     queries = [query.casefold() for query in queries]
     component = component.casefold().removeprefix("comicarr.")
     floor = SEVERITIES.get(severity) if severity else None
@@ -258,7 +266,8 @@ def search_file_each(log_dir, selector, queries, component="", severity=None, li
                     if not all(text_match):
                         folded = line.casefold()
                         text_match = [
-                            match or query in folded for match, query in zip(text_match, queries, strict=True)
+                            match or (query in folded and (whole is None or whole.search(folded) is not None))
+                            for match, query, whole in zip(text_match, queries, whole_number, strict=True)
                         ]
                     scanned += 1
                     position += len(raw)
