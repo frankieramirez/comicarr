@@ -785,6 +785,55 @@ def test_a_manga_chapter_matches_a_series_stored_with_the_shared_lookup_key(tmp_
     assert found["library"] == [(MANGA_ID, "%s-ch12" % MANGA_ID, "12", str(path))]
 
 
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "Moon Garden Chapter 012.cbz",
+        "Moon Garden - Chapter 12.cbz",
+        "Moon Garden Ch.012.cbz",
+        "Moon Garden Ch 12.cbz",
+        "Moon Garden c012.cbz",
+    ],
+)
+def test_a_manga_chapter_matches_with_the_word_for_chapter_in_its_name(tmp_path, filename):
+    _manga_series(tmp_path, name="Moon Garden", dynamic_name="moongarden")
+    path = _download(tmp_path, filename)
+
+    found = _scan(path.parent)
+
+    assert found["library"] == [(MANGA_ID, "%s-ch12" % MANGA_ID, "12", str(path))]
+
+
+def test_a_chapter_file_matches_a_manga_by_its_alternate_name(tmp_path):
+    _manga_series(tmp_path, name="Moon Garden", dynamic_name="moongarden")
+    with db.get_engine().begin() as conn:
+        conn.execute(comics.update().where(comics.c.ComicID == MANGA_ID).values(AlternateSearch="Tsuki no Niwa"))
+    path = _download(tmp_path, "Tsuki no Niwa Chapter 012.cbz")
+
+    found = _scan(path.parent)
+
+    assert found["library"] == [(MANGA_ID, "%s-ch12" % MANGA_ID, "12", str(path))]
+
+
+def test_a_series_whose_title_ends_in_chapter_keeps_its_files(tmp_path):
+    _manga_series(tmp_path, name="The Final Chapter", dynamic_name="finalchapter")
+    with db.get_engine().begin() as conn:
+        other = dict(conn.execute(select(comics)).mappings().one(), ComicID="md-other", ComicName="The Final")
+        conn.execute(comics.insert().values(**{**other, "DynamicComicName": "final"}))
+    path = _download(tmp_path, "The Final Chapter 012.cbz")
+
+    found = _scan(path.parent)
+
+    assert found["library"] == [(MANGA_ID, "%s-ch12" % MANGA_ID, "12", str(path))]
+
+
+def test_the_word_for_chapter_is_left_in_the_name_for_a_comic(tmp_path, library):
+    path = _download(tmp_path, pipeline.FILENAME.replace(" 0", " Chapter 0", 1))
+    assert "Chapter" in path.name
+
+    assert _scan(path.parent)["library"] == []
+
+
 def test_the_old_lookup_key_fallback_only_considers_manga(tmp_path, library):
     with db.get_engine().begin() as conn:
         conn.execute(comics.update().where(comics.c.ComicID == pipeline.COMIC_ID).values(DynamicComicName="stale key"))

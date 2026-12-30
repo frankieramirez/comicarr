@@ -140,8 +140,6 @@ class AppContext:
     search_tier_date: str = None
     pullnew: str = None
     pullbyfile: bool = False
-    current_weeknumber: str = None
-    current_year: str = None
     db_backfill: bool = False
     reqs: dict = field(default_factory=dict)
     # Maintenance mode (the --maintenance CLI and pending database conversions).

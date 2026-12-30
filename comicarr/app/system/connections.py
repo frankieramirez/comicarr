@@ -436,6 +436,12 @@ def _probe_comicvine(config) -> Probe:
     if not api_key:
         return Probe(None, "No API key set")
     headers = {"User-Agent": _text(getattr(config, "CV_USER_AGENT", None)) or "Comicarr"}
+    limiter = runtime.current().cv_rate_limiter
+    if limiter is not None:
+        try:
+            limiter.acquire(timeout=_TIMEOUT)
+        except TimeoutError:
+            return Probe(None, "Not checked: ComicVine requests are already waiting")
     try:
         response, latency = _timed_get(
             "https://comicvine.gamespot.com/api/types/",
@@ -454,6 +460,8 @@ def _probe_comicvine(config) -> Probe:
         status = (response.json() or {}).get("status_code")
     except ValueError:
         status = None
+    if status == 107:
+        return Probe(False, "Rate limited by ComicVine", latency)
     if status not in (None, 1):
         return Probe(False, "ComicVine rejected the API key", latency)
     return Probe(True, "Reachable", latency)

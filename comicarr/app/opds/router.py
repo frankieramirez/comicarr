@@ -1368,5 +1368,8 @@ def _resolve_issue_file(issue_id):
     if not comic:
         return None, None, None
 
+    if not comic["ComicLocation"] or not issue["Location"]:
+        return None, None, None
+
     file_path = os.path.join(comic["ComicLocation"], issue["Location"])
     return file_path, os.path.basename(issue["Location"]), issue["IssueID"]

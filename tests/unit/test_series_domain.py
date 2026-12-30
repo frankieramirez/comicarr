@@ -309,7 +309,7 @@ def _delete(ctx, location, delete_side_effect=None):
 
 def test_refresh_comic_includes_canonical_series_year(monkeypatch):
     refresh_thread = MagicMock()
-    monkeypatch.setattr(runtime.current(), "refresh_queue", SimpleNamespace(queue=[]))
+    monkeypatch.setattr(runtime.current(), "refresh_queue", queue.Queue())
     monkeypatch.setattr(add_workers, "queue_refreshes", refresh_thread)
     monkeypatch.setattr(
         series_service.series_queries,
