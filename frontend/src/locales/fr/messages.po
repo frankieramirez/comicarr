@@ -2807,6 +2807,10 @@ msgstr "Comicarr a renvoyé le résultat de transfert existant."
 msgid "Comicarr skips the failed release and searches again. It asks you under Needs you after three failed releases of one issue, or when no other release turns up within a day."
 msgstr "Comicarr ignore la sortie en échec et relance une recherche. Il vous le demande dans « Besoin de vous » après trois sorties en échec pour un même numéro, ou si aucune autre n'apparaît en une journée."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr stopped several times during this direct download"
+msgstr "Comicarr s’est arrêté plusieurs fois pendant ce téléchargement direct"
+
 #: src/components/import/LibraryImportStatus.tsx
 msgid "Comicarr stopped several times while adding this series."
 msgstr "Comicarr s’est arrêté plusieurs fois pendant l’ajout de cette série."

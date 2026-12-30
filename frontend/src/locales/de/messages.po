@@ -2807,6 +2807,10 @@ msgstr "Comicarr hat das bestehende Übergabeergebnis zurückgegeben."
 msgid "Comicarr skips the failed release and searches again. It asks you under Needs you after three failed releases of one issue, or when no other release turns up within a day."
 msgstr "Comicarr überspringt die fehlgeschlagene Erscheinung und sucht erneut. Es fragt dich unter „Braucht dich“ nach drei fehlgeschlagenen Erscheinungen einer Ausgabe oder wenn innerhalb eines Tages keine andere auftaucht."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr stopped several times during this direct download"
+msgstr "Comicarr wurde während dieses direkten Downloads mehrmals beendet"
+
 #: src/components/import/LibraryImportStatus.tsx
 msgid "Comicarr stopped several times while adding this series."
 msgstr "Comicarr wurde beim Hinzufügen dieser Serie mehrmals beendet."

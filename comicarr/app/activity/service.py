@@ -15,6 +15,7 @@ from comicarr.app.activity import queries
 from comicarr.app.activity.producers import emit_search_cancelled
 from comicarr.app.core import logger
 from comicarr.app.downloads import grabs, journal
+from comicarr.app.downloads import queries as dl_queries
 
 
 def get_timeline(limit=None, offset=None, scope_type=None, scope_id=None):
@@ -114,6 +115,9 @@ def cancel_in_flight(kind, item_id=None, release_key=None, actor=None):
         if not won:
             raise InFlightCancelError("item is no longer in flight", status_code=409)
         try:
+            if row.get("downloader_type") == "ddl":
+                # After a restart it can wait for the download worker again.
+                dl_queries.drop_queued_ddl((payload or {}).get("ddl_id") or (payload or {}).get("id"))
             grabs.release_stopped(row, payload or {})
         except Exception as e:
             # The download is stopped all the same.
