@@ -6500,6 +6500,10 @@ msgid "Not a match"
 msgstr "No coincide"
 
 #: src/components/import/LibraryScanResults.tsx
+msgid "Not certain. Select it if this is the right series."
+msgstr "No es seguro. Selecciónala si es la serie correcta."
+
+#: src/components/import/LibraryScanResults.tsx
 msgid "Not checked"
 msgstr "Sin comprobar"
 
