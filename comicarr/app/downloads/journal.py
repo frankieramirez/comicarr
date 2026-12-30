@@ -293,6 +293,8 @@ _PAYLOAD_KEYS = frozenset(
         "arc_only",
         "issuearcid",
         "library_file",
+        # With "library_file": the size of a file on its way into the library.
+        "library_size",
         "arc_destination",
         "story_arc",
         "story_arc_id",
