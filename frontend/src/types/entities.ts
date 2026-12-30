@@ -749,6 +749,8 @@ export interface ScanResultMatch {
   issues?: string;
   image?: string | null;
   confidence: number;
+  /** Other series could be meant, so the page does not select it by itself. */
+  unsure?: boolean;
   source?: string;
 }
 

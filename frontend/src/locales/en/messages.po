@@ -6499,6 +6499,10 @@ msgid "Not a match"
 msgstr "Not a match"
 
 #: src/components/import/LibraryScanResults.tsx
+msgid "Not certain. Select it if this is the right series."
+msgstr "Not certain. Select it if this is the right series."
+
+#: src/components/import/LibraryScanResults.tsx
 msgid "Not checked"
 msgstr "Not checked"
 
