@@ -47,6 +47,7 @@ from comicarr.app.search import mb
 from comicarr.app.series import rescan
 from comicarr.app.series import service as series_service
 from comicarr.app.series.add_activity import emit_add_activity
+from comicarr.app.series.new_issues import listed_late
 from comicarr.app.series.queries import is_failed_add_placeholder
 from comicarr.app.weekly import pull
 
@@ -635,7 +636,7 @@ def add_comic(
         "Type": booktype,
         "Corrected_Type": comic["Corrected_Type"],
         "Collects": issue_list,
-        "DateAdded": common_dates.today(),
+        "DateAdded": (dbcomic or {}).get("DateAdded") or common_dates.today(),
         "Status": "Loading",
     }
 
@@ -1103,7 +1104,8 @@ def store_issue_rows(issuedata, nostatus, serieslast_updated=None, suppress_adda
                                         newValueDict["Status"] = "Wanted"
                                     elif all(
                                         [
-                                            int(re.sub("-", "", serieslast_updated).strip()) < int(dk),
+                                            int(re.sub("-", "", serieslast_updated).strip()) < int(dk)
+                                            or listed_late(issue["ComicID"], dk),
                                             runtime.current().config.AUTOWANT_UPCOMING is True,
                                         ]
                                     ):

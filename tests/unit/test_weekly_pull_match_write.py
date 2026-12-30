@@ -125,6 +125,23 @@ def test_a_matched_series_is_saved_on_its_pull_row(pull_db, monkeypatch):
     assert row["STATUS"] == "Skipped"
 
 
+@pytest.mark.parametrize("intent, status", [(None, "Wanted"), ("skipped", "Skipped")])
+def test_an_issue_a_person_skipped_is_not_wanted_by_its_id(pull_db, monkeypatch, intent, status):
+    """A series named Annual or Special is judged here when annuals are not integrated."""
+    recent = (datetime.date.today() - datetime.timedelta(days=7)).isoformat()
+    _seed(pull_db, recent)
+    with pull_db.begin() as conn:
+        conn.execute(weekly.update().values(IssueID="1194150"))
+        conn.execute(issues.update().values(AcquisitionIntent=intent))
+    swallowed = _patch_pull_job(monkeypatch, None)
+    runtime.current().config.AUTOWANT_UPCOMING = True
+
+    weeklypull.new_pullcheck(38, "2026")
+
+    assert not swallowed.called, swallowed.call_args
+    assert db.select_one(select(issues.c.Status))["Status"] == status
+
+
 def test_a_name_match_too_far_ahead_is_skipped_without_error(pull_db, monkeypatch):
     # No ComicID on the pull row, so only the name matches, and #30 is too far
     # past the series' latest #23 to count. The skip used to log week["Issue"],

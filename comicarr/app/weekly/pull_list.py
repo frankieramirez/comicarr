@@ -1527,6 +1527,7 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
                                             isschk["Status"] != "Snatched",
                                             isschk["Status"] != "Archived",
                                             isschk["Status"] != "Ignored",
+                                            isschk["AcquisitionIntent"] not in ("skipped", "ignored"),
                                         ]
                                     )
                                     and newValue["STATUS"] == "Wanted"
