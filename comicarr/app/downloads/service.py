@@ -2651,7 +2651,8 @@ def _cdh_monitor_owned(queue, item, nzstat):
                 issueid=nzstat.get("issueid"),
                 provider=di.get("provider"),
                 downloader_type=downloader_type,
-                nzbname=di.get("nzbname") or nzstat.get("name"),
+                # The client's name for a finished job can be that of its file.
+                nzbname=di.get("nzbname") or (existing or {}).get("nzbname") or nzstat.get("name"),
                 hash=di.get("hash"),
             )
             cdh_journal_release_key = rkey

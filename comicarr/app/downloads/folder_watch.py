@@ -287,12 +287,12 @@ class _Folder:
         return list(fresh.values())
 
 
-def outstanding(ctx, now=None):
+def outstanding(ctx, now=None, within=WAIT_LIMIT):
     """``(grabs, hands_off)`` for the grabs that are sent and not imported.
 
     ``grabs`` are those that only the Folder Monitor can pick up. ``hands_off``
     is True while another download is open that Comicarr imports itself, as its
-    own code follows it.
+    own code follows it. A grab older than ``within`` is left out.
     """
     now = now or datetime.datetime.now()
     row = pipeline_journal.c
@@ -301,7 +301,7 @@ def outstanding(ctx, now=None):
             row.release_key, row.downloader_type, row.stage, row.issueid, row.updated_date, row.hash, row.payload_json
         ).where(
             row.stage.in_(journal.OPEN_STAGES),
-            or_(row.downloader_type == "ddl", row.updated_date >= (now - WAIT_LIMIT).strftime(_DATE_FORMAT)),
+            or_(row.downloader_type == "ddl", row.updated_date >= (now - within).strftime(_DATE_FORMAT)),
         )
     )
     sent = [grab for grab in rows if grab["downloader_type"] not in (None, "", "ddl")]

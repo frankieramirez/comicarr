@@ -37,7 +37,7 @@ from comicarr.app.common.placement import OnExisting, Outcome, Purpose, is_same_
 from comicarr.app.common.redaction import redacted_traceback
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues, snatched, storyarcs, weekly
-from comicarr.app.downloads import journal
+from comicarr.app.downloads import journal, release_evidence
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.pp_commands import safe_walk
 from comicarr.app.manga.acquisition import comicvine_volume_number
@@ -2034,6 +2034,19 @@ _NAMES_ITSELF = re.compile(
 _NUMBER_ALONE = re.compile(r"(?<![^\W_])\d+(?![^\W_])")
 
 
+def _as_grabbed_volume(run, parsed, filename):
+    """``parsed`` as the volume that was asked for, when the file says so and was read as a chapter: "Example Vol. 14"."""
+    from comicarr.app.manga.ledger import volume_number_from_id
+
+    asked = volume_number_from_id(run.context.comic_id, run.context.issue_id)
+    if asked is None or parsed is None or parsed["volume_number"] or parsed["chapter_number"] is None:
+        return parsed
+    stated = [
+        (marker[:1].lower(), normalize_volume_number(n), more) for marker, n, more in _NAMES_ITSELF.findall(filename)
+    ]
+    return {**parsed, "chapter_number": None, "volume_number": asked} if stated == [("v", asked, "")] else parsed
+
+
 def _grabbed_volume(run, series, series_issues, filename):
     """The volume an obfuscated file ("abc6q1.pdf") was grabbed for, or None.
 
@@ -2315,6 +2328,7 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
             series_name=series_name,
             issues=series_issues,
         )
+        parsed = _as_grabbed_volume(run, parsed, filename)
         run.narrate("Found manga file: %s" % filename)
 
         if not os.path.realpath(filepath).startswith(os.path.realpath(nzb_dir)):
@@ -2639,9 +2653,13 @@ def process_download(request: PostProcessRequest, *, match: Callable, deps: Post
             process_manga_download(run, deps)
             return run.messages or None
 
+    grabbed = None
+    if api_call and not ddl:
+        grabbed = release_evidence.grabbed_release(request.journal_release_key, request.issue_id)
     matches = match(
         request.nzb_name,
         nzb_folder,
+        **({"release": grabbed} if grabbed else {}),
         issueid=request.issue_id,
         comicid=request.comic_id,
         apicall=api_call,

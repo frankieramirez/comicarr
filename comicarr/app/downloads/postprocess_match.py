@@ -39,7 +39,7 @@ import pathlib
 import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy import Integer, and_, func, inspect, or_, select
 
@@ -59,8 +59,8 @@ from comicarr.app.core.tables import (
     storyarcs,
     weekly,
 )
+from comicarr.app.downloads import release_evidence, snatch_record
 from comicarr.app.downloads import service as downloads_service
-from comicarr.app.downloads import snatch_record
 from comicarr.app.downloads.postprocess_pipeline import PostProcessItemDeps
 from comicarr.app.library import filechecker, getimage
 from comicarr.app.manga.ledger import normalize_volume_number
@@ -482,7 +482,40 @@ def _without_chapter_word(fl, alt_list):
     return {**fl, "series_name": name, "series_name_decoded": decoded and _CHAPTER_WORD.sub("", decoded)}
 
 
-def match_folder(
+def match_folder(nzb_name: str, nzb_folder: str, *, release: str | None = None, **request) -> FolderMatches:
+    """Match the files in ``nzb_folder`` by their names, see :func:`_match_files`.
+
+    ``release`` is the name of the release that Comicarr grabbed for the one
+    issue it asks for. When the rules find nothing and the download holds one
+    comic that can be that release, they read the release name instead.
+    """
+    matches = _match_files(nzb_name, nzb_folder, **request)
+    if release is None or matches.exit is not None or matches.issue_arc_id is not None:
+        return matches
+    if matches.library or matches.arc_only or matches.volumes:
+        return matches
+    try:
+        comic = release_evidence.only_comic(nzb_name, nzb_folder, release, request["extensions"])
+        series = db.select_one(select(comics).where(comics.c.ComicID == matches.comic_id))
+        if comic is None or series is None or not release_evidence.nothing_against(comic, release, series):
+            return matches
+        again = _match_files(nzb_name, nzb_folder, **request, read_as=(comic, release))
+    except Exception as e:
+        # What the file name alone gave stands.
+        logger.warn("%s Could not go by the release name %s: %s" % (request["module"], release, type(e).__name__))
+        return matches
+    # Another issue may carry the name as well. Only the one asked for counts.
+    asked = tuple(match for match in again.library if str(match.issue_id) == str(request["issueid"]))
+    if not asked:
+        return matches
+    logger.info(
+        "%s The name of %s says too little. Going by the release it was grabbed as: %s"
+        % (request["module"], os.path.basename(comic), release)
+    )
+    return replace(again, library=asked, arc_only=())
+
+
+def _match_files(
     nzb_name: str,
     nzb_folder: str,
     *,
@@ -494,13 +527,15 @@ def match_folder(
     log: str = "",
     refresh_series,
     rename,
+    read_as: tuple[str, str] | None = None,
 ) -> FolderMatches:
     """Match the files in ``nzb_folder`` (or the one named download).
 
     ``refresh_series(comic_ids)`` refreshes series whose issue dates are
     incomplete before the rules re-read them; ``rename(src, dst)`` moves a
     file whose forced ``[__issueid__]`` tag is stripped and returns its new
-    path.
+    path. ``read_as`` is the path of the only file to match, and the name to
+    read for it.
     """
     scan = _Scan(nzb_name, nzb_folder, issueid, comicid, apicall is True, module, extensions, log)
     manual_list = []
@@ -571,6 +606,12 @@ def match_folder(
                 filelist = {}
                 filelist["comiclist"] = []
                 filelist["comiccount"] = 0
+        if read_as is not None:
+            comic, name = read_as
+            name += os.path.splitext(comic)[1]
+            fl = filechecker.FileChecker(scan.nzb_folder, file=name, pp_mode=True).listFiles()
+            fl.update(comiclocation=comic, sub=None, comicfilename=os.path.basename(comic))
+            filelist = {"comiclist": [fl], "comiccount": 1}
         alt_list = []
         alt_db = db.select_all(select(comics).where(comics.c.AlternateSearch != "None"))
         if alt_db is not None:

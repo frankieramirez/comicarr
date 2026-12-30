@@ -441,6 +441,21 @@ def test_sab_handoff_is_verified_from_sabs_own_response(sab):
     _assert_in_library(sab)
 
 
+@pytest.mark.parametrize("filename", ["6f2a9c0be71d4f35a8c1e90b7d264f13.cbz", "001.cbz"])
+def test_sab_file_that_does_not_name_its_issue_is_imported_as_the_release_it_was(sab, filename):
+    _response, item = pipeline.send_to_sab(sab.nzb)
+    [nzo_id] = sab.jobs
+    landed = sab.local_complete / sab.category / pipeline.RELEASE / filename
+    sab.complete(nzo_id, str(pipeline.write_download(landed)))
+    pipeline.monitor_sab(item)
+    assert pipeline.post_process_next().status == "processed"
+
+    issue, _summary = pipeline.library_issue()
+    assert issue["fulfillment"] == "downloaded"
+    assert _names(sab.series_root) == [filename]
+    assert journal.read_one(pipeline.release_key())["stage"] == journal.POST_PROCESSED
+
+
 def test_sab_rejected_upload_is_a_named_failure(sab, tmp_path):
     bad = tmp_path / "cache" / "broken.nzb"
     bad.write_bytes(b"not an nzb")
@@ -1136,6 +1151,15 @@ def test_manga_bare_number_chapters_mode_reads_a_chapter(manga):
 
     assert result.status == "processed"
     assert _downloaded() == ["2"]
+
+
+def test_manga_volume_that_was_asked_for_is_not_filed_as_the_chapter_of_that_number(manga):
+    asked = {"kind": "volume", "number": "2"}
+    _term, _issueid, result = _grab_manga(manga, asked, "Sakamoto Days, Volume 2 (2021).cbz")
+
+    assert result.status == "processed"
+    assert _owned_volumes() == {"2": "Downloaded"}
+    assert _downloaded() == []
 
 
 def test_manga_v_prefixed_volume_is_a_volume_in_any_mode(manga):

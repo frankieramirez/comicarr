@@ -12,7 +12,7 @@ gone, and `comicarr.app.downloads.postprocessing` is the only entry point.
 | `postprocess_pipeline.process_download` | `postprocessing._run_processor` | library file, issue state, notifications, cleanup |
 | `postprocessor.match_folder` | `process_download` (passed in by the facade) | typed `FolderMatches`; no side effects |
 | `process_comic_issue` / `process_manga_download` | `process_download` and focused tests | one issue processed, or a manga download's chapters |
-| Folder monitor | `app/downloads/folder_monitor.FolderCheck` | each monitored folder sent to `postprocessing.run` as a manual run |
+| Folder monitor | `app/downloads/folder_monitor.FolderCheck` | each monitored folder sent to `postprocessing.run` as a manual run; a finished grab that this leaves behind follows as its known issue (`app/downloads/left_behind.py`) |
 
 Until stage 8 the table read `PostProcessor.Process()`, `Process_next()` and
 `_process_manga()`; the contract below is what those methods kept.
