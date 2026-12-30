@@ -189,3 +189,12 @@ def test_the_job_is_scheduled(monkeypatch):
     lifecycle._add_new_wanted_search()
 
     assert (added["func"], added["id"], added["max_instances"]) == (new_wanted.run, "new_wanted", 1)
+
+
+def test_a_new_issue_goes_before_a_waiting_backlog(ctx):
+    for n in range(3):
+        ctx.search_queue.put({"issueid": "old%s" % n, "queue_priority": "routine", "run_id": "scan"})
+    _issue("10")
+
+    assert new_wanted.run() == 1
+    assert _queued(ctx) == ["10", "old0", "old1", "old2"]

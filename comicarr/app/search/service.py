@@ -16,6 +16,7 @@ import errno
 import re
 import time
 import uuid
+from contextlib import nullcontext
 from dataclasses import replace
 from operator import itemgetter
 from pathlib import Path
@@ -31,7 +32,6 @@ from comicarr.app.core.workers import start_background_thread
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
 from comicarr.app.library import filers
 from comicarr.app.search import fast_start, rss
-from comicarr.app.search.backlog import older_turn_is_over
 from comicarr.app.search.commands import SearchCommand, SearchCommandError
 from comicarr.app.search.queue import LATER
 from comicarr.app.search.routes import classify, route_health
@@ -1146,11 +1146,13 @@ def _process_search_command(command):
             }
         )
         return {"status": True, "source": "local"}
-    return comicarr.app.search.engine.searchforissue(
-        command.issueid,
-        manual=command.manual,
-        entity_type=command.entity_type,
-    )
+    engine = comicarr.app.search.engine
+    with engine.older_issue_search() if command.queue_priority == LATER else nullcontext():
+        return engine.searchforissue(
+            command.issueid,
+            manual=command.manual,
+            entity_type=command.entity_type,
+        )
 
 
 def _search_outcome(result, held=False):
@@ -1251,16 +1253,6 @@ def search_queue(queue, ledger=None, maintenance=None):
                 if item_state["state"] == ItemOutcome.RUNNING.value:
                     continue
                 if not command_ledger.claim_item(command.run_id, command.entity_type, command.issueid):
-                    continue
-                if command.queue_priority == LATER and older_turn_is_over(item_state["created_at"]):
-                    # What an indexer still answers today is for the new issues.
-                    command_ledger.record_outcome(
-                        command.run_id,
-                        command.entity_type,
-                        command.issueid,
-                        ItemOutcome.BLOCKED,
-                        reason=comicarr.app.search.engine.RATE_LIMITED_REASON,
-                    )
                     continue
 
             try:

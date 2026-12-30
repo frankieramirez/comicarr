@@ -517,9 +517,9 @@ def test_a_search_claimed_while_its_batch_is_replayed_costs_the_others_nothing(a
     _accept_searches(acquisition_ledger, "run-a", ["issue-1", "issue-2"])
     hand_off = RunLedger.hand_off_recoveries
 
-    def claimed_first(ledger, items, queue_priority):
+    def claimed_first(ledger, items, queue_priority, **options):
         acquisition_ledger.record_outcome("run-a", "issue", "issue-2", ItemOutcome.NO_MATCH)
-        return hand_off(ledger, items, queue_priority)
+        return hand_off(ledger, items, queue_priority, **options)
 
     monkeypatch.setattr(RunLedger, "hand_off_recoveries", claimed_first)
     replay_search_obligations(work_queue=queue.Queue())
@@ -1425,68 +1425,8 @@ def test_older_issues_share_a_bounded_number_of_searches(wanted_scan_queue, inte
     from comicarr.app.search import backlog
 
     runtime.current().config.SEARCH_INTERVAL = interval
-    # The page leaves out the days in which the number still grows.
-    assert backlog.older_search_days(total) == days
-    backlog._save_state(backlog.OLDER_TURNS, "100", "")
     assert backlog.older_searches_a_scan(total) == a_scan
     assert backlog.older_search_days(total) == days
-
-
-@pytest.fixture
-def day(monkeypatch):
-    """The day that the backlog's clock shows."""
-    from comicarr.app.search import backlog
-
-    clock = SimpleNamespace(now=0)
-    monkeypatch.setattr(backlog, "_now_iso", lambda: str(int(1_800_000_000 + clock.now * 86400)))
-    return clock
-
-
-def test_older_searches_start_small_and_yield_when_an_indexer_reaches_its_limit(wanted_scan_queue, day):
-    from comicarr.app.search import backlog
-
-    waiting = [SimpleNamespace(entity_type="issue", issueid=str(n)) for n in range(5000)]
-
-    def searched(at):
-        day.now = at
-        return len(backlog.older_searches_due(waiting))
-
-    assert [searched(n) for n in range(6)] == [10, 20, 40, 80, 100, 100]
-    day.now = 5.5
-    backlog.indexer_limit_reached()
-    backlog.indexer_limit_reached()
-    assert [searched(n) for n in range(6, 13)] == [50] * 7
-    # A week without a limit.
-    assert [searched(n) for n in (13, 14)] == [100, 100]
-    for n in range(15, 25):
-        day.now = n - 0.5
-        backlog.indexer_limit_reached()
-        searched(n)
-    # A limit every day never ends the search for older issues.
-    assert searched(25) == 1
-    assert backlog.older_search_days(5000) == 5000
-
-
-def test_scans_or_restarts_close_together_do_not_raise_the_number_sooner(wanted_scan_queue, day):
-    from comicarr.app.search import backlog
-
-    waiting = [SimpleNamespace(entity_type="issue", issueid=str(n)) for n in range(5000)]
-    backlog.older_searches_due(waiting)
-    for n in range(1, 25):
-        day.now = n / 24
-        backlog.older_searches_due(waiting)
-    assert backlog.older_searches_a_day() == pytest.approx(20)
-
-
-def test_a_limit_counts_from_the_searches_a_small_library_really_makes(wanted_scan_queue, day):
-    from comicarr.app.search import backlog
-
-    waiting = [SimpleNamespace(entity_type="issue", issueid=str(n)) for n in range(140)]
-    backlog._save_state(backlog.OLDER_TURNS, "100", "")
-    day.now = 0.5
-    backlog.indexer_limit_reached()
-    day.now = 1
-    assert len(backlog.older_searches_due(waiting)) == 10
 
 
 def test_older_searches_run_when_no_other_search_waits(acquisition_ledger, wanted_scan_queue):
@@ -1501,6 +1441,22 @@ def test_older_searches_run_when_no_other_search_waits(acquisition_ledger, wante
     queued = [command["issueid"] for command in _drain(wanted_scan_queue)]
 
     assert queued == ["asked", "new-0", "just-out", "older-0"]
+
+
+def test_older_searches_still_run_last_after_two_restarts(acquisition_ledger, wanted_scan_queue):
+    _seed_wanted_backlog(7, "older")
+    _seed_wanted_backlog(1, "new")
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.ComicID == "new").values(DateAdded="2026-02-01"))
+    _scan()
+
+    for _restart in range(2):
+        work = FairSearchQueue()
+        assert replay_search_obligations(work_queue=work, ledger=acquisition_ledger) == 2
+        assert [(item["issueid"], item["queue_priority"]) for item in _drain(work)] == [
+            ("new-0", "recovery"),
+            ("older-0", "later"),
+        ]
 
 
 @pytest.mark.parametrize(
@@ -1525,6 +1481,24 @@ def test_a_scan_searches_every_issue_that_has_just_come_out(acquisition_ledger, 
     with get_engine().begin() as conn:
         conn.execute(issues.update().values(DateAdded="2025-10-01", ReleaseDate="2026-01-07"))
     assert _scan() == 14
+
+
+def test_a_scan_searches_what_just_came_out_before_a_backlog_that_was_added_with_it(
+    acquisition_ledger, wanted_scan_queue
+):
+    today = date.today().isoformat()
+    _seed_wanted_backlog(3, "backlog")
+    _seed_wanted_backlog(1, "out")
+    with get_engine().begin() as conn:
+        # A cover date is often two months after the release, so it does not make an issue new.
+        conn.execute(issues.update().values(DateAdded="2026-02-01", IssueDate=today))
+        conn.execute(issues.update().where(issues.c.ComicID == "out").values(ReleaseDate=today))
+    enqueue_search_command({"issueid": "waiting", "comicid": "backlog"}, trigger="new_wanted_scan")
+    assert _scan() == 4
+
+    queued = [command["issueid"] for command in _drain(wanted_scan_queue)]
+
+    assert queued == ["out-0", "waiting", "backlog-0", "backlog-1", "backlog-2"]
 
 
 def test_scheduled_scan_leaves_an_issue_waiting_in_a_search_someone_asked_for(

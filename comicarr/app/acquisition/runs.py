@@ -12,7 +12,7 @@
 import datetime
 import json
 
-from sqlalchemy import and_, bindparam, func, insert, or_, select, update
+from sqlalchemy import and_, bindparam, case, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from comicarr.app.acquisition.models import DispatchState, ItemOutcome, RunState
@@ -698,8 +698,10 @@ class RunLedger:
             )
         return True
 
-    def hand_off_recoveries(self, items, queue_priority):
+    def hand_off_recoveries(self, items, queue_priority, *, unless=None):
         """Count one crash-recovery re-drive for a batch of accepted items and record their handoff.
+
+        An item keeps the priority *unless* instead of getting the new one.
 
         All or nothing: when an item is no longer accepted, or its run is
         missing or of another kind, it raises and leaves every row as it was.
@@ -713,7 +715,9 @@ class RunLedger:
                 .where(acquisition_run_items.c.state == ItemOutcome.ACCEPTED.value)
                 .values(
                     recovery_count=acquisition_run_items.c.recovery_count + 1,
-                    queue_priority=str(queue_priority),
+                    queue_priority=case(
+                        (acquisition_run_items.c.queue_priority == unless, unless), else_=str(queue_priority)
+                    ),
                     dispatch_state=DispatchState.ACCEPTED.value,
                     reason=None,
                     updated_at=now,

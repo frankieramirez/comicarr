@@ -17,7 +17,7 @@ from sqlalchemy import insert
 
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import metadata, rss_search_seen
-from comicarr.app.search.backlog import PASS_RSS_WANTED, indexer_limit_reached
+from comicarr.app.search.backlog import PASS_RSS_WANTED
 from comicarr.app.series import wanted_pacing
 
 NOW = 1_800_000_000.0
@@ -104,9 +104,6 @@ def test_pacing_says_how_often_older_issues_are_searched(pacing_db):
     # 1,400 older issues at 100 a day.
     assert wanted_pacing.pacing(rows, config=config, now=NOW)[0]["older_search_days"] == 14
     assert wanted_pacing.pacing(rows[:7], config=config, now=NOW)[0]["older_search_days"] == 2
-    # An indexer reached its limit, so for now it is 10 a day.
-    indexer_limit_reached()
-    assert wanted_pacing.pacing(rows, config=config, now=NOW)[0]["older_search_days"] == 140
 
 
 def test_pacing_does_not_count_an_issue_that_has_just_come_out_as_an_older_one(pacing_db):

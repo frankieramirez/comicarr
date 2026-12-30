@@ -253,7 +253,8 @@ export interface SearchRunItem {
   reason: string | null;
   updated_at: string;
   completed_at: string | null;
-  queue_priority: "interactive" | "routine" | "recovery";
+  queue_priority:
+    "interactive" | "new_issue" | "routine" | "recovery" | "later";
   attempt_status: "queued" | "searching" | SearchRunItemState;
 }
 

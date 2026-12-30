@@ -27,8 +27,8 @@ from comicarr.app.acquisition.runs import RunLedger
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import comics, issues, metadata
-from comicarr.app.search import engine as search
 from comicarr.app.search import backlog, failures, fast_start, search_history, service
+from comicarr.app.search import engine as search
 from comicarr.app.search.commands import SearchCommand, enqueue_search_commands
 from comicarr.app.search.queue import LATER, FairSearchQueue
 
@@ -263,8 +263,16 @@ def test_a_request_limit_in_the_body_is_a_rate_limit(world, answer):
     assert {item["reason"] for item in items} == {search.RATE_LIMITED_REASON}
 
 
+@pytest.fixture
+def days(monkeypatch):
+    """A clock for the limits that a test can move on."""
+    clock = types.SimpleNamespace(passed=0)
+    monkeypatch.setattr(backlog, "_now_iso", lambda: str(int(time.time() + clock.passed * 86400)))
+    return clock
+
+
 @pytest.mark.parametrize(
-    "answer, yields",
+    "answer, limited",
     [
         (LIMITED, True),
         ((200, DAILY_LIMIT), True),
@@ -276,23 +284,58 @@ def test_a_request_limit_in_the_body_is_a_rate_limit(world, answer):
         (requests.exceptions.ReadTimeout("slow"), False),
     ],
 )
-def test_older_issues_leave_what_an_indexer_still_answers_to_the_new_ones(world, monkeypatch, answer, yields):
-    """The first of three older issues meets the limit of one indexer. The other indexer still answers."""
+def test_older_issues_leave_what_a_limited_indexer_still_answers_to_the_new_ones(world, days, answer, limited):
+    """The first of three older issues meets the limit. The search goes on at the other indexer."""
     world.use(one=answer, two=NOTHING)
-    monkeypatch.setattr(backlog, "_now_iso", lambda: str(int(time.time()) + 60))
 
+    assert _states(world.run("older", queue_priority=LATER)) == ["no_match"] * 3
+    assert (world.calls.count("one.example") == 1) is limited
+    assert world.calls.count("two.example") >= 3
+
+
+def test_older_issues_wait_a_day_when_the_only_indexer_is_limited(world, days):
+    world.use(one=_error(500, "Request limit reached"))
     items = world.run("older", queue_priority=LATER)
+    assert _states(items) == ["blocked"] * 3
+    assert {item["reason"] for item in items} == {search.RATE_LIMITED_REASON}
+    assert world.calls == ["one.example"]
 
-    assert _states(items) == ["no_match"] + (["blocked"] * 2 if yields else ["no_match"] * 2)
-    if yields:
-        assert {item["reason"] for item in items[1:]} == {search.RATE_LIMITED_REASON}
-
-
-def test_new_issues_still_ask_the_other_indexer_after_a_limit(world, monkeypatch):
-    world.use(one=LIMITED, two=NOTHING)
-    monkeypatch.setattr(backlog, "_now_iso", lambda: str(int(time.time()) + 60))
-
+    # Also after a restart, which forgets everything that is only in memory.
+    world.use(one=NOTHING)
+    search._indexer_cooldowns.clear()
+    fast_start._paces.clear()
+    days.passed = 0.9
+    assert _states(world.run("same-day", queue_priority=LATER)) == ["blocked"] * 3
+    assert world.calls == []
     assert _states(world.run("new")) == ["no_match"] * 3
+
+    days.passed = 1.1
+    assert _states(world.run("next-day", queue_priority=LATER)) == ["no_match"] * 3
+
+
+@pytest.mark.parametrize("retry_after, waits", [(None, True), ("7200", True), ("3600", False), ("60", False)])
+def test_older_issues_wait_no_longer_than_an_hourly_limit(world, days, retry_after, waits):
+    indexer = ("newznab", "https://one.example")
+
+    search._cool_down_indexer(indexer, "one.example", retry_after)
+
+    assert search._indexer_cooling_down(indexer, "one.example")
+    assert backlog.left_to_new_issues(indexer) is waits
+
+
+def test_two_indexers_behind_one_prowlarr_have_a_limit_each(world, days):
+    backlog.indexer_limit_reached(("newznab", "http://prowlarr.example:9696/1"))
+
+    assert backlog.left_to_new_issues(("newznab", "http://prowlarr.example:9696/1"))
+    assert not backlog.left_to_new_issues(("newznab", "http://prowlarr.example:9696/2"))
+
+
+def test_a_clock_that_was_set_back_does_not_keep_older_issues_waiting(world, days):
+    days.passed = 400
+    backlog.indexer_limit_reached(("newznab", "https://one.example"))
+    days.passed = 0
+
+    assert not backlog.left_to_new_issues(("newznab", "https://one.example"))
 
 
 def test_a_request_limit_without_retry_after_does_not_use_up_the_queue(world):
