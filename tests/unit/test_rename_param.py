@@ -198,3 +198,22 @@ def test_an_imported_fraction_keeps_its_whole_number(start, number, named):
     pretty, _ = postprocess_pipeline._pretty_issue_number(run, *postprocess_pipeline._split_issue_suffix(number))
 
     assert pretty == named
+
+
+@pytest.mark.parametrize(
+    "number, name",
+    [
+        ("FCBD", "FCBD"),
+        ("TPB", "TPB"),
+        ("One-Shot", "One-Shot"),
+        ("9.X", "9.X"),
+        ("Director's Cut", "Directors Cut"),
+        ("A/B?", "A-B"),
+    ],
+)
+def test_an_issue_without_a_number_is_named_after_its_words(start, number, name):
+    start(file_format="$Series $Issue ($Year)", zero_level="True", zero_level_n="00x")
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == "11").values(Issue_Number=number))
+
+    assert _name("release.cbz", number=number) == "Example Series %s (2024).cbz" % name

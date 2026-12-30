@@ -41,11 +41,10 @@ def latest_update(ComicID, LatestIssue, LatestDate, ReleaseComicID=None):
                 cid = ComicID
 
     latestCTRLValueDict = {"ComicID": cid}
-    newlatestDict = {
-        "LatestIssue": str(LatestIssue),
-        "intLatestIssue": configured.issuedigits(LatestIssue),
-        "LatestDate": str(LatestDate),
-    }
+    newlatestDict = {"LatestDate": str(LatestDate)}
+    if configured.is_numbered(LatestIssue):
+        newlatestDict["LatestIssue"] = str(LatestIssue)
+        newlatestDict["intLatestIssue"] = configured.issuedigits(LatestIssue)
     db.upsert("comics", newlatestDict, latestCTRLValueDict)
 
 
@@ -199,12 +198,7 @@ def upcoming_update(
                         "Comic series has an incorrect total count. Forcily refreshing series to ensure data is current."
                     )
                     refresh.refresh_series_metadata([ComicID])
-                    issuechk = db.select_one(
-                        select(issues).where(
-                            (issues.c.ComicID == ComicID)
-                            & (issues.c.Int_IssueNumber == configured.issuedigits(IssueNumber))
-                        )
-                    )
+                    issuechk = db.select_one(select(issues).where(issues.c.IssueID == issuechk["IssueID"]))
                     if issuechk["Status"] != og_status and (
                         issuechk["Status"] != "Downloaded"
                         or issuechk["Status"] != "Archived"

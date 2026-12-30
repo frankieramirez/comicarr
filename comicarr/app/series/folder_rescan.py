@@ -385,7 +385,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                 int_iss = configured.issuedigits(reiss["Issue_Number"])
                 issyear = (reiss["IssueDate"] or "")[:4]
 
-                if int(fcdigit) == int_iss:
+                if int(fcdigit) == int_iss and configured.same_words(fcdigit, temploc, reiss["Issue_Number"]):
                     logger.fdebug(
                         module
                         + " ["
@@ -764,7 +764,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
     if not pause_status:
         for table, matches in ((issues, d_issues), (annuals, d_annuals)):
             matched_ids = {row["IssueID"] for row in matches}
-            stmt = select(table.c.IssueID, table.c.Location).where(
+            stmt = select(table.c.IssueID, table.c.Location, table.c.Issue_Number).where(
                 table.c.ComicID == ComicID, _status(table) == "Downloaded"
             )
             if table is annuals:

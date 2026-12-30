@@ -520,7 +520,7 @@ def get_issue_file_path(issue_id):
 def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=None, annualize=None, arc=False):
     from sqlalchemy import select
 
-    from comicarr.app.common.configured import issuedigits
+    from comicarr.app.common.configured import issue_words, issuedigits
     from comicarr.app.common.dates import fullmonth
     from comicarr.app.common.strings import filesafe, replace_all
 
@@ -641,6 +641,10 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
         comversion = comicnzb["ComicVersion"]
 
     unicodeissue = issuenum
+    words = issue_words(issuenum)
+    if words is not None:
+        # Nothing to pad or shorten: "FCBD" would become "B". The words are put in below.
+        issuenum = "0"
 
     if type(issuenum) == str:
         vals = {"\xbd": ".5", "\xbc": ".25", "\xbe": ".75", "\u221e": "9999999999", "\xe2": "9999999999"}
@@ -770,7 +774,9 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
     elif len(str(issueno)) == 0:
         prettycomiss = str(issueno)
 
-    if runtime.current().config.UNICODE_ISSUENUMBER:
+    if words is not None:
+        prettycomiss = words
+    elif runtime.current().config.UNICODE_ISSUENUMBER:
         prettycomiss = unicodeissue
 
     # The same date as an ordinary series download: cover, then release, then digital, then the series year.
