@@ -40,7 +40,7 @@ from comicarr.app.core.tables import (
     jobhistory,
 )
 from comicarr.app.core.workers import queued_series
-from comicarr.app.metadata import cv, series_metadata
+from comicarr.app.metadata import cv, rate_limiter, series_metadata
 from comicarr.app.series import add, rescan
 from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
@@ -185,7 +185,7 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
                 entity_id=comicid,
             )
             started = time.monotonic()
-            with lease_context as lease, _refresh_turn(), cv.fresh_answers():
+            with lease_context as lease, _refresh_turn(), cv.fresh_answers(), rate_limiter.standing_back():
                 if r_mode == "updateissuedata":
                     logger.info(
                         "[MASS-REFRESH][WEEKLY-UPDATER] Now updating series data for %s (%s) [%s] "

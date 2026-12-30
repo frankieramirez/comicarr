@@ -813,13 +813,16 @@ def refresh_comic(ctx, comic_id):
     if notfound:
         return {"success": False, "error": "Unable to locate IDs for Refreshing: %s" % notfound}
 
+    asked_for = [series["comicid"] for series in already_added + watch]
     if not watch:
         if already_added:
+            add_workers.refresh_sooner(asked_for)
             return {"success": True, "message": "Already queued for refresh"}
         return {"success": False, "error": "No comics to refresh"}
 
     try:
         series_add.refresh_series(watch)
+        add_workers.refresh_sooner(asked_for)
     except Exception as e:
         logger.warn("[SERIES-REFRESH] Unable to refresh: %s" % e)
         return {"success": False, "error": "Unable to refresh: %s" % str(e)}
