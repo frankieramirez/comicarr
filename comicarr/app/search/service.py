@@ -715,7 +715,7 @@ def LoadAlternateSearchNames(seriesname_alt, comicid):
 
 
 class _NoCopyMade(Exception):
-    """A torrent of several files could not be copied, and its originals must stay where they are."""
+    """A torrent could not be copied, and its originals must stay where they are."""
 
 
 def _copy_files_for_post_processing(files, folder, torrent_hash):
@@ -763,8 +763,7 @@ def _copy_for_post_processing(torrent_path, torrent_hash):
     Post-processing only picks up files with a comic extension, so the copy
     keeps its file name. The folder is named after the torrent's hash, so
     another torrent with the same file name cannot replace a copy that still
-    waits for its import. A folder is not copied: it raises, and the caller
-    falls back to the torrent's own path.
+    waits for its import. A copy failure leaves the original in place.
 
     The copy is written under another name and then renamed. A hardlink or
     softlink import leaves the earlier copy tied to the library file, so a
@@ -946,21 +945,13 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False, 
                         logger.warn("Unable to pause torrent - cannot run post-process on item at this time.")
                         snatch_status = "MONITOR FAIL"
                     else:
-                        torrent_path = torrent_folder
                         try:
-                            torrent_path = resolve_torrent_path()
                             new_filepath = copy_torrent()
                             logger.fdebug("New_Filepath: %s" % new_filepath)
                             torrent_info["copied_filepath"] = new_filepath
-                        except _NoCopyMade as e:
+                        except (_NoCopyMade, OSError) as e:
                             refuse_import(e)
                             snatch_status = "COPY FAILED"
-                        except Exception:
-                            logger.warn("Unexpected Error: %s" % sys.exc_info()[0])
-                            logger.warn(
-                                "Unable to create temporary directory to perform meta-tagging. Processing cannot continue with given item at this time."
-                            )
-                            torrent_info["copied_filepath"] = torrent_path
                         finally:
                             if torrent_monitor.resume(torrent_hash) is False:
                                 logger.warn(
@@ -974,19 +965,12 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False, 
                             % snapshot.get("client")
                         )
                         try:
-                            torrent_path = resolve_torrent_path()
                             new_filepath = copy_torrent()
                             logger.fdebug("New_Filepath: %s" % new_filepath)
                             torrent_info["copied_filepath"] = new_filepath
-                        except _NoCopyMade as e:
+                        except (_NoCopyMade, OSError) as e:
                             refuse_import(e)
                             snatch_status = "COPY FAILED"
-                        except Exception:
-                            logger.warn("Unexpected Error: %s" % sys.exc_info()[0])
-                            logger.warn(
-                                "Unable to create temporary directory to perform meta-tagging. Processing cannot continue with given item at this time."
-                            )
-                            torrent_info["copied_filepath"] = resolve_torrent_path()
                     else:
                         logger.fdebug(
                             "%s has no pause API; skipping the local copy and leaving the torrent running."
