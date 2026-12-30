@@ -1001,11 +1001,14 @@ class EvaluationSession:
         # and either the issue's year or the run's start year is fine. A manga's
         # v1 is the book number. So is a collected edition's, whose file often
         # carries the later year of a digital edition: only a year from before
-        # the series counts against it, unless the name states no volume.
+        # the series counts against it, unless the name states no volume. For a
+        # one-shot only such an early year counts.
         if booktype in ("TPB", "HC", "GN", "TPB/GN/HC/One-Shot"):
             v1_needs_year = bool(parsed_comic.get("series_volume_implied")) or _year_before(
                 parsed_comic["issue_year"], SeriesYear
             )
+        elif booktype == "One-Shot":
+            v1_needs_year = _year_before(parsed_comic["issue_year"], SeriesYear)
         else:
             v1_needs_year = ComVersChk == 0 and parsed_comic["booktype"] == "issue" and booktype in (None, "Print")
         ambiguous_v1 = (
@@ -1014,7 +1017,6 @@ class EvaluationSession:
             and int(re.sub("[^0-9]", "", vers4vol)) == 1
             and parsed_comic["issue_year"] is not None
             and manga_volume_pass is False
-            and "annual" not in ComicName.lower()
         )
 
         yearmatch = False
@@ -1364,12 +1366,11 @@ class EvaluationSession:
                         intIss = 1000
                     else:
                         if annualize is True:
-                            if parsed_comic["issue_number"] is None:
-                                intIss = 1000
-                            elif len(re.sub("[^0-9]", "", parsed_comic["issue_number"]).strip()) == 4:
-                                intIss = 1000
-                            elif parsed_comic["issue_number"] is not None:
-                                intIss = configured.issuedigits(parsed_comic["issue_number"])
+                            # Only a search for annual 1 leaves the number out of its query.
+                            # "Annual 98 (1998)" gives the year instead.
+                            number = parsed_comic["issue_number"]
+                            is_year = bool(number) and number == str(parsed_comic["issue_year"])[-2:]
+                            intIss = configured.issuedigits(number) if is_year else 1000
                         else:
                             intIss = 9999999999
                 if filecomic["justthedigits"] is not None:

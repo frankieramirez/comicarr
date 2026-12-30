@@ -683,6 +683,7 @@ def GetComicInfo(comicid, dom, safechk=None, series=False):
         comic_deck,
         issue_count=cntit,
         series_name=comic.get("ComicName"),
+        first_issue_name=_first_text(tracks[0], "name") if tracks else None,
     )
     if givb:
         comic["ComicPublisher"] = givb["ComicPublisher"]
@@ -1461,6 +1462,7 @@ def get_imprint_volume_and_booktype(
     annual_check=False,
     issue_count=None,
     series_name=None,
+    first_issue_name=None,
 ):
     comic = {}
 
@@ -1819,6 +1821,7 @@ def get_imprint_volume_and_booktype(
         volume=comic.get("ComicVersion"),
         description=comic.get("ComicDescription") or comic_desc,
         deck=comic_deck,
+        first_issue_name=first_issue_name,
         series_name=series_name,
     )
 

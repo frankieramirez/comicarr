@@ -26,6 +26,10 @@ to match.
 This helper is the single decision for that fallback. It does not invent a
 title-specific override: a volume number, Book/Vol naming, or collected-
 edition language keeps the series as a TPB (or HC/GN) instead of a one-shot.
+
+A volume number above 1 alone is not enough for a new series: "Volume 8" is also
+how ComicVine describes the eighth run of a comic, and a run has one listed issue
+until its second one is added. "Volume 1" stays a book: a book series starts so.
 """
 
 from __future__ import annotations
@@ -41,6 +45,12 @@ _VOLUME_OR_BOOK = re.compile(
     re.IGNORECASE,
 )
 _TPB_WORD = re.compile(r"\btpb\b", re.IGNORECASE)
+_VOLUME_LABEL = re.compile(r"\bvol(?:ume)?\s*\.?\s*(\d+)\b", re.IGNORECASE)
+# Read only for a new series, where a volume number alone does not say "book".
+_BOOK_WORD = re.compile(r"\b(?:albums?|omnibus|compendium|collected\s+edition)\b", re.IGNORECASE)
+_BOOK_ISSUE_NAME = re.compile(r"\b(?:vol(?:ume)?|tpb|hc|sc|gn|ogn)\b", re.IGNORECASE)
+# A run that begins in December gets its second issue in the next year.
+_NEW_SERIES_UNTIL_MONTH = 3
 _EDITION_REFERENCE = re.compile(
     r"[^.!?\n]*\b(?:trade\s+paperbacks?|paperbacks?|hardcovers?|graphic\s+novels?|tpbs?)"
     r"(?:\s+(?:versions?|editions?))?\s+can\s+be\s+found\b[^.!?\n]*",
@@ -121,24 +131,51 @@ def collected_edition_type(
     return None
 
 
+def _is_new_series(year, current_year, current_month):
+    if year is None:
+        return False
+    return year >= current_year or (year == current_year - 1 and current_month <= _NEW_SERIES_UNTIL_MONTH)
+
+
+def _may_be_a_later_run(volume, *texts):
+    """True when every volume number here is above 1, as that of a relaunch is."""
+    recorded = volume_number(volume)
+    numbers = [int(label[1]) for text in texts for label in _VOLUME_LABEL.finditer(_clean_text(text))]
+    return all(number > 1 for number in [*numbers, *([] if recorded is None else [recorded])])
+
+
+def _named_as_book(*, description, deck, series_name, issue_names):
+    """True when something other than a volume number in the description says "book"."""
+    description, deck = (text and _VOLUME_LABEL.sub("", str(text)) for text in (description, deck))
+    if collected_edition_type(description=description, deck=deck, series_name=series_name, issue_names=issue_names):
+        return True
+    return bool(
+        _BOOK_WORD.search(_clean_text(description, deck, series_name))
+        or _BOOK_ISSUE_NAME.search(_clean_text(*issue_names))
+    )
+
+
 def resolve_series_edition(
     *,
     series_type,
     issue_count,
     series_year,
     current_year=None,
+    current_month=None,
     volume=None,
     description=None,
     deck=None,
     issue_names: Iterable[str] | None = None,
+    first_issue_name=None,
     series_name=None,
 ):
     """Return the edition string stored on the series (Print, TPB, One-Shot, ...).
 
     Explicit ComicVine types are kept. A single-issue series with volume or
     collected-edition signals becomes TPB/HC/GN instead of being forced to
-    One-Shot. The historic one-issue + past-year fallback still applies when
-    nothing indicates a volume.
+    One-Shot, except a new series with nothing but a volume number above 1, which
+    keeps its type. ``first_issue_name`` is read only for that. The historic
+    one-issue + past-year fallback still applies when nothing indicates a volume.
     """
     typed = None if series_type in (None, "", "None") else str(series_type)
     if typed in EXPLICIT_TYPES:
@@ -158,6 +195,17 @@ def resolve_series_edition(
         current = datetime.date.today().year
 
     if collected and count == 1:
+        if (
+            _is_new_series(year, current, current_month or datetime.date.today().month)
+            and _may_be_a_later_run(volume, description, deck)
+            and not _named_as_book(
+                description=description,
+                deck=deck,
+                series_name=series_name,
+                issue_names=[*(issue_names or ()), first_issue_name],
+            )
+        ):
+            return typed
         return collected
 
     if count == 1 and year is not None and year < current:

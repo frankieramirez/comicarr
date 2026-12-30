@@ -54,3 +54,34 @@ def test_get_comic_info_passes_count_and_deck_to_cv_resolver():
 
     assert result["ComicIssues"] == "1"
     assert result["Type"] == "TPB"
+
+
+@pytest.mark.parametrize("issue_name, expected_type", [("The Red Fist", "Print"), ("Volume 1", "TPB"), ("", "Print")])
+def test_a_new_run_with_one_listed_issue_is_not_a_book(issue_name, expected_type):
+    from datetime import date
+
+    from comicarr.app.metadata.cv import GetComicInfo
+
+    dom = parseString(
+        """
+        <results>
+          <name>Harbor Lights</name>
+          <id>4050-124</id>
+          <start_year>%s</start_year>
+          <count_of_issues>1</count_of_issues>
+          <description>&lt;p&gt;Volume 8.&lt;/p&gt;</description>
+          <deck></deck>
+          <first_issue><id>4000-1</id><name>%s</name><issue_number>1</issue_number></first_issue>
+          <site_detail_url>https://example.invalid/series</site_detail_url>
+          <site_detail_url>https://example.invalid/issue</site_detail_url>
+          <aliases></aliases>
+          <issues><issue><id>4000-1</id><name>%s</name></issue></issues>
+        </results>
+        """
+        % (date.today().year, issue_name, issue_name)
+    )
+
+    result = GetComicInfo("4050-124", dom)
+
+    assert result["ComicVersion"] == "8"
+    assert result["Type"] == expected_type

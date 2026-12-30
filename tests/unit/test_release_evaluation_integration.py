@@ -584,6 +584,96 @@ def test_video_releases_are_ignored(title, expected):
     assert _reason(title, "X-Men", "35", "2024", "2024", None) == expected
 
 
+def _annual_one(title, booktype, version, series_year="2023"):
+    values = {
+        "ComicName": "Example Tales Annual",
+        "ComicVersion": version,
+        "booktype": booktype,
+        "UseFuzzy": None,
+        # The pass that asks for the name alone.
+        "cmloopit": 4,
+        "IssueNumber": None,
+        "findcomiciss": None,
+        "intIss": None,
+        "ComicYear": "2023",
+        "SeriesYear": series_year,
+    }
+    return EvaluationSession().evaluate([entry(title=title, filename=title)], info(**values)).evaluations[0].verdict
+
+
+@pytest.mark.parametrize(
+    "title, accepted",
+    [
+        ("Example Tales Annual 001 (2023) (Digital)", True),
+        ("Example Tales Annual 2023 (2023) (Digital)", True),
+        ("Example Tales Annual 23 (2023) (Digital)", True),
+        ("Example Tales Annual v1 001 (2023)", True),
+        ("Example Tales Annual v1 001 (1987)", False),
+        ("Example Tales Annual v1 021 (1987)", False),
+        ("Example Tales v1 Annual 21 (1987)", False),
+        ("Example Tales Annual 002 (2023) (Digital)", False),
+    ],
+)
+@pytest.mark.parametrize("booktype, series_year", [("Print", "2023"), ("Print", "2022"), ("One-Shot", "2023")])
+def test_an_older_or_other_annual_is_not_the_new_annual_1(title, accepted, booktype, series_year):
+    verdict = _annual_one(title, booktype, None, series_year)
+
+    assert verdict["accepted"] is accepted, verdict
+
+
+@pytest.mark.parametrize(
+    "title, accepted",
+    [
+        ("Example Tales (2023) (Digital)", True),
+        ("Example Tales 001 (2023) (Digital)", True),
+        ("Example Tales v1 (2023)", True),
+        # Digital editions carry the year they came out.
+        ("Example Tales (2025) (Digital)", True),
+        ("Example Tales (2001) (Digital)", False),
+        ("Example Tales v01 (1990)", False),
+    ],
+)
+def test_a_one_shot_from_before_the_series_is_another_one(title, accepted):
+    values = {
+        "ComicName": "Example Tales",
+        "booktype": "One-Shot",
+        "UseFuzzy": None,
+        "cmloopit": 4,
+        "IssueNumber": None,
+        "findcomiciss": None,
+        "intIss": None,
+        "ComicYear": "2023",
+        "SeriesYear": "2023",
+    }
+    verdict = EvaluationSession().evaluate([entry(title=title, filename=title)], info(**values)).evaluations[0].verdict
+
+    assert verdict["accepted"] is accepted, verdict
+
+
+@pytest.mark.parametrize(
+    "title, pack",
+    [
+        ("Example Comics #-1 (1997)", False),
+        ("Example Comics #-1 Hollow (1997)", False),
+        ("Example Comics Plan-B (1997)", False),
+        ("Example Comics -", False),
+        ("Example Comics #1 - 25 (1997)", True),
+    ],
+)
+def test_a_getcomics_title_with_a_dash_near_its_end_is_read(title, pack):
+    """One such post ended the whole search."""
+    from comicarr.app.downloads.getcomics import GC
+
+    source = GC.__new__(GC)
+    source.pack_receipts = []
+    source.query = {"comicname": "Example Comics", "issue": "-1", "year": "1997"}
+    read = source.check_for_pack(title)
+
+    assert read["pack"] is pack
+    if pack:
+        assert read["issues"] == "#1 - 25"
+
+
 @pytest.mark.parametrize(
     "title, year",
     [

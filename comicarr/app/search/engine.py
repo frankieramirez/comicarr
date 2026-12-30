@@ -531,7 +531,7 @@ def _search_init(
     logger.fdebug("search provider order is %s" % provider_list["prov_order"])
 
     IssDateFix = "no"
-    if StoreDate is not None:
+    if StoreDate not in (None, "0000-00-00"):
         StDt = str(StoreDate)[5:7]
         if any(
             [

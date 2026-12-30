@@ -15,6 +15,7 @@ their statuses. Only the HTTP session and the file rescan are faked here; the
 client, the add and the refresh are the real ones.
 """
 
+import datetime
 import queue
 import re
 import sqlite3
@@ -778,3 +779,21 @@ def test_a_refresh_that_never_gets_an_answer_is_recorded_as_failed(library):
 
 def test_a_refresh_comicvine_drops_is_recorded_as_failed_at_once(library):
     assert _run_with_ledger([ConnectionError("dropped")], library) == ["failed"]
+
+
+def test_a_new_run_stored_as_a_book_is_corrected_by_its_refresh(library):
+    year = str(datetime.date.today().year)
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 1)
+    answer = library.comicvine._volume(SERIES)
+    library.comicvine.fail["volume:%s" % SERIES] = answer.replace("<description>x<", "<description>Volume 8.<").replace(
+        "<start_year>2004<", "<start_year>%s<" % year
+    )
+    library.set_series(Type="TPB", ComicYear=year, ComicVersion="v8", Total=1)
+    with library.engine.begin() as conn:
+        conn.execute(issues.delete().where(issues.c.Issue_Number != "1"))
+
+    library.refresh()
+
+    row = library.series_row()
+    assert (row["Type"], row["ComicVersion"], row["Total"]) == ("Print", "v8", 1)
+    assert library.statuses() == {"Archived": 1}

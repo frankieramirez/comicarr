@@ -59,3 +59,18 @@ def test_real_years_are_still_years(title, number, year):
 
     assert parsed["issue_number"] == number
     assert parsed["issue_year"] == year
+
+
+@pytest.mark.parametrize(
+    "title, number, year",
+    [
+        ("Sky Patrol 2099 (2014) 007 (2015).cbz", "007", "2015"),
+        ("Sky Patrol 2099 (2020) (2021).cbz", "2099", "2020"),
+    ],
+)
+def test_a_future_year_in_the_series_name_and_two_more_years_is_read(title, number, year):
+    """One such name ended the whole search, or the scan of the whole folder."""
+    parsed = _parse(title)
+
+    assert parsed["issue_number"] == number
+    assert parsed["issue_year"] == year

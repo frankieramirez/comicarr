@@ -1134,7 +1134,7 @@ class FileChecker(object):
                 if len(possible_issuenumbers) > 0:
                     for x in possible_years:
                         logger.fdebug("yearposition[%s] -- dc[position][%s]" % (yearposition, x["yearposition"]))
-                        if yearposition < x["yearposition"]:
+                        if yearposition is None or yearposition < x["yearposition"]:
                             if all(
                                 [
                                     len(possible_issuenumbers) == 1,
