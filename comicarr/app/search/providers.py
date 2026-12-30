@@ -12,8 +12,10 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Callable, Iterable
+from urllib.parse import urlsplit
 
 from comicarr.app.search import failures, prowlarr
 from comicarr.app.search.provider_config import provider_enabled
@@ -39,6 +41,19 @@ def provider_host(candidate: ProviderCandidate) -> str:
         return candidate.name
     label = failures.host_label(candidate.entry[1])
     return label.removesuffix(":443").removesuffix(":80") or candidate.name
+
+
+# Prowlarr and Jackett give each of their indexers a path of its own.
+_INDEXER_PATH = re.compile(r"/(\d+)(?:/api)?/*$|/indexers/([^/]+)/results/torznab(?:/api)?/*$", re.IGNORECASE)
+
+
+def provider_address(candidate: ProviderCandidate) -> str:
+    """The host of a provider, and the indexer when the host is a Prowlarr or Jackett that serves several."""
+    host = provider_host(candidate)
+    if candidate.entry is None or host == candidate.name:
+        return host
+    indexer = _INDEXER_PATH.search(urlsplit(str(candidate.entry[1]).strip()).path)
+    return "%s/%s" % (host, (indexer[1] or indexer[2]).lower()) if indexer else host
 
 
 def enabled_provider_entries(entries: Iterable[object]):

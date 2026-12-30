@@ -9,8 +9,9 @@
 
 """Interactive search asks different addresses at once and shows results as they arrive.
 
-The rules it must not bend: one request at a time per address, no request more
-than a one-after-another search sends, and the same final list.
+The rules it must not bend: one request at a time per address, a few at a time for
+the indexers of one Prowlarr or Jackett, no request more than a one-after-another
+search sends, and the same final list.
 """
 
 import random
@@ -27,7 +28,7 @@ from comicarr.app.search import interactive, progress, search_history
 from comicarr.app.search import service as search_service
 from comicarr.app.search.evaluation import EvaluationSession, ReleaseCandidateEvaluation
 from comicarr.app.search.interactive_sessions import InteractiveSearchAuthorizationError
-from comicarr.app.search.providers import ProviderCandidate, provider_host
+from comicarr.app.search.providers import ProviderCandidate, provider_address, provider_host
 from tests.fakes.indexers import FakeIndexers
 
 OWNER = {"actor": "alice", "browser_session": "browser-cookie"}
@@ -46,6 +47,7 @@ def build(monkeypatch, tmp_path):
 
     monkeypatch.setattr(interactive, "start_background_thread", start_thread)
     monkeypatch.setattr(interactive, "_ADDRESS_LOCKS", {})
+    monkeypatch.setattr(interactive, "_HOST_SLOTS", {})
 
     def make(hosts):
         fake = FakeIndexers(monkeypatch, tmp_path, hosts)
@@ -149,17 +151,22 @@ def _answer(status, **headers):
     return response
 
 
+@pytest.mark.parametrize("prowlarr", [False, True])
 @pytest.mark.parametrize("seed", range(8))
-def test_odd_providers_give_the_same_answer_as_asking_in_turn(build, seed):
+def test_odd_providers_give_the_same_answer_as_asking_in_turn(build, seed, prowlarr):
     """Slow, refusing, rate limited, broken and empty providers, in any order and on any address."""
     rng = random.Random(seed)
     names = ["P%d" % number for number in range(rng.randint(2, 12))]
-    hosts = {name: "h%d.test/%s" % (rng.randrange(len(names)), name) for name in names}
+    path = "h%d.test/%s" if not prowlarr else "h%d.test:9696/%s/api"
+    hosts = {name: path % (rng.randrange(len(names)), name.lstrip("P") if prowlarr else name) for name in names}
     fake = build(hosts)
     kinds = {
         host.split("/")[0]: rng.choice(["good", "good", "slow", "empty", "error", "limited", "refused"])
         for host in hosts.values()
     }
+    if prowlarr:
+        # Indexers of a host that is down are asked at the same time, so that is one request more each.
+        kinds = {host: "good" if kind == "refused" else kind for host, kind in kinds.items()}
     counts = {host: rng.randint(1, 70) for host in kinds}
 
     def before_answer(host, _query):
@@ -197,7 +204,8 @@ def test_odd_providers_give_the_same_answer_as_asking_in_turn(build, seed):
     without_seconds = [[(item["provider"], item["code"]) for item in items] for items in (listed, failures)]
     assert without_seconds[0] == without_seconds[1]
     assert state_after() == expected
-    assert set(fake.busiest.values()) <= {1}
+    assert set(fake.busiest_path.values()) <= {1}
+    assert max(fake.busiest.values()) <= (interactive.MAX_PARALLEL_PER_HOST if prowlarr else 1)
 
 
 def test_a_series_search_still_asks_one_provider_at_a_time(build):
@@ -419,7 +427,7 @@ def test_two_providers_with_one_name_are_asked_in_turn(build):
 
 def test_an_address_is_never_asked_twice_at_once(build):
     """Two entries on one address, two searches and a grab, all at the same time."""
-    fake = build({"Usenet": "prowlarr.test:9696/1", "Torrents": "prowlarr.test:9696/2", "Other": "other.test"})
+    fake = build({"Usenet": "nas.test:9696/a", "Torrents": "nas.test:9696/b", "Other": "other.test"})
     fake.before_answer = lambda _host, _query: time.sleep(0.02)
     first = _start(fake)
     second = _start(fake, entity_id="i2")
@@ -430,11 +438,118 @@ def test_an_address_is_never_asked_twice_at_once(build):
     fake.finish()
 
     assert _read(first)["state"] == _read(second)["state"] == "complete"
-    assert fake.busiest == {"prowlarr.test:9696": 1, "other.test": 1}
+    assert fake.busiest == {"nas.test:9696": 1, "other.test": 1}
+
+
+def _prowlarr(count, **others):
+    return {**{"Ix%d" % number: "prowlarr.test:9696/%d/api" % number for number in range(1, count + 1)}, **others}
+
+
+def test_the_indexers_of_one_prowlarr_are_asked_a_few_at_a_time(build):
+    """Two searches, a series search and a grab together never ask one indexer twice at once."""
+    fake = build(_prowlarr(7))
+    # Ends only when as many are asked at once as may be.
+    full = threading.Barrier(interactive.MAX_PARALLEL_PER_HOST)
+    first_calls = threading.Semaphore(interactive.MAX_PARALLEL_PER_HOST)
+
+    def before_answer(_host, _query):
+        if first_calls.acquire(blocking=False):
+            full.wait(WAIT)
+        time.sleep(0.01)
+
+    fake.before_answer = before_answer
+    first = _start(fake)
+    second = _start(fake, entity_id="i2")
+    series = _start(fake, "series", "s1")
+    started = _until(lambda: (found := _read(first))["candidates"] and found)
+    interactive.grab_candidate(
+        fake.ctx, session_id=first, candidate_id=started["candidates"][0]["candidate_id"], **OWNER
+    )
+    fake.finish()
+
+    assert not full.broken
+    assert _providers(_read(first)) == _providers(_read(second)) == ["Ix%d" % number for number in range(1, 8)]
+    assert _read(series)["state"] == "complete"
+    assert len(fake.requests) == 7 * (1 + 1 + 3) + 1
+    assert fake.busiest == {"prowlarr.test:9696": interactive.MAX_PARALLEL_PER_HOST}
+    assert set(fake.busiest_path.values()) == {1}
+
+
+def test_a_prowlarr_that_hangs_leaves_room_for_every_other_address(build):
+    """Seven other addresses and a Prowlarr that is searched first share eight threads."""
+    fake = build(_prowlarr(8, **{"Own%d" % number: "own%d.test" % number for number in range(7)}))
+    release = threading.Event()
+    others = threading.Barrier(7)
+
+    def before_answer(host, _query):
+        release.wait(WAIT) if host == "prowlarr.test:9696" else others.wait(WAIT)
+
+    fake.before_answer = before_answer
+    session_id = _start(fake)
+    partial = _until(lambda: (found := _read(session_id))["candidate_count"] == 7 and found)
+
+    assert not others.broken
+    assert partial["state"] == "running"
+    release.set()
+    fake.finish()
+    assert _read(session_id)["candidate_count"] == 15
+
+
+def test_a_prowlarr_that_is_down_blocks_one_indexer_and_not_all(build):
+    """All that were asked together fail. Blocking each would refuse the next search for an hour."""
+    fake = build(_prowlarr(6))
+    together = threading.Barrier(interactive.MAX_PARALLEL_PER_HOST)
+
+    def refuse(_host, _query):
+        together.wait(WAIT)
+        raise requests.exceptions.ConnectionError("connection refused")
+
+    fake.before_answer = refuse
+    session_id = _start(fake)
+    fake.finish()
+
+    failures = _read(session_id)["provider_failures"]
+    assert sorted(failure["provider"] for failure in failures) == ["Ix%d" % number for number in range(1, 7)]
+    assert {failure["code"] for failure in failures} == {"connection_error"}
+    # The two that had to wait know the answer by then.
+    assert len(fake.requests) == interactive.MAX_PARALLEL_PER_HOST
+    assert len(runtime.current().provider_blocklist) == 1
+    assert interactive.start_search(fake.ctx, entity_type="issue", entity_id="i1", **OWNER)["success"]
+
+
+def test_a_broken_indexer_of_a_prowlarr_does_not_hold_up_the_others(build, monkeypatch):
+    """One hangs and one is rate limited. The others answer, can be grabbed and searched again."""
+    fake = build(_prowlarr(6))
+    release = threading.Event()
+
+    def before_answer(_host, _query):
+        if search._ONLY_PROVIDER.get() == "Ix1":
+            release.wait(WAIT)
+        elif search._ONLY_PROVIDER.get() == "Ix2":
+            return _answer(429, **{"Retry-After": "600"})
+
+    fake.before_answer = before_answer
+    monkeypatch.setattr(search, "verification", lambda _matches, info: {**info, "foundc": {"status": True, "info": {}}})
+    session_id = _start(fake)
+    partial = _until(lambda: (found := _read(session_id))["candidate_count"] == 4 and found)
+
+    assert _providers(partial) == ["Ix3", "Ix4", "Ix5", "Ix6"]
+    assert [failure["provider"] for failure in partial["provider_failures"]] == ["Ix2 (newznab)"]
+    chosen = partial["candidates"][0]["candidate_id"]
+    outcome = interactive.grab_candidate(fake.ctx, session_id=session_id, candidate_id=chosen, **OWNER)
+    assert outcome["status"] == "submitted"
+    second = _start(fake, entity_id="i2")
+    _until(lambda: _read(second)["candidate_count"] == 4)
+
+    assert not release.is_set()
+    release.set()
+    fake.finish()
+    assert _providers(_read(session_id)) == ["Ix1", "Ix3", "Ix4", "Ix5", "Ix6"]
+    assert [key for key in search._indexer_cooldowns] == [("newznab", "http://prowlarr.test:9696/2/api")]
 
 
 def test_providers_on_one_address_are_asked_in_order_and_share_a_failure(build):
-    fake = build({"First": "nas.test:9696/1", "Between": "other.test", "Second": "nas.test:9696/2"})
+    fake = build({"First": "nas.test:9696/a", "Between": "other.test", "Second": "nas.test:9696/b"})
 
     def refuse(host, _query):
         if host == "nas.test:9696":
@@ -583,7 +698,7 @@ def test_searches_that_hang_do_not_stop_the_next_one(build, monkeypatch):
 
 def test_an_address_that_hangs_holds_up_a_grab_only_for_a_while(build, monkeypatch):
     monkeypatch.setattr(interactive, "MAX_ADDRESS_WAIT_SECONDS", 0.05)
-    fake = build({"Fast": "prowlarr.test:9696/1", "Hung": "prowlarr.test:9696/2"})
+    fake = build({"Fast": "nas.test:9696/a", "Hung": "nas.test:9696/b"})
     release = threading.Event()
     hang = []
 
@@ -601,7 +716,7 @@ def test_an_address_that_hangs_holds_up_a_grab_only_for_a_while(build, monkeypat
 
     assert not release.is_set()
     assert outcome["status"] == "submitted"
-    assert fake.asked() == {"prowlarr.test:9696": 3}
+    assert fake.asked() == {"nas.test:9696": 3}
     release.set()
     fake.finish()
     assert _providers(_read(session_id)) == ["Fast", "Hung"]
@@ -642,6 +757,35 @@ def test_which_providers_share_an_address(first, second, shared):
         for name, url in (("One", first), ("Two", second))
     )
     assert (one == two) is shared
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "shared"),
+    [
+        ("http://prowlarr:9696/1/api", "http://PROWLARR:9696/1/", True),
+        ("http://prowlarr:9696/1/api", "http://prowlarr:9696/2/api", False),
+        ("http://prowlarr:9696/1/api", "http://prowlarr:9696/11/api", False),
+        ("https://nas/prowlarr/1/api", "https://nas/prowlarr/2/api", False),
+        (
+            "http://nas:9117/api/v2.0/indexers/a/results/torznab/",
+            "http://nas:9117/api/v2.0/indexers/b/results/torznab/",
+            False,
+        ),
+        (
+            "http://nas:9117/api/v2.0/indexers/a/results/torznab/",
+            "http://nas:9117/api/v2.0/indexers/A/results/torznab/api",
+            True,
+        ),
+        # Its own search asks every indexer in one request.
+        ("http://prowlarr:9696/api/v1/search", "http://prowlarr:9696/", True),
+        ("http://hydra:5076/api", "http://hydra:5076/torznab/api", True),
+        ("https://api.example.test/v1/api", "https://api.example.test/v2/api", True),
+    ],
+)
+def test_which_indexers_have_a_turn_of_their_own(first, second, shared):
+    one, two = (ProviderCandidate("P", "newznab", "newznab: P", ("P", url)) for url in (first, second))
+    assert (provider_address(one) == provider_address(two)) is shared
+    assert provider_host(one) == provider_host(two)
 
 
 def test_two_searches_can_both_find_a_provider_block_that_has_run_out(monkeypatch):

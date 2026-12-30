@@ -15,7 +15,7 @@ import queue
 import secrets
 import threading
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field
@@ -47,7 +47,7 @@ from comicarr.app.search.interactive_sessions import (
     stop_session,
     update_search_progress,
 )
-from comicarr.app.search.providers import effective_provider_plan, provider_host
+from comicarr.app.search.providers import effective_provider_plan, provider_address, provider_host
 from comicarr.app.series import queries as series_queries
 
 _ENTITY_TYPES = frozenset({"issue", "annual", "story_arc_issue", "series"})
@@ -58,11 +58,16 @@ _UNFILTERED_PROVIDER_KINDS = frozenset({"newznab", "torznab"})
 MAX_PARALLEL_SEARCHES = 3
 MAX_PARALLEL_HOSTS = 8
 PARALLEL_HOSTS_WITHOUT_TURN = 2
+# Prowlarr and Jackett take requests for different indexers at the same time and
+# keep the pace of each one themselves. All searches together ask one of them for
+# this many, to go easy on a small server.
+MAX_PARALLEL_PER_HOST = 4
 MAX_SEARCH_WAIT_SECONDS = 5
 # After this a search or grab goes ahead beside the one that is still asking the address.
 MAX_ADDRESS_WAIT_SECONDS = 30
 _SEARCH_SLOTS = threading.BoundedSemaphore(MAX_PARALLEL_SEARCHES)
 _ADDRESS_LOCKS = {}
+_HOST_SLOTS = {}
 _GRAB_LOCK = threading.Lock()
 PLACES_PER_PROVIDER = 100_000
 MAX_SERIES_SEARCH_TARGETS = 8
@@ -387,7 +392,8 @@ def _address_turns(providers, scope=""):
     """Wait until no other Interactive pass is asking an address of these providers.
 
     A series search also takes turns under a scope of its own, one item at a time,
-    so two of them do not ask their providers closer together than one does.
+    so two of them do not ask their providers closer together than one does. That
+    scope asks nothing itself, so it takes no place at the host.
 
     Held for a whole pass, so the next one on that address reads the cooldown,
     last request time and failure this one left behind. Sorted, so two passes
@@ -396,8 +402,12 @@ def _address_turns(providers, scope=""):
     """
     deadline = time.monotonic() + MAX_ADDRESS_WAIT_SECONDS
     with ExitStack() as held:
-        for address in sorted({provider_host(provider) for provider in providers}):
-            turn = _ADDRESS_LOCKS.setdefault((scope, address), threading.Lock())
+        addresses = sorted({provider_address(provider) for provider in providers})
+        turns = [_ADDRESS_LOCKS.setdefault((scope, address), threading.Lock()) for address in addresses]
+        if not scope:
+            for host in sorted({provider_host(provider) for provider in providers}):
+                turns.append(_HOST_SLOTS.setdefault(host, threading.BoundedSemaphore(MAX_PARALLEL_PER_HOST)))
+        for turn in turns:
             if turn.acquire(timeout=max(0, deadline - time.monotonic())):
                 held.callback(turn.release)
         yield
@@ -484,10 +494,11 @@ def _save_history(item_id, shares):
 def _collect(*, session_id, entity, initial_failures, provider_total, providers):
     """Ask different addresses at the same time and publish what each provider found.
 
-    Providers on one address are asked by one worker, in provider order. A
-    series search asks for up to eight items, so it keeps asking its providers
-    one after another: at the same time, each would get those searches back to
-    back, and an indexer that limits its request rate would refuse the later ones.
+    Providers on one address are asked by one worker, in provider order. The
+    indexers of one Prowlarr or Jackett share a few workers. A series search asks
+    for up to eight items, so it keeps asking its providers one after another: at
+    the same time, each would get those searches back to back, and an indexer that
+    limits its request rate would refuse the later ones.
     """
     if entity.get("entity_type") == "series":
         _collect_series(
@@ -500,9 +511,13 @@ def _collect(*, session_id, entity, initial_failures, provider_total, providers)
         return
     engine = db.get_engine()
     shares = _shares(providers)
-    by_address = defaultdict(list)
+    by_host = defaultdict(lambda: defaultdict(list))
     for share in shares:
-        by_address[provider_host(share.providers[0])].append(share)
+        provider = share.providers[0]
+        by_host[provider_host(provider)][provider_address(provider)].append(share)
+    # Every host gets its first worker before any host gets a second one.
+    waiting = [deque(by_address.values()) for by_address in by_host.values()]
+    workers = [in_turns for nth in range(MAX_PARALLEL_PER_HOST) for in_turns in waiting if len(in_turns) > nth]
     answers = queue.SimpleQueue()
     answered = []
     # Set when the session expired or the person started the search again.
@@ -513,13 +528,18 @@ def _collect(*, session_id, entity, initial_failures, provider_total, providers)
             unwanted.set()
         return not unwanted.is_set()
 
-    def ask_address(in_turn):
-        for share in in_turn:
+    def ask_host(in_turns):
+        while True:
             try:
-                if not unwanted.is_set():
-                    _ask_share(entity, share, wanted)
-            finally:
-                answers.put(share)
+                in_turn = in_turns.popleft()
+            except IndexError:
+                return
+            for share in in_turn:
+                try:
+                    if not unwanted.is_set():
+                        _ask_share(entity, share, wanted)
+                finally:
+                    answers.put(share)
 
     def progress_so_far():
         failures = list(initial_failures)
@@ -547,10 +567,10 @@ def _collect(*, session_id, entity, initial_failures, provider_total, providers)
     update_search_progress(engine, state="running", **progress_so_far())
     with (
         _parallel_hosts() as at_once,
-        ThreadPoolExecutor(max_workers=min(at_once, len(by_address)), thread_name_prefix="InteractiveProvider") as pool,
+        ThreadPoolExecutor(max_workers=min(at_once, len(workers)), thread_name_prefix="InteractiveProvider") as pool,
     ):
-        for in_turn in by_address.values():
-            pool.submit(ask_address, in_turn)
+        for in_turns in workers:
+            pool.submit(ask_host, in_turns)
         while len(answered) < len(shares):
             share = answers.get()
             answered.append(share)

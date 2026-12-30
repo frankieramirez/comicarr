@@ -1549,13 +1549,13 @@ def NZB_SEARCH(
                             "[NZB-SEARCH] Connection error trying to retrieve data from %s: %s"
                             % (nzbprov, redact_sensitive_text(e, secrets=(apikey,)))
                         )
-                        unreachable = search_service.provider_unreachable(e)
+                        message = search_failures.describe(e, findurl)
+                        first = search_failures.mark_unreachable(findurl, "connection_error", message)
+                        unreachable = first and search_service.provider_unreachable(e)
                         if unreachable:
                             search_service.disable_provider(tmpprov, "Connection Refused.")
                         is_info["foundc"]["status"] = False
                         is_info["foundc"]["provider_failed"] = True
-                        message = search_failures.describe(e, findurl)
-                        search_failures.mark_unreachable(findurl, "connection_error", message)
                         progress.report_provider_failure(nzbprov, "connection_error", message)
                         break
                     except requests.exceptions.RequestException as e:
