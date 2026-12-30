@@ -639,6 +639,7 @@ class FileChecker(object):
                             }
                         )
 
+            test_exception = "".join([i for i in sf if not i.isdigit()])
             if re.sub("g11", "'", sf.lower()) == "director's":
                 try:
                     tmp_test = split_file.index(sf) + 1
@@ -657,8 +658,6 @@ class FileChecker(object):
                             test_exception = "Director's Cut"
                     except Exception:
                         pass
-            else:
-                test_exception = "".join([i for i in sf if not i.isdigit()])
 
             if any(ext == test_exception.upper() for ext in ISSUE_EXCEPTIONS):
                 logger.fdebug("Exception match: %s" % test_exception)

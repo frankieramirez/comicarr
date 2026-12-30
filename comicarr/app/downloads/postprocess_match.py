@@ -542,8 +542,11 @@ def match_folder(
             )
         else:
             if all([scan.comicid is None, "_" not in scan.issueid]):
-                cid = db.select_one(select(issues.c.ComicID).where(issues.c.IssueID == str(scan.issueid)))
-                scan.comicid = cid["ComicID"]
+                for table in (issues, annuals):
+                    cid = db.select_one(select(table.c.ComicID).where(table.c.IssueID == str(scan.issueid)))
+                    if cid is not None:
+                        scan.comicid = cid["ComicID"]
+                        break
             else:
                 if "_" in scan.issueid:
                     scan.issuearcid = scan.issueid
@@ -2449,6 +2452,9 @@ def _find_snatched(scan, module, oneoff_issuelist, log):
         or (scan.oneoffinlist is True or all([scan.issuearcid is not None, scan.issueid is None]))
     ) and not scan.nzb_name.startswith("0-Day"):
         if scan.oneoffinlist is False:
+            if scan.issueid is not None and scan.manual_list:
+                # Its file was found by name and is placed after this, once.
+                return scan.result(None)
             if any([scan.issueid is not None, scan.issuearcid is not None]):
                 if scan.issuearcid is not None:
                     s_id = scan.issuearcid
@@ -2457,6 +2463,9 @@ def _find_snatched(scan, module, oneoff_issuelist, log):
                 nzbiss = db.select_one(select(nzblog).where(nzblog.c.IssueID == s_id))
                 if nzbiss is None and scan.issuearcid is not None:
                     nzbiss = db.select_one(select(nzblog).where(nzblog.c.IssueID == "S" + s_id))
+                if nzbiss is None:
+                    logger.info("%s Issue %s was not snatched, and no file here matches it by name." % (module, s_id))
+                    return scan.result(None)
 
             else:
                 nzbname = scan.nzb_name
