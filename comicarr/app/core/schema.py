@@ -282,6 +282,10 @@ def autogenerate_include_object(connection: Connection):
     def include_object(schema_object, _name, object_type, reflected, compare_to):
         if compare_to is not None:
             return True
+        if object_type == "index" and not reflected and connection.dialect.name != "sqlite":
+            # A partial index is declared for SQLite alone (tables.WANTED_ISSUES).
+            if schema_object.dialect_options["sqlite"]["where"] is not None:
+                return False
         if object_type not in {"index", "unique_constraint"}:
             return True
         signature = (schema_object.table.name, tuple(column.name for column in schema_object.columns))

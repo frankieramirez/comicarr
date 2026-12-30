@@ -57,7 +57,7 @@ if TYPE_CHECKING:
     from sqlalchemy.sql.expression import BinaryExpression
 
 from comicarr.app.core import logger, runtime
-from comicarr.app.core.tables import TABLE_MAP, UPSERT_KEYS
+from comicarr.app.core.tables import TABLE_MAP, UPSERT_KEYS, WANTED_ISSUES, issues
 
 _engine = None
 _engine_lock = threading.Lock()
@@ -294,6 +294,16 @@ def ci_compare(column: Column, value: Any) -> BinaryExpression:
     if dialect == "postgresql":
         return func.lower(column) == func.lower(value)
     return column == value
+
+
+def wanted_issues() -> Any:
+    """``Status = 'Wanted'`` for a query that needs only what the ``issues_wanted`` index holds.
+
+    Only for a count: rows come in the order of that index. PostgreSQL and MySQL
+    do not have it and get the plain comparison.
+    """
+    is_wanted = issues.c.Status == "Wanted"
+    return and_(is_wanted, WANTED_ISSUES) if get_dialect() == "sqlite" else is_wanted
 
 
 def _conflict_target(table: Table, upsert_keys: list[str], dialect: str) -> dict[str, Any]:
