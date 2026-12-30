@@ -1051,12 +1051,14 @@ def provider_unreachable(exc):
     return isinstance(exc, (requests.exceptions.ConnectionError, requests.exceptions.Timeout))
 
 
-def disable_provider(site, reason=None, delay=0):
+def disable_provider(site, reason=None, delay=0, at_most=None):
     if not delay:
         if runtime.current().config.BLOCKLIST_TIMER > 0:
             delay = int(runtime.current().config.BLOCKLIST_TIMER)
         else:
             delay = 3600
+    if at_most:
+        delay = min(delay, at_most)
     mins = int(delay / 60) + (delay % 60 > 0)
     logger.info("Temporarily blocking provider %s for %s minutes..." % (site, mins))
     for entry in list(runtime.current().provider_blocklist):

@@ -97,6 +97,12 @@ _indexer_cooldown_lock = Lock()
 RATE_LIMITED_REASON = "not searched: search providers are rate limited"
 # Recorded on a queued search while every provider is blocked after an error.
 PROVIDERS_BLOCKED_REASON = "not searched: search providers are blocked for now"
+# Recorded on a queued search when every provider it asked failed.
+NO_ANSWER_REASON = "no search provider answered"
+
+# The search queue asks a host that was down again after this time. A longer block
+# saves no request and refuses a person's own search when there is no other provider.
+UNREACHABLE_BLOCK_SECONDS = search_failures.UNREACHABLE_TTL_SECONDS
 
 # Newznab error 500 is "Request limit reached". Some servers use 500 for any
 # failure, so its text has to name the limit. 501 is the limit on downloads.
@@ -541,7 +547,7 @@ def _search_init(
     findcomiciss, c_number = get_findcomiciss(IssueNumber)
 
     providers_tried = []
-    provider_answered = False
+    provider_answered = provider_failed = False
     rate_limited = False
     search_modes_used = []
     names_tried = []
@@ -832,6 +838,8 @@ def _search_init(
                                 rate_limited = True
                             elif not findit.get("provider_failed"):
                                 provider_answered = True
+                            else:
+                                provider_failed = True
                         if findit["status"] is True:
                             logger.fdebug("findit = found!")
                             break
@@ -943,6 +951,8 @@ def _search_init(
             )
         return findit, found_prov
     else:
+        if provider_failed and not provider_answered:
+            findit["reason"] = NO_ANSWER_REASON
         logger.fdebug("findit: %s" % findit)
         not_searched = rate_limited and not provider_answered
         if not_searched:
@@ -1551,7 +1561,9 @@ def NZB_SEARCH(
                         )
                         unreachable = search_service.provider_unreachable(e)
                         if unreachable:
-                            search_service.disable_provider(tmpprov, "Connection Refused.")
+                            search_service.disable_provider(
+                                tmpprov, "Connection Refused.", at_most=UNREACHABLE_BLOCK_SECONDS
+                            )
                         is_info["foundc"]["status"] = False
                         is_info["foundc"]["provider_failed"] = True
                         message = search_failures.describe(e, findurl)
@@ -1564,7 +1576,9 @@ def NZB_SEARCH(
                             % (nzbprov, redact_sensitive_text(e, secrets=(apikey,)))
                         )
                         if search_service.provider_unreachable(e):
-                            search_service.disable_provider(tmpprov, "Connection Refused.")
+                            search_service.disable_provider(
+                                tmpprov, "Connection Refused.", at_most=UNREACHABLE_BLOCK_SECONDS
+                            )
                             logger.warn("Aborting search due to Provider unavailability")
                         else:
                             logger.warn(
