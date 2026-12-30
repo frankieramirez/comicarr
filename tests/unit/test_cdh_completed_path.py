@@ -82,6 +82,18 @@ def test_resolve_completed_download_file_prefers_largest_archive(tmp_path):
     assert resolved == larger
 
 
+def test_resolve_completed_download_file_finds_the_only_comic_in_a_folder_inside(tmp_path):
+    job = tmp_path / "Some.Release.Name-Group"
+    archive = _write_zip(job / "Some Release Name" / "Some Release 001.cbz")
+    (job / "release.nfo").write_text("info")
+
+    assert resolve_completed_download_file(str(job), job.name) == archive
+
+    # The folder of all jobs is not the folder of one job.
+    _write_zip(tmp_path / "Other.Release-Group" / "Other Release 002.cbz")
+    assert resolve_completed_download_file(str(tmp_path), job.name) is None
+
+
 def test_resolve_completed_download_file_falls_back_to_single_regular_file(tmp_path):
     job = tmp_path / "Dotted.Release.Name"
     job.mkdir()

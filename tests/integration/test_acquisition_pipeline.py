@@ -473,6 +473,28 @@ def test_sab_completed_path_with_remote_path_mapping(sab, monkeypatch):
     _assert_in_library(sab)
 
 
+@pytest.mark.parametrize(
+    "beside", ["Sample/Absolute Batman 001 (2024)-sample.cbz", "Absolute Batman 001 (2024) (covers only).cbz"]
+)
+def test_sab_small_file_beside_the_comic_is_not_imported_in_its_place(sab, beside):
+    _response, item = pipeline.send_to_sab(sab.nzb)
+    [nzo_id] = sab.jobs
+    job = sab.local_complete / sab.category / pipeline.RELEASE
+    whole = pipeline.write_download(job / pipeline.FILENAME)
+    size = whole.stat().st_size
+    small = pipeline.write_download(job / beside)
+    with zipfile.ZipFile(small, "w") as archive:
+        archive.writestr("001.jpg", b"page")
+    os.utime(small, (time.time() - 60, time.time() - 60))
+    sab.complete(nzo_id, str(job))
+    pipeline.monitor_sab(item)
+
+    assert pipeline.post_process_next().status == "processed"
+
+    [placed] = sab.series_root.iterdir()
+    assert (placed.name, placed.stat().st_size) == (whole.name, size)
+
+
 def test_sab_completed_path_without_remote_path_mapping(sab):
     """SABnzbd and Comicarr share a filesystem: the reported path is opened as-is."""
     _response, item = pipeline.send_to_sab(sab.nzb)
@@ -993,6 +1015,20 @@ def test_nzbget_destination_directory_mapping(nzb):
     assert not nzb.remote_dest(nzbid).startswith(str(nzb.local_completed))
     assert str(nzstat["location"]) == str(local.parent)
     assert "config" in [call["method"] for call in nzb.calls]
+    assert pipeline.post_process_next().status == "processed"
+    _assert_in_library(nzb)
+
+
+def test_nzbget_comic_in_a_folder_of_the_release_is_imported(nzb):
+    _response, item = pipeline.send_to_nzbget(nzb.nzb)
+    [nzbid] = nzb.jobs
+    nzb.complete(nzbid)
+    job = nzb.local_completed / nzb.category / pipeline.RELEASE
+    pipeline.write_download(job / "Absolute Batman 001" / pipeline.FILENAME)
+
+    nzstat = pipeline.monitor_nzbget(item)
+
+    assert nzstat["failed"] is False
     assert pipeline.post_process_next().status == "processed"
     _assert_in_library(nzb)
 
