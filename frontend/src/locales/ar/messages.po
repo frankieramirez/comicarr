@@ -393,6 +393,10 @@ msgstr "{added, plural, one {تمت إضافة القوس القصصي {label} �
 msgid "{age} oldest"
 msgstr "الأقدم منذ {age}"
 
+#: src/lib/inboxScan.ts
+msgid "{arriving, plural, one {Import inbox scan started. # file is still being copied and waits for a later scan.} other {Import inbox scan started. # files are still being copied and wait for a later scan.}}"
+msgstr "{arriving, plural, zero {بدأ فحص صندوق وارد الاستيراد. لا توجد ملفات قيد النسخ.} one {بدأ فحص صندوق وارد الاستيراد. ما زال ملف واحد قيد النسخ وينتظر فحصًا لاحقًا.} two {بدأ فحص صندوق وارد الاستيراد. ما زال ملفان قيد النسخ وينتظران فحصًا لاحقًا.} few {بدأ فحص صندوق وارد الاستيراد. ما زالت # ملفات قيد النسخ وتنتظر فحصًا لاحقًا.} many {بدأ فحص صندوق وارد الاستيراد. ما زال # ملفًا قيد النسخ وينتظر فحصًا لاحقًا.} other {بدأ فحص صندوق وارد الاستيراد. ما زال # ملف قيد النسخ وينتظر فحصًا لاحقًا.}}"
+
 #: src/lib/healthBand.ts
 msgid "{blocked, plural, one {# indexer unreachable} other {# indexers unreachable}}"
 msgstr "{blocked, plural, one {مفهرس واحد يتعذر الوصول إليه} two {مفهرسان يتعذر الوصول إليه} few {# مفهرسات يتعذر الوصول إليه} many {# مفهرسًا يتعذر الوصول إليه} other {# مفهرس يتعذر الوصول إليه}}"
@@ -4818,11 +4822,7 @@ msgstr "مجلدات الاستيراد"
 msgid "Import inbox"
 msgstr "صندوق وارد الاستيراد"
 
-#: src/pages/ImportPage.tsx
-msgid "Import inbox scan started"
-msgstr "بدأ فحص صندوق وارد الاستيراد"
-
-#: src/components/import/ImportInboxSection.tsx
+#: src/lib/inboxScan.ts
 msgid "Import inbox scan started."
 msgstr "بدأ فحص صندوق وارد الاستيراد."
 

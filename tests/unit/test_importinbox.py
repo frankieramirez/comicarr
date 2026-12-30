@@ -571,6 +571,7 @@ class TestInboxScan:
         assert result["reason"] == "directory_not_found"
 
 
+@pytest.mark.usefixtures("files_have_settled")
 class TestScanWork:
     """A scan compares each title with the library once and reads each folder's siblings once."""
 

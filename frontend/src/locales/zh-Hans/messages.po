@@ -393,6 +393,10 @@ msgstr "{added, plural, other {已添加故事线 {label} — # 期}}"
 msgid "{age} oldest"
 msgstr "最久 {age}"
 
+#: src/lib/inboxScan.ts
+msgid "{arriving, plural, one {Import inbox scan started. # file is still being copied and waits for a later scan.} other {Import inbox scan started. # files are still being copied and wait for a later scan.}}"
+msgstr "{arriving, plural, other {导入收件箱扫描已开始。# 个文件仍在复制中，将等待下一次扫描。}}"
+
 #: src/lib/healthBand.ts
 msgid "{blocked, plural, one {# indexer unreachable} other {# indexers unreachable}}"
 msgstr "{blocked, plural, other {# 个索引器无法访问}}"
@@ -4818,11 +4822,7 @@ msgstr "导入文件夹"
 msgid "Import inbox"
 msgstr "导入收件箱"
 
-#: src/pages/ImportPage.tsx
-msgid "Import inbox scan started"
-msgstr "导入收件箱扫描已开始"
-
-#: src/components/import/ImportInboxSection.tsx
+#: src/lib/inboxScan.ts
 msgid "Import inbox scan started."
 msgstr "导入收件箱扫描已开始。"
 

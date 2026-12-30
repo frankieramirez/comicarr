@@ -120,6 +120,7 @@ def names_read(monkeypatch):
     return read
 
 
+@pytest.mark.usefixtures("files_have_settled")
 def test_a_scan_reads_each_library_file_name_once(library, names_read):
     _seed(library, range(1, 21), owned=range(1, 11))
     for number in range(11, 21):
@@ -177,6 +178,7 @@ def test_loose_files_of_one_title_follow_each_other():
     assert order == ["file:2", "file:4", "file:1", "file:3", "folder:1", "folder:2"]
 
 
+@pytest.mark.usefixtures("files_have_settled")
 def test_every_file_is_on_record_before_the_next_one_moves(library, monkeypatch):
     _seed(library, range(1, 7), owned=(1,))
     for number in range(2, 7):
@@ -281,3 +283,28 @@ def test_an_unreadable_issue_number_stops_only_the_files_that_reach_it(library):
     (library.folder / _name(2)).write_bytes(b"two")
     with pytest.raises(ValueError):
         folder_rescan.force_rescan(SERIES)
+
+
+def test_a_comic_that_is_still_being_copied_stays_in_the_inbox(library):
+    """Taking it would file the part that is there, delete the original and call the issue Downloaded."""
+    _seed(library, [1])
+    incoming = library.inbox / _name(1)
+    incoming.write_bytes(b"the first third")
+    told = []
+
+    result = importinbox.inboxScan(tell_arriving=told.append)
+
+    assert (result["arriving"], result["auto_imported"], result["queued_for_review"]) == (1, 0, 0)
+    assert told == [1]
+    assert incoming.exists() and not list(library.folder.iterdir())
+    assert not _downloaded() and not _rows(importresults, "impID")
+
+
+def test_a_comic_that_has_landed_is_filed(library, files_have_settled):
+    _seed(library, [1])
+    (library.inbox / _name(1)).write_bytes(b"whole")
+    told = []
+
+    assert importinbox.inboxScan(tell_arriving=told.append)["auto_imported"] == 1
+    assert told == [0]
+    assert _downloaded() == {"wiz-1"}

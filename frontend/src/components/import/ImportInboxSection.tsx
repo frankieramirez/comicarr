@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useRefreshImport } from "@/hooks/useImport";
 import { Link } from "react-router-dom";
 import { useConfig } from "@/hooks/useConfig";
+import { inboxScanStarted } from "@/lib/inboxScan";
 import { SETTINGS_FOLDERS } from "@/lib/libraryFolders";
 import { useToast } from "@/components/ui/toast";
 
@@ -17,8 +18,8 @@ export default function ImportInboxSection() {
 
   const handleScanNow = async () => {
     try {
-      await refreshImportMutation.mutateAsync();
-      addToast({ type: "info", message: t`Import inbox scan started.` });
+      const scan = await refreshImportMutation.mutateAsync();
+      addToast({ type: "info", message: inboxScanStarted(scan.arriving) });
     } catch (err) {
       addToast({
         type: "error",

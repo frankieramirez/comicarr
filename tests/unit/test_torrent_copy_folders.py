@@ -52,7 +52,7 @@ def _manga_rescan(folder):
 
 
 @pytest.fixture(params=[_safe_walk, _file_checker, _import_inbox, _comic_scan, _manga_scan, _manga_rescan])
-def walk(request, monkeypatch):
+def walk(request, monkeypatch, files_have_settled):
     monkeypatch.setattr(
         runtime.current(),
         "config",
