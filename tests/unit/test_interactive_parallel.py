@@ -268,12 +268,12 @@ def _pack(name, covers, reason=None):
     ("answers", "same_id"),
     [
         ((_pack("Pack", ["i1"]), _pack("Pack", ["i1", "i5"])), True),
-        ((_pack("Pack", [], "rejected.pack_issue_absent"), _pack("Pack", ["i5"])), True),
+        ((_pack("Pack", [], "rejected.pack_issue_absent"), _pack("Pack", ["i5"])), False),
         ((_pack("Pack", [], "rejected.pack_issue_absent"), _pack("Pack", [], "rejected.year_mismatch")), False),
     ],
 )
 def test_a_row_is_written_again_when_a_later_issue_changes_it(build, monkeypatch, answers, same_id):
-    """An override is given for the reason that was shown, so another reason makes it another row."""
+    """A person agrees to the verdict and the issue that were shown, so another verdict makes it another row."""
     fake = build({"Alpha": "alpha.test"})
     told = iter(answers)
     seen, sessions = [], []
@@ -324,6 +324,33 @@ def test_a_release_can_be_grabbed_while_its_series_search_runs(build, monkeypatc
     assert len(states) == 6
     assert states.pop(chosen["candidate_id"]) == "submitted"
     assert set(states.values()) == {"available"}
+
+
+def test_an_override_never_files_the_release_under_an_issue_that_was_not_shown(build, monkeypatch):
+    """The first issue refuses the release of the last one. The person looks at that row when the last one takes it."""
+    fake = build({"Alpha": "alpha.test"})
+    fake.titles = lambda _host, _query: ["Example Series 005 (2024) (Digital)"]
+    go_on = threading.Event()
+    fake.before_answer = lambda _host, _query: len(fake.requests) == 1 or go_on.wait(WAIT)
+    handed_off = []
+    monkeypatch.setattr(
+        search, "verification", lambda matches, info: handed_off.extend(matches) if "smode" in info else info
+    )
+    session_id = _start(fake, "series", "s1")
+    shown = _until(lambda: _read(session_id)["candidates"])[0]
+    assert (shown["verdict"]["reason_code"], shown["satisfies"][0]["entity_id"]) == ("rejected.issue_mismatch", "i1")
+    go_on.set()
+    fake.finish()
+    (changed,) = _read(session_id)["candidates"]
+    assert (changed["verdict"]["reason_code"], changed["satisfies"][0]["entity_id"]) == ("accepted.issue", "i5")
+    handed_off.clear()
+
+    with pytest.raises(InteractiveSearchAuthorizationError):
+        interactive.grab_candidate(
+            fake.ctx, session_id=session_id, candidate_id=shown["candidate_id"], override=True, **OWNER
+        )
+
+    assert handed_off == []
 
 
 @pytest.mark.parametrize("how", ["closed", "expired", "started again"])
