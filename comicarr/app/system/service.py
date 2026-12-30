@@ -1110,6 +1110,13 @@ def search_logs(ctx, selector="current", query="", component="", severity=None, 
     }
 
 
+def search_current_log_each(ctx, queries, limit):
+    """Search the current log for several texts in one read; yields one file search result per text."""
+    return log_files.search_file_each(
+        _log_dir(ctx), "current", queries, limit=limit, provider_secrets=config_ini.configured_secrets(ctx.config)
+    )
+
+
 def download_log(ctx, selector):
     return log_files.download_file(_log_dir(ctx), selector, config_ini.configured_secrets(ctx.config))
 

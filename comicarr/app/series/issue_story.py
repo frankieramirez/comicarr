@@ -104,18 +104,16 @@ def _log_lines(ctx, issue_id, chosen_name):
 
     queries = _log_queries(issue_id, chosen_name)
     found = {}
-    for query in queries:
-        try:
-            result = system_service.search_logs(ctx, "current", query, limit=LOG_LINES)
-        except LogFileError:
-            break
-        except Exception as e:
-            logger.fdebug("[ISSUE-STORY] Log search failed for %s: %s" % (issue_id, e))
-            break
-        for line in result.get("logs") or []:
-            text = line.rstrip("\n")
-            if text and _stamp(text) is not None:
-                found.setdefault(text, _stamp(text))
+    try:
+        for result in system_service.search_current_log_each(ctx, queries, LOG_LINES):
+            for line in result["logs"]:
+                text = line.rstrip("\n")
+                if text and _stamp(text) is not None:
+                    found.setdefault(text, _stamp(text))
+    except LogFileError:
+        pass
+    except Exception as e:
+        logger.fdebug("[ISSUE-STORY] Log search failed for %s: %s" % (issue_id, e))
     lines = sorted(found, key=lambda text: found[text])[-LOG_LINES:]
     return {"query": queries[0], "lines": lines}
 
