@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.68.3
+
+### Patch Changes
+
+- 8b81e84: "Want all" on a story arc now searches right away for every issue the arc still needs, also for issues whose series is not in your library. Before, those issues were marked as Wanted but never found. Pressing it again searches the ones that found nothing. A finished download of such an issue goes to the story arc folder, or to the Grabbag folder when story arc folders are off, and the issue shows as Downloaded. On a large arc this can start many downloads at once.
+- 8b33197: Moving Comicarr from SQLite to PostgreSQL or MySQL with `Comicarr.py migrate` now brings everything along. The Activity history, downloads in progress, waiting searches, AI chats and several other records were left behind, and the check at the end still passed. On PostgreSQL, new entries no longer fail after the move because their number is taken. The command also names every table it leaves behind.
+  
+  **Want all** on a story arc no longer stops at an issue without a date. The searches of the whole arc were not queued.
+- e25c877: - Manga files named with the word for chapter, such as "Night Garden Chapter 001.cbz" or "Night Garden Ch.001.cbz", are now matched to their series. They were left behind in the download folder.
+  - When Comic Vine's request limit is used up, or Comic Vine does not answer, the search page now says so. It showed "0 results".
+  - The Wanted page opens again with more than 32,766 Wanted issues.
+  - An OPDS reader that opens an issue without a file now gets "Issue Not Found" and no server error.
+  - A series that already waits to be added or refreshed is no longer queued a second time by the pull list or the daily update.
+  - Matching against the pull list now follows the current week on a server that runs for longer than a week. It kept using the week in which Comicarr was started.
+  - The Comic Vine connection check on the Health page now waits its turn with the other Comic Vine requests. It also tells a used-up request limit apart from a rejected API key.
+
 ## 0.68.2
 
 ### Patch Changes
