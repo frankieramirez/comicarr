@@ -235,7 +235,43 @@ def test_an_unreachable_indexer_did_not_answer_either(world):
 def test_failures_without_a_rate_limit_keep_todays_result(world):
     world.use(one=requests.exceptions.ReadTimeout("slow"))
 
-    assert _states(world.run("down")) == ["no_match"] * 3
+    items = world.run("down")
+
+    assert _states(items) == ["no_match"] * 3
+    assert {item["reason"] for item in items} == {search.NO_ANSWER_REASON}
+
+
+def test_only_a_search_that_got_an_answer_says_that_nothing_matched(world):
+    world.use(one=requests.exceptions.ReadTimeout("slow"), two=NOTHING)
+
+    assert {item["reason"] for item in world.run("one down")} == {"provider returned no match"}
+
+
+@pytest.mark.parametrize(
+    ("answer", "timer", "seconds"),
+    [
+        (requests.exceptions.ConnectionError("connection refused"), 3600, failures.UNREACHABLE_TTL_SECONDS),
+        (requests.exceptions.ConnectionError("connection refused"), 60, 60),
+        (requests.exceptions.ConnectionError("connection refused"), 0, failures.UNREACHABLE_TTL_SECONDS),
+        ((200, DAILY_LIMIT), 3600, 3600),
+    ],
+)
+def test_an_indexer_that_is_back_can_be_reviewed_again_soon(world, monkeypatch, answer, timer, seconds):
+    """With one indexer, its block refuses Review. After a daily limit that hour is wanted."""
+    world.use(one=answer)
+    config = runtime.current().config
+    config.BLOCKLIST_TIMER, config.SAB_HOST, config.SAB_APIKEY = timer, "http://sab.example", "key"
+    monkeypatch.setattr("comicarr.app.search.health.get_maintenance_health", lambda _engine: {})
+    now = int(service.time.time())
+    monkeypatch.setattr(service.time, "time", lambda: now)
+
+    world.run("down")
+
+    ready = []
+    for after in (seconds - 1, seconds):
+        monkeypatch.setattr(service.time, "time", lambda after=after: now + after)
+        ready.append(service.route_health(runtime.current())["success"])
+    assert ready == [False, True]
 
 
 def test_a_daily_limit_answer_is_a_rate_limit(world):
