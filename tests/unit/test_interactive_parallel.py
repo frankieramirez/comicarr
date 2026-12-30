@@ -21,10 +21,11 @@ import pytest
 import requests
 
 from comicarr.app.core import runtime
+from comicarr.app.core.tables import interactive_search_sessions
 from comicarr.app.search import engine as search
 from comicarr.app.search import interactive, progress, search_history
 from comicarr.app.search import service as search_service
-from comicarr.app.search.evaluation import EvaluationSession
+from comicarr.app.search.evaluation import EvaluationSession, ReleaseCandidateEvaluation
 from comicarr.app.search.interactive_sessions import InteractiveSearchAuthorizationError
 from comicarr.app.search.providers import ProviderCandidate, provider_host
 from tests.fakes.indexers import FakeIndexers
@@ -213,6 +214,192 @@ def test_a_series_search_still_asks_one_provider_at_a_time(build):
     assert _public(found) == in_turn
     assert fake.requests == sent
     assert found["progress"]["provider_completed"] == found["progress"]["provider_total"] == 6
+
+
+def test_a_series_search_shows_what_it_found_before_it_is_done(build):
+    """After each answer, with the choice of a release, its id and the counts intact."""
+    fake = build({"Alpha": "alpha.test", "Beta": "beta.test"})
+    seen, sessions = [], []
+
+    def look(_host, _query):
+        found = _read(sessions[0]) if sessions else {"candidates": [], "progress": {}, "state": "running"}
+        seen.append(([item["candidate_id"] for item in found["candidates"]], found["progress"], found["state"]))
+
+    first_may_answer = threading.Event()
+    fake.before_answer = lambda host, query: (first_may_answer.wait(WAIT), look(host, query))[0] and None
+    sessions.append(_start(fake, "series", "s1"))
+    first_may_answer.set()
+    fake.finish()
+
+    final = [item["candidate_id"] for item in _read(sessions[0])["candidates"]]
+    assert [ids for ids, _progress, _state in seen] == [final[:count] for count in range(6)]
+    assert [progress["provider_completed"] for _ids, progress, _state in seen] == list(range(6))
+    assert [progress["current_provider"] for _ids, progress, _state in seen] == ["newznab: Alpha", "newznab: Beta"] * 3
+    assert {state for _ids, _progress, state in seen} == {"running"}
+    assert all(search_history.read(issue_id)["total"] == 2 for issue_id in ("i1", "i2", "i5"))
+
+
+def _pack(name, covers, reason=None):
+    evaluation = ReleaseCandidateEvaluation(
+        candidate={"title": name, "provider": "Alpha", "source_kind": "usenet", "pack": True},
+        verdict={
+            "status": "rejected" if reason else "accepted",
+            "accepted": not reason,
+            "overrideable": bool(reason),
+            "reason_code": reason or "accepted.pack",
+            "reasons": [],
+            "match_kind": "none" if reason else "pack",
+        },
+        reconstruction_hint={
+            "provider_config_id": 1,
+            "provider_type": "newznab",
+            "provider_item_id": name,
+            "pack": True,
+        },
+    )
+    if not reason:
+        evaluation.satisfies = [
+            {"entity_type": "issue", "entity_id": item, "issue_number": item[1:]} for item in covers
+        ]
+    return evaluation
+
+
+@pytest.mark.parametrize(
+    ("answers", "same_id"),
+    [
+        ((_pack("Pack", ["i1"]), _pack("Pack", ["i1", "i5"])), True),
+        ((_pack("Pack", [], "rejected.pack_issue_absent"), _pack("Pack", ["i5"])), True),
+        ((_pack("Pack", [], "rejected.pack_issue_absent"), _pack("Pack", [], "rejected.year_mismatch")), False),
+    ],
+)
+def test_a_row_is_written_again_when_a_later_issue_changes_it(build, monkeypatch, answers, same_id):
+    """An override is given for the reason that was shown, so another reason makes it another row."""
+    fake = build({"Alpha": "alpha.test"})
+    told = iter(answers)
+    seen, sessions = [], []
+
+    def ask(**kwargs):
+        seen.append(_until(lambda: sessions and _read(sessions[0]))["candidates"])
+        kwargs["evaluator"].evaluations.extend(evaluation for evaluation in (next(told, None),) if evaluation)
+        return []
+
+    monkeypatch.setattr(search, "searchforissue", ask)
+    sessions.append(_start(fake, "series", "s1"))
+    fake.finish()
+
+    (early,), (late,) = seen[1], _read(sessions[0])["candidates"]
+    assert late["verdict"] == answers[1].verdict
+    assert late.get("satisfies") == answers[1].satisfies
+    assert (early["candidate_id"] == late["candidate_id"]) is same_id
+
+
+def test_a_release_can_be_grabbed_while_its_series_search_runs(build, monkeypatch):
+    """Only its own provider is waited for, and later answers leave the grabbed row alone."""
+    fake = build({"Alpha": "alpha.test", "Beta": "beta.test"})
+    release = threading.Event()
+    hung = threading.Event()
+
+    def before_answer(host, _query):
+        if host == "beta.test":
+            hung.set()
+            release.wait(WAIT)
+
+    fake.before_answer = before_answer
+    monkeypatch.setattr(
+        search,
+        "verification",
+        lambda matches, info: {**info, "foundc": {"status": bool(matches), "info": {}}} if info.get("smode") else info,
+    )
+    session_id = _start(fake, "series", "s1")
+    assert hung.wait(WAIT)
+    chosen = _until(lambda: _read(session_id)["candidates"])[0]
+
+    outcome = interactive.grab_candidate(fake.ctx, session_id=session_id, candidate_id=chosen["candidate_id"], **OWNER)
+
+    assert outcome["status"] == "submitted"
+    assert not release.is_set()
+    release.set()
+    fake.finish()
+    states = {item["candidate_id"]: item["state"] for item in _read(session_id)["candidates"]}
+    assert len(states) == 6
+    assert states.pop(chosen["candidate_id"]) == "submitted"
+    assert set(states.values()) == {"available"}
+
+
+@pytest.mark.parametrize("how", ["closed", "expired", "started again"])
+def test_a_series_search_nobody_waits_for_asks_no_further_provider(build, how):
+    fake = build({"Alpha": "alpha.test", "Beta": "beta.test"})
+    release, asked = threading.Event(), threading.Event()
+    fake.before_answer = lambda _host, _query: (asked.set(), release.wait(WAIT)) and None
+    session_id = _start(fake, "series", "s1")
+    assert asked.wait(WAIT)
+
+    if how == "closed":
+        interactive.stop_search(session_id=session_id, **OWNER)
+    elif how == "expired":
+        with fake.engine.begin() as conn:
+            conn.execute(interactive_search_sessions.update().values(expires_at="2020-01-01T00:00:00+00:00"))
+    else:
+        _start(fake, "series", "s1")
+    release.set()
+    fake.finish()
+
+    # The one in flight ends by itself.
+    assert len(fake.requests) == 1 + (6 if how == "started again" else 0)
+
+
+def test_closing_a_finished_review_keeps_it(build):
+    fake = build({"Alpha": "alpha.test"})
+    session_id = _start(fake, "series", "s1")
+    fake.finish()
+    interactive.stop_search(session_id=session_id, **OWNER)
+    assert _read(session_id)["state"] == "complete"
+
+
+def test_only_its_own_browser_can_stop_a_review(build):
+    fake = build({"Alpha": "alpha.test"})
+    session_id = _start(fake, "series", "s1")
+    with pytest.raises(InteractiveSearchAuthorizationError):
+        interactive.stop_search(session_id=session_id, actor="alice", browser_session="another")
+    fake.finish()
+    assert _read(session_id)["state"] == "complete"
+
+
+def test_two_series_searches_take_turns_for_each_issue(build):
+    """Between two issues of one search, each provider gets at most one issue of the other."""
+    fake = build({"Alpha": "alpha.test", "Beta": "beta.test"})
+    fake.before_answer = lambda _host, _query: time.sleep(0.01)
+    first = _start(fake, "series", "s1")
+    second = _start(fake, "series", "s1", owner={"actor": "bob", "browser_session": "other"})
+    fake.finish()
+
+    assert first != second
+    # Never Alpha, Alpha: a whole issue is asked before the other search has its turn.
+    assert [host for host, _query in fake.requests] == ["alpha.test", "beta.test"] * 6
+    assert set(fake.busiest.values()) == {1}
+
+
+def test_a_provider_that_fails_does_not_hide_the_others_of_a_series_search(build):
+    fake = build({"Limited": "limited.test", "Refusing": "refusing.test", "Good": "good.test"})
+
+    def before_answer(host, _query):
+        if host == "limited.test":
+            return _answer(429, **{"Retry-After": "600"})
+        if host == "refusing.test":
+            raise requests.exceptions.ConnectionError("connection refused")
+
+    fake.before_answer = before_answer
+    session_id = _start(fake, "series", "s1")
+    fake.finish()
+
+    found = _read(session_id)
+    assert found["state"] == "complete"
+    assert _providers(found) == ["Good"] * 3
+    assert {(item["provider"], item["code"]) for item in found["provider_failures"]} == {
+        ("Limited (newznab)", "rate_limited"),
+        ("Refusing", "connection_error"),
+    }
+    assert fake.asked() == {"limited.test": 1, "refusing.test": 1, "good.test": 3}
 
 
 def test_two_providers_with_one_name_are_asked_in_turn(build):

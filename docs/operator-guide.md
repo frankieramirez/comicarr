@@ -23,7 +23,9 @@ other providers return results.
 
 **Review missing** on a series page runs that same review across every eligible
 missing issue at once, and shows which of them each release would satisfy, so a
-single grab can close out more than one. Per-issue review is still there on the
+single grab can close out more than one. Results appear while the search goes on,
+which can take minutes. Comicarr picks out the best release when the search is
+done, and closing the review stops it. Per-issue review is still there on the
 series and story-arc issue rows.
 
 Selecting **Review grab** opens a final confirmation before Comicarr hands the

@@ -213,6 +213,25 @@ def poll_interactive_search(
         return JSONResponse(status_code=404, content={"detail": "Interactive search session not found"})
 
 
+@router.delete("/interactive/{session_id}", dependencies=[Depends(require_session)])
+def stop_interactive_search(
+    session_id: str,
+    request: Request,
+    username: str = Depends(require_session),
+):
+    """Stop asking providers for a review that was closed. A finished one is left alone."""
+
+    try:
+        interactive_search.stop_search(
+            session_id=session_id,
+            actor=username,
+            browser_session=_session_identity(request, username),
+        )
+    except InteractiveSearchAuthorizationError:
+        pass  # It is already gone, or not this browser's to stop.
+    return {"success": True}
+
+
 @router.post(
     "/interactive/{session_id}/candidates/{candidate_id}/grab",
     dependencies=[Depends(require_session)],

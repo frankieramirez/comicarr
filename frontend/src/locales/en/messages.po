@@ -639,6 +639,18 @@ msgstr "{done} of {total} providers complete"
 msgid "{done} of {total} providers complete · {provider}"
 msgstr "{done} of {total} providers complete · {provider}"
 
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "{done} of {total} searches done"
+msgstr "{done} of {total} searches done"
+
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "{done} of {total} searches done · asking {provider}"
+msgstr "{done} of {total} searches done · asking {provider}"
+
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "{done} searches done · {candidate_count} candidates"
+msgstr "{done} searches done · {candidate_count} candidates"
+
 #: src/lib/healthRows.ts
 #: src/lib/releaseState.ts
 msgid "{duration} ago"
@@ -9747,6 +9759,10 @@ msgstr "This search session expired before it finished. Start a new search, or s
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "This search session expired. Start a new search to get fresh results."
 msgstr "This search session expired. Start a new search to get fresh results."
+
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "This search session expired. These are the results found until then, but they can no longer be grabbed. Start a new search to get fresh results."
+msgstr "This search session expired. These are the results found until then, but they can no longer be grabbed. Start a new search to get fresh results."
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "This search session has expired, so its results can no longer be grabbed. Close this dialog and start a new search."

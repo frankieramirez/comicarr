@@ -640,6 +640,18 @@ msgstr "{done}/{total} 个提供方已完成"
 msgid "{done} of {total} providers complete · {provider}"
 msgstr "{done}/{total} 个提供方已完成 · {provider}"
 
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "{done} of {total} searches done"
+msgstr "已完成 {done}/{total} 次搜索"
+
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "{done} of {total} searches done · asking {provider}"
+msgstr "已完成 {done}/{total} 次搜索 · 正在查询 {provider}"
+
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "{done} searches done · {candidate_count} candidates"
+msgstr "已完成 {done} 次搜索 · {candidate_count} 个候选"
+
 #: src/lib/healthRows.ts
 #: src/lib/releaseState.ts
 msgid "{duration} ago"
@@ -9748,6 +9760,10 @@ msgstr "此搜索会话在完成前已过期。请开始新搜索，或改为搜
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "This search session expired. Start a new search to get fresh results."
 msgstr "此搜索会话已过期。开始新搜索以获取最新结果。"
+
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "This search session expired. These are the results found until then, but they can no longer be grabbed. Start a new search to get fresh results."
+msgstr "此搜索会话已过期。以下是过期前找到的结果，但已无法再抓取。请开始新的搜索以获取最新结果。"
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "This search session has expired, so its results can no longer be grabbed. Close this dialog and start a new search."

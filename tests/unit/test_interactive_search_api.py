@@ -24,7 +24,13 @@ from comicarr.app.core.tables import interactive_search_sessions, metadata
 from comicarr.app.search import interactive, progress
 from comicarr.app.search import service as search_service
 from comicarr.app.search.evaluation import ReleaseCandidateEvaluation
-from comicarr.app.search.interactive_sessions import create_session, read_server_candidate, read_session
+from comicarr.app.search.interactive_sessions import (
+    InteractiveSearchAuthorizationError,
+    InteractiveSearchExpired,
+    create_session,
+    read_server_candidate,
+    read_session,
+)
 from comicarr.app.search.providers import ProviderCandidate
 from comicarr.app.search.router import router
 
@@ -186,6 +192,23 @@ def test_poll_endpoint_never_exposes_private_reconstruction(api_client, monkeypa
 
     assert response.status_code == 200
     assert "reconstruction" not in response.text
+
+
+@pytest.mark.parametrize("error", [None, InteractiveSearchAuthorizationError, InteractiveSearchExpired])
+def test_stop_endpoint_binds_the_owner_and_never_fails_on_a_gone_session(api_client, monkeypatch, error):
+    captured = {}
+
+    def stop(**kwargs):
+        captured.update(kwargs)
+        if error:
+            raise error("gone")
+
+    monkeypatch.setattr(interactive, "stop_search", stop)
+
+    response = api_client.delete("/api/search/interactive/opaque")
+
+    assert response.status_code == 200
+    assert captured == {"session_id": "opaque", "actor": "alice", "browser_session": "browser-cookie"}
 
 
 def test_grab_endpoint_binds_owner_and_explicit_override(api_client, monkeypatch):
@@ -1144,7 +1167,6 @@ def test_series_worker_scales_the_blocked_provider_offset_across_targets(engine,
             "provider_item_id": "item-%s" % kwargs["issueid"],
         }
         kwargs["evaluator"].evaluations.extend([evaluation])
-        progress.report_provider_complete("DDL(GetComics)")
         reported.append(
             read_session(
                 engine,
@@ -1178,8 +1200,8 @@ def test_series_worker_scales_the_blocked_provider_offset_across_targets(engine,
         browser_session="browser-cookie",
     )
     # One blocked provider over two targets occupies two of the four slots, so
-    # the first target finishing reports 1 + 2 and not the unscaled 1 + 1.
-    assert reported == [3, 4]
+    # the second search starts at 1 + 2 and not the unscaled 1 + 1.
+    assert reported == [2, 3]
     assert result["state"] == "complete"
     assert result["progress"]["provider_total"] == provider_total
     assert result["progress"]["provider_completed"] == provider_total
@@ -1234,7 +1256,6 @@ def test_series_worker_marks_the_session_failed_when_every_target_fails(engine, 
     assert result["candidates"] == []
     assert [failure["code"] for failure in result["provider_failures"]] == [
         "temporarily_blocked",
-        "collection_failed",
         "collection_failed",
     ]
     # No provider ever completed, so only the blocked provider slots count.

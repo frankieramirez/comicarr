@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/sheet";
 import {
   isInteractiveSessionExpired,
+  isInteractiveSessionGone,
   useGrabInteractiveCandidate,
   useInteractiveSearch,
 } from "@/hooks/useInteractiveSearch";
@@ -394,6 +395,9 @@ function ConfirmationDialog({
   );
 }
 
+/** The p-4 of the scrolling results, in pixels. */
+const LIST_PADDING = 16;
+
 interface HeldRow {
   row: Element;
   top: number;
@@ -401,29 +405,58 @@ interface HeldRow {
 
 /**
  * The scrolling results. A provider that answers late can add rows above the
- * ones already shown, so the row under the pointer, or the focused one, is
- * scrolled back to where it was.
+ * ones already shown, and a pack moves up when it covers one more issue. The
+ * row under the pointer, the focused one, or else the first one in a scrolled
+ * list stays where it was. Where the list is too short to scroll that far,
+ * empty room fills the difference until the pointer leaves.
  */
 class SteadyResults extends Component<{ children: ReactNode }> {
   root = createRef<HTMLDivElement>();
 
   getSnapshotBeforeUpdate(): HeldRow | null {
-    const row =
-      this.root.current?.querySelector("button:hover") ??
-      this.root.current?.querySelector("button:focus");
+    const root = this.root.current;
+    if (!root) return null;
+    const view = root.getBoundingClientRect();
+    const inView = (row: Element | null) => {
+      const place = row?.getBoundingClientRect();
+      return place && place.bottom >= view.top && place.top <= view.bottom;
+    };
+    const used =
+      root.querySelector("button:hover") ?? root.querySelector("button:focus");
+    const rows = root.scrollTop > 0 ? root.querySelectorAll("button") : [];
+    const row = [used, ...rows].find(inView) ?? used;
     return row ? { row, top: row.getBoundingClientRect().top } : null;
   }
 
   componentDidUpdate(_props: unknown, _state: unknown, held: HeldRow | null) {
     const root = this.root.current;
-    if (!root || !held || !root.contains(held.row)) return;
-    root.scrollTop += held.row.getBoundingClientRect().top - held.top;
+    if (!root) return;
+    this.clearRoom();
+    if (!held || !root.contains(held.row)) return;
+    const wanted =
+      root.scrollTop + held.row.getBoundingClientRect().top - held.top;
+    root.scrollTop = wanted;
+    const missing = wanted - root.scrollTop;
+    if (missing <= -1) {
+      root.style.paddingTop = `${LIST_PADDING - missing}px`;
+    } else if (missing >= 1) {
+      const end = root.lastElementChild?.getBoundingClientRect().bottom ?? 0;
+      const unused = root.getBoundingClientRect().bottom - LIST_PADDING - end;
+      root.style.paddingBottom = `${LIST_PADDING + Math.max(0, unused) + missing}px`;
+      root.scrollTop = wanted;
+    }
   }
+
+  clearRoom = () => {
+    this.root.current?.style.removeProperty("padding-top");
+    this.root.current?.style.removeProperty("padding-bottom");
+  };
 
   render() {
     return (
       <div
         ref={this.root}
+        onPointerLeave={this.clearRoom}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 [overflow-anchor:none]"
       >
         {this.props.children}
@@ -448,24 +481,40 @@ export function ReleaseReviewSheet({
   const [confirmation, setConfirmation] =
     useState<InteractiveReleaseCandidate | null>(null);
 
+  const isSeries = issue?.scope === "series";
+  // A later issue can bring a better release, so nothing is chosen for the
+  // person until a series search is done.
+  const suggested =
+    isSeries && data?.state !== "complete"
+      ? undefined
+      : (candidates.find((candidate) => candidate.state === "available") ??
+        candidates[0]);
   const selected =
     candidates.find((candidate) => candidate.candidate_id === selectedId) ??
-    candidates.find((candidate) => candidate.state === "available") ??
-    candidates[0] ??
+    suggested ??
     null;
   // Later results can sort above this one: keep the choice that is on screen.
   if (selected?.state === "available" && selected.candidate_id !== selectedId) {
     setSelectedId(selected.candidate_id);
   }
   const expired = isInteractiveSessionExpired(session.error);
+  const gone = isInteractiveSessionGone(session.error);
   const active =
-    !expired &&
+    !gone &&
     (startPending || data?.state === "queued" || data?.state === "running");
   const displayError = startError ?? session.error;
   const canGrab = Boolean(
+    !gone &&
     selected &&
     selected.state === "available" &&
     (selected.verdict.accepted || selected.verdict.overrideable),
+  );
+
+  const ended = expired || Boolean(displayError);
+  const empty = candidates.length === 0;
+  const endedClass = cn(
+    "grid place-items-center text-center",
+    empty ? "min-h-52" : "mb-4",
   );
 
   return (
@@ -482,7 +531,7 @@ export function ReleaseReviewSheet({
               <Trans>Review releases</Trans>
             </SheetTitle>
             <SheetDescription>
-              {issue?.scope === "series"
+              {isSeries
                 ? t`Choose a release for this series. A pack can cover several missing issues at once. Nothing downloads until you confirm.`
                 : t`Choose one result for this issue. Nothing downloads until you confirm.`}
             </SheetDescription>
@@ -519,13 +568,19 @@ export function ReleaseReviewSheet({
               : expired
                 ? t`Search session expired`
                 : active && data
-                  ? data.progress.current_provider
-                    ? t`${ph({ done: data.progress.provider_completed })} of ${ph({ total: data.progress.provider_total })} providers complete · ${ph({ provider: data.progress.current_provider })}`
-                    : t`${ph({ done: data.progress.provider_completed })} of ${ph({ total: data.progress.provider_total })} providers complete`
+                  ? isSeries
+                    ? data.progress.current_provider
+                      ? t`${ph({ done: data.progress.provider_completed })} of ${ph({ total: data.progress.provider_total })} searches done · asking ${ph({ provider: data.progress.current_provider })}`
+                      : t`${ph({ done: data.progress.provider_completed })} of ${ph({ total: data.progress.provider_total })} searches done`
+                    : data.progress.current_provider
+                      ? t`${ph({ done: data.progress.provider_completed })} of ${ph({ total: data.progress.provider_total })} providers complete · ${ph({ provider: data.progress.current_provider })}`
+                      : t`${ph({ done: data.progress.provider_completed })} of ${ph({ total: data.progress.provider_total })} providers complete`
                   : data?.state === "failed"
                     ? t`Provider search stopped before completion`
                     : data
-                      ? t`${ph({ provider_completed: data.progress.provider_completed })} providers checked · ${ph({ candidate_count: data.candidate_count })} candidates`
+                      ? isSeries
+                        ? t`${ph({ done: data.progress.provider_completed })} searches done · ${ph({ candidate_count: data.candidate_count })} candidates`
+                        : t`${ph({ provider_completed: data.progress.provider_completed })} providers checked · ${ph({ candidate_count: data.candidate_count })} candidates`
                       : displayError
                         ? t`Provider search could not start`
                         : t`Preparing search…`}
@@ -533,7 +588,7 @@ export function ReleaseReviewSheet({
 
           <SteadyResults>
             {expired ? (
-              <div className="grid min-h-52 place-items-center text-center">
+              <div className={endedClass}>
                 <div className="max-w-sm">
                   <TimerOff
                     className="mx-auto size-6 text-muted-foreground"
@@ -546,9 +601,11 @@ export function ReleaseReviewSheet({
                     role="alert"
                     className="mt-1 text-sm text-muted-foreground"
                   >
-                    {issue?.scope === "series"
-                      ? t`This search session expired before it finished. Start a new search, or search for a single issue instead — it completes faster.`
-                      : t`This search session expired. Start a new search to get fresh results.`}
+                    {!empty
+                      ? t`This search session expired. These are the results found until then, but they can no longer be grabbed. Start a new search to get fresh results.`
+                      : isSeries
+                        ? t`This search session expired before it finished. Start a new search, or search for a single issue instead — it completes faster.`
+                        : t`This search session expired. Start a new search to get fresh results.`}
                   </p>
                   <Button className="mt-4" variant="outline" onClick={onRetry}>
                     <RefreshCw /> <Trans>Start a new search</Trans>
@@ -556,7 +613,7 @@ export function ReleaseReviewSheet({
                 </div>
               </div>
             ) : displayError ? (
-              <div className="grid min-h-52 place-items-center text-center">
+              <div className={endedClass}>
                 <div className="max-w-sm">
                   <TriangleAlert
                     className="mx-auto size-6 text-status-error"
@@ -576,7 +633,8 @@ export function ReleaseReviewSheet({
                   </Button>
                 </div>
               </div>
-            ) : candidates.length === 0 && active ? (
+            ) : null}
+            {empty && ended ? null : empty && active ? (
               <div className="space-y-2" aria-label={t`Searching providers`}>
                 {[0, 1, 2].map((item) => (
                   <div
@@ -585,7 +643,7 @@ export function ReleaseReviewSheet({
                   />
                 ))}
               </div>
-            ) : candidates.length === 0 ? (
+            ) : empty ? (
               <div className="grid min-h-52 place-items-center text-center">
                 <div className="max-w-sm">
                   <SearchX
@@ -704,7 +762,7 @@ export function ReleaseReviewSheet({
                 ? t`Review override`
                 : t`Review grab`}
             </Button>
-            {selected && !canGrab ? (
+            {selected && !gone && !canGrab ? (
               <p className="mt-2 text-xs text-muted-foreground">
                 <Trans>
                   This candidate cannot be grabbed. Select a ready or
