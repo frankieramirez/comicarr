@@ -54,6 +54,30 @@ describe("settings configuration", () => {
     });
   });
 
+  it("makes the browser ask before unsaved settings are lost", async () => {
+    server.use(
+      http.get("/api/config", () => HttpResponse.json({ rename_files: true })),
+    );
+    const leaves = () =>
+      window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    render(createElement(SettingsPage), {
+      route: "/settings?section=media",
+      useMemoryRouter: true,
+    });
+
+    const rename = await screen.findByRole("checkbox", {
+      name: /^Rename downloaded files\b/,
+    });
+    await waitFor(() =>
+      expect((rename as HTMLInputElement).checked).toBe(true),
+    );
+    expect(leaves()).toBe(true);
+    await userEvent.click(rename);
+    expect(leaves()).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(leaves()).toBe(true);
+  });
+
   it("asks what happens to the files when an import folder is set for the first time", async () => {
     let saved: unknown = null;
     server.use(
@@ -440,6 +464,7 @@ describe("settings configuration", () => {
         nzb_downloader: 3,
         torrent_downloader: 5,
         enable_torrents: true,
+        enable_torrent_search: true,
       }),
     );
   });

@@ -140,7 +140,7 @@ def _decide(release_key, client_gave_up):
         or journal.is_synthetic_oneoff(issue_id)
     ):
         return ask
-    if _nothing_arrives():
+    if nothing_arrives():
         logger.warn(
             "[NEXT-RELEASE] The last %s Usenet downloads all failed, so Comicarr does not search again for %s. "
             "Check the download client and its Usenet provider." % (_OUTAGE_FAILURES, release_key)
@@ -176,9 +176,29 @@ def _decide(release_key, client_gave_up):
     return failed_mod.FAIL_REASON_NEXT_RELEASE, {**issue, "release": str(name)}
 
 
-def _nothing_arrives():
+def nothing_arrives():
     """True while a bad Usenet provider or a full disk fails every download: another release would fail too."""
     return _outage_began() is not None
+
+
+def only_usenet_failures():
+    """``nothing_arrives``, also when failed downloads are not replaced: then only the journal has them.
+
+    That is so with failed-download handling on, or with the search for another release off.
+    """
+    row = pipeline_journal.c
+    dates = db.select_all(
+        select(row.updated_date)
+        .where(
+            row.stage == journal.FAILED,
+            row.downloader_type.in_(_USENET),
+            row.updated_date.between(_ago(_OUTAGE_WINDOW), _ago()),
+        )
+        .order_by(row.updated_date.desc())
+        .limit(_OUTAGE_FAILURES)
+    )
+    in_a_row = len(dates) == _OUTAGE_FAILURES and not _usenet_arrived_since(dates[-1]["updated_date"])
+    return in_a_row or nothing_arrives()
 
 
 def _outage_began():

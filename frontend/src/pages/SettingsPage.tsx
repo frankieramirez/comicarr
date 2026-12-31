@@ -14,6 +14,7 @@ import { hostKey } from "@/lib/downloadClients";
 import { AiTab } from "@/components/settings/AiTab";
 import { AgentsTab } from "@/components/settings/AgentsTab";
 import { NotificationsTab } from "@/components/settings/NotificationsTab";
+import MovedLibraryNotice from "@/components/settings/MovedLibraryNotice";
 import { MediaManagementTab } from "@/components/settings/MediaManagementTab";
 import { AcquisitionHealthTab } from "@/components/settings/AcquisitionHealthTab";
 import { AboutTab } from "@/components/settings/AboutTab";
@@ -145,15 +146,6 @@ export default function SettingsPage() {
     null,
   );
   useEffect(() => {
-    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!providerDirty) return;
-      event.preventDefault();
-    };
-    window.addEventListener("beforeunload", warnBeforeUnload);
-    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [providerDirty]);
-
-  useEffect(() => {
     if (!providerDirty) return;
     const confirmNavigation = (event: MouseEvent) => {
       if (
@@ -206,6 +198,15 @@ export default function SettingsPage() {
     () => JSON.stringify(formData) !== JSON.stringify(originalData),
     [formData, originalData],
   );
+
+  useEffect(() => {
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!providerDirty && !isDirty) return;
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
+  }, [providerDirty, isDirty]);
 
   // A new import folder asks what to do with its files. The setting is off by
   // default, and a drop folder that files nothing surprises people.
@@ -482,6 +483,7 @@ export default function SettingsPage() {
               />
             )}
             {section === "acquisition" && <AcquisitionHealthTab />}
+            {section === "media" && <MovedLibraryNotice place="settings" />}
             {section === "media" && (
               <MediaManagementTab
                 {...tabProps}

@@ -26,6 +26,7 @@ from comicarr.app.common import placement, series_kind
 from comicarr.app.common.library_roots import configured_library_roots, is_strict_library_descendant
 from comicarr.app.core import logger, runtime
 from comicarr.app.imports import finalization as import_finalization
+from comicarr.app.library.presence import library_is_missing
 from comicarr.app.series import queries as series_queries
 
 
@@ -240,6 +241,11 @@ def _holding_folders(held, target, candidates):
 
 
 def _prepare_folder(target):
+    if library_is_missing(target):
+        raise SeriesLocationError(
+            "The library folder looks empty. Is its disk connected? "
+            "If it is empty on purpose, put any file or folder in it and try again."
+        )
     try:
         os.makedirs(target, exist_ok=True)
     except OSError as e:
@@ -367,7 +373,7 @@ def change_series_location(ctx, comic_id, folder, *, move_files=False):
 
     with _library_writes_paused():
         series = series_queries.get_series_location(comic_id)
-        if (series.get("Status") or "") == "Loading":
+        if series_queries.is_refreshing(comic_id, series.get("Status")):
             raise SeriesLocationError("This Series is refreshing. Try again when it finishes.", status=409)
 
         previous = series.get("ComicLocation")

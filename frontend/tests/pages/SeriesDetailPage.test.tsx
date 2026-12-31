@@ -1352,7 +1352,7 @@ describe("SeriesDetailPage", () => {
     ).toBeTruthy();
     expect(
       screen.getByText(
-        "The configured download directory does not exist on the server. Check the path and any container mounts.",
+        "Comicarr cannot read the download folder, or none is set. Check it in Download client settings, along with any container mounts.",
       ),
     ).toBeTruthy();
     expect(screen.getByText("path_not_ready")).toBeTruthy();

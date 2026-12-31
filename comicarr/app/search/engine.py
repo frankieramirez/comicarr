@@ -533,6 +533,7 @@ def _search_init(
 
     provider_list = provider_order(initial_run=True, comic_id=ComicID)
     if content_type == "manga":
+        filesafe = None  # manga_query() writes these titles plainly.
         provider_list = _providers_without_ddl(provider_list)
     findit = {}
     findit["status"] = False
@@ -684,7 +685,8 @@ def _search_init(
         if searchmode not in search_modes_used:
             search_modes_used.append(searchmode)
         if searchmode == "rss":
-            altnames = gen_altnames(ComicName, AlternateSearch, filesafe, smode)
+            # Stored entries are looked up by the name of the series, whatever is asked here.
+            altnames = gen_altnames(ComicName, AlternateSearch, None, smode)
         elif unfiltered_pass_active():
             altnames = [
                 {
@@ -882,6 +884,12 @@ def _search_init(
                         # A volume or chapter query is the same on every
                         # padding pass; it already ran on this provider's first.
                         continue
+                    if xx.get("plain_spelling") and (
+                        tmp_cmloopit != (1 if chktpb else cmloopit) or "DDL" in str(prov_label)
+                    ):
+                        # Asked once for each indexer: with the "001" of an issue, without a number
+                        # for a collected edition. GetComics writes titles in full.
+                        continue
                     of_title = {**manga_volume_terms, **manga_chapter_terms}.get(xx["ComicName"], xx["ComicName"])
                     if content_type == "manga" and _skip_on_usenet(of_title, ComicName, current_prov):
                         logger.fdebug("[SEARCH-MANGA] Not searching usenet for non-Latin title %s" % xx["ComicName"])
@@ -996,9 +1004,17 @@ def _search_init(
 
     unshared_from = None
     if findit["status"] is False:
-        # The number is the indexer's and may be old, so these come last instead of never.
+        # The seeders are the indexer's number and may be old, and many Usenet servers keep old posts. So last, not never.
         for matches, info in evaluator.take_unshared():
-            logger.info("[%s] Nothing else found. Trying a torrent without seeders." % info["nzbprov"])
+            if info["provider_stat"]["type"] == "newznab" and next_release.only_usenet_failures():
+                # The server may not reach back this far. The issue stays Wanted.
+                logger.info(
+                    "[%s] A post that may be old waits: the last Usenet downloads all failed." % info["nzbprov"]
+                )
+                continue
+            logger.info(
+                "[%s] Nothing else found. Trying a torrent without seeders or a post that may be old." % info["nzbprov"]
+            )
             verification(matches, info)
             if info["foundc"]["status"] is True:
                 findit, unshared_from = info["foundc"], info["nzbprov"]
@@ -1307,7 +1323,9 @@ def NZB_SEARCH(
     # '#' joins the strip list because it is not merely awkward in a query, it
     # TERMINATES the URL: everything after it is the fragment, so the apikey and
     # every later parameter appended below never reach the provider.
-    cm = re.sub(r"[\&\:\?\,\#]", "", str(cm))
+    # The rest is what a release name may leave out. It becomes a space, so "MI:13"
+    # and "B&W" stay the two words that an indexer reads in them.
+    cm = re.sub(r'[&:?,#!"]', " ", str(cm)).rstrip()
     cm = re.sub(r"\s+", " ", cm)
     cm = re.sub(" ", "%20", str(cm))
     cm = re.sub("'", "%27", str(cm))
@@ -1370,7 +1388,9 @@ def NZB_SEARCH(
 
     is_info = {
         # A chapter query ("<series> c023") is judged like a query for the plain name.
-        "ComicName": (manga_chapter_terms or {}).get(ComicName, ComicName),
+        # The plain spelling of a title is only a query too.
+        "ComicName": (manga_chapter_terms or {}).get(ComicName, unaltered_ComicName or ComicName),
+        "plain_spelling": bool(unaltered_ComicName) and unaltered_ComicName != ComicName,
         "manga_match_name": manga_match_name,
         "manga_chapter_target": bool(manga_chapter_terms),
         "manga_names": tuple((manga_volume_terms or {}).values()),
@@ -1565,7 +1585,7 @@ def NZB_SEARCH(
                         prowlarr_protocol = prowlarr.USENET
 
                     if (
-                        runtime.current().config.USENET_RETENTION is not None
+                        runtime.current().config.USENET_RETENTION
                         and provider_stat["type"] != "torznab"
                         and prowlarr_protocol is None
                     ):
@@ -1902,6 +1922,8 @@ def verification(verified_matches, is_info):
                 elif searchresult == "link-fail":
                     # The release's own link is dead. The next one may be fine, unless the indexer itself is broken.
                     is_info["foundc"]["status"] = False
+                    if is_info["RSS"] == "yes":
+                        rsscheck.rest_dead_link(verified["entry"]["link"])
                     dead_links += 1
                     if dead_links == _DEAD_LINKS:
                         return is_info
@@ -1940,6 +1962,10 @@ def verification(verified_matches, is_info):
                 except NameError:
                     logger.fdebug("Did not find issueid_info")
 
+                pack_ids = [str(isid["issueid"]) for isid in issinfo["issues"]]
+                unasked = set()
+                if is_info["smode"] == "want" and str(is_info["IssueID"]) in pack_ids:
+                    unasked = snatch_record.not_wanted(pack_ids) - {str(is_info["IssueID"])}
                 for isid in issinfo["issues"]:
                     snatch_record.nzblog(
                         isid["issueid"],
@@ -1951,6 +1977,9 @@ def verification(verified_matches, is_info):
                         prov=is_info["nzbprov"],
                         oneoff=is_info["oneoff"],
                     )
+                    if str(isid["issueid"]) in unasked:
+                        # It comes along. If it does not, it is not Wanted either.
+                        continue
                     snatch_record.foundsearch(
                         is_info["ComicID"],
                         isid["issueid"],
@@ -2622,11 +2651,10 @@ def searchforissue(
                             continue
                         else:
                             if not [x for x in rss_queue if result["IssueID"] == x[8]]:
-                                sqlquery_name = re.sub(r"[\:\-]", "%", comic["ComicName"]).strip()
                                 rss_queue.append(
                                     (
                                         comic["ComicName"],
-                                        sqlquery_name,
+                                        rsscheck.name_pattern(comic["ComicName"]),
                                         result["Issue_Number"],
                                         ComicYear,
                                         SeriesYear,
@@ -3401,6 +3429,22 @@ def searcher(
     # Interactive Search may still take it: that is somebody's own choice.
     if not comicinfo[0].get("manual_grab") and grabs.was_stopped(journal_issueid, tmpprov, nzbid, nzbname):
         logger.info("[%s] Skipping %s: its download was stopped under Activity." % (tmpprov, nzbname))
+        return "downloadchk-fail"
+
+    # A blackhole name says nothing about the release, and a repaired post at GetComics keeps its title.
+    named = not ("DDL" in nzbprov or runtime.current().use_blackhole)
+    if not comicinfo[0].get("manual_grab") and grabs.was_refused(
+        journal_issueid, tmpprov, nzbid, nzbname if named else None
+    ):
+        logger.info("[%s] Skipping %s: what it held did not fit the issue." % (tmpprov, nzbname))
+        return "downloadchk-fail"
+
+    if (
+        comicinfo[0]["pack"] is True
+        and not comicinfo[0].get("manual_grab")
+        and grabs.pack_rests(journal_issueid, tmpprov, nzbid, nzbname, comicinfo[0].get("pack_numbers"))
+    ):
+        logger.info("[%s] Skipping %s: this pack failed, was stopped or lacks issues." % (tmpprov, nzbname))
         return "downloadchk-fail"
 
     if (
@@ -4200,6 +4244,18 @@ def _send_snatch(sent_to, comicname, comyear, IssueNumber, nzbprov, pack):
                 prov=nzbprov,
             ),
         )
+    if runtime.current().config.MATTERMOST_ENABLED and runtime.current().config.MATTERMOST_ONSNATCH:
+        logger.info("Sending Mattermost notification")
+        notifiers.attempt(
+            "Mattermost",
+            lambda: notifiers.MATTERMOST().notify(
+                "Snatched",
+                snline,
+                snatched_nzb=snatched_name,
+                sent_to=sent_to,
+                prov=nzbprov,
+            ),
+        )
     if runtime.current().config.DISCORD_ENABLED and runtime.current().config.DISCORD_ONSNATCH:
         logger.info("Sending Discord notification")
         notifiers.attempt(
@@ -4405,17 +4461,22 @@ def search_the_matrix(scarios):
     )
 
 
-def gen_altnames(ComicName, AlternateSearch, filesafe, smode):
-    if filesafe:
-        if filesafe != ComicName and smode != "want_ann":
-            logger.fdebug(
-                "[SEARCH] Special Characters exist within Series Title. Enabling search-safe Name : %s" % filesafe
-            )
-            if AlternateSearch is None or AlternateSearch == "None":
-                AlternateSearch = filesafe
-            else:
-                AlternateSearch += "##" + filesafe
+def _plain_spelling(title):
+    """``title`` as release names without its signs write it, or None when the usual query finds those too.
 
+    "Worlds Finest" for "World's Finest". An indexer lists the titles that have
+    every word asked for, so each spelling finds only its own releases.
+    """
+    plain = re.sub(r"\s+", " ", common_strings.filesafe(title)).strip()
+    if list(filter(str.isalnum, plain)) != list(filter(str.isalnum, title)):
+        # Another letter makes another title: the import refuses "Asterix" for "Ast\u00e9rix".
+        return None
+    if re.findall(r"\w+", plain) == re.findall(r"\w+", title):
+        return None
+    return plain
+
+
+def gen_altnames(ComicName, AlternateSearch, filesafe, smode):
     if smode == "want_ann":
         logger.fdebug("Annual/Special issue search detected. Appending to issue #")
 
@@ -4430,7 +4491,6 @@ def gen_altnames(ComicName, AlternateSearch, filesafe, smode):
 
     searchlist = []
     Altname = None
-    ignore_previous = False
     logger.fdebug("AlternateSearch: %s" % AlternateSearch)
     if AlternateSearch is not None and AlternateSearch != "None":
         altpriority = AlternateSearch.find("!!")
@@ -4445,15 +4505,13 @@ def gen_altnames(ComicName, AlternateSearch, filesafe, smode):
             logger.fdebug("Altname: %s" % Altname)
             if common_strings.filesafe(Altname).lower() == common_strings.filesafe(ComicName).lower():
                 logger.fdebug("Alternate search pattern is an exact match to previous query. Not recreating")
-                ignore_previous = True
             else:
                 logger.fdebug(
                     "Alternate Search Priority enabled. Using %s before %s during queries" % (Altname, ComicName)
                 )
                 searchlist.append({"ComicName": Altname, "unaltered_ComicName": Altname})
 
-    if ignore_previous is False:
-        searchlist.append({"ComicName": ComicName, "unaltered_ComicName": ComicName})
+    searchlist.append({"ComicName": ComicName, "unaltered_ComicName": ComicName})
 
     if AlternateSearch is not None and AlternateSearch != "None":
         chkthealt = list(filter(None, re.split(r"[\!\!]+|[\#\#]+", AlternateSearch)))
@@ -4464,6 +4522,10 @@ def gen_altnames(ComicName, AlternateSearch, filesafe, smode):
             if Altname != AS_Alternate:
                 logger.fdebug("Alternate Search pattern detected...re-adjusting to : %s" % AS_Alternate)
                 searchlist.append({"ComicName": AS_Alternate, "unaltered_ComicName": AS_Alternate})
+
+    plain = _plain_spelling(ComicName) if filesafe and smode != "want_ann" else None
+    if plain and plain.lower() not in [entry["ComicName"].lower() for entry in searchlist]:
+        searchlist.append({"ComicName": plain, "unaltered_ComicName": ComicName, "plain_spelling": True})
 
     logger.fdebug("searchlist: %s" % (searchlist,))
     return searchlist

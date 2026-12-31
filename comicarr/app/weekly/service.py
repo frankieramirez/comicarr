@@ -29,11 +29,16 @@ from comicarr.app.weekly import queries as weekly_queries
 WEEKS_AHEAD = 4
 WEEKS_BEHIND = 52
 FETCH_RETRY_SECONDS = 15 * 60
+# A saved week that has not begun is read again when it is older than this: publishers go on announcing.
+FUTURE_WEEK_SECONDS = 6 * 60 * 60
+FUTURE_WEEK_TIMEOUT = 60
 
 _FETCH_LOCK = threading.Lock()
 _FETCH_ATTEMPTS: dict[tuple[str, str], float] = {}
 # Why each unfilled week is empty: the sources tried and their reason codes.
 _WEEK_ATTEMPTS: dict[tuple[str, str], list[dict]] = {}
+_REREAD_LOCK = threading.Lock()
+_REREADS: dict[tuple[str, str], threading.Thread] = {}
 
 
 WEEK_RANGE_MESSAGE = "Pick a week and year from %s weeks back to %s weeks ahead." % (WEEKS_BEHIND, WEEKS_AHEAD)
@@ -143,6 +148,49 @@ def _ensure_week(window):
         logger.info("[PULL-LIST] Fetching the pull list for week %s, %s on demand" % (week, year))
         source = _fetch_week(week, year, window["start"])
     return "fetched" if source else "unavailable"
+
+
+def _reread_future_week(window):
+    """Read a saved week that has not begun again when it is due; return whether that is going on.
+
+    The scheduled job reads this week and the last one only, so a future week kept the releases
+    that were known when someone first opened it. Only Walksoftly is asked: the backup sources
+    know few future releases.
+    """
+    from comicarr.app.core import runtime
+    from comicarr.app.weekly import locg
+
+    workers = runtime.current().background_workers
+    week, year = key = window["week"], window["year"]
+    current = datetime.date.fromisoformat(window["start"]) - datetime.timedelta(weeks=window["offset"])
+    this_week = tuple(int(value) for value in reversed(_week_key(current)))
+
+    def store(pull, *_week):
+        # Shutdown waits for this write, but not for Walksoftly.
+        workers.start(locg.update_week, args=(pull, week, year, this_week), name="FUTURE-WEEK-SAVE").join()
+
+    def read():
+        try:
+            locg.locg(weeknumber=week, year=year, store=store, timeout=FUTURE_WEEK_TIMEOUT)
+        except Exception as e:
+            logger.warn("[PULL-LIST] Reading week %s, %s again failed: %s" % (week, year, e))
+
+    with _REREAD_LOCK:
+        running = _REREADS.get(key)
+        if running is not None and running.is_alive():
+            return True
+        last = _FETCH_ATTEMPTS.get(key)
+        if last is not None and time.monotonic() - last < FUTURE_WEEK_SECONDS:
+            return False
+        if not weekly_queries.has_week(week, year):
+            return False
+        _FETCH_ATTEMPTS[key] = time.monotonic()
+        try:
+            _REREADS[key] = workers.start(read, name="FUTURE-WEEK", daemon=True, drain=False)
+        except RuntimeError as e:
+            logger.fdebug("[PULL-LIST] Week %s, %s is not read again: %s" % (week, year, e))
+            return False
+    return True
 
 
 def library_state(series, issue):
@@ -262,6 +310,8 @@ def get_week(week=None, year=None, today=None):
     manhwa and manhua from MangaUpdates.
     """
     window = week_window(week, year, today=today)
+    # Asked before the rows are read: the last answer with ``refreshing`` false has the new rows.
+    refreshing = window["offset"] > 0 and _reread_future_week(window)
     rows = weekly_queries.get_weekly_releases(window["week"], window["year"])
     if rows:
         source = "stored"
@@ -269,7 +319,7 @@ def get_week(week=None, year=None, today=None):
         source = _ensure_week(window)
         # Another caller may have filled the week, or a failed fetch stored some rows.
         rows = weekly_queries.get_weekly_releases(window["week"], window["year"]) or []
-    week = {**window, "source": source, "rows": _annotate(rows), "manga": _manga_week(window)}
+    week = {**window, "source": source, "refreshing": refreshing, "rows": _annotate(rows), "manga": _manga_week(window)}
     if source == "unavailable":
         week["pull_attempts"] = list(_WEEK_ATTEMPTS.get((window["week"], window["year"]), []))
     return week

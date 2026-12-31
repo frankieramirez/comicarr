@@ -37,6 +37,36 @@ from comicarr.app.metadata import comicinfo
 from comicarr.app.notifications import service as notifiers
 
 
+class NotTagged(str):
+    """An answer of ``run`` that is no path, with the reason Activity shows."""
+
+    def __new__(cls, answer, reason_code="metadata_write_failed", detail=None):
+        self = super().__new__(cls, answer)
+        self.reason_code = reason_code
+        self.detail = redact_sensitive_text(str(detail)) if detail else None
+        return self
+
+
+def record_untagged(answer, issueid, path):
+    """Show in Activity that an import left ``path`` untagged, and why. Never raises."""
+    try:
+        from comicarr.app.activity.producers import emit_tag_activity
+
+        why = answer if isinstance(answer, NotTagged) else NotTagged(str(answer))
+        if why.reason_code == "untaggable_format" and getattr(runtime.current().config, "CBR2CBZ_ONLY", False):
+            # Only a conversion was asked for, and there was nothing to convert.
+            return
+        emit_tag_activity(
+            "failed",
+            issueid=issueid,
+            reason_code=why.reason_code,
+            reason_detail=why.detail,
+            label=os.path.basename(path),
+        )
+    except Exception as e:
+        logger.fdebug("[ACTIVITY] tag.failed emit skipped: %s" % e)
+
+
 def current_file_mode(path):
     """Return path's permission bits, or None if they cannot be read.
 
@@ -217,6 +247,35 @@ def local_values(comversion, manga_volume, readingorder, agerating, module=""):
     return values
 
 
+def chapter_values(issueid):
+    """Number and Title of a chapter that ComicVine does not list, from its row in the library.
+
+    The other fields are left out because the library cannot tell them. Its date
+    is the day of the upload to MangaDex, and a series name that differs from
+    the one in the file name would make a reader show the untagged volumes and
+    chapters as a second series.
+    """
+    from sqlalchemy import select
+
+    from comicarr.app.core import db
+    from comicarr.app.core.tables import issues
+
+    try:
+        row = db.select_one(select(issues.c.ChapterNumber, issues.c.IssueName).where(issues.c.IssueID == issueid))
+    except Exception as e:
+        logger.fdebug("[META-TAGGER] Could not read chapter %s: %s" % (issueid, e))
+        return None
+    chapter = str(row["ChapterNumber"] or "").strip() if row else ""
+    # Readers take a number like "Extra" for 0.
+    if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", chapter):
+        return None
+    # One control character would make the whole ComicInfo.xml unreadable.
+    title = " ".join(re.sub(r"[\x00-\x1f\ufffe\uffff]", " ", row["IssueName"] or "").split())
+    if title in ("", "None", "Chapter %s" % chapter):
+        title = None
+    return {"Number": comicinfo.issue_number(chapter), "Title": title}
+
+
 def is_comicvine_id(issueid):
     """A ComicVine issue id is numeric; MangaDex ids such as ``md-csm-ch165`` are not.
 
@@ -307,8 +366,10 @@ def run(
     """Tag a copy of ``filename`` and return the tagged copy's path.
 
     Otherwise returns "fail" (not tagged, the original is untouched),
-    "corrupt" (the archive cannot be read) or "file not found||<name>" (the
-    file is not a comic archive). A .cbr comes back as a .cbz. With
+    "corrupt" (the archive is damaged) or "file not found||<name>" (the
+    file is no archive that can be told). Only "fail" lets a comic import go
+    on, so anything that does not speak against the file itself, such as a
+    PDF or a full disk, has to be "fail". A .cbr comes back as a .cbz. With
     ``manualmeta``, a file that keeps all its tags is not copied: ``filename``
     itself is returned.
     """
@@ -342,6 +403,9 @@ def run(
     new_filepath = None
     new_folder = None
     try:
+        if comicinfo.is_pdf_or_7z(filepath):
+            logger.info("%s %s is a PDF or 7-Zip file, which cannot hold tags. It stays untagged." % (module, filename))
+            return NotTagged("fail", "untaggable_format")
         new_folder = tempfile.mkdtemp(prefix="comicarr_", dir=runtime.current().config.CACHE_DIR)
         os.chmod(new_folder, 0o755)
         new_filepath = os.path.join(new_folder, filename)
@@ -359,7 +423,7 @@ def run(
             module,
         )
         tidyup(og_filepath, new_filepath, new_folder, manualmeta)
-        return "fail"
+        return NotTagged("fail", detail=e)
 
     styles = []
     if runtime.current().config.CBR2CBZ_ONLY:
@@ -380,6 +444,7 @@ def run(
     kind = comicinfo.archive_kind(filepath)
     if kind is None:
         logger.warn("%s Unable to read %s as a comic archive." % (module, filename))
+        tidyup(og_filepath, new_filepath, new_folder, manualmeta)
         return "file not found||%s" % filename
     if comicinfo.is_rar_named_cbz(filepath):
         # Converting it would replace the original under its own name.
@@ -387,17 +452,27 @@ def run(
         logger.warn("%s %s was not tagged. %s." % (module, filename, message))
         sendnotify("Error - %s." % message, filename, module)
         tidyup(og_filepath, new_filepath, new_folder, manualmeta)
-        return "fail"
+        return NotTagged("fail", "rar_named_cbz")
     if kind == "rar":
         try:
             filepath = comicinfo.rar_to_cbz(filepath)
-        except comicinfo.NotAComicArchive:
+        except comicinfo.NoPages:
             logger.warn("%s %s holds no images." % (module, filename))
-            return "file not found||%s" % filename
+            tidyup(og_filepath, new_filepath, new_folder, manualmeta)
+            return NotTagged("fail", "no_pages")
         except comicinfo.CorruptArchive as e:
             logger.warn("%s[CBR-TO-CBZ] %s could not be read: %s" % (module, filename, e))
             tidyup(og_filepath, new_filepath, new_folder, manualmeta)
-            return "corrupt"
+            return NotTagged("corrupt", "bad_archive")
+        except Exception as e:
+            logger.warn("%s[CBR-TO-CBZ] %s could not be converted: %s" % (module, filename, e))
+            sendnotify("Error - %s" % e, filename, module)
+            tidyup(og_filepath, new_filepath, new_folder, manualmeta)
+            if isinstance(e, comicinfo.rarfile.RarCannotExec):
+                return NotTagged("fail", "rar_not_unpacked")
+            if isinstance(e, comicinfo.PagesNotListed):
+                return NotTagged("fail", "bad_archive", e)
+            return NotTagged("fail", detail=e)
         logger.fdebug("%s[CBR-TO-CBZ] New filename: %s" % (module, filepath))
     elif filename.lower().endswith(".cbr"):
         logger.warn("%s file is not in a RAR format: %s" % (module, filename))
@@ -408,13 +483,23 @@ def run(
 
     try:
         comicinfo.check_archive(filepath)
+    except comicinfo.NoPages:
+        logger.warn("%s %s holds no images." % (module, filename))
+        tidyup(og_filepath, new_filepath, new_folder, manualmeta)
+        return NotTagged("fail", "no_pages")
     except comicinfo.NotAComicArchive:
         logger.warn("%s Unable to read %s as a comic archive." % (module, filename))
+        tidyup(og_filepath, new_filepath, new_folder, manualmeta)
         return "file not found||%s" % filename
     except comicinfo.CorruptArchive as e:
         logger.warn("%s %s could not be read: %s" % (module, filename, e))
         tidyup(og_filepath, new_filepath, new_folder, manualmeta)
-        return "corrupt"
+        return NotTagged("corrupt", "bad_archive")
+    except Exception as e:
+        logger.warn("%s %s could not be checked: %s" % (module, filename, e))
+        sendnotify("Error - %s" % e, filename, module)
+        tidyup(og_filepath, new_filepath, new_folder, manualmeta)
+        return NotTagged("fail", detail=e)
 
     try:
         cv_values = None
@@ -434,12 +519,13 @@ def run(
                 logger.warn("%s %s" % (module, message))
                 sendnotify("Error - %s" % message, filename, module)
                 tidyup(og_filepath, new_filepath, new_folder, manualmeta)
-                return "fail"
+                return NotTagged("fail", "comicvine_no_details")
             cv_values, cv_credits = comicinfo.comicvine_values(
                 issue, publisher=publisher, notes_format=runtime.current().config.CT_NOTES_FORMAT
             )
         elif issueid is not None and not is_comicvine_id(issueid):
             logger.fdebug("%s %s is not a ComicVine issue id -- tagging from local metadata." % (module, issueid))
+            cv_values = chapter_values(issueid)
 
         manga_volume = manga_volume_for_issue(issueid)
         values = local_values(comversion, manga_volume, readingorder, agerating, module)
@@ -462,7 +548,7 @@ def run(
         logger.warn("%s Error : %s" % (module, e))
         sendnotify("Error - %s" % e, filename, module)
         tidyup(og_filepath, new_filepath, new_folder, manualmeta)
-        return "fail"
+        return NotTagged("fail", detail=e)
 
     restore_tagged_file_mode(filepath, og_file_mode, module)
     return filepath

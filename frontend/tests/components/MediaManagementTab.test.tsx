@@ -194,3 +194,14 @@ describe("MediaManagementTab auto-import", () => {
     ).toBe("101");
   });
 });
+
+describe("MediaManagementTab offers only what works", () => {
+  it("has no switch and no file name variable that nothing reads", () => {
+    render(<MediaManagementTab config={{}} formData={{}} onChange={vi.fn()} />);
+
+    expect(screen.getByText(/^Pattern for issue files/).textContent).toBe(
+      "Pattern for issue files. Variables: $Series, $Issue, $Year",
+    );
+    expect(screen.queryByText("Create series folders")).toBeNull();
+  });
+});

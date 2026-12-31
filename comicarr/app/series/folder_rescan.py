@@ -26,6 +26,7 @@ from comicarr.app.common import series_kind
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues
 from comicarr.app.library import directories, filechecker, filers
+from comicarr.app.library.presence import library_is_missing
 from comicarr.app.series.bare_files import bare_files
 
 
@@ -87,6 +88,10 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False, files=None):
     from comicarr.app.acquisition.evidence import has_verified_library_file
     from comicarr.app.series.location import retained_locations
 
+    if archive is None and library_is_missing(rescan["ComicLocation"]):
+        # Its comics are not gone, only out of reach.
+        logger.warn("%s Not checking %s until its library is back" % (module, rescan["ComicName"]))
+        return
     retained = retained_locations(rescan)
 
     if rescan["AlternateSearch"] is not None:

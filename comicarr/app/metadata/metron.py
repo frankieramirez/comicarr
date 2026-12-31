@@ -28,16 +28,19 @@ import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from comicarr.app.core import logger, runtime
+from comicarr.app.core import logger, pacing, runtime
+from comicarr.app.metadata import metron_limit
 from comicarr.app.series.service import listLibrary
 
 _IMAGE_CACHE = OrderedDict()
 _IMAGE_CACHE_MAXSIZE = 1000
 _IMAGE_CACHE_LOCK = threading.Lock()
 
-# Metron allows 30 requests a minute and a cover takes at least one, so one search looks up
-# no more covers than a page of 20 always did. Covers already in the cache don't count.
-_BACKFILL_MAX_LOOKUPS = 20
+# A cover takes one of the 20 requests that Metron allows a minute, and the search took one.
+# Covers already in the cache don't count.
+_BACKFILL_MAX_LOOKUPS = 19 - metron_limit.RESERVE
+# Metron lists 100 issues for a request, and mokkari reads them all.
+_ISSUES_PER_REQUEST = 100
 
 METRON_ID_PREFIX = "metron-"
 
@@ -66,8 +69,10 @@ def get_cv_id(series_id):
         series_id: Metron series id, with or without the "metron-" prefix
 
     Returns:
-        str ComicVine volume id, or None if Metron has no mapping or the
-        lookup fails
+        str ComicVine volume id, or None if Metron has no mapping or is not set up
+
+    Raises:
+        MetronUnavailable: Metron did not answer; the text is for the person who asked
     """
     series_id = strip_metron_prefix(series_id)
 
@@ -77,10 +82,15 @@ def get_cv_id(series_id):
         return None
 
     try:
-        series = api.series(int(series_id))
+        series = metron_limit.ask(lambda: api.series(int(series_id)))
+    except metron_limit.MetronRefused as e:
+        logger.warn("[METRON] Could not look up series %s: %s" % (series_id, e))
+        raise
     except Exception as e:
         logger.error("[METRON] Failed to fetch series %s while resolving ComicVine id: %s" % (series_id, e))
-        return None
+        raise metron_limit.MetronUnavailable(
+            "Metron could not look up this series. Check the connection and your Metron login, then try again."
+        ) from e
 
     cv_id = getattr(series, "cv_id", None)
     if not cv_id:
@@ -110,7 +120,7 @@ def initialize_metron_api():
         return None
 
     try:
-        api = mokkari.api(username, password)
+        api = metron_limit.watch(mokkari.api(username, password))
         logger.info("[METRON] Metron API client initialized successfully")
         return api
     except Exception as e:
@@ -118,7 +128,9 @@ def initialize_metron_api():
         return None
 
 
-def search_series(name, mode="series", issue=None, limityear=None, limit=None, offset=None, sort=None, covers=True):
+def search_series(
+    name, mode="series", issue=None, limityear=None, limit=None, offset=None, sort=None, covers=True, patient=False
+):
     """
     Search for comic series using Metron API.
 
@@ -130,9 +142,11 @@ def search_series(name, mode="series", issue=None, limityear=None, limit=None, o
         offset: Offset for pagination
         sort: Sort order (year_desc, year_asc, issues_desc, issues_asc, name_asc, name_desc)
         covers: Whether to look up covers, which takes a request each
+        patient: Whether to wait for Metron's request limit, for work in the background
 
     Returns:
-        dict with 'results' list and 'pagination' metadata, or list for legacy mode
+        dict with 'results' list and 'pagination' metadata, or list for legacy mode.
+        The dict also has an 'error' for the person when Metron did not answer.
     """
     search_start_time = time.time()
     logger.info("[METRON] Starting search for: %s (limit=%s, offset=%s, sort=%s)" % (name, limit, offset, sort))
@@ -149,7 +163,8 @@ def search_series(name, mode="series", issue=None, limityear=None, limit=None, o
 
     try:
         # mokkari follows Metron's own pages, so this is every match; take our page out of it.
-        results_list = list(api.series_list({"name": name}))
+        ask = metron_limit.ask_in_background if patient else metron_limit.ask
+        results_list = list(ask(lambda: api.series_list({"name": name})))
         total_results = len(results_list)
         comiclist = []
 
@@ -256,16 +271,24 @@ def search_series(name, mode="series", issue=None, limityear=None, limit=None, o
 
         return result
 
+    except pacing.Stopping:
+        raise
     except Exception as e:
-        logger.error("[METRON] Search failed: %s" % e)
-        import traceback
+        if isinstance(e, metron_limit.MetronRefused):
+            error = str(e)
+            logger.warn("[METRON] Search failed: %s" % e)
+        else:
+            error = "Metron did not answer the search. Check the connection and your Metron login, then try again."
+            logger.error("[METRON] Search failed: %s" % e)
+            import traceback
 
-        logger.error("[METRON] Traceback: %s" % traceback.format_exc())
+            logger.error("[METRON] Traceback: %s" % traceback.format_exc())
 
         if limit is not None:
             return {
                 "results": [],
                 "pagination": {"total": 0, "limit": page_limit, "offset": page_offset, "returned": 0},
+                "error": error,
             }
         else:
             return []
@@ -285,7 +308,10 @@ def _backfill_images(comiclist):
         needs_image = [(idx, sid) for idx, sid in needs_image if sid not in skipped]
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        futures = {pool.submit(get_series_image, sid): idx for idx, sid in needs_image}
+        futures = {
+            pool.submit(get_series_image, sid, int(comiclist[idx]["issues"]) > _ISSUES_PER_REQUEST): idx
+            for idx, sid in needs_image
+        }
         for future in as_completed(futures):
             idx = futures[future]
             try:
@@ -305,15 +331,16 @@ def _cache_image(series_id, value):
             _IMAGE_CACHE.popitem(last=False)
 
 
-def get_series_image(series_id):
+def get_series_image(series_id, is_long=False):
     """
     Fetch cover image URL for a series by getting its first issue.
 
     Args:
         series_id: Metron series ID
+        is_long: The series has more issues than one request lists, so ask for its #1 only
 
     Returns:
-        Image URL string, or None if not available
+        Image URL string, or None if not available, or not now
     """
     with _IMAGE_CACHE_LOCK:
         if series_id in _IMAGE_CACHE:
@@ -327,7 +354,12 @@ def get_series_image(series_id):
         return None
 
     try:
-        issues = api.issues_list({"series_id": series_id, "page": 1})
+        query = {"series_id": series_id, "number": "1"} if is_long else {"series_id": series_id, "page": 1}
+        with metron_limit.spare() as is_free:
+            if not is_free:
+                logger.fdebug("[METRON] Leaving the cover of series %s for a later search" % series_id)
+                return None
+            issues = metron_limit.ask(lambda: api.issues_list(query))
         first_issue = next(iter(issues), None)
 
         if first_issue:
@@ -344,6 +376,5 @@ def get_series_image(series_id):
         return None
 
     except Exception as e:
-        logger.error("[METRON] Failed to fetch series image for %s: %s" % (series_id, e))
-        _cache_image(series_id, None)
+        logger.warn("[METRON] Failed to fetch series image for %s: %s" % (series_id, e))
         return None

@@ -343,15 +343,47 @@ def _copy_whole(source, destination):
     if not _swap_in(source, destination):
         return _copy(source, destination)
     # Only now, as some shares refuse this and the library has the file by then.
-    shutil.copymode(source, destination)
+    _keep_attributes(shutil.copymode, source, destination)
     return destination
 
 
 def _copy2_whole(source, destination):
     if not _swap_in(source, destination):
         return _copy2(source, destination)
-    shutil.copystat(source, destination)
+    _keep_attributes(shutil.copystat, source, destination)
     return destination
+
+
+def _keep_attributes(copy, source, destination):
+    """Give a complete copy the mode or times of its source. A share of another user refuses that."""
+    try:
+        copy(source, destination)
+    except PermissionError as e:
+        log.warning("[PLACEMENT] Unable to set the mode or times of %s: %s" % (destination, e))
+
+
+def _move_or_copy(source, destination):
+    """Move a file, or only copy it when it can't be removed. Returns whether it is still there.
+
+    A download that belongs to another user, or is mounted read-only, can be read
+    but not removed. The library has the comic then, so this is no failed import:
+    calling it one brought the same copy back at every scan.
+    """
+    complete = False
+
+    def copy(src, dst):
+        nonlocal complete
+        _copy2_whole(src, dst)
+        complete = True
+
+    try:
+        shutil.move(source, destination, copy_function=copy)
+    except OSError as e:
+        if not (complete and os.path.isfile(source) and os.path.isfile(destination)):
+            raise
+        log.warning("[PLACEMENT] %s is in the library, but %s can't be removed: %s" % (destination, source, e))
+        return True
+    return False
 
 
 def _apply(path, dst, *, purpose, mode, arc, softlink_type):
@@ -366,13 +398,17 @@ def _apply(path, dst, *, purpose, mode, arc, softlink_type):
 
     # Softlink recovery can copy back from dst only after a successful move.
     if mode == "move" or (mode == "softlink" and not arc):
+        stays = False
         try:
-            shutil.move(path, dst, copy_function=_copy2_whole)
+            if mode == "move":
+                stays = _move_or_copy(path, dst)
+            else:
+                shutil.move(path, dst, copy_function=_copy2_whole)
         except Exception as e:
             log.error("[MOVE] error : %s" % e)
             _fail("move failed: %s" % e, purpose=purpose, mode=mode, source=path, destination=dst, cause=e)
         if mode == "move":
-            return "move", False, False
+            return ("copy", True, False) if stays else ("move", False, False)
 
     if mode == "hardlink":
         return _apply_hardlink(path, dst, purpose=purpose, mode=mode)

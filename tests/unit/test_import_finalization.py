@@ -1146,6 +1146,19 @@ class TestWriteMetadataOnImport:
         assert source.exists(), "copy mode must leave the inbox original"
         assert events == ["rescan", "commit", "tag"]
 
+    def test_the_activity_names_an_imported_file_that_stayed_untagged(self, tmp_path):
+        from comicarr.app.metadata.tagging import NotTagged
+
+        with patch("comicarr.app.activity.producers.emit_tag_activity") as emit:
+            self._finalize(
+                tmp_path, metadata=True, enable_meta=True, cmtag_return=NotTagged("fail", "untaggable_format")
+            )
+
+        emit.assert_called_once()
+        assert emit.call_args.args == ("failed",)
+        assert emit.call_args.kwargs["issueid"] == "cv-1"
+        assert emit.call_args.kwargs["reason_code"] == "untaggable_format"
+
     def test_a_tagging_exception_does_not_roll_back_the_import(self, tmp_path):
         def boom(_filename):
             raise RuntimeError("comictagger missing")

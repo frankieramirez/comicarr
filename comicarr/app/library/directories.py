@@ -47,6 +47,11 @@ def validateAndCreateDirectory(dir, create=False, module=None, dmode=None):
             return True
         else:
             if create:
+                from comicarr.app.library.presence import library_is_missing
+
+                if library_is_missing(dir):
+                    logger.warn("%s The library of %s looks empty, so the folder is not made." % (module, dir))
+                    return False
                 if dir.strip():
                     logger.info("%s %s directory does not exist yet: %s" % (module, dirmode.capitalize(), dir))
                     logger.info(

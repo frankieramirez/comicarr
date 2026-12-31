@@ -205,7 +205,7 @@ export function MediaManagementTab({
           label={t`File Format`}
           value={formData.file_format || ""}
           onChange={(v) => onChange("file_format", v)}
-          helpText={t`Pattern for issue files. Variables: $Series, $Issue, $Year, $Title`}
+          helpText={t`Pattern for issue files. Variables: $Series, $Issue, $Year`}
           placeholder={t`$Series $Issue ($Year)`}
         />
         <SettingField
@@ -270,14 +270,7 @@ export function MediaManagementTab({
           type="checkbox"
           checked={formData.imp_metadata ?? false}
           onChange={(v) => onChange("imp_metadata", v)}
-          helpText={t`Tag imported files with ComicInfo.xml metadata`}
-        />
-        <SettingField
-          label={t`Create series folders`}
-          type="checkbox"
-          checked={formData.imp_seriesfolders ?? false}
-          onChange={(v) => onChange("imp_seriesfolders", v)}
-          helpText={t`Automatically create series folders for imported files`}
+          helpText={t`Tag imported files with ComicInfo.xml metadata. Works only while Enable metadata tagging is on.`}
         />
         <SettingField
           label={t`Auto-import`}
@@ -354,7 +347,7 @@ export function MediaManagementTab({
           type="checkbox"
           checked={formData.enable_meta ?? false}
           onChange={(v) => onChange("enable_meta", v)}
-          helpText={t`Write ComicInfo.xml metadata to downloaded files`}
+          helpText={t`Write ComicInfo.xml metadata to downloaded files. A file that can't be tagged, such as a PDF or CB7, is imported without tags, and Activity says why.`}
         />
       </SettingGroup>
     </div>
