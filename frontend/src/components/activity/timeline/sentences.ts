@@ -39,6 +39,7 @@ const REASON_LEXICON = (): Record<string, string> => ({
   cv_batch_limit: t`tagging this many issues would go over the Comic Vine batch limit`,
   nothing_to_search: t`no wanted issues to search for`,
   no_results: t`no results for any issue`,
+  download_limit_reached: t`the download limit of this indexer is reached, so Comicarr tries again later`,
   cancelled_by_operator: t`it was stopped on request`,
   pack_reversed: t`the pack had no usable download link`,
   // Download failures. Same words as REASON_PHRASES in

@@ -4599,6 +4599,10 @@ msgstr "بحث إجباري"
 msgid "Format"
 msgstr "التنسيق"
 
+#: src/lib/wantedAnnotation.ts
+msgid "found · download limit reached"
+msgstr "تم العثور عليه · بلغ حد التنزيل"
+
 #: src/components/import/LibraryScanSection.tsx
 msgid "found <0>{found}</0> · matched <1>{matched}</1>"
 msgstr "تم العثور على <0>{found}</0> · متطابقة <1>{matched}</1>"
@@ -9788,6 +9792,10 @@ msgstr "فشل التنزيل، لذا يبحث Comicarr عن نسخة أخرى"
 #: src/components/activity/timeline/attentionStage.ts
 msgid "The download folder is gone or outside your download folders. Search again, or use Import manually to choose another folder."
 msgstr "مجلد التنزيل لم يعد موجودًا أو يقع خارج مجلدات التنزيل لديك. ابحث مجددًا أو استخدم «استيراد يدوي» لاختيار مجلد آخر."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the download limit of this indexer is reached, so Comicarr tries again later"
+msgstr "بلغ المفهرس حد التنزيل، لذلك سيحاول Comicarr مجددًا لاحقًا"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "the downloaded file failed its integrity check"

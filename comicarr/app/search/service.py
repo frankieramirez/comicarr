@@ -32,7 +32,7 @@ from comicarr.app.core.tables import issues
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
 from comicarr.app.library import filers
-from comicarr.app.search import fast_start, rss
+from comicarr.app.search import download_limits, fast_start, rss
 from comicarr.app.search.commands import SearchCommand, SearchCommandError
 from comicarr.app.search.queue import LATER
 from comicarr.app.search.routes import classify, route_health
@@ -1205,6 +1205,8 @@ def _search_outcome(result, held=False):
             return ItemOutcome.SUCCEEDED, None
         if status is False and held:
             return None, fast_start.HOLD_REASON
+        if status is False and result.get("download_limited"):
+            return ItemOutcome.BLOCKED, download_limits.REASON
         if status is False and result.get("rate_limited"):
             return ItemOutcome.BLOCKED, comicarr.app.search.engine.RATE_LIMITED_REASON
         if status is False and result.get("providers_blocked"):
