@@ -18,11 +18,13 @@ import base64
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 
 from comicarr.app.downloads.torrent.clients import utorrent
+from comicarr.app.system import connections
 
 USERNAME = "admin"
 PASSWORD = "secret"
@@ -225,3 +227,16 @@ def test_delete_torrent_lists_files_then_removes_data(webui):
         {"action": "getfiles", "hash": HASH},
         {"action": "removedata", "hash": HASH},
     ]
+
+
+@pytest.mark.parametrize("form", ["http://%s", "http://%s/", "http://%s/gui", "http://%s/gui/", "%s"])
+def test_the_connection_test_asks_the_address_a_grab_uses(webui, form):
+    """A grab adds /gui/ to the plain address, which is how the setting is documented."""
+    address = webui[0].removeprefix("http://").removesuffix("/gui/")
+    config = SimpleNamespace(UTORRENT_HOST=form % address, UTORRENT_USERNAME=USERNAME, UTORRENT_PASSWORD=PASSWORD)
+
+    probe = connections._probe_torrent("utorrent")(config)
+
+    assert (probe.ok, probe.result) == (True, "Reachable")
+    config.UTORRENT_PASSWORD = "wrong"
+    assert connections._probe_torrent("utorrent")(config).ok is False

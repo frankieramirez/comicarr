@@ -308,8 +308,9 @@ def _connect_torrent(client, config, host, username, password):
             test=True,
         )
     from comicarr.app.downloads.torrent.clients.utorrent import TorrentClient
+    from comicarr.app.downloads.torrent.monitor import utorrent_base_url
 
-    return TorrentClient().connect(host, username, password)
+    return TorrentClient().connect(utorrent_base_url(host), username, password)
 
 
 # ── indexers ────────────────────────────────────────────────────────────────
