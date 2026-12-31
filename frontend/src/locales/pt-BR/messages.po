@@ -222,7 +222,7 @@ msgstr "{0, plural, one {# busca} other {# buscas}}"
 msgid "{0, plural, one {# selected} other {# selected}}"
 msgstr "{0, plural, one {# selecionado} other {# selecionados}}"
 
-#. placeholder {0}: selectedSeriesIds.length
+#. placeholder {0}: result.deleted
 #: src/components/series/SeriesTable.tsx
 msgid "{0, plural, one {# series deleted} other {# series deleted}}"
 msgstr "{0, plural, one {# série excluída} other {# séries excluídas}}"
@@ -604,6 +604,10 @@ msgstr "{days, plural, one {Nenhuma atividade no último dia.} other {Nenhuma at
 #: src/lib/healthBand.ts
 msgid "{deferred, plural, one {# producer deferred} other {# producers deferred}}"
 msgstr "{deferred, plural, one {# produtor adiado} other {# produtores adiados}}"
+
+#: src/components/series/SeriesTable.tsx
+msgid "{deleted} of {total} series deleted. Try again for the rest in a moment."
+msgstr "{deleted} de {total} séries excluídas. Tente de novo com as demais em instantes."
 
 #: src/components/dashboard/SetupChecklist.tsx
 msgid "{done} of {length} set up"
@@ -9821,6 +9825,10 @@ msgstr "Esta série agora está catalogada como {nextKind}."
 #: src/pages/SeriesDetailPage.tsx
 msgid "This series is now cataloged as {nextKind}. New downloads import under the {nextKind} destination. Files already at the previous path were not moved."
 msgstr "Esta série agora está catalogada como {nextKind}. Os novos downloads são importados no destino de {nextKind}. Os arquivos que já estavam no caminho anterior não foram movidos."
+
+#: src/hooks/useQueue.ts
+msgid "This series is paused. Resume it to search for this issue."
+msgstr "Esta série está pausada. Retome-a para buscar esta edição."
 
 #: src/components/ai/ChatExamplePrompts.tsx
 #: src/components/releases/WeekBar.tsx

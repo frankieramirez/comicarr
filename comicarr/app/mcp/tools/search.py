@@ -271,6 +271,8 @@ def register(server, get_ctx):
         result = series_service.search_wanted_issue_now(issue_id, actor=ACTOR, session_id=_session_id())
         if not result.get("success") and result.get("status_code") == 404:
             raise ContractError("invalid_argument", "Issue %s is no longer Wanted." % issue_id)
+        if result.get("status") == "series_paused":
+            raise ContractError("invalid_argument", "The series of issue %s is paused; resume it first." % issue_id)
         started = _started(result, series_id=None, scope_type="issue", scope_id=issue_id)
         return tool_result(started, "Searching for issue %s; run %s." % (issue_id, started.run_id))
 

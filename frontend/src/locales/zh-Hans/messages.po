@@ -222,7 +222,7 @@ msgstr "{0, plural, other {# 次搜索}}"
 msgid "{0, plural, one {# selected} other {# selected}}"
 msgstr "{0, plural, other {已选 # 项}}"
 
-#. placeholder {0}: selectedSeriesIds.length
+#. placeholder {0}: result.deleted
 #: src/components/series/SeriesTable.tsx
 msgid "{0, plural, one {# series deleted} other {# series deleted}}"
 msgstr "{0, plural, other {已删除 # 个系列}}"
@@ -604,6 +604,10 @@ msgstr "{days, plural, other {最近 # 天没有活动。}}"
 #: src/lib/healthBand.ts
 msgid "{deferred, plural, one {# producer deferred} other {# producers deferred}}"
 msgstr "{deferred, plural, other {# 个生产者已推迟}}"
+
+#: src/components/series/SeriesTable.tsx
+msgid "{deleted} of {total} series deleted. Try again for the rest in a moment."
+msgstr "已删除 {deleted}/{total} 个系列。请稍后重试其余系列。"
 
 #: src/components/dashboard/SetupChecklist.tsx
 msgid "{done} of {length} set up"
@@ -9821,6 +9825,10 @@ msgstr "此系列现已归类为{nextKind}。"
 #: src/pages/SeriesDetailPage.tsx
 msgid "This series is now cataloged as {nextKind}. New downloads import under the {nextKind} destination. Files already at the previous path were not moved."
 msgstr "此系列现已归类为{nextKind}。新的下载会导入到{nextKind}的目标位置。已在之前路径中的文件未被移动。"
+
+#: src/hooks/useQueue.ts
+msgid "This series is paused. Resume it to search for this issue."
+msgstr "该系列已暂停。请先恢复该系列，再搜索这一期。"
 
 #: src/components/ai/ChatExamplePrompts.tsx
 #: src/components/releases/WeekBar.tsx

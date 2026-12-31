@@ -222,7 +222,7 @@ msgstr "{0, plural, one {عملية بحث واحدة} two {عمليتا بحث}
 msgid "{0, plural, one {# selected} other {# selected}}"
 msgstr "{0, plural, other {تم تحديد #}}"
 
-#. placeholder {0}: selectedSeriesIds.length
+#. placeholder {0}: result.deleted
 #: src/components/series/SeriesTable.tsx
 msgid "{0, plural, one {# series deleted} other {# series deleted}}"
 msgstr "{0, plural, one {تم حذف سلسلة واحدة} two {تم حذف سلسلتان} few {تم حذف # سلاسل} many {تم حذف # سلسلة} other {تم حذف # سلسلة}}"
@@ -604,6 +604,10 @@ msgstr "{days, plural, one {لا نشاط خلال آخر يوم واحد.} two 
 #: src/lib/healthBand.ts
 msgid "{deferred, plural, one {# producer deferred} other {# producers deferred}}"
 msgstr "{deferred, plural, one {منتج واحد مؤجل} two {منتجان مؤجل} few {# منتجين مؤجل} many {# منتجًا مؤجل} other {# منتج مؤجل}}"
+
+#: src/components/series/SeriesTable.tsx
+msgid "{deleted} of {total} series deleted. Try again for the rest in a moment."
+msgstr "تم حذف {deleted} من {total} من السلاسل. حاول مرة أخرى مع البقية بعد لحظات."
 
 #: src/components/dashboard/SetupChecklist.tsx
 msgid "{done} of {length} set up"
@@ -9821,6 +9825,10 @@ msgstr "أصبحت هذه السلسلة مصنفة الآن كـ {nextKind}."
 #: src/pages/SeriesDetailPage.tsx
 msgid "This series is now cataloged as {nextKind}. New downloads import under the {nextKind} destination. Files already at the previous path were not moved."
 msgstr "أصبحت هذه السلسلة مصنفة الآن كـ {nextKind}. تُستورد التنزيلات الجديدة تحت وجهة {nextKind}. لم تُنقل الملفات الموجودة بالفعل في المسار السابق."
+
+#: src/hooks/useQueue.ts
+msgid "This series is paused. Resume it to search for this issue."
+msgstr "هذه السلسلة متوقفة مؤقتًا. استأنفها للبحث عن هذا العدد."
 
 #: src/components/ai/ChatExamplePrompts.tsx
 #: src/components/releases/WeekBar.tsx
