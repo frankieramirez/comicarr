@@ -592,7 +592,7 @@ def update_config(ctx, key_values):
     interval_changed = not _JOB_CONFIG_KEYS.isdisjoint(filtered)
 
     with config_transaction_lock():
-        rss_was_on = bool(getattr(ctx.config, "ENABLE_RSS", False))
+        switches_before = _job_switches(ctx.config)
         try:
             persisted = ctx.config.apply_transaction(filtered)
         except Exception as e:
@@ -603,7 +603,7 @@ def update_config(ctx, key_values):
             return {"success": False, "error": CONFIG_PERSISTENCE_ERROR}
 
         runtime.current().config = ctx.config
-        rss_switched = bool(getattr(ctx.config, "ENABLE_RSS", False)) != rss_was_on
+        switched = [job_id for job_id, value in _job_switches(ctx.config).items() if value != switches_before[job_id]]
 
         if "LOG_LEVEL" in filtered:
             _apply_log_level_now(filtered["LOG_LEVEL"])
@@ -611,8 +611,7 @@ def update_config(ctx, key_values):
     if interval_changed:
         _reconfigure_schedulers(ctx)
 
-    if rss_switched:
-        _apply_rss_switch(ctx)
+    _apply_job_switches(ctx, switched)
 
     if any(k.startswith(_CONNECTION_KEY_PREFIXES) for k in filtered):
         recheck_connections(ctx)
@@ -888,8 +887,13 @@ def _job_may_run(ctx, job_id):
     return True
 
 
-def _apply_rss_switch(ctx):
-    """Start or pause the RSS job after a save changed ENABLE_RSS.
+def _job_switches(config):
+    """The value of each setting that turns a job off while it is empty, by job id."""
+    return {job_id: getattr(config, key, None) or None for job_id, key in job_history.SWITCHES.items()}
+
+
+def _apply_job_switches(ctx, job_ids):
+    """Run or pause the jobs whose switch a save changed. A start reads the switch only once.
 
     Never raises, for the same reason as _reconfigure_schedulers.
     """
@@ -897,16 +901,17 @@ def _apply_rss_switch(ctx):
     if scheduler is None:
         return
 
-    try:
-        job = scheduler.get_job("rss")
-        if job is None:
-            return
-        if not ctx.config.ENABLE_RSS:
-            scheduler.pause_job("rss")
-        elif _job_may_run(ctx, "rss"):
-            job.modify(next_run_time=datetime.datetime.now(datetime.timezone.utc))
-    except Exception as e:
-        logger.error("[SYSTEM] Could not switch the RSS job: %s" % e)
+    for job_id in job_ids:
+        try:
+            job = scheduler.get_job(job_id)
+            if job is None:
+                continue
+            if not getattr(ctx.config, job_history.SWITCHES[job_id], None):
+                job.pause()
+            elif _job_may_run(ctx, job_id) and job_id not in _INTERVAL_PARKED_JOBS:
+                job.modify(next_run_time=datetime.datetime.now(datetime.timezone.utc))
+        except Exception as e:
+            logger.error("[SYSTEM] Could not switch %s: %s" % (JOBS[job_id].name, e))
 
 
 def _reconfigure_schedulers(ctx):
@@ -947,7 +952,8 @@ def _reconfigure_schedulers(ctx):
             trigger = IntervalTrigger(minutes=minutes, timezone="UTC")
             pending = job.next_run_time
             if pending is None:
-                if job_id in _INTERVAL_PARKED_JOBS and _job_may_run(ctx, job_id):
+                # Only its interval or its empty setting pauses a job with a gate, perhaps at the start.
+                if (spec.gate_key or job_id in _INTERVAL_PARKED_JOBS) and _job_may_run(ctx, job_id):
                     job.modify(trigger=trigger, next_run_time=now + datetime.timedelta(minutes=minutes))
                     _INTERVAL_PARKED_JOBS.discard(job_id)
                 else:
