@@ -173,6 +173,11 @@ msgstr "{0, plural, one {عدد واحد} two {عددان} few {# أعداد} ma
 msgid "{0, plural, one {# more match} other {# more matches}}"
 msgstr "{0, plural, one {تطابق واحد إضافي} two {تطابقان إضافي} few {# تطابقات إضافي} many {# تطابقًا إضافي} other {# تطابق إضافي}}"
 
+#. placeholder {0}: data.left
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "{0, plural, one {# more series stays as it is. It was not found there, or its old folder has files that are nowhere else.} other {# more series stay as they are. They were not found there, or their old folders have files that are nowhere else.}}"
+msgstr "{0, plural, one {تبقى سلسلة واحدة أخرى كما هي. لم يُعثر عليها هناك، أو يحتوي مجلدها القديم على ملفات غير موجودة في أي مكان آخر.} two {تبقى سلسلتان أخريان كما هما. لم يُعثر عليهما هناك، أو يحتوي مجلداهما القديمان على ملفات غير موجودة في أي مكان آخر.} few {تبقى # سلاسل أخرى كما هي. لم يُعثر عليها هناك، أو تحتوي مجلداتها القديمة على ملفات غير موجودة في أي مكان آخر.} many {تبقى # سلسلة أخرى كما هي. لم يُعثر عليها هناك، أو تحتوي مجلداتها القديمة على ملفات غير موجودة في أي مكان آخر.} other {تبقى # سلسلة أخرى كما هي. لم يُعثر عليها هناك، أو تحتوي مجلداتها القديمة على ملفات غير موجودة في أي مكان آخر.}}"
+
 #. placeholder {0}: thread.message_count
 #. placeholder {1}: formatThreadTime(thread.updated_at)
 #. placeholder {2}: formatThreadTime(thread.updated_at)
@@ -236,6 +241,11 @@ msgstr "{0, plural, one {تم إيقاف سلسلة واحدة مؤقتًا} two
 #: src/components/series/SeriesTable.tsx
 msgid "{0, plural, one {# series resumed} other {# series resumed}}"
 msgstr "{0, plural, one {تم استئناف سلسلة واحدة} two {تم استئناف سلسلتان} few {تم استئناف # سلاسل} many {تم استئناف # سلسلة} other {تم استئناف # سلسلة}}"
+
+#. placeholder {0}: data.count
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "{0, plural, one {# series still uses its old folder, but it is in your library folders too.} other {# series still use their old folders, but they are in your library folders too.}}"
+msgstr "{0, plural, one {لا تزال سلسلة واحدة تستخدم مجلدها القديم، لكنها موجودة أيضًا في مجلدات مكتبتك.} two {لا تزال سلسلتان تستخدمان مجلديهما القديمين، لكنهما موجودتان أيضًا في مجلدات مكتبتك.} few {لا تزال # سلاسل تستخدم مجلداتها القديمة، لكنها موجودة أيضًا في مجلدات مكتبتك.} many {لا تزال # سلسلة تستخدم مجلداتها القديمة، لكنها موجودة أيضًا في مجلدات مكتبتك.} other {لا تزال # سلسلة تستخدم مجلداتها القديمة، لكنها موجودة أيضًا في مجلدات مكتبتك.}}"
 
 #. placeholder {0}: distinctSeries(causes)
 #. placeholder {0}: missing.length
@@ -362,6 +372,11 @@ msgstr "{0, plural, one {تحديد كل الأعداد (عدد واحد)} two {
 msgid "{0, plural, one {show # issue} other {show # issues}}"
 msgstr "{0, plural, one {عرض عدد واحد} two {عرض عددان} few {عرض # أعداد} many {عرض # عددًا} other {عرض # عدد}}"
 
+#. placeholder {0}: data.lost
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "{0, plural, one {The files of # series are not in the old folder. Comicarr cannot reach them, and new downloads do not go to your library.} other {The files of # series are not in the old folders. Comicarr cannot reach them, and new downloads do not go to your library.}}"
+msgstr "{0, plural, one {ملفات سلسلة واحدة ليست في المجلد القديم. لا يستطيع Comicarr الوصول إليها، ولا تصل التنزيلات الجديدة إلى مكتبتك.} two {ملفات سلسلتين ليست في المجلدين القديمين. لا يستطيع Comicarr الوصول إليها، ولا تصل التنزيلات الجديدة إلى مكتبتك.} few {ملفات # سلاسل ليست في المجلدات القديمة. لا يستطيع Comicarr الوصول إليها، ولا تصل التنزيلات الجديدة إلى مكتبتك.} many {ملفات # سلسلة ليست في المجلدات القديمة. لا يستطيع Comicarr الوصول إليها، ولا تصل التنزيلات الجديدة إلى مكتبتك.} other {ملفات # سلسلة ليست في المجلدات القديمة. لا يستطيع Comicarr الوصول إليها، ولا تصل التنزيلات الجديدة إلى مكتبتك.}}"
+
 #: src/pages/WantedPage.tsx
 msgid "{accepted, plural, one {Search accepted — # wanted issue queued.} other {Search accepted — # wanted issues queued.}}"
 msgstr "{accepted, plural, one {تم قبول البحث — أُضيف عدد واحد مطلوب إلى قائمة الانتظار.} two {تم قبول البحث — أُضيف عددان مطلوب إلى قائمة الانتظار.} few {تم قبول البحث — أُضيف # أعداد مطلوب إلى قائمة الانتظار.} many {تم قبول البحث — أُضيف # عددًا مطلوب إلى قائمة الانتظار.} other {تم قبول البحث — أُضيف # عدد مطلوب إلى قائمة الانتظار.}}"
@@ -413,6 +428,10 @@ msgstr "{bullets, plural, one {تغيير واحد في هذا الإصدار.} 
 #: src/components/whats-new/WhatsNewModal.tsx
 msgid "{changeCount} across {releases} releases you skipped."
 msgstr "{changeCount} عبر {releases} من الإصدارات التي تخطيتها."
+
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "{changed, plural, one {# series now uses its folder in your library.} other {# series now use their folders in your library.}}"
+msgstr "{changed, plural, one {تستخدم سلسلة واحدة الآن مجلدها في مكتبتك.} two {تستخدم سلسلتان الآن مجلديهما في مكتبتك.} few {تستخدم # سلاسل الآن مجلداتها في مكتبتك.} many {تستخدم # سلسلة الآن مجلداتها في مكتبتك.} other {تستخدم # سلسلة الآن مجلداتها في مكتبتك.}}"
 
 #: src/components/whats-new/WhatsNewArchive.tsx
 #: src/components/whats-new/WhatsNewModal.tsx
@@ -9750,6 +9769,10 @@ msgstr "قد يستغرق ذلك عدة دقائق."
 msgid "This candidate cannot be grabbed. Select a ready or overrideable result."
 msgstr "لا يمكن التقاط هذا المرشح. حدد نتيجة جاهزة أو قابلة للتجاوز."
 
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "This changes only where Comicarr looks. No file is moved. If the old disk is only away for the moment, wait until it is back."
+msgstr "يغيّر هذا فقط المكان الذي يبحث فيه Comicarr. لا يُنقل أي ملف. إذا كان القرص القديم غير متاح مؤقتًا فقط، فانتظر حتى يعود."
+
 #: src/lib/shelf.ts
 msgid "This copy was already removed."
 msgstr "أُزيلت هذه النسخة من قبل."
@@ -10356,6 +10379,10 @@ msgstr "استخدام MyAnimeList للبحث عن المانغا وبيانات
 #: src/components/settings/ApiTab.tsx
 msgid "Use only Comic Vine for metadata (ignore local cache)"
 msgstr "استخدام Comic Vine فقط للبيانات الوصفية (تجاهل التخزين المؤقت المحلي)"
+
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "Use the folders in my library"
+msgstr "استخدام المجلدات الموجودة في مكتبتي"
 
 #: src/components/search/SearchAddButton.tsx
 #: src/components/series/SeriesFolder.tsx

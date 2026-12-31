@@ -173,6 +173,11 @@ msgstr "{0, plural, other {# 期}}"
 msgid "{0, plural, one {# more match} other {# more matches}}"
 msgstr "{0, plural, other {另外 # 个匹配}}"
 
+#. placeholder {0}: data.left
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "{0, plural, one {# more series stays as it is. It was not found there, or its old folder has files that are nowhere else.} other {# more series stay as they are. They were not found there, or their old folders have files that are nowhere else.}}"
+msgstr "{0, plural, other {另有 # 个系列保持不变。在那里没有找到它们，或者它们的旧文件夹中有别处没有的文件。}}"
+
 #. placeholder {0}: thread.message_count
 #. placeholder {1}: formatThreadTime(thread.updated_at)
 #. placeholder {2}: formatThreadTime(thread.updated_at)
@@ -236,6 +241,11 @@ msgstr "{0, plural, other {已暂停 # 个系列}}"
 #: src/components/series/SeriesTable.tsx
 msgid "{0, plural, one {# series resumed} other {# series resumed}}"
 msgstr "{0, plural, other {已恢复 # 个系列}}"
+
+#. placeholder {0}: data.count
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "{0, plural, one {# series still uses its old folder, but it is in your library folders too.} other {# series still use their old folders, but they are in your library folders too.}}"
+msgstr "{0, plural, other {# 个系列仍在使用旧文件夹，但它们也在你的库文件夹中。}}"
 
 #. placeholder {0}: distinctSeries(causes)
 #. placeholder {0}: missing.length
@@ -362,6 +372,11 @@ msgstr "{0, plural, other {全选 # 期}}"
 msgid "{0, plural, one {show # issue} other {show # issues}}"
 msgstr "{0, plural, other {显示 # 期}}"
 
+#. placeholder {0}: data.lost
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "{0, plural, one {The files of # series are not in the old folder. Comicarr cannot reach them, and new downloads do not go to your library.} other {The files of # series are not in the old folders. Comicarr cannot reach them, and new downloads do not go to your library.}}"
+msgstr "{0, plural, other {# 个系列的文件不在旧文件夹中。Comicarr 无法访问它们，新的下载也不会进入你的库。}}"
+
 #: src/pages/WantedPage.tsx
 msgid "{accepted, plural, one {Search accepted — # wanted issue queued.} other {Search accepted — # wanted issues queued.}}"
 msgstr "{accepted, plural, other {搜索已接受 — # 期待获取刊物已加入队列。}}"
@@ -413,6 +428,10 @@ msgstr "{bullets, plural, other {此版本有 # 项更改。}}"
 #: src/components/whats-new/WhatsNewModal.tsx
 msgid "{changeCount} across {releases} releases you skipped."
 msgstr "你跳过的 {releases} 个版本中共 {changeCount}。"
+
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "{changed, plural, one {# series now uses its folder in your library.} other {# series now use their folders in your library.}}"
+msgstr "{changed, plural, other {# 个系列现在使用库中的文件夹。}}"
 
 #: src/components/whats-new/WhatsNewArchive.tsx
 #: src/components/whats-new/WhatsNewModal.tsx
@@ -9750,6 +9769,10 @@ msgstr "这可能需要几分钟。"
 msgid "This candidate cannot be grabbed. Select a ready or overrideable result."
 msgstr "无法抓取此候选。请选择就绪或可覆盖的结果。"
 
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "This changes only where Comicarr looks. No file is moved. If the old disk is only away for the moment, wait until it is back."
+msgstr "这只会更改 Comicarr 查找的位置，不会移动任何文件。如果旧磁盘只是暂时不可用，请等它恢复。"
+
 #: src/lib/shelf.ts
 msgid "This copy was already removed."
 msgstr "这一本已被移除。"
@@ -10356,6 +10379,10 @@ msgstr "使用 MyAnimeList 进行日漫搜索和元数据（章节数据仍由 M
 #: src/components/settings/ApiTab.tsx
 msgid "Use only Comic Vine for metadata (ignore local cache)"
 msgstr "仅使用 Comic Vine 获取元数据（忽略本地缓存）"
+
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "Use the folders in my library"
+msgstr "使用我的库中的文件夹"
 
 #: src/components/search/SearchAddButton.tsx
 #: src/components/series/SeriesFolder.tsx

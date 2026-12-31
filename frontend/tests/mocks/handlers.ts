@@ -285,6 +285,15 @@ export const handlers = [
   http.get("/api/system/connections", () =>
     HttpResponse.json({ connections: [] }),
   ),
+  http.get("/api/library/moved-folders", () =>
+    HttpResponse.json({
+      looking: false,
+      count: 0,
+      lost: 0,
+      left: 0,
+      examples: [],
+    }),
+  ),
   http.get("/api/system/deprecations", () =>
     HttpResponse.json({ deprecations: [] }),
   ),

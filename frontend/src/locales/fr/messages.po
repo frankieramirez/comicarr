@@ -173,6 +173,11 @@ msgstr "{0, plural, one {# numéro} other {# numéros}}"
 msgid "{0, plural, one {# more match} other {# more matches}}"
 msgstr "{0, plural, one {# autre correspondance} other {# autres correspondances}}"
 
+#. placeholder {0}: data.left
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "{0, plural, one {# more series stays as it is. It was not found there, or its old folder has files that are nowhere else.} other {# more series stay as they are. They were not found there, or their old folders have files that are nowhere else.}}"
+msgstr "{0, plural, one {# autre série reste telle quelle. Elle n’a pas été trouvée à cet endroit, ou son ancien dossier contient des fichiers qui ne sont nulle part ailleurs.} other {# autres séries restent telles quelles. Elles n’ont pas été trouvées à cet endroit, ou leurs anciens dossiers contiennent des fichiers qui ne sont nulle part ailleurs.}}"
+
 #. placeholder {0}: thread.message_count
 #. placeholder {1}: formatThreadTime(thread.updated_at)
 #. placeholder {2}: formatThreadTime(thread.updated_at)
@@ -236,6 +241,11 @@ msgstr "{0, plural, one {# série en pause} other {# séries en pause}}"
 #: src/components/series/SeriesTable.tsx
 msgid "{0, plural, one {# series resumed} other {# series resumed}}"
 msgstr "{0, plural, one {# série reprise} other {# séries reprises}}"
+
+#. placeholder {0}: data.count
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "{0, plural, one {# series still uses its old folder, but it is in your library folders too.} other {# series still use their old folders, but they are in your library folders too.}}"
+msgstr "{0, plural, one {# série utilise encore son ancien dossier, mais elle est aussi dans vos dossiers de bibliothèque.} other {# séries utilisent encore leurs anciens dossiers, mais elles sont aussi dans vos dossiers de bibliothèque.}}"
 
 #. placeholder {0}: distinctSeries(causes)
 #. placeholder {0}: missing.length
@@ -362,6 +372,11 @@ msgstr "{0, plural, one {Sélectionner # numéro} other {Sélectionner les # num
 msgid "{0, plural, one {show # issue} other {show # issues}}"
 msgstr "{0, plural, one {afficher # numéro} other {afficher # numéros}}"
 
+#. placeholder {0}: data.lost
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "{0, plural, one {The files of # series are not in the old folder. Comicarr cannot reach them, and new downloads do not go to your library.} other {The files of # series are not in the old folders. Comicarr cannot reach them, and new downloads do not go to your library.}}"
+msgstr "{0, plural, one {Les fichiers de # série ne sont pas dans l’ancien dossier. Comicarr ne peut pas y accéder et les nouveaux téléchargements n’arrivent pas dans votre bibliothèque.} other {Les fichiers de # séries ne sont pas dans les anciens dossiers. Comicarr ne peut pas y accéder et les nouveaux téléchargements n’arrivent pas dans votre bibliothèque.}}"
+
 #: src/pages/WantedPage.tsx
 msgid "{accepted, plural, one {Search accepted — # wanted issue queued.} other {Search accepted — # wanted issues queued.}}"
 msgstr "{accepted, plural, one {Recherche acceptée — # numéro recherché en file d’attente.} other {Recherche acceptée — # numéros recherchés en file d’attente.}}"
@@ -413,6 +428,10 @@ msgstr "{bullets, plural, one {# modification dans cette version.} other {# modi
 #: src/components/whats-new/WhatsNewModal.tsx
 msgid "{changeCount} across {releases} releases you skipped."
 msgstr "{changeCount} sur {releases} versions que vous avez sautées."
+
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "{changed, plural, one {# series now uses its folder in your library.} other {# series now use their folders in your library.}}"
+msgstr "{changed, plural, one {# série utilise maintenant son dossier dans votre bibliothèque.} other {# séries utilisent maintenant leurs dossiers dans votre bibliothèque.}}"
 
 #: src/components/whats-new/WhatsNewArchive.tsx
 #: src/components/whats-new/WhatsNewModal.tsx
@@ -9750,6 +9769,10 @@ msgstr "Cela peut prendre plusieurs minutes."
 msgid "This candidate cannot be grabbed. Select a ready or overrideable result."
 msgstr "Ce candidat ne peut pas être récupéré. Sélectionnez un résultat prêt ou contournable."
 
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "This changes only where Comicarr looks. No file is moved. If the old disk is only away for the moment, wait until it is back."
+msgstr "Cela change seulement l’endroit où Comicarr regarde. Aucun fichier n’est déplacé. Si l’ancien disque est seulement absent pour le moment, attendez qu’il soit de retour."
+
 #: src/lib/shelf.ts
 msgid "This copy was already removed."
 msgstr "Cet exemplaire a déjà été retiré."
@@ -10356,6 +10379,10 @@ msgstr "Utiliser MyAnimeList pour la recherche et les métadonnées des mangas (
 #: src/components/settings/ApiTab.tsx
 msgid "Use only Comic Vine for metadata (ignore local cache)"
 msgstr "Utiliser uniquement Comic Vine pour les métadonnées (ignorer le cache local)"
+
+#: src/components/settings/MovedLibraryNotice.tsx
+msgid "Use the folders in my library"
+msgstr "Utiliser les dossiers de ma bibliothèque"
 
 #: src/components/search/SearchAddButton.tsx
 #: src/components/series/SeriesFolder.tsx
