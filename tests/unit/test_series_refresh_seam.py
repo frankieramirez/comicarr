@@ -290,6 +290,8 @@ def test_dupecheck_refreshes_series_when_have_exceeds_total(engine, tmp_path, mo
             issues.insert(),
             {"IssueID": "i1", "ComicID": "100", "Status": "Downloaded", "Location": "a.cbz", "ComicSize": None},
         )
+    (tmp_path / "a.cbz").write_bytes(b"x")
+    monkeypatch.setattr(runtime.current(), "config", _config(FILE_OPTS="copy"))
     incoming = tmp_path / "incoming.cbz"
     incoming.write_bytes(b"x" * 10)
 

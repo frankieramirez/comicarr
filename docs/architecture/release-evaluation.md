@@ -84,13 +84,32 @@ the previous collect-all path did.
 An automatic search sets accepted torrents aside whose indexer says "0 seeders"
 (`EvaluationSession.without_unshared`). It offers them for handoff when no
 provider had anything else. The verdict is not affected, and a missing number
-counts as unknown.
+counts as unknown. While no Usenet retention is set, Usenet posts older than 3500
+days come last in the same way, because not every server still has them. An
+indexer may give the day it listed a post as its date. So the posts of an issue
+that came out more than 3500 days ago all come last, the newer dates first. They
+wait while the last five Usenet downloads failed (`next_release.only_usenet_failures`).
+
+It does the same with a release whose title says that it is in another language
+(`_release_title.other_language`), and offers it before a torrent without seeders.
+Only a tag that holds nothing but languages counts, or a word in capitals after the
+number of a scene name. The languages in `MANGADEX_LANGUAGES`, and those of the
+series title, are not other languages. An issue that only has such a release costs
+the requests of a search that finds nothing, once, because it is taken then. The
+RSS job takes such releases as they come.
 
 Pack membership currently registers queue-suppression claims during evaluation,
 before handoff. The private adapter preserves that timing, but leaves the claims
 of a pack that is already queued for download. Moving claims to
 handoff, changing duplicate scope, freezing a configuration snapshot, or changing
 matching rules would be separate behavior changes.
+
+The eBook of a comic ("...HYBRID.COMIC.eBook-GRP", `_release_title.is_comic_ebook`)
+waits like a torrent without seeders, because it is mostly a PDF. While
+`IGNORE_SEARCH_WORDS` is the default list, its "ebook" refuses neither that nor words
+like "Sourcebook": it is there for novels. In a list that somebody changed, it refuses
+every title with these letters. A feed entry is still refused, so that the search can
+first look for another copy.
 
 A pack of single issues whose years belong to another run is rejected as
 `rejected.year_mismatch` and registers no claims. A pack that also lacks the wanted
@@ -112,6 +131,13 @@ The series type decides whether an issue or a book is accepted, and it comes fro
 and a volume number counts as a book. With a number above 1 that is not so in its
 start year and up to March of the next: "Volume 8" also names a new run whose
 second issue is not listed yet. There the text or the name of the first issue has to say that it is a book.
+
+ComicVine lists many books as a series of their own, "Series: Name" with one issue,
+while their releases are called "Series v02 - Name". For a TPB, HC or GN with
+exactly one issue the volume number is left out of such a name before it is read.
+`library/book_names.py` decides this for the search, the import of a known download
+and the rescan. The words around the number must be the whole series name, and a
+volume number on record must be the same. The year still has to fit.
 
 A search for annual 1 or a one-shot also asks for the name alone. It accepts only
 number 1 or a name without a number ("Annual 1998" and "Annual 98 (1998)" count as

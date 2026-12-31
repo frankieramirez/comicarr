@@ -26,8 +26,8 @@ from comicarr.app.common.redaction import redact_sensitive_text
 from comicarr.app.core import db, logger
 from comicarr.app.core.tables import comics, storyarcs
 from comicarr.app.core.workers import start_background_thread
+from comicarr.app.search import download_limits, progress, search_history
 from comicarr.app.search import engine as search
-from comicarr.app.search import progress, search_history
 from comicarr.app.search import routes as search_routes
 from comicarr.app.search import service as search_service
 from comicarr.app.search.evaluation import OBSERVED_LIMIT, EvaluationSession
@@ -946,6 +946,14 @@ def grab_candidate(
 
         found = (result or {}).get("foundc") or {}
         handoff = found.get("info") or {}
+        if not found.get("status") and found.get("download_limited"):
+            return _release_with_error(
+                engine,
+                candidate,
+                error="The indexer's download limit is reached, so it refused the download for now",
+                status_code=502,
+                code=download_limits.REASON,
+            )
         if not found.get("status"):
             outcome = {
                 "status": "failed",

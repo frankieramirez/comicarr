@@ -459,6 +459,31 @@ class TestMangaRefreshPreservesLibraryState:
             row = conn.execute(select(comics)).mappings().one()
         assert {column: row[column] for column in changed} == changed
 
+    @pytest.mark.parametrize("provider", ["mangadex", "myanimelist"])
+    def test_a_paused_series_stays_so_when_comicarr_is_killed_during_its_refresh(self, monkeypatch, provider):
+        engine = create_engine("sqlite://")
+        metadata.create_all(engine)
+        self._seed_existing_mal(engine, status="Paused")
+        comic_id = "md-uuid-1" if provider == "mangadex" else "mal-13"
+        with engine.begin() as conn:
+            conn.execute(comics.update().values(ComicID=comic_id))
+
+        def killed(_id):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(comic_add.db, "get_engine", lambda: engine)
+        monkeypatch.setattr("comicarr.app.manga.%s.get_manga_details" % provider, killed)
+        monkeypatch.setattr("comicarr.app.manga.mangadex.find_by_mal_id", lambda *a, **k: "uuid-1")
+
+        with pytest.raises(KeyboardInterrupt):
+            getattr(manga_add, "add_%s" % provider)(comic_id)
+        with engine.connect() as conn:
+            left = conn.execute(select(comics.c.Status)).scalar()
+        # The other tests are the same process.
+        series_queries.end_loading(comic_id)
+
+        assert left == "Paused"
+
     def test_fetch_failure_placeholder_only_for_new_series(self, monkeypatch):
         engine = create_engine("sqlite://")
         metadata.create_all(engine)

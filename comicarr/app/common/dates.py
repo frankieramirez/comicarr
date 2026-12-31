@@ -70,6 +70,23 @@ def utc_date_to_local(run_time):
     return normalize_utc_datetime(run_time).astimezone()
 
 
+def with_utc_offset(value):
+    """Return a stored server time with its UTC offset added, such as ``2026-07-10 12:00:00+00:00``.
+
+    The journal, the download queue and the history store server-local text. A browser
+    reads such text as its own local time, so a download that had just failed was "in 8
+    hours" in Los Angeles. The stored text stays as the start of the result, for clients
+    that cut or compare it. A date without a time, or text that is no time, is unchanged.
+    """
+    if not isinstance(value, str) or len(value.strip()) <= 10:
+        return value
+    try:
+        parsed = datetime.datetime.fromisoformat(value.strip())
+        return value if parsed.tzinfo else parsed.astimezone().isoformat(" ")
+    except (ValueError, OverflowError, OSError):
+        return value
+
+
 def convert_milliseconds(ms):
     """Convert milliseconds to HH:MM:SS or MM:SS string."""
     return convert_seconds(ms / 1000)
@@ -207,6 +224,11 @@ def weekly_info(
     else:
         weeknumber = current_weeknumber
         year = int(todaydate.strftime("%Y"))
+        if weeknumber == 0:
+            # Releases counts these days to the last week of the year before. An issue is stored
+            # in one week only, so a week of their own took the issues off that page.
+            weeknumber, year = (int(value) for value in current_week(todaydate.date()))
+            current_weeknumber = weeknumber
 
     if all([weeknumber == 52, c_weeknumber == 51, c_weekyear == 2018]):
         weeknumber = 0
@@ -257,9 +279,8 @@ def weekly_info(
     else:
         prev_week = int(weeknumber) - 1
         prev_year = year
-        if prev_week < 0:
-            prev_week = 52
-            prev_year = int(year) - 1
+        if prev_week < 1:
+            prev_week, prev_year = (int(value) for value in current_week(startweek.date() - timedelta(days=7)))
 
     next_week = int(weeknumber) + 1
     next_year = year

@@ -13,6 +13,7 @@ import contextlib
 import contextvars
 import threading
 import time
+from collections import deque
 
 from comicarr.app.core import pacing
 
@@ -21,6 +22,8 @@ _STANDS_BACK = contextvars.ContextVar("comicvine_requests_stand_back", default=F
 _MAX_AHEAD = 2
 # Seconds. Lets a request that waits for the same moment go first.
 _AFTER_OTHERS = 0.05
+# What ComicVine allows.
+_REQUESTS_AN_HOUR = 200
 
 
 @contextlib.contextmanager
@@ -56,6 +59,12 @@ class ComicVineRateLimiter:
         self.last_update = time.time()
         self.lock = threading.Lock()
         self.background_line = threading.Lock()
+        self.granted = deque(maxlen=_REQUESTS_AN_HOUR)
+
+    def used_in_last_hour(self):
+        """How many requests went to ComicVine in the last hour, since Comicarr started."""
+        hour_ago = time.monotonic() - 60 * 60
+        return sum(granted > hour_ago for granted in tuple(self.granted))
 
     def acquire(self, timeout=None):
         """
@@ -99,6 +108,7 @@ class ComicVineRateLimiter:
 
             if self.tokens >= 1.0:
                 self.tokens -= 1.0
+                self.granted.append(time.monotonic())
                 return
             else:
                 wait_time = (1.0 - self.tokens) / self.rate
@@ -108,5 +118,6 @@ class ComicVineRateLimiter:
                 time.sleep(wait_time)
                 # The wait earned the token this call uses. Counted from before it, the next call would get one too.
                 self.last_update = time.time()
+                self.granted.append(time.monotonic())
         finally:
             self.lock.release()

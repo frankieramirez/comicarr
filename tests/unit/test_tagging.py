@@ -25,8 +25,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
 
+from comicarr.app.activity import producers
 from comicarr.app.core import runtime
+from comicarr.app.core.tables import comics, issues, metadata
 from comicarr.app.metadata import comicinfo
 from comicarr.app.metadata import tagging as cmtag
 from tests.fakes.rar import rar_archive
@@ -240,7 +244,7 @@ def test_retagging_a_tagged_file_fails_as_before_when_it_is_no_comic(tmp_path):
     truncated = _cbz(tmp_path / "library" / "Saga 002.cbz", comicinfo_xml=CR_TAG)
     truncated.write_bytes(truncated.read_bytes()[:-30])
 
-    assert _run(tmp_path, pageless, manual=True)[0] == "file not found||Saga 001.cbz"
+    assert _run(tmp_path, pageless, manual=True)[0] == "fail"
     assert _run(tmp_path, truncated, manual=True)[0] == "file not found||Saga 002.cbz"
 
 
@@ -285,12 +289,75 @@ def test_an_issue_without_a_comicvine_id_is_tagged_locally(tmp_path, issueid):
     assert "Series" not in tags
 
 
+def _run_chapter(tmp_path, chapter, title=None, comicinfo_xml=None, volume="2", **config):
+    """The tags of a MangaDex chapter's file, with its row as the library stores it."""
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(comics.insert().values(ComicID="md-csm", ComicName="Chainsaw Man", ContentType="manga"))
+        conn.execute(
+            issues.insert().values(
+                IssueID="md-csm-ch1",
+                ComicID="md-csm",
+                Issue_Number=chapter,
+                ChapterNumber=chapter,
+                VolumeNumber=volume,
+                IssueName=title,
+                IssueDate="2037-12-31",
+            )
+        )
+    source = _cbz(tmp_path / "library" / "Chainsaw Man c001.cbz", comicinfo_xml=comicinfo_xml)
+    with (
+        patch.object(runtime.current(), "config", _config(tmp_path, **config)),
+        patch("comicarr.app.core.db.get_engine", lambda: engine),
+        patch.object(cmtag, "comicvine_issue", side_effect=AssertionError("ComicVine does not know this chapter")),
+    ):
+        return cmtag.run(str(source.parent), issueid="md-csm-ch1", filename=str(source))
+
+
+@pytest.mark.parametrize(
+    ("chapter", "title", "expected"),
+    [
+        ("1", 'The "Dog" & <Saw>', {"Number": "1", "Title": 'The "Dog" & <Saw>'}),
+        ("10.5", "犬と\x02\nチェンソー", {"Number": "10.5", "Title": "犬と チェンソー"}),
+        ("0", "Chapter 0", {"Number": "0"}),
+        ("012", None, {"Number": "12"}),
+    ],
+)
+def test_a_mangadex_chapter_gets_its_number_and_title(tmp_path, chapter, title, expected):
+    tags = _tags(_run_chapter(tmp_path, chapter, title))
+
+    assert tags.pop("Pages") == ""
+    assert tags == expected, "nothing else is known for certain"
+
+
+@pytest.mark.parametrize("chapter", ["Extra", "", None, "1-2"])
+def test_a_chapter_without_a_plain_number_is_tagged_as_before(tmp_path, chapter):
+    tags = _tags(_run_chapter(tmp_path, chapter, "Side Story", volume=None))
+
+    assert tags == {"Pages": ""}
+
+
+def test_a_mangadex_chapter_keeps_the_tags_it_came_with(tmp_path):
+    result = _run_chapter(tmp_path, "1", "Dog & Chainsaw", comicinfo_xml=CR_TAG)
+
+    assert _tags(result) == {"Series": "Mine"}
+
+
+def test_a_mangadex_chapter_gets_its_number_in_the_zip_comment_too(tmp_path):
+    result = _run_chapter(tmp_path, "7", "Dog & Chainsaw", CT_TAG_CR=False, CT_TAG_CBL=True)
+
+    with zipfile.ZipFile(result) as archive:
+        block = json.loads(archive.comment)[comicinfo.CBL_KEY]
+    assert (block["issue"], block["title"]) == ("7", "Dog & Chainsaw")
+
+
 def test_comicvine_failure_leaves_the_file_untagged(tmp_path):
     source = _cbz(tmp_path / "library" / "Saga 001.cbz")
 
     result, _ = _run(tmp_path, source, issue=None)
 
-    assert result == "fail"
+    assert (result, result.reason_code) == ("fail", "comicvine_no_details")
 
 
 def test_a_file_that_is_not_an_archive_is_reported_as_not_found(tmp_path):
@@ -301,6 +368,104 @@ def test_a_file_that_is_not_an_archive_is_reported_as_not_found(tmp_path):
     result, _ = _run(tmp_path, source)
 
     assert result == "file not found||Saga 001.cbz"
+    assert _temporary_copies(tmp_path) == []
+
+
+@pytest.mark.parametrize("file_opts", ["copy", "move"])
+@pytest.mark.parametrize("name", ["Saga 001.pdf", "Saga 001.cb7", "Saga 001.cbz", "Saga 001.cbr"])
+@pytest.mark.parametrize("content", [b"%PDF-1.4\npage", b"7z\xbc\xaf\x27\x1c\x00\x04page"], ids=["pdf", "7z"])
+def test_a_pdf_or_7z_is_left_untagged_and_does_not_stop_an_import(tmp_path, content, name, file_opts):
+    source = tmp_path / "library" / name
+    source.parent.mkdir()
+    source.write_bytes(content)
+
+    result, fetches = _run(tmp_path, source, FILE_OPTS=file_opts)
+
+    assert (result, result.reason_code, fetches) == ("fail", "untaggable_format", [])
+    assert source.read_bytes() == content
+    assert _temporary_copies(tmp_path) == []
+
+
+@pytest.mark.parametrize("name", ["Saga 001.cbz", "Saga 001.cbr"])
+def test_an_archive_without_a_known_page_is_left_untagged(tmp_path, name):
+    source = tmp_path / "library" / name
+    source.parent.mkdir()
+    if name.endswith(".cbr"):
+        source.write_bytes(rar_archive({"page01.tif": b"one"}))
+    else:
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr("page01.tif", b"one")
+    before = source.read_bytes()
+
+    result, _ = _run(tmp_path, source)
+
+    assert (result, result.reason_code) == ("fail", "no_pages")
+    assert source.read_bytes() == before
+    assert _temporary_copies(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "error, reason",
+    [
+        (comicinfo.rarfile.RarCannotExec("Cannot find working tool"), "rar_not_unpacked"),
+        (OSError(28, "No space left on device"), "metadata_write_failed"),
+    ],
+)
+def test_a_rar_that_cannot_be_converted_here_is_not_called_damaged(tmp_path, rar, monkeypatch, error, reason):
+    def read(_archive, _member):
+        raise error
+
+    monkeypatch.setattr(rar, "read", read)
+    source = tmp_path / "library" / "Saga 001.cbr"
+    source.parent.mkdir()
+    source.write_bytes(b"rar")
+
+    result, _ = _run(tmp_path, source)
+
+    assert (result, result.reason_code) == ("fail", reason)
+    assert source.read_bytes() == b"rar"
+    assert _temporary_copies(tmp_path) == []
+
+
+def test_a_rar_that_lists_only_some_pages_keeps_them_all(tmp_path):
+    source = tmp_path / "library" / "Saga 001.cbr"
+    source.parent.mkdir()
+    content = rar_archive({"page01.jpg": b"one", "page02.jpg": b"two"})
+    # The damage hides page 2 from the list, though it is still in the file.
+    content = content.replace(b"page02.jpg", b"page\x002.jpg")
+    source.write_bytes(content)
+
+    result, _ = _run(tmp_path, source)
+
+    assert (result, result.reason_code) == ("fail", "bad_archive")
+    assert source.read_bytes() == content
+    assert _temporary_copies(tmp_path) == []
+
+
+def test_a_zip_python_cannot_unpack_is_not_called_damaged(tmp_path, monkeypatch):
+    def testzip(_archive):
+        raise NotImplementedError("That compression method is not supported")
+
+    monkeypatch.setattr(zipfile.ZipFile, "testzip", testzip)
+    source = _cbz(tmp_path / "library" / "Saga 001.cbz")
+
+    result, _ = _run(tmp_path, source)
+
+    assert (result, result.detail) == ("fail", "That compression method is not supported")
+    assert _temporary_copies(tmp_path) == []
+
+
+def test_an_untagged_one_off_is_named_by_its_file(monkeypatch):
+    recorded = []
+    monkeypatch.setattr(producers, "_issue_subject", lambda _issueid: None)
+    monkeypatch.setattr(producers, "record_activity", lambda *args, **kwargs: recorded.append((args, kwargs)))
+    monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(CBR2CBZ_ONLY=False))
+
+    cmtag.record_untagged(cmtag.NotTagged("fail", "untaggable_format"), "4242", "/downloads/Saga 001.pdf")
+
+    [(args, kwargs)] = recorded
+    assert args == ("tag", "failed", "issue", "4242", "Saga 001.pdf")
+    assert kwargs["reason_code"] == "untaggable_format"
 
 
 def test_comicbooklover_tags_go_in_the_zip_comment(tmp_path):
@@ -340,7 +505,13 @@ class _FakeRar:
     def __exit__(self, *exc):
         return False
 
+    def strerror(self):
+        return None
+
     def is_solid(self):
+        return False
+
+    def needs_password(self):
         return False
 
     def infolist(self):
@@ -473,7 +644,7 @@ def test_a_disk_that_fills_up_leaves_the_cbr_as_it_is(tmp_path, rar, monkeypatch
 
     monkeypatch.setattr(zipfile.ZipFile, "writestr", second_page_does_not_fit)
 
-    with pytest.raises(comicinfo.CorruptArchive, match="No space left"):
+    with pytest.raises(OSError, match="No space left"):
         comicinfo.rar_to_cbz(str(source))
 
     assert [path.name for path in source.parent.iterdir()] == ["Saga 001.cbr"]

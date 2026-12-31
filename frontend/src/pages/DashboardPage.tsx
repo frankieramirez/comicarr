@@ -16,6 +16,7 @@ import {
 import HealthBand from "@/components/dashboard/HealthBand";
 import InFlightLine from "@/components/dashboard/InFlightLine";
 import NeedsAttentionBand from "@/components/dashboard/NeedsAttentionBand";
+import MovedLibraryNotice from "@/components/settings/MovedLibraryNotice";
 import RecentActivity from "@/components/dashboard/RecentActivity";
 import { panelState, type PanelState } from "@/lib/panelState";
 import { useSearchBlockers } from "@/hooks/useAcquisitionHealth";
@@ -175,6 +176,7 @@ export default function DashboardPage() {
             className="min-w-0 px-8 pb-8 pt-2 lg:col-start-1"
             data-testid="attention-inflight-row"
           >
+            <MovedLibraryNotice place="dashboard" />
             <NeedsAttentionBand />
           </div>
 

@@ -965,6 +965,7 @@
               "type": "integer"
             },
             "wanted": {
+              "description": "Marked Wanted and not here yet, by the operator or by Comicarr.",
               "title": "Wanted",
               "type": "integer"
             }
@@ -2975,7 +2976,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "List the issues and annuals of one series, newest first, optionally only those in one state.",
+    "description": "List the issues and annuals of one series, newest first, optionally only those in one state or with the given numbers.",
     "inputSchema": {
       "properties": {
         "limit": {
@@ -2985,6 +2986,21 @@
           "minimum": 1,
           "title": "Limit",
           "type": "integer"
+        },
+        "numbers": {
+          "anyOf": [
+            {
+              "description": "Issue numbers and ranges, such as 12 or 1-20, 25.",
+              "maxLength": 2000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Numbers"
         },
         "offset": {
           "default": 0,
@@ -3022,7 +3038,7 @@
             }
           ],
           "default": null,
-          "description": "Only issues in this state.",
+          "description": "Only issues in this state. Missing gives the Wanted ones.",
           "title": "State"
         }
       },
@@ -3193,9 +3209,27 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "List the series in the library, filtered by name, kind and status.",
+    "description": "List the series in the library, filtered by name, kind, status and publisher. With group_by, count them instead: series, issues on disk, Wanted issues and complete series, by group and in all.",
     "inputSchema": {
       "properties": {
+        "group_by": {
+          "anyOf": [
+            {
+              "enum": [
+                "publisher",
+                "kind",
+                "status"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Count by publisher, kind or status.",
+          "title": "Group By"
+        },
         "kind": {
           "anyOf": [
             {
@@ -3232,7 +3266,7 @@
             }
           ],
           "default": null,
-          "description": "Part of the series name, any case.",
+          "description": "Part of the series name, any case. The year may follow it.",
           "title": "Name"
         },
         "offset": {
@@ -3241,6 +3275,20 @@
           "minimum": 0,
           "title": "Offset",
           "type": "integer"
+        },
+        "publisher": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Part of the publisher, any case.",
+          "title": "Publisher"
         },
         "status": {
           "anyOf": [
@@ -3259,7 +3307,7 @@
             }
           ],
           "default": null,
-          "description": "Series status.",
+          "description": "Series status. Comicarr does not store Ended.",
           "title": "Status"
         }
       },
@@ -3269,6 +3317,48 @@
     "name": "list_series",
     "outputSchema": {
       "$defs": {
+        "SeriesGroup": {
+          "properties": {
+            "complete": {
+              "description": "Series with every issue on disk.",
+              "title": "Complete",
+              "type": "integer"
+            },
+            "have": {
+              "description": "Issues on disk.",
+              "title": "Have",
+              "type": "integer"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string"
+            },
+            "series": {
+              "title": "Series",
+              "type": "integer"
+            },
+            "total": {
+              "description": "Issues the series have.",
+              "title": "Total",
+              "type": "integer"
+            },
+            "wanted": {
+              "description": "Wanted issues.",
+              "title": "Wanted",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name",
+            "series",
+            "have",
+            "total",
+            "wanted",
+            "complete"
+          ],
+          "title": "SeriesGroup",
+          "type": "object"
+        },
         "SeriesSummary": {
           "properties": {
             "have": {
@@ -3359,6 +3449,15 @@
         }
       },
       "properties": {
+        "groups": {
+          "default": [],
+          "description": "Filled when group_by is given, most series first.",
+          "items": {
+            "$ref": "#/$defs/SeriesGroup"
+          },
+          "title": "Groups",
+          "type": "array"
+        },
         "next_offset": {
           "anyOf": [
             {
@@ -3372,6 +3471,7 @@
           "title": "Next Offset"
         },
         "series": {
+          "description": "Empty when group_by is given.",
           "items": {
             "$ref": "#/$defs/SeriesSummary"
           },
@@ -3382,6 +3482,18 @@
           "description": "Items matching the filters, across all pages.",
           "title": "Total",
           "type": "integer"
+        },
+        "totals": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeriesGroup"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "All groups together; null without group_by."
         }
       },
       "required": [
@@ -4370,5 +4482,121 @@
       "type": "object"
     },
     "title": "Set issue status"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Mark issues of one series Wanted or Skipped by number, such as 1-20, or all of them. Only Wanted and Skipped issues change; issues on disk, on their way, Failed or Ignored, and annuals, are left alone.",
+    "inputSchema": {
+      "properties": {
+        "max_changes": {
+          "default": 100,
+          "description": "Change nothing when more issues than this would change. Raise it only if the operator agrees.",
+          "minimum": 1,
+          "title": "Max Changes",
+          "type": "integer"
+        },
+        "numbers": {
+          "description": "Issue numbers and ranges, such as 12 or 1-20, 25; or all for the whole series.",
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Numbers",
+          "type": "string"
+        },
+        "series_id": {
+          "description": "Comicarr's series id, from list_series.",
+          "minLength": 1,
+          "title": "Series Id",
+          "type": "string"
+        },
+        "status": {
+          "description": "wanted or skipped.",
+          "enum": [
+            "wanted",
+            "skipped"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "series_id",
+        "status",
+        "numbers"
+      ],
+      "title": "set_issues_statusArguments",
+      "type": "object"
+    },
+    "name": "set_issues_status",
+    "outputSchema": {
+      "properties": {
+        "already": {
+          "description": "Issues that had this status before.",
+          "title": "Already",
+          "type": "integer"
+        },
+        "changed": {
+          "title": "Changed",
+          "type": "integer"
+        },
+        "changed_numbers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Changed Numbers",
+          "type": "array"
+        },
+        "left_alone": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "Issues in any other state, by state; this tool never changes them.",
+          "title": "Left Alone",
+          "type": "object"
+        },
+        "matched": {
+          "description": "Issues that numbers names.",
+          "title": "Matched",
+          "type": "integer"
+        },
+        "series_id": {
+          "title": "Series Id",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "Wanted",
+            "Skipped"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "unknown_numbers": {
+          "description": "Numbers this series has no issue for.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Unknown Numbers",
+          "type": "array"
+        }
+      },
+      "required": [
+        "series_id",
+        "status",
+        "matched",
+        "changed",
+        "changed_numbers",
+        "already",
+        "left_alone",
+        "unknown_numbers"
+      ],
+      "title": "IssuesStatusChange",
+      "type": "object"
+    },
+    "title": "Set the status of several issues"
   }
 ]

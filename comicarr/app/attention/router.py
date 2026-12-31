@@ -9,6 +9,8 @@
 
 """Canonical HTTP interface for Needs attention."""
 
+import os
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 
@@ -120,17 +122,29 @@ def get_import_source(release_key: str = Query(..., min_length=1, max_length=512
 
     The Import manually dialog starts from these values; the operator may
     point it somewhere else before ``POST /resolve`` with ``import_source``.
+
+    A download with one comic is shown by the name of that file: naming a file
+    imports it as the issue ``filed_as``. ``files`` are the comics when there
+    are several, which nobody can choose from but the operator.
     """
-    from comicarr.app.downloads import journal
+    from comicarr.app.downloads import journal, release_evidence
 
     row = journal.read_one(release_key)
     if not row or row.get("stage") != journal.MANUAL_REVIEW:
         return JSONResponse(status_code=404, content={"detail": "Nothing is waiting for a manual import there."})
     payload = journal.load_payload(row.get("payload_json")) or {}
+    name = payload.get("nzb_name") or payload.get("nzbname") or row.get("nzbname") or None
+    folder = payload.get("nzb_folder") or _located_folder(payload, row)
+    issue = release_evidence.missing_issue(row.get("issueid") or payload.get("issueid"))
+    files = release_evidence.waiting_comics(row, name, folder) if issue else []
+    if len(files) == 1 and not os.path.isfile(folder):
+        folder, name = os.path.split(files[0])
     return {
         "release_key": release_key,
-        "nzb_name": payload.get("nzb_name") or payload.get("nzbname") or row.get("nzbname") or None,
-        "nzb_folder": payload.get("nzb_folder") or _located_folder(payload, row),
+        "nzb_name": name,
+        "nzb_folder": folder,
+        "filed_as": "%s #%s" % (issue["ComicName"], issue["Issue_Number"]) if issue else None,
+        "files": sorted(map(os.path.basename, files)) if len(files) > 1 else [],
     }
 
 

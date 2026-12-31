@@ -44,6 +44,7 @@ from comicarr.app.downloads.postprocess_match import (
     volume_match_settles_year,
     volume_settles_year_for_match,
 )
+from comicarr.app.metadata import tagging
 from tests.conftest import placement_result
 from tests.fakes import folder_request
 from tests.fakes.pipeline import comic_archive
@@ -64,6 +65,12 @@ def _mock_db():
         patch("comicarr.app.manga.volumes.db", mock_db),
     ):
         yield mock_db
+
+
+@pytest.fixture(autouse=True)
+def _no_messages(monkeypatch):
+    """A mock config has every notifier on, and their thread would outlive the test."""
+    monkeypatch.setattr(postprocess_pipeline.PostProcessNotifyStage, "notify", lambda *_a, **_k: False)
 
 
 def test_scan_summary_emits_one_bounded_line_without_candidate_chatter():
@@ -568,8 +575,8 @@ class TestProcessMangaFileMove:
 
 class TestProcessMangaExistingDestination:
     """os.link and os.symlink refuse an existing destination with EEXIST, so an
-    already-placed chapter would be skipped on every pass. The DISPLACE policy
-    recognises or clears the destination first."""
+    already-placed chapter would be skipped on every pass. It is recognised, and
+    another file of that name stays."""
 
     # The download folder and the manga destination are separate trees here: a
     # destination nested inside the download folder would be picked up by the
@@ -611,7 +618,7 @@ class TestProcessMangaExistingDestination:
             if placement is None:
                 _process_manga(pp)
             else:
-                with patch("comicarr.app.downloads.postprocess_match.place", **placement):
+                with patch("comicarr.app.downloads.postprocess_pipeline.place_under_free_name", **placement):
                     _process_manga(pp)
 
         return cbz, placed, pp
@@ -621,42 +628,33 @@ class TestProcessMangaExistingDestination:
         ({"side_effect": PlacementError("No space left on device")},),
         ids=("raises",),
     )
-    def test_failed_replacement_restores_the_previous_chapter(self, tmp_path, placement):
-        """The chapter already in the library is moved aside, not deleted, so a
-        placement that fails mid-replacement leaves the library intact. Deleting
-        first would strand the DB reporting Status=Downloaded for a chapter that
-        is physically gone."""
+    def test_failed_placement_leaves_the_previous_chapter(self, tmp_path, placement):
+        """A placement that fails beside a chapter of the same name leaves the
+        library intact."""
         source, placed, pp = self._run(tmp_path, "copy", seed_dest=b"stale copy", placement=placement)
 
-        assert placed.exists(), "a failed replacement must not destroy the chapter already in the library"
+        assert placed.exists(), "a failed placement must not destroy the chapter already in the library"
         assert placed.read_bytes() == b"stale copy"
         assert source.exists(), "the download must survive a failed placement"
         assert "Failed to move/copy manga file" in pp.log
 
-    def test_successful_replacement_leaves_no_displaced_file_behind(self, tmp_path):
-        """The moved-aside copy is cleaned up once placement succeeds, so it is
-        never picked up by a later library scan."""
-        _source, placed, _pp = self._run(tmp_path, "copy", seed_dest=b"stale copy")
-
-        assert placed.read_bytes() == FRESH_GRAB
-        leftovers = sorted(p.name for p in placed.parent.iterdir())
-        assert leftovers == ["Chainsaw Man 165.cbz"], leftovers
-
     @pytest.mark.parametrize("file_opts", ("hardlink", "softlink", "copy", "move"))
-    def test_stale_destination_is_replaced(self, tmp_path, file_opts):
-        """A repack of a chapter already in the library replaces it, as it did
-        before placement moved to the shared stage. Under hardlink/softlink the bare
-        os.link/os.symlink would have raised EEXIST and skipped the chapter."""
-        source, placed, pp = self._run(tmp_path, file_opts, seed_dest=b"stale copy")
+    def test_another_file_of_the_same_name_is_kept(self, tmp_path, file_opts):
+        """A file already in the library is never replaced without a check, and
+        the new one gets a name of its own (#1979). Under hardlink/softlink the
+        bare os.link/os.symlink would have raised EEXIST and skipped the chapter."""
+        source, placed, pp = self._run(tmp_path, file_opts, seed_dest=b"other copy")
 
-        assert placed.exists()
-        assert placed.read_bytes() == FRESH_GRAB, "%s must overwrite the stale library file" % file_opts
+        assert {path.name: path.read_bytes() for path in placed.parent.iterdir()} == {
+            "Chainsaw Man 165.cbz": b"other copy",
+            "Chainsaw Man 165 (another file).cbz": FRESH_GRAB,
+        }
         assert "Failed to move/copy manga file" not in pp.log
         if file_opts != "move":
-            # replacing an existing chapter must not cost the download: under
+            # placing beside another chapter must not cost the download: under
             # softlink the download path is a symlink into the library, so this
             # also pins that it resolves to the file that actually landed.
-            assert source.exists(), "%s must not consume the download when replacing" % file_opts
+            assert source.exists(), "%s must not consume the download" % file_opts
 
     def test_hardlink_rerun_is_idempotent(self, tmp_path):
         """The recovery finalizer re-drives a manga release in FULL. Under
@@ -993,6 +991,12 @@ class TestMangaMetatagOnImport:
         )
         result = messages
         assert "Post Processing SUCCESSFUL" in result[0]["self.log"]
+
+    def test_the_activity_names_a_damaged_manga_file_that_stayed_untagged(self, tmp_path):
+        with patch("comicarr.app.activity.producers.emit_tag_activity") as emit:
+            self._run(tmp_path, tagging.NotTagged("corrupt", "bad_archive"), self._meta_config())
+
+        assert [call.kwargs["reason_code"] for call in emit.call_args_list] == ["bad_archive"]
 
     def test_an_unmatched_file_is_not_tagged(self, tmp_path):
         """No ledger row means no IssueID, and the tagger needs one."""

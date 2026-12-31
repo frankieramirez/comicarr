@@ -30,6 +30,22 @@ def get_import_rows(import_ids: Sequence[str]) -> list[dict]:
     return db.select_all(select(t_importresults).where(t_importresults.c.impID.in_(import_ids)))
 
 
+def get_imported_in_place(series_id: str, filename: str) -> list[str]:
+    """Where imported files of a series with this name came from.
+
+    A file that was imported without being placed in the library is still there,
+    and its issue stores only the name.
+    """
+    rows = db.select_all(
+        select(t_importresults.c.ComicLocation)
+        .where(t_importresults.c.ComicID == series_id)
+        .where(t_importresults.c.ComicFilename == filename)
+        .where(func.lower(t_importresults.c.Status) == "imported")
+        .where(t_importresults.c.ComicLocation.is_not(None))
+    )
+    return [row["ComicLocation"] for row in rows]
+
+
 def require_issue_resolution(import_ids: Sequence[str]) -> None:
     """Persist strict readiness before any confirmed series creation starts."""
     pending = or_(t_importresults.c.Status.is_(None), func.lower(t_importresults.c.Status) != "imported")
@@ -95,6 +111,43 @@ def get_new_series_issue_id(series_id: str, issue_number: str | None) -> str | N
     return rows[0]["IssueID"]
 
 
+# In ``implog`` of a record whose file was imported without being placed in the library.
+LEFT_IN_PLACE = "left in place"
+
+
+def get_left_in_place(import_ids: Sequence[str], *, moving: bool) -> list[dict]:
+    """The imported records whose file still has to be placed in the library.
+
+    Imports from before the mark existed have none. While files are ``moving``
+    into the library, one that is still in the import folder was never placed;
+    a copy or a link says nothing. An issue the library holds is never included.
+    """
+    from comicarr.app.series import queries as series_queries
+
+    left = []
+    for row in get_import_rows(import_ids):
+        if str(row.get("Status") or "").strip().casefold() != "imported" or row.get("IgnoreFile") == 1:
+            continue
+        marked = row.get("implog") == LEFT_IN_PLACE
+        if not row.get("ComicID") or not (marked or (moving and row.get("IssueID"))):
+            continue
+        series = series_queries.get_comic_for_import(row["ComicID"])
+        issue = next(iter(series_queries.get_issue_full(row["ComicID"], row.get("IssueID"))), {})
+        if not series or not (marked or issue.get("Status") == "Archived"):
+            continue
+        location = issue.get("Location")
+        if location and os.path.isfile(os.path.join(series.get("ComicLocation") or "", location)):
+            continue
+        left.append(row)
+    return left
+
+
+def wait_again(import_id: str) -> None:
+    """Take an imported record back to pending, so that its file can be imported once more."""
+    with db.get_engine().begin() as conn:
+        conn.execute(update(t_importresults).where(t_importresults.c.impID == import_id).values(Status="Not Imported"))
+
+
 def mark_imported(
     matches: Sequence[tuple[str, str | None]],
     series_id: str,
@@ -102,6 +155,7 @@ def mark_imported(
     *,
     match_source: str = "manual",
     match_confidence: int = 100,
+    in_place: bool = False,
 ) -> None:
     """Mark every selected record imported in one database transaction."""
     pending = or_(t_importresults.c.Status.is_(None), func.lower(t_importresults.c.Status) != "imported")
@@ -118,6 +172,7 @@ def mark_imported(
                 "WatchMatch": "C" + series_id,
                 "IgnoreFile": 0,
                 "RequiresIssueResolution": 0,
+                "implog": LEFT_IN_PLACE if in_place else None,
             }
             if issue_id:
                 values["IssueID"] = issue_id

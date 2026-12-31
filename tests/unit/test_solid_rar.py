@@ -42,6 +42,9 @@ class _Archive:
     def __exit__(self, *exc):
         return False
 
+    def strerror(self):
+        return None
+
     def is_solid(self):
         return self.solid
 
@@ -254,3 +257,57 @@ def test_a_damaged_cover_is_still_an_error(archive, tool, unar, cbr):
     unar.write(b"")
     with pytest.raises(solid_rar.rarfile.BadRarFile):
         solid_rar.read_member(archive, str(cbr), archive.infolist()[1])
+
+
+# Not solid
+
+
+@pytest.fixture
+def not_solid(archive, tool):
+    archive.solid = False
+    return archive
+
+
+@pytest.mark.parametrize("damaged", [tuple(PAGES), ("sub/page02.jpg",)], ids=["every-page", "one-page"])
+def test_a_good_rar_that_is_not_solid_is_read_with_unar_too(not_solid, tool, unar, cbr, damaged):
+    """#1893"""
+    not_solid.damaged = damaged
+
+    assert check_file_condition(str(cbr))["status"] is True
+    assert list(_contents(comicinfo.rar_to_cbz(str(cbr))).items()) == list(PAGES.items())
+    assert unar.calls() == ["-q -nr -o - %s" % cbr] * 2
+    assert solid_rar.read_member(not_solid, str(cbr), not_solid.infolist()[3]) == b"two\r\n"
+
+
+def test_unar_does_not_run_for_a_good_rar_that_is_not_solid(not_solid, tool, unar, cbr):
+    assert check_file_condition(str(cbr))["status"] is True
+    assert _contents(comicinfo.rar_to_cbz(str(cbr))) == PAGES
+    assert (tool.runs, unar.calls()) == (0, [])
+
+
+@pytest.mark.parametrize("output", [b"", RIGHT[:-900], b"x" + RIGHT], ids=["nothing", "stops-later", "garbage"])
+def test_a_rar_that_is_not_solid_and_neither_tool_can_read_is_reported(not_solid, tool, unar, cbr, output):
+    not_solid.damaged = ("notes.txt",)
+    unar.write(output)
+
+    assert check_file_condition(str(cbr))["quality"] == "Error processing rar compressed file: CRC error."
+    with pytest.raises(comicinfo.CorruptArchive, match="CRC error"):
+        comicinfo.rar_to_cbz(str(cbr))
+    assert [path.name for path in cbr.parent.iterdir()] == [cbr.name]
+
+
+@pytest.mark.parametrize("why", ["unar-is-first", "no-tool", "password"])
+def test_unar_is_not_tried_where_it_cannot_help(not_solid, tool, unar, cbr, monkeypatch, why):
+    def open_cmdline(*_args):
+        if why == "no-tool":
+            raise solid_rar.rarfile.RarCannotExec("Cannot find working tool")
+        return [solid_rar.rarfile.UNAR_TOOL]
+
+    not_solid.damaged = tuple(PAGES)
+    if why == "password":
+        not_solid.password = True
+    else:
+        monkeypatch.setattr(solid_rar.rarfile, "tool_setup", lambda: SimpleNamespace(open_cmdline=open_cmdline))
+
+    assert check_file_condition(str(cbr))["status"] is False
+    assert unar.calls() == []

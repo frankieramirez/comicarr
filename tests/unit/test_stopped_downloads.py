@@ -13,7 +13,7 @@ import queue
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
 from comicarr.app.activity.service import cancel_in_flight
@@ -21,7 +21,7 @@ from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import comics, failed, issues, metadata, nzblog
 from comicarr.app.downloads import failed as failed_mod
-from comicarr.app.downloads import handoff, journal, service
+from comicarr.app.downloads import grabs, handoff, journal, service
 from comicarr.app.search import engine as search
 from comicarr.app.search.evaluation_handoff import handoff_matches
 
@@ -191,7 +191,7 @@ def test_a_pack_that_fails_after_a_restart_releases_its_issues():
 
     service.reverse_the_pack_snatch("post", "comic-1")
 
-    assert _statuses() == {"1": "Skipped", "2": "Skipped", "3": "Snatched"}
+    assert _statuses() == {"1": "Wanted", "2": "Wanted", "3": "Snatched"}
 
 
 def test_a_failed_pack_leaves_an_issue_that_another_download_has():
@@ -201,7 +201,7 @@ def test_a_failed_pack_leaves_an_issue_that_another_download_has():
     service.reverse_the_pack_snatch("post", "comic-1")
 
     assert _statuses()["1"] == "Snatched"
-    assert _statuses()["2"] == "Skipped"
+    assert _statuses()["2"] == "Wanted"
 
 
 def _fail(**overrides):
@@ -231,6 +231,22 @@ def numeric_issue():
         conn.execute(
             insert(nzblog).values(IssueID="1001", NZBName="Example.Comics.001.2024", PROVIDER=INDEXER, ID="release-1")
         )
+
+
+@pytest.mark.parametrize("client_id", ["release-1", "SABnzbd_nzo_1", None])
+def test_failed_handling_searches_again_for_the_rest_of_a_pack(numeric_issue, client_id):
+    """#1977"""
+    _log("release-1", "2", "3", provider=INDEXER)
+    with get_engine().begin() as conn:
+        conn.execute(update(nzblog).values(NZBName="Example.Comics.001.2024"))
+        conn.execute(update(issues).where(issues.c.Issue_Number.in_(("2", "3"))).values(Status="Snatched"))
+
+    assert _fail(nzb_name="Example.Comics.001.2024", issueid="1001", id=client_id) == "retry"
+
+    assert (_statuses()["2"], _statuses()["3"]) == ("Wanted", "Wanted")
+    pack = (INDEXER, "release-1", "Example.Comics.001.2024", "1 - 3")
+    assert grabs.pack_rests("issue-2", *pack)
+    assert not grabs.pack_rests("1001", *pack)
 
 
 def test_a_damaged_file_with_another_name_is_found_by_its_issue(numeric_issue):
@@ -280,7 +296,7 @@ def test_stopping_a_pack_releases_all_its_issues():
 
     cancel_in_flight("journal", release_key=KEY)
 
-    assert _statuses() == {"1": "Wanted", "2": "Skipped", "3": "Snatched"}
+    assert _statuses() == {"1": "Wanted", "2": "Wanted", "3": "Snatched"}
 
 
 def test_stopping_leaves_an_issue_that_another_download_has():

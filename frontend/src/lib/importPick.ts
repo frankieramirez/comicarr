@@ -73,6 +73,13 @@ export function pickNote(panel: ImportPickPanel): string {
   const best = panel.candidates[0]?.score ?? 0;
   let why: string;
   switch (panel.reason) {
+    case "duplicate":
+      why = plural(panel.files.length, {
+        one: "This issue already has another file, so this one was not imported on its own.",
+        other:
+          "At least one of these issues already has another file, so nothing here was imported on its own.",
+      });
+      break;
     case "remembered":
       why = panel.remembered?.comic_name
         ? t`You matched this folder to ${ph({ series: panel.remembered.comic_name })} before, so that pick is selected.`

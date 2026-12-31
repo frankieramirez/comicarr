@@ -86,7 +86,8 @@ _GITHUB_ON_BEFORE_16 = {("Git", "check_github"): "True"}
 _RETIRED_BEFORE_17 = {("Interface", "host_return"): None}
 _RETIRED_BEFORE_18 = {("General", "folder_scan_log_verbose"): None}
 _SEARCH_DELAY_SECONDS_BEFORE_19 = {("General", "search_delay"): "60"}  # default 1 minute
-_CURRENT_CONFIG_VERSION = {("General", "config_version"): "19"}
+_NO_RETENTION_LIMIT_BEFORE_20 = {("Providers", "usenet_retention"): "0"}  # 1500 and 3500 were defaults
+_CURRENT_CONFIG_VERSION = {("General", "config_version"): "20", **_NO_RETENTION_LIMIT_BEFORE_20}
 
 
 @dataclass(frozen=True)
@@ -146,11 +147,13 @@ ROWS = (
         "0.4x",
         sql="0.4x.sql",
         config="0.4x.config.ini",
+        config_changes=_CURRENT_CONFIG_VERSION,
     ),
     Row(
         "0.5x",
         sql="0.5x.sql",
         config="0.5x.config.ini",
+        config_changes=_CURRENT_CONFIG_VERSION,
     ),
     *(
         Row(
@@ -426,11 +429,15 @@ def test_6_config_ini_loads_saves_and_reloads_with_no_key_lost(upgraded):
     if upgraded.row.mylar:
         # Only settings Comicarr defines, in the section it defines them, are imported.
         from comicarr.app.config.ini import _CONFIG_DEFINITIONS
+        from comicarr.app.system.migration import _NOT_IMPORTED_KEYS
 
+        # The port, the address and the login stay as this install has them.
+        own = {(_CONFIG_DEFINITIONS[key][1], key.lower()) for key in _NOT_IMPORTED_KEYS - {"CONFIG_VERSION"}}
         era = {
             (section, key): value
             for (section, key), value in era.items()
             if key.upper() in _CONFIG_DEFINITIONS and _CONFIG_DEFINITIONS[key.upper()][1] == section
+            if (section, key) not in own
         }
         # Mylar3 writes an unset setting as "None"; the import leaves Comicarr's
         # own default in place instead of copying the literal (#1255).
@@ -451,7 +458,11 @@ def test_6_config_ini_loads_saves_and_reloads_with_no_key_lost(upgraded):
     resaved = _ini_values(upgraded.config_file)
     assert {key: resaved.get(key) for key in saved} == saved
     if upgraded.row.config:
-        assert (reloaded.HTTP_PORT, reloaded.COMIC_DIR) == (8091, "/library/inbox")
+        assert reloaded.COMIC_DIR == "/library/inbox"
+        # An upgrade keeps the port. A Mylar3 import keeps Comicarr's, not the 8091 of Mylar3.
+        assert (reloaded.HTTP_PORT, reloaded.HTTP_USERNAME) == (
+            (8090, None) if upgraded.row.mylar else (8091, "matrix-admin")
+        )
 
 
 def test_7_second_upgrade_changes_nothing(upgraded):

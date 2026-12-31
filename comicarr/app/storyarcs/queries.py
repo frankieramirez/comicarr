@@ -41,17 +41,31 @@ def _year_expr():
     )
 
 
-def _owned():
-    """An arc row whose file is there. "Read" replaces the status, so those go by the file or the library."""
-    held = (
-        select(t_issues.c.IssueID)
-        .where(t_issues.c.IssueID == t_storyarcs.c.IssueID, t_issues.c.Status.in_(["Downloaded", "Archived"]))
-        .correlate(t_storyarcs)
-        .exists()
+def _status():
+    """The status of an arc row. A row that was just added has none, and NULL passes no ``NOT IN``."""
+    return func.coalesce(t_storyarcs.c.Status, "")
+
+
+def _in_library():
+    """The status of the same issue in the library, or NULL."""
+    issue = select(t_issues.c.Status).where(t_issues.c.IssueID == t_storyarcs.c.IssueID)
+    annual = select(t_annuals.c.Status).where(
+        t_annuals.c.IssueID == t_storyarcs.c.IssueID, or_(t_annuals.c.Deleted.is_(None), t_annuals.c.Deleted != 1)
     )
+    return func.coalesce(*[stmt.correlate(t_storyarcs).limit(1).scalar_subquery() for stmt in (issue, annual)])
+
+
+def _library_has_it(*statuses):
+    return func.coalesce(_in_library(), "").in_(statuses or ("Downloaded", "Archived", "Snatched"))
+
+
+def _owned():
+    """An arc row whose file is there: by its own status, or by the library unless the row was skipped."""
     has_file = func.coalesce(t_storyarcs.c.Location, "").notin_(["", "None"])
     return or_(
-        t_storyarcs.c.Status.in_(["Downloaded", "Archived"]), and_(t_storyarcs.c.Status == "Read", or_(has_file, held))
+        _status().in_(["Downloaded", "Archived"]),
+        and_(_status() == "Read", has_file),
+        and_(_status() != "Skipped", _library_has_it("Downloaded", "Archived")),
     )
 
 
@@ -101,6 +115,15 @@ def get_arc_stats(arc_id):
     return db.select_one(stmt)
 
 
+def _shown_status():
+    """The library's status for a row that has none, and for one the library has or is getting."""
+    return case(
+        (_status() == "", func.coalesce(_in_library(), "Skipped")),
+        (and_(_status().notin_(["Read", "Skipped"]), _library_has_it()), _in_library()),
+        else_=t_storyarcs.c.Status,
+    )
+
+
 def get_arc_issues(arc_id):
     """Get all issues for an arc in reading order (excluding soft-deleted)."""
     stmt = (
@@ -111,7 +134,7 @@ def get_arc_issues(arc_id):
             t_storyarcs.c.ComicName,
             t_storyarcs.c.IssueNumber,
             t_storyarcs.c.IssueID,
-            t_storyarcs.c.Status,
+            _shown_status().label("Status"),
             t_storyarcs.c.IssueDate,
             t_storyarcs.c.IssueName,
             t_storyarcs.c.IssuePublisher,
@@ -190,18 +213,17 @@ def want_all_issues(arc_id):
     )
     skipped = skipped_rows[0]["count"] if skipped_rows else 0
 
-    db.raw_execute(
-        "UPDATE storyarcs SET Status='Wanted' WHERE StoryArcID=? AND COALESCE(Manual, '') != 'deleted' "
-        "AND Status NOT IN ('Downloaded', 'Archived', 'Snatched', 'Wanted', 'Read')",
-        [arc_id],
+    stmt = (
+        update(t_storyarcs)
+        .where(t_storyarcs.c.StoryArcID == arc_id)
+        .where(_not_deleted())
+        .where(_status().notin_(["Downloaded", "Archived", "Snatched", "Wanted", "Read"]))
+        # A skipped row takes the library's status in the search that follows.
+        .where(or_(_status() == "Skipped", ~_library_has_it()))
+        .values(Status="Wanted")
     )
-
-    queued_rows = db.raw_select_all(
-        "SELECT COUNT(*) as count FROM storyarcs WHERE StoryArcID=? AND COALESCE(Manual, '') != 'deleted' AND Status = 'Wanted'",
-        [arc_id],
-    )
-    total_wanted = queued_rows[0]["count"] if queued_rows else 0
-    queued = total_wanted - skipped
+    with db.get_engine().begin() as conn:
+        queued = conn.execute(stmt).rowcount
 
     return queued, skipped
 
@@ -221,7 +243,8 @@ def get_missing_series_rows(arc_id):
         )
         .where(t_storyarcs.c.StoryArcID == arc_id)
         .where(_not_deleted())
-        .where(t_storyarcs.c.Status.notin_(["Downloaded", "Archived", "Snatched"]))
+        .where(_status().notin_(["Downloaded", "Archived", "Snatched"]))
+        .where(~_library_has_it())
         .where(
             or_(
                 t_storyarcs.c.ComicID.is_(None),
@@ -236,12 +259,17 @@ def get_missing_series_rows(arc_id):
 
 def get_arc_rows(arc_id):
     stmt = (
-        select(t_storyarcs)
+        select(t_storyarcs, _library_has_it().label("LibraryHasIt"))
         .where(t_storyarcs.c.StoryArcID == arc_id)
         .where(_not_deleted())
         .order_by(t_storyarcs.c.ReadingOrder)
     )
     return db.select_all(stmt)
+
+
+def get_arc_row(issue_arc_id):
+    stmt = select(t_storyarcs, _library_has_it().label("LibraryHasIt"))
+    return db.select_one(stmt.where(t_storyarcs.c.IssueArcID == str(issue_arc_id)))
 
 
 def get_comic_status(comic_id):

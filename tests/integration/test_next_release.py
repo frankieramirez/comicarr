@@ -38,6 +38,7 @@ from comicarr.app.core.tables import (
 )
 from comicarr.app.downloads import (
     folder_watch,
+    grabs,
     inflight_sweep,
     journal,
     next_release,
@@ -282,7 +283,7 @@ def test_the_journal_knows_which_grab_a_person_picked(sab, tmp_path, monkeypatch
     answer = SimpleNamespace(
         status_code=200, headers={"x-dnzb-name": pipeline.RELEASE}, iter_content=lambda chunk_size: [body]
     )
-    monkeypatch.setattr(engine, "get_http_session", lambda: SimpleNamespace(get=lambda *_args, **_kwargs: answer))
+    monkeypatch.setattr(engine, "get_http_session", lambda **_: SimpleNamespace(get=lambda *_args, **_kwargs: answer))
     for name, value in {"CACHE_DIR": str(tmp_path / "cache"), "ENABLE_DDL": False, "ENFORCE_PERMS": False}.items():
         monkeypatch.setattr(runtime.current().config, name, value)
     monkeypatch.setattr(runtime.current(), "user_agent", "test", raising=False)
@@ -364,6 +365,70 @@ def test_a_person_is_told_when_comicarr_should_not_search(sab, fail, auto_search
 
     assert fail(ONE) == (ASK, None)
     assert _needs_you() == [(ASK, ISSUE)]
+
+
+def _status_of(issue_id):
+    return db.select_one(select(issues.c.Status).where(issues.c.IssueID == issue_id))["Status"]
+
+
+def _pack_rests(issue_id, release_id="id-of-" + ONE, indexer="Example Indexer"):
+    return grabs.pack_rests(issue_id, indexer, release_id, ONE, "1 - 2")
+
+
+@pytest.mark.parametrize("retry", [True, False], ids=["retry-on", "retry-off"])
+@pytest.mark.parametrize("client", ["sab", "nzb"])
+def test_the_other_issues_of_a_failed_pack_are_searched_for_again(fail, request, monkeypatch, client, retry):
+    """#1977"""
+    request.getfixturevalue(client)
+    monkeypatch.setattr(runtime.current().config, "RETRY_FAILED_DOWNLOADS", retry)
+    _pack()
+
+    assert fail(ONE, client=client) == (ASK, None)
+
+    assert (_status(), _status_of("issue-2")) == ("Snatched", "Wanted")
+    # Not with the same pack, or it would fail for each of them.
+    assert _pack_rests("issue-2")
+    assert not _pack_rests("issue-2", release_id="another")
+    assert not _pack_rests("issue-2", indexer="Another Indexer")
+    # Retry under Needs you may take it once more.
+    assert not _pack_rests(ISSUE)
+
+
+def test_a_failed_pack_is_tried_again_after_a_month(sab, fail, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(runtime.current().config, "RETRY_FAILED_DOWNLOADS", False)
+    _pack()
+    fail(ONE)
+    _an_hour_passes(hours=24 * 29)
+    assert _pack_rests("issue-2")
+    _an_hour_passes(hours=24 * 2)
+    assert not _pack_rests("issue-2")
+
+
+def test_only_the_issues_that_still_wait_for_the_failed_pack_are_wanted_again(fail):
+    _pack()
+    _pack("issue-3")
+    with db.get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == "issue-3").values(Status="Downloaded"))
+
+    fail(ONE)
+
+    assert (_status_of("issue-2"), _status_of("issue-3")) == ("Wanted", "Downloaded")
+
+
+def test_a_pack_whose_import_failed_keeps_its_issues(sab, monkeypatch, tmp_path):  # noqa: F811
+    """A person can still import what is in it."""
+    monkeypatch.setattr(runtime.current().config, "SAB_CLIENT_POST_PROCESSING", True)
+    monkeypatch.setattr(pipeline, "INDEXER", "Example Indexer")
+    monkeypatch.setattr(pipeline, "INDEXER_ID", "id-of-" + ONE)
+    _pack()
+    _response, item = pipeline.send_to_sab(pipeline.cached_nzb(tmp_path, ONE), ONE)
+    sab.fail_on_script(list(sab.jobs)[-1], "/done/" + ONE, "clean.sh")
+    pipeline.monitor_sab(item)
+    while not runtime.current().pp_queue.empty():
+        pipeline.post_process_next()
+
+    assert _status_of("issue-2") == "Snatched"
+    assert not _pack_rests("issue-2")
 
 
 @pytest.mark.parametrize("status", ["Skipped", "Ignored", "Archived"])
@@ -448,19 +513,19 @@ def test_searches_go_on_once_a_download_arrives_again(sab, tmp_path, monkeypatch
     _many_issues(50)
     _fifty_fail(sab, tmp_path, monkeypatch, count=6)
     _an_hour_passes()
-    assert next_release._nothing_arrives()
+    assert next_release.nothing_arrives()
     # A direct download of a failed one says nothing about Usenet.
     _add(snatched, IssueID="many-0", Status="Post-Processed", DateAdded=journal.now())
-    assert next_release._nothing_arrives()
+    assert next_release.nothing_arrives()
     monkeypatch.setattr(runtime.current().config, "SAB_CLIENT_POST_PROCESSING", False)
     pipeline.send_to_sab(pipeline.cached_nzb(tmp_path))
-    assert next_release._nothing_arrives()
+    assert next_release.nothing_arrives()
 
     pipeline.write_download(sab.local_complete / "comics" / pipeline.RELEASE / pipeline.FILENAME)
     postprocessing.run({"nzb_name": "Manual Run", "nzb_folder": str(sab.local_complete), "source": "monitor"})
 
     assert _status() == "Downloaded"
-    assert not next_release._nothing_arrives()
+    assert not next_release.nothing_arrives()
 
 
 def test_the_pass_at_startup_leaves_a_retried_failure_alone(fail):
@@ -567,7 +632,7 @@ def test_two_that_find_the_same_failure_search_once(sab, monkeypatch):  # noqa: 
 
 
 def test_a_failure_is_told_when_the_history_cannot_be_read(fail, monkeypatch):
-    monkeypatch.setattr(next_release, "_nothing_arrives", lambda: 1 / 0)
+    monkeypatch.setattr(next_release, "nothing_arrives", lambda: 1 / 0)
 
     assert fail(ONE) == (ASK, None)
     assert _needs_you() == [(ASK, ISSUE)]

@@ -5,6 +5,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
 import {
+  folderGap,
+  needsDownloadsFolder,
   searchBlockers,
   searchPausedReason,
   type SearchBlocker,
@@ -43,6 +45,8 @@ export interface AcquisitionRouteHealth {
   path_ready?: boolean | null;
   /** False when nothing would import what this route finishes; null when that is not known. */
   imports_finished?: boolean | null;
+  /** Torrent route: the client and indexers are set up, but torrent search is off. */
+  search_off?: boolean;
   downstream_ready?: boolean;
   restart_safe?: boolean;
   ready?: boolean;
@@ -107,10 +111,14 @@ export interface AcquisitionHealthResponse {
   providers?: Array<Record<string, unknown>>;
   routes?: Record<string, AcquisitionRouteHealth>;
   viable_route?: boolean;
+  /** A client was given a download, and no folder is set to import it from. */
+  waits_for_folder?: boolean;
   acquisition?: Record<string, AcquisitionRunHealth>;
   workers?: Record<string, AcquisitionWorkerHealth>;
   maintenance?: AcquisitionMaintenanceHealth;
   blocked_producer_count?: number;
+  /** Library folders that hold nothing while the library lists comics in them. */
+  missing_libraries?: string[];
 }
 
 export interface ScheduledJobHealth {
@@ -318,6 +326,9 @@ export function useSearchHealth() {
 export function useSearchBlockers(): {
   blockers: SearchBlocker[];
   pausedReason: string | null;
+  /** Downloads wait for a folder nobody set. Searching goes on. */
+  folderGap: SearchBlocker | null;
+  needsFolder: boolean;
   /** Health has been read, so an empty `blockers` really means ready. */
   known: boolean;
 } {
@@ -326,6 +337,8 @@ export function useSearchBlockers(): {
   return {
     blockers,
     pausedReason: searchPausedReason(blockers),
+    folderGap: folderGap(health.isError ? null : health.data),
+    needsFolder: needsDownloadsFolder(health.data),
     known: health.isSuccess,
   };
 }

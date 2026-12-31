@@ -327,8 +327,15 @@ owner_get /api/system/migration/progress | tee "$WORK/migration-progress.json"
 ```
 
 `pending_preview` or `failed` keeps acquisition blocked until an operator has
-reviewed the repair evidence. `migrating` means wait. Do not mark acquisition
+reviewed the repair evidence. `migrating` means wait. If Comicarr stops during
+the import, the next start changes it to `failed`, releases the import's fence
+and offers the import again. Do not mark acquisition
 ready while a maintenance fence is active or a migration is running.
+
+In the interface the last page of the import and Settings > Acquisition health
+show what a resume starts (how many issues are Wanted, how often they are
+searched for, which series folders are missing) and end this pause. The
+dashboard links there under Needs you for as long as the pause lasts.
 
 After repair evidence is complete and all persistent fences have been released,
 an operator can record the migration/reconciliation review:

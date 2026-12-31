@@ -248,6 +248,14 @@ class FailedProcessor(object):
             rows = [row for row in rows if row["ID"] == self.id]
         return rows[0] if len(rows) == 1 and rows[0]["NZBName"] else None
 
+    def _give_back_the_pack(self, issueid):
+        from comicarr.app.downloads import grabs
+
+        try:
+            grabs.pack_failed(issueid, self.prov)
+        except Exception as e:
+            logger.error("[FAILED-DOWNLOAD] The other issues were not given back: %s" % type(e).__name__)
+
     def Process(self):
         module = "[FAILED-DOWNLOAD]"
 
@@ -394,6 +402,7 @@ class FailedProcessor(object):
         self._log("Successfully marked as Failed.")
 
         self.issueid = issueid
+        self._give_back_the_pack(issueid)
         if runtime.current().config.FAILED_AUTO:
             self._terminalize_journal(
                 FAIL_REASON_RESEARCHING,

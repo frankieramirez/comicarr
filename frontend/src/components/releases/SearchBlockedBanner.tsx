@@ -8,6 +8,7 @@ import type { SearchBlocker } from "@/lib/searchBlockers";
 const TITLES = (): Record<SearchBlocker["key"], string> => ({
   indexer: t`Nothing can be searched until you add an indexer`,
   client: t`Nothing can be downloaded until you add a download client`,
+  paused: t`Automatic work is paused since the Mylar3 import`,
 });
 
 /**

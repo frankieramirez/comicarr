@@ -120,7 +120,7 @@ class FileHandlers(object):
                 publisher = publisher[:-1]
 
         u_comicnm = self.comic["ComicName"]
-        comicname_filesafe = common_strings.filesafe(u_comicnm)
+        comicname_filesafe = common_strings.foldersafe(u_comicnm)
         comicdir = comicname_filesafe
 
         series = comicdir
@@ -295,66 +295,54 @@ class FileHandlers(object):
             return {"comlocation": comlocation, "subpath": bb_tuple, "com_parentdir": com_parentdir}
 
     def series_folder_collision_detection(self, comlocation, comicid, booktype, comicyear, volume):
-        stmt = select(comics).where(
-            comics.c.ComicLocation.ilike("%" + comlocation + "%") & (comics.c.ComicID != comicid)
+        """Another folder for a new series when ``comlocation`` is that of another one, or None when it is free.
+
+        Files of two series in one folder can have the same names, so each gets its own.
+        """
+        others = select(comics.c.ComicLocation, comics.c.ComicName, comics.c.ComicYear, comics.c.Type).where(
+            comics.c.ComicLocation.is_not(None), comics.c.ComicID != comicid
         )
-        chk = db.select_all(stmt)
+        taken = {os.path.normpath(row["ComicLocation"]): row for row in db.select_all(others) if row["ComicLocation"]}
+        holder = taken.get(os.path.normpath(comlocation))
+        if holder is None:
+            return None
+        logger.info(
+            "[SERIES_FOLDER_COLLISION_DETECTION] %s already exists for %s (%s)."
+            % (comlocation, holder["ComicName"], holder["ComicYear"])
+        )
 
-        tryit = None
-        if chk:
-            for ck in chk:
-                comloc = ck["ComicLocation"]
-                if comloc == comlocation:
-                    logger.info(
-                        "[SERIES_FOLDER_COLLISION_DETECTION] %s already exists for %s (%s)."
-                        % (ck["ComicLocation"], ck["ComicName"], ck["ComicYear"])
-                    )
-                    tmp_ff = os.path.basename(runtime.current().config.FOLDER_FORMAT)
-                    if ck["ComicYear"] != comicyear:
-                        volumeyear = True
-                    else:
-                        volumeyear = False
-                    if "$Type" not in tmp_ff and booktype != ck["Type"]:
-                        logger.fdebug(
-                            "[SERIES_FOLDER_COLLISION_DETECTION] Trying to rename using BookType declaration."
-                        )
-                        new_format = "%s [%s]" % (tmp_ff, "$Type")
-                    elif "$Volume" not in tmp_ff:
-                        logger.fdebug("[SERIES_FOLDER_COLLISION_DETECTION] Trying to rename using Volume declaration.")
-                        volume_choice = "$VolumeY"
-                        if volumeyear is False:
-                            if volume is None:
-                                volume_choice = "$VolumeY"
-                            else:
-                                volume_choice = "$VolumeN"
-                        t_name = tmp_ff.find("$Series")
-                        if t_name != -1:
-                            new_format = "%s %s %s" % (
-                                tmp_ff[: t_name + len("$Series") :],
-                                volume_choice,
-                                tmp_ff[t_name + len("$Series") + 1 :],
-                            )
+        folder_format = runtime.current().config.FOLDER_FORMAT or "$Series ($Year)"
+        parent, last = os.path.split(folder_format.replace("\\", "/"))
+        formats = ["%s [$Type]" % last] if "$Type" not in last and booktype != holder["Type"] else []
+        plain = [last, *formats]
+        if "$Volume" not in last and "$Series" in last:
+            by_number = volume is not None and holder["ComicYear"] == comicyear
+            for name in ("$VolumeN", "$VolumeY") if by_number else ("$VolumeY",):
+                formats += [text.replace("$Series", "$Series %s" % name, 1) for text in plain]
 
-                    self.comic = {
-                        "ComicPublisher": ck["ComicPublisher"],
-                        "PublisherImprint": ck["PublisherImprint"],
-                        "Corrected_Type": ck["Corrected_Type"],
-                        "Type": booktype,
-                        "ComicYear": comicyear,
-                        "ComicName": ck["ComicName"],
-                        "ComicLocation": ck["ComicLocation"],
-                        "ComicVersion": volume,
-                    }
-
-                    update_loc = {
-                        "temppath": runtime.current().config.DESTINATION_DIR,
-                        "tempff": True,
-                        "tempformat": new_format,
-                        "comicid": ck["ComicID"],
-                    }
-                    tryit = self.folder_create(update_loc=update_loc)
-                    break
-
+        self.comic = {
+            **self.comic,
+            "Type": booktype,
+            "ComicYear": comicyear,
+            "ComicLocation": comlocation,
+            "ComicVersion": volume,
+        }
+        for text in formats:
+            tryit = self.folder_create(
+                update_loc={
+                    "temppath": runtime.current().config.DESTINATION_DIR,
+                    "tempff": True,
+                    "tempformat": os.path.join(parent, text),
+                    "comicid": comicid,
+                }
+            )
+            if os.path.normpath(tryit["comlocation"]) not in taken:
+                break
+        else:
+            number = 2
+            while os.path.normpath("%s (%d)" % (comlocation, number)) in taken:
+                number += 1
+            tryit = {"comlocation": "%s (%d)" % (comlocation, number), "path_convert": True, "comicid": comicid}
         logger.fdebug("tryit_response: %s" % (tryit,))
         return tryit
 

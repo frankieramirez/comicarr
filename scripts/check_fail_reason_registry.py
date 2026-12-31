@@ -18,9 +18,9 @@ write onto ``pipeline_journal.fail_reason`` via:
 * temporary direct ``journal.mark_failed(...)`` / ``mark_manual_review(...)``
 * the inline quarantine write at ``journal.py`` (immutable payload conflict)
 
-The Activity timeline words each reason itself, so its lexicon in
+Activity and Needs you word each reason themselves, so their lexicon in
 ``frontend/src/components/activity/timeline/sentences.ts`` must cover the whole
-registry, with the same words as ``REASON_PHRASES``, plus every literal
+registry and ``DISPLAY_REASON_PHRASES``, with the same words, plus every literal
 ``reason_code`` an activity producer writes.
 
 Runtime stays fail-open (#523). Contributor-facing only — no changeset.
@@ -38,6 +38,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REASONS_PATH = ROOT / "comicarr" / "app" / "attention" / "_policy.py"
 TIMELINE_LEXICON = "frontend/src/components/activity/timeline/sentences.ts"
+PHRASE_TABLES = ("REASON_PHRASES", "DISPLAY_REASON_PHRASES")
 
 # Trees that can write pipeline_journal.fail_reason. Vendor and test fixtures
 # are out of scope for the gate.
@@ -425,15 +426,17 @@ def _timeline_errors(tokens: set[str]) -> list[str]:
     source = (ROOT / TIMELINE_LEXICON).read_text(encoding="utf-8")
     block = source.partition("const REASON_LEXICON")[2].partition("\n});")[0]
     lexicon = dict(re.findall(r'^  "?([\w-]+)"?:\s*t`([^`]*)`', block, re.MULTILINE))
+    constants = _collect_module_string_constants(REASONS_PATH)
     phrases: dict[str, str] = {}
     for node in ast.parse(REASONS_PATH.read_text(encoding="utf-8")).body:
-        if isinstance(node, ast.Assign) and _const_name(node.targets[0]) == "REASON_PHRASES":
-            phrases = ast.literal_eval(node.value)
+        if isinstance(node, ast.Assign) and _const_name(node.targets[0]) in PHRASE_TABLES:
+            for key, value in zip(node.value.keys, node.value.values, strict=True):
+                phrases[_string_from(key, constants) or ast.unparse(key)] = ast.literal_eval(value)
     return [
         "Reason %r has no phrase in REASON_LEXICON (%s)." % (token, TIMELINE_LEXICON)
-        for token in sorted(tokens - set(lexicon))
+        for token in sorted((tokens | set(phrases)) - set(lexicon))
     ] + [
-        "Reason %r reads %r in REASON_LEXICON (%s) but %r in REASON_PHRASES."
+        "Reason %r reads %r in REASON_LEXICON (%s) but %r in _policy.py."
         % (token, lexicon[token], TIMELINE_LEXICON, phrase)
         for token, phrase in sorted(phrases.items())
         if token in lexicon and lexicon[token] != phrase

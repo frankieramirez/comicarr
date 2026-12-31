@@ -41,7 +41,7 @@ from datetime import datetime
 
 import rarfile
 
-from comicarr.app.common.solid_rar import unpack_once
+from comicarr.app.common.solid_rar import read_all
 
 COMICINFO_MEMBER = "ComicInfo.xml"
 CBL_KEY = "ComicBookInfo/1.0"
@@ -118,8 +118,16 @@ class NotAComicArchive(Exception):
     """The file is neither a zip nor a rar holding at least one image."""
 
 
+class NoPages(NotAComicArchive):
+    """The archive opened, but nothing in it is an image."""
+
+
 class CorruptArchive(Exception):
     """The archive opened but could not be read through."""
+
+
+class PagesNotListed(Exception):
+    """The rar is damaged where it names a file, so a copy of what it lists would lack pages."""
 
 
 @dataclass
@@ -178,6 +186,34 @@ def parse_comicinfo(data):
         else:
             tags.extra.append(element)
     return tags
+
+
+MAX_COMICINFO_BYTES = 1024 * 1024
+
+
+def zip_fields(archive):
+    """The ComicInfo fields of an open zip, empty when it has none or they do not parse."""
+    member = next((m for m in archive.infolist() if m.filename.lower() == COMICINFO_MEMBER.lower()), None)
+    # zipfile unpacks the other methods without a limit on the size.
+    if member is None or member.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+        return {}
+    with archive.open(member) as source:
+        # A longer file is cut off here, so it does not parse and gives no tags.
+        return parse_comicinfo(source.read(MAX_COMICINFO_BYTES)).fields
+
+
+# How Comicarr, Mylar3, ComicTagger and ComicRack write the issue's ComicVine id in Notes and Web.
+_TAGGED_ISSUE_ID = re.compile(r"\[(?:Issue ID |CVDB)([0-9]{1,10})\]|/4000-([0-9]{1,10})")
+
+
+def comicvine_issue_id(fields):
+    """The ComicVine issue id in Notes and Web, None when they have none or name several."""
+    text = "%s %s" % (fields.get("Notes", ""), fields.get("Web", ""))
+    if "comicvine" not in text.lower().replace(" ", ""):
+        # "[Issue ID n]" is also how ComicTagger writes a Metron id.
+        return None
+    ids = {notes_id or web_id for notes_id, web_id in _TAGGED_ISSUE_ID.findall(text)}
+    return ids.pop() if len(ids) == 1 else None
 
 
 def _default_pages(page_count):
@@ -361,6 +397,12 @@ def archive_kind(path):
     return None
 
 
+def is_pdf_or_7z(path):
+    """True for the comic formats that have no place for tags, by content rather than extension."""
+    with open(path, "rb") as file:
+        return file.read(6).startswith((b"%PDF", b"7z\xbc\xaf\x27\x1c"))
+
+
 def is_rar_named_cbz(path):
     """True for a rar that already has the name its .cbz conversion would take."""
     return path.lower().endswith(".cbz") and archive_kind(path) == "rar"
@@ -387,27 +429,29 @@ def rar_to_cbz(path):
     """Rewrite the rar at ``path`` as a .cbz beside it and return the new path.
 
     The rar is removed once the zip is complete. A read failure raises
-    CorruptArchive and leaves the rar where it was.
+    CorruptArchive and leaves the rar where it was. A full disk or a missing
+    unpacking tool says nothing about the rar, so those errors come through.
     """
     target = os.path.splitext(path)[0] + ".cbz"
     partial = target + ".part"
     try:
         with rarfile.RarFile(path) as source, zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as dest:
+            if source.strerror():
+                raise PagesNotListed(source.strerror())
             members = [m for m in source.infolist() if not m.is_dir()]
             if not any(_is_image(m.filename) for m in members):
-                raise NotAComicArchive(path)
-            with contextlib.closing(unpack_once(source, path, members)) as unpacked:
-                for member in members:
-                    data = next(unpacked, None)
-                    if data is None:
-                        data = source.read(member)
+                raise NoPages(path)
+            with contextlib.closing(read_all(source, path, members)) as unpacked:
+                for member, data in zip(members, unpacked, strict=True):
                     method = zipfile.ZIP_STORED if _is_incompressible(member) else zipfile.ZIP_DEFLATED
                     dest.writestr(member.filename, data, compress_type=method)
     except (rarfile.Error, OSError, zipfile.BadZipFile) as e:
         if os.path.exists(partial):
             os.remove(partial)
+        if isinstance(e, (rarfile.RarCannotExec, OSError)):
+            raise
         raise CorruptArchive(str(e)) from e
-    except NotAComicArchive:
+    except (NotAComicArchive, PagesNotListed):
         if os.path.exists(partial):
             os.remove(partial)
         raise
@@ -433,10 +477,13 @@ def check_archive(path):
     try:
         with zipfile.ZipFile(path) as archive:
             if not any(_is_image(name) for name in archive.namelist()):
-                raise NotAComicArchive(path)
+                raise NoPages(path)
             bad = archive.testzip()
     except zipfile.BadZipFile as e:
         raise NotAComicArchive(str(e)) from e
+    except NotImplementedError:
+        # A compression method Python cannot read, such as Deflate64. The archive can be fine.
+        raise
     except (zlib.error, EOFError, RuntimeError) as e:
         # testzip() reports a bad checksum, but raises on compressed data it
         # cannot unpack and on a member that needs a password.
