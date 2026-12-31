@@ -1391,6 +1391,64 @@ def test_a_search_someone_asked_for_counts_as_the_turn_of_an_older_issue(acquisi
     assert _ended_scan(acquisition_ledger, wanted_scan_queue) == ["asked-1"]
 
 
+def test_every_older_issue_gets_past_a_request_limit(acquisition_ledger, wanted_scan_queue):
+    """The indexer takes 2 searches a day of the 10 whose turn it is."""
+    _seed_wanted_backlog(70, "limit")
+
+    asked = _scan_for_days(42, acquisition_ledger, wanted_scan_queue, lambda day, n, issueid: n < 2)
+
+    assert len(asked) == 70
+
+
+def test_every_older_issue_gets_past_a_busy_day_of_the_week(acquisition_ledger, wanted_scan_queue):
+    """The new comics of the week use up the limit, always on the day on which the same 10 have their turn."""
+    _seed_wanted_backlog(70, "busy")
+
+    asked = _scan_for_days(14, acquisition_ledger, wanted_scan_queue, lambda day, n, issueid: day % 7 != 3)
+
+    assert len(asked) == 70
+
+
+def test_issues_that_are_never_asked_for_do_not_take_the_turns_of_others(acquisition_ledger, wanted_scan_queue):
+    """The only indexer of the first 40 is always at its limit."""
+    _seed_wanted_backlog(70, "full")
+    full = {"full-%s" % n for n in range(40)}
+
+    asked = _scan_for_days(7, acquisition_ledger, wanted_scan_queue, lambda day, n, issueid: issueid not in full)
+
+    assert len(asked) == 30
+
+
+def test_a_long_outage_does_not_double_the_searches_of_a_day(acquisition_ledger, wanted_scan_queue, monkeypatch):
+    monkeypatch.setattr("comicarr.app.search.backlog.OLDER_SEARCHES_A_DAY", 12)
+    _seed_wanted_backlog(70, "down")
+    a_day = []
+
+    _scan_for_days(9, acquisition_ledger, wanted_scan_queue, lambda *args: False, a_day)
+
+    assert a_day == [10, 12, 12, 12, 12, 12, 12, 12, 12]
+
+
+def _scan_for_days(days, ledger, queue, is_asked, a_day=None):
+    """The issues that an indexer was asked for. Each scheduled scan is one day."""
+    from comicarr.app.search import engine as legacy_search
+
+    asked = set()
+    for day in range(days):
+        searches = _scan()
+        if a_day is not None:
+            a_day.append(searches)
+        for n, command in enumerate(_drain(queue)):
+            key = (command["run_id"], command["entity_type"], command["issueid"])
+            ledger.claim_item(*key)
+            if is_asked(day, n, command["issueid"]):
+                asked.add(command["issueid"])
+                ledger.record_outcome(*key, ItemOutcome.NO_MATCH, reason="provider returned no match")
+            else:
+                ledger.record_outcome(*key, ItemOutcome.BLOCKED, reason=legacy_search.RATE_LIMITED_REASON)
+    return asked
+
+
 def test_older_issues_still_in_the_queue_use_up_the_share_of_a_scan(acquisition_ledger, wanted_scan_queue):
     _seed_wanted_backlog(14, "slow")
     assert _scan() == 2
