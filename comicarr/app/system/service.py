@@ -1322,14 +1322,17 @@ def get_startup_diagnostics(ctx, include_acquisition=True):
 
     db_empty is computed live so it reflects the current library state rather
     than the boot-time snapshot — adding series via the normal flow flips it
-    without requiring a restart.
+    without requiring a restart. It also reads True while a Mylar3 import that a
+    stop cut off is unfinished, so that the wizard offers it again.
     """
     from sqlalchemy import func, select
+
+    from comicarr.app.system import migration
 
     try:
         with db.get_engine().connect() as conn:
             count = conn.execute(select(func.count()).select_from(comics)).scalar() or 0
-            db_empty = count == 0
+            db_empty = count == 0 or migration.import_was_interrupted()
     except Exception as e:
         logger.warn("[DIAGNOSTICS] Live db_empty check failed, falling back to startup flag: %s" % e)
         db_empty = ctx.db_empty
@@ -1369,7 +1372,7 @@ def preview_migration(ctx, path):
         return result
     error = result.get("error", "Invalid Mylar3 data path")
     refusal = {"success": False, "error": error}
-    code = _MIGRATION_PATH_CODES.get(error)
+    code = _MIGRATION_PATH_CODES.get(error) or migration.DATABASE_PROBLEM_CODES.get(error)
     if code:
         # The UI words these itself. Docker users usually have not mounted the
         # Mylar3 folder, so say whether the path was checked inside a

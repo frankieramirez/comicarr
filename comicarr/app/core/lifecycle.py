@@ -283,7 +283,10 @@ def initialize(config_file):
 
         try:
             from comicarr.app.acquisition.maintenance import refresh_runtime_state
+            from comicarr.app.system.migration import recover_interrupted_migration
 
+            if runtime.current().acquisition_schema_ready:
+                recover_interrupted_migration()
             refresh_runtime_state(runtime.current().config)
         except Exception as e:
             runtime.current().acquisition_workers_blocked = True
