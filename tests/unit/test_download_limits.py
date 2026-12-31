@@ -112,6 +112,41 @@ def test_a_long_limit_is_not_waited_for_and_only_that_indexer_rests(indexer):
     assert indexer.asked == [ONE, TWO, ONE]
 
 
+HYDRA = "http://hydra.example/getnzb/user/%s"
+
+
+def _sent_on(host, status, retry_after=None):
+    """What requests returns when the address in the link answered with a redirect to ``host``."""
+    response = _answer(status, retry_after)
+    response.url, response.history = "https://%s/getnzb?apikey=key" % host, [_answer(302)]
+    return response
+
+
+def test_behind_an_address_that_sends_on_only_the_indexer_with_the_limit_rests(indexer):
+    """NZBHydra2 has one address for all its indexers and sends each link on to the one that has the NZB."""
+    first, second, third, fourth = (HYDRA % n for n in range(4))
+    indexer.answers = {
+        first: [_sent_on("full.example", 429)],
+        second: [_sent_on("good.example", 404)],
+        third: [_sent_on("full.example", 429)],
+        fourth: [_sent_on("good.example", 404)],
+    }
+
+    results = [indexer.take(link) for link in (first, second, third, fourth)]
+    assert results == ["limit-fail", "link-fail", "limit-fail", "link-fail"]
+    # The waits are for the first refusal alone. The third link is asked once.
+    assert indexer.clock.waits == [2, 2]
+    assert indexer.asked == [first, first, first, second, third, fourth]
+
+    # It can also fetch the NZB itself. Then nobody can tell which indexer refused, and all of them rest,
+    # until one download that a person asks for works.
+    indexer.answers[first] = [_answer(429, 3600)]
+    assert [indexer.take(first), indexer.take(second)] == ["limit-fail", "limit-fail"]
+    assert indexer.asked[6:] == [first]
+    indexer.take(second, by_hand=True)
+    assert download_limits.resting(first) == 0
+
+
 def test_a_few_seconds_are_waited_out(indexer):
     indexer.answers = {ONE: [_answer(429, 5), _answer(404)]}
 

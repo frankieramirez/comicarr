@@ -3642,7 +3642,7 @@ def searcher(
 
         logger.fdebug("Status code returned: %s" % r.status_code)
         if r.status_code == 429:
-            minutes = math.ceil(download_limits.resting(down_url) / 60)
+            minutes = math.ceil(download_limits.resting(down_url, r) / 60)
             logger.warn(
                 "[%s] The indexer refuses the download of %s: its download limit is reached. Not asking it for a"
                 " download for %s minutes." % (tmpprov, nzbname, minutes)
