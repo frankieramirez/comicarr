@@ -20,13 +20,13 @@ from urllib.parse import urlparse
 
 import pytest
 import requests
-from sqlalchemy import insert
+from sqlalchemy import insert, select
 
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
 from comicarr.app.acquisition.runs import RunLedger
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
-from comicarr.app.core.tables import comics, issues, metadata
+from comicarr.app.core.tables import comics, issues, metadata, provider_searches
 from comicarr.app.search import backlog, failures, fast_start, search_history, service
 from comicarr.app.search import engine as search
 from comicarr.app.search.commands import SearchCommand, enqueue_search_commands
@@ -624,8 +624,8 @@ def person(paced, monkeypatch):
 
 
 def test_a_search_that_a_person_starts_does_not_wait_for_the_limit(person):
-    # The third search of the backlog meets the limit; the queue then waits a minute for it.
-    person.use(one=[NOTHING] * 6 + [_error(500, "Request limit reached"), NOTHING], two=NOTHING)
+    # The third search of the backlog meets the limit; the queue then waits for it.
+    person.use(one=[NOTHING] * 6 + [LIMITED, NOTHING], two=NOTHING)
 
     items, run_id, seen = person.search()
 
@@ -680,3 +680,31 @@ def test_queued_searches_ask_a_dead_indexer_again_as_before(world):
 
     assert _states(world.run("later")) == ["no_match"] * 3
     assert world.calls.count("one.example") == 1
+
+
+@pytest.mark.parametrize("stored", [None, (2, "newznab")])
+def test_both_kinds_behind_one_prowlarr_are_searched_every_time(world, stored):
+    """Settings turns both on in one save and stores no row for them.
+
+    They got one id, so the second one's type replaced the first one's, and each
+    later search stopped with an error. Such a row can be left from before.
+    """
+    world.use(prowlarr=(200, b"[]"))
+    config = runtime.current().config
+    config.NEWZNAB, config.PROVIDER_ORDER = False, {}
+    config.ENABLE_PROWLARR = config.PROWLARR_USENET = config.ENABLE_TORRENT_SEARCH = True
+    config.PROWLARR_HOST, config.PROWLARR_APIKEY = "https://prowlarr.example", "key"
+    if stored:
+        with get_engine().begin() as conn:
+            row = {"id": stored[0], "provider": "Prowlarr", "type": stored[1], "lastrun": 1, "hits": 3}
+            conn.execute(insert(provider_searches).values(**row))
+
+    items = world.run("both")
+
+    assert _states(items) == ["no_match"] * 3
+    with get_engine().connect() as conn:
+        rows = conn.execute(select(provider_searches.c.provider, provider_searches.c.id, provider_searches.c.type))
+        assert sorted(tuple(row) for row in rows) == [
+            ("Prowlarr", stored[0] if stored else 202, "torznab"),
+            ("Prowlarr (Usenet)", 203, "newznab"),
+        ]

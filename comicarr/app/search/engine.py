@@ -765,7 +765,7 @@ def _search_init(
                             ]
                         ):
                             searchprov[torznab_host[0]] = {
-                                "id": runtime.current().provider_start_id + 1,
+                                "id": _provider_id(torznab_host),
                                 "type": "torznab",
                                 "lastrun": 0,
                                 "active": True,
@@ -778,7 +778,8 @@ def _search_init(
                                 torznab_host[0] in searchprov.keys(),
                             ]
                         ):
-                            searchprov[torznab_host[0]]["active"] = True
+                            # A row stored before each provider had its own id can hold the other kind.
+                            searchprov[torznab_host[0]].update(active=True, type="torznab")
                             fnd = True
                         if fnd is True:
                             break
@@ -796,7 +797,7 @@ def _search_init(
                             ]
                         ):
                             searchprov[newznab_host[0]] = {
-                                "id": runtime.current().provider_start_id + 1,
+                                "id": _provider_id(newznab_host),
                                 "type": "newznab",
                                 "lastrun": 0,
                                 "active": True,
@@ -809,7 +810,8 @@ def _search_init(
                                 newznab_host[0] in searchprov.keys(),
                             ]
                         ):
-                            searchprov[newznab_host[0]]["active"] = True
+                            # A row stored before each provider had its own id can hold the other kind.
+                            searchprov[newznab_host[0]].update(active=True, type="newznab")
                             fnd = True
                         if fnd is True:
                             break
@@ -1522,7 +1524,7 @@ def NZB_SEARCH(
             elif nzbprov != "experimental":
                 if provider_stat["type"] == "newznab" and prowlarr.is_search_endpoint(host_newznab):
                     host_newznab_fix = host_newznab.rstrip("/")
-                    findurl = prowlarr.search_url(host_newznab_fix, comsearch, category_newznab)
+                    findurl = prowlarr.search_url(host_newznab_fix, comsearch, category_newznab, prowlarr.USENET)
                 elif provider_stat["type"] == "newznab":
                     host_newznab_fix = host_newznab
                     if not host_newznab_fix.endswith("api"):
@@ -1540,7 +1542,7 @@ def NZB_SEARCH(
                     else:
                         torznab_fix = host_torznab
                     if prowlarr.is_search_endpoint(torznab_fix):
-                        findurl = prowlarr.search_url(torznab_fix, comsearch, category_torznab)
+                        findurl = prowlarr.search_url(torznab_fix, comsearch, category_torznab, prowlarr.TORRENT)
                     else:
                         findurl = str(torznab_fix) + "?t=search&q=" + str(comsearch)
                         if category_torznab is not None:
@@ -1627,7 +1629,9 @@ def NZB_SEARCH(
                             _cool_down_indexer(indexer_key, tmpprov, r.headers.get("Retry-After"))
                             is_info["foundc"]["rate_limited"] = True
                             break
-                        r.raise_for_status()
+                        no_indexer = prowlarr_protocol is not None and prowlarr.has_no_indexer(r)
+                        if not no_indexer:
+                            r.raise_for_status()
                     except requests.exceptions.Timeout as e:
                         logger.warn(
                             "[NZB-SEARCH] Timeout occured fetching data from %s: %s"
@@ -1694,7 +1698,10 @@ def NZB_SEARCH(
                         }
                     )
                     try:
-                        if str(r.status_code) != "200":
+                        if no_indexer:
+                            logger.fdebug("[PROWLARR] No %s indexer is available right now." % prowlarr_protocol)
+                            data = b"[]"
+                        elif str(r.status_code) != "200":
                             logger.warn(
                                 "Unable to retrieve search results from %s"
                                 "[Status Code returned: %s]" % (tmpprov, r.status_code)
@@ -4271,6 +4278,14 @@ def check_time(last_run):
     rd_now = datetime.datetime.utcfromtimestamp(time.time())
     diff = abs(rd_now - rd).total_seconds()
     return diff
+
+
+def _provider_id(entry):
+    """The id of a provider that has no row yet, such as one just switched on in Settings.
+
+    Two of them with one id would overwrite each other's row, type included.
+    """
+    return entry[6] if len(entry) > 6 else runtime.current().provider_start_id + 1
 
 
 def get_current_prov(providers):
