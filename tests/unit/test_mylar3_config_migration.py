@@ -139,3 +139,23 @@ def test_mylar3_config_version_is_not_imported():
     from comicarr.app.system.migration import _NOT_IMPORTED_KEYS
 
     assert {"CONFIG_VERSION", "MINIMAL_INI"} <= _NOT_IMPORTED_KEYS
+
+
+@pytest.mark.parametrize("number", ["", "often", "7.5"])
+def test_a_number_that_is_none_costs_only_itself(tmp_path, monkeypatch, number):
+    from comicarr.app.system import migration
+    from tests.unit.test_ignored_publishers_config import _load_config
+
+    cfg, ini = _load_config(tmp_path, monkeypatch, "[General]\nconfig_version = 19\n")
+    cfg.read(startup=False)
+    monkeypatch.setattr(runtime.current(), "config", cfg, raising=False)
+    monkeypatch.setattr(migration.encrypted, "_get_fernet", lambda: object())
+    mylar3 = tmp_path / "mylar3"
+    mylar3.mkdir()
+    source = "[General]\nrefresh_cache = %s\n[Import]\ncomic_dir = /comics\n[SABnzbd]\nsab_priority = High\n" % number
+    (mylar3 / "config.ini").write_text(source, encoding="utf-8")
+
+    migration.migrate_mylar3_config(str(mylar3))
+
+    assert (cfg.REFRESH_CACHE, cfg.COMIC_DIR, cfg.SAB_PRIORITY) == (7, "/comics", "High")
+    assert "sab_priority = High" in ini.read_text(encoding="utf-8")
