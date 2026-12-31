@@ -334,9 +334,10 @@ class EvaluationSession:
             elif not selected and fallback is not None:
                 selected = [fallback]
         if self.review and error is None:
-            if (is_info or {}).get("manga_match_name") or (is_info or {}).get("manga_chapter_target"):
+            query = is_info or {}
+            if query.get("manga_match_name") or query.get("manga_chapter_target") or query.get("plain_spelling"):
                 # The "vNN" and "vol NN" (or "cNNN" and "chapter NNN") queries can return the same release,
-                # and a grab needs exactly one match.
+                # and so can both spellings of a title. A grab needs exactly one match.
                 _add_once(self.evaluations, outcomes)
             else:
                 self.evaluations.extend(outcomes)
