@@ -6567,6 +6567,10 @@ msgstr "Aucune sortie candidate trouvée"
 msgid "No release date"
 msgstr "Pas de date de sortie"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "no release name was saved for this download, so there is nothing to import"
+msgstr "aucun nom de release n’a été enregistré pour ce téléchargement, il n’y a donc rien à importer"
+
 #: src/components/whats-new/WhatsNewModal.tsx
 msgid "No release notes recorded for this upgrade."
 msgstr "Aucune note de version enregistrée pour cette mise à jour."

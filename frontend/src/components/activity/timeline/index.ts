@@ -1,6 +1,11 @@
 export { TimelineView } from "./TimelineView";
 export { subjectHref } from "./stories";
-export { reasonDetailLine, runProgress, sentenceFor } from "./sentences";
+export {
+  attentionReason,
+  reasonDetailLine,
+  runProgress,
+  sentenceFor,
+} from "./sentences";
 export {
   BATCH_REASONS_TOAST_MS,
   actionLabel,

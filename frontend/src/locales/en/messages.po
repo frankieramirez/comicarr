@@ -6566,6 +6566,10 @@ msgstr "No release candidates found"
 msgid "No release date"
 msgstr "No release date"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "no release name was saved for this download, so there is nothing to import"
+msgstr "no release name was saved for this download, so there is nothing to import"
+
 #: src/components/whats-new/WhatsNewModal.tsx
 msgid "No release notes recorded for this upgrade."
 msgstr "No release notes recorded for this upgrade."

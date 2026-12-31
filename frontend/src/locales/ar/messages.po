@@ -6567,6 +6567,10 @@ msgstr "لم يُعثر على مرشحي إصدار"
 msgid "No release date"
 msgstr "لا تاريخ إصدار"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "no release name was saved for this download, so there is nothing to import"
+msgstr "لم يُحفظ اسم إصدار لهذا التنزيل، لذا لا يوجد ما يمكن استيراده"
+
 #: src/components/whats-new/WhatsNewModal.tsx
 msgid "No release notes recorded for this upgrade."
 msgstr "لم تُسجَّل ملاحظات إصدار لهذه الترقية."
