@@ -273,6 +273,16 @@ def _get_languages():
     return [lang.strip().lower() for lang in languages if lang.strip()]
 
 
+# MangaDex lists most Spanish and Portuguese chapters under the code of Latin America and of Brazil only.
+_AMERICAN = {"es": "es-la", "pt": "pt-br"}
+
+
+def _chapter_languages():
+    """The languages somebody chose. Last come the American codes of "es" and "pt", for chapters that have no other."""
+    chosen = _get_languages()
+    return list(dict.fromkeys(chosen + [_AMERICAN[language] for language in chosen if language in _AMERICAN]))
+
+
 def _extract_cover_url(manga_data):
     """
     Extract cover image URL from manga data.
@@ -772,7 +782,7 @@ def chapters_request(manga_id, languages=None, limit=100, offset=0):
     """The request for one page of a manga's chapter list."""
     return "/chapter", {
         "manga": manga_id,
-        "translatedLanguage[]": _get_languages() if languages is None else languages,
+        "translatedLanguage[]": _chapter_languages() if languages is None else languages,
         "limit": min(limit, 100),
         "offset": offset,
         "order[chapter]": "asc",
@@ -938,7 +948,7 @@ def get_all_chapters(manga_id, languages=None, include_unavailable=True):
     """
     manga_id = series_kind.strip_prefix(manga_id)
 
-    cache_key = f"{manga_id}:{','.join(languages or _get_languages())}:{include_unavailable}"
+    cache_key = f"{manga_id}:{','.join(languages or _chapter_languages())}:{include_unavailable}"
     if cache_key in _CHAPTER_CACHE:
         cache_entry = _CHAPTER_CACHE[cache_key]
         if time.time() - cache_entry["timestamp"] < CACHE_TTL:
@@ -969,7 +979,7 @@ def get_all_chapters(manga_id, languages=None, include_unavailable=True):
     # last-wins, so an enabled fallback language silently overwrites the
     # preferred one and the chapter surfaces in the UI in a language the
     # operator never chose to read.
-    priority = languages if languages is not None else _get_languages()
+    priority = languages if languages is not None else _chapter_languages()
 
     def _language_rank(chapter):
         """Rank a chapter by its language's position in the priority list (lower wins)."""
