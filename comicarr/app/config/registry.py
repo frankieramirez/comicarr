@@ -173,6 +173,7 @@ _KEYS: tuple[ConfigKey, ...] = (
     ConfigKey("MIGRATION_DISMISSED", bool, "General", False, writable=True),
     ConfigKey("HIDDEN_NEW_RUNS", str, "General", None),
     ConfigKey("ACQUISITION_MAINTENANCE", bool, "General", False),
+    ConfigKey("NOTIFY_NEEDS_YOU", bool, "General", True, readable=True, writable=True),
     ConfigKey("BACKFILL_LENGTH", int, "General", 8),
     ConfigKey("BACKFILL_TIMESPAN", int, "General", 10),
     ConfigKey("PROBLEM_DATES", str, "General", []),

@@ -1374,6 +1374,10 @@ msgstr "A better order is ready."
 msgid "A different maintenance operation owns the write fence."
 msgstr "A different maintenance operation owns the write fence."
 
+#: src/components/settings/NotificationsTab.tsx
+msgid "A download under Needs you, or an indexer, a download client or a library folder that has been away for an hour. One message for all of it, once an hour at most."
+msgstr "A download under Needs you, or an indexer, a download client or a library folder that has been away for an hour. One message for all of it, once an hour at most."
+
 #: src/components/settings/MediaManagementTab.tsx
 msgid "A drop folder. Files you put here are matched to the series in your library. It cannot be inside, or contain, a library or download folder."
 msgstr "A drop folder. Files you put here are matched to the series in your library. It cannot be inside, or contain, a library or download folder."
@@ -4703,6 +4707,10 @@ msgstr "global order"
 #: src/pages/NotFoundPage.tsx
 msgid "Go to the dashboard"
 msgstr "Go to the dashboard"
+
+#: src/components/settings/NotificationsTab.tsx
+msgid "Goes to every notifier that is enabled below"
+msgstr "Goes to every notifier that is enabled below"
 
 #: src/components/whats-new/WhatsNewModal.tsx
 msgid "Got it"
@@ -9672,6 +9680,10 @@ msgstr "Telegram"
 msgid "Tell Comicarr where the finished download is. It starts from where it last looked; change the folder if your download client saves somewhere Comicarr sees under a different path."
 msgstr "Tell Comicarr where the finished download is. It starts from where it last looked; change the folder if your download client saves somewhere Comicarr sees under a different path."
 
+#: src/components/settings/NotificationsTab.tsx
+msgid "Tell me when something needs me"
+msgstr "Tell me when something needs me"
+
 #: src/pages/ActivityPage.tsx
 msgid "Terminal download failure."
 msgstr "Terminal download failure."
@@ -11064,6 +11076,10 @@ msgstr "When enabled, Comicarr checks for new releases automatically on a schedu
 #: src/components/settings/AboutTab.tsx
 msgid "When enabled, send a message through enabled notifiers when a new release is available. Uses enabled notifiers only; does not reuse snatch or grab flags."
 msgstr "When enabled, send a message through enabled notifiers when a new release is available. Uses enabled notifiers only; does not reuse snatch or grab flags."
+
+#: src/components/settings/NotificationsTab.tsx
+msgid "When something goes wrong"
+msgstr "When something goes wrong"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "When you choose to file them, files left in the import folder earlier are filed too."

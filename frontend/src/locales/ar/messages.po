@@ -1375,6 +1375,10 @@ msgstr "ظهر ترتيب أفضل."
 msgid "A different maintenance operation owns the write fence."
 msgstr "عملية صيانة أخرى تملك قفل الكتابة."
 
+#: src/components/settings/NotificationsTab.tsx
+msgid "A download under Needs you, or an indexer, a download client or a library folder that has been away for an hour. One message for all of it, once an hour at most."
+msgstr "تنزيل ضمن «بانتظارك»، أو مفهرس أو عميل تنزيل أو مجلد مكتبة غائب منذ ساعة. رسالة واحدة لكل ذلك، ومرة واحدة في الساعة على الأكثر."
+
 #: src/components/settings/MediaManagementTab.tsx
 msgid "A drop folder. Files you put here are matched to the series in your library. It cannot be inside, or contain, a library or download folder."
 msgstr "مجلد إسقاط. تُطابَق الملفات التي تضعها هنا مع السلاسل في مكتبتك. لا يمكن أن يكون داخل مجلد مكتبة أو تنزيلات، ولا أن يحتوي على أحدهما."
@@ -4704,6 +4708,10 @@ msgstr "الترتيب العام"
 #: src/pages/NotFoundPage.tsx
 msgid "Go to the dashboard"
 msgstr "الانتقال إلى لوحة التحكم"
+
+#: src/components/settings/NotificationsTab.tsx
+msgid "Goes to every notifier that is enabled below"
+msgstr "تُرسل إلى كل خدمة إشعارات مفعّلة أدناه"
 
 #: src/components/whats-new/WhatsNewModal.tsx
 msgid "Got it"
@@ -9673,6 +9681,10 @@ msgstr "Telegram"
 msgid "Tell Comicarr where the finished download is. It starts from where it last looked; change the folder if your download client saves somewhere Comicarr sees under a different path."
 msgstr "أخبر Comicarr أين يوجد التنزيل المكتمل. يبدأ من حيث بحث آخر مرة؛ غيّر المجلد إذا كان عميل التنزيل يحفظ في مكان يراه Comicarr بمسار مختلف."
 
+#: src/components/settings/NotificationsTab.tsx
+msgid "Tell me when something needs me"
+msgstr "أخبرني عندما يحتاج شيء إليّ"
+
 #: src/pages/ActivityPage.tsx
 msgid "Terminal download failure."
 msgstr "إخفاق نهائي في التنزيل."
@@ -11065,6 +11077,10 @@ msgstr "عند التفعيل، يتحقق Comicarr تلقائيًا من الإ
 #: src/components/settings/AboutTab.tsx
 msgid "When enabled, send a message through enabled notifiers when a new release is available. Uses enabled notifiers only; does not reuse snatch or grab flags."
 msgstr "عند التفعيل، تُرسَل رسالة عبر المُبلِّغات المفعّلة عند توفر إصدار جديد. يستخدم المُبلِّغات المفعّلة فقط؛ ولا يعيد استخدام خيارات الخطف أو الالتقاط."
+
+#: src/components/settings/NotificationsTab.tsx
+msgid "When something goes wrong"
+msgstr "عندما يحدث خطأ ما"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "When you choose to file them, files left in the import folder earlier are filed too."

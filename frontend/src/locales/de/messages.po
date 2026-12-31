@@ -1375,6 +1375,10 @@ msgstr "Eine bessere Reihenfolge ist bereit."
 msgid "A different maintenance operation owns the write fence."
 msgstr "Ein anderer Wartungsvorgang hält die Schreibsperre."
 
+#: src/components/settings/NotificationsTab.tsx
+msgid "A download under Needs you, or an indexer, a download client or a library folder that has been away for an hour. One message for all of it, once an hour at most."
+msgstr "Ein Download unter „Braucht dich“ oder ein Indexer, ein Download-Client oder ein Bibliotheksordner, der seit einer Stunde weg ist. Eine Nachricht für alles zusammen, höchstens einmal pro Stunde."
+
 #: src/components/settings/MediaManagementTab.tsx
 msgid "A drop folder. Files you put here are matched to the series in your library. It cannot be inside, or contain, a library or download folder."
 msgstr "Ein Ablageordner. Dateien, die du hier ablegst, werden den Serien in deiner Bibliothek zugeordnet. Er darf weder in einem Bibliotheks- oder Download-Ordner liegen noch einen enthalten."
@@ -4704,6 +4708,10 @@ msgstr "globale Reihenfolge"
 #: src/pages/NotFoundPage.tsx
 msgid "Go to the dashboard"
 msgstr "Zum Dashboard"
+
+#: src/components/settings/NotificationsTab.tsx
+msgid "Goes to every notifier that is enabled below"
+msgstr "Geht an jeden Benachrichtigungsdienst, der unten aktiviert ist"
 
 #: src/components/whats-new/WhatsNewModal.tsx
 msgid "Got it"
@@ -9673,6 +9681,10 @@ msgstr "Telegram"
 msgid "Tell Comicarr where the finished download is. It starts from where it last looked; change the folder if your download client saves somewhere Comicarr sees under a different path."
 msgstr "Sag Comicarr, wo der fertige Download liegt. Es beginnt dort, wo es zuletzt gesucht hat; ändere den Ordner, wenn dein Download-Client an einem Ort speichert, den Comicarr unter einem anderen Pfad sieht."
 
+#: src/components/settings/NotificationsTab.tsx
+msgid "Tell me when something needs me"
+msgstr "Sag mir Bescheid, wenn mich etwas braucht"
+
 #: src/pages/ActivityPage.tsx
 msgid "Terminal download failure."
 msgstr "Endgültiger Download-Fehler."
@@ -11065,6 +11077,10 @@ msgstr "Wenn aktiv, prüft Comicarr nach Zeitplan automatisch auf neue Versionen
 #: src/components/settings/AboutTab.tsx
 msgid "When enabled, send a message through enabled notifiers when a new release is available. Uses enabled notifiers only; does not reuse snatch or grab flags."
 msgstr "Wenn aktiv, wird über die aktivierten Benachrichtigungsdienste eine Nachricht gesendet, sobald eine neue Version verfügbar ist. Nutzt nur aktivierte Dienste; die Abruf-Optionen werden nicht wiederverwendet."
+
+#: src/components/settings/NotificationsTab.tsx
+msgid "When something goes wrong"
+msgstr "Wenn etwas schiefgeht"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "When you choose to file them, files left in the import folder earlier are filed too."

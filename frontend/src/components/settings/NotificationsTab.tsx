@@ -32,6 +32,19 @@ export function NotificationsTab({
   return (
     <div className="space-y-6">
       <SettingGroup
+        title={t`When something goes wrong`}
+        description={t`Goes to every notifier that is enabled below`}
+      >
+        <SettingField
+          label={t`Tell me when something needs me`}
+          type="checkbox"
+          checked={formData.notify_needs_you ?? true}
+          onChange={(v) => onChange("notify_needs_you", v)}
+          helpText={t`A download under Needs you, or an indexer, a download client or a library folder that has been away for an hour. One message for all of it, once an hour at most.`}
+        />
+      </SettingGroup>
+
+      <SettingGroup
         title={t`Telegram`}
         description={t`Receive notifications via Telegram bot`}
       >

@@ -157,6 +157,29 @@ def _any_enabled() -> bool:
     return any(getattr(config, "%s_ENABLED" % name, False) for name in SERVICES)
 
 
+def broadcast(event, body, module="[NOTIFICATION]", metadata=None) -> None:
+    """Send one plain text through every enabled notifier, whatever its snatch switch says."""
+    config = runtime.current().config
+    # Slack, Mattermost, Discord and Matrix show no title.
+    text = "%s\n%s" % (event, body)
+    senders = {
+        "PROWL": lambda: PROWL().notify(body, event, module=module),
+        "PUSHOVER": lambda: PUSHOVER().notify(event, message=body, module=module),
+        "BOXCAR": lambda: BOXCAR().notify(prline=event, prline2=body, module=module),
+        "PUSHBULLET": lambda: PUSHBULLET().notify(snline=event, prline2=body, module=module),
+        "TELEGRAM": lambda: TELEGRAM().notify("%s - %s" % (event, body)),
+        "SLACK": lambda: SLACK().notify(event, text, module=module),
+        "MATTERMOST": lambda: MATTERMOST().notify(event, text, metadata=metadata, module=module),
+        "DISCORD": lambda: DISCORD().notify(event, text, module=module),
+        "EMAIL": lambda: EMAIL().notify(body, "Comicarr notification - %s" % event, module=module),
+        "GOTIFY": lambda: GOTIFY().notify(event, body, module=module),
+        "MATRIX": lambda: MATRIX().notify(event, text, module=module),
+    }
+    for name in SERVICES:
+        if getattr(config, "%s_ENABLED" % name, False):
+            attempt(name.capitalize(), senders[name])
+
+
 def _keep(kind, values):
     """Write a waiting message to disk. None, and the message is only in memory, when that fails."""
     try:
@@ -196,6 +219,8 @@ def _kept_sender(kind):
         from comicarr.app.metadata.tagging import _send_error
 
         return _send_error
+    if kind == "notice":
+        return broadcast
     raise ValueError("unknown kind of notification")
 
 
@@ -613,7 +638,7 @@ class PUSHBULLET:
                 event = snline
                 message = "Comicarr has snatched: " + snatched + " from " + prov + " and " + sent_to
             else:
-                event = prline + " complete!"
+                event = snline or prline + " complete!"
                 message = prline2
             data = {"type": "note", "title": event, "body": message}
 
