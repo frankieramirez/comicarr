@@ -8946,6 +8946,10 @@ msgstr "See each series in Activity"
 msgid "See the Release page for that version’s notes and packaging."
 msgstr "See the Release page for that version’s notes and packaging."
 
+#: src/pages/SeriesDetailPage.tsx
+msgid "Select"
+msgstr "Select"
+
 #: src/components/series/SeriesTable.tsx
 msgid "Select {ComicName}"
 msgstr "Select {ComicName}"

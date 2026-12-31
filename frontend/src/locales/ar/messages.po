@@ -8947,6 +8947,10 @@ msgstr "عرض كل سلسلة في النشاط"
 msgid "See the Release page for that version’s notes and packaging."
 msgstr "راجع صفحة الإصدار لملاحظات تلك النسخة وحزمها."
 
+#: src/pages/SeriesDetailPage.tsx
+msgid "Select"
+msgstr "تحديد"
+
 #: src/components/series/SeriesTable.tsx
 msgid "Select {ComicName}"
 msgstr "تحديد {ComicName}"

@@ -8947,6 +8947,10 @@ msgstr "在活动中查看每个系列"
 msgid "See the Release page for that version’s notes and packaging."
 msgstr "请查看该版本的发布页面了解其说明和安装包。"
 
+#: src/pages/SeriesDetailPage.tsx
+msgid "Select"
+msgstr "选择"
+
 #: src/components/series/SeriesTable.tsx
 msgid "Select {ComicName}"
 msgstr "选择 {ComicName}"
