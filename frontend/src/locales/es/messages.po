@@ -77,6 +77,11 @@ msgstr "{0, plural, one {{landed} — # falló: {error}} other {{landed} — # f
 msgid "{0, plural, one {{list}, # issue each} other {{list}, # issues each}}"
 msgstr "{0, plural, one {{list}, # número cada una} other {{list}, # números cada una}}"
 
+#. placeholder {0}: folders.total
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "{0, plural, one {{missing} of # series folder is not visible to Comicarr.} other {{missing} of # series folders are not visible to Comicarr.}}"
+msgstr "{0, plural, one {{missing} de # carpeta de serie no es visible para Comicarr.} other {{missing} de # carpetas de series no son visibles para Comicarr.}}"
+
 #. placeholder {0}: providers.length - 2
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "{0, plural, one {{shown} and # more} other {{shown} and # more}}"
@@ -247,7 +252,7 @@ msgstr "{0, plural, one {# serie reanudada} other {# series reanudadas}}"
 msgid "{0, plural, one {# series} other {# series}}"
 msgstr "{0, plural, one {# serie} other {# series}}"
 
-#. placeholder {0}: blockers.length
+#. placeholder {0}: gaps.length
 #: src/components/dashboard/NeedsAttentionBand.tsx
 msgid "{0, plural, one {# setup step} other {# setup steps}}"
 msgstr "{0, plural, one {# paso de configuración} other {# pasos de configuración}}"
@@ -281,6 +286,11 @@ msgstr "{0, plural, one {Añadiendo # serie. Los números del arco se marcarán 
 #: src/components/series/SeriesTable.tsx
 msgid "{0, plural, one {Comicarr stops tracking it. Files on disk are untouched.} other {Comicarr stops tracking them. Files on disk are untouched.}}"
 msgstr "{0, plural, one {Comicarr deja de seguirla. Los archivos en disco no se tocan.} other {Comicarr deja de seguirlas. Los archivos en disco no se tocan.}}"
+
+#. placeholder {0}: pacing.total
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "{0, plural, one {Comicarr will search for # Wanted issue.} other {Comicarr will search for up to # Wanted issues.}}"
+msgstr "{0, plural, one {Comicarr buscará # número buscado.} other {Comicarr buscará hasta # números buscados.}}"
 
 #. placeholder {0}: selectedSeriesIds.length
 #: src/components/series/SeriesTable.tsx
@@ -322,6 +332,11 @@ msgstr "{0, plural, one {necesita # número} other {necesita # números}}"
 msgid "{0, plural, one {no match · # try} other {no match · # tries}}"
 msgstr "{0, plural, one {sin coincidencia · # intento} other {sin coincidencia · # intentos}}"
 
+#. placeholder {0}: pacing.older_search_days
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "{0, plural, one {Not all at once: issues added in the last {days} days get a search {every}. Older ones take turns, each about once a day.} other {Not all at once: issues added in the last {days} days get a search {every}. Older ones take turns, each about every # days.}}"
+msgstr "{0, plural, one {No todos a la vez: los números añadidos en los últimos {days} días se buscan {every}. Los más antiguos se turnan, cada uno aproximadamente una vez al día.} other {No todos a la vez: los números añadidos en los últimos {days} días se buscan {every}. Los más antiguos se turnan, cada uno aproximadamente cada # días.}}"
+
 #. placeholder {0}: info.blocked_provider_count
 #: src/lib/healthRows.ts
 msgid "{0, plural, one {Ready, # indexer paused} other {Ready, # indexers paused}}"
@@ -361,6 +376,11 @@ msgstr "{0, plural, one {Seleccionar # número} other {Seleccionar los # número
 #: src/pages/AttentionPage.tsx
 msgid "{0, plural, one {show # issue} other {show # issues}}"
 msgstr "{0, plural, one {mostrar # número} other {mostrar # números}}"
+
+#. placeholder {0}: folders.total
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "{0, plural, one {The series folder with your comics was found.} other {All # series folders with comics were found.}}"
+msgstr "{0, plural, one {Se encontró la carpeta de serie con tus cómics.} other {Se encontraron las # carpetas de series con cómics.}}"
 
 #: src/pages/WantedPage.tsx
 msgid "{accepted, plural, one {Search accepted — # wanted issue queued.} other {Search accepted — # wanted issues queued.}}"
@@ -593,7 +613,7 @@ msgstr "{created, plural, one {# libro marcado en tu estantería} other {# libro
 msgid "{days, plural, one {~# day} other {~# days}}"
 msgstr "{days, plural, one {~# día} other {~# días}}"
 
-#: src/components/queue/WantedPacingBanner.tsx
+#: src/lib/wantedPacing.ts
 msgid "{days, plural, one {every day} other {every # days}}"
 msgstr "{days, plural, one {cada día} other {cada # días}}"
 
@@ -768,7 +788,7 @@ msgstr "{head} {skipped_for_cap} quedan para otra ronda (máximo {cap} a la vez)
 msgid "{hiddenIssues, plural, one {{hiddenSeries} more series with # issue, in other causes} other {{hiddenSeries} more series with # issues, in other causes}}"
 msgstr "{hiddenIssues, plural, one {{hiddenSeries} series más con # número, en otras causas} other {{hiddenSeries} series más con # números, en otras causas}}"
 
-#: src/components/queue/WantedPacingBanner.tsx
+#: src/lib/wantedPacing.ts
 msgid "{hours, plural, one {every hour} other {every # hours}}"
 msgstr "{hours, plural, one {cada hora} other {cada # horas}}"
 
@@ -904,7 +924,7 @@ msgstr "{message} Ejecución {run}."
 msgid "{message}. Run {run}."
 msgstr "{message}. Ejecución {run}."
 
-#: src/components/queue/WantedPacingBanner.tsx
+#: src/lib/wantedPacing.ts
 msgid "{minutes, plural, one {every minute} other {every # minutes}}"
 msgstr "{minutes, plural, one {cada minuto} other {cada # minutos}}"
 
@@ -1810,6 +1830,10 @@ msgstr "anuales"
 msgid "annuals: {annualCount}"
 msgstr "anuales: {annualCount}"
 
+#: src/hooks/useImportPause.ts
+msgid "Another operation still holds automatic work, such as a repair. Resume when it has finished."
+msgstr "Otra operación, como una reparación, todavía retiene el trabajo automático. Reanúdalo cuando termine."
+
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Another search is running"
 msgstr "Hay otra búsqueda en curso"
@@ -2080,6 +2104,14 @@ msgstr "Adquisición automática reanudada. Se repitieron {search} búsquedas y 
 #: src/components/settings/AboutTab.tsx
 msgid "Automatic release checks and outbound announcements."
 msgstr "Comprobaciones automáticas de versiones y anuncios salientes."
+
+#: src/components/settings/AcquisitionHealthTab.tsx
+msgid "Automatic work has resumed."
+msgstr "El trabajo automático se ha reanudado."
+
+#: src/components/releases/SearchBlockedBanner.tsx
+msgid "Automatic work is paused since the Mylar3 import"
+msgstr "El trabajo automático está en pausa desde la importación de Mylar3"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Automatically create series folders for imported files"
@@ -2735,6 +2767,10 @@ msgstr "Comicarr puede sugerirte series que quizá te gusten según la bibliotec
 msgid "Comicarr could not change the folder. Try again."
 msgstr "Comicarr no pudo cambiar la carpeta. Inténtalo de nuevo."
 
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Comicarr could not check your series folders. Make sure your comics are at the path they had in Mylar3. Otherwise they can count as missing and be downloaded again."
+msgstr "Comicarr no pudo comprobar las carpetas de tus series. Asegúrate de que tus cómics estén en la misma ruta que en Mylar3. Si no, pueden contar como faltantes y descargarse de nuevo."
+
 #: src/lib/supportBundle.ts
 msgid "Comicarr could not create the support bundle. Try again."
 msgstr "Comicarr no pudo crear el paquete de soporte. Inténtalo de nuevo."
@@ -2754,6 +2790,10 @@ msgstr "Comicarr no pudo copiar el torrent terminado, así que dejó sus archivo
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr couldn't finish this."
 msgstr "Comicarr no pudo terminar esto."
+
+#: src/hooks/useImportPause.ts
+msgid "Comicarr did not answer. Check that it is running, then try again."
+msgstr "Comicarr no respondió. Comprueba que esté en marcha y vuelve a intentarlo."
 
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr did not say why."
@@ -2834,6 +2874,10 @@ msgstr "Comicarr creará y descargará un ZIP con datos de diagnóstico permitid
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Comicarr will re-check the item, provider, duplicate state, and download route before handoff."
 msgstr "Comicarr volverá a comprobar el elemento, el proveedor, el estado de duplicado y la ruta de descarga antes de la entrega."
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Comicarr will search for your Wanted issues, a few at a time."
+msgstr "Comicarr buscará tus números buscados, unos pocos cada vez."
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "comics"
@@ -3979,8 +4023,8 @@ msgid "Everything Comicarr did, and what went wrong"
 msgstr "Todo lo que hizo Comicarr y lo que salió mal"
 
 #: src/components/onboarding/OnboardingDialog.tsx
-msgid "Everything from Mylar3 has been imported. You may need to refresh metadata on a few series."
-msgstr "Se importó todo lo de Mylar3. Puede que tengas que actualizar los metadatos de algunas series."
+msgid "Everything from Mylar3 has been imported. Searching, downloading, importing and refreshing are paused until you resume."
+msgstr "Se ha importado todo desde Mylar3. Las búsquedas, descargas, importaciones y actualizaciones están en pausa hasta que las reanudes."
 
 #: src/pages/ReleasesPage.tsx
 msgid "Everything out the week of {date}: comics, manga, manhwa and manhua"
@@ -4524,10 +4568,6 @@ msgstr "Obteniendo archivos"
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "global order"
 msgstr "orden global"
-
-#: src/components/onboarding/OnboardingDialog.tsx
-msgid "Go to dashboard"
-msgstr "Ir al panel"
 
 #: src/pages/NotFoundPage.tsx
 msgid "Go to the dashboard"
@@ -5504,6 +5544,10 @@ msgstr "Buscando series fuera de tu biblioteca…"
 msgid "Looking for series that fit your library."
 msgstr "Buscando series que encajen con tu biblioteca."
 
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Looking for your series folders…"
+msgstr "Buscando las carpetas de tus series…"
+
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Lowercase filenames"
 msgstr "Nombres de archivo en minúsculas"
@@ -5998,6 +6042,10 @@ msgstr "MyAnimeList"
 msgid "Mylar3 data directory path"
 msgstr "Ruta del directorio de datos de Mylar3"
 
+#: src/lib/searchBlockers.ts
+msgid "Mylar3 import not reviewed"
+msgstr "importación de Mylar3 sin revisar"
+
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "Mylar3 path"
 msgstr "Ruta de Mylar3"
@@ -6258,6 +6306,10 @@ msgstr "ningún número de la biblioteca coincide con el archivo descargado"
 #: src/components/dashboard/LibraryHighlights.tsx
 msgid "No issues are wanted right now."
 msgstr "Ahora mismo no hay números buscados."
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "No issues are Wanted, so nothing will be searched for."
+msgstr "No hay números buscados, así que no se buscará nada."
 
 #: src/components/storyarcs/ArcGenerator.tsx
 msgid "No issues found for this arc. Try a more specific description."
@@ -6563,6 +6615,10 @@ msgstr "no activo"
 msgid "Not needed: ComicVine is off"
 msgstr "No hace falta: ComicVine está desactivado"
 
+#: src/components/onboarding/OnboardingDialog.tsx
+msgid "Not now"
+msgstr "Ahora no"
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "Not on shelf"
 msgstr "Fuera de la estantería"
@@ -6668,6 +6724,11 @@ msgstr "Nada en curso"
 #: src/lib/importPick.ts
 msgid "Nothing in your library looks like this."
 msgstr "Nada en tu biblioteca se parece a esto."
+
+#: src/components/settings/AcquisitionHealthTab.tsx
+#: src/lib/searchBlockers.ts
+msgid "Nothing is searched, downloaded, imported or refreshed until you resume."
+msgstr "No se busca, descarga, importa ni actualiza nada hasta que lo reanudes."
 
 #: src/pages/AttentionPage.tsx
 msgid "Nothing is waiting on you"
@@ -7039,6 +7100,11 @@ msgstr "En pausa por mantenimiento"
 #: src/lib/healthBand.ts
 msgid "Paused for maintenance: {reason}"
 msgstr "En pausa por mantenimiento: {reason}"
+
+#: src/components/settings/AcquisitionHealthTab.tsx
+#: src/lib/searchBlockers.ts
+msgid "Paused since the Mylar3 import"
+msgstr "En pausa desde la importación de Mylar3"
 
 #: src/lib/statusTone.ts
 msgid "Pending"
@@ -7818,10 +7884,15 @@ msgstr "Resultado"
 msgid "Results"
 msgstr "Resultados"
 
+#: src/components/onboarding/ImportPauseReview.tsx
 #: src/components/series/SeriesTable.tsx
 #: src/pages/SeriesDetailPage.tsx
 msgid "Resume"
 msgstr "Reanudar"
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Resume anyway"
+msgstr "Reanudar de todos modos"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Resume automatic acquisition"
@@ -7904,6 +7975,10 @@ msgstr "Reintentando…"
 #: src/components/activity/timeline/attentionStage.ts
 msgid "review"
 msgstr "revisar"
+
+#: src/lib/searchBlockers.ts
+msgid "Review and resume"
+msgstr "Revisar y reanudar"
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Review grab"
@@ -8611,6 +8686,10 @@ msgstr "Buscando"
 #: src/pages/SearchPage.tsx
 msgid "searching \"{urlQuery}\"…"
 msgstr "buscando \"{urlQuery}\"…"
+
+#: src/components/onboarding/OnboardingDialog.tsx
+msgid "Searching and downloading are paused. If you skip the import, resume them from your dashboard under Needs you."
+msgstr "Las búsquedas y descargas están en pausa. Si omites la importación, reanúdalas desde tu panel, en «Te necesita»."
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Searching for {label}"
@@ -9576,6 +9655,14 @@ msgstr "El vigilante de carpetas revisa estas carpetas en busca de descargas ter
 msgid "The import could not be queued."
 msgstr "No se pudo poner la importación en cola."
 
+#: src/hooks/useImportPause.ts
+msgid "The import is still running. Resume when it is done."
+msgstr "La importación sigue en curso. Reanuda cuando termine."
+
+#: src/components/settings/AcquisitionHealthTab.tsx
+msgid "The import or the last try to resume did not finish, so check first that your library is complete. Nothing is searched, downloaded, imported or refreshed until you resume."
+msgstr "La importación o el último intento de reanudar no terminó, así que comprueba primero que tu biblioteca esté completa. No se busca, descarga, importa ni actualiza nada hasta que lo reanudes."
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "The issue is no longer in your library."
 msgstr "El número ya no está en tu biblioteca."
@@ -9700,6 +9787,10 @@ msgstr "el hash del torrent no es válido"
 #: src/pages/SeriesDetailPage.tsx
 msgid "The Usenet download client is disabled. Choose one in Download client settings."
 msgstr "El cliente de descarga de Usenet está desactivado. Elige uno en los ajustes del cliente de descarga."
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Their comics can count as missing and be downloaded again. First mount your comics at the path they had in Mylar3 and restart Comicarr."
+msgstr "Sus cómics pueden contar como faltantes y descargarse de nuevo. Primero monta tus cómics en la ruta que tenían en Mylar3 y reinicia Comicarr."
 
 #: src/components/layout/AppSidebar.tsx
 msgid "Theme"
@@ -10752,6 +10843,10 @@ msgstr "Se añadirá sin seguimiento"
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "With every provider skipped, searches for this series stop without trying anything."
 msgstr "Con todos los proveedores omitidos, las búsquedas de esta serie se detienen sin probar nada."
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "With RSS on, all of them are also compared with the new releases of your indexers."
+msgstr "Con RSS activado, todos se comparan también con los nuevos lanzamientos de tus indexadores."
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Worker liveness"

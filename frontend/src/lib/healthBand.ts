@@ -23,7 +23,11 @@ import type {
 } from "@/hooks/useAcquisitionHealth";
 import { sanitizeAcquisitionMessage } from "@/hooks/useAcquisitionHealth";
 import type { ConnectionCheck } from "@/hooks/useAcquisitionHealth";
-import { searchBlockers, type SearchBlocker } from "@/lib/searchBlockers";
+import {
+  isPausedAfterImport,
+  searchBlockers,
+  type SearchBlocker,
+} from "@/lib/searchBlockers";
 import { connectionVerdict } from "@/lib/connectionVerdict";
 
 /** Quiet, amber, red — in escalating order, which is also their precedence. */
@@ -288,6 +292,8 @@ function workerSignal(health: AcquisitionHealthResponse): HealthSignal {
  */
 function gateSignal(health: AcquisitionHealthResponse): HealthSignal | null {
   const maintenance = health.maintenance;
+  // `pausedSignal` already says this one, in words.
+  if (isPausedAfterImport(health)) return null;
   if (maintenance?.blocked) {
     const reason = maintenance.reason
       ? sanitizeAcquisitionMessage(maintenance.reason)
@@ -468,11 +474,16 @@ export function healthBandView({
   const imports = importSignal(health);
   const blockers = searchBlockers(health);
   const signals: HealthSignal[] = [
-    checkedSignal(
-      setupTone(routeSignal(health), blockers),
-      connections,
-      "client",
-    ),
+    // Every route reads "not ready" during this pause, whatever the client says.
+    ...(isPausedAfterImport(health)
+      ? []
+      : [
+          checkedSignal(
+            setupTone(routeSignal(health), blockers),
+            connections,
+            "client",
+          ),
+        ]),
     ...(imports ? [imports] : []),
     checkedSignal(indexerSignal(health), connections, "indexers"),
     blockers.length > 0 ? pausedSignal(blockers[0]) : workerSignal(health),

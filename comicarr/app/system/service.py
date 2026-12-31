@@ -1517,6 +1517,22 @@ def get_migration_progress(ctx):
     }
 
 
+def _apply_imported_settings(config):
+    """Make the settings that an import brought work without a restart.
+
+    The import writes them as text. Until they are saved or read again the passwords
+    and keys stay encrypted in memory, SABnzbd or NZBGet stays unused and the ignored
+    words match every release, so the work that a resume starts would find nothing.
+    """
+    try:
+        applied = config.apply_transaction({})
+    except Exception as e:
+        logger.error("[MIGRATION] The imported settings need a restart: %s" % type(e).__name__)
+    else:
+        if not applied:
+            logger.error("[MIGRATION] The imported settings need a restart: they could not be saved")
+
+
 def mark_reconciliation_ready(ctx, *, actor, reason):
     """Explicitly lift the durable post-migration acquisition gate."""
     if not reason or not str(reason).strip():
@@ -1539,6 +1555,8 @@ def mark_reconciliation_ready(ctx, *, actor, reason):
         current = get_reconciliation_status(db.get_engine())
         if current["state"] == "migrating":
             return {"success": False, "error": "migration is still running", "status_code": 409}
+        if current["state"] != "ready":
+            _apply_imported_settings(ctx.config)
         reconciliation = set_reconciliation_state(
             "ready",
             "operator %s: %s" % (str(actor)[:80], str(reason)[:160]),

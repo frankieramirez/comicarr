@@ -77,6 +77,11 @@ msgstr "{0, plural, other {{landed} — فشل #: {error}}}"
 msgid "{0, plural, one {{list}, # issue each} other {{list}, # issues each}}"
 msgstr "{0, plural, one {{list}، عدد واحد لكل منها} two {{list}، عددان لكل منها} few {{list}، # أعداد لكل منها} many {{list}، # عددًا لكل منها} other {{list}، # عدد لكل منها}}"
 
+#. placeholder {0}: folders.total
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "{0, plural, one {{missing} of # series folder is not visible to Comicarr.} other {{missing} of # series folders are not visible to Comicarr.}}"
+msgstr "{0, plural, one {{missing} من # مجلد سلسلة غير مرئي لـ Comicarr.} other {{missing} من # من مجلدات السلاسل غير مرئية لـ Comicarr.}}"
+
 #. placeholder {0}: providers.length - 2
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "{0, plural, one {{shown} and # more} other {{shown} and # more}}"
@@ -247,7 +252,7 @@ msgstr "{0, plural, one {تم استئناف سلسلة واحدة} two {تم ا
 msgid "{0, plural, one {# series} other {# series}}"
 msgstr "{0, plural, one {سلسلة واحدة} two {سلسلتان} few {# سلاسل} many {# سلسلة} other {# سلسلة}}"
 
-#. placeholder {0}: blockers.length
+#. placeholder {0}: gaps.length
 #: src/components/dashboard/NeedsAttentionBand.tsx
 msgid "{0, plural, one {# setup step} other {# setup steps}}"
 msgstr "{0, plural, one {خطوة واحدة للإعداد} two {خطوتان للإعداد} few {# خطوات للإعداد} many {# خطوة للإعداد} other {# خطوة للإعداد}}"
@@ -281,6 +286,11 @@ msgstr "{0, plural, one {جارٍ إضافة سلسلة واحدة. ستُوسم
 #: src/components/series/SeriesTable.tsx
 msgid "{0, plural, one {Comicarr stops tracking it. Files on disk are untouched.} other {Comicarr stops tracking them. Files on disk are untouched.}}"
 msgstr "{0, plural, one {سيتوقف Comicarr عن متابعتها. لن تتأثر الملفات على القرص.} two {سيتوقف Comicarr عن متابعتهما. لن تتأثر الملفات على القرص.} few {سيتوقف Comicarr عن متابعتها. لن تتأثر الملفات على القرص.} many {سيتوقف Comicarr عن متابعتها. لن تتأثر الملفات على القرص.} other {سيتوقف Comicarr عن متابعتها. لن تتأثر الملفات على القرص.}}"
+
+#. placeholder {0}: pacing.total
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "{0, plural, one {Comicarr will search for # Wanted issue.} other {Comicarr will search for up to # Wanted issues.}}"
+msgstr "{0, plural, one {سيبحث Comicarr عن # عدد مطلوب.} other {سيبحث Comicarr عن الأعداد المطلوبة، وعددها حتى #.}}"
 
 #. placeholder {0}: selectedSeriesIds.length
 #: src/components/series/SeriesTable.tsx
@@ -322,6 +332,11 @@ msgstr "{0, plural, one {يحتاج إلى عدد واحد} two {يحتاج إل
 msgid "{0, plural, one {no match · # try} other {no match · # tries}}"
 msgstr "{0, plural, one {لا تطابق · محاولة واحدة} two {لا تطابق · محاولتان} few {لا تطابق · # محاولات} many {لا تطابق · # محاولة} other {لا تطابق · # محاولة}}"
 
+#. placeholder {0}: pacing.older_search_days
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "{0, plural, one {Not all at once: issues added in the last {days} days get a search {every}. Older ones take turns, each about once a day.} other {Not all at once: issues added in the last {days} days get a search {every}. Older ones take turns, each about every # days.}}"
+msgstr "{0, plural, one {ليس كلها دفعة واحدة: الأعداد المضافة في آخر {days} يوم يُبحث عنها {every}. الأعداد الأقدم تُبحث بالتناوب، كل منها مرة في اليوم تقريبًا.} other {ليس كلها دفعة واحدة: الأعداد المضافة في آخر {days} يوم يُبحث عنها {every}. الأعداد الأقدم تُبحث بالتناوب، كل منها مرة كل # يوم تقريبًا.}}"
+
 #. placeholder {0}: info.blocked_provider_count
 #: src/lib/healthRows.ts
 msgid "{0, plural, one {Ready, # indexer paused} other {Ready, # indexers paused}}"
@@ -361,6 +376,11 @@ msgstr "{0, plural, one {تحديد كل الأعداد (عدد واحد)} two {
 #: src/pages/AttentionPage.tsx
 msgid "{0, plural, one {show # issue} other {show # issues}}"
 msgstr "{0, plural, one {عرض عدد واحد} two {عرض عددان} few {عرض # أعداد} many {عرض # عددًا} other {عرض # عدد}}"
+
+#. placeholder {0}: folders.total
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "{0, plural, one {The series folder with your comics was found.} other {All # series folders with comics were found.}}"
+msgstr "{0, plural, one {تم العثور على مجلد السلسلة الذي يحوي قصصك المصورة.} other {تم العثور على كل مجلدات السلاسل التي تحوي قصصًا مصورة، وعددها #.}}"
 
 #: src/pages/WantedPage.tsx
 msgid "{accepted, plural, one {Search accepted — # wanted issue queued.} other {Search accepted — # wanted issues queued.}}"
@@ -593,7 +613,7 @@ msgstr "{created, plural, one {تم وضع كتاب واحد على رفّك} tw
 msgid "{days, plural, one {~# day} other {~# days}}"
 msgstr "{days, plural, one {نحو يوم واحد} two {نحو يومان} few {نحو # أيام} many {نحو # يومًا} other {نحو # يوم}}"
 
-#: src/components/queue/WantedPacingBanner.tsx
+#: src/lib/wantedPacing.ts
 msgid "{days, plural, one {every day} other {every # days}}"
 msgstr "{days, plural, one {كل يوم} two {كل يومين} few {كل # أيام} many {كل # يومًا} other {كل # يوم}}"
 
@@ -768,7 +788,7 @@ msgstr "{head} {skipped_for_cap} متبقية لجولة أخرى (بحد أقص
 msgid "{hiddenIssues, plural, one {{hiddenSeries} more series with # issue, in other causes} other {{hiddenSeries} more series with # issues, in other causes}}"
 msgstr "{hiddenIssues, plural, one {{hiddenSeries} سلسلة أخرى فيها عدد واحد، ضمن أسباب أخرى} two {{hiddenSeries} سلسلة أخرى فيها عددان، ضمن أسباب أخرى} few {{hiddenSeries} سلسلة أخرى فيها # أعداد، ضمن أسباب أخرى} many {{hiddenSeries} سلسلة أخرى فيها # عددًا، ضمن أسباب أخرى} other {{hiddenSeries} سلسلة أخرى فيها # عدد، ضمن أسباب أخرى}}"
 
-#: src/components/queue/WantedPacingBanner.tsx
+#: src/lib/wantedPacing.ts
 msgid "{hours, plural, one {every hour} other {every # hours}}"
 msgstr "{hours, plural, one {كل ساعة} two {كل ساعتين} few {كل # ساعات} many {كل # ساعة} other {كل # ساعة}}"
 
@@ -904,7 +924,7 @@ msgstr "{message} التشغيل {run}."
 msgid "{message}. Run {run}."
 msgstr "{message}. التشغيل {run}."
 
-#: src/components/queue/WantedPacingBanner.tsx
+#: src/lib/wantedPacing.ts
 msgid "{minutes, plural, one {every minute} other {every # minutes}}"
 msgstr "{minutes, plural, one {كل دقيقة} two {كل دقيقتين} few {كل # دقائق} many {كل # دقيقة} other {كل # دقيقة}}"
 
@@ -1810,6 +1830,10 @@ msgstr "الأعداد السنوية"
 msgid "annuals: {annualCount}"
 msgstr "الأعداد السنوية: {annualCount}"
 
+#: src/hooks/useImportPause.ts
+msgid "Another operation still holds automatic work, such as a repair. Resume when it has finished."
+msgstr "ما زالت عملية أخرى، مثل الإصلاح، توقف العمل التلقائي. استأنف عندما تنتهي."
+
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Another search is running"
 msgstr "بحث آخر قيد التشغيل"
@@ -2080,6 +2104,14 @@ msgstr "تم استئناف الاقتناء التلقائي. أُعيد تشغ
 #: src/components/settings/AboutTab.tsx
 msgid "Automatic release checks and outbound announcements."
 msgstr "فحوصات الإصدارات التلقائية والإعلانات الصادرة."
+
+#: src/components/settings/AcquisitionHealthTab.tsx
+msgid "Automatic work has resumed."
+msgstr "استؤنف العمل التلقائي."
+
+#: src/components/releases/SearchBlockedBanner.tsx
+msgid "Automatic work is paused since the Mylar3 import"
+msgstr "العمل التلقائي متوقف مؤقتًا منذ الاستيراد من Mylar3"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Automatically create series folders for imported files"
@@ -2735,6 +2767,10 @@ msgstr "يمكن لـ Comicarr اقتراح سلاسل قد تعجبك بناء�
 msgid "Comicarr could not change the folder. Try again."
 msgstr "تعذّر على Comicarr تغيير المجلد. حاول مرة أخرى."
 
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Comicarr could not check your series folders. Make sure your comics are at the path they had in Mylar3. Otherwise they can count as missing and be downloaded again."
+msgstr "تعذّر على Comicarr فحص مجلدات السلاسل لديك. تأكد من أن قصصك المصورة في المسار نفسه الذي كان لها في Mylar3. وإلا فقد تُحسب مفقودة ويُعاد تنزيلها."
+
 #: src/lib/supportBundle.ts
 msgid "Comicarr could not create the support bundle. Try again."
 msgstr "تعذّر على Comicarr إنشاء حزمة الدعم. حاول مرة أخرى."
@@ -2754,6 +2790,10 @@ msgstr "تعذّر على Comicarr نسخ التورنت المكتمل، لذل
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr couldn't finish this."
 msgstr "تعذّر على Comicarr إكمال هذا."
+
+#: src/hooks/useImportPause.ts
+msgid "Comicarr did not answer. Check that it is running, then try again."
+msgstr "لم يستجب Comicarr. تأكد من أنه يعمل، ثم حاول مجددًا."
 
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr did not say why."
@@ -2834,6 +2874,10 @@ msgstr "سيُنشئ Comicarr ملف ZIP من معلومات التشخيص ال
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Comicarr will re-check the item, provider, duplicate state, and download route before handoff."
 msgstr "سيعيد Comicarr فحص العنصر والمزوّد وحالة التكرار ومسار التنزيل قبل التسليم."
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Comicarr will search for your Wanted issues, a few at a time."
+msgstr "سيبحث Comicarr عن أعدادك المطلوبة، بضعة أعداد في كل مرة."
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "comics"
@@ -3979,8 +4023,8 @@ msgid "Everything Comicarr did, and what went wrong"
 msgstr "كل ما فعله Comicarr، وما الذي حدث بشكل خاطئ"
 
 #: src/components/onboarding/OnboardingDialog.tsx
-msgid "Everything from Mylar3 has been imported. You may need to refresh metadata on a few series."
-msgstr "تم استيراد كل شيء من Mylar3. قد تحتاج إلى تحديث البيانات الوصفية لبعض السلاسل."
+msgid "Everything from Mylar3 has been imported. Searching, downloading, importing and refreshing are paused until you resume."
+msgstr "تم استيراد كل شيء من Mylar3. البحث والتنزيل والاستيراد والتحديث متوقفة مؤقتًا حتى تستأنفها."
 
 #: src/pages/ReleasesPage.tsx
 msgid "Everything out the week of {date}: comics, manga, manhwa and manhua"
@@ -4524,10 +4568,6 @@ msgstr "جلب الملفات"
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "global order"
 msgstr "الترتيب العام"
-
-#: src/components/onboarding/OnboardingDialog.tsx
-msgid "Go to dashboard"
-msgstr "الانتقال إلى لوحة التحكم"
 
 #: src/pages/NotFoundPage.tsx
 msgid "Go to the dashboard"
@@ -5504,6 +5544,10 @@ msgstr "جارٍ البحث عن سلاسل خارج مكتبتك…"
 msgid "Looking for series that fit your library."
 msgstr "جارٍ البحث عن سلاسل تناسب مكتبتك."
 
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Looking for your series folders…"
+msgstr "جارٍ البحث عن مجلدات السلاسل لديك…"
+
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Lowercase filenames"
 msgstr "أسماء ملفات بأحرف صغيرة"
@@ -5998,6 +6042,10 @@ msgstr "MyAnimeList"
 msgid "Mylar3 data directory path"
 msgstr "مسار مجلد بيانات Mylar3"
 
+#: src/lib/searchBlockers.ts
+msgid "Mylar3 import not reviewed"
+msgstr "لم تتم مراجعة الاستيراد من Mylar3"
+
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "Mylar3 path"
 msgstr "مسار Mylar3"
@@ -6258,6 +6306,10 @@ msgstr "لا يوجد عدد في المكتبة يطابق الملف الذي 
 #: src/components/dashboard/LibraryHighlights.tsx
 msgid "No issues are wanted right now."
 msgstr "لا توجد أعداد مطلوبة حاليًا."
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "No issues are Wanted, so nothing will be searched for."
+msgstr "لا توجد أعداد مطلوبة، لذلك لن يُبحث عن شيء."
 
 #: src/components/storyarcs/ArcGenerator.tsx
 msgid "No issues found for this arc. Try a more specific description."
@@ -6563,6 +6615,10 @@ msgstr "غير مباشر"
 msgid "Not needed: ComicVine is off"
 msgstr "غير مطلوب: ComicVine معطّل"
 
+#: src/components/onboarding/OnboardingDialog.tsx
+msgid "Not now"
+msgstr "ليس الآن"
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "Not on shelf"
 msgstr "ليس على الرف"
@@ -6668,6 +6724,11 @@ msgstr "لا شيء قيد التنفيذ"
 #: src/lib/importPick.ts
 msgid "Nothing in your library looks like this."
 msgstr "لا شيء في مكتبتك يشبه هذا."
+
+#: src/components/settings/AcquisitionHealthTab.tsx
+#: src/lib/searchBlockers.ts
+msgid "Nothing is searched, downloaded, imported or refreshed until you resume."
+msgstr "لن يُبحث عن شيء أو يُنزَّل أو يُستورد أو يُحدَّث حتى تستأنف."
 
 #: src/pages/AttentionPage.tsx
 msgid "Nothing is waiting on you"
@@ -7039,6 +7100,11 @@ msgstr "متوقف مؤقتًا للصيانة"
 #: src/lib/healthBand.ts
 msgid "Paused for maintenance: {reason}"
 msgstr "متوقف مؤقتًا للصيانة: {reason}"
+
+#: src/components/settings/AcquisitionHealthTab.tsx
+#: src/lib/searchBlockers.ts
+msgid "Paused since the Mylar3 import"
+msgstr "متوقف مؤقتًا منذ الاستيراد من Mylar3"
 
 #: src/lib/statusTone.ts
 msgid "Pending"
@@ -7818,10 +7884,15 @@ msgstr "النتيجة"
 msgid "Results"
 msgstr "النتائج"
 
+#: src/components/onboarding/ImportPauseReview.tsx
 #: src/components/series/SeriesTable.tsx
 #: src/pages/SeriesDetailPage.tsx
 msgid "Resume"
 msgstr "استئناف"
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Resume anyway"
+msgstr "استئناف على أي حال"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Resume automatic acquisition"
@@ -7904,6 +7975,10 @@ msgstr "جارٍ إعادة المحاولة…"
 #: src/components/activity/timeline/attentionStage.ts
 msgid "review"
 msgstr "مراجعة"
+
+#: src/lib/searchBlockers.ts
+msgid "Review and resume"
+msgstr "مراجعة واستئناف"
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Review grab"
@@ -8611,6 +8686,10 @@ msgstr "جارٍ البحث"
 #: src/pages/SearchPage.tsx
 msgid "searching \"{urlQuery}\"…"
 msgstr "جارٍ البحث عن \"{urlQuery}\"…"
+
+#: src/components/onboarding/OnboardingDialog.tsx
+msgid "Searching and downloading are paused. If you skip the import, resume them from your dashboard under Needs you."
+msgstr "البحث والتنزيل متوقفان مؤقتًا. إذا تخطيت الاستيراد، فاستأنفهما من لوحة التحكم تحت «بانتظارك»."
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Searching for {label}"
@@ -9576,6 +9655,14 @@ msgstr "يفحص مراقب المجلدات هذه المجلدات بحثًا 
 msgid "The import could not be queued."
 msgstr "تعذّر إضافة الاستيراد إلى قائمة الانتظار."
 
+#: src/hooks/useImportPause.ts
+msgid "The import is still running. Resume when it is done."
+msgstr "ما زال الاستيراد جاريًا. استأنف عندما ينتهي."
+
+#: src/components/settings/AcquisitionHealthTab.tsx
+msgid "The import or the last try to resume did not finish, so check first that your library is complete. Nothing is searched, downloaded, imported or refreshed until you resume."
+msgstr "لم يكتمل الاستيراد أو آخر محاولة للاستئناف، لذلك تأكد أولًا من اكتمال مكتبتك. لن يُبحث عن شيء أو يُنزَّل أو يُستورد أو يُحدَّث حتى تستأنف."
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "The issue is no longer in your library."
 msgstr "هذا العدد لم يعد في مكتبتك."
@@ -9700,6 +9787,10 @@ msgstr "قيمة التجزئة (hash) للتورنت غير صالحة"
 #: src/pages/SeriesDetailPage.tsx
 msgid "The Usenet download client is disabled. Choose one in Download client settings."
 msgstr "عميل تنزيل Usenet معطّل. اختر واحدًا في إعدادات عميل التنزيل."
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Their comics can count as missing and be downloaded again. First mount your comics at the path they had in Mylar3 and restart Comicarr."
+msgstr "قد تُحسب قصصها المصورة مفقودة ويُعاد تنزيلها. اربط أولًا قصصك المصورة بالمسار الذي كان لها في Mylar3، ثم أعد تشغيل Comicarr."
 
 #: src/components/layout/AppSidebar.tsx
 msgid "Theme"
@@ -10752,6 +10843,10 @@ msgstr "ستُضاف دون مراقبة"
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "With every provider skipped, searches for this series stop without trying anything."
 msgstr "مع تخطي كل المزوّدين، تتوقف عمليات البحث لهذه السلسلة دون تجربة أي شيء."
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "With RSS on, all of them are also compared with the new releases of your indexers."
+msgstr "عند تفعيل RSS، تُقارن كلها أيضًا بالإصدارات الجديدة في المفهرسات لديك."
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Worker liveness"
