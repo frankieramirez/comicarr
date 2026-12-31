@@ -101,7 +101,7 @@ from comicarr.app.search.backlog import (
     release_pass,
     try_acquire_pass,
 )
-from comicarr.app.search.evaluation import EvaluationSession
+from comicarr.app.search.evaluation import EvaluationSession, posts_may_be_old
 from comicarr.app.search.evaluation_handoff import handoff_matches
 from comicarr.app.search.health import search_providers_available
 from comicarr.app.search.provider_config import provider_enabled, split_newznab_category_field
@@ -1614,6 +1614,9 @@ def NZB_SEARCH(
                         and prowlarr_protocol is None
                     ):
                         findurl = findurl + "&maxage=" + str(runtime.current().config.USENET_RETENTION)
+                    elif provider_stat["type"] == "newznab" and prowlarr_protocol is None and posts_may_be_old(is_info):
+                        # Then the answer also says when a release was posted, not only when it was listed.
+                        findurl = findurl + "&extended=1"
 
                     pause_the_search = check_the_search_delay(manual)
 

@@ -229,6 +229,9 @@ def entries_from_response(content, protocol=TORRENT) -> list:
             links=[feedparser.FeedParserDict(rel="enclosure", length=str(size), href=link)],
             indexer=_text(result.get("indexer")),
         )
+        if protocol == USENET:
+            # Prowlarr asks each indexer for the day of the post, and uses it as the date.
+            entry["newznab"] = {"usenetdate": pubdate}
         for key in ("seeders", "leechers", "grabs", "files"):
             if result.get(key) is not None:
                 entry[key] = result[key]

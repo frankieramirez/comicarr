@@ -48,10 +48,16 @@ def _answer(status, body, headers=None):
     return response
 
 
-def _item(host, title, seeders, kind, posted=1733000000):
+def _item(host, title, seeders, kind, posted=1733000000, usenetdate=None):
     """One result as Jackett and Prowlarr write it: "seeders" is neither the first nor the last attribute."""
     link = "http://%s/dl/%s" % (host, title.replace(" ", "+"))
-    values = [("category", "7030"), ("seeders", seeders), ("peers", 3), ("downloadvolumefactor", 0)]
+    values = [
+        ("category", "7030"),
+        ("seeders", seeders),
+        ("peers", 3),
+        ("downloadvolumefactor", 0),
+        ("usenetdate", usenetdate),
+    ]
     attrs = "".join('<%s:attr name="%s" value="%s"/>' % (kind, n, v) for n, v in values if v is not None)
     return (
         "<item><title>%s</title><guid>http://%s/details/%s</guid><link>%s</link><pubDate>%s</pubDate>"
@@ -454,7 +460,46 @@ def test_the_day_an_indexer_listed_a_post_does_not_make_it_new(usenet, monkeypat
 
     assert _search(usenet, monkeypatch, date=RELEASED) == (True, "one.test")
     assert usenet.fetched == [OLD_TWO]
-    assert not [url for url in usenet.asked if "extended" in url]
+
+
+ON_USENET_IN_2024, ON_USENET_IN_2012 = "Sun, 01 Dec 2024 10:00:00 +0000", "Thu, 29 Mar 2012 10:00:00 +0000"
+
+
+def test_an_old_comic_that_was_posted_lately_is_taken_at_once(usenet, monkeypatch):
+    usenet.offers = {
+        "usenet.test": [(OLD_ONE, None, IN_2024, ON_USENET_IN_2024)],
+        "one.test": [(OLD_TWO, 50, IN_2024)],
+    }
+
+    assert _search(usenet, monkeypatch, date=RELEASED)[0] is True
+    assert (usenet.fetched, len(usenet.asked)) == ([OLD_ONE], 1)
+    # Many indexers name the day of the post only when they are asked for it.
+    assert usenet.asked[0].endswith("&extended=1")
+
+
+@pytest.mark.parametrize("day", [ON_USENET_IN_2012, "", "not a day"])
+def test_a_day_that_is_long_ago_or_no_day_leaves_the_order_as_it_was(usenet, monkeypatch, day):
+    usenet.offers = {"usenet.test": [(OLD_ONE, None, IN_2024, day)], "one.test": [(OLD_TWO, 50, IN_2024)]}
+
+    assert _search(usenet, monkeypatch, date=RELEASED) == (True, "one.test")
+    assert usenet.fetched == [OLD_TWO]
+
+
+def test_only_usenet_and_a_day_long_ago_still_takes_one_request(usenet, monkeypatch):
+    usenet.offers = {
+        "usenet.test": [(OLD_ONE, None, IN_2024, ON_USENET_IN_2012)],
+        "usenet2.test": [(OLD_TWO, None, IN_2024, ON_USENET_IN_2024)],
+    }
+
+    assert _search(usenet, monkeypatch, date=RELEASED)[0] is True
+    assert (usenet.fetched, len(usenet.asked)) == ([OLD_ONE], 1)
+
+
+def test_a_new_issue_is_asked_for_as_before(usenet, monkeypatch):
+    usenet.offers["usenet.test"] = [(ONE, None, IN_2024)]
+
+    assert _search(usenet, monkeypatch)[0] is True
+    assert "extended" not in usenet.asked[0]
 
 
 def test_of_two_posts_that_may_be_old_the_newer_one_goes_first(usenet, monkeypatch):
