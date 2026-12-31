@@ -48,6 +48,7 @@ REASON_PHRASES = {
     "recovery_attempts_exhausted": "post-processing could not finish after several tries",
     "ddl_interrupted_repeatedly": "Comicarr stopped several times during this direct download",
     "no_matching_issue": "no issue in the library matches the downloaded file",
+    "download_unreadable": "the downloaded file is damaged or not a comic archive",
     "torrent_monitor_item_rejected": "torrent monitor hit an unexpected error on this download",
     "nzb_monitor_item_rejected": "NZB monitor hit an unexpected error on this download",
     "torrent_monitor_unreachable": "torrent client was unreachable while the download was still in progress",
@@ -80,6 +81,10 @@ _MISCONFIGURED = {
     "icon": "settings",
     "fix": POSTPROCESS_SETTINGS_FIX,
 }
+_SHORT_RETENTION_HINT = (
+    "If older comics keep failing, your Usenet server may not keep posts that long. "
+    "Enter its days in Settings, Indexers and search, Usenet retention."
+)
 CAUSE_COPY = {
     "invalid_postprocess_command": _MISCONFIGURED,
     "invalid_recovered_postprocess_command": _MISCONFIGURED,
@@ -95,9 +100,20 @@ CAUSE_COPY = {
         "hint": "The series, number or year in the file name doesn't fit an issue in the library.",
         "icon": "file",
     },
+    "download_failed_no_auto_handling": {
+        "headline": "The download failed",
+        "hint": _SHORT_RETENTION_HINT,
+        "icon": "failed",
+    },
+    "download_unreadable": {
+        "headline": "Downloaded files that can't be opened",
+        "hint": "They are damaged or cut off. Search again fetches another release.",
+        "icon": "file",
+    },
     "download_failed_no_other_release": {
         "headline": "The download failed and no other release has turned up yet",
-        "hint": "Comicarr keeps searching. You can also pick a release in Interactive Search, or stop wanting the issue.",
+        "hint": "Comicarr keeps searching. You can also pick a release in Interactive Search, or stop wanting the issue. "
+        + _SHORT_RETENTION_HINT,
         "icon": "failed",
     },
     "submission_rejected": {"headline": "The downloader rejected these submissions", "icon": "failed"},

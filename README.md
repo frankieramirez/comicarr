@@ -106,7 +106,8 @@ Install Python dependencies with `uv sync` (recommended) or `pip install .`.
    **Settings → Acquisition** shows which routes work and what is missing.
 
 To migrate from Mylar3, back up the old installation, mount its entire config
-directory read-only at `/mylar3`, and use the onboarding wizard. See the
+directory read-only at `/mylar3`, and use the onboarding wizard. Comicarr keeps
+its own login, port and address, and takes over the other settings. See the
 [migration guide](https://comicarr.com/docs/migration) before starting.
 
 ### Images and updates

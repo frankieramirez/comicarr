@@ -67,6 +67,12 @@ def record_snatch(
     )
 
 
+def not_wanted(issue_ids: list[str]) -> set[str]:
+    """Those of ``issue_ids`` that nobody waits for: Skipped, Archived, or on their way already."""
+    rows = db.select_all(select(issues.c.IssueID, issues.c.Status).where(issues.c.IssueID.in_(issue_ids)))
+    return {str(row["IssueID"]) for row in rows if row["Status"] not in ("Wanted", "Failed")}
+
+
 def nzblog(IssueID, NZBName, ComicName, SARC=None, IssueArcID=None, id=None, prov=None, alt_nzbname=None, oneoff=False):
     newValue = {"NZBName": NZBName}
 

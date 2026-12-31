@@ -55,6 +55,9 @@ LIMIT_TRIES = 7
 # batch does not press on ComicVine or MangaDex.
 REFRESH_GAP = 3
 
+# A refresh that began this often is not kept again when the database fails.
+KEEP_THROUGH_OUTAGES = 5
+
 
 def _explicit_intent(row):
     """The user's explicit acquisition intent on a pre-refresh row, or None for policy."""
@@ -137,6 +140,7 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
         run_id = None
         comicid = None
         refreshing = False
+        begun = 0
         try:
             if item == "exit":
                 break
@@ -162,6 +166,7 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
                     continue
                 if ledger_item["state"] == ItemOutcome.RUNNING.value:
                     continue
+                begun = ledger_item.get("attempt_count") or 0
 
             if r_mode is None and runtime.current().import_lock:
                 queue.put(item)
@@ -224,14 +229,18 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
                     refreshing = True
                     refresh_series_list([comicid], calledfrom="refresh")
             if command_ledger and run_id:
-                command_ledger.record_outcome(run_id, "series", comicid, ItemOutcome.SUCCEEDED)
+                done = partial(command_ledger.record_outcome, run_id, "series", comicid, ItemOutcome.SUCCEEDED)
+                if not db.keep_trying(done, "The refresh queue"):
+                    break
         except Exception as e:
             if isinstance(e, MaintenanceBlocked):
-                requeued = None
                 if command_ledger and run_id and comicid is not None:
-                    requeued = command_ledger.record_requeue(run_id, "series", comicid, reason=str(e))
+                    # Without an answer from the database the gate counts as closed too.
+                    record = partial(command_ledger.record_requeue, run_id, "series", comicid, reason=str(e))
+                    if not db.keep_trying(record, "The refresh queue"):
+                        break
                 queue.put(item)
-                time.sleep(maintenance_retry_delay((requeued or {}).get("attempt_count", 1)))
+                time.sleep(maintenance_retry_delay(begun + 1))
                 continue
             if isinstance(e, RefreshFailed) and cv.limit_reached_since(started):
                 tries = values.get("limit_tries", 0) + 1
@@ -247,7 +256,19 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
                         break
                     continue
             if command_ledger and run_id and comicid is not None:
-                command_ledger.record_outcome(run_id, "series", comicid, ItemOutcome.FAILED, reason=str(e))
+                keep = begun < KEEP_THROUGH_OUTAGES and db.is_unavailable(e)
+                item_id = (run_id, "series", comicid)
+                if keep:
+                    record = partial(command_ledger.record_requeue, *item_id, reason="database unavailable")
+                else:
+                    record = partial(command_ledger.record_outcome, *item_id, ItemOutcome.FAILED, reason=str(e))
+                if not db.keep_trying(record, "The refresh queue"):
+                    # The ledger still has it as open and queues it again at the next start.
+                    break
+                if keep:
+                    logger.warn("[MASS-REFRESH] The database failed during the refresh of %s: %s" % (comicid, e))
+                    queue.put(item)
+                    continue
             logger.error(
                 "[MASS-REFRESH] Refresh command for %s failed; continuing worker: %s\n%s"
                 % (comicid, e, traceback.format_exc())

@@ -57,6 +57,18 @@ describe("reasonPhrase", () => {
   });
 
   it.each([
+    ["untaggable_format", "PDF and 7-Zip files can't hold tags"],
+    ["no_pages", "no pages were found in the file"],
+    [
+      "rar_not_unpacked",
+      "Comicarr found no working program to unpack RAR files",
+    ],
+    ["comicvine_no_details", "Comic Vine gave no details for this issue"],
+  ])("says why a file was left untagged: %s", (code, phrase) => {
+    expect(reasonPhrase(code)).toBe(phrase);
+  });
+
+  it.each([
     ["submission_rejected", "the downloader rejected the submission", "extra"],
     [
       "route_not_restart_safe:watchdir",

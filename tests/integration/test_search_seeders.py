@@ -7,12 +7,13 @@
 #  the Free Software Foundation, either version 3 of the License, or
 #  (at your option) any later version.
 
-"""A torrent without seeders comes last, and a dead link is followed by the next release.
+"""A torrent without seeders and a very old post come last, and a dead link is followed by the next release.
 
 The search runs from the indexer's answer to the hand-off. Only the indexers and
 the download client are played.
 """
 
+import datetime
 from email.utils import formatdate
 from types import SimpleNamespace
 from xml.sax.saxutils import escape
@@ -22,8 +23,8 @@ import requests
 
 from comicarr.app.config.registry import REGISTRY
 from comicarr.app.core import db, runtime
-from comicarr.app.core.tables import comics, issues
-from comicarr.app.downloads import journal
+from comicarr.app.core.tables import comics, failed, issues, pipeline_journal
+from comicarr.app.downloads import journal, next_release
 from comicarr.app.search import engine, rss_feeds
 from comicarr.app.search import service as search_service
 from comicarr.app.search.evaluation import EvaluationSession
@@ -47,7 +48,7 @@ def _answer(status, body, headers=None):
     return response
 
 
-def _item(host, title, seeders, kind):
+def _item(host, title, seeders, kind, posted=1733000000):
     """One result as Jackett and Prowlarr write it: "seeders" is neither the first nor the last attribute."""
     link = "http://%s/dl/%s" % (host, title.replace(" ", "+"))
     values = [("category", "7030"), ("seeders", seeders), ("peers", 3), ("downloadvolumefactor", 0)]
@@ -55,7 +56,7 @@ def _item(host, title, seeders, kind):
     return (
         "<item><title>%s</title><guid>http://%s/details/%s</guid><link>%s</link><pubDate>%s</pubDate>"
         '<size>41943040</size><enclosure url="%s" length="41943040" type="application/x-bittorrent"/>%s</item>'
-        % (escape(title), host, abs(hash(title)), link, formatdate(1733000000), link, attrs)
+        % (escape(title), host, abs(hash(title)), link, formatdate(posted), link, attrs)
     )
 
 
@@ -65,6 +66,7 @@ class Indexers:
     def __init__(self):
         self.offers = {}
         self.links = {}
+        self.asked = []
         self.fetched = []
         self.sent = []
         self.client_refuses = False
@@ -76,8 +78,9 @@ class Indexers:
             self.fetched.append(title)
             status, body = self.links.get(title, (200, b"d8:announce3:abce"))
             return _answer(status, body, {} if b"<" in body or status != 200 else {"x-dnzb-name": title + ".nzb"})
+        self.asked.append(url)
         kind = "newznab" if host.startswith("usenet") else "torznab"
-        items = "".join(_item(host, title, seeders, kind) for title, seeders in self.offers.get(host, ()))
+        items = "".join(_item(host, title, seeders, kind, *when) for title, seeders, *when in self.offers.get(host, ()))
         return _answer(
             200,
             (
@@ -141,7 +144,7 @@ def indexers(_isolated_db, tmp_path, monkeypatch):  # noqa: F811
     return world
 
 
-def _search(world, monkeypatch, *, review=False):
+def _search(world, monkeypatch, *, review=False, date="2024-11-20"):
     hosts = list(world.offers)
     entries = [(host, "http://%s/api" % host, "0", "key", "7030", "1", n) for n, host in enumerate(hosts, 300)]
     kinds = ["newznab" if host.startswith("usenet") else "torznab" for host in hosts]
@@ -155,7 +158,7 @@ def _search(world, monkeypatch, *, review=False):
     monkeypatch.setattr(engine, "provider_order", lambda **_kwargs: providers)
     evaluator = EvaluationSession(review=review)
     found, provider = engine.search_init(
-        *("Absolute Batman", "1", "2024", "2024", "DC Comics", "2024-11-20", "2024-11-20", "11"),
+        *("Absolute Batman", "1", date[:4], date[:4], "DC Comics", date, date, "11"),
         ComicID="1",
         ComicVersion="v1",
         smode="want",
@@ -307,3 +310,101 @@ def test_the_attributes_of_a_newznab_item_are_read():
 
     assert entry["newznab"]["size"] == "3"
     assert entry["newznab"]["categories"] == ["7030"]
+
+
+OLD_ONE = ONE.replace("2024", "2012")
+OLD_TWO = TWO.replace("2024", "2012")
+IN_2012, IN_2024 = 1333000000, 1733000000
+RELEASED = "2012-03-14"
+
+
+@pytest.fixture
+def usenet(indexers, monkeypatch):
+    indexers.nzbs = []
+    monkeypatch.setattr(engine.sabnzbd, "SABnzbd", lambda *_args: _Sab(indexers.nzbs))
+    return indexers
+
+
+def test_a_post_of_2012_is_found_with_the_settings_as_shipped(usenet, monkeypatch):
+    usenet.offers["usenet.test"] = [(OLD_ONE, None, IN_2012)]
+
+    assert _search(usenet, monkeypatch, date=RELEASED) == (True, "usenet.test")
+    assert (usenet.fetched, len(usenet.nzbs)) == ([OLD_ONE], 1)
+    # Whether maxage=0 means no limit is not defined, so it is left out.
+    assert not [url for url in usenet.asked if "maxage" in url]
+
+
+@pytest.mark.parametrize("other, seeders", [("one.test", 50), ("usenet2.test", None)])
+def test_an_old_post_comes_after_what_any_other_indexer_has(usenet, monkeypatch, other, seeders):
+    """The server may not have it any more, and the torrent of it arrived before old posts were asked for."""
+    usenet.offers = {"usenet.test": [(OLD_ONE, None, IN_2012)], other: [(OLD_TWO, seeders, IN_2024)]}
+
+    assert _search(usenet, monkeypatch, date=RELEASED) == (True, other)
+    assert usenet.fetched == [OLD_TWO]
+
+
+def test_who_sets_the_days_of_their_server_gets_old_posts_in_their_place(usenet, monkeypatch):
+    runtime.current().config.USENET_RETENTION = 9000
+    usenet.offers = {"usenet.test": [(OLD_ONE, None, IN_2012)], "one.test": [(OLD_TWO, 50, IN_2024)]}
+
+    assert _search(usenet, monkeypatch, date=RELEASED)[0] is True
+    assert usenet.fetched == [OLD_ONE]
+    assert "&maxage=9000" in usenet.asked[0]
+
+
+def test_old_posts_wait_while_every_usenet_download_fails(usenet, monkeypatch):
+    """A server that does not reach back this far would fail hundreds of them, each for one NZB of the daily limit."""
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with db.get_engine().begin() as conn:
+        for n in range(5):
+            row = {"ID": str(n), "Provider": "usenet.test", "NZBName": "Other %s" % n, "IssueID": "other-%s" % n}
+            conn.execute(failed.insert().values(Status=next_release.DEAD, DateFailed=now, **row))
+    usenet.offers["usenet.test"] = [(OLD_ONE, None, IN_2012)]
+
+    assert _search(usenet, monkeypatch, date=RELEASED)[0] is False
+    assert usenet.fetched == []
+    assert db.select_one(issues.select())["Status"] == "Wanted"
+
+    # A post of an issue that no server has lost yet does not wait.
+    usenet.offers["usenet.test"] = [(TWO, None, IN_2024)]
+    assert _search(usenet, monkeypatch)[0] is True
+    assert usenet.fetched == [TWO]
+
+
+@pytest.mark.parametrize("setting", [("FAILED_DOWNLOAD_HANDLING", True), ("RETRY_FAILED_DOWNLOADS", False)])
+def test_old_posts_wait_whatever_happens_to_failed_downloads(usenet, monkeypatch, setting):
+    setattr(runtime.current().config, *setting)
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with db.get_engine().begin() as conn:
+        for n in range(5):
+            row = {"release_key": "other-%s|n" % n, "stage": journal.FAILED, "downloader_type": "sabnzbd"}
+            rank = journal.STAGE_RANK[journal.FAILED]
+            conn.execute(pipeline_journal.insert().values(stage_rank=rank, updated_date=now, **row))
+    usenet.offers["usenet.test"] = [(OLD_ONE, None, IN_2012)]
+
+    assert _search(usenet, monkeypatch, date=RELEASED)[0] is False
+    assert usenet.fetched == []
+
+
+def test_the_day_an_indexer_listed_a_post_does_not_make_it_new(usenet, monkeypatch):
+    """Many indexers give that day as the date. The issue is of 2012, so the post may be too."""
+    usenet.offers = {"usenet.test": [(OLD_ONE, None, IN_2024)], "one.test": [(OLD_TWO, 50, IN_2024)]}
+
+    assert _search(usenet, monkeypatch, date=RELEASED) == (True, "one.test")
+    assert usenet.fetched == [OLD_TWO]
+    assert not [url for url in usenet.asked if "extended" in url]
+
+
+def test_of_two_posts_that_may_be_old_the_newer_one_goes_first(usenet, monkeypatch):
+    usenet.offers = {"usenet.test": [(OLD_ONE, None, IN_2012)], "usenet2.test": [(OLD_TWO, None, IN_2024)]}
+
+    assert _search(usenet, monkeypatch, date=RELEASED) == (True, "usenet2.test")
+    assert usenet.fetched == [OLD_TWO]
+
+
+def test_review_shows_an_old_post(usenet, monkeypatch):
+    usenet.offers["usenet.test"] = [(OLD_ONE, None, IN_2012)]
+
+    (found,) = _search(usenet, monkeypatch, review=True, date=RELEASED).evaluations
+    assert found.verdict["accepted"] and "2012" in found.candidate["published_at"]
+    assert not [url for url in usenet.asked if "maxage" in url]
