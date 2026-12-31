@@ -2179,6 +2179,132 @@ def test_manga_rss_grabs_and_places_a_wanted_chapter(recorded, monkeypatch):
     assert pipeline.chapters_by_number(MD_COMIC_ID)["3"]["Status"] == "Downloaded"
 
 
+@pytest.mark.parametrize(
+    ("series", "title"),
+    [
+        ("Night Harbor", "Night.Harbor.001.2024.Digital.Zone-Empire"),
+        ("Night Harbor", "Night_Harbor_001_2024_Digital_Zone-Empire"),
+        ("Orbit-Men: Zero Hour", "Orbit.Men.Zero.Hour.001.2024.Digital.Zone-Empire"),
+        ("World's Edge", "Worlds.Edge.001.2024.Digital.Zone-Empire"),
+        ("Dr. Vex, Inc.", "Dr. Vex, Inc. 001 (2024) (Digital) (Zone-Empire)"),
+        ("Fox/Heron", "Fox-Heron 001 (2024) (Digital) (Zone-Empire)"),
+        ("What Now?", "What Now 001 (2024) (Digital) (Zone-Empire)"),
+    ],
+)
+def test_the_rss_scan_grabs_a_wanted_issue_however_its_name_is_written(recorded, monkeypatch, tmp_path, series, title):
+    """The whole job: read the feed, store it, match it with Wanted, hand it to SABnzbd. The site has no /rss page."""
+    from comicarr.app.core.tables import provider_searches
+    from comicarr.app.search.rss import run_feed_check
+    from tests.fakes.newznab import FakeNewznab
+
+    indexer = FakeNewznab().install(monkeypatch)
+    ctx = runtime.current()
+    vars(ctx.config).update(
+        NEWZNAB=True,
+        EXTRA_NEWZNABS=[indexer.config_entry()],
+        ENABLE_RSS=True,
+        NZB_DOWNLOADER=0,
+        IGNORE_SEARCH_WORDS=[],
+    )
+    monkeypatch.setattr(ctx, "sched_rss_last", None, raising=False)
+    monkeypatch.setattr(ctx, "rss_status", None, raising=False)
+    monkeypatch.setattr(ctx, "provider_blocklist", [], raising=False)
+    monkeypatch.setattr(ctx, "use_blackhole", False, raising=False)
+    _ready_search_route(monkeypatch)
+    with db.get_engine().begin() as conn:
+        # Saving the settings writes this row.
+        conn.execute(
+            provider_searches.insert().values(
+                id=1, provider=indexer.name, type="newznab", lastrun=0, active=False, hits=0
+            )
+        )
+        conn.execute(comics.insert().values({**pipeline.comic_series_row(tmp_path / "library"), "ComicName": series}))
+        conn.execute(
+            issues.insert().values({**pipeline.comic_issue_row(), "ComicName": series, "DateAdded": "2024-10-01"})
+        )
+    indexer.publish("wanted", title, title + ".cbz")
+    indexer.publish("other", "Harbor.Lights.001.2024.Digital.Zone-Empire", "other.cbz")
+
+    assert run_feed_check(True) is True
+
+    assert len(recorded.sab.jobs) == 1
+    assert ctx.nzb_queue.get_nowait()["issueid"] == pipeline.ISSUE_ID
+    assert [call["id"] for call in indexer.calls if call.get("t") == "get"] == ["wanted"]
+
+
+def test_the_rss_scan_does_not_ask_for_a_release_that_is_gone_every_time(recorded, monkeypatch, tmp_path):
+    """The feed table is never emptied. A stored release that is gone rests for an hour, then longer, up to a day."""
+    import itertools
+
+    from comicarr.app.core.tables import provider_searches, rssdb
+    from comicarr.app.search import backlog, rss_feeds
+    from comicarr.app.search.rss import run_feed_check
+    from tests.fakes.newznab import FakeNewznab
+
+    title = "Night.Harbor.001.2024.Digital.Zone-Empire"
+    indexer = FakeNewznab().install(monkeypatch)
+    ctx = runtime.current()
+    vars(ctx.config).update(
+        NEWZNAB=True,
+        EXTRA_NEWZNABS=[indexer.config_entry()],
+        ENABLE_RSS=True,
+        NZB_DOWNLOADER=0,
+        IGNORE_SEARCH_WORDS=[],
+    )
+    monkeypatch.setattr(rss_feeds, "_dead_links", {})
+    monkeypatch.setattr(ctx, "sched_rss_last", None, raising=False)
+    monkeypatch.setattr(ctx, "rss_status", None, raising=False)
+    monkeypatch.setattr(ctx, "provider_blocklist", [], raising=False)
+    monkeypatch.setattr(ctx, "use_blackhole", False, raising=False)
+    _ready_search_route(monkeypatch)
+    ticks = itertools.count()
+    monkeypatch.setattr(backlog, "_now_iso", lambda: "2024-11-01T%02d:%02d:00" % divmod(next(ticks), 60))
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            provider_searches.insert().values(
+                id=1, provider=indexer.name, type="newznab", lastrun=0, active=False, hits=0
+            )
+        )
+        conn.execute(
+            comics.insert().values({**pipeline.comic_series_row(tmp_path / "library"), "ComicName": "Night Harbor"})
+        )
+        conn.execute(
+            issues.insert().values(
+                {**pipeline.comic_issue_row(), "ComicName": "Night Harbor", "DateAdded": "2024-10-01"}
+            )
+        )
+        conn.execute(
+            rssdb.insert().values(
+                Title=title,
+                Link=indexer.url + "/api?t=get&id=gone",
+                Pubdate="Fri, 01 Nov 2024 10:00:00 +0000",
+                Site=indexer.name,
+                Size="52428800",
+                Issue_Number="1",
+                ComicName="Night Harbor",
+            )
+        )
+
+    def asked_so_far():
+        return len([call for call in indexer.calls if call.get("t") == "get"])
+
+    def asked():
+        run_feed_check(True)
+        return asked_so_far()
+
+    assert [asked(), asked(), asked()] == [1, 1, 1]
+
+    clock = rss_feeds.time.monotonic()
+    monkeypatch.setattr(rss_feeds, "time", SimpleNamespace(monotonic=lambda: clock))
+    hours = []
+    for hour in range(1, 73):
+        clock += 3600
+        before = asked_so_far()
+        if asked() > before:
+            hours.append(hour)
+    assert hours == [1, 3, 7, 15, 31, 55]
+
+
 def test_manga_add_failure_is_narrated_in_activity(recorded, monkeypatch):
     """An add MangaDex cannot answer tells the operator why, through the activity channel."""
     from comicarr.app.search.service import add_manga

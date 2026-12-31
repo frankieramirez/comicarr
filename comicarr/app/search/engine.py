@@ -1922,6 +1922,8 @@ def verification(verified_matches, is_info):
                 elif searchresult == "link-fail":
                     # The release's own link is dead. The next one may be fine, unless the indexer itself is broken.
                     is_info["foundc"]["status"] = False
+                    if is_info["RSS"] == "yes":
+                        rsscheck.rest_dead_link(verified["entry"]["link"])
                     dead_links += 1
                     if dead_links == _DEAD_LINKS:
                         return is_info
@@ -2649,11 +2651,10 @@ def searchforissue(
                             continue
                         else:
                             if not [x for x in rss_queue if result["IssueID"] == x[8]]:
-                                sqlquery_name = re.sub(r"[\:\-]", "%", comic["ComicName"]).strip()
                                 rss_queue.append(
                                     (
                                         comic["ComicName"],
-                                        sqlquery_name,
+                                        rsscheck.name_pattern(comic["ComicName"]),
                                         result["Issue_Number"],
                                         ComicYear,
                                         SeriesYear,
