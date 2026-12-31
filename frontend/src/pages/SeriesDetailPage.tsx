@@ -60,6 +60,7 @@ import {
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
+import NewRunBanner from "@/components/releases/NewRunBanner";
 import { ReleaseReviewSheet } from "@/components/releases/ReleaseReviewSheet";
 import { ShelfChip } from "@/components/shelf/ShelfChip";
 import {
@@ -1091,6 +1092,10 @@ export default function SeriesDetailPage() {
                 </DropdownMenu>
               </div>
             </div>
+
+            {!mangaView && comicId && (
+              <NewRunBanner seriesId={comicId} className="mt-4" />
+            )}
 
             {/* Owned, in progress, the rest: one bar, no percentage score. */}
             {mangaView ? (

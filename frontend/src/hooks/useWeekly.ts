@@ -94,6 +94,7 @@ export function useAddFromWeek() {
       apiRequest<AddFromWeekResult>("POST", "/api/weekly/add", input),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["series"] });
+      queryClient.invalidateQueries({ queryKey: ["new-runs"] });
     },
   });
 }

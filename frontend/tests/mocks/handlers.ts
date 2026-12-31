@@ -265,6 +265,9 @@ export const handlers = [
     }),
   ),
 
+  http.get("/api/weekly/new-runs", () =>
+    HttpResponse.json({ runs: [], wants: true }),
+  ),
   http.get("/api/weekly", () =>
     HttpResponse.json({
       week: "41",

@@ -195,6 +195,11 @@ msgstr "{0, plural, one {# nécessite une attention} other {# nécessitent une a
 msgid "{0, plural, one {# needs you} other {# need you}}"
 msgstr "{0, plural, one {# a besoin de vous} other {# ont besoin de vous}}"
 
+#. placeholder {0}: runs.length
+#: src/components/releases/NewRunBanner.tsx
+msgid "{0, plural, one {# new run of series you follow} other {# new runs of series you follow}}"
+msgstr "{0, plural, one {# relance de séries que vous suivez} other {# relances de séries que vous suivez}}"
+
 #. placeholder {0}: preview.data.path_warnings.length
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "{0, plural, one {# path setting may need updating for Docker. Review it after migration.} other {# path settings may need updating for Docker. Review them after migration.}}"
@@ -1167,6 +1172,14 @@ msgstr "{StoryArc} a été supprimé."
 msgid "{succeeded, plural, one {{verb} — # issue.} other {{verb} — # issues.}}"
 msgstr "{succeeded, plural, one {{verb} — # numéro.} other {{verb} — # numéros.}}"
 
+#: src/components/releases/NewRunBanner.tsx
+msgid "{title} is a new run of a series you follow"
+msgstr "{title} est la relance d’une série que vous suivez"
+
+#: src/components/releases/NewRunBanner.tsx
+msgid "{title} is hidden"
+msgstr "{title} est masquée"
+
 #: src/pages/ShelfPage.tsx
 msgid "{total, plural, one {# copy} other {# copies}}"
 msgstr "{total, plural, one {# exemplaire} other {# exemplaires}}"
@@ -1265,6 +1278,10 @@ msgstr "<0/>Dans la bibliothèque"
 #: src/components/series/SeriesCard.tsx
 msgid "<0/>Paused"
 msgstr "<0/>En pause"
+
+#: src/components/releases/NewRunBanner.tsx
+msgid "<0>{followed}</0> does not get its issues."
+msgstr "<0>{followed}</0> ne reçoit pas ses numéros."
 
 #: src/components/layout/CommandPalette.tsx
 msgid "<0>↑↓</0> to move"
@@ -1448,12 +1465,14 @@ msgstr "L’activité apparaîtra ici quand les fonctions d’IA seront utilisé
 
 #: src/components/discover/RecommendationCard.tsx
 #: src/components/releases/IndustryReleasesView.tsx
+#: src/components/releases/NewRunBanner.tsx
 #: src/components/search/SearchAddButton.tsx
 #: src/components/weekly/SuggestionCard.tsx
 msgid "Add"
 msgstr "Ajouter"
 
 #: src/components/releases/IndustryReleasesView.tsx
+#: src/components/releases/NewRunBanner.tsx
 msgid "Add {COMIC}"
 msgstr "Ajouter {COMIC}"
 
@@ -1558,6 +1577,10 @@ msgstr "Ajouter un indexeur"
 msgid "Add manga"
 msgstr "Ajouter un manga"
 
+#: src/components/releases/NewRunBanner.tsx
+msgid "Add marks them all Wanted."
+msgstr "« Ajouter » les marque tous Recherchés."
+
 #: src/components/ui/EmptyState.tsx
 msgid "Add more series to surface upcoming issues on the weekly schedule."
 msgstr "Ajoutez d’autres séries pour faire apparaître les prochains numéros dans le planning hebdomadaire."
@@ -1636,6 +1659,7 @@ msgid "Adding"
 msgstr "Ajout"
 
 #: src/components/releases/IndustryReleasesView.tsx
+#: src/components/releases/NewRunBanner.tsx
 msgid "Adding {COMIC}"
 msgstr "Ajout de {COMIC}"
 
@@ -4719,6 +4743,14 @@ msgstr "en bon état"
 msgid "hide"
 msgstr "masquer"
 
+#: src/components/releases/NewRunBanner.tsx
+msgid "Hide"
+msgstr "Masquer"
+
+#: src/components/releases/NewRunBanner.tsx
+msgid "Hide {title}"
+msgstr "Masquer {title}"
+
 #: src/pages/AttentionPage.tsx
 msgid "hide issues"
 msgstr "masquer les numéros"
@@ -5215,6 +5247,10 @@ msgstr "arrêt effectué sur demande"
 #: src/components/activity/timeline/TimelineView.tsx
 msgid "Items that need you stay above until you act on them."
 msgstr "Les éléments qui ont besoin de vous restent en haut jusqu’à ce que vous agissiez."
+
+#: src/components/releases/NewRunBanner.tsx
+msgid "Its issues will be marked Wanted once the series is added."
+msgstr "Ses numéros seront marqués Recherchés une fois la série ajoutée."
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "job"
@@ -6202,6 +6238,10 @@ msgstr "Nouveau journal"
 #: src/components/settings/MediaManagementTab.tsx
 msgid "New manga series folders are created here. Leave blank to use the library folder."
 msgstr "Les dossiers des nouvelles séries de mangas sont créés ici. Laissez vide pour utiliser le dossier de la bibliothèque."
+
+#: src/components/releases/NewRunBanner.tsx
+msgid "New runs"
+msgstr "Relances"
 
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Newznab category IDs, comma-separated. 7030 is Books/Comics."
@@ -8678,6 +8718,10 @@ msgstr "Session de recherche expirée"
 msgid "Search settings"
 msgstr "Paramètres de recherche"
 
+#: src/components/releases/NewRunBanner.tsx
+msgid "Search still finds it if you change your mind."
+msgstr "La recherche la trouve toujours si vous changez d’avis."
+
 #: src/components/activity/timeline/sentences.ts
 msgid "Search stopped"
 msgstr "Recherche arrêtée"
@@ -9120,6 +9164,14 @@ msgstr "afficher"
 #: src/pages/IssueDetailPage.tsx
 msgid "Show {rejected_count} rejected"
 msgstr "Afficher {rejected_count} rejetés"
+
+#: src/components/releases/NewRunBanner.tsx
+msgid "Show all"
+msgstr "Tout afficher"
+
+#: src/components/releases/NewRunBanner.tsx
+msgid "Show fewer"
+msgstr "Afficher moins"
 
 #: src/components/queue/WantedBySeries.tsx
 msgid "Show issues for {series}"
@@ -9797,6 +9849,10 @@ msgstr "La réponse n’a pas pu être terminée."
 msgid "The review queue is clear. Scan the watched inbox to check for new files."
 msgstr "La file de vérification est vide. Analysez la boîte surveillée pour chercher de nouveaux fichiers."
 
+#: src/components/releases/NewRunBanner.tsx
+msgid "The runs in your library do not get their issues."
+msgstr "Les séries de votre bibliothèque ne reçoivent pas leurs numéros."
+
 #: src/components/settings/DdlMirrorOrder.tsx
 msgid "The saved order doesn't list each mirror exactly once. Move a mirror and save to store the order shown."
 msgstr "L’ordre enregistré ne cite pas chaque miroir exactement une fois. Déplacez un miroir puis enregistrez pour conserver l’ordre affiché."
@@ -9835,6 +9891,7 @@ msgstr "impossible d’analyser le dossier de la série"
 
 #: src/components/releases/IndustryReleasesView.tsx
 #: src/components/releases/MangaAddDialog.tsx
+#: src/components/releases/NewRunBanner.tsx
 msgid "The series is being added to your library."
 msgstr "La série est en cours d’ajout à votre bibliothèque."
 
@@ -9994,6 +10051,10 @@ msgstr "Cette session de recherche a expiré. Voici les résultats trouvés jusq
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "This search session has expired, so its results can no longer be grabbed. Close this dialog and start a new search."
 msgstr "Cette session de recherche a expiré : ses résultats ne peuvent plus être récupérés. Fermez cette fenêtre et lancez une nouvelle recherche."
+
+#: src/components/releases/NewRunBanner.tsx
+msgid "This series does not get its issues."
+msgstr "Cette série ne reçoit pas ses numéros."
 
 #: src/components/ui/EmptyState.tsx
 msgid "This series has no issues tracked yet. Refresh to pull the latest metadata."
