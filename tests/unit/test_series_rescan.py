@@ -22,7 +22,7 @@ import pytest
 from sqlalchemy import create_engine, event, select, text
 
 from comicarr.app.core import db, runtime
-from comicarr.app.core.tables import annuals, comics, issues, metadata
+from comicarr.app.core.tables import annuals, comics, issues, metadata, snatched
 from comicarr.app.series import folder_rescan, rescan
 from tests.query_count import count_statements
 
@@ -600,6 +600,129 @@ def test_missing_annuals_respect_pause_retained_files_and_deletions(engine, tmp_
     rows = _issue_rows(engine, annuals)
     assert rows["annual-1"]["Status"] == rows["annual-4"]["Status"] == "Downloaded"
     assert rows["annual-2"]["Status"] == rows["annual-3"]["Status"] == ("Downloaded" if paused else "Archived")
+
+
+def _add_annual(engine, number, status="Skipped", location=None):
+    """An add stores the annuals of a series whether annuals are on or off."""
+    with engine.begin() as conn:
+        conn.execute(
+            annuals.insert().values(
+                ComicID="4050",
+                IssueID=f"annual-{number}",
+                Issue_Number=str(number),
+                Int_IssueNumber=number * 1000,
+                Status=status,
+                Location=location,
+                ReleaseComicName="Wizard Annual",
+                ReleaseComicID="4051",
+                Deleted=0,
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    "annual",
+    ["Wizard Annual 002 (1993).cbz", "Wizard.Annual.002.1993.cbz", "Wizard - Annual 2 (1993).cbz"],
+)
+@pytest.mark.parametrize("own", [None, "Wizard 002 (1991).cbz"])
+def test_with_annuals_off_an_annual_is_not_the_issue_of_its_number(engine, tmp_path, annual, own):
+    folder = tmp_path / "Wizard (1991)"
+    folder.mkdir()
+    (folder / "Wizard 001 (1991).cbz").write_bytes(b"issue")
+    (folder / annual).write_bytes(b"a much bigger file")
+    if own:
+        (folder / own).write_bytes(b"issue")
+    _seed_comic(engine, folder, issue_rows=[("wiz-1", "1", "Wanted", None), ("wiz-2", "2", "Wanted", None)])
+    _add_annual(engine, 2)
+
+    rescan.rescan_series("4050")
+
+    issue = _issue_rows(engine)["wiz-2"]
+    assert (issue["Status"], issue["Location"]) == (("Downloaded", own) if own else ("Wanted", None))
+    assert _issue_rows(engine)["wiz-1"]["Status"] == "Downloaded"
+    assert _have(engine) == (2 if own else 1)
+    assert (folder / annual).exists()
+
+
+@pytest.mark.parametrize("only_the_annual", [False, True])
+@pytest.mark.parametrize("sub", ["", "Annuals"])
+def test_an_issue_that_an_annual_was_counted_for_is_missing_again(engine, tmp_path, only_the_annual, sub):
+    annual = "Wizard Annual 002 (1993).cbz"
+    folder = tmp_path / "Wizard (1991)"
+    (folder / sub).mkdir(parents=True)
+    (folder / sub / annual).write_bytes(b"annual")
+    if not only_the_annual:
+        (folder / "Wizard 001 (1991).cbz").write_bytes(b"issue")
+    _seed_comic(engine, folder, issue_rows=[("wiz-1", "1", "Wanted", None), ("wiz-2", "2", "Downloaded", annual)])
+    _add_annual(engine, 2)
+
+    rescan.rescan_series("4050")
+
+    issue = _issue_rows(engine)["wiz-2"]
+    assert (issue["Status"], issue["Location"], issue["ComicSize"]) == ("Skipped", None, None)
+    assert _have(engine) == (0 if only_the_annual else 1)
+    assert (folder / sub / annual).exists()
+
+
+@pytest.mark.parametrize("kept_by", ["download", "assignment", "pause"])
+def test_a_file_named_annual_stays_when_it_was_downloaded_or_assigned_for_its_issue(engine, tmp_path, kept_by):
+    annual = "Wizard Annual 002 (1993).cbz"
+    folder = tmp_path / "Wizard (1991)"
+    folder.mkdir()
+    (folder / annual).write_bytes(b"annual")
+    _seed_comic(
+        engine,
+        folder,
+        status="Paused" if kept_by == "pause" else "Active",
+        issue_rows=[("wiz-1", "1", "Wanted", None), ("wiz-2", "2", "Downloaded", annual)],
+    )
+    _add_annual(engine, 2)
+    with engine.begin() as conn:
+        if kept_by == "download":
+            conn.execute(snatched.insert().values(IssueID="wiz-2", Status="Post-Processed", Provider="x"))
+        if kept_by == "assignment":
+            conn.execute(issues.update().where(issues.c.IssueID == "wiz-2").values(forced_file=1))
+
+    rescan.rescan_series("4050")
+
+    issue = _issue_rows(engine)["wiz-2"]
+    assert (issue["Status"], issue["Location"]) == ("Downloaded", annual)
+
+
+def test_an_annual_downloaded_before_annuals_were_turned_off_keeps_its_file(engine, tmp_path):
+    annual = "Wizard Annual 002 (1993).cbz"
+    folder = tmp_path / "Wizard (1991)"
+    folder.mkdir()
+    (folder / annual).write_bytes(b"annual")
+    for number in (1, 2):
+        (folder / f"Wizard 00{number} (1991).cbz").write_bytes(b"issue number")
+    _seed_comic(engine, folder, issue_rows=[(f"wiz-{n}", str(n), "Wanted", None) for n in (1, 2)])
+    _add_annual(engine, 2, "Downloaded", annual)
+
+    rescan.rescan_series("4050")
+
+    row = _issue_rows(engine, annuals)["annual-2"]
+    assert (row["Status"], row["Location"]) == ("Downloaded", annual)
+    # The total leaves annuals out, so the count does too.
+    assert _have(engine) == 2
+
+
+@pytest.mark.parametrize(
+    "column, name", [("ComicName", "Wizard Annual"), ("AlternateSearch", "Wizard Annual"), (None, None)]
+)
+def test_a_series_that_is_called_annual_keeps_its_files_with_annuals_off(engine, tmp_path, column, name):
+    file = "Wizard Annual 001 (1991).cbz" if name else "Wizard 001 - The Annual Feast (1991).cbz"
+    folder = tmp_path / "Wizard"
+    folder.mkdir()
+    (folder / file).write_bytes(b"issue one")
+    _seed_comic(engine, folder, issue_rows=[("wiz-1", "1", "Wanted", None)])
+    if name:
+        with engine.begin() as conn:
+            conn.execute(comics.update().values({column: name}))
+
+    rescan.rescan_series("4050")
+
+    assert _issue_rows(engine)["wiz-1"]["Location"] == file
 
 
 def test_a_manga_series_is_rematched_by_the_manga_rescan_not_filechecker(engine, tmp_path, monkeypatch):

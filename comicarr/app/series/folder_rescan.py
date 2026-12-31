@@ -24,7 +24,7 @@ from comicarr.app.common import configured as configured
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common import series_kind
 from comicarr.app.core import db, logger, runtime
-from comicarr.app.core.tables import annuals, comics, issues
+from comicarr.app.core.tables import annuals, comics, issues, snatched
 from comicarr.app.library import directories, filechecker, filers
 from comicarr.app.library.presence import library_is_missing
 from comicarr.app.series.bare_files import bare_files
@@ -62,6 +62,22 @@ def _bulk_update_issue_rows(table, rows, fields, *, comic_id=None):
         stmt = stmt.where(table.c.Deleted != 1)
     with db.get_engine().begin() as conn:
         conn.execute(stmt, params)
+
+
+_ANNUAL = re.compile(r"\bannual\b", re.I)
+
+
+def _wrongly_linked(rows, roster, annual_files):
+    """The ids of the issues that an earlier rescan gave the file of an annual.
+
+    A file that was downloaded for its issue or assigned by hand stays.
+    """
+    assigned = {row["IssueID"] for row in roster if row["forced_file"]}
+    linked = {row["IssueID"] for row in rows if row["Location"] in annual_files} - assigned
+    if not linked:
+        return set()
+    grabs = db.select_all(select(snatched.c.IssueID).where(snatched.c.IssueID.in_(linked)))
+    return linked - {row["IssueID"] for row in grabs}
 
 
 def _roster_by_number(roster):
@@ -217,8 +233,17 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False, files=None):
     fcb = []
     roster = db.select_all(select(issues).where(issues.c.ComicID == ComicID))
     iscnt = len(roster)
+    # The annuals of a series are on record even with annuals off, so the
+    # parser knows their names, and reads "Series Annual 002" as issue 2.
+    own_names = "%s %s" % (rescan["ComicName"], rescan["AlternateSearch"] or "")
+    skip_annuals = not runtime.current().config.ANNUALS_ON and not _ANNUAL.search(own_names)
+    annual_files = set()
     for ca in fca:
         for cla in ca.get("comiclist", []):
+            if skip_annuals and _ANNUAL.search(cla.get("ComicName") or ""):
+                annual_files.add(cla["ComicFilename"])
+                comiccnt -= 1
+                continue
             try:
                 if (booktype in ("TPB", "GN", "HC") and iscnt > 1) or (
                     booktype == "One-Shot" and iscnt == 1 and cla["JusttheDigits"] is None
@@ -247,6 +272,8 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False, files=None):
                         "AnnualComicID": cla["AnnualComicID"],
                     }
                 )
+    if annual_files:
+        logger.info("%s Left out %s annuals of %s: annuals are off" % (module, len(annual_files), rescan["ComicName"]))
     if comiccnt and not fcb:
         logger.warn(module + " No files could be parsed. Skipping reconciliation.")
         return
@@ -789,17 +816,26 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False, files=None):
             )
             if table is annuals:
                 stmt = stmt.where(table.c.Deleted != 1)
+            held = [row for row in db.select_all(stmt) if row["IssueID"] not in matched_ids]
+            unheld = _wrongly_linked(held, roster, annual_files) if table is issues else ()
             missing = []
-            for row in db.select_all(stmt):
-                if row["IssueID"] in matched_ids:
+            for row in held:
+                if row["IssueID"] in unheld:
                     continue
                 # A file on record that is still there is not missing. An import may have placed it after
                 # the folder was read, or its name does not say its issue: a grab is filed as it came.
                 location = row["Location"]
                 if location not in claimed and has_verified_library_file(rescan["ComicLocation"], location, retained):
-                    retainedfiles += 1
+                    # With annuals off the total has no annuals either.
+                    retainedfiles += table is issues or runtime.current().config.ANNUALS_ON
                     continue
                 missing.append({"IssueID": row["IssueID"], "Status": "Archived"})
+            if unheld:
+                nothing = {"Status": "Skipped", "ComicSize": None, "Location": None}
+                _bulk_update_issue_rows(
+                    table, [{"IssueID": issue_id, **nothing} for issue_id in unheld], file_fields, comic_id=ComicID
+                )
+                logger.info("%s %s issues of %s had the file of an annual" % (module, len(unheld), rescan["ComicName"]))
             if missing:
                 _bulk_update_issue_rows(table, missing, ("Status",), comic_id=ComicID)
                 logger.info(
