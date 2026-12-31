@@ -636,4 +636,8 @@ def run():
     :func:`snapshot`, which ``test_all`` has just filled, so nothing else
     needs recording here.
     """
-    return _check_all(_config())
+    from comicarr.app.notifications import trouble
+
+    rows = _check_all(_config())
+    trouble.tell(rows)
+    return rows

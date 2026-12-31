@@ -1302,6 +1302,10 @@ msgstr "3. 分享"
 msgid "A different maintenance operation owns the write fence."
 msgstr "另一个维护操作持有写入锁。"
 
+#: src/components/settings/NotificationsTab.tsx
+msgid "A download under Needs you, or an indexer, a download client or a library folder that has been away for an hour. One message for all of it, once an hour at most."
+msgstr "“需要你处理”中的下载，或已有一小时无法使用的索引器、下载客户端或书库文件夹。所有问题合并为一条消息，每小时最多一次。"
+
 #: src/components/settings/MediaManagementTab.tsx
 msgid "A drop folder. Files you put here are matched and filed into your library. It cannot be inside, or contain, a library or download folder."
 msgstr "投放文件夹。放到这里的文件会被匹配并归档到你的库中。它不能位于库文件夹或下载文件夹之内，也不能包含它们。"
@@ -4532,6 +4536,10 @@ msgstr "前往仪表盘"
 #: src/pages/NotFoundPage.tsx
 msgid "Go to the dashboard"
 msgstr "前往仪表盘"
+
+#: src/components/settings/NotificationsTab.tsx
+msgid "Goes to every notifier that is enabled below"
+msgstr "发送到下方已启用的每个通知服务"
 
 #: src/components/whats-new/WhatsNewModal.tsx
 msgid "Got it"
@@ -9378,6 +9386,10 @@ msgstr "Telegram"
 msgid "Tell Comicarr where the finished download is. It starts from where it last looked; change the folder if your download client saves somewhere Comicarr sees under a different path."
 msgstr "告诉 Comicarr 已完成的下载在哪里。它会从上次查看的位置开始；如果你的下载客户端保存的位置在 Comicarr 看来是另一条路径，请更改文件夹。"
 
+#: src/components/settings/NotificationsTab.tsx
+msgid "Tell me when something needs me"
+msgstr "有事情需要我处理时通知我"
+
 #: src/pages/ActivityPage.tsx
 msgid "Terminal download failure."
 msgstr "下载最终失败。"
@@ -10696,6 +10708,10 @@ msgstr "开启后，Comicarr 会按计划自动检查新版本。关闭即可停
 #: src/components/settings/AboutTab.tsx
 msgid "When enabled, send a message through enabled notifiers when a new release is available. Uses enabled notifiers only; does not reuse snatch or grab flags."
 msgstr "开启后，有新版本可用时会通过已启用的通知器发送消息。仅使用已启用的通知器；不复用抓取相关的开关。"
+
+#: src/components/settings/NotificationsTab.tsx
+msgid "When something goes wrong"
+msgstr "出现问题时"
 
 #: src/lib/setupSteps.ts
 msgid "Where Comicarr keeps your comics. New series folders go here."

@@ -27,6 +27,7 @@ export interface ReadableConfig {
   use_maxsize?: boolean;
   maxsize?: string;
   nzb_startup_search?: boolean;
+  notify_needs_you?: boolean;
   rss_checkinterval?: number;
   search_interval?: number;
   download_scan_interval?: number;
@@ -203,6 +204,7 @@ export interface WritableConfig {
   maxsize?: string;
   nzb_startup_search?: boolean;
   migration_dismissed?: boolean;
+  notify_needs_you?: boolean;
   rss_checkinterval?: number;
   search_interval?: number;
   download_scan_interval?: number;
