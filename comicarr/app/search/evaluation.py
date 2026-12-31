@@ -31,7 +31,7 @@ from comicarr.app.common import series_kind
 from comicarr.app.core import logger, runtime
 from comicarr.app.library import filechecker
 from comicarr.app.manga import manga_parser
-from comicarr.app.search import _pack_membership, _release_title
+from comicarr.app.search import _pack_membership, _release_title, prowlarr
 from comicarr.app.search._release_identity import generate_id
 from comicarr.app.search.diagnostics import log_evaluation, safe_provider_name
 
@@ -182,6 +182,20 @@ def _other_edition(title, names):
 _NAME_KEYS = ("series_name", "series_name_decoded", "alt_series")
 
 
+# Many Usenet servers keep their posts longer than this, but not all of them do.
+_OLD_POST_DAYS = 3500
+
+
+def _comes_last(match, provider_type):
+    """Whether a release may well not arrive: nobody shares it, or the person's Usenet server may be too short for it."""
+    if provider_type == "torznab":
+        return match.candidate["metrics"].get("seeders") == 0
+    # Whoever sets the days of their server gets nothing older than that anyway.
+    if provider_type != "newznab" or runtime.current().config.USENET_RETENTION:
+        return False
+    return not prowlarr.within_retention([{"pubdate": match.candidate["published_at"]}], _OLD_POST_DAYS)
+
+
 def _same_release(left, right):
     identity = "provider_item_id"
     return (
@@ -243,10 +257,9 @@ class EvaluationSession:
         self._unshared = []
 
     def without_unshared(self, matches, is_info):
-        """``matches`` but for the torrents that nobody shares by the indexer's number, kept for ``take_unshared``."""
-        if ((is_info or {}).get("provider_stat") or {}).get("type") != "torznab":
-            return matches
-        unshared = [match for match in matches if match.candidate["metrics"].get("seeders") == 0]
+        """``matches`` but for torrents without seeders and very old posts, which are kept for ``take_unshared``."""
+        provider_type = ((is_info or {}).get("provider_stat") or {}).get("type")
+        unshared = [match for match in matches if _comes_last(match, provider_type)]
         # The next spelling of the query finds the same releases again.
         known = [match for answer, _info in self._unshared for match in answer]
         new = [match for match in unshared if not any(_same_release(match, other) for other in known)]

@@ -84,7 +84,9 @@ the previous collect-all path did.
 An automatic search sets accepted torrents aside whose indexer says "0 seeders"
 (`EvaluationSession.without_unshared`). It offers them for handoff when no
 provider had anything else. The verdict is not affected, and a missing number
-counts as unknown.
+counts as unknown. While no Usenet retention is set, Usenet posts older than 3500
+days come last in the same way, because not every server still has them. They wait
+while the last five Usenet downloads failed (`next_release.nothing_arrives`).
 
 Pack membership currently registers queue-suppression claims during evaluation,
 before handoff. The private adapter preserves that timing, but leaves the claims

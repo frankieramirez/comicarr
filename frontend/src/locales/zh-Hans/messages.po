@@ -10394,8 +10394,8 @@ msgid "Usenet results come from a provider named Prowlarr (Usenet) and go to you
 msgstr "Usenet 结果来自名为 Prowlarr（Usenet）的提供方，并发送到你的 Usenet 下载客户端。只有在你从下方的 Usenet 索引器中移除了相同的索引器时才开启此项，否则每次搜索都会查询它们两次。"
 
 #: src/components/settings/SearchTab.tsx
-msgid "Usenet results posted longer ago than this are skipped. Set it to your Usenet provider’s retention. Default 3500."
-msgstr "发布时间早于此天数的 Usenet 结果将被跳过。请设为你的 Usenet 服务商的保留期。默认 3500。"
+msgid "Usenet results posted longer ago than this are skipped. 0 means no limit, the default. If older comics keep failing to download, enter how many days your Usenet server keeps posts."
+msgstr "发布时间早于此天数的 Usenet 结果将被跳过。0 表示不限制，也是默认值。如果较旧的漫画总是下载失败，请填写你的 Usenet 服务器保留帖子的天数。"
 
 #: src/components/settings/SearchTab.tsx
 msgid "Usenet retention"
@@ -10406,7 +10406,7 @@ msgid "Usenet retention (days)"
 msgstr "Usenet 保留期（天）"
 
 #: src/lib/settingValues.ts
-msgid "Usenet retention must be {minimum} day or more."
+msgid "Usenet retention must be {minimum} days or more."
 msgstr "Usenet 保留期必须至少为 {minimum} 天。"
 
 #: src/components/settings/NotificationsTab.tsx

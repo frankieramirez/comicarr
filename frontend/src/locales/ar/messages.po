@@ -10394,8 +10394,8 @@ msgid "Usenet results come from a provider named Prowlarr (Usenet) and go to you
 msgstr "تأتي نتائج Usenet من مزوّد باسم Prowlarr (Usenet) وتذهب إلى عميل تنزيل Usenet. فعّل هذا فقط إذا أزلت المفهرسات نفسها من «مفهرسات Usenet» أدناه، وإلا فسيستعلم كل بحث عنها مرتين."
 
 #: src/components/settings/SearchTab.tsx
-msgid "Usenet results posted longer ago than this are skipped. Set it to your Usenet provider’s retention. Default 3500."
-msgstr "يتم تخطي نتائج Usenet المنشورة قبل هذه المدة. اضبطها على مدة الاحتفاظ لدى مزوّد Usenet الخاص بك. الافتراضي 3500."
+msgid "Usenet results posted longer ago than this are skipped. 0 means no limit, the default. If older comics keep failing to download, enter how many days your Usenet server keeps posts."
+msgstr "يتم تخطي نتائج Usenet المنشورة قبل هذه المدة. القيمة 0 تعني بلا حد، وهي الافتراضية. إذا استمر فشل تنزيل القصص المصورة القديمة، فأدخل عدد الأيام التي يحتفظ فيها خادم Usenet الخاص بك بالمنشورات."
 
 #: src/components/settings/SearchTab.tsx
 msgid "Usenet retention"
@@ -10406,7 +10406,7 @@ msgid "Usenet retention (days)"
 msgstr "مدة الاحتفاظ في Usenet (بالأيام)"
 
 #: src/lib/settingValues.ts
-msgid "Usenet retention must be {minimum} day or more."
+msgid "Usenet retention must be {minimum} days or more."
 msgstr "يجب أن تكون مدة الاحتفاظ في Usenet {minimum} يوم أو أكثر."
 
 #: src/components/settings/NotificationsTab.tsx

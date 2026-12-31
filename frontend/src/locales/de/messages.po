@@ -10394,8 +10394,8 @@ msgid "Usenet results come from a provider named Prowlarr (Usenet) and go to you
 msgstr "Usenet-Ergebnisse kommen von einem Anbieter namens Prowlarr (Usenet) und gehen an deinen Usenet-Download-Client. Aktiviere das nur, wenn du dieselben Indexer unten aus den Usenet-Indexern entfernst, sonst wird jeder bei jeder Suche doppelt abgefragt."
 
 #: src/components/settings/SearchTab.tsx
-msgid "Usenet results posted longer ago than this are skipped. Set it to your Usenet provider’s retention. Default 3500."
-msgstr "Usenet-Ergebnisse, die vor längerer Zeit gepostet wurden, werden übersprungen. Stelle hier die Vorhaltezeit deines Usenet-Anbieters ein. Standard 3500."
+msgid "Usenet results posted longer ago than this are skipped. 0 means no limit, the default. If older comics keep failing to download, enter how many days your Usenet server keeps posts."
+msgstr "Usenet-Ergebnisse, die vor längerer Zeit gepostet wurden, werden übersprungen. 0 bedeutet kein Limit und ist der Standard. Wenn ältere Comics immer wieder nicht heruntergeladen werden können, trage ein, wie viele Tage dein Usenet-Server Posts vorhält."
 
 #: src/components/settings/SearchTab.tsx
 msgid "Usenet retention"
@@ -10406,8 +10406,8 @@ msgid "Usenet retention (days)"
 msgstr "Usenet-Vorhaltezeit (Tage)"
 
 #: src/lib/settingValues.ts
-msgid "Usenet retention must be {minimum} day or more."
-msgstr "Die Usenet-Vorhaltezeit muss mindestens {minimum} Tag betragen."
+msgid "Usenet retention must be {minimum} days or more."
+msgstr "Die Usenet-Vorhaltezeit muss mindestens {minimum} Tage betragen."
 
 #: src/components/settings/NotificationsTab.tsx
 msgid "User Key"
