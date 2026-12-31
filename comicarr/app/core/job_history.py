@@ -46,6 +46,12 @@ _RUNTIME_FIELDS = {
 # Config that turns a job off. A job left Paused by it must not outlive it.
 SWITCHES = {"rss": "ENABLE_RSS", "version": "CHECK_GITHUB", "monitor": "CHECK_FOLDER"}
 SEARCH_RETRY_MINUTES = 10
+# ComicVine counts its request limit by the hour.
+UPDATER_RETRY_MINUTES = 60
+# What a job returns when it recorded its own failure with ``job_management``.
+FAILED = object()
+# A run that is still going after this long may hang.
+_LONG_RUN_SECONDS = 43200
 
 _weekly_refresh_lock = threading.Lock()
 
@@ -75,6 +81,12 @@ def read_many(job_names):
         logger.warn("[SCHEDULER] Could not read durable job statuses: %s" % e)
         return {}
     return {row["JobName"]: row for row in rows}
+
+
+def _outcomes(job_name):
+    """The job's last start, success and failure in epoch seconds, 0 for none."""
+    row = read_many([job_name]).get(job_name, {})
+    return tuple(row.get("%s_timestamp" % key) or 0 for key in ("prev_run", "last_success", "last_failure"))
 
 
 def sanitize_job_error(error):
@@ -111,11 +123,19 @@ def persist_scheduler_event(event, ran_at=None):
         "prev_run_datetime": datetime.datetime.fromtimestamp(timestamp, tz=datetime.timezone.utc).isoformat(),
         "last_run_completed": "True",
     }
-    if event_code == EVENT_JOB_EXECUTED:
+    if event_code == EVENT_JOB_EXECUTED and getattr(event, "retval", None) is FAILED:
+        values["status"] = DispatchState.ERROR.value
+    elif event_code == EVENT_JOB_EXECUTED:
+        _, _, blocked_at = _outcomes(job_name)
+        if timestamp < blocked_at <= common_dates.utctimestamp():
+            # A second run was due during this one. That is no failure after a good run.
+            succeeded_at = blocked_at
+        else:
+            succeeded_at = timestamp
         values.update(
             {
                 "status": DispatchState.ACCEPTED.value,
-                "last_success_timestamp": timestamp,
+                "last_success_timestamp": succeeded_at,
                 "last_error": None,
             }
         )
@@ -144,6 +164,10 @@ def persist_scheduler_event(event, ran_at=None):
             }
         )
     elif event_code == EVENT_JOB_MAX_INSTANCES:
+        started, _, _ = _outcomes(job_name)
+        if timestamp - started < _LONG_RUN_SECONDS:
+            logger.info("[SCHEDULER] %s is still running, so it was not started again" % job_name)
+            return False
         values.update(
             {
                 "status": DispatchState.MAX_INSTANCES.value,
@@ -230,6 +254,11 @@ def job_management(job, status, current_run=None, last_run_completed=None, failu
     """
     refresh_statuses()
 
+    retry = False
+    if failure and job == JOBS["dbupdater"].name:
+        # One retry: not when the run before this one failed too.
+        _, last_success, last_failure = _outcomes(job)
+        retry = last_failure <= last_success
     values = {"status": status}
     ran_at = current_run if current_run is not None else last_run_completed
     if ran_at is not None:
@@ -252,7 +281,7 @@ def job_management(job, status, current_run=None, last_run_completed=None, failu
     job_id = JOB_ID_FOR_NAME[job]
     last_field, _ = _RUNTIME_FIELDS[job_id]
     setattr(runtime.current(), last_field, last_run_completed)
-    next_run = _schedule_next_run(job_id, failure)
+    next_run = _schedule_next_run(job_id, failure, retry)
     if next_run is not None:
         logger.fdebug("ReScheduled job: %s to %s" % (job, common_dates.utc_date_to_local(next_run)))
     db.upsert(
@@ -278,7 +307,7 @@ def refresh_statuses():
             setattr(ctx, status_field, "Waiting")
 
 
-def _schedule_next_run(job_id, failed):
+def _schedule_next_run(job_id, failed, retry=False):
     """Move a finished job's next run and return it, or None while the job is paused.
 
     The weekly pull keeps the scheduler's own cadence, so a manual refresh
@@ -297,7 +326,10 @@ def _schedule_next_run(job_id, failed):
         minutes = ctx.config.BACKFILL_TIMESPAN
         logger.fdebug("[BACKFILL-UPDATER] Will fire off every %s minutes until backlog is decimated." % minutes)
     else:
-        minutes = getattr(ctx.config, JOBS[job_id].interval_key)
+        minutes = int(getattr(ctx.config, JOBS[job_id].interval_key))
+        if retry and minutes > UPDATER_RETRY_MINUTES:
+            minutes = UPDATER_RETRY_MINUTES
+            logger.info("%s failed. Trying again in %s minutes." % (JOBS[job_id].name, minutes))
     next_run = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=int(minutes))
     job.modify(next_run_time=next_run)
     return next_run

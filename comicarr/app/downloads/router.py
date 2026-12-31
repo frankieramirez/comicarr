@@ -70,6 +70,10 @@ def force_process(
         return JSONResponse(status_code=400, content={"detail": "Missing nzb_name"})
     if not nzb_folder:
         return JSONResponse(status_code=400, content={"detail": "Missing nzb_folder"})
+    named = request_body.get("issueid") or request_body.get("comicid") or request_body.get("failed")
+    if not named and nzb_name != "Manual Run" and not str(nzb_name).startswith("0-Day"):
+        # Only a scan of a whole folder goes without them.
+        return JSONResponse(status_code=400, content={"detail": "Missing issueid or comicid"})
 
     result = dl_service.force_process(
         nzb_name=nzb_name,
