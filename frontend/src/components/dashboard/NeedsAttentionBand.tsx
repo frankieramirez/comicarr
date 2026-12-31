@@ -277,7 +277,13 @@ function distinctSeries(causes: AttentionCause[]) {
 
 export default function NeedsAttentionBand() {
   const band = useActivityBand();
-  const { blockers, known } = useSearchBlockers();
+  const {
+    blockers: setupGaps,
+    folderGap,
+    needsFolder,
+    known,
+  } = useSearchBlockers();
+  const blockers = folderGap ? [...setupGaps, folderGap] : setupGaps;
   const connections = useConnections();
   const config = useConfig();
   const library = useDashboardLibrary();
@@ -344,15 +350,16 @@ export default function NeedsAttentionBand() {
     void runAction(action, releaseKeys);
   };
 
-  // A fresh install: nothing can need attention yet, so the four steps to a
+  // A fresh install: nothing can need attention yet, so the five steps to a
   // first download take the whole section until a series is added and every
   // step is done.
   const steps =
     known && config.data && library.data && !connections.isPending
       ? setupSteps({
           config: config.data,
-          blockers,
+          blockers: setupGaps,
           connections: connections.data?.connections,
+          needsFolder,
         })
       : null;
   if (

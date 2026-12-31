@@ -2549,6 +2549,15 @@ msgstr "Choisissez des images JPEG, PNG ou WebP."
 msgid "Choose one result for this issue. Nothing downloads until you confirm."
 msgstr "Choisissez un résultat pour ce numéro. Rien n’est téléchargé avant votre confirmation."
 
+#: src/components/onboarding/OnboardingDialog.tsx
+msgid "Choose the completed downloads folder"
+msgstr "Choisir le dossier des téléchargements terminés"
+
+#: src/lib/searchBlockers.ts
+#: src/lib/setupSteps.ts
+msgid "Choose the folder"
+msgstr "Choisir le dossier"
+
 #: src/components/settings/GeneralTab.tsx
 msgid "Choose which content sources to enable. At least one must be active."
 msgstr "Choisissez les sources de contenu à activer. Au moins une doit être active."
@@ -2759,6 +2768,10 @@ msgstr "Comicarr n’a pas pu terminer cette opération."
 msgid "Comicarr did not say why."
 msgstr "Comicarr n’a pas indiqué pourquoi."
 
+#: src/lib/searchBlockers.ts
+msgid "Comicarr does not know the folder your download client puts them in."
+msgstr "Comicarr ne sait pas dans quel dossier votre client de téléchargement les dépose."
+
 #: src/components/activity/attention/ImportManuallyDialog.tsx
 msgid "Comicarr doesn't know where this download went. Enter the folder and name yourself."
 msgstr "Comicarr ne sait pas où est passé ce téléchargement. Saisissez vous-même le dossier et le nom."
@@ -2913,6 +2926,7 @@ msgid "Completed downloads"
 msgstr "Téléchargements terminés"
 
 #: src/components/settings/DownloadClientsTab.tsx
+#: src/lib/setupSteps.ts
 msgid "Completed downloads folder"
 msgstr "Dossier des téléchargements terminés"
 
@@ -4405,6 +4419,10 @@ msgstr "Trouver les manques"
 msgid "Finish setting up"
 msgstr "Terminer la configuration"
 
+#: src/lib/searchBlockers.ts
+msgid "Finished downloads do not reach your library"
+msgstr "Les téléchargements terminés n’arrivent pas dans votre bibliothèque"
+
 #: src/lib/healthBand.ts
 msgid "Finished torrents are not imported: no completed downloads folder is set"
 msgstr "Les torrents terminés ne sont pas importés : aucun dossier des téléchargements terminés n’est défini"
@@ -4416,6 +4434,10 @@ msgstr "Terminé, rien à signaler"
 #: src/pages/LoginPage.tsx
 msgid "first-run · create admin"
 msgstr "premier lancement · créer l’administrateur"
+
+#: src/components/onboarding/OnboardingDialog.tsx
+msgid "Five steps to your first download"
+msgstr "Cinq étapes jusqu’à votre premier téléchargement"
 
 #: src/components/activity/attention/ImportManuallyDialog.tsx
 #: src/components/search/SearchAddButton.tsx
@@ -4460,10 +4482,6 @@ msgstr "trouvé lors d’une analyse de bibliothèque {foundAgo}"
 #: src/components/import/ImportPickPanel.tsx
 msgid "found in inbox {foundAgo}"
 msgstr "trouvé dans la boîte d’import {foundAgo}"
-
-#: src/components/onboarding/OnboardingDialog.tsx
-msgid "Four steps to your first download"
-msgstr "Quatre étapes jusqu’à votre premier téléchargement"
 
 #: src/lib/setupSteps.ts
 msgid "Free from comicvine.gamespot.com. Needed to add series and fetch issues."
@@ -6558,6 +6576,10 @@ msgstr "Absent de la bibliothèque"
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "not live"
 msgstr "inactif"
+
+#: src/lib/setupSteps.ts
+msgid "Not needed with your settings"
+msgstr "Inutile avec vos paramètres"
 
 #: src/lib/setupSteps.ts
 msgid "Not needed: ComicVine is off"
@@ -8909,8 +8931,12 @@ msgid "Settings → Download clients"
 msgstr "Paramètres → Clients de téléchargement"
 
 #: src/components/onboarding/OnboardingDialog.tsx
-msgid "Settings → General"
-msgstr "Paramètres → Général"
+msgid "Settings → Download clients. Not needed for direct downloads."
+msgstr "Paramètres → Clients de téléchargement. Inutile pour les téléchargements directs."
+
+#: src/components/onboarding/OnboardingDialog.tsx
+msgid "Settings → Folders and naming"
+msgstr "Paramètres → Dossiers et nommage"
 
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Settings → General → API Key in Prowlarr"
@@ -10708,6 +10734,10 @@ msgstr "Où Comicarr envoie les sorties qu’il choisit : un client par type de 
 #: src/components/releases/MyReleasesView.tsx
 msgid "Where it stands"
 msgstr "Où en est-on"
+
+#: src/lib/setupSteps.ts
+msgid "Where your client puts finished downloads. Without it they never reach your library."
+msgstr "L’endroit où votre client dépose les téléchargements terminés. Sans ce dossier, ils n’arrivent jamais dans votre bibliothèque."
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Where your comics and manga live. Downloads are filed here, and Import scans these folders for what you already have."

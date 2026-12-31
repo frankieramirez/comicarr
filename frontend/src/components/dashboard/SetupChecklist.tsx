@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import type { SetupStep } from "@/lib/setupSteps";
 
 /**
- * "Finish setting up" on a fresh install (audit finding 1): the four steps to
+ * "Finish setting up" on a fresh install (audit finding 1): the five steps to
  * a first download, each done or one button away. The first open step carries
  * the page's one filled button.
  */
@@ -78,7 +78,7 @@ export default function SetupChecklist({ steps }: { steps: SetupStep[] }) {
                 <div
                   className={cn(
                     "text-[13px] text-foreground-2 sm:truncate",
-                    step.done && step.key === "library" && "font-mono text-xs",
+                    step.path && "font-mono text-xs",
                   )}
                 >
                   {step.detail}

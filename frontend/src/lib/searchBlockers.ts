@@ -89,3 +89,37 @@ export function searchBlockers(
 export function searchPausedReason(blockers: SearchBlocker[]): string | null {
   return blockers[0]?.short ?? null;
 }
+
+/**
+ * Whether a finished download reaches the library only through the completed
+ * downloads folder. True as well while no client is set up, and when that is
+ * not known.
+ */
+export function needsDownloadsFolder(
+  health: AcquisitionHealthResponse | null | undefined,
+): boolean {
+  const routes = health?.routes ?? {};
+  const clients = CLIENT_ROUTES.map((key) => routes[key]).filter(
+    (route) => route?.enabled,
+  );
+  if (clients.length === 0) return !routes.ddl?.enabled;
+  return clients.some((route) => route.imports_finished !== true);
+}
+
+/**
+ * A download was sent and nothing will import it. It does not stop a search, so
+ * it is not one of `searchBlockers`. A client is set up then, so its key is free.
+ */
+export function folderGap(
+  health: AcquisitionHealthResponse | null | undefined,
+): SearchBlocker | null {
+  if (!health?.waits_for_folder) return null;
+  const headline = t`Finished downloads do not reach your library`;
+  return {
+    key: "client",
+    headline,
+    detail: t`Comicarr does not know the folder your download client puts them in.`,
+    short: headline,
+    fix: { label: t`Choose the folder`, to: SETTINGS_CLIENTS },
+  };
+}

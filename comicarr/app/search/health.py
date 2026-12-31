@@ -533,6 +533,15 @@ def get_maintenance_health(engine=None):
         }
 
 
+def _waits_for_folder(config, routes):
+    from comicarr.app.downloads.left_behind import waits_for_a_folder
+
+    try:
+        return waits_for_a_folder(config, routes)
+    except Exception:
+        return False
+
+
 def get_search_health(config, *, engine=None, provider_blocklist=None, routes_only=False):
     """Read live route readiness and, by default, all diagnostic summaries."""
     engine = engine or get_engine()
@@ -587,6 +596,7 @@ def get_search_health(config, *, engine=None, provider_blocklist=None, routes_on
         "providers": provider_stats,
         "routes": routes,
         "viable_route": has_viable_route(routes),
+        "waits_for_folder": _waits_for_folder(config, routes),
         "acquisition": acquisition,
         "workers": workers,
         "maintenance": maintenance,
