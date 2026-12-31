@@ -453,6 +453,6 @@ def test_want_issues_after_imports_waits_then_wants():
         service._want_issues_after_imports("ARC1", ["777"], "Big Event")
 
     assert calls == ["777"]
-    want.assert_called_once_with("ARC1", "storyarc-add-missing")
+    want.assert_called_once_with("ARC1", "storyarc-add-missing", added=["777"])
     emit.assert_called_once()
     assert emit.call_args.args[:3] == ("add", "succeeded", "ARC1")

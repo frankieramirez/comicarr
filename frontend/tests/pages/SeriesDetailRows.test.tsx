@@ -270,6 +270,29 @@ describe("series issue rows", { timeout: 20_000 }, () => {
   it("shows the first rows of a long series at once and adds every other row", async () => {
     const issues = makeIssues(240);
     serveSeries(issues);
+    // An answer that comes while a step renders starts that step again, so the
+    // line about a new run waits until the rows are in.
+    let answerNewRuns = () => {};
+    const rowsAreIn = new Promise<void>((done) => (answerNewRuns = done));
+    server.use(
+      http.get("/api/weekly/new-runs", async () => {
+        await rowsAreIn;
+        return HttpResponse.json({
+          runs: [
+            {
+              key: "run",
+              comic_id: "2",
+              name: "Long Runner",
+              year: "2026",
+              issue: "1",
+              date: "2026-01-07",
+              follows: { comic_id: "1", name: "Long Runner", year: "2020" },
+            },
+          ],
+          wants: true,
+        });
+      }),
+    );
     await openSeries();
     await rowsInPage(240);
 
@@ -280,6 +303,10 @@ describe("series issue rows", { timeout: 20_000 }, () => {
       expect(rows.length - before.length).toBeLessThanOrEqual(100);
       return rows;
     });
+    expect(rowRenders).toHaveBeenCalledTimes(240);
+
+    answerNewRuns();
+    await screen.findByRole("button", { name: /^Hide/ });
     expect(rowRenders).toHaveBeenCalledTimes(240);
   });
 

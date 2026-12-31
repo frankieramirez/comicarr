@@ -84,7 +84,19 @@ the previous collect-all path did.
 An automatic search sets accepted torrents aside whose indexer says "0 seeders"
 (`EvaluationSession.without_unshared`). It offers them for handoff when no
 provider had anything else. The verdict is not affected, and a missing number
-counts as unknown.
+counts as unknown. While no Usenet retention is set, Usenet posts older than 3500
+days come last in the same way, because not every server still has them. An
+indexer may give the day it listed a post as its date. So the posts of an issue
+that came out more than 3500 days ago all come last, the newer dates first. They
+wait while the last five Usenet downloads failed (`next_release.only_usenet_failures`).
+
+It does the same with a release whose title says that it is in another language
+(`_release_title.other_language`), and offers it before a torrent without seeders.
+Only a tag that holds nothing but languages counts, or a word in capitals after the
+number of a scene name. The languages in `MANGADEX_LANGUAGES`, and those of the
+series title, are not other languages. An issue that only has such a release costs
+the requests of a search that finds nothing, once, because it is taken then. The
+RSS job takes such releases as they come.
 
 Pack membership currently registers queue-suppression claims during evaluation,
 before handoff. The private adapter preserves that timing, but leaves the claims

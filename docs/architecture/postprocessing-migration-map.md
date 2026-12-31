@@ -179,7 +179,9 @@ All eight stages have landed:
    are the `rename` and `refresh_series` callables its caller passes. The tag
    is a direct download's grabbed issue. It no longer wins over a name that
    plainly shows another comic (`tag_contradiction`): such a download goes to
-   Needs you, and Import there files it anyway (`trust_tag`). The
+   Needs you, and Import there files it anyway (`trust_tag`). Other downloads
+   have no tag. There Import files the one file the operator named
+   (`file_chosen`), and gives it the issue's name. The
    pipeline does the rest in `process_download`, in the old order: arc-only
    files are placed first (`place_arc_only_matches`), then each snatched
    download (`process_snatched_match`), then the library matches

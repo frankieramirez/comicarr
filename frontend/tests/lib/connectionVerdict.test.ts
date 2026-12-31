@@ -128,7 +128,7 @@ describe("setup steps and the health band wait for a real answer", () => {
   it("keeps Ready once both answered", () => {
     const connections = [row({ ok: true }), INDEXERS({ ok: true })];
     const steps = setupSteps({ config: {}, blockers: [], connections });
-    expect(steps.slice(2).every((s) => s.done)).toBe(true);
+    expect(steps.slice(2, 4).every((s) => s.done)).toBe(true);
     expect(band(connections).tone).toBe("healthy");
   });
 

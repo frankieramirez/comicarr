@@ -59,6 +59,10 @@ export interface ImportSource {
   release_key: string;
   nzb_name: string | null;
   nzb_folder: string | null;
+  /** The issue that a named comic file is imported as; null when it goes by its name. */
+  filed_as?: string | null;
+  /** The comics of the download, when it holds more than one. */
+  files?: string[];
 }
 
 export function useImportSource(releaseKey: string | null) {

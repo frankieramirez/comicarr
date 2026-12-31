@@ -85,6 +85,7 @@ CREDENTIAL_KEYS = [
     "PASSKEY_32P",
     "USERNAME_32P",
     "SEEDBOX_PASS",
+    "API_KEY",
 ]
 
 PATH_SETTINGS = [
@@ -107,6 +108,12 @@ def _validate_source_path(source_path):
     if not os.path.isdir(real_path):
         return False, "Path is not a directory"
 
+    # The linuxserver.io image keeps its data in config/mylar, so a mount of its
+    # whole config directory has the database one folder down.
+    nested = os.path.realpath(os.path.join(real_path, "mylar"))
+    if not os.path.isfile(os.path.join(real_path, "mylar.db")) and os.path.isfile(os.path.join(nested, "mylar.db")):
+        real_path = nested
+
     db_path = os.path.join(real_path, "mylar.db")
     if not os.path.isfile(db_path):
         return False, "No mylar.db found at path"
@@ -119,6 +126,24 @@ def _validate_source_path(source_path):
         return False, "Cannot migrate from own data directory"
 
     return True, db_path
+
+
+DATABASE_LOCKED = "mylar.db is in use by another program. Stop Mylar3 and try again."
+DATABASE_UNREADABLE = "mylar.db is there but cannot be read. It is damaged, or Comicarr has no permission to open it."
+DATABASE_NOT_MYLAR = "mylar.db is empty or is not a Mylar3 database."
+DATABASE_PROBLEM_CODES = {
+    DATABASE_LOCKED: "database_locked",
+    DATABASE_UNREADABLE: "database_unreadable",
+    DATABASE_NOT_MYLAR: "database_not_mylar",
+}
+
+
+def _source_db_problem(error):
+    if isinstance(error, sqlite3.OperationalError) and "locked" in str(error):
+        return DATABASE_LOCKED
+    if isinstance(error, sqlite3.DatabaseError):
+        return DATABASE_UNREADABLE
+    return str(error)
 
 
 @contextlib.contextmanager
@@ -204,31 +229,24 @@ class Mylar3Migration:
             return {"valid": False, "error": result}
 
         self.dbfile = result
-        self.real_path = os.path.realpath(self.source_path)
+        self.real_path = os.path.dirname(self.dbfile)
         real_path = self.real_path
 
         try:
             with _open_source_db(self.dbfile) as conn:
+                # Not guarded one by one like the counts below: a database that
+                # cannot be read must not look like an empty library.
+                names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if not {"comics", "issues"} <= names:
+                    return {"valid": False, "error": DATABASE_NOT_MYLAR}
+                series_count = conn.execute("SELECT COUNT(*) FROM comics").fetchone()[0]
+                issue_count = conn.execute("SELECT COUNT(*) FROM issues").fetchone()[0]
+
                 version = "unknown"
                 try:
                     row = conn.execute("SELECT DatabaseVersion FROM mylar_info").fetchone()
                     if row:
                         version = str(row["DatabaseVersion"])
-                except Exception:
-                    pass
-
-                series_count = 0
-                issue_count = 0
-                try:
-                    row = conn.execute("SELECT COUNT(*) as cnt FROM comics").fetchone()
-                    if row:
-                        series_count = int(row["cnt"])
-                except Exception:
-                    pass
-                try:
-                    row = conn.execute("SELECT COUNT(*) as cnt FROM issues").fetchone()
-                    if row:
-                        issue_count = int(row["cnt"])
                 except Exception:
                     pass
 
@@ -275,7 +293,7 @@ class Mylar3Migration:
                 }
         except Exception as e:
             logger.error("[MIGRATION] Validation failed: %s" % e)
-            return {"valid": False, "error": str(e)}
+            return {"valid": False, "error": _source_db_problem(e)}
 
     def execute(self):
         if not _migration_lock.acquire(blocking=False):
@@ -300,7 +318,7 @@ class Mylar3Migration:
                     )
                     return False
                 self.dbfile = result
-                self.real_path = os.path.realpath(self.source_path)
+                self.real_path = os.path.dirname(self.dbfile)
 
             real_path = self.real_path
 
@@ -373,6 +391,9 @@ class Mylar3Migration:
             logger.info("[MIGRATION] Migrating config settings...")
             try:
                 migrate_mylar3_config(real_path)
+                # The import leaves the credentials encrypted in memory and the
+                # client flags as they were. An empty save applies both.
+                runtime.current().config.apply_transaction({})
             except Exception as e:
                 logger.error("[MIGRATION] Config migration failed (data migration succeeded): %s" % e)
 
@@ -404,7 +425,63 @@ class Mylar3Migration:
             _migration_lock.release()
 
 
-_NOT_IMPORTED_KEYS = frozenset({"CONFIG_VERSION", "MINIMAL_INI"})
+INTERRUPTED_REASON = "The Mylar3 import was interrupted; import again or review before acquisition resumes"
+
+
+def import_was_interrupted():
+    """True until an import that a stop cut off is run again or released."""
+    from comicarr.app.acquisition.maintenance import get_reconciliation_status
+
+    status = get_reconciliation_status()
+    return status["state"] == "failed" and status["reason"] == INTERRUPTED_REASON
+
+
+def recover_interrupted_migration():
+    """Give up an import that the previous process did not finish.
+
+    Runs at startup, when no import can be running. The gate stays closed, but
+    as "failed" it can be imported again or released, which "migrating" cannot.
+    """
+    from comicarr.app.acquisition.maintenance import (
+        MaintenanceConflict,
+        MaintenanceController,
+        get_reconciliation_status,
+        set_reconciliation_state,
+    )
+
+    controller = MaintenanceController()
+    fence = controller.status()
+    if fence.active and fence.owner == "migration":
+        try:
+            controller.abort_fence("startup", "Mylar3 import interrupted")
+        except MaintenanceConflict as e:
+            logger.error("[MIGRATION] Unable to release the fence of an interrupted import: %s" % e)
+            return
+    if get_reconciliation_status()["state"] == "migrating":
+        set_reconciliation_state("failed", INTERRUPTED_REASON)
+        logger.warn("[MIGRATION] The Mylar3 import was interrupted by a stop. It can be started again.")
+
+
+_NOT_IMPORTED_KEYS = frozenset(
+    {
+        "CONFIG_VERSION",
+        "MINIMAL_INI",
+        # How this install is reached and who may sign in. The person has just
+        # set these up here, and is signed in with them. Mylar3's port, address
+        # and certificate belong to its own container or computer.
+        "HTTP_PORT",
+        "HTTP_HOST",
+        "HTTP_ROOT",
+        "ENABLE_HTTPS",
+        "HTTPS_CERT",
+        "HTTPS_KEY",
+        "HTTP_USERNAME",
+        "HTTP_PASSWORD",
+        "AUTHENTICATION",
+        # Holds the keys that sign sessions and encrypt this install's config.
+        "SECURE_DIR",
+    }
+)
 
 
 def _imported_value(raw_val):
@@ -442,7 +519,12 @@ def migrate_mylar3_config(source_path):
     source_config = configparser.RawConfigParser()
     source_config.read(config_path)
 
-    from comicarr.app.config.ini import _BAD_DEFINITIONS, _CONFIG_DEFINITIONS, minutes_to_search_delay_seconds
+    from comicarr.app.config.ini import (
+        _BAD_DEFINITIONS,
+        _CONFIG_DEFINITIONS,
+        minutes_to_search_delay_seconds,
+        without_old_default_retention,
+    )
 
     values = {}
     for key, definition in _CONFIG_DEFINITIONS.items():
@@ -474,13 +556,14 @@ def migrate_mylar3_config(source_path):
             except (configparser.NoOptionError, configparser.NoSectionError):
                 pass
 
-    if values.get("HTTP_PASSWORD"):
-        old_pass = values["HTTP_PASSWORD"]
-        migrated = encrypted.migrate_password(old_pass)
-        if migrated:
-            values["HTTP_PASSWORD"] = migrated
-            logger.fdebug("[MIGRATION] HTTP_PASSWORD migrated to bcrypt")
-        del old_pass
+    # Apps that used Mylar3 keep their key, but a key that Mylar3 did not accept
+    # (API off) or that the next start would replace must not open Comicarr.
+    api_enabled = str(values.pop("API_ENABLED", "")).lower() in ("1", "on", "true")
+    api_key = values.get("API_KEY") or ""
+    if api_key.startswith("^~$z$"):
+        api_key = encrypted.Encryptor(api_key).decrypt_it().get("password") or ""
+    if not api_enabled or len(api_key) != 32:
+        values.pop("API_KEY", None)
 
     for key in CREDENTIAL_KEYS:
         if key in values and values[key]:
@@ -505,10 +588,21 @@ def migrate_mylar3_config(source_path):
     if "SEARCH_DELAY" in values:
         values["SEARCH_DELAY"] = str(minutes_to_search_delay_seconds(values["SEARCH_DELAY"]))
 
+    if "USENET_RETENTION" in values:
+        values["USENET_RETENTION"] = str(without_old_default_retention(values["USENET_RETENTION"]))
+
     undefined = [key for key in values if key not in _CONFIG_DEFINITIONS]
     for key in undefined:
         logger.warn("[MIGRATION] Skipping %s — no config definition for it in this version" % key)
         del values[key]
+
+    # The write stops at the first value of the wrong type and would lose every setting after it.
+    for key in [key for key in values if _CONFIG_DEFINITIONS[key][0] is int]:
+        try:
+            int(values[key])
+        except ValueError:
+            logger.warn("[MIGRATION] Skipping %s: it is empty or not a whole number" % key)
+            del values[key]
 
     runtime.current().config.writeconfig(values)
     logger.info("[MIGRATION] Config migration completed — %d settings imported" % len(values))

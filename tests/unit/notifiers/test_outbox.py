@@ -22,6 +22,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from PIL import Image
+from urllib3.exceptions import NewConnectionError
 
 from comicarr.app import main
 from comicarr.app.core import lifecycle, runtime
@@ -376,3 +377,197 @@ def test_every_sender_has_a_time_limit():
         calls += 1
         assert "timeout" in {keyword.arg for keyword in node.keywords}, ast.unparse(node)
     assert calls >= 14
+
+
+class _Clock:
+    """Stands in for ``time`` and for the stop event: a pause takes no time, and is recorded."""
+
+    def __init__(self):
+        self.now = 1000.0
+        self.pauses = []
+        self.stop_in_pause = None
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, _seconds):
+        pass
+
+    def time(self):
+        return 1.8e9 + self.now
+
+    def time_ns(self):
+        return int(self.time() * 1e9)
+
+    def is_set(self):
+        return False
+
+    def wait(self, seconds):
+        self.pauses.append(seconds)
+        self.now += seconds
+        return len(self.pauses) == self.stop_in_pause
+
+
+class _Limited:
+    """A service that takes ``free`` messages and then one for each ``every`` seconds."""
+
+    def __init__(self, clock, free, every, answer=None):
+        self.clock, self.free, self.every, self.last = clock, free, every, clock.now
+        self.answer = answer or (lambda wait: ({"Retry-After": str(int(wait) + 1)}, {}))
+        self.got = []
+        self.calls = 0
+
+    def __call__(self, _url, **kwargs):
+        self.calls += 1
+        if self.free < 1:
+            wait = self.last + self.every - self.clock.now
+            if wait > 0:
+                headers, body = self.answer(wait)
+                return types.SimpleNamespace(status_code=429, text="slow down", headers=headers, json=lambda: body)
+            self.free = 1
+        self.free -= 1
+        self.last = self.clock.now
+        self.got.append(json.loads(kwargs["data"])["content"].rpartition("#")[2].split()[0])
+        return types.SimpleNamespace(status_code=204, text="", headers={})
+
+
+@pytest.fixture
+def clock(ctx, monkeypatch):
+    clock = _Clock()
+    monkeypatch.setattr(service, "time", clock)
+    monkeypatch.setattr(service, "_put_off", False)
+    monkeypatch.setattr(service, "_given_up", set())
+    ctx.stopping = clock
+    return clock
+
+
+def _grabs(*numbers):
+    for number in numbers:
+        engine.notify_snatch("SABnzbd", "Saga", "2012", str(number), "Indexer", False)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        lambda wait: ({"Retry-After": str(int(wait) + 1)}, {}),
+        lambda wait: ({"Retry-After": str(int(wait * 1000)), "X-RateLimit-Reset-After": str(wait)}, {}),
+        lambda wait: ({}, {"errcode": "M_LIMIT_EXCEEDED", "retry_after_ms": int(wait * 1000) + 1}),
+        lambda wait: ({}, {"ok": False, "parameters": {"retry_after": int(wait) + 1}}),
+        lambda wait: ({}, None),
+    ],
+)
+def test_a_batch_over_the_limit_arrives_whole_and_in_order(clock, monkeypatch, answer):
+    limited = _Limited(clock, 10, 5, answer)
+    monkeypatch.setattr(service.requests, "post", limited)
+    _grabs(*range(60))
+    _sent()
+    assert limited.got == [str(n) for n in range(60)]
+    assert max(clock.pauses) <= 45
+
+
+def test_a_service_that_asks_for_an_hour_does_not_get_it(clock, monkeypatch):
+    limited = _Limited(clock, 1, 3600)
+    monkeypatch.setattr(service.requests, "post", limited)
+    _grabs(*range(1000))
+    _sent()
+    assert clock.pauses == []
+    assert (limited.got, limited.calls) == (["0"], 1000)
+
+    clock.now += 3600
+    _grabs("new")
+    _sent()
+    assert limited.got == ["0", "new"]
+
+
+def test_a_service_that_refuses_for_ever_holds_the_others_up_once(clock, monkeypatch):
+    calls = []
+
+    def post(_url, **_kwargs):
+        calls.append(1)
+        return types.SimpleNamespace(status_code=429, text="", headers={"Retry-After": "0"})
+
+    monkeypatch.setattr(service.requests, "post", post)
+    _grabs(*range(1000))
+    _sent()
+    assert sum(clock.pauses) <= service.PATIENCE
+    assert len(calls) < 1020
+
+
+def _away(kind=None):
+    reason = kind or NewConnectionError(None, "refused")
+    return service.requests.exceptions.ConnectionError(types.SimpleNamespace(reason=reason))
+
+
+@pytest.mark.parametrize("away", [_away(), service.requests.exceptions.ConnectTimeout("slow"), 502, 503])
+def test_a_message_to_a_service_that_is_down_for_a_moment_arrives(ctx, clock, monkeypatch, away):
+    got = []
+
+    def post(_url, **_kwargs):
+        if clock.now < 1040:
+            if isinstance(away, int):
+                return types.SimpleNamespace(status_code=away, text="", headers={})
+            raise away
+        got.append(1)
+        return types.SimpleNamespace(status_code=204, text="")
+
+    monkeypatch.setattr(service.requests, "post", post)
+    _grabs(1, 2)
+    _sent()
+    assert (len(got), clock.pauses) == (2, [5, 15, 45])
+
+
+@pytest.mark.parametrize(
+    "error", [service.requests.exceptions.ReadTimeout("silent"), _away(ConnectionResetError()), 500, 504]
+)
+def test_a_message_that_may_have_arrived_is_not_sent_twice(clock, monkeypatch, error):
+    post = MagicMock(
+        side_effect=[types.SimpleNamespace(status_code=error, text="", headers={}) if isinstance(error, int) else error]
+    )
+    monkeypatch.setattr(service.requests, "post", post)
+    _grabs(1)
+    _sent()
+    assert (post.call_count, clock.pauses) == (1, [])
+
+
+def test_a_stop_during_a_pause_keeps_what_waits_for_the_next_start(ctx, clock, monkeypatch):
+    limited = _Limited(clock, 2, 30)
+    monkeypatch.setattr(service.requests, "post", limited)
+    clock.stop_in_pause = 1
+    begin = threading.Event()
+    service.send_later(begin.wait, WAIT)
+    _grabs(*range(6))
+    begin.set()
+    _sent()
+    # The third was on its way. The other three are on disk, and the stop has nothing to wait for.
+    assert limited.got == ["0", "1"]
+    assert len(_saved(ctx)) == 3
+
+    _grabs(6)
+    assert len(_saved(ctx)) == 4, "a message that comes during the stop is kept too"
+    service._outbox.clear()
+    service.send_kept()
+    _sent()
+    assert limited.got == ["0", "1", "3", "4", "5", "6"]
+
+
+def test_only_the_notification_thread_waits(ctx, clock, monkeypatch):
+    monkeypatch.setattr(service.requests, "post", _Limited(clock, 0, 60))
+    assert service.DISCORD().notify("Release", "A new version") is False
+    ctx.background_workers.close()
+    _grabs(1)
+    assert clock.pauses == []
+
+
+@pytest.mark.parametrize("name", ["SLACK", "MATTERMOST", "GOTIFY"])
+def test_a_refused_message_is_not_logged_as_sent(ctx, monkeypatch, name):
+    ctx.config.GOTIFY_SERVER_URL = "http://hook.invalid/"
+    ctx.config.GOTIFY_TOKEN = ctx.config.SLACK_WEBHOOK_URL = ctx.config.MATTERMOST_WEBHOOK_URL = "x"
+    logged = []
+    monkeypatch.setattr(service.logger, "info", logged.append)
+    for status in (404, 200):
+        monkeypatch.setattr(
+            service.requests, "post", lambda *_a, **_k: types.SimpleNamespace(status_code=status, text="", headers={})
+        )
+        assert getattr(service, name)().notify("Snatched", "Saga") is (status == 200)
+        assert ["notifications sent." in line for line in logged] == [status == 200]
+        logged.clear()

@@ -189,7 +189,8 @@ function ReadOnlySetting({ label, helpText, value }: ReadOnlyProps) {
       </div>
       <div className="flex items-center gap-2 min-w-0">
         <div className="flex-1 min-w-0 font-mono text-[12px] px-3 py-1.5 rounded-control border bg-card break-all">
-          {value ?? "—"}
+          {/* An address or a path keeps its order in a right-to-left language. */}
+          <bdi dir="ltr">{value ?? "—"}</bdi>
         </div>
         <span className="font-mono text-[10px] text-muted-foreground shrink-0">
           <Trans>read-only</Trans>

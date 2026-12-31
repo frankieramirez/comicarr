@@ -23,3 +23,4 @@ retry_search_run
 search_issue
 search_missing
 set_issue_status
+set_issues_status

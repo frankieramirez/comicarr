@@ -10,6 +10,8 @@
 import configparser
 from unittest.mock import MagicMock
 
+import pytest
+
 from comicarr.app.config import ini as config_module
 from comicarr.app.config.registry import REGISTRY
 from comicarr.app.core import runtime
@@ -61,10 +63,10 @@ check_github_on_startup = True
 
     assert cfg.read(startup=False) is cfg
 
-    assert cfg.CONFIG_VERSION == 19
+    assert cfg.CONFIG_VERSION == 20
     assert cfg.CHECK_GITHUB is True
     assert REGISTRY["CHECK_GITHUB"].default is True
-    assert REGISTRY["CONFIG_VERSION"].default == 19
+    assert REGISTRY["CONFIG_VERSION"].default == 20
     assert "AUTO_UPDATE" not in REGISTRY
     assert "CHECK_GITHUB_ON_STARTUP" not in REGISTRY
 
@@ -91,7 +93,7 @@ check_github = False
 
     assert cfg.read(startup=False) is cfg
 
-    assert cfg.CONFIG_VERSION == 19
+    assert cfg.CONFIG_VERSION == 20
     assert cfg.CHECK_GITHUB is False
 
 
@@ -118,7 +120,7 @@ host_return = http://comicarr.example:8090/
 
     assert cfg.read(startup=False) is cfg
 
-    assert cfg.CONFIG_VERSION == 19
+    assert cfg.CONFIG_VERSION == 20
     assert "HOST_RETURN" not in REGISTRY
     assert not hasattr(cfg, "HOST_RETURN")
 
@@ -144,8 +146,8 @@ folder_scan_log_verbose = True
 
     assert cfg.read(startup=False) is cfg
 
-    assert cfg.CONFIG_VERSION == 19
-    assert REGISTRY["CONFIG_VERSION"].default == 19
+    assert cfg.CONFIG_VERSION == 20
+    assert REGISTRY["CONFIG_VERSION"].default == 20
     assert "FOLDER_SCAN_LOG_VERBOSE" not in REGISTRY
     assert not hasattr(cfg, "FOLDER_SCAN_LOG_VERBOSE")
     assert "folder_scan_log_verbose" not in ini.read_text(encoding="utf-8").lower()
@@ -387,12 +389,12 @@ search_delay = 1
 
     assert cfg.read(startup=False) is cfg
 
-    assert cfg.CONFIG_VERSION == 19
+    assert cfg.CONFIG_VERSION == 20
     assert cfg.SEARCH_DELAY == 60
     saved = configparser.ConfigParser()
     saved.read(ini)
     assert saved.getint("General", "search_delay") == 60
-    assert saved.getint("General", "config_version") == 19
+    assert saved.getint("General", "config_version") == 20
 
 
 def test_migration_does_not_scale_a_missing_search_delay(tmp_path, monkeypatch):
@@ -457,3 +459,29 @@ def test_import_inbox_auto_import_defaults_on_for_fresh_configs(tmp_path, monkey
     key = REGISTRY["AUTO_IMPORT_ENABLED"]
     assert (key.type, key.section, key.default) == (bool, "Import", True)
     assert key.readable and key.writable
+
+
+@pytest.mark.parametrize(
+    "version, stored, expected",
+    [
+        (19, "3500", 0),
+        (12, "1500", 0),
+        # Without a line in the file, the default applied.
+        (19, None, 0),
+        (19, "4000", 4000),
+        (19, "0", 0),
+        # Chosen after the update.
+        (20, "3500", 3500),
+    ],
+)
+def test_the_old_default_retention_no_longer_hides_older_posts(tmp_path, monkeypatch, version, stored, expected):
+    providers = "[Providers]\nusenet_retention = %s\n" % stored if stored else ""
+    body = "[General]\nconfig_version = %s\nminimal_ini = False\nencrypt_passwords = False\n%s"
+    cfg, ini = _load_config(tmp_path, monkeypatch, body % (version, providers))
+
+    assert cfg.read(startup=False) is cfg
+    assert (cfg.CONFIG_VERSION, cfg.USENET_RETENTION) == (20, expected)
+    # The next start reads the same.
+    saved = configparser.ConfigParser()
+    saved.read(ini)
+    assert saved.getint("Providers", "usenet_retention") == expected

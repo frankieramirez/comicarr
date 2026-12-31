@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import {
   ArrowRight,
   Check,
+  FolderDown,
   FolderOpen,
   Loader2,
   TriangleAlert,
@@ -18,8 +19,10 @@ import {
   usePreviewMigration,
   useStartMigration,
   useMigrationProgress,
-  type MigrationStatus,
+  migrationOutcome,
 } from "@/hooks/useMigration";
+import { useQueryClient } from "@tanstack/react-query";
+import ImportPauseReview from "@/components/onboarding/ImportPauseReview";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Kbd } from "@/components/ui/kbd";
@@ -114,8 +117,7 @@ export default function OnboardingDialog({
   const progress = useMigrationProgress(step === "running");
 
   const terminal =
-    step === "running" &&
-    (progress.data?.status === "complete" || progress.data?.status === "error");
+    step === "running" && Boolean(migrationOutcome(progress.data));
   const visibleStep: Step = terminal ? "done" : step;
   const migrating = visibleStep === "running";
 
@@ -139,7 +141,7 @@ export default function OnboardingDialog({
     <DialogPrimitive.Root open={open} modal disablePointerDismissal>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm data-[state=open]:animate-in data-[state=open]:fade-in-0" />
-        <DialogPrimitive.Popup className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[min(560px,calc(100vw-32px))] max-h-[min(640px,calc(100vh-32px))] overflow-hidden rounded-xl border bg-card shadow-[0_30px_80px_rgba(0,0,0,0.5)] transition-[opacity,transform] data-starting-style:opacity-0 data-starting-style:scale-95">
+        <DialogPrimitive.Popup className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[min(560px,calc(100vw-32px))] flex flex-col max-h-[min(640px,calc(100vh-32px))] overflow-hidden rounded-xl border bg-card shadow-[0_30px_80px_rgba(0,0,0,0.5)] transition-[opacity,transform] data-starting-style:opacity-0 data-starting-style:scale-95">
           <DialogPrimitive.Title className="sr-only">
             <Trans>Comicarr onboarding</Trans>
           </DialogPrimitive.Title>
@@ -160,7 +162,7 @@ export default function OnboardingDialog({
           </div>
 
           {/* Body */}
-          <div className="px-5 py-5">
+          <div className="min-h-0 overflow-y-auto px-5 py-5">
             {visibleStep === "welcome" && (
               <WelcomeStep
                 onMigrate={() => setStep("migrate")}
@@ -187,7 +189,8 @@ export default function OnboardingDialog({
 
             {visibleStep === "done" && (
               <DoneStep
-                progress={progress.data}
+                failed={migrationOutcome(progress.data) === "failed"}
+                error={progress.data?.error}
                 onFinish={onFinish}
                 onRetry={() => setStep("migrate")}
               />
@@ -417,6 +420,12 @@ function MigrateStep({
         </div>
       )}
 
+      {start.isError && (
+        <Callout tone="error" className="rounded-md p-2.5 text-xs">
+          {start.error.message}
+        </Callout>
+      )}
+
       <div className="flex items-center justify-between pt-3 mt-1 border-t">
         <GhostButton onClick={onBack}>
           <Trans>Cancel</Trans>
@@ -451,7 +460,7 @@ function FreshStep({ onFinish }: { onFinish: () => void }) {
         <Trans>Start fresh</Trans>
       </MonoLabel>
       <div className="text-[18px] font-semibold tracking-tight">
-        <Trans>Four steps to your first download</Trans>
+        <Trans>Five steps to your first download</Trans>
       </div>
       <div className="text-[12px] text-muted-foreground leading-relaxed">
         <Trans>
@@ -464,7 +473,7 @@ function FreshStep({ onFinish }: { onFinish: () => void }) {
         {[
           {
             label: t`Choose a library folder`,
-            hint: t`Settings → General`,
+            hint: t`Settings → Folders and naming`,
             icon: FolderOpen,
           },
           {
@@ -481,6 +490,11 @@ function FreshStep({ onFinish }: { onFinish: () => void }) {
             label: t`Add a download client`,
             hint: t`Settings → Download clients`,
             icon: Download,
+          },
+          {
+            label: t`Choose the completed downloads folder`,
+            hint: t`Settings → Download clients. Not needed for direct downloads.`,
+            icon: FolderDown,
           },
         ].map(({ label, hint, icon: Icon }) => (
           <div key={label} className="flex items-start gap-3 px-3.5 py-3">
@@ -558,17 +572,24 @@ function RunningStep({
 }
 
 function DoneStep({
-  progress,
+  failed,
+  error,
   onFinish,
   onRetry,
 }: {
-  progress?: { status: MigrationStatus; error?: string };
+  failed: boolean;
+  error?: string;
   onFinish: () => void;
   onRetry: () => void;
 }) {
-  const errored = progress?.status === "error";
+  const queryClient = useQueryClient();
+  const finish = () => {
+    // The pages behind this dialog still show the empty library.
+    void queryClient.invalidateQueries();
+    onFinish();
+  };
 
-  if (errored) {
+  if (failed) {
     return (
       <div className="flex flex-col gap-4">
         <MonoLabel>
@@ -578,10 +599,16 @@ function DoneStep({
           <Trans>Something went wrong.</Trans>
         </div>
         <Callout tone="error" className="rounded-md p-3 font-mono text-xs">
-          {progress?.error || t`Unknown error`}
+          {error || t`Unknown error`}
         </Callout>
+        <div className="text-xs text-muted-foreground leading-relaxed">
+          <Trans>
+            Searching and downloading are paused. If you skip the import, resume
+            them from your dashboard under Needs you.
+          </Trans>
+        </div>
         <div className="flex justify-between pt-3 border-t">
-          <GhostButton onClick={onFinish}>
+          <GhostButton onClick={finish}>
             <Trans>Skip for now</Trans>
           </GhostButton>
           <PrimaryButton onClick={onRetry}>
@@ -603,15 +630,19 @@ function DoneStep({
       </div>
       <div className="text-[12px] text-muted-foreground leading-relaxed">
         <Trans>
-          Everything from Mylar3 has been imported. You may need to refresh
-          metadata on a few series.
+          Everything from Mylar3 has been imported. Searching, downloading,
+          importing and refreshing are paused until you resume.
         </Trans>
       </div>
-      <div className="flex justify-end pt-3 border-t">
-        <PrimaryButton onClick={onFinish} endKbd="↵">
-          <Trans>Go to dashboard</Trans>
-        </PrimaryButton>
-      </div>
+      <ImportPauseReview
+        place="wizard"
+        onResumed={onFinish}
+        secondary={
+          <GhostButton onClick={finish}>
+            <Trans>Not now</Trans>
+          </GhostButton>
+        }
+      />
     </div>
   );
 }

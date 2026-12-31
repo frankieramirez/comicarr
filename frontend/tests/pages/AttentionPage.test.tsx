@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
@@ -10,6 +10,8 @@ import {
   within,
 } from "../test-utils";
 import AttentionPage from "@/pages/AttentionPage";
+import { AttentionBand } from "@/components/activity/timeline/AttentionBand";
+import { activateLocale } from "@/lib/i18n";
 
 interface BatchRequest {
   action: string;
@@ -201,6 +203,37 @@ describe("AttentionPage", () => {
 
     expect(await screen.findByText("S0")).toBeTruthy();
     expect(screen.getByText("S8")).toBeTruthy();
+  });
+
+  it("asks which file it is when one issue is selected for import", async () => {
+    const asked: (string | null)[] = [];
+    const [first, second] = ["#1", "#2"].map((number, i) => ({
+      release_key: `rk-${i + 1}`,
+      issue_label: `Saga ${number}`,
+      issueid: `iss-${i + 1}`,
+      stage: "manual_review",
+      available_actions: ["import", "search_again", "stop_wanting"],
+      updated_date: "2026-08-03 12:00:00",
+    }));
+    server.use(
+      bandHandler([group({ member_count: 2, members: [first, second] })]),
+      http.get("/api/attention/import-source", ({ request }) => {
+        asked.push(new URL(request.url).searchParams.get("release_key"));
+        return HttpResponse.json({ nzb_name: "x.cbz", nzb_folder: "/done" });
+      }),
+    );
+    openPage();
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: "show 2 issues" }),
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Select Saga #2" }));
+    const bar = screen.getByRole("group", { name: "Selected issues" });
+    await user.click(within(bar).getByRole("button", { name: "Import" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Import Saga #2")).toBeTruthy();
+    await waitFor(() => expect(asked).toEqual(["rk-2"]));
   });
 
   it("fans a group action out over every member and reports partials", async () => {
@@ -784,3 +817,72 @@ describe("AttentionPage", () => {
 const keyedConfig = http.get("/api/config", () =>
   HttpResponse.json({ comicvine_enabled: true, comicvine_api_set: true }),
 );
+
+describe("the reason in the reader's language", () => {
+  afterEach(() => activateLocale("en"));
+
+  const groups = [
+    group(),
+    group({
+      group_key: "43|untraceable_record",
+      series_label: "Monstress",
+      base_reason: "untraceable_record",
+      reason_phrase:
+        "no release name was saved for this download, so there is nothing to import",
+    }),
+    group({
+      group_key: "44|",
+      series_label: "Paper Girls",
+      base_reason: null,
+      reason_phrase: "something went wrong",
+    }),
+    group({
+      group_key: "46|an_old_code",
+      series_label: "Black Science",
+      base_reason: "an_old_code",
+      reason_phrase: "something went wrong",
+    }),
+    group({
+      group_key: "45|from_a_newer_server",
+      series_label: "Descender",
+      base_reason: "from_a_newer_server",
+      reason_phrase: "a phrase this build has no words for",
+    }),
+  ];
+
+  it("shows it on the page and finds it by the words shown", async () => {
+    await activateLocale("de");
+    server.use(bandHandler(groups));
+    openPage();
+
+    expect(
+      await screen.findByText("Nachbearbeitung fehlgeschlagen"),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/für diesen Download wurde kein Release-Name/),
+    ).toBeTruthy();
+    expect(screen.getAllByText("etwas ist schiefgelaufen")).toHaveLength(2);
+    // Never hide what the server says about a code this build does not know.
+    expect(
+      screen.getByText("a phrase this build has no words for"),
+    ).toBeTruthy();
+
+    await userEvent.type(screen.getByRole("textbox"), "Nachbearbeitung");
+    await waitFor(() => expect(screen.queryByText("Monstress")).toBeNull());
+    expect(screen.getByText("Saga")).toBeTruthy();
+  });
+
+  it("shows it on the cards above the timeline", async () => {
+    await activateLocale("de");
+    render(
+      <AttentionBand
+        groups={groups.slice(0, 1)}
+        total={1}
+        memberTotal={2}
+        previewCap={5}
+      />,
+      { useMemoryRouter: true },
+    );
+    expect(screen.getByText("Nachbearbeitung fehlgeschlagen")).toBeTruthy();
+  });
+});
