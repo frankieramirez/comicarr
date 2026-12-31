@@ -111,7 +111,11 @@ The two registered legacy machines carry the most history:
   (`watchlist_match.upcoming_update`, *read*).
 - `series_status`: no code writes Error any more. Older versions did for a series with an
   issue number they could not read, and the state is read back as Loading. The
-  Continuing-or-Ended rule is derived in three places. The series header shows
+  Continuing-or-Ended rule for files is derived in three places. What the web
+  shows has one rule of its own, `with_shown_status` in
+  `comicarr/app/series/service.py`: a comic without a newer issue for a year, or
+  a manga whose source says so. It replaces Active in the answers of
+  `GET /api/series` and `GET /api/series/{id}` only. The series header shows
   Continuing for a series in Loading or Error
   (`frontend/src/pages/SeriesDetailPage.tsx:837-846`, *read*).
 

@@ -101,8 +101,8 @@ _MACHINES = (
         enforced_by="none",
         ts_type="SeriesStatus",
         notes=(
-            "Loading, Active, Paused and Error are stored. Ended is computed from "
-            "the latest issue date and is never written to the column."
+            "Loading, Active, Paused and Error are stored. Ended is computed for the "
+            "web (series/service.py with_shown_status) and is never written to the column."
         ),
     ),
     StateMachine(
