@@ -386,6 +386,25 @@ def recover_queued_ddl_commands(queue=None):
     return result
 
 
+def put_away_waiting_ddl():
+    """Let the issues of waiting direct downloads be searched for elsewhere, because direct downloads are switched off."""
+    from comicarr.app.downloads import grabs
+
+    count = 0
+    try:
+        waiting = dl_queries.get_queued_ddl_items()
+    except Exception as e:
+        logger.error("[DOWNLOADS-DDL] Could not read the waiting downloads: %s" % e)
+        return
+    for row in waiting:
+        try:
+            count += grabs.release_waiting(row)
+        except Exception as e:
+            logger.error("[DOWNLOADS-DDL] Could not put away the waiting download %s: %s" % (row.get("ID"), e))
+    if count:
+        logger.info("[DOWNLOADS-DDL] Direct downloads are off. %d waiting download(s) put away." % count)
+
+
 def requeue_ddl_item(item_id):
     """Requeue a failed DDL download."""
     try:
@@ -1297,6 +1316,14 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
         if runtime.current().stopping.is_set():
             # What still waits is stored as Queued, and is queued again at the next start.
             break
+        if getattr(runtime.current().config, "ENABLE_DDL", None) is False:
+            # What is not put away is queued again from the database once the switch is on.
+            if "exit" in [queue.get_nowait() for _ in range(queue.qsize())]:
+                break
+            runtime.current().ddl_queued.clear()
+            put_away_waiting_ddl()
+            pacing.stopped_within(5)
+            continue
         if runtime.current().ddl_lock.locked():
             pacing.stopped_within(5)
         elif not runtime.current().ddl_lock.locked() and queue.qsize() >= 1:
