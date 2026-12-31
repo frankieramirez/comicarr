@@ -43,7 +43,14 @@ export interface HealthFix {
 
 export interface HealthSignal {
   /** Stable identity for keys and tests, never rendered. */
-  key: "route" | "import" | "indexers" | "workers" | "gate" | "unknown";
+  key:
+    | "route"
+    | "import"
+    | "indexers"
+    | "torrent-search"
+    | "workers"
+    | "gate"
+    | "unknown";
   tone: HealthTone;
   text: string;
   fix?: HealthFix;
@@ -241,6 +248,21 @@ function indexerSignal(health: AcquisitionHealthResponse): HealthSignal {
     }),
     fix: { label: t`open search providers`, to: SETTINGS_SEARCH },
   };
+}
+
+/** Every connection answers, yet nothing ever asks the torrent indexers. */
+function torrentSearchSignals(
+  health: AcquisitionHealthResponse,
+): HealthSignal[] {
+  if (!health.routes?.torrent?.search_off) return [];
+  return [
+    {
+      key: "torrent-search",
+      tone: "degraded",
+      text: t`Torrent search is off, so your torrent indexers are not searched`,
+      fix: { label: t`open search providers`, to: SETTINGS_SEARCH },
+    },
+  ];
 }
 
 function workerSignal(health: AcquisitionHealthResponse): HealthSignal {
@@ -475,6 +497,7 @@ export function healthBandView({
     ),
     ...(imports ? [imports] : []),
     checkedSignal(indexerSignal(health), connections, "indexers"),
+    ...torrentSearchSignals(health),
     blockers.length > 0 ? pausedSignal(blockers[0]) : workerSignal(health),
     ...(gate ? [gate] : []),
   ];

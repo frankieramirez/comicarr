@@ -70,6 +70,22 @@ function signal(
 }
 
 describe("healthBandView", () => {
+  it("says that torrent indexers are not searched, beside a working route", () => {
+    const health = healthy();
+    health.routes!.torrent.search_off = true;
+    const result = view(health);
+
+    expect(result.tone).toBe("degraded");
+    expect(
+      result.signals.find((item) => item.key === "torrent-search"),
+    ).toEqual({
+      key: "torrent-search",
+      tone: "degraded",
+      text: "Torrent search is off, so your torrent indexers are not searched",
+      fix: { label: "open search providers", to: "/settings?section=search" },
+    });
+  });
+
   describe("healthy", () => {
     it("reads as one quiet set of signals with no fix links", () => {
       const result = view(healthy());

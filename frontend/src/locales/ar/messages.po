@@ -2714,6 +2714,10 @@ msgstr "مفتاح Comicarr API"
 msgid "Comicarr asks providers in this order and stops at the first good match. The new order applies from the next search, including issues already on your Wanted list. A series with its own provider order keeps using it."
 msgstr "يسأل Comicarr المزوّدين بهذا الترتيب ويتوقف عند أول تطابق جيد. يُطبَّق الترتيب الجديد بدءًا من البحث التالي، بما في ذلك الأعداد الموجودة في قائمة المطلوب. السلسلة التي لها ترتيب مزوّدين خاص بها تواصل استخدامه."
 
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Comicarr asks your torrent indexers for wanted issues and sends what it finds to this client."
+msgstr "يبحث Comicarr في مفهرسات التورنت لديك عن الأعداد المطلوبة ويرسل ما يجده إلى هذا العميل."
+
 #: src/components/settings/SupportBundleSection.tsx
 #: src/lib/supportBundle.ts
 msgid "Comicarr blocked the request. Refresh the page before trying again."
@@ -3832,7 +3836,9 @@ msgstr "تفعيل Slack"
 msgid "Enable Telegram"
 msgstr "تفعيل Telegram"
 
+#: src/components/settings/DownloadClientsTab.tsx
 #: src/components/settings/ProwlarrSettings.tsx
+#: src/components/settings/SearchTab.tsx
 msgid "Enable torrent search"
 msgstr "تفعيل البحث عن التورنت"
 
@@ -9935,6 +9941,23 @@ msgstr "واجه مراقب التورنت خطأ غير متوقع في هذا 
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Torrent results come from a provider named Prowlarr. You can remove the separate Torznab indexers you copied from it."
 msgstr "تأتي نتائج التورنت من مزوّد باسم Prowlarr. يمكنك إزالة مفهرسات Torznab المنفصلة التي نسختها منه."
+
+#: src/lib/healthBand.ts
+msgid "Torrent search is off, so your torrent indexers are not searched"
+msgstr "البحث عن التورنت متوقف، لذلك لا يُبحث في مفهرسات التورنت لديك"
+
+#: src/components/settings/DownloadClientsTab.tsx
+#: src/components/settings/SearchTab.tsx
+msgid "Torrent search is off, so your torrent indexers are not searched."
+msgstr "البحث عن التورنت متوقف، لذلك لا يُبحث في مفهرسات التورنت لديك."
+
+#: src/components/settings/SearchTab.tsx
+msgid "Torrent search is off. Add a torrent client under Download clients to turn it on."
+msgstr "البحث عن التورنت متوقف. أضف عميل تورنت ضمن «عملاء التنزيل» لتفعيله."
+
+#: src/components/settings/SearchTab.tsx
+msgid "Torrent search turns on when you save the changes on this page."
+msgstr "يُفعَّل البحث عن التورنت عند حفظ التغييرات في هذه الصفحة."
 
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Torznab category IDs, comma-separated. Use the IDs your indexer documents for comics."

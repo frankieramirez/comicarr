@@ -211,6 +211,17 @@ def _route_enabled(config, route):
     )
 
 
+def _torrent_search_off(config):
+    """A torrent client is on and torrent indexers are set up, but the switch that asks them is off.
+
+    Prowlarr counts only when it is not asked at all: searching just its Usenet side is a choice.
+    """
+    if getattr(config, "ENABLE_TORRENT_SEARCH", False) or not getattr(config, "ENABLE_TORRENTS", False):
+        return False
+    torznab = getattr(config, "ENABLE_TORZNAB", False) and _enabled_extra(getattr(config, "EXTRA_TORZNABS", None))
+    return bool(torznab or (prowlarr.configured(config) and not prowlarr.usenet_enabled(config)))
+
+
 def search_providers_available(config):
     """Return whether any route has a provider the searcher can run (#1442).
 
@@ -353,6 +364,7 @@ def build_route_readiness(
             "client_ready": client_ready,
             "path_ready": path_ready,
             "imports_finished": _imports_finished(config, route),
+            "search_off": route == "torrent" and _torrent_search_off(config),
             "downstream_ready": downstream_ready,
             "restart_safe": restart_safe,
             "ready": ready,
