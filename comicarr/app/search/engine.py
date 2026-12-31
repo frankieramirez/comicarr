@@ -103,7 +103,7 @@ from comicarr.app.search.backlog import (
 )
 from comicarr.app.search.evaluation import EvaluationSession
 from comicarr.app.search.evaluation_handoff import handoff_matches
-from comicarr.app.search.health import search_providers_available
+from comicarr.app.search.health import note_getcomics_answer, search_providers_available
 from comicarr.app.search.provider_config import provider_enabled, split_newznab_category_field
 from comicarr.app.search.queue import LATER, NEW_ISSUE
 from comicarr.app.series import service as series_service
@@ -934,7 +934,7 @@ def _search_init(
                         if findit["status"] is True:
                             logger.fdebug("findit = found!")
                             break
-                        if findit.get("provider_failed"):
+                        if findit.get("provider_failed") and prov_label != "DDL(GetComics)":
                             # The provider could not be reached or errored. Every
                             # remaining name variant would hit the same wall, so
                             # stop here and report it once.
@@ -1510,6 +1510,11 @@ def NZB_SEARCH(
                 fline = {"comicname": findcomic, "issue": isssearch, "year": comyear}
                 b = getcomics.GC(query=fline, provider_stat=provider_stat)
                 verified_matches = b.search(is_info=is_info, evaluator=evaluator)
+                code, reason = b.failure or (None, None)
+                note_getcomics_answer(reason)
+                if reason:
+                    foundc["provider_failed"] = True
+                    progress.report_provider_failure(nzbprov, code, reason)
             elif nzbprov == "DDL(External)":
                 b = exs.MegaNZ(query="%s" % ComicName, provider_stat=provider_stat)
                 verified_matches = b.ddl_search(is_info=is_info)
