@@ -83,14 +83,13 @@ def _optional_text(value):
     return value if value and value.lower() != "none" else None
 
 
-def _display_state(projection, *, eligibility_reason=None):
+def _display_state(projection):
     if projection.fulfillment in _DISPLAY_BY_FULFILLMENT:
         return _DISPLAY_BY_FULFILLMENT[projection.fulfillment]
     if projection.intent in _DISPLAY_BY_INTENT:
         return _DISPLAY_BY_INTENT[projection.intent]
     if projection.fulfillment is Fulfillment.MISSING:
-        if eligibility_reason == "future":
-            return "Skipped"
+        # Wanted, released or not: effective_intent has taken out what is not.
         return "Missing"
     return "Unknown"
 
@@ -146,10 +145,7 @@ def project_issue_state(
         ),
         today=today,
     )
-    display_state = _display_state(
-        projection.__class__(intent, fulfillment, projection.intent_is_explicit),
-        eligibility_reason=decision.reason,
-    )
+    display_state = _display_state(projection.__class__(intent, fulfillment, projection.intent_is_explicit))
     owned = fulfillment.is_owned
     in_flight = fulfillment.is_in_flight
     covered = fulfillment is Fulfillment.COVERED

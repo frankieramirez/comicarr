@@ -95,6 +95,18 @@ def _state_row(**overrides):
             },
         ),
         (
+            _state_row(status="Wanted", releaseDate="2027-01-01"),
+            "Active",
+            # Wanted before it is out: the ledger shows "Missing" as Wanted, and so do the counts.
+            {
+                "displayState": "Missing",
+                "acquisitionIntent": "policy",
+                "eligibilityReason": "future",
+                "monitored": True,
+                "eligible": False,
+            },
+        ),
+        (
             _state_row(status="Wanted"),
             "Paused",
             {"displayState": "Missing", "eligibilityReason": "paused", "eligible": False},

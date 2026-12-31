@@ -905,7 +905,10 @@ def _utc_text(value):
 
 
 def _updater_failed(message):
-    """End a run of the DB Updater that got no answer. The next one asks for the same changes."""
+    """End a run of the DB Updater that got no answer, and return what tells the scheduler so.
+
+    The next run asks for the same changes.
+    """
     logger.warn("[BACKFILL-UPDATE] %s Deferring backfill job until next db update scheduled run time." % message)
     runtime.current().db_backfill = False
     job_history.job_management(
@@ -916,6 +919,7 @@ def _updater_failed(message):
         failure_message=message,
     )
     runtime.current().updater_status = "Waiting"
+    return job_history.FAILED
 
 
 def run_scheduled_refresh(calledfrom=None, sched=False):
@@ -930,6 +934,8 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
             jobhistory.c.last_run_completed,
             jobhistory.c.last_date,
             jobhistory.c.prev_run_timestamp,
+            jobhistory.c.last_success_timestamp,
+            jobhistory.c.last_failure_timestamp,
         ).where(jobhistory.c.JobName == "DB Updater")
     )
 
@@ -937,7 +943,8 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
     if chk_time:
         last_run = _stored_epoch(chk_time["last_date"])
         last_date = _utc_text(chk_time["prev_run_datetime"])
-        last_runtimestamp = chk_time["prev_run_timestamp"]
+        if (chk_time["last_failure_timestamp"] or 0) <= (chk_time["last_success_timestamp"] or 0):
+            last_runtimestamp = chk_time["prev_run_timestamp"]
     elif runtime.current().db_backfill is True:
         ld = datetime.datetime.today()
         lastrun = ld - datetime.timedelta(weeks=runtime.current().config.BACKFILL_LENGTH)
@@ -969,7 +976,7 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
         logger.error("[BACKFILL-UPDATE] %s" % traceback.format_exc())
         return _updater_failed("The changes could not be read: %s." % type(e).__name__)
     if not update_list:
-        return _updater_failed("CV is having problems atm.")
+        return _updater_failed("ComicVine gave no usable answer. The server log has the reason.")
 
     if update_list["count"] == 0:
         logger.info("[BACKFILL-UPDATE] Nothing new has been posted to any series in your watchlist")

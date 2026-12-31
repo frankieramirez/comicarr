@@ -333,6 +333,13 @@ def add_series_from_provider(ctx, provider, provider_id, *, want=False):
         series_id
     ):
         return {"success": True, "series_id": series_id, "already": True, "want_queued": False}
+    if provider == "comicvine" and not (series_id.isascii() and series_id.isdecimal()):
+        # The add would leave a "Fetch failed" series behind that no refresh can fill.
+        return {
+            "success": False,
+            "reason": "rejected",
+            "error": "%s is not a ComicVine series id: those are numbers." % series_id,
+        }
 
     if provider in MANGA_PROVIDERS:
         result = add_manga(ctx, series_id, want=want)

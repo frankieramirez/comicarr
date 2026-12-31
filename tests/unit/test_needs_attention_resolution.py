@@ -779,6 +779,33 @@ def test_force_process_stays_unjournaled(tmp_path, monkeypatch):
     assert processed[0].get("journal_release_key") in (None, "")
 
 
+def test_the_process_route_refuses_a_download_it_cannot_match(monkeypatch):
+    """The worker ended in a TypeError, only in the log, and the caller had read "success"."""
+    from comicarr.app.downloads import router
+
+    commands = queuelib.Queue()
+    monkeypatch.setattr(runtime.current(), "pp_queue", commands)
+
+    def post(**extra):
+        return router.force_process({"nzb_name": "Saga 001", "nzb_folder": "/downloads/Saga 001", **extra})
+
+    for extra in ({}, {"issueid": "", "comicid": None}):
+        answer = post(**extra)
+        assert answer.status_code == 400
+        assert b"Missing issueid or comicid" in answer.body
+    assert commands.empty()
+
+    for extra in (
+        {"issueid": "1001"},
+        {"comicid": "C1"},
+        {"failed": True},
+        {"nzb_name": "Manual Run"},
+        {"nzb_name": "0-Day Week of 2026.12.30"},
+    ):
+        assert post(**extra)["success"] is True
+    assert commands.qsize() == 5
+
+
 def test_import_busy_lock_does_not_fail_http(tmp_path, monkeypatch):
     _seed_issue()
     root = tmp_path / "pp"
