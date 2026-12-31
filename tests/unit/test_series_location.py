@@ -21,6 +21,7 @@ from comicarr.app.imports import finalization
 from comicarr.app.manga import rescan as manga_rescan
 from comicarr.app.manga import volumes
 from comicarr.app.series import location as series_location
+from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
 
 WIZARD = "18692"
@@ -404,9 +405,12 @@ def test_unknown_series_is_reported_as_not_found(library):
     assert error.value.status == 404
 
 
-def test_a_refreshing_series_cannot_change_folder_mid_refresh(library):
+@pytest.mark.parametrize("status", ["Active", "Paused"])
+def test_a_refreshing_series_cannot_change_folder_mid_refresh(library, monkeypatch, status):
     old_folder = _wizard_with_one_issue(library)
-    db.upsert("comics", {"Status": "Loading"}, {"ComicID": WIZARD})
+    monkeypatch.setattr(series_queries, "_paused_refreshes", set())
+    db.upsert("comics", {"Status": status}, {"ComicID": WIZARD})
+    series_queries.begin_loading(WIZARD, status)
 
     with pytest.raises(series_location.SeriesLocationError) as error:
         series_location.change_series_location(library.ctx, WIZARD, str(library.magazines / "Wizard"))

@@ -996,9 +996,17 @@ def _search_init(
 
     unshared_from = None
     if findit["status"] is False:
-        # The number is the indexer's and may be old, so these come last instead of never.
+        # The seeders are the indexer's number and may be old, and many Usenet servers keep old posts. So last, not never.
         for matches, info in evaluator.take_unshared():
-            logger.info("[%s] Nothing else found. Trying a torrent without seeders." % info["nzbprov"])
+            if info["provider_stat"]["type"] == "newznab" and next_release.only_usenet_failures():
+                # The server may not reach back this far. The issue stays Wanted.
+                logger.info(
+                    "[%s] A post that may be old waits: the last Usenet downloads all failed." % info["nzbprov"]
+                )
+                continue
+            logger.info(
+                "[%s] Nothing else found. Trying a torrent without seeders or a post that may be old." % info["nzbprov"]
+            )
             verification(matches, info)
             if info["foundc"]["status"] is True:
                 findit, unshared_from = info["foundc"], info["nzbprov"]
@@ -1565,7 +1573,7 @@ def NZB_SEARCH(
                         prowlarr_protocol = prowlarr.USENET
 
                     if (
-                        runtime.current().config.USENET_RETENTION is not None
+                        runtime.current().config.USENET_RETENTION
                         and provider_stat["type"] != "torznab"
                         and prowlarr_protocol is None
                     ):
@@ -1940,6 +1948,10 @@ def verification(verified_matches, is_info):
                 except NameError:
                     logger.fdebug("Did not find issueid_info")
 
+                pack_ids = [str(isid["issueid"]) for isid in issinfo["issues"]]
+                unasked = set()
+                if is_info["smode"] == "want" and str(is_info["IssueID"]) in pack_ids:
+                    unasked = snatch_record.not_wanted(pack_ids) - {str(is_info["IssueID"])}
                 for isid in issinfo["issues"]:
                     snatch_record.nzblog(
                         isid["issueid"],
@@ -1951,6 +1963,9 @@ def verification(verified_matches, is_info):
                         prov=is_info["nzbprov"],
                         oneoff=is_info["oneoff"],
                     )
+                    if str(isid["issueid"]) in unasked:
+                        # It comes along. If it does not, it is not Wanted either.
+                        continue
                     snatch_record.foundsearch(
                         is_info["ComicID"],
                         isid["issueid"],
@@ -3409,6 +3424,14 @@ def searcher(
         journal_issueid, tmpprov, nzbid, nzbname if named else None
     ):
         logger.info("[%s] Skipping %s: what it held did not fit the issue." % (tmpprov, nzbname))
+        return "downloadchk-fail"
+
+    if (
+        comicinfo[0]["pack"] is True
+        and not comicinfo[0].get("manual_grab")
+        and grabs.pack_rests(journal_issueid, tmpprov, nzbid, nzbname, comicinfo[0].get("pack_numbers"))
+    ):
+        logger.info("[%s] Skipping %s: this pack failed, was stopped or lacks issues." % (tmpprov, nzbname))
         return "downloadchk-fail"
 
     if (

@@ -442,7 +442,12 @@ def migrate_mylar3_config(source_path):
     source_config = configparser.RawConfigParser()
     source_config.read(config_path)
 
-    from comicarr.app.config.ini import _BAD_DEFINITIONS, _CONFIG_DEFINITIONS, minutes_to_search_delay_seconds
+    from comicarr.app.config.ini import (
+        _BAD_DEFINITIONS,
+        _CONFIG_DEFINITIONS,
+        minutes_to_search_delay_seconds,
+        without_old_default_retention,
+    )
 
     values = {}
     for key, definition in _CONFIG_DEFINITIONS.items():
@@ -504,6 +509,9 @@ def migrate_mylar3_config(source_path):
 
     if "SEARCH_DELAY" in values:
         values["SEARCH_DELAY"] = str(minutes_to_search_delay_seconds(values["SEARCH_DELAY"]))
+
+    if "USENET_RETENTION" in values:
+        values["USENET_RETENTION"] = str(without_old_default_retention(values["USENET_RETENTION"]))
 
     undefined = [key for key in values if key not in _CONFIG_DEFINITIONS]
     for key in undefined:

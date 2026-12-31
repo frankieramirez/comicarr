@@ -299,6 +299,35 @@ def _reopen_import(item, key):
     return won
 
 
+def _want_what_a_pack_lacked(execution, key, source=None):
+    """Search again for the issues that a pack of direct downloads names and did not hold.
+
+    Only once the release is closed and every file of it that fits an issue was
+    imported. ``source`` is the Needs you entry that the import came from.
+    """
+    entries = execution.value if execution else None
+    entries = entries if isinstance(entries, (list, tuple)) else [entries]
+    if [entry["failed_files"] for entry in entries if isinstance(entry, dict) and "failed_files" in entry][-1:] != [0]:
+        return
+    from comicarr.app.downloads import grabs
+    from comicarr.app.downloads import queries as dl_queries
+
+    try:
+        if (journal.read_one(key) or {}).get("stage") != journal.POST_PROCESSED:
+            return
+        row = journal.read_one(source or key) or {}
+        payload = journal.load_payload(row.get("payload_json")) or {}
+        release_id = payload.get("ddl_id") or payload.get("id")
+        if (
+            row.get("downloader_type") == "ddl"
+            and release_id
+            and (dl_queries.get_ddl_item(release_id) or {}).get("pack")
+        ):
+            grabs.pack_imported(release_id, "DDL", payload.get("comicid"))
+    except Exception as e:
+        logger.warn("[POST-PROCESSING] Could not look for what %s lacked: %s", key, type(e).__name__)
+
+
 def _quarantine(item, reason, release_key=None):
     if not isinstance(item, dict):
         return
@@ -561,6 +590,7 @@ def run(request):
             return refused
         _try_note_unfinished_claim(key, execution.value if execution else None)
         _settle_attention_import(item, key)
+        _want_what_a_pack_lacked(execution, key, item.get("attention_release_key"))
         return _processed(execution)
     except MaintenanceBlocked:
         return PostProcessResult(
@@ -711,6 +741,7 @@ def recover(release_key):
         if refused := _direct_download_refused(item, execution, release_key):
             return replace(refused, action="post_processing-manual-review")
         _try_note_unfinished_claim(release_key, execution.value if execution else None)
+        _want_what_a_pack_lacked(execution, release_key, item.get("attention_release_key"))
         return _processed(execution, action="post_processing-redrive")
     except MaintenanceBlocked:
         return PostProcessResult(

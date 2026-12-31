@@ -1980,6 +1980,11 @@ def metatag_manga_file(run, deps, filepath, issueid):
             "%s [MANGA] Unable to write metadata to %s [%s] - placing it untagged."
             % (module, os.path.basename(filepath), pcheck)
         )
+        if pcheck != "fail":
+            # These stop a comic, but manga goes on without tags. "fail" is in Activity already.
+            from comicarr.app.metadata import tagging
+
+            tagging.record_untagged(pcheck, issueid, filepath)
         return filepath
 
     if pcheck != filepath:
@@ -3293,7 +3298,7 @@ def dispatch_library_matches(run: PostProcessRun, deps: PostProcessItemDeps, man
 
         logger.fdebug("%s %s" % (module, global_line))
 
-        return run.finish("stop")
+        return run.finish("stop", failed_files=run.failed_files)
 
 
 def _grabbag_dir():

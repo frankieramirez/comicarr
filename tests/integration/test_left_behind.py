@@ -37,6 +37,7 @@ from comicarr.app.downloads import (
     postprocess_pipeline,
     recovery,
 )
+from comicarr.app.search.health import build_route_readiness
 from comicarr.app.series import folder_rescan
 from tests.fakes import pipeline
 from tests.fakes import sabnzbd as sab_fake
@@ -499,6 +500,28 @@ def test_a_download_that_never_arrives_is_told_after_hours_and_forgotten_when_it
     sab.scan()
     assert sab.status() == "Downloaded"
     assert sab.told() == []
+
+
+def test_a_missing_folder_stops_no_search_and_its_downloads_are_told(usenet):
+    """The search is let through on the promise that a person hears of what was not imported."""
+    config = runtime.current().config
+    config.SAB_DIRECTORY = config.NZBGET_DIRECTORY = None
+    config.NZB_DOWNLOADER = 0 if runtime.current().use_sabnzbd else 1
+    config.NEWZNAB, config.EXTRA_NEWZNABS = True, [["Indexer", "https://indexer.test", "1", "key", "", "1"]]
+    usenet.lands(usenet.grab(), RANDOM)
+    share = usenet.finished.rename(usenet.root / "share")
+
+    route = build_route_readiness(config)["nzb"]
+    assert (route["ready"], route["path_ready"]) == (True, False)
+    usenet.scan(12 * 7)
+    assert usenet.told() == ["done_signal_without_library_placement"]
+    assert attention.read().member_total == 1
+
+    share.rename(usenet.finished)
+    pipeline.write_download(usenet.finished / pipeline.FILENAME)
+    usenet.scan()
+    assert usenet.status() == "Downloaded"
+    assert usenet.told() == []
 
 
 def test_a_job_without_a_folder_of_its_own_is_only_that_file(sab):

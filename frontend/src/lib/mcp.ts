@@ -6,6 +6,8 @@
  * prefix in front of it, the same way OPDS links are built.
  */
 
+import { serverUrl } from "./serverUrl";
+
 /** The "Connect an agent (MCP)" page on comicarr.com. */
 export const MCP_DOCS_URL: string | null = "https://comicarr.com/docs/api/mcp";
 
@@ -14,6 +16,5 @@ export function mcpEndpointUrl(
   origin: string,
   httpRoot?: string | null,
 ): string {
-  const root = (httpRoot ?? "").trim().replace(/^\/+|\/+$/g, "");
-  return `${origin.replace(/\/+$/, "")}${root ? `/${root}` : ""}/mcp`;
+  return `${serverUrl(origin, httpRoot)}/mcp`;
 }

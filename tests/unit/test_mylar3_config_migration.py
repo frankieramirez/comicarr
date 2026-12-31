@@ -19,6 +19,9 @@ migration succeeded)" -- discarding all 400+ settings and leaving the user on
 defaults with a single log line as the only trace.
 """
 
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
 import pytest
 
 from comicarr.app.config.ini import _BAD_DEFINITIONS, _CONFIG_DEFINITIONS
@@ -101,6 +104,20 @@ class TestUndefinedKeysAreSkippedNotFatal:
         assert captured["ENABLE_PUBLIC"] == "True", "the enable_tpse remapping must survive"
         assert captured["SEARCH_DELAY"] == "240", "Mylar stores search_delay in minutes; 4 minutes is 240 seconds"
         assert all(key in _CONFIG_DEFINITIONS for key in captured)
+
+
+@pytest.mark.parametrize("days, imported", [("1500", "0"), ("3500", "0"), ("2000", "2000")])
+def test_the_default_retention_of_mylar3_is_not_imported_as_a_choice(tmp_path, monkeypatch, days, imported):
+    from comicarr.app.system import migration
+
+    (tmp_path / "config.ini").write_text("[Providers]\nusenet_retention = %s\n" % days)
+    config = SimpleNamespace(SECURE_DIR=str(tmp_path / ".secure"), writeconfig=MagicMock())
+    monkeypatch.setattr(runtime.current(), "config", config, raising=False)
+    monkeypatch.setattr(migration.encrypted, "_get_fernet", lambda: object())
+
+    migration.migrate_mylar3_config(str(tmp_path))
+
+    config.writeconfig.assert_called_once_with({"USENET_RETENTION": imported})
 
 
 class TestDefineHandlesOnly3Tuples:
