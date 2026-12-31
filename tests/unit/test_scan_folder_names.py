@@ -225,16 +225,64 @@ def test_only_a_publisher_or_a_letter_is_passed_over(comicvine, tmp_path):
     comics(tmp_path, "V/Volume 1 (2009)", "V 001")
     comics(tmp_path, "DC Comics/Batman (2011)/Annuals (2012)", "Batman Annual 001")
     comics(tmp_path, "DC Comics/Robin", "Robin 001")
+    comics(tmp_path, "DC Comics/Annuals", "Batman Annual 002")
+    comics(tmp_path, "S/Superman", "Superman 001")
     comics(tmp_path, "S/Batman (2011)", "Batman 001")
 
     assert sorted(comicsync._collect_series_files(str(tmp_path))) == [
         "Batman",
         "DC Comics",
         "DC Comics/Batman (2011)",
+        "DC Comics/Robin",
         "Hellboy",
         "S",
         "V",
     ]
+
+
+def test_a_series_below_a_publisher_needs_no_year(comicvine, tmp_path):
+    comicvine.add([("Saga", 2012, 66), *BATMAN[:3]])
+    comics(tmp_path, "Image/Saga", "Saga 001", "Saga 002", "cover gallery")
+    comics(tmp_path, "Image/Saga/Extras", "Saga Sketchbook")
+    comics(tmp_path, "DC Comics", "Batman 001 (1940)")
+    comics(tmp_path, "DC Comics/Batman", *("Batman %03d (2011)" % number for number in range(1, 9)))
+
+    rows = scan(tmp_path)
+
+    assert {name: row["file_count"] for name, row in rows.items()} == {"Saga": 4, "Batman": 8, "DC Comics": 1}
+    assert rows["Saga"]["match"]["comicid"] == comicvine.id_of("Saga", 2012)
+    assert rows["Batman"]["match"]["comicid"] == comicvine.id_of("Batman", 2011)
+    assert rows["Batman"]["folder"] == str(tmp_path / "DC Comics/Batman")
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        # Series that are called like a publisher.
+        {"Marvel": "Marvel 001 (2020)", "Marvel/Marvel Annual": "Marvel Annual 001 (2021)"},
+        {"Vault/Arc One": "Vault 001"},
+        {"Titan/Arc One": "001", "Titan/Arc Two": "007"},
+        {"Valiant": "Valiant 001", "Valiant/Digital": "Digital 001"},
+        # Folders that hold no series, or several.
+        {"DC Comics/New 52/Batman": "Batman 001"},
+        {"DC Comics/2016": "Batman 001 (2016)"},
+        {"DC Comics/Vertigo/Fables": "Fables 001"},
+        {"DC Comics/Specials": "Specials 001"},
+        {"Image/Volume 1": "Volume 1 001"},
+    ],
+)
+def test_a_folder_below_a_publisher_that_may_be_no_series_stays_with_it(tmp_path, files):
+    for folder, name in files.items():
+        comics(tmp_path, folder, name)
+
+    assert list(comicsync._collect_series_files(str(tmp_path))) == [next(iter(files)).split("/")[0]]
+
+
+def test_with_a_publisher_in_the_folder_format_nothing_is_passed_over(comicvine, tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime.current().config, "FOLDER_FORMAT", "$Publisher/$Series")
+    comics(tmp_path, "Image Comics/Titan/Titan Annual", "Titan Annual 001")
+
+    assert list(comicsync._collect_series_files(str(tmp_path))) == ["Image Comics/Titan"]
 
 
 @pytest.mark.parametrize("folder", ["Batman (2011-2016)", "DC Comics/Batman (2011)"])
