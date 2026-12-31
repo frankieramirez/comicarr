@@ -413,13 +413,16 @@ def _has_comics(folder):
     return any(name.lower().endswith(COMIC_EXTENSIONS) for _, _, names in os.walk(folder) for name in names)
 
 
-def _is_of_another_year(existing, series_name, files):
-    """Whether files that are not in the folder of this series begin with an issue of another year."""
+def _is_of_another_year(existing, series_name, files, needs_year=False):
+    """Whether files that are not in the folder of this series begin with an issue of another year.
+
+    With ``needs_year`` also when their names do not tell.
+    """
     year = str(existing.get("ComicYear") or "")
     if os.path.normpath(existing.get("ComicLocation") or "") == _series_directory(files) or not year.isdecimal():
         return False
     began = FolderClues(series_name, None, files).began
-    return bool(began) and abs(began - int(year)) > 1
+    return abs(began - int(year)) > 1 if began else needs_year
 
 
 def _keeps_its_folder(existing, series_name, files, root):
@@ -448,11 +451,10 @@ def _match_folder(series_key, files, existing_series, tagged=None, search=None, 
     series_name = os.path.basename(series_key)
     name, certain = folder_names.read_name(series_name, files)
     # "DC Comics/Batman" gives no year to compare, so it is matched like "Batman" alone.
-    on_shelf = series_key.count(os.sep) > _series_folder_depth() and folder_names.is_shelf(
-        os.path.basename(os.path.dirname(series_key)), series_name
-    )
+    is_sorted = series_key.count(os.sep) > _series_folder_depth()
+    on_shelf = is_sorted and folder_names.is_shelf(os.path.basename(os.path.dirname(series_key)), series_name)
     if not on_shelf and (name == series_name or _find_existing_series(series_name, existing_series)):
-        return _match_series(series_name, files, existing_series, tagged, search, root)
+        return _match_series(series_name, files, existing_series, tagged, search, root, is_sorted)
 
     result = {
         "series_name": series_name,
@@ -706,12 +708,13 @@ def _read_on(result, clues, rows, seen, total, spent):
     return requests
 
 
-def _match_series(series_name, files, existing_series, tagged=None, search=None, root=None):
+def _match_series(series_name, files, existing_series, tagged=None, search=None, root=None, needs_year=False):
     """Match a series folder against ComicVine and return structured result.
 
     ``tagged`` is the ComicVine series its files are tagged with, when known.
     ``search`` is a list that takes what ``_read_on`` needs, when ComicVine answered a search.
     ``root`` is the folder that is scanned.
+    ``needs_year`` links a library series to another folder only if a file name says that it is this run.
     """
     from comicarr.app.search import mb
 
@@ -739,7 +742,7 @@ def _match_series(series_name, files, existing_series, tagged=None, search=None,
         has_own = _is_kept_elsewhere(existing, files) and _has_comics(existing["ComicLocation"])
         is_kept = has_own and _keeps_its_folder(existing, series_name, files, root)
         # Without a year in its name, another folder can hold another run of the title. The search tells.
-        if folder_year or not (has_own or _is_of_another_year(existing, series_name, files)):
+        if folder_year or not (has_own or _is_of_another_year(existing, series_name, files, needs_year)):
             return _reconciled(result, existing, files, is_kept)
 
     if tagged:

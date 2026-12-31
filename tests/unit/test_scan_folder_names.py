@@ -307,6 +307,32 @@ def test_a_series_of_the_library_keeps_its_folder(comicvine, tmp_path, monkeypat
     assert not row["matched"] and comicvine.searches == []
 
 
+@pytest.mark.parametrize("year, linked", [("", False), (" (2011)", True)])
+def test_a_series_without_files_takes_no_folder_below_a_publisher_that_may_be_another_run(
+    comicvine, tmp_path, monkeypatch, year, linked
+):
+    """Batman (2011) was just added and has no file yet, and "DC Comics/Batman" may be the run of 1940."""
+    comicvine.add(BATMAN)
+    comics(tmp_path, "DC Comics/Batman", *("Batman %03d%s" % (number, year) for number in range(1, 9)))
+    (tmp_path / "Batman (2011)").mkdir()
+    series = {
+        "ComicID": comicvine.id_of("Batman", 2011),
+        "ComicName": "Batman",
+        "ComicYear": "2011",
+        "ComicLocation": str(tmp_path / "Batman (2011)"),
+    }
+    monkeypatch.setattr(comicsync, "_load_existing_series", lambda: {"batman": [series]})
+    moved, rescanned = [], []
+    monkeypatch.setattr(comicsync.db, "upsert", lambda _table, values, _keys: moved.append(values["ComicLocation"]))
+    monkeypatch.setattr(comicsync, "rescan_series", rescanned.append)
+
+    (row,) = scan(tmp_path).values()
+
+    assert row["already_in_library"] is linked
+    assert moved == ([str(tmp_path / "DC Comics/Batman")] if linked else [])
+    assert rescanned == ([series["ComicID"]] if linked else [])
+
+
 def test_tagged_files_in_such_folders_need_no_search(comicvine, tmp_path):
     comicvine.add([("Alpha", 2001, 9), ("Beta", 2001, 9), ("Gamma", 2001, 9)])
     for number, folder in enumerate(("Alpha (2001-2005)", "Beta [2001]", "DC/Gamma (2001)"), start=1):
