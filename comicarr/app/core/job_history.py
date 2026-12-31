@@ -94,14 +94,17 @@ def _event_timestamp(event):
     return datetime.datetime.now(datetime.timezone.utc).timestamp()
 
 
-def persist_scheduler_event(event):
-    """Persist APScheduler dispatch outcome without claiming acquisition completion."""
+def persist_scheduler_event(event, ran_at=None):
+    """Persist APScheduler dispatch outcome without claiming acquisition completion.
+
+    ``ran_at`` is when the run started, if that was much later than it was due.
+    """
     job_id = str(getattr(event, "job_id", "unknown"))
     job_name = JOBS[job_id].name if job_id in JOBS else job_id
     if getattr(event, "retval", None) is pacing.Stopping:
         logger.info("[SCHEDULER] %s was left for the stop and is due again at the next start" % job_name)
         return False
-    timestamp = _event_timestamp(event)
+    timestamp = _event_timestamp(event) if ran_at is None else ran_at.timestamp()
     event_code = getattr(event, "code", None)
     values = {
         "prev_run_timestamp": timestamp,
