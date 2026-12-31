@@ -276,6 +276,9 @@ class EvaluationSession:
         self._eligible = eligible
         self._observed = []
         self._unshared = []
+        # Set by the search: whether only Usenet indexers are left to ask, and whether old posts must wait.
+        self.only_usenet_left = False
+        self.old_posts_wait = lambda: False
 
     def _reject(self, reason_code, *, cause=None):
         if self._override_reason == reason_code:
@@ -307,6 +310,8 @@ class EvaluationSession:
             )
             for match in matches
         ]
+        if any(when == _MAY_BE_OLD for _match, when in late) and self._old_post_is_the_best_left():
+            late = [(match, 0 if when == _MAY_BE_OLD else when) for match, when in late]
         # The next spelling of the query finds the same releases again.
         known = [match for _late, answer, _info in self._unshared for match in answer]
         for how_late in sorted({when for _match, when in late if when}):
@@ -314,6 +319,18 @@ class EvaluationSession:
             if new:
                 self._unshared.append((how_late, new, is_info))
         return tuple(match for match, when in late if not when)
+
+    def _old_post_is_the_best_left(self):
+        """Whether nothing can come before a post that may be old, so that waiting only costs requests.
+
+        The age of the issue says it, so every Usenet post of the issue may be old. The
+        first one found is then the one taken at the end, whatever else is asked.
+        """
+        return (
+            self.only_usenet_left
+            and all(how_late >= _MAY_BE_OLD for how_late, _matches, _info in self._unshared)
+            and not self.old_posts_wait()
+        )
 
     @staticmethod
     def may_be_too_old(matches, info):

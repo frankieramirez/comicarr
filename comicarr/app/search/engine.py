@@ -20,6 +20,7 @@
 
 import contextvars
 import datetime
+import functools
 import math
 import os
 import re
@@ -624,6 +625,8 @@ def _search_init(
     search_modes_used = []
     names_tried = []
 
+    evaluator.old_posts_wait = functools.cache(next_release.only_usenet_failures)
+
     while srchloop <= searchcnt:
         """searchmodes:
         rss - will run through the built-cached db of entries
@@ -888,6 +891,9 @@ def _search_init(
 
                 scarios["RSS"] = "yes" if searchmode == "rss" else "no"
                 logger.fdebug("%s searchmode enabled for %s" % (searchmode.upper(), ComicName))
+                evaluator.only_usenet_left = searchmode == "api" and all(
+                    name.startswith("newznab") for name in prov_order[prov_count:]
+                )
                 prov_label = "".join(current_prov.keys()) if current_prov else None
                 if prov_label and prov_label not in providers_tried:
                     providers_tried.append(prov_label)
