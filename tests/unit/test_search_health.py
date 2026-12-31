@@ -20,7 +20,8 @@ from comicarr.app.acquisition.runs import RunLedger
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import metadata
-from comicarr.app.search import health, routes
+from comicarr.app.downloads import getcomics
+from comicarr.app.search import engine, health, progress, routes
 from comicarr.app.search import service as search_service
 from tests.query_count import count_statements
 
@@ -488,6 +489,56 @@ def test_a_dead_torrent_indexer_or_getcomics_does_not_close_usenet(tmp_path, sit
     route = _nzb_after(_config(tmp_path), site)
 
     assert (route["ready"], route["blocked"]) == (True, False)
+
+
+REFUSED = "GetComics refused the search (HTTP 403)."
+
+
+def _ask_getcomics(monkeypatch, config, failure):
+    """One search of GetComics by the real engine, and the direct download route after it."""
+    monkeypatch.setattr(runtime.current(), "config", config)
+    monkeypatch.setattr(runtime.current(), "provider_blocklist", [])
+    monkeypatch.setattr(getcomics.GC, "__init__", lambda self, **kwargs: setattr(self, "failure", failure))
+    monkeypatch.setattr(getcomics.GC, "search", lambda self, **kwargs: "no results")
+    told = []
+    with progress.report_progress(on_provider_failure=lambda *failed: told.append(failed)):
+        found = engine.NZB_SEARCH(
+            *("Saga", "7", "2024", "2024", None, "2024-01-01", "2024-01-01"),
+            *({"DDL(GetComics)": {"type": "ddl", "id": 1, "lastrun": 0, "active": True, "hits": 0}}, 1),
+            *("no", "issue-1", "0"),
+            cmloopit=1,
+            RSS="no",
+        )
+    return found, told, _direct_downloads(config)
+
+
+def _direct_downloads(config):
+    return health.get_search_health(config, engine=get_engine())["routes"]["ddl"]
+
+
+def test_a_refusal_of_getcomics_is_told_and_closes_nothing(tmp_path, monkeypatch):
+    config = _config(tmp_path, USENET_RETENTION=None)
+
+    found, told, route = _ask_getcomics(monkeypatch, config, ("request_error", REFUSED))
+
+    assert found["provider_failed"] is True
+    assert told == [("DDL(GetComics)", "request_error", REFUSED)]
+    assert (route["ready"], route["reason"], route["last_error"]) == (True, "ready", REFUSED)
+
+    found, told, route = _ask_getcomics(monkeypatch, config, None)
+
+    assert "provider_failed" not in found
+    assert told == []
+    assert (route["ready"], route["last_error"]) == (True, None)
+
+
+def test_a_refusal_is_not_shown_once_getcomics_is_switched_off(tmp_path, monkeypatch):
+    config = _config(tmp_path, USENET_RETENTION=None)
+    _ask_getcomics(monkeypatch, config, ("request_error", REFUSED))
+
+    config.ENABLE_GETCOMICS = False
+
+    assert _direct_downloads(config)["last_error"] is None
 
 
 def test_the_only_indexer_still_closes_its_route(tmp_path):
