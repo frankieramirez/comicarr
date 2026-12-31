@@ -18,6 +18,7 @@ import time
 import uuid
 from contextlib import nullcontext
 from dataclasses import replace
+from functools import partial
 from operator import itemgetter
 from pathlib import Path
 
@@ -1192,6 +1193,26 @@ def _requeue_search_command(queue, command, ledger, reason):
     return requeued
 
 
+# A search that began this often is not kept again, or a disk that is full for some
+# writes only would have the providers asked for the same issue over and over.
+_KEEP_THROUGH_OUTAGES = 5
+
+
+def _keep_through_outage(queue, command, ledger, error):
+    """Hold ``command`` and all that waits behind it until the database answers, then queue it again.
+
+    The ledger still has it as open, so when the app stops first, the next start queues it.
+    """
+    logger.warn("[SEARCH-QUEUE] The database failed during the search for %s: %s" % (command.issueid, error))
+    requeue = partial(
+        ledger.record_requeue, command.run_id, command.entity_type, command.issueid, reason="database unavailable"
+    )
+    if not db.keep_trying(requeue, "The search queue"):
+        # The app stops, so this does not come back.
+        pacing.wait(0)
+    queue.put(command.to_mapping())
+
+
 def _record_search_worker_health(state, error=None):
     """Keep health telemetry best-effort so diagnostics cannot break queue ownership."""
     try:
@@ -1227,6 +1248,8 @@ def search_queue(queue, ledger=None, maintenance=None):
                 last_heartbeat = time.monotonic()
             continue
 
+        command = command_ledger = None
+        begun = 0
         try:
             if item == "exit":
                 logger.info("[SEARCH-QUEUE] Cleaning up workers for shutdown")
@@ -1255,6 +1278,7 @@ def search_queue(queue, ledger=None, maintenance=None):
                     continue
                 if item_state["state"] == ItemOutcome.RUNNING.value:
                     continue
+                begun = item_state.get("attempt_count") or 0
                 if not command_ledger.claim_item(command.run_id, command.entity_type, command.issueid):
                     continue
 
@@ -1315,6 +1339,12 @@ def search_queue(queue, ledger=None, maintenance=None):
             logger.error("[SEARCH-QUEUE] Rejected malformed command: %s" % e)
             _record_search_worker_health("failed", e)
         except Exception as e:
+            if command and command.run_id and begun < _KEEP_THROUGH_OUTAGES and db.is_unavailable(e):
+                try:
+                    _keep_through_outage(queue, command, command_ledger, e)
+                    continue
+                except Exception as kept:
+                    e = kept
             logger.error("[SEARCH-QUEUE] Queue ownership failure; continuing worker: %s" % e)
             _record_search_worker_health("failed", e)
         finally:

@@ -77,11 +77,9 @@ def _is_transient_monitor_error(exc):
 
     if isinstance(exc, (requests.RequestException, TimeoutError, ConnectionError)):
         return True
-    try:
-        from sqlalchemy.exc import OperationalError
-    except Exception:
-        return False
-    return isinstance(exc, OperationalError) and "locked" in str(exc).lower()
+    from sqlalchemy.exc import OperationalError
+
+    return db.is_unavailable(exc) or (isinstance(exc, OperationalError) and "locked" in str(exc).lower())
 
 
 def _record_poison_monitor_item(kind, item, error):
@@ -1830,9 +1828,9 @@ def worker_main(queue):
         if item == "exit":
             logger.info("Cleaning up workers for shutdown")
             break
-        controller = MaintenanceController()
         delay = None
         try:
+            controller = MaintenanceController()
             with controller.lease(
                 "torrent-monitor",
                 "download-monitor",
@@ -2200,8 +2198,8 @@ def nzb_monitor(queue):
                 break
             logger.fdebug("Now monitoring NZB client id=%s" % (item.get("nzo_id") or item.get("NZBID")))
             route = item.get("clientmode")
-            controller = MaintenanceController()
             try:
+                controller = MaintenanceController()
                 with controller.lease(
                     "nzb-monitor",
                     "download-monitor",
