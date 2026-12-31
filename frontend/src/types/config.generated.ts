@@ -361,6 +361,6 @@ export const CONFIG_MINIMUMS = {
   rss_checkinterval: 20,
   search_interval: 360,
   dbupdate_interval: 60,
-  usenet_retention: 1,
+  usenet_retention: 0,
   ai_rpm_limit: 1,
 } as const satisfies Partial<Record<keyof WritableConfig, number>>;
