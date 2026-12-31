@@ -373,7 +373,7 @@ def change_series_location(ctx, comic_id, folder, *, move_files=False):
 
     with _library_writes_paused():
         series = series_queries.get_series_location(comic_id)
-        if (series.get("Status") or "") == "Loading":
+        if series_queries.is_refreshing(comic_id, series.get("Status")):
             raise SeriesLocationError("This Series is refreshing. Try again when it finishes.", status=409)
 
         previous = series.get("ComicLocation")

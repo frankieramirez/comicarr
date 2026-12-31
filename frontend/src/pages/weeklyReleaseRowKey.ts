@@ -77,6 +77,8 @@ export interface WeeklyPullWeek extends WeekRef {
   next: WeekRef | null;
   /** `unavailable` means no source could fill the week yet. */
   source: "stored" | "fetched" | "unavailable";
+  /** A week that has not begun is being read again; ask again for its new rows. */
+  refreshing?: boolean;
   /** With `unavailable`: each source tried and why it had nothing. */
   pull_attempts?: PullAttempt[];
   rows: WeeklyIssue[];

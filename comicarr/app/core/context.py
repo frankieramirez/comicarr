@@ -117,6 +117,7 @@ class AppContext:
 
     ai_client: object = None
     ai_async_client: object = None
+    ai_model: object = None  # The model saved with the client above: during a save the config is ahead of it.
     ai_circuit_breaker: object = None
     ai_rate_limiter: object = None
 

@@ -309,6 +309,63 @@ describe("ReleasesPage", () => {
     expect(screen.getByText("In 4 weeks")).toBeTruthy();
   });
 
+  it("sends a new series without a ComicVine id to the search", async () => {
+    server.use(
+      http.get("/api/weekly", () =>
+        HttpResponse.json(
+          weeklyWeek([
+            weeklyRow({
+              COMIC: "Copper & Ledger",
+              ISSUE: "1",
+              rowid: 9,
+              ComicID: null,
+              IssueID: null,
+              state: "not_in_library",
+              in_library: false,
+            }),
+          ]),
+        ),
+      ),
+    );
+    renderIndustry();
+
+    const add = await screen.findByRole("link", {
+      name: "Add Copper & Ledger",
+    });
+    const target = new URL(add.getAttribute("href")!, "http://localhost");
+    expect(target.pathname).toBe("/search");
+    expect(Object.fromEntries(target.searchParams)).toEqual({
+      q: "Copper & Ledger",
+      type: "comic",
+    });
+  });
+
+  it("shows a future week's new releases once it has been read again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let answers = 0;
+    server.use(
+      http.get("/api/weekly", () => {
+        answers += 1;
+        const rows = [weeklyRow({ COMIC: "Known Early", rowid: 1 })];
+        if (answers > 1)
+          rows.push(weeklyRow({ COMIC: "Announced Later", rowid: 2 }));
+        return HttpResponse.json(
+          weeklyWeek(rows, { offset: 2, refreshing: answers === 1 }),
+        );
+      }),
+    );
+    try {
+      renderIndustry("/releases?view=all&week=43&year=2026");
+      expect(await screen.findByText("Known Early")).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await screen.findByText("Announced Later")).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(answers).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("filters and sorts the week, and counts each format", async () => {
     server.use(
       http.get("/api/weekly", () =>

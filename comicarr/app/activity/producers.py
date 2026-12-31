@@ -182,6 +182,9 @@ def emit_for_journal_stage(
                 reason_detail = redact_sensitive_text(str(detail))[:1000]
     elif stage == "snatched" and isinstance(payload, dict):
         reason_detail = payload.get("handoff_detail")
+    elif stage == "post_processed" and isinstance(payload, dict) and payload.get("download_kept"):
+        reason_code = "download_not_removed"
+        reason_detail = redact_sensitive_text(str(payload["download_kept"]))[:1000]
 
     return record_activity(
         activity,
@@ -374,8 +377,12 @@ def emit_tag_activity(
     reason_code=None,
     reason_detail=None,
     subject_level="issue",
+    label=None,
 ):
-    """Metatagger narrative — always ``tag.*``, never ``refresh`` (#430 §3.1)."""
+    """Metatagger narrative — always ``tag.*``, never ``refresh`` (#430 §3.1).
+
+    ``label`` names an issue the library does not know, such as a one-off.
+    """
     if subject_level == "series":
         if comicid in (None, ""):
             return None
@@ -401,7 +408,7 @@ def emit_tag_activity(
                 status,
                 "issue",
                 str(issueid),
-                str(issueid),
+                label or str(issueid),
                 reason_code=reason_code,
                 reason_detail=reason_detail,
                 parent_series_id=str(comicid) if comicid not in (None, "") else None,

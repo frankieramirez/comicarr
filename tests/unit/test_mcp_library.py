@@ -176,6 +176,16 @@ async def test_a_kind_that_does_not_match_the_provider_is_invalid_argument(provi
 
 
 @pytest.mark.asyncio
+async def test_an_id_that_no_comicvine_series_can_have_is_refused(providers):
+    async with mcp_client(_app(), **AUTH) as mcp:
+        result = await mcp.call_tool("add_series", {"provider": "comicvine", "provider_id": "zz", "kind": "comic"})
+        full = await mcp.call_tool("add_series", {"provider": "comicvine", "provider_id": "4050-777", "kind": "comic"})
+    assert result.is_error and result.structured_content["code"] == "invalid_argument"
+    assert not full.is_error
+    assert providers["added"] == ["777"]
+
+
+@pytest.mark.asyncio
 async def test_an_unreachable_or_disabled_provider_is_provider_unavailable(providers, monkeypatch):
     monkeypatch.setattr("comicarr.app.metadata.metron.get_cv_id", lambda _id: None)
     app = make_app(writes=True)

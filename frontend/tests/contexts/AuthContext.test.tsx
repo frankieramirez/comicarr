@@ -118,3 +118,50 @@ describe("AuthContext session check", () => {
     await screen.findByText("authenticated");
   });
 });
+
+describe("AuthContext login", () => {
+  function LoginProbe() {
+    const { isLoading, isAuthenticated, needsMigration, login } = useAuth();
+    return (
+      <>
+        <div>{isLoading ? "loading" : isAuthenticated ? "in" : "out"}</div>
+        <div>{needsMigration ? "wizard" : "no-wizard"}</div>
+        <button type="button" onClick={() => void login("me", "secret")}>
+          Sign in
+        </button>
+      </>
+    );
+  }
+
+  async function signInWith(diagnostics: () => Response) {
+    server.use(
+      http.get("/api/auth/check-session", () =>
+        HttpResponse.json({ authenticated: false }),
+      ),
+      http.post("/api/auth/login", () =>
+        HttpResponse.json({ success: true, username: "me" }),
+      ),
+      http.get("/api/system/diagnostics", diagnostics),
+    );
+    render(
+      <AuthProvider>
+        <LoginProbe />
+      </AuthProvider>,
+    );
+    await screen.findByText("out");
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await screen.findByText("in");
+  }
+
+  it("offers the Mylar3 import right after the first sign in", async () => {
+    await signInWith(() =>
+      HttpResponse.json({ db_empty: true, migration_dismissed: false }),
+    );
+    expect(await screen.findByText("wizard")).toBeTruthy();
+  });
+
+  it("signs in when the question about the import fails", async () => {
+    await signInWith(() => HttpResponse.error());
+    expect(screen.getByText("no-wizard")).toBeTruthy();
+  });
+});

@@ -296,6 +296,15 @@ class TestReconfigureSchedulers:
 
         assert scheduler.get_job("monitor").next_run_time is None
 
+    @pytest.mark.parametrize("job_id", ["monitor", "importinbox"])
+    def test_an_interval_of_zero_at_the_start_does_not_outlive_it(self, job_id):
+        """A start with the interval 0 pauses the job itself, so nothing here remembers parking it."""
+        scheduler = _scheduler_with_jobs()
+
+        system_service._reconfigure_schedulers(_ctx(scheduler, DOWNLOAD_SCAN_INTERVAL=15, IMPORT_SCAN_INTERVAL=15))
+
+        assert scheduler.get_job(job_id).next_run_time is not None
+
     def test_a_blocked_acquisition_gate_resumes_nothing(self):
         scheduler = _scheduler_with_jobs(search=_now() + datetime.timedelta(minutes=30))
 
@@ -455,6 +464,89 @@ class TestRssSwitch:
         job_history.job_management(job="RSS Feeds", last_run_completed=_now().timestamp(), status="Waiting")
 
         assert scheduler.get_job("rss").next_run_time is None
+
+
+class TestFolderMonitorSwitch:
+    """CHECK_FOLDER turns the Folder Monitor on. A start without one leaves the job paused."""
+
+    @pytest.fixture(autouse=True)
+    def _isolated_runtime_config(self, monkeypatch):
+        monkeypatch.setattr(runtime.current(), "config", None, raising=False)
+
+    def _ctx(self, scheduler, folder, interval=5, blocked=False):
+        ctx = _ctx(scheduler, CHECK_FOLDER=folder, DOWNLOAD_SCAN_INTERVAL=interval)
+        ctx.config = _SwitchConfig(**vars(ctx.config))
+        ctx.config.IMPORT_DIR = None
+        ctx.acquisition_workers_blocked = blocked
+        return ctx
+
+    @pytest.mark.parametrize("before", [None, ""])
+    def test_the_first_folder_starts_the_job(self, tmp_path, before):
+        scheduler = _scheduler_with_jobs()
+
+        result = system_service.update_config(self._ctx(scheduler, before), {"check_folder": str(tmp_path)})
+
+        assert result == {"success": True}
+        assert scheduler.get_job("monitor").next_run_time <= _now()
+
+    def test_another_folder_is_looked_at_right_away(self, tmp_path):
+        scheduler = _scheduler_with_jobs(monitor=_now() + datetime.timedelta(minutes=60))
+
+        system_service.update_config(self._ctx(scheduler, "/old", interval=60), {"check_folder": str(tmp_path)})
+
+        assert scheduler.get_job("monitor").next_run_time <= _now()
+
+    def test_no_folder_pauses_the_job_and_a_new_one_starts_it_again(self, tmp_path):
+        scheduler = _scheduler_with_jobs(monitor=_now() + datetime.timedelta(minutes=5))
+        ctx = self._ctx(scheduler, "/old")
+
+        system_service.update_config(ctx, {"check_folder": ""})
+        assert scheduler.get_job("monitor").next_run_time is None
+
+        system_service.update_config(ctx, {"check_folder": str(tmp_path)})
+        assert scheduler.get_job("monitor").next_run_time <= _now()
+
+    def test_an_interval_of_zero_keeps_the_job_off_until_it_is_raised_after_a_restart(self, tmp_path):
+        scheduler = _scheduler_with_jobs()
+        ctx = self._ctx(scheduler, None, interval=0)
+
+        system_service.update_config(ctx, {"check_folder": str(tmp_path)})
+        assert scheduler.get_job("monitor").next_run_time is None
+
+        system_service._INTERVAL_PARKED_JOBS.clear()
+        system_service.update_config(ctx, {"download_scan_interval": 5})
+        assert scheduler.get_job("monitor").next_run_time is not None
+
+    def test_folder_and_interval_saved_together(self, tmp_path):
+        scheduler = _scheduler_with_jobs()
+        ctx = self._ctx(scheduler, None, interval=0)
+
+        system_service.update_config(ctx, {"check_folder": str(tmp_path), "download_scan_interval": 5})
+
+        assert scheduler.get_job("monitor").next_run_time <= _now()
+
+    def test_a_folder_saved_while_work_is_blocked_starts_nothing_until_it_is_not(self, tmp_path):
+        scheduler = _scheduler_with_jobs()
+        ctx = self._ctx(scheduler, None, blocked=True)
+
+        system_service.update_config(ctx, {"check_folder": str(tmp_path)})
+        assert scheduler.get_job("monitor").next_run_time is None
+
+        ctx.acquisition_workers_blocked = False
+        system_service.update_config(ctx, {"download_scan_interval": 10})
+        assert scheduler.get_job("monitor").next_run_time is not None
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_update_check_follows_its_switch(monkeypatch, on):
+    monkeypatch.setattr(runtime.current(), "config", None, raising=False)
+    scheduler = _scheduler_with_jobs(version=None if on else _now() + datetime.timedelta(minutes=60))
+    ctx = _ctx(scheduler)
+    ctx.config = _SwitchConfig(CHECK_GITHUB=not on)
+
+    assert system_service.update_config(ctx, {"check_github": on}) == {"success": True}
+
+    assert (scheduler.get_job("version").next_run_time is not None) is on
 
 
 class TestUpdateConfigTriggersReconfiguration:

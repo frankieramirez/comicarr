@@ -19,6 +19,9 @@ migration succeeded)" -- discarding all 400+ settings and leaving the user on
 defaults with a single log line as the only trace.
 """
 
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
 import pytest
 
 from comicarr.app.config.ini import _BAD_DEFINITIONS, _CONFIG_DEFINITIONS
@@ -103,6 +106,20 @@ class TestUndefinedKeysAreSkippedNotFatal:
         assert all(key in _CONFIG_DEFINITIONS for key in captured)
 
 
+@pytest.mark.parametrize("days, imported", [("1500", "0"), ("3500", "0"), ("2000", "2000")])
+def test_the_default_retention_of_mylar3_is_not_imported_as_a_choice(tmp_path, monkeypatch, days, imported):
+    from comicarr.app.system import migration
+
+    (tmp_path / "config.ini").write_text("[Providers]\nusenet_retention = %s\n" % days)
+    config = SimpleNamespace(SECURE_DIR=str(tmp_path / ".secure"), writeconfig=MagicMock())
+    monkeypatch.setattr(runtime.current(), "config", config, raising=False)
+    monkeypatch.setattr(migration.encrypted, "_get_fernet", lambda: object())
+
+    migration.migrate_mylar3_config(str(tmp_path))
+
+    config.writeconfig.assert_called_once_with({"USENET_RETENTION": imported})
+
+
 class TestDefineHandlesOnly3Tuples:
     """`_CONFIG_DEFINITIONS` is uniformly 3-tuples, so `_define` need not branch."""
 
@@ -139,3 +156,23 @@ def test_mylar3_config_version_is_not_imported():
     from comicarr.app.system.migration import _NOT_IMPORTED_KEYS
 
     assert {"CONFIG_VERSION", "MINIMAL_INI"} <= _NOT_IMPORTED_KEYS
+
+
+@pytest.mark.parametrize("number", ["", "often", "7.5"])
+def test_a_number_that_is_none_costs_only_itself(tmp_path, monkeypatch, number):
+    from comicarr.app.system import migration
+    from tests.unit.test_ignored_publishers_config import _load_config
+
+    cfg, ini = _load_config(tmp_path, monkeypatch, "[General]\nconfig_version = 19\n")
+    cfg.read(startup=False)
+    monkeypatch.setattr(runtime.current(), "config", cfg, raising=False)
+    monkeypatch.setattr(migration.encrypted, "_get_fernet", lambda: object())
+    mylar3 = tmp_path / "mylar3"
+    mylar3.mkdir()
+    source = "[General]\nrefresh_cache = %s\n[Import]\ncomic_dir = /comics\n[SABnzbd]\nsab_priority = High\n" % number
+    (mylar3 / "config.ini").write_text(source, encoding="utf-8")
+
+    migration.migrate_mylar3_config(str(mylar3))
+
+    assert (cfg.REFRESH_CACHE, cfg.COMIC_DIR, cfg.SAB_PRIORITY) == (7, "/comics", "High")
+    assert "sab_priority = High" in ini.read_text(encoding="utf-8")

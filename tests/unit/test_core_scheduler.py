@@ -9,9 +9,24 @@
 
 """The process scheduler is built with the bootstrap runtime context."""
 
-from apscheduler.schedulers.background import BackgroundScheduler
+import datetime
+import threading
+import time
+from types import SimpleNamespace
 
-from comicarr.app.core import runtime
+import pytest
+from apscheduler.events import (
+    EVENT_JOB_EXECUTED,
+    EVENT_JOB_MISSED,
+    EVENT_JOB_SUBMITTED,
+    JobExecutionEvent,
+    JobSubmissionEvent,
+)
+from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.interval import IntervalTrigger
+
+from comicarr.app.core import job_history, runtime
+from comicarr.app.core import scheduler as scheduler_module
 from comicarr.app.core.scheduler import build_scheduler
 
 
@@ -33,13 +48,45 @@ def test_the_bootstrap_context_owns_a_real_unstarted_scheduler():
     assert runtime.new_bootstrap().scheduler is not bootstrap.scheduler
 
 
-def test_jobs_still_run_when_the_scheduler_wakes_late():
-    """A run that starts up to five minutes late runs instead of being reported missed."""
+def test_a_daily_job_runs_once_when_the_computer_wakes_up(monkeypatch):
+    """Asleep for three days and the hour the job was due: one run, recorded at the time it ran."""
+    runs, recorded, finished = [], [], threading.Event()
+    monkeypatch.setattr(job_history.db, "upsert", lambda table, values, key: recorded.append(values))
     scheduler = build_scheduler()
-    scheduler.start(paused=True)
+    # Listeners run in the order they were added, so the outcome is recorded by now.
+    scheduler.add_listener(lambda _event: finished.set(), EVENT_JOB_EXECUTED | EVENT_JOB_MISSED)
+    due = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=3, hours=5)
+    scheduler.add_job(
+        lambda: runs.append(time.time()), IntervalTrigger(days=1, timezone="UTC"), id="search", next_run_time=due
+    )
+    scheduler.start()
     try:
-        job = scheduler.add_job(lambda: None, "interval", minutes=10)
-        assert job.misfire_grace_time == 300
-        assert job.coalesce is True
+        assert finished.wait(5)
+        next_run = scheduler.get_job("search").next_run_time
     finally:
-        scheduler.shutdown(wait=False)
+        scheduler.shutdown(wait=True)
+
+    assert len(runs) == 1
+    assert [values["status"] for values in recorded] == ["accepted"]
+    assert recorded[0]["prev_run_timestamp"] == pytest.approx(runs[0], abs=2)
+    assert recorded[0]["last_success_timestamp"] == recorded[0]["prev_run_timestamp"]
+    assert next_run == due + datetime.timedelta(days=4)
+
+
+def test_a_long_run_is_recorded_at_its_start(monkeypatch):
+    """What a job found is counted from there, so its end would hide it on Health. Both runs end now."""
+    recorded = []
+    monkeypatch.setattr(job_history.db, "upsert", lambda table, values, key: recorded.append(values))
+    scheduler = build_scheduler()
+    started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
+    asleep, busy = started - datetime.timedelta(hours=8), started - datetime.timedelta(minutes=2)
+
+    for due in (asleep, busy):
+        with monkeypatch.context() as patch:
+            clock = SimpleNamespace(datetime=SimpleNamespace(now=lambda tz: started), timezone=datetime.timezone)
+            patch.setattr(scheduler_module, "datetime", clock)
+            scheduler._dispatch_event(JobSubmissionEvent(EVENT_JOB_SUBMITTED, "search", "default", [due]))
+        scheduler._dispatch_event(JobExecutionEvent(EVENT_JOB_EXECUTED, "search", "default", due))
+
+    # A run that was only a little late keeps the time it was due.
+    assert [values["prev_run_timestamp"] for values in recorded] == [started.timestamp(), busy.timestamp()]

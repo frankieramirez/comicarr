@@ -55,8 +55,11 @@ _USENET = ("sabnzbd", "nzbget", "nzb")
 # Needs you entries that are settled when the issue arrives after all.
 _NOT_IMPORTED = (
     "no_matching_issue",
+    "download_unreadable",
     "done_signal_without_library_placement",
     "route_not_restart_safe",
+    # A disk that was full, or a share that was gone, for too long.
+    "recovery_attempts_exhausted",
     *FAIL_REASONS_TORRENT,
 )
 
