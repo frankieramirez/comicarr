@@ -14,12 +14,14 @@ from unittest.mock import MagicMock
 import pytest
 
 from comicarr.app.common import configured
+from comicarr.app.config.registry import DEFAULT_IGNORED_SEARCH_WORDS
 from comicarr.app.core import runtime
 from comicarr.app.search import evaluation as evaluation_module
 from comicarr.app.search import prowlarr
 from comicarr.app.search._release_identity import generate_id
 from comicarr.app.search.evaluation import EvaluationSession
 from comicarr.app.search.evaluation_handoff import handoff_matches
+from tests.fakes import pipeline
 
 
 def _evaluate(entry, info, **session_kwargs):
@@ -287,6 +289,47 @@ def test_interactive_collection_disables_first_result_shortcut(monkeypatch):
         "accepted.issue",
         "ignored.search_word",
     ]
+
+
+DEFAULT_WORDS = list(DEFAULT_IGNORED_SEARCH_WORDS)
+
+
+@pytest.mark.parametrize(
+    ("title", "series", "reason"),
+    [
+        ("DC-Example.Series.2024.No.01.2024.HYBRID.COMIC.eBook-GRP", "Example Series", "accepted.issue"),
+        ("Example.Series.No.01.2024.RETAiL.COMiC.eBOOk-GRP", "Example Series", "accepted.issue"),
+        ("Example Sourcebook 001 (2024) (Digital)", "Example Sourcebook", "accepted.issue"),
+        ("The.Notebook.001.2024.Digital-GRP", "The Notebook", "accepted.issue"),
+        # Novels, which the word is there for, and the other words.
+        ("Example.Series.001.2024.Retail.ePub.eBook-GRP", "Example Series", "ignored.search_word"),
+        ("Example.Series.001.2024.eBook-GRP", "Example Series", "ignored.search_word"),
+        ("Example.Series.001.2024.MANGA.EPUB.eBook-GRP", "Example Series", "ignored.search_word"),
+        ("Example.Series.Light.Novel.001.2024.MANGA.eBook-GRP", "Example Series", "ignored.search_word"),
+        ("The.Notebook.001.2024.eBook-GRP", "The Notebook", "ignored.search_word"),
+        ("Example.Series.001.2024.PDF.COMIC.eBook-GRP", "Example Series", "ignored.search_word"),
+        ("Example Sourcebook 001 (2024) (PDF)", "Example Sourcebook", "ignored.search_word"),
+    ],
+)
+def test_the_default_word_ebook_means_novels(monkeypatch, title, series, reason):
+    info = _info(ComicName=series)
+    monkeypatch.setattr(runtime.current(), "config", pipeline.default_config(IGNORE_SEARCH_WORDS=DEFAULT_WORDS))
+    assert _reason(_evaluate(_entry(title=title), info)) == reason
+
+    # In a list that somebody chose, it means what it says.
+    for own in (["ebook"], DEFAULT_WORDS + ["repack"], [".exe", "ebook"]):
+        monkeypatch.setattr(runtime.current(), "config", pipeline.default_config(IGNORE_SEARCH_WORDS=own))
+        assert _reason(_evaluate(_entry(title=title), info)) == (
+            "ignored.search_word" if "ebook" in title.lower() else reason
+        )
+
+
+def test_a_feed_leaves_the_ebook_of_a_comic_to_the_search(monkeypatch):
+    monkeypatch.setattr(runtime.current(), "config", pipeline.default_config(IGNORE_SEARCH_WORDS=DEFAULT_WORDS))
+    entry = _entry(title="DC-Example.Series.2024.No.01.2024.HYBRID.COMIC.eBook-GRP")
+
+    assert _reason(_evaluate(entry, _info(RSS="yes"))) == "ignored.search_word"
+    assert _reason(_evaluate(entry, _info())) == "accepted.issue"
 
 
 def test_provider_display_cannot_expose_a_credential_bearing_endpoint():

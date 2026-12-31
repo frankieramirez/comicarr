@@ -28,6 +28,7 @@ from wsgiref.handlers import format_date_time
 from comicarr.app.common import configured as configured
 from comicarr.app.common import numbers as common_numbers
 from comicarr.app.common import series_kind
+from comicarr.app.config.registry import DEFAULT_IGNORED_SEARCH_WORDS
 from comicarr.app.core import logger, runtime
 from comicarr.app.library import filechecker
 from comicarr.app.manga import manga_parser
@@ -191,6 +192,17 @@ def _same_release(left, right):
     )
 
 
+def _means_a_novel(title, from_feed):
+    """Whether the ignored word "ebook" refuses ``title``. It does wherever somebody chose the words.
+
+    Nobody chose the default list, and it keeps novels out. A comic in a feed is
+    left to the search, which first looks for a copy that is not an eBook.
+    """
+    if list(runtime.current().config.IGNORE_SEARCH_WORDS) != list(DEFAULT_IGNORED_SEARCH_WORDS):
+        return True
+    return _release_title.says_ebook(title) and (from_feed or not _release_title.is_comic_ebook(title))
+
+
 def _add_once(listed, outcomes):
     """Add verdicts, keeping one per release: the accepted one if there is one."""
     for outcome in outcomes:
@@ -243,10 +255,17 @@ class EvaluationSession:
         self._unshared = []
 
     def without_unshared(self, matches, is_info):
-        """``matches`` but for the torrents that nobody shares by the indexer's number, kept for ``take_unshared``."""
-        if ((is_info or {}).get("provider_stat") or {}).get("type") != "torznab":
-            return matches
-        unshared = [match for match in matches if match.candidate["metrics"].get("seeders") == 0]
+        """``matches`` but for what comes last, kept for ``take_unshared``.
+
+        That is a torrent that nobody shares by the indexer's number, and the eBook of a comic, mostly a PDF.
+        """
+        torrents = ((is_info or {}).get("provider_stat") or {}).get("type") == "torznab"
+        unshared = [
+            match
+            for match in matches
+            if (torrents and match.candidate["metrics"].get("seeders") == 0)
+            or _release_title.is_comic_ebook(match.candidate["title"])
+        ]
         # The next spelling of the query finds the same releases again.
         known = [match for answer, _info in self._unshared for match in answer]
         new = [match for match in unshared if not any(_same_release(match, other) for other in known)]
@@ -563,6 +582,8 @@ class EvaluationSession:
         for x in runtime.current().config.IGNORE_SEARCH_WORDS:
             if x.lower() in ComicTitle.lower():
                 ignored.append(x)
+        if ignored == ["ebook"] and not _means_a_novel(ComicTitle, from_feed=RSS == "yes"):
+            ignored = []
 
         if ignored:
             logger.fdebug(

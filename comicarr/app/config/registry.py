@@ -92,6 +92,9 @@ class ConfigKey:
         return (self.type, self.section, copy.copy(self.default))
 
 
+# What an empty IGNORE_SEARCH_WORDS becomes, from Mylar3. No page shows or changes it.
+DEFAULT_IGNORED_SEARCH_WORDS = (".exe", ".iso", "pdf-xpost", "pdf", "ebook")
+
 _KEYS: tuple[ConfigKey, ...] = (
     ConfigKey("CONFIG_VERSION", int, "General", 19),
     ConfigKey("MINIMAL_INI", bool, "General", False),

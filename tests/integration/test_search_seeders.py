@@ -20,7 +20,7 @@ from xml.sax.saxutils import escape
 import pytest
 import requests
 
-from comicarr.app.config.registry import REGISTRY
+from comicarr.app.config.registry import DEFAULT_IGNORED_SEARCH_WORDS, REGISTRY
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import comics, issues
 from comicarr.app.downloads import journal
@@ -307,3 +307,29 @@ def test_the_attributes_of_a_newznab_item_are_read():
 
     assert entry["newznab"]["size"] == "3"
     assert entry["newznab"]["categories"] == ["7030"]
+
+
+EBOOK = "DC-Absolute.Batman.2024.No.01.2024.HYBRID.COMIC.eBook-GRP"
+
+
+@pytest.fixture
+def usual_words(indexers):
+    runtime.current().config.IGNORE_SEARCH_WORDS = list(DEFAULT_IGNORED_SEARCH_WORDS)
+    return indexers
+
+
+def test_the_ebook_of_a_comic_is_taken_when_there_is_nothing_else(usual_words, monkeypatch):
+    usual_words.offers = {"one.test": [(EBOOK, 5)], "two.test": []}
+
+    assert _search(usual_words, monkeypatch) == (True, "one.test")
+    assert usual_words.sent == [EBOOK]
+
+
+@pytest.mark.parametrize("second", ["one.test", "usenet.test"])
+def test_the_ebook_of_a_comic_comes_after_every_other_copy(usual_words, monkeypatch, second):
+    monkeypatch.setattr(engine.sabnzbd, "SABnzbd", lambda *_args: _Sab([]))
+    usual_words.offers = {"one.test": [(EBOOK, 5)]}
+    usual_words.offers.setdefault(second, []).append((TWO, 5))
+
+    assert _search(usual_words, monkeypatch) == (True, second)
+    assert usual_words.fetched == [TWO]

@@ -441,7 +441,14 @@ def test_sab_handoff_is_verified_from_sabs_own_response(sab):
     _assert_in_library(sab)
 
 
-@pytest.mark.parametrize("filename", ["6f2a9c0be71d4f35a8c1e90b7d264f13.cbz", "001.cbz"])
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "6f2a9c0be71d4f35a8c1e90b7d264f13.cbz",
+        "001.cbz",
+        "DC-Absolute.Batman.2024.No.01.2024.HYBRID.COMIC.eBook-GRP.cbz",
+    ],
+)
 def test_sab_file_that_does_not_name_its_issue_is_imported_as_the_release_it_was(sab, filename):
     _response, item = pipeline.send_to_sab(sab.nzb)
     [nzo_id] = sab.jobs

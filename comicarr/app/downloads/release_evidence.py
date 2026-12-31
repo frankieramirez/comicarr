@@ -24,10 +24,12 @@ import zipfile
 from sqlalchemy import select
 
 from comicarr.app.common import configured
+from comicarr.app.common.filesystem import is_torrent_copy
 from comicarr.app.core import db
 from comicarr.app.core.tables import pipeline_journal
 from comicarr.app.downloads import journal
 from comicarr.app.library import filechecker
+from comicarr.app.search import _release_title
 
 _NOT_THE_COMIC = re.compile(r"(?<![a-z])sample(?![a-z])|covers?[\W_]*only", re.IGNORECASE)
 _UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
@@ -78,13 +80,24 @@ def only_comic(name, folder, release, extensions):
     return found[0] if len(found) == 1 else None
 
 
+def _as_searched(name, series):
+    """``name`` as the search reads and records it: "DC-Series.2024.No.08.2025.COMIC" is "Series 08 (2025)"."""
+    return _release_title.normalize_title(name, series.get("ComicName"), series["ComicYear"])
+
+
+def name_of_job(folder, release):
+    """The name that the folder of the job must have: ``release``, or that of the copy Comicarr made of its torrent."""
+    name = os.path.basename(os.path.normpath(folder))
+    return name if is_torrent_copy(name) else release
+
+
 def nothing_against(path, release, series):
     """Whether the comic at ``path`` can be the ``release`` that was grabbed from ``series``."""
     asked = _read(release)
     key, number = _plain(asked["series_name"]), _number(asked["issue_number"])
     if not key or number is None:
         return False
-    stem = os.path.splitext(os.path.basename(path))[0].strip()
+    stem = _as_searched(os.path.splitext(os.path.basename(path))[0].strip(), series)
     return _name_agrees(stem, release, asked, key, number, series) and _tags_agree(path, key, number)
 
 

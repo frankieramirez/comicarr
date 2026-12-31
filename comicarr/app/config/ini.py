@@ -37,7 +37,7 @@ from pathlib import Path
 from comicarr.app.common import numbers as common_numbers
 from comicarr.app.common.library_roots import import_folder_overlap, protected_folders
 from comicarr.app.config.log_level import record_startup_argument, resolve_startup_log_level
-from comicarr.app.config.registry import REGISTRY, as_legacy_definitions
+from comicarr.app.config.registry import DEFAULT_IGNORED_SEARCH_WORDS, REGISTRY, as_legacy_definitions
 from comicarr.app.core import db, encrypted, lifecycle, logger, runtime
 from comicarr.app.library import directories
 from comicarr.app.search import provider_config, prowlarr
@@ -1978,7 +1978,7 @@ class Config(object):
                 except Exception:
                     logger.warn("unable to load ignored search words")
         else:
-            self.IGNORE_SEARCH_WORDS = [".exe", ".iso", "pdf-xpost", "pdf", "ebook"]
+            self.IGNORE_SEARCH_WORDS = list(DEFAULT_IGNORED_SEARCH_WORDS)
             config.set("General", "ignore_search_words", json.dumps(self.IGNORE_SEARCH_WORDS))
 
         logger.fdebug("[IGNORE_SEARCH_WORDS] Words to flag search result as invalid: %s" % (self.IGNORE_SEARCH_WORDS,))

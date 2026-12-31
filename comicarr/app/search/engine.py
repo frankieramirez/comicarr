@@ -996,9 +996,9 @@ def _search_init(
 
     unshared_from = None
     if findit["status"] is False:
-        # The number is the indexer's and may be old, so these come last instead of never.
+        # They come last instead of never: the indexer's number of seeders may be old, for one.
         for matches, info in evaluator.take_unshared():
-            logger.info("[%s] Nothing else found. Trying a torrent without seeders." % info["nzbprov"])
+            logger.info("[%s] Nothing else found. Trying a release that comes last." % info["nzbprov"])
             verification(matches, info)
             if info["foundc"]["status"] is True:
                 findit, unshared_from = info["foundc"], info["nzbprov"]
