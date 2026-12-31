@@ -98,7 +98,7 @@ place to look, not as a confirmed bug.
 | `snatched.Status` | Snatched, Downloaded, Post-Processed | An append-only log, not a mutable state: Status is part of the key. |
 | `failed.Status` | Failed, Stopped | Stopped marks a release whose download was stopped under Activity (`downloads/grabs.py`). Readers branch on Good, Retry and Retrysame, which nothing writes. |
 | `ddl_info.status` | Queued, Downloading, Completed, Failed, Manual Review | Compare-and-swap claims sit beside unguarded upserts on the same column. |
-| `importresults.Status` | Not Imported, Possible Duplicate, Imported, NULL | Possible Duplicate has no reader. Readers disagree on case sensitivity. |
+| `importresults.Status` | Not Imported, Possible Duplicate, Imported, NULL | Possible Duplicate is only read for the note in the pick panel. Readers disagree on case sensitivity. |
 | `jobhistory.status` | Waiting, Running, Paused, Error, Queued, Interrupted; also `DispatchState` values and worker heartbeat words | Three vocabularies share one column. See 5.3, scheduler. |
 | `upcoming.Status`, `oneoffhistory.Status`, `provider_searches.active`, `nzblog` row presence | small | None. |
 

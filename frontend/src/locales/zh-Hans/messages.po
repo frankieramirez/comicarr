@@ -402,6 +402,11 @@ msgstr "{0, plural, other {# 个系列的文件不在旧文件夹中。Comicarr 
 msgid "{0, plural, one {The series folder with your comics was found.} other {All # series folders with comics were found.}}"
 msgstr "{0, plural, other {已找到全部 # 个有漫画的系列文件夹。}}"
 
+#. placeholder {0}: panel.files.length
+#: src/lib/importPick.ts
+msgid "{0, plural, one {This issue already has another file, so this one was not imported on its own.} other {At least one of these issues already has another file, so nothing here was imported on its own.}}"
+msgstr "{0, plural, other {这些期刊中至少有一期已经有另一个文件，因此这里没有自动导入任何内容。}}"
+
 #: src/pages/WantedPage.tsx
 msgid "{accepted, plural, one {Search accepted — # wanted issue queued.} other {Search accepted — # wanted issues queued.}}"
 msgstr "{accepted, plural, other {搜索已接受 — # 期待获取刊物已加入队列。}}"
@@ -1367,8 +1372,8 @@ msgid "A different maintenance operation owns the write fence."
 msgstr "另一个维护操作持有写入锁。"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "A drop folder. Files you put here are matched and filed into your library. It cannot be inside, or contain, a library or download folder."
-msgstr "投放文件夹。放到这里的文件会被匹配并归档到你的库中。它不能位于库文件夹或下载文件夹之内，也不能包含它们。"
+msgid "A drop folder. Files you put here are matched to the series in your library. It cannot be inside, or contain, a library or download folder."
+msgstr "投放文件夹。放到这里的文件会与你书库中的系列匹配。它不能位于库文件夹或下载文件夹之内，也不能包含它们。"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "a file already exists at the destination"
@@ -2640,6 +2645,10 @@ msgstr "请选择 JPEG、PNG 或 WebP 图片。"
 msgid "Choose one result for this issue. Nothing downloads until you confirm."
 msgstr "为这一期选择一个结果。确认之前不会下载任何东西。"
 
+#: src/pages/SettingsPage.tsx
+msgid "Choose what happens to the files in the import folder."
+msgstr "请选择如何处理导入文件夹中的文件。"
+
 #: src/components/settings/GeneralTab.tsx
 msgid "Choose which content sources to enable. At least one must be active."
 msgstr "选择要启用的内容来源。至少要有一个处于启用状态。"
@@ -3819,6 +3828,10 @@ msgstr "例如 10"
 msgid "e.g., 500"
 msgstr "例如 500"
 
+#: src/components/settings/MediaManagementTab.tsx
+msgid "Each file goes into its series folder. Import file operation, below, decides whether it is moved, copied or linked."
+msgstr "每个文件都会放入其系列文件夹。下方的“导入文件操作”决定文件是移动、复制还是链接。"
+
 #: src/components/ai/ChatComposer.tsx
 msgid "Each image must be 10 MB or smaller."
 msgstr "每张图片不得超过 10 MB。"
@@ -4384,6 +4397,10 @@ msgstr "文件或文件夹名称"
 msgid "File Size Constraints"
 msgstr "文件大小限制"
 
+#: src/components/settings/MediaManagementTab.tsx
+msgid "File them into the library"
+msgstr "归档到书库"
+
 #: src/components/import/importColumns.tsx
 #: src/components/import/ImportPickPanel.tsx
 msgid "Files"
@@ -4396,6 +4413,10 @@ msgstr "已在书库中的文件"
 #: src/pages/ImportPage.tsx
 msgid "Files awaiting review"
 msgstr "等待审核的文件"
+
+#: src/pages/ImportPage.tsx
+msgid "Files Comicarr found but couldn't match on its own. Confirm a series to import them. The files stay where they are."
+msgstr "Comicarr 找到但无法自行匹配的文件。确认一个系列即可导入。文件会留在原处。"
 
 #: src/pages/ImportPage.tsx
 msgid "Files Comicarr found but couldn't place on its own. Confirm a series and they move into your library."
@@ -4808,8 +4829,8 @@ msgid "How files are handled during import and post-processing"
 msgstr "导入和后处理时如何处理文件"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "How Import Inbox files get into the library when Place imported files in the library is on. Same as downloads follows the post-processing file operation, so torrent users can keep downloads on copy and set imports to move. Softlink leaves the file in the import directory and links to it, so don't clear the import directory."
-msgstr "开启“将导入的文件放入书库”时，导入收件箱中的文件如何进入书库。“与下载相同”遵循后处理的文件操作，因此种子用户可以让下载保持复制，而导入设为移动。软链接会将文件留在导入目录并链接到它，因此不要清空导入目录。"
+msgid "How files from the import folder get into the library when they are filed there. Same as downloads follows the post-processing file operation, so torrent users can keep downloads on copy and set imports to move. Softlink leaves the file in the import directory and links to it, so don't clear the import directory."
+msgstr "导入文件夹中的文件归档到书库时如何进入书库。“与下载相同”遵循后处理的文件操作，因此种子用户可以让下载保持复制，而导入设为移动。软链接会将文件留在导入目录并链接到它，因此不要清空导入目录。"
 
 #: src/components/settings/SearchTab.tsx
 msgid "How long Comicarr waits before asking the same indexer again"
@@ -5378,6 +5399,10 @@ msgstr "最新上传"
 msgid "Launch Browser"
 msgstr "启动浏览器"
 
+#: src/components/settings/MediaManagementTab.tsx
+msgid "Leave them in the import folder"
+msgstr "留在导入文件夹"
+
 #: src/components/series/SeriesFolder.tsx
 msgid "Leave them where they are<0>They stay readable from their current folder.</0>"
 msgstr "保留在原处<0>它们仍可从当前文件夹读取。</0>"
@@ -5858,6 +5883,14 @@ msgstr "匹配所选"
 #: src/lib/wantedAnnotation.ts
 msgid "matched"
 msgstr "已匹配"
+
+#: src/components/import/ImportSourcesStrip.tsx
+msgid "Matched files are filed into the library."
+msgstr "匹配的文件会归档到书库。"
+
+#: src/components/import/ImportSourcesStrip.tsx
+msgid "Matched files stay here. They are not added to the library folder."
+msgstr "匹配的文件会留在这里，不会添加到库文件夹。"
 
 #: src/pages/SeriesDetailPage.tsx
 msgid "Matching"
@@ -7259,10 +7292,6 @@ msgstr "选择“全部”或清除筛选，即可查看整周。"
 msgid "Pixeldrain"
 msgstr "Pixeldrain"
 
-#: src/components/settings/MediaManagementTab.tsx
-msgid "Place imported files in the library"
-msgstr "将导入的文件放入书库"
-
 #: src/pages/LoginPage.tsx
 msgid "Please enter both username and password"
 msgstr "请输入用户名和密码"
@@ -7488,10 +7517,6 @@ msgstr "Pushbullet"
 #: src/components/settings/NotificationsTab.tsx
 msgid "Pushover"
 msgstr "Pushover"
-
-#: src/components/settings/MediaManagementTab.tsx
-msgid "Put Import Inbox files into the series folder. When off, they stay in the import directory and are marked Archived. Import file operation decides whether they are moved, copied, or linked."
-msgstr "将导入收件箱中的文件放入系列文件夹。关闭时，它们会留在导入目录并标记为已归档。“导入文件操作”决定文件是移动、复制还是链接。"
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "qBittorrent's default"
@@ -9804,6 +9829,10 @@ msgstr "文件显示为 {years}，但最接近的系列始于另一年。文件�
 msgid "The files name more than one year ({years}), so they may not be one series."
 msgstr "文件显示了不止一个年份（{years}），因此它们可能不属于同一系列。"
 
+#: src/components/settings/MediaManagementTab.tsx
+msgid "The files stay there and nothing is added to the library folder. Comic issues are marked Archived."
+msgstr "文件会留在那里，库文件夹不会添加任何内容。漫画期数会标记为已归档。"
+
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "The Folder Monitor checks these folders for finished downloads and imports them."
 msgstr "文件夹监控会检查这些文件夹中已完成的下载并导入它们。"
@@ -10975,6 +11004,10 @@ msgstr "新内容"
 msgid "What's New failed to load"
 msgstr "无法加载新内容"
 
+#: src/components/settings/MediaManagementTab.tsx
+msgid "When a file matches a series in your library"
+msgstr "当文件与你书库中的系列匹配时"
+
 #: src/components/settings/DdlMirrorOrder.tsx
 msgid "When a GetComics post offers several download links, Comicarr tries them in this order."
 msgstr "当 GetComics 帖子提供多个下载链接时，Comicarr 会按此顺序尝试。"
@@ -10986,6 +11019,10 @@ msgstr "开启后，Comicarr 会按计划自动检查新版本。关闭即可停
 #: src/components/settings/AboutTab.tsx
 msgid "When enabled, send a message through enabled notifiers when a new release is available. Uses enabled notifiers only; does not reuse snatch or grab flags."
 msgstr "开启后，有新版本可用时会通过已启用的通知器发送消息。仅使用已启用的通知器；不复用抓取相关的开关。"
+
+#: src/components/settings/MediaManagementTab.tsx
+msgid "When you choose to file them, files left in the import folder earlier are filed too."
+msgstr "如果选择归档，之前留在导入文件夹中的文件也会一并归档。"
 
 #: src/lib/setupSteps.ts
 msgid "Where Comicarr keeps your comics. New series folders go here."

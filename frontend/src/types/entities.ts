@@ -622,6 +622,7 @@ export interface ImportCandidate {
 
 /** Why a review group stopped for a person instead of importing itself. */
 export type ImportPickReason =
+  | "duplicate"
   | "remembered"
   | "no_match"
   | "tied"

@@ -140,6 +140,9 @@ describe("importPick helpers", () => {
     expect(pickNote(panel())).toBe(
       "Two series in your library share this title, so this one needs a check. Comicarr's pick is selected; your choice is remembered for future files from this folder.",
     );
+    expect(pickNote(panel({ reason: "duplicate", remembers: false }))).toMatch(
+      /^(This issue|At least one of these issues) already has another file, so /,
+    );
     expect(
       pickNote(panel({ reason: "below_bar", remembers: false, tied: 1 })),
     ).toBe(

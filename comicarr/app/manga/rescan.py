@@ -293,12 +293,12 @@ def _without_files_of_others(series, folder, paths):
     return [path for path in paths if belongs(path)]
 
 
-def rescan_manga_series(series, *, directory=None):
-    """Walk the series folder and rematch files with the manga parser."""
+def rescan_manga_series(series, *, directory=None, files=None):
+    """Walk the series folder, or take only ``files``, and rematch them with the manga parser."""
     folder = directory or (series or {}).get("ComicLocation")
     comic_id = (series or {}).get("ComicID")
     logger.info("[MANGA-RESCAN] Checking files for %s in %s" % ((series or {}).get("ComicName"), folder))
-    paths = list_manga_files(folder)
+    paths = list_manga_files(folder) if files is None else sorted(files)
     if not comic_id:
         return 0
     paths = _without_files_of_others(series, folder, paths)

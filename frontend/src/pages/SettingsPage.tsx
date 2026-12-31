@@ -141,6 +141,7 @@ export default function SettingsPage() {
   const [formData, setFormData] = useState<SettingsFormData>({});
   const [originalData, setOriginalData] = useState<SettingsFormData>({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [importedFilesChosen, setImportedFilesChosen] = useState(false);
   const [regeneratedApiKey, setRegeneratedApiKey] = useState<string | null>(
     null,
   );
@@ -207,11 +208,20 @@ export default function SettingsPage() {
     return () => window.removeEventListener("beforeunload", warnBeforeUnload);
   }, [providerDirty, isDirty]);
 
+  // A new import folder asks what to do with its files. The setting is off by
+  // default, and a drop folder that files nothing surprises people.
+  const askImportedFiles =
+    Boolean(formData.import_dir?.trim()) &&
+    !config?.import_dir &&
+    !config?.imp_move &&
+    !importedFilesChosen;
+
   const handleChange = <K extends keyof WritableConfig>(
     key: K,
     value: NonNullable<WritableConfig[K]>,
   ) => {
     setFormData((prev) => ({ ...prev, [key]: value }));
+    if (key === "imp_move") setImportedFilesChosen(true);
     setFieldErrors((prev) => {
       if (!(key in prev)) return prev;
       const { [key as string]: _cleared, ...rest } = prev;
@@ -245,6 +255,9 @@ export default function SettingsPage() {
       parseInt(String(minsize)) >= parseInt(String(maxsize))
     ) {
       errors.minsize = t`Minimum size must be less than maximum size`;
+    }
+    if (askImportedFiles) {
+      errors.imp_move = t`Choose what happens to the files in the import folder.`;
     }
     const sabSelected =
       Number(data.nzb_downloader ?? config?.nzb_downloader ?? 3) === 0;
@@ -340,6 +353,7 @@ export default function SettingsPage() {
 
   const handleCancel = () => {
     setFormData(originalData);
+    setImportedFilesChosen(false);
     setFieldErrors({});
     addToast({
       type: "info",
@@ -470,7 +484,12 @@ export default function SettingsPage() {
             )}
             {section === "acquisition" && <AcquisitionHealthTab />}
             {section === "media" && <MovedLibraryNotice place="settings" />}
-            {section === "media" && <MediaManagementTab {...tabProps} />}
+            {section === "media" && (
+              <MediaManagementTab
+                {...tabProps}
+                askImportedFiles={askImportedFiles}
+              />
+            )}
             {section === "notifications" && <NotificationsTab {...tabProps} />}
             {section === "clients" && <DownloadClientsTab {...tabProps} />}
             {section === "ai" && <AiTab {...tabProps} />}

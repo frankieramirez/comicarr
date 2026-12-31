@@ -67,6 +67,29 @@ function libraryImport(overrides: Record<string, unknown> = {}) {
 }
 
 describe("ImportPage", () => {
+  it.each([
+    [true, "Matched files are filed into the library."],
+    [
+      false,
+      "Matched files stay here. They are not added to the library folder.",
+    ],
+  ])(
+    "says where the files of the inbox end up (imp_move %s)",
+    async (imp_move, note) => {
+      server.use(
+        http.get("/api/config", () =>
+          HttpResponse.json({ import_dir: "/imports", imp_move }),
+        ),
+      );
+      render(<ImportPage />);
+
+      expect(await screen.findByText(note)).toBeTruthy();
+      expect(Boolean(screen.queryByText(/The files stay where they are/))).toBe(
+        !imp_move,
+      );
+    },
+  );
+
   it("says after Scan now that files are still being copied", async () => {
     server.use(
       http.get("/api/config", () =>

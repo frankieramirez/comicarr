@@ -15,12 +15,11 @@ import os
 import shutil
 import tempfile
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 
 from comicarr.app.common import placement
-from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.core import logger, runtime
 from comicarr.app.core.context import AppContext
 from comicarr.app.imports import queries as import_queries
@@ -311,19 +310,20 @@ def _move_and_rescan(move_plan, series_id: str, config):
     return placed
 
 
+def _by_directory(paths: Iterable[str]) -> dict[str, list[str]]:
+    directories: dict[str, list[str]] = {}
+    for path in map(os.path.abspath, paths):
+        directories.setdefault(os.path.dirname(path), []).append(path)
+    return directories
+
+
 def _archive_and_rescan(rows: Sequence[dict], series_id: str) -> None:
     from comicarr.app.series import rescan as series_rescan
 
-    archive_directories = []
-    for row in rows:
-        archive_directory = os.path.abspath(os.path.dirname(row["ComicLocation"]))
-        if archive_directory not in archive_directories:
-            archive_directories.append(archive_directory)
-
     try:
-        for archive_directory in archive_directories:
-            logger.fdebug("[IMPORT-MATCH] Archiving import directory in place: %s" % archive_directory)
-            series_rescan.rescan_series(series_id, archive=archive_directory)
+        for directory, files in _by_directory(row["ComicLocation"] for row in rows).items():
+            logger.fdebug("[IMPORT-MATCH] Archiving %d file(s) in place: %s" % (len(files), directory))
+            series_rescan.rescan_series(series_id, archive=directory, files=files)
         series_rescan.rescan_series(series_id)
     except Exception as e:
         raise _fail("Failed to rescan imported series %s: %s" % (series_id, e), phase="rescan") from e
@@ -408,7 +408,7 @@ def _tag_imported_files(pending: _PendingTagging) -> None:
     series_id = pending.series_id
     placed_by_source = {source_path: result.destination for source_path, result in pending.placed}
     renamed = False
-    archive_directories = []
+    archived_in_place = []
     for row in pending.rows:
         issue_id = row.get("_ResolvedIssueID")
         source_path = row["ComicLocation"]
@@ -452,10 +452,8 @@ def _tag_imported_files(pending: _PendingTagging) -> None:
             renamed = True
             if source_path not in placed_by_source:
                 # Archived in place: the series rescan only sees files outside
-                # the series folder when given their directory.
-                archive_directory = os.path.abspath(os.path.dirname(installed))
-                if archive_directory not in archive_directories:
-                    archive_directories.append(archive_directory)
+                # the series folder when given their path.
+                archived_in_place.append(installed)
             logger.info(
                 "[IMPORT-MATCH] Wrote metadata: %s -> %s" % (os.path.basename(filepath), os.path.basename(installed))
             )
@@ -467,8 +465,8 @@ def _tag_imported_files(pending: _PendingTagging) -> None:
     try:
         from comicarr.app.series import rescan as series_rescan
 
-        for archive_directory in archive_directories:
-            series_rescan.rescan_series(series_id, archive=archive_directory)
+        for directory, files in _by_directory(archived_in_place).items():
+            series_rescan.rescan_series(series_id, archive=directory, files=files)
         series_rescan.rescan_series(series_id)
     except Exception as e:
         logger.warn("[IMPORT-MATCH] Rescan after metatag rename failed for %s: %s" % (series_id, e))
@@ -513,6 +511,8 @@ def _finalize_locked(
                 % (effective_name, ", ".join(unresolved)),
                 phase="issues",
             )
+    config = getattr(ctx, "config", None) or runtime.current().config
+    move_enabled = bool(getattr(config, "IMP_MOVE", False))
     if match_source == "inbox-auto":
         for row in rows:
             issue_id = row.get("_ResolvedIssueID")
@@ -526,11 +526,13 @@ def _finalize_locked(
                 if not location or location == "None":
                     continue
                 existing_path = location if os.path.isabs(location) else os.path.join(target_directory or "", location)
-                if os.path.isfile(existing_path) and not os.path.samefile(existing_path, row["ComicLocation"]):
-                    raise ImportDuplicateError("Possible duplicate: issue already has a file: %s" % existing_path)
+                paths = [existing_path]
+                if not move_enabled and not os.path.isfile(existing_path):
+                    paths = import_queries.get_imported_in_place(series_id, location)
+                for path in paths:
+                    if os.path.isfile(path) and not os.path.samefile(path, row["ComicLocation"]):
+                        raise ImportDuplicateError("Possible duplicate: issue already has a file: %s" % path)
     _ensure_target_directory(target_directory)
-    config = getattr(ctx, "config", None) or runtime.current().config
-    move_enabled = bool(getattr(config, "IMP_MOVE", False))
     moved_files = []
     if move_enabled:
         move_plan = _build_move_plan(rows, series_id, effective_name, target_directory, config)
@@ -538,20 +540,6 @@ def _finalize_locked(
         moved = len(rows)
         archived = 0
     else:
-        if match_source == "inbox-auto":
-            from comicarr.app.imports.scanutil import COMIC_EXTENSIONS
-
-            selected_paths = {os.path.abspath(row["ComicLocation"]) for row in rows}
-            directories = {os.path.dirname(path) for path in selected_paths}
-            for directory in directories:
-                for root, subfolders, filenames in os.walk(directory):
-                    subfolders[:] = without_torrent_copies(subfolders)
-                    for filename in filenames:
-                        path = os.path.abspath(os.path.join(root, filename))
-                        if filename.lower().endswith(COMIC_EXTENSIONS) and path not in selected_paths:
-                            raise ImportDuplicateError(
-                                "Possible duplicate: archive rescan would consume an unselected file: %s" % path
-                            )
         _archive_and_rescan(rows, series_id)
         moved = 0
         archived = len(rows)
@@ -564,6 +552,7 @@ def _finalize_locked(
             effective_name,
             match_source=match_source,
             match_confidence=match_confidence,
+            in_place=not move_enabled,
         )
     except Exception as e:
         rollback_errors = _rollback_moves(moved_files, series_id, reconcile=True) if move_enabled else []

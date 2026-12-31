@@ -402,6 +402,11 @@ msgstr "{0, plural, one {ملفات سلسلة واحدة ليست في المج
 msgid "{0, plural, one {The series folder with your comics was found.} other {All # series folders with comics were found.}}"
 msgstr "{0, plural, one {تم العثور على مجلد السلسلة الذي يحوي قصصك المصورة.} other {تم العثور على كل مجلدات السلاسل التي تحوي قصصًا مصورة، وعددها #.}}"
 
+#. placeholder {0}: panel.files.length
+#: src/lib/importPick.ts
+msgid "{0, plural, one {This issue already has another file, so this one was not imported on its own.} other {At least one of these issues already has another file, so nothing here was imported on its own.}}"
+msgstr "{0, plural, zero {أحد هذه الأعداد على الأقل لديه ملف آخر بالفعل، لذلك لم يُستورد شيء هنا تلقائيًا.} one {لهذا العدد ملف آخر بالفعل، لذلك لم يُستورد هذا الملف تلقائيًا.} two {أحد هذين العددين على الأقل لديه ملف آخر بالفعل، لذلك لم يُستورد شيء هنا تلقائيًا.} few {أحد هذه الأعداد على الأقل لديه ملف آخر بالفعل، لذلك لم يُستورد شيء هنا تلقائيًا.} many {أحد هذه الأعداد على الأقل لديه ملف آخر بالفعل، لذلك لم يُستورد شيء هنا تلقائيًا.} other {أحد هذه الأعداد على الأقل لديه ملف آخر بالفعل، لذلك لم يُستورد شيء هنا تلقائيًا.}}"
+
 #: src/pages/WantedPage.tsx
 msgid "{accepted, plural, one {Search accepted — # wanted issue queued.} other {Search accepted — # wanted issues queued.}}"
 msgstr "{accepted, plural, one {تم قبول البحث — أُضيف عدد واحد مطلوب إلى قائمة الانتظار.} two {تم قبول البحث — أُضيف عددان مطلوب إلى قائمة الانتظار.} few {تم قبول البحث — أُضيف # أعداد مطلوب إلى قائمة الانتظار.} many {تم قبول البحث — أُضيف # عددًا مطلوب إلى قائمة الانتظار.} other {تم قبول البحث — أُضيف # عدد مطلوب إلى قائمة الانتظار.}}"
@@ -1367,8 +1372,8 @@ msgid "A different maintenance operation owns the write fence."
 msgstr "عملية صيانة أخرى تملك قفل الكتابة."
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "A drop folder. Files you put here are matched and filed into your library. It cannot be inside, or contain, a library or download folder."
-msgstr "مجلد إسقاط. تُطابَق الملفات التي تضعها هنا وتُحفظ في مكتبتك. لا يمكن أن يكون داخل مجلد مكتبة أو تنزيلات، ولا أن يحتوي على أحدهما."
+msgid "A drop folder. Files you put here are matched to the series in your library. It cannot be inside, or contain, a library or download folder."
+msgstr "مجلد إسقاط. تُطابَق الملفات التي تضعها هنا مع السلاسل في مكتبتك. لا يمكن أن يكون داخل مجلد مكتبة أو تنزيلات، ولا أن يحتوي على أحدهما."
 
 #: src/components/activity/timeline/sentences.ts
 msgid "a file already exists at the destination"
@@ -2640,6 +2645,10 @@ msgstr "اختر صور JPEG أو PNG أو WebP."
 msgid "Choose one result for this issue. Nothing downloads until you confirm."
 msgstr "اختر نتيجة واحدة لهذا العدد. لن يُنزَّل شيء حتى تؤكد."
 
+#: src/pages/SettingsPage.tsx
+msgid "Choose what happens to the files in the import folder."
+msgstr "اختر ما يحدث للملفات في مجلد الاستيراد."
+
 #: src/components/settings/GeneralTab.tsx
 msgid "Choose which content sources to enable. At least one must be active."
 msgstr "اختر مصادر المحتوى التي تريد تفعيلها. يجب أن يكون واحد منها على الأقل نشطًا."
@@ -3819,6 +3828,10 @@ msgstr "مثال: 10"
 msgid "e.g., 500"
 msgstr "مثال: 500"
 
+#: src/components/settings/MediaManagementTab.tsx
+msgid "Each file goes into its series folder. Import file operation, below, decides whether it is moved, copied or linked."
+msgstr "يذهب كل ملف إلى مجلد سلسلته. «عملية ملفات الاستيراد» أدناه تحدد ما إذا كان يُنقل أو يُنسخ أو يُربط."
+
 #: src/components/ai/ChatComposer.tsx
 msgid "Each image must be 10 MB or smaller."
 msgstr "يجب ألا يتجاوز حجم كل صورة 10 م.ب."
@@ -4384,6 +4397,10 @@ msgstr "اسم الملف أو المجلد"
 msgid "File Size Constraints"
 msgstr "قيود حجم الملف"
 
+#: src/components/settings/MediaManagementTab.tsx
+msgid "File them into the library"
+msgstr "حفظها في المكتبة"
+
 #: src/components/import/importColumns.tsx
 #: src/components/import/ImportPickPanel.tsx
 msgid "Files"
@@ -4396,6 +4413,10 @@ msgstr "ملفات موجودة بالفعل في المكتبة"
 #: src/pages/ImportPage.tsx
 msgid "Files awaiting review"
 msgstr "ملفات بانتظار المراجعة"
+
+#: src/pages/ImportPage.tsx
+msgid "Files Comicarr found but couldn't match on its own. Confirm a series to import them. The files stay where they are."
+msgstr "ملفات وجدها Comicarr لكنه لم يستطع مطابقتها بنفسه. أكّد سلسلة لاستيرادها. تبقى الملفات في مكانها."
 
 #: src/pages/ImportPage.tsx
 msgid "Files Comicarr found but couldn't place on its own. Confirm a series and they move into your library."
@@ -4808,8 +4829,8 @@ msgid "How files are handled during import and post-processing"
 msgstr "كيفية التعامل مع الملفات أثناء الاستيراد والمعالجة اللاحقة"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "How Import Inbox files get into the library when Place imported files in the library is on. Same as downloads follows the post-processing file operation, so torrent users can keep downloads on copy and set imports to move. Softlink leaves the file in the import directory and links to it, so don't clear the import directory."
-msgstr "كيف تدخل ملفات صندوق وارد الاستيراد إلى المكتبة عند تفعيل «وضع الملفات المستوردة في المكتبة». «مثل التنزيلات» يتبع عملية ملفات المعالجة اللاحقة، فيمكن لمستخدمي التورنت إبقاء التنزيلات على النسخ وضبط الاستيراد على النقل. الرابط الرمزي يترك الملف في مجلد الاستيراد ويربط إليه، فلا تُفرغ مجلد الاستيراد."
+msgid "How files from the import folder get into the library when they are filed there. Same as downloads follows the post-processing file operation, so torrent users can keep downloads on copy and set imports to move. Softlink leaves the file in the import directory and links to it, so don't clear the import directory."
+msgstr "كيف تدخل ملفات مجلد الاستيراد إلى المكتبة عند حفظها فيها. «مثل التنزيلات» يتبع عملية ملفات المعالجة اللاحقة، فيمكن لمستخدمي التورنت إبقاء التنزيلات على النسخ وضبط الاستيراد على النقل. الرابط الرمزي يترك الملف في مجلد الاستيراد ويربط إليه، فلا تُفرغ مجلد الاستيراد."
 
 #: src/components/settings/SearchTab.tsx
 msgid "How long Comicarr waits before asking the same indexer again"
@@ -5378,6 +5399,10 @@ msgstr "أحدث رفع"
 msgid "Launch Browser"
 msgstr "تشغيل المتصفح"
 
+#: src/components/settings/MediaManagementTab.tsx
+msgid "Leave them in the import folder"
+msgstr "تركها في مجلد الاستيراد"
+
 #: src/components/series/SeriesFolder.tsx
 msgid "Leave them where they are<0>They stay readable from their current folder.</0>"
 msgstr "اتركها في مكانها<0>تبقى قابلة للقراءة من مجلدها الحالي.</0>"
@@ -5858,6 +5883,14 @@ msgstr "مطابقة المحدد"
 #: src/lib/wantedAnnotation.ts
 msgid "matched"
 msgstr "متطابق"
+
+#: src/components/import/ImportSourcesStrip.tsx
+msgid "Matched files are filed into the library."
+msgstr "تُحفظ الملفات المطابقة في المكتبة."
+
+#: src/components/import/ImportSourcesStrip.tsx
+msgid "Matched files stay here. They are not added to the library folder."
+msgstr "تبقى الملفات المطابقة هنا، ولا تُضاف إلى مجلد المكتبة."
 
 #: src/pages/SeriesDetailPage.tsx
 msgid "Matching"
@@ -7259,10 +7292,6 @@ msgstr "اختر «الكل» أو امسح عامل التصفية لرؤية �
 msgid "Pixeldrain"
 msgstr "Pixeldrain"
 
-#: src/components/settings/MediaManagementTab.tsx
-msgid "Place imported files in the library"
-msgstr "وضع الملفات المستوردة في المكتبة"
-
 #: src/pages/LoginPage.tsx
 msgid "Please enter both username and password"
 msgstr "يُرجى إدخال اسم المستخدم وكلمة المرور"
@@ -7488,10 +7517,6 @@ msgstr "Pushbullet"
 #: src/components/settings/NotificationsTab.tsx
 msgid "Pushover"
 msgstr "Pushover"
-
-#: src/components/settings/MediaManagementTab.tsx
-msgid "Put Import Inbox files into the series folder. When off, they stay in the import directory and are marked Archived. Import file operation decides whether they are moved, copied, or linked."
-msgstr "ضع ملفات صندوق وارد الاستيراد في مجلد السلسلة. عند إيقافه تبقى في مجلد الاستيراد وتُوسم كمؤرشفة. «عملية ملفات الاستيراد» تحدد ما إذا كانت تُنقل أو تُنسخ أو تُربط."
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "qBittorrent's default"
@@ -9804,6 +9829,10 @@ msgstr "تذكر الملفات {years}، لكن أقرب سلسلة بدأت ف
 msgid "The files name more than one year ({years}), so they may not be one series."
 msgstr "تذكر الملفات أكثر من سنة ({years})، لذا قد لا تكون سلسلة واحدة."
 
+#: src/components/settings/MediaManagementTab.tsx
+msgid "The files stay there and nothing is added to the library folder. Comic issues are marked Archived."
+msgstr "تبقى الملفات هناك ولا يُضاف شيء إلى مجلد المكتبة. تُوسم أعداد القصص المصورة كمؤرشفة."
+
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "The Folder Monitor checks these folders for finished downloads and imports them."
 msgstr "يفحص مراقب المجلدات هذه المجلدات بحثًا عن التنزيلات المكتملة ويستوردها."
@@ -10975,6 +11004,10 @@ msgstr "ما الجديد"
 msgid "What's New failed to load"
 msgstr "تعذّر تحميل «ما الجديد»"
 
+#: src/components/settings/MediaManagementTab.tsx
+msgid "When a file matches a series in your library"
+msgstr "عندما يطابق ملف سلسلة في مكتبتك"
+
 #: src/components/settings/DdlMirrorOrder.tsx
 msgid "When a GetComics post offers several download links, Comicarr tries them in this order."
 msgstr "عندما يوفّر منشور GetComics عدة روابط تنزيل، يجرّبها Comicarr بهذا الترتيب."
@@ -10986,6 +11019,10 @@ msgstr "عند التفعيل، يتحقق Comicarr تلقائيًا من الإ
 #: src/components/settings/AboutTab.tsx
 msgid "When enabled, send a message through enabled notifiers when a new release is available. Uses enabled notifiers only; does not reuse snatch or grab flags."
 msgstr "عند التفعيل، تُرسَل رسالة عبر المُبلِّغات المفعّلة عند توفر إصدار جديد. يستخدم المُبلِّغات المفعّلة فقط؛ ولا يعيد استخدام خيارات الخطف أو الالتقاط."
+
+#: src/components/settings/MediaManagementTab.tsx
+msgid "When you choose to file them, files left in the import folder earlier are filed too."
+msgstr "عند اختيار حفظها في المكتبة، تُحفظ فيها أيضًا الملفات التي بقيت سابقًا في مجلد الاستيراد."
 
 #: src/lib/setupSteps.ts
 msgid "Where Comicarr keeps your comics. New series folders go here."

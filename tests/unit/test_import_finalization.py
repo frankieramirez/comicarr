@@ -177,7 +177,7 @@ def test_move_mode_finalizes_through_one_interface(tmp_path):
     assert (target_directory / source.name).read_text() == "chapter"
     force_rescan.assert_called_once_with("mal-123")
     mark_imported.assert_called_once_with(
-        [("imp-1", "mal-123-ch1")], "mal-123", "Berserk", match_source="manual", match_confidence=100
+        [("imp-1", "mal-123-ch1")], "mal-123", "Berserk", match_source="manual", match_confidence=100, in_place=False
     )
     assert events == ["rescan", "commit"]
 
@@ -243,6 +243,7 @@ def test_issue_ids_resolve_per_record_with_fallback(tmp_path):
         "Berserk",
         match_source="manual",
         match_confidence=100,
+        in_place=True,
     )
 
 
@@ -560,7 +561,7 @@ def test_archive_mode_deduplicates_directories_and_is_retryable_after_commit_fai
     assert exc_info.value.rollback_failed is False
     assert first.exists() and second.exists()
     assert force_rescan.call_args_list == [
-        call("mal-123", archive=str(source_directory)),
+        call("mal-123", archive=str(source_directory), files=[str(first), str(second)]),
         call("mal-123"),
     ]
 
@@ -1008,7 +1009,10 @@ class TestImportFileOptsIndependentOfFileOpts:
         assert result.moved == 0
         assert source.read_text() == "chapter"
         assert list(target_directory.iterdir()) == []
-        assert force_rescan.call_args_list == [call("mal-123", archive=str(source.parent)), call("mal-123")]
+        assert force_rescan.call_args_list == [
+            call("mal-123", archive=str(source.parent), files=[str(source)]),
+            call("mal-123"),
+        ]
 
 
 class TestWriteMetadataOnImport:
@@ -1299,7 +1303,10 @@ class TestWriteMetadataOnImport:
         assert (source.parent / "issue 1.cbz").read_bytes() == b"cbz"
         assert not source.exists()
         # Import archive + series rescan, then the same pair again for the .cbz.
-        assert force_rescan.call_args_list[-2:] == [call("cv-100", archive=inbox), call("cv-100")]
+        assert force_rescan.call_args_list[-2:] == [
+            call("cv-100", archive=inbox, files=[os.path.join(inbox, "issue 1.cbz")]),
+            call("cv-100"),
+        ]
 
     def test_cbr_to_cbz_never_overwrites_an_existing_cbz(self, tmp_path):
         source = tmp_path / "inbox" / "issue 1.cbr"
@@ -1522,6 +1529,170 @@ def test_auto_archive_rescan_consumes_only_selected_files(tmp_path, unselected):
     assert issue1["Location"] == str(old)
     assert old.read_bytes() == b"original"
     assert incoming2.read_bytes() == b"new two"
-    assert result == {"auto_imported": 0 if unselected else 1, "queued_for_review": 1 if unselected else 0}
-    assert pending["Status"] == ("Possible Duplicate" if unselected else "Imported")
+    assert result == {"auto_imported": 1, "queued_for_review": 0}
+    assert pending["Status"] == "Imported"
     engine.dispose()
+
+
+@pytest.fixture
+def drop_folder(tmp_path, monkeypatch, files_have_settled):
+    """An import folder whose files are imported in place, with a library of three comics and two manga."""
+    from comicarr.app.core import db
+    from comicarr.app.core.tables import comics, issues, metadata
+    from comicarr.app.imports import importinbox
+
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    config = SimpleNamespace(
+        IMPORT_DIR=str(inbox),
+        AUTO_IMPORT_ENABLED=True,
+        AUTO_IMPORT_CONFIDENCE=80,
+        IMP_MOVE=False,
+        IMP_METADATA=False,
+        ANNUALS_ON=False,
+        MULTIPLE_DEST_DIRS=None,
+        DUPECONSTRAINT="filesize",
+        IGNORE_HAVETOTAL=False,
+        IGNORE_TOTAL=False,
+        SNATCHED_HAVETOTAL=False,
+        ENFORCE_PERMS=False,
+        AUTOWANT_ALL=False,
+        IGNORE_SEARCH_WORDS=[],
+        ENABLE_TORRENTS=False,
+    )
+    monkeypatch.setattr(runtime.current(), "data_dir", str(tmp_path))
+    monkeypatch.setattr(runtime.current(), "config", config)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    db.shutdown_engine()
+    metadata.create_all(db.get_engine())
+    names = {
+        "1": "Harbor Lights",
+        "2": "Copper Moon",
+        "3": "Glass Orchard",
+        "md-1": "Night Garden",
+        "md-2": "Paper Moon",
+    }
+    with db.get_engine().begin() as conn:
+        for comic_id, name in names.items():
+            folder = tmp_path / "library" / name
+            folder.mkdir(parents=True)
+            manga = comic_id.startswith("md-")
+            conn.execute(
+                comics.insert(),
+                dict(
+                    ComicID=comic_id,
+                    ComicName=name,
+                    ComicSortName=name,
+                    ComicPublisher="P",
+                    ComicYear="2026",
+                    ComicLocation=str(folder),
+                    Type="Print",
+                    Status="Active",
+                    ContentType="manga" if manga else "comic",
+                ),
+            )
+            for number in range(1, 6):
+                conn.execute(
+                    issues.insert(),
+                    dict(
+                        IssueID="%s-%d" % (comic_id, number),
+                        ComicID=comic_id,
+                        Issue_Number=str(number),
+                        ChapterNumber=str(number) if manga else None,
+                        Int_IssueNumber=number * 1000,
+                        IssueDate="2026-01-01",
+                        Status="Skipped",
+                    ),
+                )
+
+    def owned():
+        rows = db.select_all(select(issues).where(issues.c.Location.is_not(None)))
+        return {row["IssueID"]: (row["Status"], row["Location"]) for row in rows}
+
+    def waiting():
+        rows = db.select_all(select(importresults).where(importresults.c.Status != "Imported"))
+        return {row["ComicFilename"]: row["Status"] for row in rows}
+
+    yield SimpleNamespace(path=inbox, scan=importinbox.inboxScan, owned=owned, waiting=waiting, config=config)
+    db.shutdown_engine()
+
+
+def _comic(folder, name, content=b"x"):
+    path = folder / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(content)
+    return path
+
+
+@pytest.mark.parametrize("one_at_a_time", [True, False])
+def test_loose_files_of_several_series_are_all_imported_in_place(drop_folder, one_at_a_time):
+    names = [
+        "%s %s (2026).cbz" % (name, number) for name in ("Harbor Lights", "Copper Moon") for number in ("001", "002")
+    ]
+    for name in names:
+        _comic(drop_folder.path, name)
+        if one_at_a_time:
+            drop_folder.scan()
+    drop_folder.scan()
+
+    assert drop_folder.waiting() == {}
+    assert drop_folder.owned() == {
+        "1-1": ("Archived", names[0]),
+        "1-2": ("Archived", names[1]),
+        "2-1": ("Archived", names[2]),
+        "2-2": ("Archived", names[3]),
+    }
+    assert sorted(path.name for path in drop_folder.path.iterdir()) == sorted(names)
+
+
+@pytest.mark.parametrize("folder", [".", "Harbor Lights (2026)"])
+def test_a_second_copy_beside_an_issue_imported_in_place_waits_for_a_person(drop_folder, folder):
+    first = _comic(drop_folder.path, "Harbor Lights 001 (2026).cbz")
+    drop_folder.scan()
+    second = _comic(drop_folder.path / folder, "Harbor Lights 001 (2026) (c2c).cbz", b"a longer file")
+    drop_folder.scan()
+
+    assert drop_folder.owned() == {"1-1": ("Archived", first.name)}
+    assert drop_folder.waiting() == {second.name: "Possible Duplicate"}
+
+    first.unlink()
+    drop_folder.scan()
+
+    assert drop_folder.owned() == {"1-1": ("Archived", second.name)}
+    assert drop_folder.waiting() == {}
+
+
+@pytest.mark.parametrize("by_hand", [True, False])
+def test_manga_imported_in_place_does_not_take_the_chapters_of_its_neighbours(drop_folder, by_hand):
+    from comicarr.app.imports import candidates
+
+    _comic(drop_folder.path, "Night Garden c001.cbz")
+    _comic(drop_folder.path, "Paper Moon c003.cbz")
+    drop_folder.config.AUTO_IMPORT_ENABLED = not by_hand
+    drop_folder.scan()
+    if by_hand:
+        assert candidates.import_confident(SimpleNamespace(config=drop_folder.config))["imported"] == 2
+
+    assert drop_folder.owned() == {
+        "md-1-1": ("Downloaded", "Night Garden c001.cbz"),
+        "md-2-3": ("Downloaded", "Paper Moon c003.cbz"),
+    }
+
+
+def test_an_ignored_file_is_not_imported_by_a_later_scan(drop_folder):
+    from comicarr.app.imports import importinbox
+    from comicarr.app.series import queries as series_queries
+
+    ignored = _comic(drop_folder.path, "Harbor Lights 001 (2026).cbz")
+    drop_folder.config.AUTO_IMPORT_ENABLED = False
+    drop_folder.scan()
+    series_queries.ignore_import(importinbox._filepath_to_impid(str(ignored)))
+    drop_folder.config.AUTO_IMPORT_ENABLED = True
+    drop_folder.scan()
+
+    assert drop_folder.owned() == {}
+
+    series_queries.ignore_import(importinbox._filepath_to_impid(str(ignored)), ignore=False)
+    drop_folder.scan()
+
+    assert drop_folder.owned() == {"1-1": ("Archived", ignored.name)}
