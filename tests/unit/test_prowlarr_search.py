@@ -190,6 +190,8 @@ def test_usenet_results_are_kept_only_for_the_usenet_side():
     assert [entry["title"] for entry in entries] == ["Example Series 002 (2024) (digital)"]
     assert entries[0]["link"].startswith("http://prowlarr.test:9696/7/download?")
     assert entries[0]["length"] == "41943040"
+    # Prowlarr's date is the day of the post, which decides about posts of older comics.
+    assert entries[0]["newznab"] == {"usenetdate": entries[0]["pubdate"]}
     torrents = prowlarr.entries_from_response(json.dumps(USENET_RESULTS), prowlarr.TORRENT)
     assert [entry["title"] for entry in torrents] == ["Example Series 002 (2024) (torrent)"]
 

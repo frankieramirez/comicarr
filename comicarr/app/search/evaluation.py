@@ -97,6 +97,7 @@ class ReleaseCandidateEvaluation:
     exception: Exception | None = field(default=None, repr=False)
     reconstruction_hint: dict | None = field(default=None, repr=False)
     satisfies: list | None = None
+    posted_to_usenet: str | None = field(default=None, repr=False)
 
     def as_dict(self):
         payload = {"candidate": dict(self.candidate), "verdict": dict(self.verdict)}
@@ -190,12 +191,30 @@ _OLD_POST_DAYS = 3500
 _COMIC_EBOOK, _MAY_BE_OLD, _OTHER_LANGUAGE, _HARDLY = 1, 2, 4, 8
 
 
+def posts_may_be_old(info):
+    """Whether the issue came out so long ago that not every Usenet server still has the posts of that time."""
+    came_out = [str(info[key])[:10] for key in ("StoreDate", "IssueDate") if str(info.get(key) or "0")[0] != "0"]
+    old = (datetime.date.today() - datetime.timedelta(days=_OLD_POST_DAYS)).isoformat()
+    return bool(came_out) and min(came_out) < old
+
+
+def _posted_lately(posted):
+    """Whether ``posted``, the day a release came to Usenet, is known and not long ago."""
+    try:
+        return email.utils.parsedate_to_datetime(posted).date() > datetime.date.today() - datetime.timedelta(
+            days=_OLD_POST_DAYS
+        )
+    except (TypeError, ValueError):
+        return False
+
+
 def _comes_last(match, info):
     """0, or how late a release comes that may well not arrive.
 
     Nobody shares it, or the person's Usenet server may not reach back to it. The
-    date of a post does not settle that: a Usenet indexer may give the day it
-    listed the post, years later. Only the issue tells how old it can be.
+    usual date of a post does not settle that: a Usenet indexer may give the day it
+    listed the post, years later. If it does not name the day of the post as well,
+    only the issue tells how old it can be.
     """
     if info.get("RSS") == "yes":
         return 0
@@ -207,9 +226,7 @@ def _comes_last(match, info):
         return 0
     if not prowlarr.within_retention([{"pubdate": match.candidate["published_at"]}], _OLD_POST_DAYS):
         return _HARDLY
-    came_out = [str(info[key])[:10] for key in ("StoreDate", "IssueDate") if str(info.get(key) or "0")[0] != "0"]
-    old = (datetime.date.today() - datetime.timedelta(days=_OLD_POST_DAYS)).isoformat()
-    return _MAY_BE_OLD if came_out and min(came_out) < old else 0
+    return _MAY_BE_OLD if posts_may_be_old(info) and not _posted_lately(match.posted_to_usenet) else 0
 
 
 def _in_another_language(match, info):
@@ -565,6 +582,7 @@ class EvaluationSession:
             self._verdict(reason_code, match_kind=accepted.match_kind),
             _handoff=accepted._handoff,
             reconstruction_hint=reconstruction_hint,
+            posted_to_usenet=(self._entry_value(entry, "newznab") or {}).get("usenetdate"),
         )
 
     def _match_entry(self, entry, is_info):

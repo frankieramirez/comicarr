@@ -242,6 +242,9 @@ def entries_from_response(content, protocol=TORRENT, *, books_added=False) -> li
         )
         if books_added and _only_a_book(result):
             entry["only_a_book"] = True
+        if protocol == USENET:
+            # Prowlarr asks each indexer for the day of the post, and uses it as the date.
+            entry["newznab"] = {"usenetdate": pubdate}
         for key in ("seeders", "leechers", "grabs", "files"):
             if result.get(key) is not None:
                 entry[key] = result[key]
