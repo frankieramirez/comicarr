@@ -35,6 +35,7 @@ from comicarr.app.core import logger, runtime
 from comicarr.app.library.directories import check_valid_perms as check_valid_perms
 from comicarr.app.library.directories import setperms as setperms
 from comicarr.app.library.directories import validateAndCreateDirectory as validateAndCreateDirectory
+from comicarr.app.library.title_spelling import LibrarySpelling, series_titles
 
 # `\s*\.?\s*` rather than `\.?\s*`: the token walker splits `Vol.33` into
 # `Vol .33`, moving the separator dot AFTER the space, so a pattern that only
@@ -173,6 +174,7 @@ class FileChecker(object):
         self.only = only
 
         self.failed_files = []
+        self.library_spelling = LibrarySpelling()
         self.dynamic_handlers = list(DYNAMIC_HANDLERS)
         self.dynamic_replacements = list(DYNAMIC_REPLACEMENTS)
         self.rippers = ["-empire", "-empire-hd", "minutemen-", "-dcp", "Glorith-HD"]
@@ -1638,15 +1640,17 @@ class FileChecker(object):
         if manga_chapter is not None and (issue_number is None or booktype == "manga"):
             final_issue_number = manga_chapter
 
+        spelled = self.library_spelling.of(
+            {"series_name": series_name, "series_name_decoded": series_name_decoded, "alt_series": alt_series},
+            series_titles(self.og_watchcomic, self.AlternateSearch),
+        )
         series_info = {
+            **spelled,
             "sub": path_list,
             "type": re.sub(r"\.", "", filetype).strip(),
             "comicfilename": filename,
             "comiclocation": self.dir,
-            "series_name": series_name,
-            "series_name_decoded": series_name_decoded,
             "issueid": issueid,
-            "alt_series": alt_series,
             "alt_issue": alt_issue,
             "series_volume": issue_volume if manga_volume is None else "v%s" % manga_volume,
             "series_volume_implied": volume_implied and manga_volume is None,

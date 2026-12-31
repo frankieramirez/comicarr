@@ -31,6 +31,7 @@ from comicarr.app.common import series_kind
 from comicarr.app.config.registry import DEFAULT_IGNORED_SEARCH_WORDS
 from comicarr.app.core import logger, runtime
 from comicarr.app.library import filechecker
+from comicarr.app.library.title_spelling import LibrarySpelling
 from comicarr.app.manga import manga_parser
 from comicarr.app.search import _pack_membership, _release_title, prowlarr
 from comicarr.app.search._release_identity import generate_id
@@ -997,6 +998,9 @@ class EvaluationSession:
                         key: manga_parser.plain_letters(value) if key in _NAME_KEYS and value else value
                         for key, value in parsed_comic.items()
                     }
+                else:
+                    # The import goes by the library as well, so what is accepted here also arrives.
+                    parsed_comic = LibrarySpelling().of(parsed_comic, [match_name])
                 fcomic = filechecker.FileChecker(watchcomic=match_name)
                 filecomic = fcomic.matchIT(parsed_comic)
                 if manga_volume_pass and filecomic["process_status"] == "fail":

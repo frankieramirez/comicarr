@@ -188,8 +188,8 @@ def test_interactive_search_lists_both_spellings_once_and_either_can_be_grabbed(
         ("Kung Fu (B&W)", ["kung fu (b w) 001"]),
         ("The Tick #100: Meets Invincible", [" tick 100 meets invincible 001"]),
         ("Marvel\u2019s Voices", ["marvel\u2019s voices 001", "marvels voices 001"]),
-        # The import would refuse the file of a release with other letters.
-        ("Ast\u00e9rix's Return", ["ast\u00e9rix's return 001"]),
+        # The accent goes first, the apostrophe stays.
+        ("Ast\u00e9rix's Return", ["ast\u00e9rix's return 001", "asterix's return 001"]),
     ],
 )
 def test_what_an_indexer_is_asked(indexers, title, queries):
