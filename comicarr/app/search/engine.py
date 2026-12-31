@@ -4032,7 +4032,7 @@ def searcher(
                         logger.warn("error: %s" % e)
 
         if runtime.current().use_watchdir is True:
-            if runtime.current().config.TORRENT_LOCAL is True:
+            if rsscheck.has_local_watch_folder(runtime.current().config):
                 sent_to = "has sent it to your local Watch folder"
             else:
                 sent_to = "has sent it to your seedbox Watch folder"

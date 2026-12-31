@@ -908,14 +908,23 @@ def nzbdbsearch(
     return nzbinfo
 
 
+def has_local_watch_folder(config):
+    """True when torrents go to a watch folder that Comicarr can write to, not to a seedbox.
+
+    Settings has the folder and no switch for it, so the folder alone is
+    enough. A seedbox can only be set up in config.ini, and keeps its place.
+    """
+    if not config.LOCAL_WATCHDIR:
+        return False
+    return bool(config.TORRENT_LOCAL or not (config.TORRENT_SEEDBOX and config.SEEDBOX_WATCHDIR))
+
+
 def torsend2client(seriesname, issue, seriesyear, linkit, site, pubhash=None, comicid=None):
     logger.info("matched on " + seriesname)
     filename = common_strings.filesafe(seriesname)
     filename = re.sub(" ", "_", filename)
-    filename += "_" + str(issue) + "_" + str(seriesyear)
+    filename += "_" + str(issue) + "_" + str(seriesyear) + ".torrent"
 
-    if linkit[-7:] != "torrent":
-        filename += ".torrent"
     if any(
         [
             runtime.current().use_utorrent,
@@ -929,8 +938,9 @@ def torsend2client(seriesname, issue, seriesyear, linkit, site, pubhash=None, co
         logger.fdebug("filename for torrent set to : " + filepath)
 
     elif runtime.current().use_watchdir:
-        if runtime.current().config.TORRENT_LOCAL and runtime.current().config.LOCAL_WATCHDIR is not None:
-            filepath = os.path.join(runtime.current().config.LOCAL_WATCHDIR, filename)
+        if has_local_watch_folder(runtime.current().config):
+            # A client takes a .torrent file as soon as it appears, so it gets that name when it is complete.
+            filepath = os.path.join(runtime.current().config.LOCAL_WATCHDIR, filename + ".part")
             logger.fdebug("filename for torrent set to : " + filepath)
         elif runtime.current().config.TORRENT_SEEDBOX and runtime.current().config.SEEDBOX_WATCHDIR is not None:
             filepath = os.path.join(runtime.current().config.CACHE_DIR, filename)
@@ -1010,12 +1020,16 @@ def torsend2client(seriesname, issue, seriesyear, linkit, site, pubhash=None, co
                 # These say that the indexer refuses for now, which the next link would not change.
                 "dead_link": r.status_code not in (401, 403, 429),
             }
-        with open(filepath, "wb") as f:
-            f.write(first)
-            for chunk in chunks:
-                if chunk:
-                    f.write(chunk)
-                    f.flush()
+        try:
+            with open(filepath, "wb") as f:
+                f.write(first)
+                for chunk in chunks:
+                    if chunk:
+                        f.write(chunk)
+                        f.flush()
+        except OSError as e:  # also what requests raises when the rest does not arrive
+            logger.warn("[TORRENT] Could not save the torrent from %s to %s: %s" % (site, filepath, e))
+            return "fail"
 
         logger.fdebug("[" + site + "] Saved torrent file to : " + filepath)
 
@@ -1124,11 +1138,17 @@ def torsend2client(seriesname, issue, seriesyear, linkit, site, pubhash=None, co
         if filepath.startswith("magnet:"):
             logger.warn("[TORRENT] Got a magnet link from %s, which can't be put in a watch folder." % site)
             return "fail"
-        if runtime.current().config.TORRENT_LOCAL:
-            torrent_info = common_utilities.get_the_hash(filepath)
+        if has_local_watch_folder(runtime.current().config):
+            watched = os.path.join(runtime.current().config.LOCAL_WATCHDIR, filename)
+            try:
+                torrent_info = common_utilities.get_the_hash(filepath)
+                os.replace(filepath, watched)
+            except Exception as e:
+                logger.error("[TORRENT] Could not put the torrent in the watch folder: %s" % e)
+                return "fail"
             torrent_info["clientmode"] = "watchdir"
             torrent_info["link"] = linkit
-            torrent_info["filepath"] = filepath
+            torrent_info["filepath"] = watched
             return torrent_info
         else:
             from comicarr.app.downloads import seedbox
