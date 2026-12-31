@@ -1699,7 +1699,7 @@ def test_an_ignored_file_is_not_imported_by_a_later_scan(drop_folder):
 
 
 def test_issue_years_reads_cover_and_release(tmp_path, monkeypatch):
-    from sqlalchemy import create_engine, insert
+    from sqlalchemy import create_engine, event, insert
 
     from comicarr.app.core import db
     from comicarr.app.core.tables import issues, metadata
@@ -1721,6 +1721,8 @@ def test_issue_years_reads_cover_and_release(tmp_path, monkeypatch):
                 )
             )
 
+    reads = []
+    event.listen(engine, "before_cursor_execute", lambda _c, _cur, statement, *_: reads.append(statement))
     assert [import_queries.issue_years("c", number) for number in ("1", "2", "3", "4", "5", None)] == [
         {"2016", "2017"},
         {"2016"},
@@ -1729,4 +1731,6 @@ def test_issue_years_reads_cover_and_release(tmp_path, monkeypatch):
         set(),
         set(),
     ]
+    # Every file that waits in the import folder asks this at every scan, once for each run of its title.
+    assert len(reads) == 5
     engine.dispose()
