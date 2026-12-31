@@ -2130,10 +2130,6 @@ msgid "Automatic work is paused since the Mylar3 import"
 msgstr "自 Mylar3 导入后，自动任务已暂停"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Automatically create series folders for imported files"
-msgstr "自动为导入的文件创建系列文件夹"
-
-#: src/components/settings/MediaManagementTab.tsx
 msgid "Automatically import matching files from the Import Inbox. Turn off to review every file; suggested matches are kept."
 msgstr "自动从导入收件箱导入匹配的文件。关闭后每个文件都需审核；建议的匹配会保留。"
 
@@ -2753,10 +2749,6 @@ msgstr "需要 Comic Vine API 密钥"
 #: src/components/activity/timeline/sentences.ts
 msgid "Comic Vine gave no details for this issue"
 msgstr "Comic Vine 未提供此刊的详细信息"
-
-#: src/components/settings/ApiTab.tsx
-msgid "Comic Vine Only"
-msgstr "仅 Comic Vine"
 
 #: src/pages/LoginPage.tsx
 msgid "COMICARR · READY"
@@ -3389,10 +3381,6 @@ msgstr "创建管理员"
 #: src/components/settings/SupportBundleSection.tsx
 msgid "Create and download"
 msgstr "创建并下载"
-
-#: src/components/settings/MediaManagementTab.tsx
-msgid "Create series folders"
-msgstr "创建系列文件夹"
 
 #: src/components/settings/SupportBundleSection.tsx
 msgid "Create support bundle"
@@ -7140,8 +7128,8 @@ msgid "Paths here are inside the container. Mount your Mylar3 data folder as a v
 msgstr "这里的路径是容器内的路径。请把 Mylar3 数据文件夹挂载为卷，然后输入它在容器内的路径，例如 /mylar3。<0>查看卷示例</0>"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Pattern for issue files. Variables: $Series, $Issue, $Year, $Title"
-msgstr "期刊文件的命名模式。变量：$Series、$Issue、$Year、$Title"
+msgid "Pattern for issue files. Variables: $Series, $Issue, $Year"
+msgstr "期刊文件的命名模式。变量：$Series、$Issue、$Year"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Pattern for series folders. Variables: $Series, $Year, $Publisher"
@@ -10562,10 +10550,6 @@ msgstr "使用 Metron 搜索"
 #: src/components/settings/ApiTab.tsx
 msgid "Use MyAnimeList for manga search and metadata (MangaDex still provides chapter data)"
 msgstr "使用 MyAnimeList 进行日漫搜索和元数据（章节数据仍由 MangaDex 提供）"
-
-#: src/components/settings/ApiTab.tsx
-msgid "Use only Comic Vine for metadata (ignore local cache)"
-msgstr "仅使用 Comic Vine 获取元数据（忽略本地缓存）"
 
 #: src/components/search/SearchAddButton.tsx
 #: src/components/series/SeriesFolder.tsx

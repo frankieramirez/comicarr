@@ -2130,10 +2130,6 @@ msgid "Automatic work is paused since the Mylar3 import"
 msgstr "Le travail automatique est en pause depuis l’importation de Mylar3"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Automatically create series folders for imported files"
-msgstr "Créer automatiquement les dossiers de série pour les fichiers importés"
-
-#: src/components/settings/MediaManagementTab.tsx
 msgid "Automatically import matching files from the Import Inbox. Turn off to review every file; suggested matches are kept."
 msgstr "Importer automatiquement les fichiers correspondants de la boîte d’import. Désactivez pour vérifier chaque fichier ; les correspondances suggérées sont conservées."
 
@@ -2753,10 +2749,6 @@ msgstr "Clé d’API Comic Vine requise"
 #: src/components/activity/timeline/sentences.ts
 msgid "Comic Vine gave no details for this issue"
 msgstr "Comic Vine n’a donné aucune information sur ce numéro"
-
-#: src/components/settings/ApiTab.tsx
-msgid "Comic Vine Only"
-msgstr "Comic Vine uniquement"
 
 #: src/pages/LoginPage.tsx
 msgid "COMICARR · READY"
@@ -3389,10 +3381,6 @@ msgstr "Créer l’administrateur"
 #: src/components/settings/SupportBundleSection.tsx
 msgid "Create and download"
 msgstr "Créer et télécharger"
-
-#: src/components/settings/MediaManagementTab.tsx
-msgid "Create series folders"
-msgstr "Créer les dossiers de série"
 
 #: src/components/settings/SupportBundleSection.tsx
 msgid "Create support bundle"
@@ -7140,8 +7128,8 @@ msgid "Paths here are inside the container. Mount your Mylar3 data folder as a v
 msgstr "Les chemins saisis ici sont ceux du conteneur. Montez votre dossier de données Mylar3 comme volume, puis saisissez son chemin dans le conteneur, par exemple /mylar3. <0>Voir l'exemple de volume</0>"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Pattern for issue files. Variables: $Series, $Issue, $Year, $Title"
-msgstr "Modèle pour les fichiers de numéros. Variables : $Series, $Issue, $Year, $Title"
+msgid "Pattern for issue files. Variables: $Series, $Issue, $Year"
+msgstr "Modèle pour les fichiers de numéros. Variables : $Series, $Issue, $Year"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Pattern for series folders. Variables: $Series, $Year, $Publisher"
@@ -10562,10 +10550,6 @@ msgstr "Utiliser Metron pour la recherche"
 #: src/components/settings/ApiTab.tsx
 msgid "Use MyAnimeList for manga search and metadata (MangaDex still provides chapter data)"
 msgstr "Utiliser MyAnimeList pour la recherche et les métadonnées des mangas (MangaDex fournit toujours les données de chapitres)"
-
-#: src/components/settings/ApiTab.tsx
-msgid "Use only Comic Vine for metadata (ignore local cache)"
-msgstr "Utiliser uniquement Comic Vine pour les métadonnées (ignorer le cache local)"
 
 #: src/components/search/SearchAddButton.tsx
 #: src/components/series/SeriesFolder.tsx

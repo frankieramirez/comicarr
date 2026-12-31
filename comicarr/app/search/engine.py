@@ -4244,6 +4244,18 @@ def _send_snatch(sent_to, comicname, comyear, IssueNumber, nzbprov, pack):
                 prov=nzbprov,
             ),
         )
+    if runtime.current().config.MATTERMOST_ENABLED and runtime.current().config.MATTERMOST_ONSNATCH:
+        logger.info("Sending Mattermost notification")
+        notifiers.attempt(
+            "Mattermost",
+            lambda: notifiers.MATTERMOST().notify(
+                "Snatched",
+                snline,
+                snatched_nzb=snatched_name,
+                sent_to=sent_to,
+                prov=nzbprov,
+            ),
+        )
     if runtime.current().config.DISCORD_ENABLED and runtime.current().config.DISCORD_ONSNATCH:
         logger.info("Sending Discord notification")
         notifiers.attempt(

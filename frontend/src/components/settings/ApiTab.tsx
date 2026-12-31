@@ -196,13 +196,6 @@ export function ApiTab({
             onChange={(checked) => onChange("cv_verify", checked)}
             helpText={t`Verify SSL certificates when connecting to Comic Vine`}
           />
-          <SettingField
-            label={t`Comic Vine Only`}
-            type="checkbox"
-            checked={formData.cv_only}
-            onChange={(checked) => onChange("cv_only", checked)}
-            helpText={t`Use only Comic Vine for metadata (ignore local cache)`}
-          />
         </SettingGroup>
       )}
 
