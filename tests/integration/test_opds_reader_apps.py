@@ -589,3 +589,65 @@ def test_opds_manga_volumes_share_pagination_with_standalone_chapters(library, m
         panels.request(pages[-1].entry_href("Archive & Ink (2021) #101", ACQUISITION)).content
         == chapter_path.read_bytes()
     )
+
+
+def _volume_links(reader, manga_volumes):
+    """Each volume's links by their kind, and the number its title ends with."""
+    return {
+        entry.findtext(ATOM + "title").split()[-1]: {link.get("rel"): link for link in entry.findall(ATOM + "link")}
+        for page in _walk_pages(reader, f"/opds/comics/{manga_volumes.series_id}")
+        for entry in page.entries()
+    }
+
+
+def test_a_manga_volume_is_read_page_by_page(reader, library, manga_volumes):
+    from comicarr.app.manga import volumes
+
+    pages = {
+        "Chapter %d/%d.png" % (chapter, page): b"%d-%d" % (chapter, page) for chapter in (1, 2, 10) for page in (9, 10)
+    }
+    with zipfile.ZipFile(manga_volumes.series_dir / "omake.cbz", "w") as archive:
+        for name, content in sorted(pages.items()):
+            archive.writestr(name, content)
+    volumes.record_volume(manga_volumes.series_id, "Omake/1", volumes.DOWNLOADED, location="omake.cbz")
+
+    links = _volume_links(reader, manga_volumes)
+    assert set(links) == {"1", "2", "3", "4", "5", "10", "Omake/1"}
+    for number, found in links.items():
+        stream = found[PSE_STREAM]
+        expected = list(pages.values()) if number == "Omake/1" else [_png(), _png()]
+        assert stream.get("{http://vaemendis.net/opds-pse/ns}count") == str(len(expected))
+        answers = [
+            reader.request(stream.get("href").replace("{pageNumber}", str(page))) for page in range(len(expected))
+        ]
+        assert [answer.status_code for answer in answers] == [200] * len(expected)
+        assert [answer.content for answer in answers] == expected
+
+
+def test_volume_pages_need_the_sign_in_and_an_owned_library_file(library, manga_volumes):
+    address = "/opds/stream/%s-v%%d?page=0" % manga_volumes.series_id
+    assert library.client.get(address % 1).status_code == 401
+    panels = ReaderSession(library.client, READER_APPS[0])
+    assert panels.request(address % 1).status_code == 200
+    # A missing file, a volume still being downloaded, and a link that leaves the library.
+    for number in (11, 12, 13):
+        answer = panels.request(address % number)
+        assert answer.status_code == 400 and b"Issue Not Found" in answer.content
+
+
+def test_volumes_without_a_quick_page_list_are_only_downloaded(library, manga_volumes, monkeypatch):
+    from comicarr.app.manga import volumes
+    from comicarr.app.opds import router
+
+    (manga_volumes.series_dir / "Archive & Ink v10.cbz").write_bytes(b"damaged")
+    for number, name in ((20, "scan.cbr"), (21, "scan.pdf"), (22, "scan.cb7")):
+        (manga_volumes.series_dir / name).write_bytes(b"content")
+        volumes.record_volume(manga_volumes.series_id, number, volumes.DOWNLOADED, location=name)
+    opened = []
+    open_archive = router.open_archive
+    monkeypatch.setattr(router, "open_archive", lambda path: opened.append(path) or open_archive(path))
+
+    links = _volume_links(ReaderSession(library.client, READER_APPS[0]), manga_volumes)
+    assert {number for number, found in links.items() if PSE_STREAM in found} == {"1", "2", "3", "4", "5"}
+    assert all(ACQUISITION in found for found in links.values()) and len(links) == 9
+    assert opened and all(path.endswith(".cbz") for path in opened)

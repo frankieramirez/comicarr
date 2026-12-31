@@ -158,6 +158,28 @@ def _issue_links(issue_id, filename):
     return href, stream
 
 
+def _volume_pages(volume_id, path):
+    """The page count and page-stream link of a manga volume, or nothing for one that is only downloaded.
+
+    A CBZ lists its pages in one place. A CBR has to be read at each of about
+    200 pages to count them, and again at each page turn.
+    """
+    pages = _pse_count(path) if path.lower().endswith(".cbz") else 0
+    if not pages:
+        return {}
+    return {"pse_count": pages, "stream": _opds_url("stream", volume_id) + "?page={pageNumber}"}
+
+
+def _reading_order(name):
+    """Sort key that puts page 2 before page 10; names whose numbers are equally long keep their plain order."""
+    *before, end = re.split("([0-9]+)", name)
+    key = []
+    for text, digits in zip(before[::2], before[1::2], strict=True):
+        number = digits.lstrip("0")
+        key += [text + "0", len(number), number]  # The 0 compares the place of a number with other characters.
+    return [*key, end], name
+
+
 def _get_link(href=None, ltype=None, rel=None, title=None):
     parts = []
     if href:
@@ -324,6 +346,15 @@ def _volume_file(series_dir, location):
     if is_servable_library_file(path, runtime.current().config) and os.path.isfile(path):
         return path
     return None
+
+
+def _owned_volume_path(volume_id):
+    volume = db.select_one(
+        select(manga_volumes.c.Location, comics.c.ComicLocation)
+        .join(comics, comics.c.ComicID == manga_volumes.c.ComicID)
+        .where(manga_volumes.c.VolumeID == volume_id, _owned_volume_files())
+    )
+    return _volume_file(volume["ComicLocation"], volume["Location"]) if volume else None
 
 
 def _volume_order(row):
@@ -684,13 +715,13 @@ def opds_comic(
 
     volumes = db.select_all(select(manga_volumes).where(manga_volumes.c.ComicID == comic_id, _owned_volume_files()))
     available_volumes = [
-        volume
+        (volume, path)
         for volume in sorted(volumes, key=_volume_order)
-        if _volume_file(comic["ComicLocation"], volume["Location"])
+        if (path := _volume_file(comic["ComicLocation"], volume["Location"]))
     ]
-    volume_locations = {volume["Location"] for volume in available_volumes}
+    volume_locations = {volume["Location"] for volume, _ in available_volumes}
     issues_list = [issue for issue in issues_list if issue["Location"] and issue["Location"] not in volume_locations]
-    for volume in available_volumes[index : index + page_size]:
+    for volume, path in available_volumes[index : index + page_size]:
         entries.append(
             {
                 "title": f"{comic['ComicName']} Volume {volume['VolumeNumber']}",
@@ -700,6 +731,7 @@ def opds_comic(
                 "file_media_type": _volume_media_type(volume["Location"]),
                 "kind": "acquisition",
                 "rel": "file",
+                **_volume_pages(volume["VolumeID"], path),
             }
         )
     volume_count = len(available_volumes)
@@ -915,18 +947,13 @@ def opds_issue(
 @router.api_route("/volumes/{volume_id:path}", methods=["GET", "HEAD"], dependencies=[Depends(require_opds_auth)])
 def opds_volume(volume_id: str):
     """Serve the registered file of an owned manga volume."""
-    volume = db.select_one(
-        select(manga_volumes.c.Location, comics.c.ComicLocation)
-        .join(comics, comics.c.ComicID == manga_volumes.c.ComicID)
-        .where(manga_volumes.c.VolumeID == volume_id, _owned_volume_files())
-    )
-    path = _volume_file(volume["ComicLocation"], volume["Location"]) if volume else None
+    path = _owned_volume_path(volume_id)
     if path is None:
         raise HTTPException(404, "Manga volume unavailable.")
     return ComicFileResponse(path, filename=os.path.basename(path), media_type=_volume_media_type(path))
 
 
-@router.get("/stream/{issue_id}", dependencies=[Depends(require_opds_auth)])
+@router.get("/stream/{issue_id:path}", dependencies=[Depends(require_opds_auth)])
 async def opds_stream(
     issue_id: str,
     file: str = Query(None),
@@ -943,7 +970,10 @@ async def opds_stream(
 
 
 def _page_response(issue_id, page, width):
-    file_path, filename, resolved_issue_id = _resolve_issue_file(issue_id)
+    file_path = _resolve_issue_file(issue_id)[0]
+    is_volume = file_path is None
+    if is_volume:
+        file_path = _owned_volume_path(issue_id)
     if file_path is None:
         return _error_xml("Issue Not Found")
 
@@ -962,6 +992,9 @@ def _page_response(issue_id, page, width):
         return _error_xml("Can't open archive")
 
     page_names = comic_pages(cb)
+    if is_volume:
+        # A reading app that opened the whole volume put "Chapter 2" before "Chapter 10" itself.
+        page_names.sort(key=_reading_order)
     if page < 0 or page >= len(page_names):
         return _error_xml("Page out of range")
 
