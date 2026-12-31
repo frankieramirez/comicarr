@@ -15,6 +15,19 @@ export function approxDuration(hours: number): string {
   return plural(days, { one: "~# day", other: "~# days" });
 }
 
+/** "every 6 hours" for a search interval in minutes. */
+export function everyLabel(minutes: number): string {
+  if (minutes % 1440 === 0) {
+    const days = minutes / 1440;
+    return plural(days, { one: "every day", other: "every # days" });
+  }
+  if (minutes % 60 === 0) {
+    const hours = minutes / 60;
+    return plural(hours, { one: "every hour", other: "every # hours" });
+  }
+  return plural(minutes, { one: "every minute", other: "every # minutes" });
+}
+
 export function untilLabel(
   iso: string | null | undefined,
   now: number = Date.now(),

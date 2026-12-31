@@ -23,7 +23,11 @@ import type {
 } from "@/hooks/useAcquisitionHealth";
 import { sanitizeAcquisitionMessage } from "@/hooks/useAcquisitionHealth";
 import type { ConnectionCheck } from "@/hooks/useAcquisitionHealth";
-import { searchBlockers, type SearchBlocker } from "@/lib/searchBlockers";
+import {
+  isPausedAfterImport,
+  searchBlockers,
+  type SearchBlocker,
+} from "@/lib/searchBlockers";
 import { connectionVerdict } from "@/lib/connectionVerdict";
 
 /** Quiet, amber, red — in escalating order, which is also their precedence. */
@@ -43,7 +47,15 @@ export interface HealthFix {
 
 export interface HealthSignal {
   /** Stable identity for keys and tests, never rendered. */
-  key: "route" | "import" | "indexers" | "workers" | "gate" | "unknown";
+  key:
+    | "route"
+    | "import"
+    | "usenet-import"
+    | "indexers"
+    | "torrent-search"
+    | "workers"
+    | "gate"
+    | "unknown";
   tone: HealthTone;
   text: string;
   fix?: HealthFix;
@@ -189,16 +201,35 @@ function routeSignal(health: AcquisitionHealthResponse): HealthSignal {
   };
 }
 
-/** Without the Folder Monitor a finished torrent stays where the client put it. */
-function importSignal(health: AcquisitionHealthResponse): HealthSignal | null {
-  const torrent = health.routes?.torrent;
-  if (!torrent?.enabled || torrent.imports_finished !== false) return null;
-  return {
-    key: "import",
-    tone: "degraded",
-    text: t`Finished torrents are not imported: no completed downloads folder is set`,
-    fix: { label: t`open download clients`, to: SETTINGS_CLIENTS },
-  };
+/** Without the Folder Monitor a finished download stays where the client put it. */
+function importSignals(health: AcquisitionHealthResponse): HealthSignal[] {
+  const { torrent, nzb } = health.routes ?? {};
+  const signals: HealthSignal[] = [];
+  const add = (key: HealthSignal["key"], text: string) =>
+    signals.push({
+      key,
+      tone: "degraded",
+      text,
+      fix: { label: t`open download clients`, to: SETTINGS_CLIENTS },
+    });
+  if (torrent?.enabled && torrent.imports_finished === false) {
+    add(
+      "import",
+      t`Finished torrents are not imported: no completed downloads folder is set`,
+    );
+  }
+  if (nzb?.enabled && nzb.imports_finished === false) {
+    add(
+      "usenet-import",
+      t`Finished Usenet downloads are not imported: no completed downloads folder is set`,
+    );
+  } else if (nzb?.ready && nzb.path_ready === false) {
+    add(
+      "usenet-import",
+      t`The completed downloads folder cannot be read, so finished Usenet downloads may not be imported`,
+    );
+  }
+  return signals;
 }
 
 function indexerSignal(health: AcquisitionHealthResponse): HealthSignal {
@@ -241,6 +272,21 @@ function indexerSignal(health: AcquisitionHealthResponse): HealthSignal {
     }),
     fix: { label: t`open search providers`, to: SETTINGS_SEARCH },
   };
+}
+
+/** Every connection answers, yet nothing ever asks the torrent indexers. */
+function torrentSearchSignals(
+  health: AcquisitionHealthResponse,
+): HealthSignal[] {
+  if (!health.routes?.torrent?.search_off) return [];
+  return [
+    {
+      key: "torrent-search",
+      tone: "degraded",
+      text: t`Torrent search is off, so your torrent indexers are not searched`,
+      fix: { label: t`open search providers`, to: SETTINGS_SEARCH },
+    },
+  ];
 }
 
 function workerSignal(health: AcquisitionHealthResponse): HealthSignal {
@@ -288,6 +334,8 @@ function workerSignal(health: AcquisitionHealthResponse): HealthSignal {
  */
 function gateSignal(health: AcquisitionHealthResponse): HealthSignal | null {
   const maintenance = health.maintenance;
+  // `pausedSignal` already says this one, in words.
+  if (isPausedAfterImport(health)) return null;
   if (maintenance?.blocked) {
     const reason = maintenance.reason
       ? sanitizeAcquisitionMessage(maintenance.reason)
@@ -465,16 +513,21 @@ export function healthBandView({
   }
 
   const gate = gateSignal(health);
-  const imports = importSignal(health);
   const blockers = searchBlockers(health);
   const signals: HealthSignal[] = [
-    checkedSignal(
-      setupTone(routeSignal(health), blockers),
-      connections,
-      "client",
-    ),
-    ...(imports ? [imports] : []),
+    // Every route reads "not ready" during this pause, whatever the client says.
+    ...(isPausedAfterImport(health)
+      ? []
+      : [
+          checkedSignal(
+            setupTone(routeSignal(health), blockers),
+            connections,
+            "client",
+          ),
+        ]),
+    ...importSignals(health),
     checkedSignal(indexerSignal(health), connections, "indexers"),
+    ...torrentSearchSignals(health),
     blockers.length > 0 ? pausedSignal(blockers[0]) : workerSignal(health),
     ...(gate ? [gate] : []),
   ];

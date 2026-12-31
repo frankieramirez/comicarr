@@ -43,6 +43,8 @@ export interface AcquisitionRouteHealth {
   path_ready?: boolean | null;
   /** False when nothing would import what this route finishes; null when that is not known. */
   imports_finished?: boolean | null;
+  /** Torrent route: the client and indexers are set up, but torrent search is off. */
+  search_off?: boolean;
   downstream_ready?: boolean;
   restart_safe?: boolean;
   ready?: boolean;

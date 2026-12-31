@@ -77,6 +77,11 @@ msgstr "{0, plural, one {{landed} — # échec : {error}} other {{landed} — # 
 msgid "{0, plural, one {{list}, # issue each} other {{list}, # issues each}}"
 msgstr "{0, plural, one {{list}, # numéro chacune} other {{list}, # numéros chacune}}"
 
+#. placeholder {0}: folders.total
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "{0, plural, one {{missing} of # series folder is not visible to Comicarr.} other {{missing} of # series folders are not visible to Comicarr.}}"
+msgstr "{0, plural, one {{missing} dossier de série sur # n’est pas visible pour Comicarr.} other {{missing} dossiers de séries sur # ne sont pas visibles pour Comicarr.}}"
+
 #. placeholder {0}: providers.length - 2
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "{0, plural, one {{shown} and # more} other {{shown} and # more}}"
@@ -247,7 +252,7 @@ msgstr "{0, plural, one {# série reprise} other {# séries reprises}}"
 msgid "{0, plural, one {# series} other {# series}}"
 msgstr "{0, plural, one {# série} other {# séries}}"
 
-#. placeholder {0}: blockers.length
+#. placeholder {0}: gaps.length
 #: src/components/dashboard/NeedsAttentionBand.tsx
 msgid "{0, plural, one {# setup step} other {# setup steps}}"
 msgstr "{0, plural, one {# étape de configuration} other {# étapes de configuration}}"
@@ -281,6 +286,11 @@ msgstr "{0, plural, one {Ajout de # série. Les numéros de l’arc seront marqu
 #: src/components/series/SeriesTable.tsx
 msgid "{0, plural, one {Comicarr stops tracking it. Files on disk are untouched.} other {Comicarr stops tracking them. Files on disk are untouched.}}"
 msgstr "{0, plural, one {Comicarr cesse de la suivre. Les fichiers sur le disque ne sont pas touchés.} other {Comicarr cesse de les suivre. Les fichiers sur le disque ne sont pas touchés.}}"
+
+#. placeholder {0}: pacing.total
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "{0, plural, one {Comicarr will search for # Wanted issue.} other {Comicarr will search for up to # Wanted issues.}}"
+msgstr "{0, plural, one {Comicarr va rechercher # numéro recherché.} other {Comicarr va rechercher jusqu’à # numéros recherchés.}}"
 
 #. placeholder {0}: selectedSeriesIds.length
 #: src/components/series/SeriesTable.tsx
@@ -322,6 +332,11 @@ msgstr "{0, plural, one {nécessite # numéro} other {nécessite # numéros}}"
 msgid "{0, plural, one {no match · # try} other {no match · # tries}}"
 msgstr "{0, plural, one {aucune correspondance · # essai} other {aucune correspondance · # essais}}"
 
+#. placeholder {0}: pacing.older_search_days
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "{0, plural, one {Not all at once: issues added in the last {days} days get a search {every}. Older ones take turns, each about once a day.} other {Not all at once: issues added in the last {days} days get a search {every}. Older ones take turns, each about every # days.}}"
+msgstr "{0, plural, one {Pas tous à la fois : les numéros ajoutés au cours des {days} derniers jours sont recherchés {every}. Les plus anciens passent à tour de rôle, chacun environ une fois par jour.} other {Pas tous à la fois : les numéros ajoutés au cours des {days} derniers jours sont recherchés {every}. Les plus anciens passent à tour de rôle, chacun environ tous les # jours.}}"
+
 #. placeholder {0}: info.blocked_provider_count
 #: src/lib/healthRows.ts
 msgid "{0, plural, one {Ready, # indexer paused} other {Ready, # indexers paused}}"
@@ -361,6 +376,11 @@ msgstr "{0, plural, one {Sélectionner # numéro} other {Sélectionner les # num
 #: src/pages/AttentionPage.tsx
 msgid "{0, plural, one {show # issue} other {show # issues}}"
 msgstr "{0, plural, one {afficher # numéro} other {afficher # numéros}}"
+
+#. placeholder {0}: folders.total
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "{0, plural, one {The series folder with your comics was found.} other {All # series folders with comics were found.}}"
+msgstr "{0, plural, one {Le dossier de série contenant vos comics a été trouvé.} other {Les # dossiers de séries contenant des comics ont été trouvés.}}"
 
 #: src/pages/WantedPage.tsx
 msgid "{accepted, plural, one {Search accepted — # wanted issue queued.} other {Search accepted — # wanted issues queued.}}"
@@ -593,7 +613,7 @@ msgstr "{created, plural, one {# livre ajouté à votre étagère} other {# livr
 msgid "{days, plural, one {~# day} other {~# days}}"
 msgstr "{days, plural, one {~# jour} other {~# jours}}"
 
-#: src/components/queue/WantedPacingBanner.tsx
+#: src/lib/wantedPacing.ts
 msgid "{days, plural, one {every day} other {every # days}}"
 msgstr "{days, plural, one {chaque jour} other {tous les # jours}}"
 
@@ -759,6 +779,10 @@ msgstr "{groupCount} · {fileCount} sélectionnés"
 msgid "{groups, plural, one {# group} other {# groups}}"
 msgstr "{groups, plural, one {# groupe} other {# groupes}}"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "{guesses, plural, one {# of them is a guess. Check its year first.} other {# of them are guesses. Check their years first.}}"
+msgstr "{guesses, plural, one {# d’entre elles est une supposition. Vérifiez d’abord son année.} other {# d’entre elles sont des suppositions. Vérifiez d’abord leurs années.}}"
+
 #: src/components/dashboard/NeedsAttentionBand.tsx
 #: src/pages/AttentionPage.tsx
 msgid "{head} {skipped_for_cap} left for another go (max {cap} at a time)."
@@ -768,7 +792,7 @@ msgstr "{head} {skipped_for_cap} restent pour un prochain passage ({cap} au maxi
 msgid "{hiddenIssues, plural, one {{hiddenSeries} more series with # issue, in other causes} other {{hiddenSeries} more series with # issues, in other causes}}"
 msgstr "{hiddenIssues, plural, one {{hiddenSeries} séries de plus avec # numéro, pour d’autres causes} other {{hiddenSeries} séries de plus avec # numéros, pour d’autres causes}}"
 
-#: src/components/queue/WantedPacingBanner.tsx
+#: src/lib/wantedPacing.ts
 msgid "{hours, plural, one {every hour} other {every # hours}}"
 msgstr "{hours, plural, one {toutes les heures} other {toutes les # heures}}"
 
@@ -904,7 +928,7 @@ msgstr "{message} Exécution {run}."
 msgid "{message}. Run {run}."
 msgstr "{message}. Exécution {run}."
 
-#: src/components/queue/WantedPacingBanner.tsx
+#: src/lib/wantedPacing.ts
 msgid "{minutes, plural, one {every minute} other {every # minutes}}"
 msgstr "{minutes, plural, one {chaque minute} other {toutes les # minutes}}"
 
@@ -1298,6 +1322,10 @@ msgstr "2. Inspecter"
 msgid "3. Share"
 msgstr "3. Partager"
 
+#: src/pages/SearchPage.tsx
+msgid "A better order is ready."
+msgstr "Un meilleur ordre est prêt."
+
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "A different maintenance operation owns the write fence."
 msgstr "Une autre opération de maintenance détient le verrou d’écriture."
@@ -1561,6 +1589,10 @@ msgstr "Ajouter la série et importer"
 msgid "Add series and want #{issue}"
 msgstr "Ajouter la série et rechercher le n°{issue}"
 
+#: src/components/settings/GeneralTab.tsx
+msgid "Add this address in the app. Sign in with your Comicarr username and password, or with the ones set for OPDS in config.ini. If the address says localhost, use the server's name or IP address instead."
+msgstr "Ajoutez cette adresse dans l’application. Connectez-vous avec votre nom d’utilisateur et votre mot de passe Comicarr, ou avec ceux définis pour OPDS dans config.ini. Si l’adresse contient localhost, utilisez plutôt le nom ou l’adresse IP du serveur."
+
 #: src/components/search/SearchAddButton.tsx
 msgid "Add to a chosen folder"
 msgstr "Ajouter dans un dossier choisi"
@@ -1810,6 +1842,10 @@ msgstr "annuals"
 msgid "annuals: {annualCount}"
 msgstr "annuals : {annualCount}"
 
+#: src/hooks/useImportPause.ts
+msgid "Another operation still holds automatic work, such as a repair. Resume when it has finished."
+msgstr "Une autre opération, comme une réparation, retient encore le travail automatique. Reprenez quand elle sera terminée."
+
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Another search is running"
 msgstr "Une autre recherche est en cours"
@@ -1838,6 +1874,10 @@ msgstr "d’un instant à l’autre"
 #: src/components/settings/SearchTab.tsx
 msgid "Any Quality"
 msgstr "Toute qualité"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Anyone who signs in to the catalog can browse and download everything in your library. While this is off, the catalog does not exist."
+msgstr "Toute personne qui se connecte au catalogue peut parcourir et télécharger tout le contenu de votre bibliothèque. Tant que cette option est désactivée, le catalogue n’existe pas."
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "API key"
@@ -2081,6 +2121,14 @@ msgstr "Acquisition automatique reprise. {search} recherches et {refresh} actual
 msgid "Automatic release checks and outbound announcements."
 msgstr "Vérifications automatiques des versions et annonces sortantes."
 
+#: src/components/settings/AcquisitionHealthTab.tsx
+msgid "Automatic work has resumed."
+msgstr "Le travail automatique a repris."
+
+#: src/components/releases/SearchBlockedBanner.tsx
+msgid "Automatic work is paused since the Mylar3 import"
+msgstr "Le travail automatique est en pause depuis l’importation de Mylar3"
+
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Automatically import matching files from the Import Inbox. Turn off to review every file; suggested matches are kept."
 msgstr "Importer automatiquement les fichiers correspondants de la boîte d’import. Désactivez pour vérifier chaque fichier ; les correspondances suggérées sont conservées."
@@ -2291,6 +2339,10 @@ msgstr "Impossible de déterminer l’état"
 #: src/lib/healthBand.ts
 msgid "Cannot determine worker liveness"
 msgstr "Impossible de déterminer si les processus sont actifs"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Catalog address"
+msgstr "Adresse du catalogue"
 
 #: src/components/series/SeriesContentKind.tsx
 msgid "Catalog this as"
@@ -2694,6 +2746,10 @@ msgstr "La clé d’API Comic Vine doit comporter 40 caractères"
 msgid "Comic Vine API key required"
 msgstr "Clé d’API Comic Vine requise"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine gave no details for this issue"
+msgstr "Comic Vine n’a donné aucune information sur ce numéro"
+
 #: src/pages/LoginPage.tsx
 msgid "COMICARR · READY"
 msgstr "COMICARR · PRÊT"
@@ -2705,6 +2761,10 @@ msgstr "Clé d’API Comicarr"
 #: src/components/settings/ProviderOrderSettings.tsx
 msgid "Comicarr asks providers in this order and stops at the first good match. The new order applies from the next search, including issues already on your Wanted list. A series with its own provider order keeps using it."
 msgstr "Comicarr interroge les fournisseurs dans cet ordre et s’arrête à la première bonne correspondance. Le nouvel ordre s’applique dès la prochaine recherche, y compris pour les numéros déjà dans votre liste Recherchés. Une série qui a son propre ordre de fournisseurs continue de l’utiliser."
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Comicarr asks your torrent indexers for wanted issues and sends what it finds to this client."
+msgstr "Comicarr interroge vos indexeurs de torrents pour les numéros recherchés et envoie ce qu’il trouve à ce client."
 
 #: src/components/settings/SupportBundleSection.tsx
 #: src/lib/supportBundle.ts
@@ -2723,9 +2783,17 @@ msgstr "Comicarr peut partir de zéro ou reprendre vos séries, numéros et hist
 msgid "Comicarr can suggest series you might enjoy based on the library you already track. Configure an AI provider in Settings to enable recommendations."
 msgstr "Comicarr peut vous suggérer des séries susceptibles de vous plaire d’après la bibliothèque que vous suivez déjà. Configurez un fournisseur d’IA dans les Paramètres pour activer les recommandations."
 
+#: src/lib/routeReasons.ts
+msgid "Comicarr cannot read the download folder, or none is set. Check it in Download client settings, along with any container mounts."
+msgstr "Comicarr ne peut pas lire le dossier de téléchargement, ou aucun n’est défini. Vérifiez-le dans les paramètres du client de téléchargement, ainsi que les montages du conteneur."
+
 #: src/components/series/SeriesFolder.tsx
 msgid "Comicarr could not change the folder. Try again."
 msgstr "Comicarr n’a pas pu changer le dossier. Réessayez."
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Comicarr could not check your series folders. Make sure your comics are at the path they had in Mylar3. Otherwise they can count as missing and be downloaded again."
+msgstr "Comicarr n’a pas pu vérifier vos dossiers de séries. Assurez-vous que vos comics se trouvent au même chemin que dans Mylar3. Sinon, ils peuvent être considérés comme manquants et téléchargés à nouveau."
 
 #: src/lib/supportBundle.ts
 msgid "Comicarr could not create the support bundle. Try again."
@@ -2747,6 +2815,10 @@ msgstr "Comicarr n'a pas pu copier le torrent terminé et a donc laissé ses fic
 msgid "Comicarr couldn't finish this."
 msgstr "Comicarr n’a pas pu terminer cette opération."
 
+#: src/hooks/useImportPause.ts
+msgid "Comicarr did not answer. Check that it is running, then try again."
+msgstr "Comicarr n’a pas répondu. Vérifiez qu’il fonctionne, puis réessayez."
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr did not say why."
 msgstr "Comicarr n’a pas indiqué pourquoi."
@@ -2762,6 +2834,10 @@ msgstr "Comicarr dépose ici chaque fichier .nzb. Faites pointer le dossier surv
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "Comicarr drops each .torrent file here. Point your torrent client's watch folder at the same place, as Comicarr sees it."
 msgstr "Comicarr dépose ici chaque fichier .torrent. Faites pointer le dossier surveillé de votre client torrent au même endroit, tel que Comicarr le voit."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr found no working program to unpack RAR files"
+msgstr "Comicarr n’a trouvé aucun programme fonctionnel pour décompresser les fichiers RAR"
 
 #: src/components/layout/AppSidebar.tsx
 msgid "Comicarr home"
@@ -2823,9 +2899,17 @@ msgstr "Comicarr mis à jour"
 msgid "Comicarr will create and download a ZIP of allowlisted diagnostic facts. It does not change your library or settings."
 msgstr "Comicarr va créer et télécharger un ZIP de données de diagnostic autorisées. Cela ne modifie ni votre bibliothèque ni vos paramètres."
 
+#: src/components/activity/attention/ImportManuallyDialog.tsx
+msgid "Comicarr will file <0>{file}</0> as <1>{filedAs}</1>, whatever the file name says."
+msgstr "Comicarr classera <0>{file}</0> comme <1>{filedAs}</1>, quoi que dise le nom du fichier."
+
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Comicarr will re-check the item, provider, duplicate state, and download route before handoff."
 msgstr "Comicarr revérifiera l’élément, le fournisseur, l’état des doublons et la route de téléchargement avant le transfert."
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Comicarr will search for your Wanted issues, a few at a time."
+msgstr "Comicarr va rechercher vos numéros recherchés, quelques-uns à la fois."
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "comics"
@@ -3488,6 +3572,10 @@ msgid "Direct downloads"
 msgstr "Téléchargements directs"
 
 #: src/pages/ActivityPage.tsx
+msgid "Direct downloads are off. Turn them on in Settings to try this download again."
+msgstr "Les téléchargements directs sont désactivés. Activez-les dans les Paramètres pour réessayer ce téléchargement."
+
+#: src/pages/ActivityPage.tsx
 msgid "Direct downloads, live"
 msgstr "Téléchargements directs, en direct"
 
@@ -3796,6 +3884,10 @@ msgstr "Activer la taille minimale"
 msgid "Enable Newznab indexers"
 msgstr "Activer les indexeurs Newznab"
 
+#: src/components/settings/GeneralTab.tsx
+msgid "Enable OPDS catalog"
+msgstr "Activer le catalogue OPDS"
+
 #: src/components/settings/NotificationsTab.tsx
 msgid "Enable Prowl"
 msgstr "Activer Prowl"
@@ -3820,7 +3912,9 @@ msgstr "Activer Slack"
 msgid "Enable Telegram"
 msgstr "Activer Telegram"
 
+#: src/components/settings/DownloadClientsTab.tsx
 #: src/components/settings/ProwlarrSettings.tsx
+#: src/components/settings/SearchTab.tsx
 msgid "Enable torrent search"
 msgstr "Activer la recherche de torrents"
 
@@ -3926,7 +4020,7 @@ msgstr "Toutes les sorties ComicVine de cette semaine viennent d’éditeurs que
 msgid "every configured indexer is disabled"
 msgstr "tous les indexeurs configurés sont désactivés"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Every download route is disabled. Enable one in Settings, along with at least one provider."
 msgstr "Toutes les routes de téléchargement sont désactivées. Activez-en une dans les Paramètres, avec au moins un fournisseur."
 
@@ -3950,7 +4044,7 @@ msgstr "Tous les numéros vérifiés dans"
 msgid "Every line Comicarr wrote about this issue is in the full log."
 msgstr "Chaque ligne écrite par Comicarr sur ce numéro se trouve dans le journal complet."
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Every provider is in a temporary backoff. This clears on its own — try again shortly."
 msgstr "Tous les fournisseurs sont en attente temporaire. Cela se résout tout seul ; réessayez bientôt."
 
@@ -3967,8 +4061,8 @@ msgid "Everything Comicarr did, and what went wrong"
 msgstr "Tout ce que Comicarr a fait, et ce qui a mal tourné"
 
 #: src/components/onboarding/OnboardingDialog.tsx
-msgid "Everything from Mylar3 has been imported. You may need to refresh metadata on a few series."
-msgstr "Tout le contenu de Mylar3 a été importé. Il faudra peut-être actualiser les métadonnées de quelques séries."
+msgid "Everything from Mylar3 has been imported. Searching, downloading, importing and refreshing are paused until you resume."
+msgstr "Tout a été importé depuis Mylar3. Les recherches, téléchargements, importations et actualisations sont en pause jusqu’à ce que vous les repreniez."
 
 #: src/pages/ReleasesPage.tsx
 msgid "Everything out the week of {date}: comics, manga, manhwa and manhua"
@@ -4397,6 +4491,10 @@ msgstr "Terminer la configuration"
 msgid "Finished torrents are not imported: no completed downloads folder is set"
 msgstr "Les torrents terminés ne sont pas importés : aucun dossier des téléchargements terminés n’est défini"
 
+#: src/lib/healthBand.ts
+msgid "Finished Usenet downloads are not imported: no completed downloads folder is set"
+msgstr "Les téléchargements Usenet terminés ne sont pas importés : aucun dossier des téléchargements terminés n’est défini"
+
 #: src/lib/healthRows.ts
 msgid "Finished, nothing to report"
 msgstr "Terminé, rien à signaler"
@@ -4512,10 +4610,6 @@ msgstr "Récupération des fichiers"
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "global order"
 msgstr "ordre global"
-
-#: src/components/onboarding/OnboardingDialog.tsx
-msgid "Go to dashboard"
-msgstr "Aller au tableau de bord"
 
 #: src/pages/NotFoundPage.tsx
 msgid "Go to the dashboard"
@@ -5098,6 +5192,10 @@ msgstr "Il n’inclut pas votre base de données, les valeurs des paramètres, l
 msgid "It is an operator diagnostic and can contain series names and library paths. Copy results copies only the records shown above."
 msgstr "C’est un diagnostic destiné à l’administrateur, qui peut contenir des noms de séries et des chemins de bibliothèque. Copier les résultats copie uniquement les entrées affichées ci-dessus."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "it is in your library, but Comicarr may not delete the download, so that stays where it is"
+msgstr "il est dans votre bibliothèque, mais Comicarr n'a pas le droit de supprimer le téléchargement, qui reste donc où il est"
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "It may have been deleted, or the link points to a series this library never had."
 msgstr "Elle a peut-être été supprimée, ou le lien pointe vers une série que cette bibliothèque n'a jamais eue."
@@ -5484,6 +5582,14 @@ msgstr "Journaux"
 msgid "Long box 1"
 msgstr "Boîte longue 1"
 
+#: src/pages/SearchPage.tsx
+msgid "Look in more results"
+msgstr "Chercher dans plus de résultats"
+
+#: src/pages/SearchPage.tsx
+msgid "Looked for series called \"{name}\" in {read} of {total} results."
+msgstr "Séries nommées « {name} » cherchées dans {read} résultats sur {total}."
+
 #: src/components/import/ImportPickPanel.tsx
 msgid "Looking for series outside your library…"
 msgstr "Recherche de séries hors de votre bibliothèque…"
@@ -5491,6 +5597,14 @@ msgstr "Recherche de séries hors de votre bibliothèque…"
 #: src/pages/DiscoverPage.tsx
 msgid "Looking for series that fit your library."
 msgstr "Recherche de séries adaptées à votre bibliothèque."
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Looking for your series folders…"
+msgstr "Recherche de vos dossiers de séries…"
+
+#: src/pages/SearchPage.tsx
+msgid "Looking…"
+msgstr "Recherche…"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Lowercase filenames"
@@ -5920,6 +6034,10 @@ msgstr "Plus d’options dans Besoin de vous"
 msgid "More series actions"
 msgstr "Plus d’actions sur la série"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "More than one folder is set to this series. Only one of them will be used."
+msgstr "Plusieurs dossiers sont associés à cette série. Un seul d’entre eux sera utilisé."
+
 #: src/components/activity/timeline/sentences.ts
 msgid "more than one issue matches this file"
 msgstr "plusieurs numéros correspondent à ce fichier"
@@ -5985,6 +6103,10 @@ msgstr "MyAnimeList"
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "Mylar3 data directory path"
 msgstr "Chemin du dossier de données de Mylar3"
+
+#: src/lib/searchBlockers.ts
+msgid "Mylar3 import not reviewed"
+msgstr "importation de Mylar3 pas encore vérifiée"
 
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "Mylar3 path"
@@ -6191,7 +6313,7 @@ msgstr "Aucun dossier de téléchargement n’est enregistré. Utilisez « Impor
 msgid "No download history"
 msgstr "Aucun historique de téléchargement"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "No download route is configured yet. Enable a DDL, Usenet, or torrent route in Settings."
 msgstr "Aucune route de téléchargement n’est encore configurée. Activez une route DDL, Usenet ou torrent dans les Paramètres."
 
@@ -6246,6 +6368,10 @@ msgstr "aucun numéro de la bibliothèque ne correspond au fichier téléchargé
 #: src/components/dashboard/LibraryHighlights.tsx
 msgid "No issues are wanted right now."
 msgstr "Aucun numéro n’est recherché pour le moment."
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "No issues are Wanted, so nothing will be searched for."
+msgstr "Aucun numéro n’est recherché, donc rien ne sera cherché."
 
 #: src/components/storyarcs/ArcGenerator.tsx
 msgid "No issues found for this arc. Try a more specific description."
@@ -6307,6 +6433,10 @@ msgstr "Aucune note enregistrée pour cette version."
 #: src/components/layout/AppStatusBar.tsx
 msgid "No open work → Activity"
 msgstr "Aucun travail en cours → Activité"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "no pages were found in the file"
+msgstr "aucune page n’a été trouvée dans le fichier"
 
 #: src/components/import/ImportTable.tsx
 #: src/pages/ImportPage.tsx
@@ -6395,7 +6525,7 @@ msgstr "Aucune disponibilité de route n’a encore été signalée. Configurez 
 msgid "no rows"
 msgstr "aucune ligne"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "No safe acquisition route is currently ready."
 msgstr "Aucune route d’acquisition sûre n’est prête pour le moment."
 
@@ -6448,7 +6578,7 @@ msgstr "Aucune route de téléchargement utilisable"
 msgid "No usable download route — {reason}"
 msgstr "Aucune route de téléchargement utilisable — {reason}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "No Usenet indexer is configured. Add and enable one in Search settings."
 msgstr "Aucun indexeur Usenet n’est configuré. Ajoutez-en un et activez-le dans les paramètres de recherche."
 
@@ -6551,6 +6681,10 @@ msgstr "inactif"
 msgid "Not needed: ComicVine is off"
 msgstr "Inutile : ComicVine est désactivé"
 
+#: src/components/onboarding/OnboardingDialog.tsx
+msgid "Not now"
+msgstr "Pas maintenant"
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "Not on shelf"
 msgstr "Pas sur l'étagère"
@@ -6617,6 +6751,10 @@ msgstr "Rien ne peut être téléchargé tant que vous n’avez pas ajouté de c
 msgid "Nothing can be searched until you add an indexer"
 msgstr "Rien ne peut être recherché tant que vous n’avez pas ajouté d’indexeur"
 
+#: src/pages/SearchPage.tsx
+msgid "Nothing found for \"{urlQuery}\". Showing results for \"{name}\"."
+msgstr "Rien trouvé pour « {urlQuery} ». Voici les résultats pour « {name} »."
+
 #: src/components/series/IssueStory.tsx
 msgid "Nothing has happened to this issue yet. Searches, downloads and imports show up here as they run."
 msgstr "Rien ne s’est encore passé pour ce numéro. Les recherches, téléchargements et imports apparaissent ici au fil de leur exécution."
@@ -6656,6 +6794,11 @@ msgstr "Rien en cours"
 #: src/lib/importPick.ts
 msgid "Nothing in your library looks like this."
 msgstr "Rien dans votre bibliothèque ne ressemble à ceci."
+
+#: src/components/settings/AcquisitionHealthTab.tsx
+#: src/lib/searchBlockers.ts
+msgid "Nothing is searched, downloaded, imported or refreshed until you resume."
+msgstr "Rien n’est recherché, téléchargé, importé ni actualisé tant que vous n’avez pas repris."
 
 #: src/pages/AttentionPage.tsx
 msgid "Nothing is waiting on you"
@@ -7028,6 +7171,15 @@ msgstr "En pause pour maintenance"
 msgid "Paused for maintenance: {reason}"
 msgstr "En pause pour maintenance : {reason}"
 
+#: src/components/settings/AcquisitionHealthTab.tsx
+#: src/lib/searchBlockers.ts
+msgid "Paused since the Mylar3 import"
+msgstr "En pause depuis l’importation de Mylar3"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "PDF and 7-Zip files can't hold tags"
+msgstr "les fichiers PDF et 7-Zip ne peuvent pas contenir d’étiquettes"
+
 #: src/lib/statusTone.ts
 msgid "Pending"
 msgstr "En attente"
@@ -7338,9 +7490,17 @@ msgstr "Limites de débit"
 msgid "Read about {name}"
 msgstr "En savoir plus sur {name}"
 
+#: src/components/settings/GeneralTab.tsx
+msgid "Read your library in an app such as Panels, Chunky or KOReader. Changes apply as soon as you save."
+msgstr "Lisez votre bibliothèque dans une application comme Panels, Chunky ou KOReader. Les modifications s’appliquent dès l’enregistrement."
+
 #: src/components/settings/SettingField.tsx
 msgid "read-only"
 msgstr "lecture seule"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Reading apps (OPDS)"
+msgstr "Applications de lecture (OPDS)"
 
 #: src/pages/StoryArcDetailPage.tsx
 msgid "Reading order"
@@ -7806,10 +7966,15 @@ msgstr "Résultat"
 msgid "Results"
 msgstr "Résultats"
 
+#: src/components/onboarding/ImportPauseReview.tsx
 #: src/components/series/SeriesTable.tsx
 #: src/pages/SeriesDetailPage.tsx
 msgid "Resume"
 msgstr "Reprendre"
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Resume anyway"
+msgstr "Reprendre quand même"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Resume automatic acquisition"
@@ -7893,6 +8058,10 @@ msgstr "Nouvelle tentative…"
 msgid "review"
 msgstr "vérifier"
 
+#: src/lib/searchBlockers.ts
+msgid "Review and resume"
+msgstr "Vérifier et reprendre"
+
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Review grab"
 msgstr "Vérifier la récupération"
@@ -7954,7 +8123,7 @@ msgstr "annulé"
 msgid "Room ID"
 msgstr "ID du salon"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Route health could not be read. Check the server logs, then refresh this preview."
 msgstr "Impossible de lire l’état des routes. Consultez les journaux du serveur, puis actualisez cet aperçu."
 
@@ -8397,7 +8566,7 @@ msgstr "L’intervalle de recherche doit être d’au moins {minimum} minutes."
 msgid "Search is blocked until a complete acquisition route is ready."
 msgstr "La recherche est bloquée tant qu’aucune route d’acquisition complète n’est prête."
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Search is blocked: {reason}."
 msgstr "La recherche est bloquée : {reason}."
 
@@ -8599,6 +8768,10 @@ msgstr "Recherche"
 #: src/pages/SearchPage.tsx
 msgid "searching \"{urlQuery}\"…"
 msgstr "recherche de \"{urlQuery}\"…"
+
+#: src/components/onboarding/OnboardingDialog.tsx
+msgid "Searching and downloading are paused. If you skip the import, resume them from your dashboard under Needs you."
+msgstr "Les recherches et les téléchargements sont en pause. Si vous passez l’importation, reprenez-les depuis votre tableau de bord, sous « Besoin de vous »."
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Searching for {label}"
@@ -9335,8 +9508,8 @@ msgid "tables"
 msgstr "tables"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Tag imported files with ComicInfo.xml metadata"
-msgstr "Étiqueter les fichiers importés avec les métadonnées ComicInfo.xml"
+msgid "Tag imported files with ComicInfo.xml metadata. Works only while Enable metadata tagging is on."
+msgstr "Étiqueter les fichiers importés avec les métadonnées ComicInfo.xml. Ne fonctionne que si « Activer l’étiquetage des métadonnées » est activé."
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Tagged {label}"
@@ -9461,12 +9634,12 @@ msgid "The comics pull source hasn't published this week or can't be reached, an
 msgstr "La source du planning des comics n’a pas publié cette semaine ou est injoignable, et aucune de vos séries n’y a de date de sortie. Essayez Actualiser les sorties plus tard, ou désactivez Ma bibliothèque uniquement pour voir les mangas de la semaine."
 
 #: src/lib/healthBand.ts
+msgid "The completed downloads folder cannot be read, so finished Usenet downloads may not be imported"
+msgstr "Le dossier des téléchargements terminés est illisible : les téléchargements Usenet terminés risquent de ne pas être importés"
+
+#: src/lib/healthBand.ts
 msgid "the configured client cannot be verified after a restart"
 msgstr "le client configuré ne peut pas être vérifié après un redémarrage"
-
-#: src/pages/SeriesDetailPage.tsx
-msgid "The configured download directory does not exist on the server. Check the path and any container mounts."
-msgstr "Le dossier de téléchargement configuré n’existe pas sur le serveur. Vérifiez le chemin et les montages du conteneur."
 
 #: src/lib/supportBundle.ts
 msgid "The connection was interrupted. No file was downloaded."
@@ -9492,7 +9665,7 @@ msgstr "le téléchargement direct s’est bloqué"
 msgid "the download client is disabled"
 msgstr "le client de téléchargement est désactivé"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "The download client is missing its host or API key. Finish configuring it in Settings."
 msgstr "Il manque l’hôte ou la clé d’API du client de téléchargement. Terminez sa configuration dans les Paramètres."
 
@@ -9523,6 +9696,10 @@ msgstr "Le dossier de téléchargement n’existe plus ou se trouve hors de vos 
 #: src/components/activity/timeline/sentences.ts
 msgid "the downloaded file failed its integrity check"
 msgstr "le fichier téléchargé a échoué au contrôle d’intégrité"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the downloaded file is damaged or not a comic archive"
+msgstr "le fichier téléchargé est endommagé ou n’est pas une archive de comic"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "the downloader accepted it without identifying it"
@@ -9563,6 +9740,14 @@ msgstr "La surveillance des dossiers vérifie ces dossiers à la recherche de t�
 #: src/components/activity/timeline/attentionStage.ts
 msgid "The import could not be queued."
 msgstr "L’import n’a pas pu être mis en file d’attente."
+
+#: src/hooks/useImportPause.ts
+msgid "The import is still running. Resume when it is done."
+msgstr "L’importation est encore en cours. Reprenez quand elle sera terminée."
+
+#: src/components/settings/AcquisitionHealthTab.tsx
+msgid "The import or the last try to resume did not finish, so check first that your library is complete. Nothing is searched, downloaded, imported or refreshed until you resume."
+msgstr "L’importation ou la dernière tentative de reprise n’est pas allée au bout. Vérifiez d’abord que votre bibliothèque est complète. Rien n’est recherché, téléchargé, importé ni actualisé tant que vous n’avez pas repris."
 
 #: src/components/activity/timeline/attentionStage.ts
 msgid "The issue is no longer in your library."
@@ -9628,7 +9813,7 @@ msgstr "L’aperçu de la recherche n’a renvoyé aucun résultat."
 msgid "The search request was recorded."
 msgstr "La demande de recherche a été enregistrée."
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "The selected download client cannot correlate downloads across a restart. Choose a client that can."
 msgstr "Le client de téléchargement sélectionné ne peut pas faire correspondre les téléchargements après un redémarrage. Choisissez un client qui le peut."
 
@@ -9685,9 +9870,13 @@ msgstr "le torrent n’avance plus, peut-être parce que plus personne ne le par
 msgid "the torrent's hash is invalid"
 msgstr "le hash du torrent n’est pas valide"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "The Usenet download client is disabled. Choose one in Download client settings."
 msgstr "Le client de téléchargement Usenet est désactivé. Choisissez-en un dans les paramètres du client de téléchargement."
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Their comics can count as missing and be downloaded again. First mount your comics at the path they had in Mylar3 and restart Comicarr."
+msgstr "Leurs comics peuvent être considérés comme manquants et téléchargés à nouveau. Montez d’abord vos comics au chemin qu’ils avaient dans Mylar3, puis redémarrez Comicarr."
 
 #: src/components/layout/AppSidebar.tsx
 msgid "Theme"
@@ -9741,6 +9930,10 @@ msgstr "Ce candidat ne peut pas être récupéré. Sélectionnez un résultat pr
 #: src/lib/shelf.ts
 msgid "This copy was already removed."
 msgstr "Cet exemplaire a déjà été retiré."
+
+#: src/components/activity/attention/ImportManuallyDialog.tsx
+msgid "This download holds more than one comic, and Comicarr goes by their names. To file one of them as {filedAs}, enter its file name."
+msgstr "Ce téléchargement contient plus d’un comic, et Comicarr se fie à leurs noms. Pour classer l’un d’eux comme {filedAs}, saisissez son nom de fichier."
 
 #: src/lib/shelf.ts
 msgid "This issue is no longer in the library."
@@ -9923,6 +10116,23 @@ msgstr "le moniteur de torrents a rencontré une erreur inattendue sur ce télé
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Torrent results come from a provider named Prowlarr. You can remove the separate Torznab indexers you copied from it."
 msgstr "Les résultats torrent proviennent d’un fournisseur nommé Prowlarr. Vous pouvez supprimer les indexeurs Torznab séparés que vous en aviez copiés."
+
+#: src/lib/healthBand.ts
+msgid "Torrent search is off, so your torrent indexers are not searched"
+msgstr "La recherche de torrents est désactivée, vos indexeurs de torrents ne sont donc pas interrogés"
+
+#: src/components/settings/DownloadClientsTab.tsx
+#: src/components/settings/SearchTab.tsx
+msgid "Torrent search is off, so your torrent indexers are not searched."
+msgstr "La recherche de torrents est désactivée, vos indexeurs de torrents ne sont donc pas interrogés."
+
+#: src/components/settings/SearchTab.tsx
+msgid "Torrent search is off. Add a torrent client under Download clients to turn it on."
+msgstr "La recherche de torrents est désactivée. Ajoutez un client torrent dans « Clients de téléchargement » pour l’activer."
+
+#: src/components/settings/SearchTab.tsx
+msgid "Torrent search turns on when you save the changes on this page."
+msgstr "La recherche de torrents s’activera quand vous enregistrerez les modifications de cette page."
 
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Torznab category IDs, comma-separated. Use the IDs your indexer documents for comics."
@@ -10369,7 +10579,7 @@ msgstr "Client Usenet"
 msgid "Usenet indexers"
 msgstr "Indexeurs Usenet"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Usenet indexers are configured but disabled. Enable one in Search settings."
 msgstr "Des indexeurs Usenet sont configurés mais désactivés. Activez-en un dans les paramètres de recherche."
 
@@ -10378,8 +10588,8 @@ msgid "Usenet results come from a provider named Prowlarr (Usenet) and go to you
 msgstr "Les résultats Usenet proviennent d’un fournisseur nommé Prowlarr (Usenet) et vont à votre client de téléchargement Usenet. N’activez cette option que si vous retirez ces mêmes indexeurs des Indexeurs Usenet ci-dessous ; sinon chaque recherche les interroge deux fois."
 
 #: src/components/settings/SearchTab.tsx
-msgid "Usenet results posted longer ago than this are skipped. Set it to your Usenet provider’s retention. Default 3500."
-msgstr "Les résultats Usenet publiés il y a plus longtemps sont ignorés. Indiquez la rétention de votre fournisseur Usenet. Par défaut 3500."
+msgid "Usenet results posted longer ago than this are skipped. 0 means no limit, the default. If older comics keep failing to download, enter how many days your Usenet server keeps posts."
+msgstr "Les résultats Usenet publiés il y a plus longtemps sont ignorés. 0 signifie aucune limite, c’est la valeur par défaut. Si le téléchargement d’anciens comics échoue sans cesse, indiquez combien de jours votre serveur Usenet conserve les messages."
 
 #: src/components/settings/SearchTab.tsx
 msgid "Usenet retention"
@@ -10390,8 +10600,8 @@ msgid "Usenet retention (days)"
 msgstr "Rétention Usenet (jours)"
 
 #: src/lib/settingValues.ts
-msgid "Usenet retention must be {minimum} day or more."
-msgstr "La rétention Usenet doit être d’au moins {minimum} jour."
+msgid "Usenet retention must be {minimum} days or more."
+msgstr "La rétention Usenet doit être d’au moins {minimum} jours."
 
 #: src/components/settings/NotificationsTab.tsx
 msgid "User Key"
@@ -10737,6 +10947,10 @@ msgstr "Sera ajoutée sans suivi"
 msgid "With every provider skipped, searches for this series stop without trying anything."
 msgstr "Si tous les fournisseurs sont ignorés, les recherches de cette série s’arrêtent sans rien essayer."
 
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "With RSS on, all of them are also compared with the new releases of your indexers."
+msgstr "Avec le RSS activé, tous sont aussi comparés aux nouvelles parutions de vos indexeurs."
+
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Worker liveness"
 msgstr "Activité des processus"
@@ -10746,8 +10960,8 @@ msgid "Workers, schedules, and backlog"
 msgstr "Processus, plannings et arriéré"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Write ComicInfo.xml metadata to downloaded files"
-msgstr "Écrire les métadonnées ComicInfo.xml dans les fichiers téléchargés"
+msgid "Write ComicInfo.xml metadata to downloaded files. A file that can't be tagged, such as a PDF or CB7, is imported without tags, and Activity says why."
+msgstr "Écrire les métadonnées ComicInfo.xml dans les fichiers téléchargés. Un fichier qui ne peut pas être étiqueté, comme un PDF ou un CB7, est importé sans étiquettes, et Activité en indique la raison."
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Write metadata on import"

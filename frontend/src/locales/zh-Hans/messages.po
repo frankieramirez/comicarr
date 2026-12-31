@@ -77,6 +77,11 @@ msgstr "{0, plural, other {{landed} — # 个失败：{error}}}"
 msgid "{0, plural, one {{list}, # issue each} other {{list}, # issues each}}"
 msgstr "{0, plural, other {{list}，每个 # 期}}"
 
+#. placeholder {0}: folders.total
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "{0, plural, one {{missing} of # series folder is not visible to Comicarr.} other {{missing} of # series folders are not visible to Comicarr.}}"
+msgstr "{0, plural, other {共 # 个系列文件夹，其中 {missing} 个对 Comicarr 不可见。}}"
+
 #. placeholder {0}: providers.length - 2
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "{0, plural, one {{shown} and # more} other {{shown} and # more}}"
@@ -247,7 +252,7 @@ msgstr "{0, plural, other {已恢复 # 个系列}}"
 msgid "{0, plural, one {# series} other {# series}}"
 msgstr "{0, plural, other {# 个系列}}"
 
-#. placeholder {0}: blockers.length
+#. placeholder {0}: gaps.length
 #: src/components/dashboard/NeedsAttentionBand.tsx
 msgid "{0, plural, one {# setup step} other {# setup steps}}"
 msgstr "{0, plural, other {# 个设置步骤}}"
@@ -281,6 +286,11 @@ msgstr "{0, plural, other {正在添加 # 个系列。故事线中的各期会�
 #: src/components/series/SeriesTable.tsx
 msgid "{0, plural, one {Comicarr stops tracking it. Files on disk are untouched.} other {Comicarr stops tracking them. Files on disk are untouched.}}"
 msgstr "{0, plural, other {Comicarr 将不再跟踪它们。磁盘上的文件不受影响。}}"
+
+#. placeholder {0}: pacing.total
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "{0, plural, one {Comicarr will search for # Wanted issue.} other {Comicarr will search for up to # Wanted issues.}}"
+msgstr "{0, plural, other {Comicarr 将搜索最多 # 本待获取的期刊。}}"
 
 #. placeholder {0}: selectedSeriesIds.length
 #: src/components/series/SeriesTable.tsx
@@ -322,6 +332,11 @@ msgstr "{0, plural, other {需要 # 期}}"
 msgid "{0, plural, one {no match · # try} other {no match · # tries}}"
 msgstr "{0, plural, other {无匹配 · 尝试 # 次}}"
 
+#. placeholder {0}: pacing.older_search_days
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "{0, plural, one {Not all at once: issues added in the last {days} days get a search {every}. Older ones take turns, each about once a day.} other {Not all at once: issues added in the last {days} days get a search {every}. Older ones take turns, each about every # days.}}"
+msgstr "{0, plural, other {不会一次全部搜索：最近 {days} 天内添加的期刊会{every}搜索一次。较早的期刊轮流搜索，每本大约每 # 天一次。}}"
+
 #. placeholder {0}: info.blocked_provider_count
 #: src/lib/healthRows.ts
 msgid "{0, plural, one {Ready, # indexer paused} other {Ready, # indexers paused}}"
@@ -361,6 +376,11 @@ msgstr "{0, plural, other {全选 # 期}}"
 #: src/pages/AttentionPage.tsx
 msgid "{0, plural, one {show # issue} other {show # issues}}"
 msgstr "{0, plural, other {显示 # 期}}"
+
+#. placeholder {0}: folders.total
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "{0, plural, one {The series folder with your comics was found.} other {All # series folders with comics were found.}}"
+msgstr "{0, plural, other {已找到全部 # 个有漫画的系列文件夹。}}"
 
 #: src/pages/WantedPage.tsx
 msgid "{accepted, plural, one {Search accepted — # wanted issue queued.} other {Search accepted — # wanted issues queued.}}"
@@ -593,7 +613,7 @@ msgstr "{created, plural, other {已将 # 本书标记到你的书架}}"
 msgid "{days, plural, one {~# day} other {~# days}}"
 msgstr "{days, plural, other {约 # 天}}"
 
-#: src/components/queue/WantedPacingBanner.tsx
+#: src/lib/wantedPacing.ts
 msgid "{days, plural, one {every day} other {every # days}}"
 msgstr "{days, plural, other {每 # 天}}"
 
@@ -759,6 +779,10 @@ msgstr "{groupCount} · 已选 {fileCount}"
 msgid "{groups, plural, one {# group} other {# groups}}"
 msgstr "{groups, plural, other {# 个分组}}"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "{guesses, plural, one {# of them is a guess. Check its year first.} other {# of them are guesses. Check their years first.}}"
+msgstr "{guesses, plural, other {其中 # 个是猜测。请先核对年份。}}"
+
 #: src/components/dashboard/NeedsAttentionBand.tsx
 #: src/pages/AttentionPage.tsx
 msgid "{head} {skipped_for_cap} left for another go (max {cap} at a time)."
@@ -768,7 +792,7 @@ msgstr "{head} {skipped_for_cap} 留待下一轮（每次最多 {cap} 个）。"
 msgid "{hiddenIssues, plural, one {{hiddenSeries} more series with # issue, in other causes} other {{hiddenSeries} more series with # issues, in other causes}}"
 msgstr "{hiddenIssues, plural, other {另有 {hiddenSeries} 个系列的 # 期，属于其他原因}}"
 
-#: src/components/queue/WantedPacingBanner.tsx
+#: src/lib/wantedPacing.ts
 msgid "{hours, plural, one {every hour} other {every # hours}}"
 msgstr "{hours, plural, other {每 # 小时}}"
 
@@ -904,7 +928,7 @@ msgstr "{message} 运行 {run}。"
 msgid "{message}. Run {run}."
 msgstr "{message}。运行 {run}。"
 
-#: src/components/queue/WantedPacingBanner.tsx
+#: src/lib/wantedPacing.ts
 msgid "{minutes, plural, one {every minute} other {every # minutes}}"
 msgstr "{minutes, plural, other {每 # 分钟}}"
 
@@ -1298,6 +1322,10 @@ msgstr "2. 检查"
 msgid "3. Share"
 msgstr "3. 分享"
 
+#: src/pages/SearchPage.tsx
+msgid "A better order is ready."
+msgstr "更好的排序已就绪。"
+
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "A different maintenance operation owns the write fence."
 msgstr "另一个维护操作持有写入锁。"
@@ -1561,6 +1589,10 @@ msgstr "添加系列并导入"
 msgid "Add series and want #{issue}"
 msgstr "添加系列并将 #{issue} 标记为待获取"
 
+#: src/components/settings/GeneralTab.tsx
+msgid "Add this address in the app. Sign in with your Comicarr username and password, or with the ones set for OPDS in config.ini. If the address says localhost, use the server's name or IP address instead."
+msgstr "在应用中添加此地址。使用你的 Comicarr 用户名和密码登录，或使用 config.ini 中为 OPDS 设置的用户名和密码。如果地址显示 localhost，请改用服务器的名称或 IP 地址。"
+
 #: src/components/search/SearchAddButton.tsx
 msgid "Add to a chosen folder"
 msgstr "添加到所选文件夹"
@@ -1810,6 +1842,10 @@ msgstr "年刊"
 msgid "annuals: {annualCount}"
 msgstr "年刊：{annualCount}"
 
+#: src/hooks/useImportPause.ts
+msgid "Another operation still holds automatic work, such as a repair. Resume when it has finished."
+msgstr "另一项操作（例如修复）仍在占用自动任务。请在其完成后恢复。"
+
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Another search is running"
 msgstr "另一个搜索正在运行"
@@ -1838,6 +1874,10 @@ msgstr "随时"
 #: src/components/settings/SearchTab.tsx
 msgid "Any Quality"
 msgstr "任意质量"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Anyone who signs in to the catalog can browse and download everything in your library. While this is off, the catalog does not exist."
+msgstr "任何登录此目录的人都可以浏览和下载你书库中的所有内容。关闭时，此目录不存在。"
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "API key"
@@ -2081,6 +2121,14 @@ msgstr "自动获取已恢复。已重放 {search} 个搜索和 {refresh} 个刷
 msgid "Automatic release checks and outbound announcements."
 msgstr "自动版本检查和对外通告。"
 
+#: src/components/settings/AcquisitionHealthTab.tsx
+msgid "Automatic work has resumed."
+msgstr "自动任务已恢复。"
+
+#: src/components/releases/SearchBlockedBanner.tsx
+msgid "Automatic work is paused since the Mylar3 import"
+msgstr "自 Mylar3 导入后，自动任务已暂停"
+
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Automatically import matching files from the Import Inbox. Turn off to review every file; suggested matches are kept."
 msgstr "自动从导入收件箱导入匹配的文件。关闭后每个文件都需审核；建议的匹配会保留。"
@@ -2291,6 +2339,10 @@ msgstr "无法判断健康状况"
 #: src/lib/healthBand.ts
 msgid "Cannot determine worker liveness"
 msgstr "无法判断工作进程是否存活"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Catalog address"
+msgstr "目录地址"
 
 #: src/components/series/SeriesContentKind.tsx
 msgid "Catalog this as"
@@ -2694,6 +2746,10 @@ msgstr "Comic Vine API 密钥必须为 40 个字符"
 msgid "Comic Vine API key required"
 msgstr "需要 Comic Vine API 密钥"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine gave no details for this issue"
+msgstr "Comic Vine 未提供此刊的详细信息"
+
 #: src/pages/LoginPage.tsx
 msgid "COMICARR · READY"
 msgstr "COMICARR · 就绪"
@@ -2705,6 +2761,10 @@ msgstr "Comicarr API 密钥"
 #: src/components/settings/ProviderOrderSettings.tsx
 msgid "Comicarr asks providers in this order and stops at the first good match. The new order applies from the next search, including issues already on your Wanted list. A series with its own provider order keeps using it."
 msgstr "Comicarr 按此顺序询问提供方，并在第一个合适的匹配处停止。新顺序从下一次搜索开始生效，包括已在待获取列表中的期刊。有自己提供方顺序的系列会继续使用该顺序。"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Comicarr asks your torrent indexers for wanted issues and sends what it finds to this client."
+msgstr "Comicarr 会在你的种子索引器中查找期待获取的刊物，并把找到的内容发送到此客户端。"
 
 #: src/components/settings/SupportBundleSection.tsx
 #: src/lib/supportBundle.ts
@@ -2723,9 +2783,17 @@ msgstr "Comicarr 可以从零开始，也可以从 Mylar3 安装中导入你现�
 msgid "Comicarr can suggest series you might enjoy based on the library you already track. Configure an AI provider in Settings to enable recommendations."
 msgstr "Comicarr 可以根据你已跟踪的书库推荐你可能喜欢的系列。在设置中配置 AI 提供方即可启用推荐。"
 
+#: src/lib/routeReasons.ts
+msgid "Comicarr cannot read the download folder, or none is set. Check it in Download client settings, along with any container mounts."
+msgstr "Comicarr 无法读取下载文件夹，或尚未设置。请在下载客户端设置中检查，并检查容器挂载。"
+
 #: src/components/series/SeriesFolder.tsx
 msgid "Comicarr could not change the folder. Try again."
 msgstr "Comicarr 无法更改文件夹。请重试。"
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Comicarr could not check your series folders. Make sure your comics are at the path they had in Mylar3. Otherwise they can count as missing and be downloaded again."
+msgstr "Comicarr 无法检查你的系列文件夹。请确认漫画所在路径与 Mylar3 中相同，否则它们可能被视为缺失并重新下载。"
 
 #: src/lib/supportBundle.ts
 msgid "Comicarr could not create the support bundle. Try again."
@@ -2747,6 +2815,10 @@ msgstr "Comicarr 无法复制已完成的种子，因此未改动其文件"
 msgid "Comicarr couldn't finish this."
 msgstr "Comicarr 无法完成此操作。"
 
+#: src/hooks/useImportPause.ts
+msgid "Comicarr did not answer. Check that it is running, then try again."
+msgstr "Comicarr 没有响应。请确认它正在运行，然后重试。"
+
 #: src/components/activity/timeline/attentionStage.ts
 msgid "Comicarr did not say why."
 msgstr "Comicarr 没有说明原因。"
@@ -2762,6 +2834,10 @@ msgstr "Comicarr 会把每个 .nzb 文件放到这里。请把 Usenet 客户端�
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "Comicarr drops each .torrent file here. Point your torrent client's watch folder at the same place, as Comicarr sees it."
 msgstr "Comicarr 会把每个 .torrent 文件放到这里。请把种子客户端的监视文件夹指向同一位置（按 Comicarr 看到的路径）。"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr found no working program to unpack RAR files"
+msgstr "Comicarr 未找到可用的 RAR 解压程序"
 
 #: src/components/layout/AppSidebar.tsx
 msgid "Comicarr home"
@@ -2823,9 +2899,17 @@ msgstr "Comicarr 已更新"
 msgid "Comicarr will create and download a ZIP of allowlisted diagnostic facts. It does not change your library or settings."
 msgstr "Comicarr 将创建并下载一个包含白名单诊断信息的 ZIP。它不会更改你的书库或设置。"
 
+#: src/components/activity/attention/ImportManuallyDialog.tsx
+msgid "Comicarr will file <0>{file}</0> as <1>{filedAs}</1>, whatever the file name says."
+msgstr "无论文件名写的是什么，Comicarr 都会将 <0>{file}</0> 归档为 <1>{filedAs}</1>。"
+
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Comicarr will re-check the item, provider, duplicate state, and download route before handoff."
 msgstr "Comicarr 会在交接前重新检查条目、提供方、重复状态和下载路由。"
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Comicarr will search for your Wanted issues, a few at a time."
+msgstr "Comicarr 将搜索你待获取的期刊，每次搜索几本。"
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "comics"
@@ -3488,6 +3572,10 @@ msgid "Direct downloads"
 msgstr "直接下载"
 
 #: src/pages/ActivityPage.tsx
+msgid "Direct downloads are off. Turn them on in Settings to try this download again."
+msgstr "直接下载已关闭。请在“设置”中开启后再重试此下载。"
+
+#: src/pages/ActivityPage.tsx
 msgid "Direct downloads, live"
 msgstr "直接下载，实时"
 
@@ -3796,6 +3884,10 @@ msgstr "启用最小大小"
 msgid "Enable Newznab indexers"
 msgstr "启用 Newznab 索引器"
 
+#: src/components/settings/GeneralTab.tsx
+msgid "Enable OPDS catalog"
+msgstr "启用 OPDS 目录"
+
 #: src/components/settings/NotificationsTab.tsx
 msgid "Enable Prowl"
 msgstr "启用 Prowl"
@@ -3820,7 +3912,9 @@ msgstr "启用 Slack"
 msgid "Enable Telegram"
 msgstr "启用 Telegram"
 
+#: src/components/settings/DownloadClientsTab.tsx
 #: src/components/settings/ProwlarrSettings.tsx
+#: src/components/settings/SearchTab.tsx
 msgid "Enable torrent search"
 msgstr "启用种子搜索"
 
@@ -3926,7 +4020,7 @@ msgstr "本周 ComicVine 的所有新刊都来自你忽略的出版商。"
 msgid "every configured indexer is disabled"
 msgstr "所有已配置的索引器均已禁用"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Every download route is disabled. Enable one in Settings, along with at least one provider."
 msgstr "所有下载路由均已禁用。请在设置中启用一个，并至少启用一个提供方。"
 
@@ -3950,7 +4044,7 @@ msgstr "每一期都已到位"
 msgid "Every line Comicarr wrote about this issue is in the full log."
 msgstr "Comicarr 关于这一期写下的每一行都在完整日志中。"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Every provider is in a temporary backoff. This clears on its own — try again shortly."
 msgstr "所有提供方都在临时退避中。这会自行恢复 — 请稍后再试。"
 
@@ -3967,8 +4061,8 @@ msgid "Everything Comicarr did, and what went wrong"
 msgstr "Comicarr 所做的一切，以及出错的地方"
 
 #: src/components/onboarding/OnboardingDialog.tsx
-msgid "Everything from Mylar3 has been imported. You may need to refresh metadata on a few series."
-msgstr "Mylar3 中的所有内容都已导入。你可能需要刷新少数系列的元数据。"
+msgid "Everything from Mylar3 has been imported. Searching, downloading, importing and refreshing are paused until you resume."
+msgstr "已从 Mylar3 导入全部内容。在你恢复之前，搜索、下载、导入和刷新都处于暂停状态。"
 
 #: src/pages/ReleasesPage.tsx
 msgid "Everything out the week of {date}: comics, manga, manhwa and manhua"
@@ -4397,6 +4491,10 @@ msgstr "完成设置"
 msgid "Finished torrents are not imported: no completed downloads folder is set"
 msgstr "已完成的种子不会被导入：尚未设置已完成下载文件夹"
 
+#: src/lib/healthBand.ts
+msgid "Finished Usenet downloads are not imported: no completed downloads folder is set"
+msgstr "已完成的 Usenet 下载不会被导入：尚未设置已完成下载文件夹"
+
 #: src/lib/healthRows.ts
 msgid "Finished, nothing to report"
 msgstr "已完成，没有可报告的内容"
@@ -4512,10 +4610,6 @@ msgstr "获取文件"
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "global order"
 msgstr "全局顺序"
-
-#: src/components/onboarding/OnboardingDialog.tsx
-msgid "Go to dashboard"
-msgstr "前往仪表盘"
 
 #: src/pages/NotFoundPage.tsx
 msgid "Go to the dashboard"
@@ -5098,6 +5192,10 @@ msgstr "它不包含你的数据库、设置值、原始日志行、书库名称
 msgid "It is an operator diagnostic and can contain series names and library paths. Copy results copies only the records shown above."
 msgstr "这是运维诊断信息，可能包含系列名称和书库路径。“复制结果”只复制上面显示的记录。"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "it is in your library, but Comicarr may not delete the download, so that stays where it is"
+msgstr "它已在你的书库中，但 Comicarr 无权删除下载文件，因此下载文件会留在原处"
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "It may have been deleted, or the link points to a series this library never had."
 msgstr "它可能已被删除，或者链接指向的系列从未在此库中。"
@@ -5484,6 +5582,14 @@ msgstr "日志"
 msgid "Long box 1"
 msgstr "长箱 1"
 
+#: src/pages/SearchPage.tsx
+msgid "Look in more results"
+msgstr "在更多结果中查找"
+
+#: src/pages/SearchPage.tsx
+msgid "Looked for series called \"{name}\" in {read} of {total} results."
+msgstr "已在 {total} 个结果中的 {read} 个里查找名为“{name}”的系列。"
+
 #: src/components/import/ImportPickPanel.tsx
 msgid "Looking for series outside your library…"
 msgstr "正在查找书库之外的系列…"
@@ -5491,6 +5597,14 @@ msgstr "正在查找书库之外的系列…"
 #: src/pages/DiscoverPage.tsx
 msgid "Looking for series that fit your library."
 msgstr "正在查找适合你书库的系列。"
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Looking for your series folders…"
+msgstr "正在查找你的系列文件夹…"
+
+#: src/pages/SearchPage.tsx
+msgid "Looking…"
+msgstr "正在查找…"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Lowercase filenames"
@@ -5920,6 +6034,10 @@ msgstr "“需要你处理”中的更多选项"
 msgid "More series actions"
 msgstr "更多系列操作"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "More than one folder is set to this series. Only one of them will be used."
+msgstr "有多个文件夹设为此系列。只会使用其中一个。"
+
 #: src/components/activity/timeline/sentences.ts
 msgid "more than one issue matches this file"
 msgstr "此文件匹配到不止一期"
@@ -5985,6 +6103,10 @@ msgstr "MyAnimeList"
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "Mylar3 data directory path"
 msgstr "Mylar3 数据目录路径"
+
+#: src/lib/searchBlockers.ts
+msgid "Mylar3 import not reviewed"
+msgstr "Mylar3 导入尚未检查"
 
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "Mylar3 path"
@@ -6191,7 +6313,7 @@ msgstr "没有记录下载文件夹。请使用“手动导入”选择文件。
 msgid "No download history"
 msgstr "没有下载历史"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "No download route is configured yet. Enable a DDL, Usenet, or torrent route in Settings."
 msgstr "尚未配置下载路由。请在设置中启用 DDL、Usenet 或种子路由。"
 
@@ -6246,6 +6368,10 @@ msgstr "书库中没有与下载文件匹配的期号"
 #: src/components/dashboard/LibraryHighlights.tsx
 msgid "No issues are wanted right now."
 msgstr "当前没有待获取的期刊。"
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "No issues are Wanted, so nothing will be searched for."
+msgstr "没有待获取的期刊，因此不会搜索任何内容。"
 
 #: src/components/storyarcs/ArcGenerator.tsx
 msgid "No issues found for this arc. Try a more specific description."
@@ -6307,6 +6433,10 @@ msgstr "此版本没有记录说明。"
 #: src/components/layout/AppStatusBar.tsx
 msgid "No open work → Activity"
 msgstr "没有未完成的工作 → 活动"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "no pages were found in the file"
+msgstr "文件中未找到任何页面"
 
 #: src/components/import/ImportTable.tsx
 #: src/pages/ImportPage.tsx
@@ -6395,7 +6525,7 @@ msgstr "尚未报告路由就绪状态。请配置受支持的提供方和下载
 msgid "no rows"
 msgstr "没有行"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "No safe acquisition route is currently ready."
 msgstr "当前没有安全的获取路由就绪。"
 
@@ -6448,7 +6578,7 @@ msgstr "没有可用的下载路由"
 msgid "No usable download route — {reason}"
 msgstr "没有可用的下载路由 — {reason}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "No Usenet indexer is configured. Add and enable one in Search settings."
 msgstr "未配置 Usenet 索引器。请在搜索设置中添加并启用一个。"
 
@@ -6551,6 +6681,10 @@ msgstr "未上线"
 msgid "Not needed: ComicVine is off"
 msgstr "不需要：ComicVine 已关闭"
 
+#: src/components/onboarding/OnboardingDialog.tsx
+msgid "Not now"
+msgstr "暂不"
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "Not on shelf"
 msgstr "不在书架上"
@@ -6617,6 +6751,10 @@ msgstr "添加下载客户端之前无法下载任何内容"
 msgid "Nothing can be searched until you add an indexer"
 msgstr "添加索引器之前无法搜索任何内容"
 
+#: src/pages/SearchPage.tsx
+msgid "Nothing found for \"{urlQuery}\". Showing results for \"{name}\"."
+msgstr "未找到“{urlQuery}”。正在显示“{name}”的结果。"
+
 #: src/components/series/IssueStory.tsx
 msgid "Nothing has happened to this issue yet. Searches, downloads and imports show up here as they run."
 msgstr "这一期还没有发生任何事。搜索、下载和导入会在运行时显示在这里。"
@@ -6656,6 +6794,11 @@ msgstr "没有进行中的项目"
 #: src/lib/importPick.ts
 msgid "Nothing in your library looks like this."
 msgstr "你的书库中没有类似的内容。"
+
+#: src/components/settings/AcquisitionHealthTab.tsx
+#: src/lib/searchBlockers.ts
+msgid "Nothing is searched, downloaded, imported or refreshed until you resume."
+msgstr "在你恢复之前，不会搜索、下载、导入或刷新任何内容。"
 
 #: src/pages/AttentionPage.tsx
 msgid "Nothing is waiting on you"
@@ -7028,6 +7171,15 @@ msgstr "因维护而暂停"
 msgid "Paused for maintenance: {reason}"
 msgstr "因维护而暂停：{reason}"
 
+#: src/components/settings/AcquisitionHealthTab.tsx
+#: src/lib/searchBlockers.ts
+msgid "Paused since the Mylar3 import"
+msgstr "自 Mylar3 导入后已暂停"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "PDF and 7-Zip files can't hold tags"
+msgstr "PDF 和 7-Zip 文件无法保存标记"
+
 #: src/lib/statusTone.ts
 msgid "Pending"
 msgstr "待处理"
@@ -7338,9 +7490,17 @@ msgstr "速率限制"
 msgid "Read about {name}"
 msgstr "了解 {name}"
 
+#: src/components/settings/GeneralTab.tsx
+msgid "Read your library in an app such as Panels, Chunky or KOReader. Changes apply as soon as you save."
+msgstr "在 Panels、Chunky 或 KOReader 等应用中阅读你的书库。保存后立即生效。"
+
 #: src/components/settings/SettingField.tsx
 msgid "read-only"
 msgstr "只读"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Reading apps (OPDS)"
+msgstr "阅读应用 (OPDS)"
 
 #: src/pages/StoryArcDetailPage.tsx
 msgid "Reading order"
@@ -7806,10 +7966,15 @@ msgstr "结果"
 msgid "Results"
 msgstr "结果"
 
+#: src/components/onboarding/ImportPauseReview.tsx
 #: src/components/series/SeriesTable.tsx
 #: src/pages/SeriesDetailPage.tsx
 msgid "Resume"
 msgstr "恢复"
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Resume anyway"
+msgstr "仍然恢复"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Resume automatic acquisition"
@@ -7893,6 +8058,10 @@ msgstr "正在重试…"
 msgid "review"
 msgstr "审核"
 
+#: src/lib/searchBlockers.ts
+msgid "Review and resume"
+msgstr "检查并恢复"
+
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Review grab"
 msgstr "审核抓取"
@@ -7954,7 +8123,7 @@ msgstr "已回滚"
 msgid "Room ID"
 msgstr "房间 ID"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Route health could not be read. Check the server logs, then refresh this preview."
 msgstr "无法读取路由健康状况。请检查服务器日志，然后刷新此预览。"
 
@@ -8397,7 +8566,7 @@ msgstr "搜索间隔不能少于 {minimum} 分钟。"
 msgid "Search is blocked until a complete acquisition route is ready."
 msgstr "在完整的获取路由就绪之前，搜索被阻止。"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Search is blocked: {reason}."
 msgstr "搜索被阻止：{reason}。"
 
@@ -8599,6 +8768,10 @@ msgstr "搜索中"
 #: src/pages/SearchPage.tsx
 msgid "searching \"{urlQuery}\"…"
 msgstr "正在搜索“{urlQuery}”…"
+
+#: src/components/onboarding/OnboardingDialog.tsx
+msgid "Searching and downloading are paused. If you skip the import, resume them from your dashboard under Needs you."
+msgstr "搜索和下载已暂停。如果跳过导入，请在仪表盘的“需要你处理”中恢复。"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Searching for {label}"
@@ -9335,8 +9508,8 @@ msgid "tables"
 msgstr "表"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Tag imported files with ComicInfo.xml metadata"
-msgstr "用 ComicInfo.xml 元数据标记导入的文件"
+msgid "Tag imported files with ComicInfo.xml metadata. Works only while Enable metadata tagging is on."
+msgstr "用 ComicInfo.xml 元数据标记导入的文件。仅在“启用元数据标记”开启时有效。"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Tagged {label}"
@@ -9461,12 +9634,12 @@ msgid "The comics pull source hasn't published this week or can't be reached, an
 msgstr "漫画拉取来源本周尚未发布或无法访问，而且你的系列在其中都没有发布日期。请稍后尝试“刷新新刊”，或关闭“仅我的书库”以查看本周的日漫。"
 
 #: src/lib/healthBand.ts
+msgid "The completed downloads folder cannot be read, so finished Usenet downloads may not be imported"
+msgstr "无法读取已完成下载文件夹，因此已完成的 Usenet 下载可能不会被导入"
+
+#: src/lib/healthBand.ts
 msgid "the configured client cannot be verified after a restart"
 msgstr "重启后无法验证已配置的客户端"
-
-#: src/pages/SeriesDetailPage.tsx
-msgid "The configured download directory does not exist on the server. Check the path and any container mounts."
-msgstr "已配置的下载目录在服务器上不存在。请检查路径以及容器挂载。"
 
 #: src/lib/supportBundle.ts
 msgid "The connection was interrupted. No file was downloaded."
@@ -9492,7 +9665,7 @@ msgstr "直接下载已停滞"
 msgid "the download client is disabled"
 msgstr "下载客户端已禁用"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "The download client is missing its host or API key. Finish configuring it in Settings."
 msgstr "下载客户端缺少主机或 API 密钥。请在设置中完成配置。"
 
@@ -9523,6 +9696,10 @@ msgstr "下载文件夹已不存在，或不在你的下载文件夹范围内。
 #: src/components/activity/timeline/sentences.ts
 msgid "the downloaded file failed its integrity check"
 msgstr "下载的文件未通过完整性检查"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the downloaded file is damaged or not a comic archive"
+msgstr "下载的文件已损坏，或者不是漫画压缩包"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "the downloader accepted it without identifying it"
@@ -9563,6 +9740,14 @@ msgstr "文件夹监控会检查这些文件夹中已完成的下载并导入它
 #: src/components/activity/timeline/attentionStage.ts
 msgid "The import could not be queued."
 msgstr "无法将导入加入队列。"
+
+#: src/hooks/useImportPause.ts
+msgid "The import is still running. Resume when it is done."
+msgstr "导入仍在进行。请在完成后恢复。"
+
+#: src/components/settings/AcquisitionHealthTab.tsx
+msgid "The import or the last try to resume did not finish, so check first that your library is complete. Nothing is searched, downloaded, imported or refreshed until you resume."
+msgstr "导入或上次恢复尝试没有完成，请先检查你的书库是否完整。在你恢复之前，不会搜索、下载、导入或刷新任何内容。"
 
 #: src/components/activity/timeline/attentionStage.ts
 msgid "The issue is no longer in your library."
@@ -9628,7 +9813,7 @@ msgstr "搜索预览没有返回结果。"
 msgid "The search request was recorded."
 msgstr "搜索请求已记录。"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "The selected download client cannot correlate downloads across a restart. Choose a client that can."
 msgstr "所选下载客户端无法在重启后关联下载。请选择能做到的客户端。"
 
@@ -9685,9 +9870,13 @@ msgstr "种子停止下载，可能是因为已无人做种"
 msgid "the torrent's hash is invalid"
 msgstr "种子的哈希值无效"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "The Usenet download client is disabled. Choose one in Download client settings."
 msgstr "Usenet 下载客户端已禁用。请在下载客户端设置中选择一个。"
+
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "Their comics can count as missing and be downloaded again. First mount your comics at the path they had in Mylar3 and restart Comicarr."
+msgstr "其中的漫画可能被视为缺失并重新下载。请先将漫画挂载到它们在 Mylar3 中的路径，然后重启 Comicarr。"
 
 #: src/components/layout/AppSidebar.tsx
 msgid "Theme"
@@ -9741,6 +9930,10 @@ msgstr "无法抓取此候选。请选择就绪或可覆盖的结果。"
 #: src/lib/shelf.ts
 msgid "This copy was already removed."
 msgstr "这一本已被移除。"
+
+#: src/components/activity/attention/ImportManuallyDialog.tsx
+msgid "This download holds more than one comic, and Comicarr goes by their names. To file one of them as {filedAs}, enter its file name."
+msgstr "此下载包含多本漫画，Comicarr 会按它们的文件名来匹配。要将其中一本归档为 {filedAs}，请输入它的文件名。"
 
 #: src/lib/shelf.ts
 msgid "This issue is no longer in the library."
@@ -9923,6 +10116,23 @@ msgstr "种子监视器在处理此下载时遇到意外错误"
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Torrent results come from a provider named Prowlarr. You can remove the separate Torznab indexers you copied from it."
 msgstr "种子结果来自名为 Prowlarr 的提供方。你可以移除从中复制的单独 Torznab 索引器。"
+
+#: src/lib/healthBand.ts
+msgid "Torrent search is off, so your torrent indexers are not searched"
+msgstr "种子搜索已关闭，因此不会搜索你的种子索引器"
+
+#: src/components/settings/DownloadClientsTab.tsx
+#: src/components/settings/SearchTab.tsx
+msgid "Torrent search is off, so your torrent indexers are not searched."
+msgstr "种子搜索已关闭，因此不会搜索你的种子索引器。"
+
+#: src/components/settings/SearchTab.tsx
+msgid "Torrent search is off. Add a torrent client under Download clients to turn it on."
+msgstr "种子搜索已关闭。请在“下载客户端”中添加种子客户端以启用。"
+
+#: src/components/settings/SearchTab.tsx
+msgid "Torrent search turns on when you save the changes on this page."
+msgstr "保存此页面的更改后，种子搜索将启用。"
 
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Torznab category IDs, comma-separated. Use the IDs your indexer documents for comics."
@@ -10369,7 +10579,7 @@ msgstr "Usenet 客户端"
 msgid "Usenet indexers"
 msgstr "Usenet 索引器"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Usenet indexers are configured but disabled. Enable one in Search settings."
 msgstr "已配置 Usenet 索引器但均已禁用。请在搜索设置中启用一个。"
 
@@ -10378,8 +10588,8 @@ msgid "Usenet results come from a provider named Prowlarr (Usenet) and go to you
 msgstr "Usenet 结果来自名为 Prowlarr（Usenet）的提供方，并发送到你的 Usenet 下载客户端。只有在你从下方的 Usenet 索引器中移除了相同的索引器时才开启此项，否则每次搜索都会查询它们两次。"
 
 #: src/components/settings/SearchTab.tsx
-msgid "Usenet results posted longer ago than this are skipped. Set it to your Usenet provider’s retention. Default 3500."
-msgstr "发布时间早于此天数的 Usenet 结果将被跳过。请设为你的 Usenet 服务商的保留期。默认 3500。"
+msgid "Usenet results posted longer ago than this are skipped. 0 means no limit, the default. If older comics keep failing to download, enter how many days your Usenet server keeps posts."
+msgstr "发布时间早于此天数的 Usenet 结果将被跳过。0 表示不限制，也是默认值。如果较旧的漫画总是下载失败，请填写你的 Usenet 服务器保留帖子的天数。"
 
 #: src/components/settings/SearchTab.tsx
 msgid "Usenet retention"
@@ -10390,7 +10600,7 @@ msgid "Usenet retention (days)"
 msgstr "Usenet 保留期（天）"
 
 #: src/lib/settingValues.ts
-msgid "Usenet retention must be {minimum} day or more."
+msgid "Usenet retention must be {minimum} days or more."
 msgstr "Usenet 保留期必须至少为 {minimum} 天。"
 
 #: src/components/settings/NotificationsTab.tsx
@@ -10737,6 +10947,10 @@ msgstr "将添加但不监控"
 msgid "With every provider skipped, searches for this series stop without trying anything."
 msgstr "所有提供方都被跳过后，此系列的搜索会直接停止，不做任何尝试。"
 
+#: src/components/onboarding/ImportPauseReview.tsx
+msgid "With RSS on, all of them are also compared with the new releases of your indexers."
+msgstr "开启 RSS 后，所有期刊还会与索引器中的新发布内容进行比对。"
+
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Worker liveness"
 msgstr "工作进程存活状态"
@@ -10746,8 +10960,8 @@ msgid "Workers, schedules, and backlog"
 msgstr "工作进程、计划和积压"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Write ComicInfo.xml metadata to downloaded files"
-msgstr "将 ComicInfo.xml 元数据写入下载的文件"
+msgid "Write ComicInfo.xml metadata to downloaded files. A file that can't be tagged, such as a PDF or CB7, is imported without tags, and Activity says why."
+msgstr "将 ComicInfo.xml 元数据写入下载的文件。无法标记的文件（例如 PDF 或 CB7）会不带标记导入，“活动”中会显示原因。"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Write metadata on import"

@@ -45,6 +45,21 @@ describe("sentenceFor", () => {
   });
 });
 
+describe("reasonDetailLine", () => {
+  it("says a finished import left its download where it is", () => {
+    const line = reasonDetailLine(
+      "download_not_removed",
+      "/downloads/Saga 001.cbz",
+    );
+    expect(line).toEqual({
+      phrase:
+        "it is in your library, but Comicarr may not delete the download, so that stays where it is",
+      rawCode: null,
+      detail: "/downloads/Saga 001.cbz",
+    });
+  });
+});
+
 describe("reasonPhrase", () => {
   it("maps known codes and degrades unmapped codes without snake_case primary", () => {
     expect(reasonPhrase("disk_full")).toBe(
@@ -54,6 +69,18 @@ describe("reasonPhrase", () => {
       "something went wrong",
     );
     expect(reasonPhrase(null)).toBeNull();
+  });
+
+  it.each([
+    ["untaggable_format", "PDF and 7-Zip files can't hold tags"],
+    ["no_pages", "no pages were found in the file"],
+    [
+      "rar_not_unpacked",
+      "Comicarr found no working program to unpack RAR files",
+    ],
+    ["comicvine_no_details", "Comic Vine gave no details for this issue"],
+  ])("says why a file was left untagged: %s", (code, phrase) => {
+    expect(reasonPhrase(code)).toBe(phrase);
   });
 
   it.each([

@@ -25,6 +25,7 @@ apart. A match that they do not settle is still offered, but not as certain.
 import os
 import re
 import unicodedata
+from collections import Counter
 from itertools import pairwise
 
 from comicarr.app.imports.scanutil import find_best_match, normalize_title
@@ -156,6 +157,18 @@ class FolderClues:
         return [row for row in rows if _same_title(self.title, row.get("name") or "")]
 
     def certain_match(self, rows, is_all):
+        """``_settled_match``, unless another publisher has more series of this title.
+
+        Then it may be a translation, which has the title and often the year of the original.
+        """
+        found = self._settled_match(rows, is_all)
+        if found:
+            publishers = Counter(row.get("publisher") for row in self.same_title(rows))
+            if publishers[found.get("publisher")] < max(publishers.values()):
+                return None
+        return found
+
+    def _settled_match(self, rows, is_all):
         """The series that title, year and numbers all point to, or None.
 
         ``is_all`` says that the search has no other results than ``rows``.

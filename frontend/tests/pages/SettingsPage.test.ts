@@ -370,6 +370,7 @@ describe("settings configuration", () => {
         nzb_downloader: 3,
         torrent_downloader: 5,
         enable_torrents: true,
+        enable_torrent_search: true,
       }),
     );
   });
