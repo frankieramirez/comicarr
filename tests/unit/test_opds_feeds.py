@@ -723,4 +723,81 @@ def test_an_issue_without_a_title_is_listed_by_its_number(opds, monkeypatch, nam
     assert _titles(_feed(opds, "/opds/recent")[1]) == [
         "001: Star Wars #1 (In stores 1977-01-01)",
         "002: Star Wars #2 - Part 2 (In stores 1977-02-01)",
+        "003: Star Wars #3 - Part 3 (In stores 1977-03-01)",
     ]
+
+
+def _set_dates(**dates):
+    with db.get_engine().begin() as conn:
+        for issue_id, date in dates.items():
+            conn.execute(issues.update().where(issues.c.IssueID == issue_id).values(DateAdded=date))
+
+
+def _add_downloads(*rows):
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            snatched.insert(),
+            [
+                {"IssueID": issue_id, "ComicID": "2914", "Status": "Post-Processed", "DateAdded": date}
+                for issue_id, date in rows
+            ],
+        )
+
+
+def _recent(client):
+    """The numbers and names listed on every page of Recent Additions."""
+    href, titles = "/opds/recent", []
+    while href:
+        _, feed = _feed(client, href)
+        titles += [title.split(" (")[0].split(" - ")[0] for title in _titles(feed)]
+        href = next(iter(_links(feed, "next")), None)
+    return titles
+
+
+def test_recent_additions_list_an_imported_library_the_newest_first(opds):
+    _set_dates(i1="2026-11-02", i2=None, i3="2026-11-02 08:00:00")
+    with db.get_engine().begin() as conn:
+        # Not in the library: a wanted issue, and one whose file is gone from its row.
+        for issue_id, status, location in (("i4", "Wanted", "Star Wars 001.cbz"), ("i5", "Downloaded", "")):
+            conn.execute(
+                issues.insert(),
+                {"IssueID": issue_id, "ComicID": "2914", "ComicName": "Star Wars", "Issue_Number": "9"}
+                | {"Status": status, "Location": location, "DateAdded": "2026-12-01"},
+            )
+
+    assert _recent(opds) == ["001: Star Wars #3", "002: Star Wars #1", "003: Star Wars #2"]
+
+
+def test_recent_additions_sort_downloads_and_imported_files_by_day(opds):
+    _set_dates(i1="2026-11-05", i2="2026-11-03", i3="2026-12-01")
+    _add_downloads(("i3", "2026-11-03 10:00:00"))  # Its download counts, not the day its row was added.
+
+    assert _recent(opds) == ["001: Star Wars #1", "002: Star Wars #3", "003: Star Wars #2"]
+
+
+def test_imported_files_never_push_a_download_off_the_recent_additions(opds, monkeypatch):
+    monkeypatch.setattr(opds_router, "_MOST_RECENTS", 2)
+    _set_dates(i1="2026-11-05", i2="2026-11-04", i3="2026-11-01")
+    _add_downloads(("i3", "2026-11-02 10:00:00"))
+    assert _recent(opds) == ["001: Star Wars #1", "002: Star Wars #3"]
+
+    _add_downloads(("i2", "2026-11-01 10:00:00"))
+    with count_statements(db.get_engine()) as statements:
+        assert _recent(opds) == ["001: Star Wars #3", "002: Star Wars #2"]
+    assert not [statement for statement in statements.statements if "coalesce" in statement.lower()]
+
+
+def test_the_recent_additions_sort_missing_dates_alike_in_every_database(opds, monkeypatch):
+    from sqlalchemy.dialects import mysql, postgresql
+
+    asked = []
+    select_all = db.select_all
+    monkeypatch.setattr(db, "select_all", lambda stmt: asked.append(stmt) or select_all(stmt))
+    _feed(opds, "/opds/recent")
+
+    for dialect in (mysql.dialect(), postgresql.dialect()):
+        ordered = [sql for sql in (str(stmt.compile(dialect=dialect)) for stmt in asked) if "ORDER BY" in sql]
+        assert len(ordered) == 2
+        for sql in ordered:
+            # PostgreSQL would list a NULL first.
+            assert sql.count(" DESC") == sql.count(") DESC") > 0
