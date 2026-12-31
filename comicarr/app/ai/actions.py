@@ -146,7 +146,9 @@ def _prepare_add_series(params, ctx):
 
     from comicarr.app.search import service as search_service
 
-    result = search_service.find_comic(ctx, query, type_="comic", mode="series", limit=_MAX_CANDIDATES)
+    result = search_service.find_comic(
+        ctx, query, type_="comic", mode="series", limit=_MAX_CANDIDATES, sort="relevance", asks_once=True
+    )
     if isinstance(result, dict) and "error" in result:
         return _error_proposal("add_series", str(result["error"]))
 

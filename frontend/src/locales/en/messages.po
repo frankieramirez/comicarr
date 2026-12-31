@@ -1297,6 +1297,10 @@ msgstr "2. Inspect"
 msgid "3. Share"
 msgstr "3. Share"
 
+#: src/pages/SearchPage.tsx
+msgid "A better order is ready."
+msgstr "A better order is ready."
+
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "A different maintenance operation owns the write fence."
 msgstr "A different maintenance operation owns the write fence."
@@ -6417,6 +6421,14 @@ msgstr "No scheduler jobs are available."
 #: src/components/settings/ProviderOrderSettings.tsx
 msgid "No Search providers are enabled yet. Add an indexer or turn on Prowlarr search to set an order."
 msgstr "No Search providers are enabled yet. Add an indexer or turn on Prowlarr search to set an order."
+
+#: src/pages/SearchPage.tsx
+msgid "No series is called \"{urlQuery}\". Showing results for \"{name}\", closest to {year} first."
+msgstr "No series is called \"{urlQuery}\". Showing results for \"{name}\", closest to {year} first."
+
+#: src/pages/SearchPage.tsx
+msgid "No series is called \"{urlQuery}\". Showing results for \"{name}\"."
+msgstr "No series is called \"{urlQuery}\". Showing results for \"{name}\"."
 
 #: src/components/import/ImportPickPanel.tsx
 msgid "No series scored close enough to suggest."

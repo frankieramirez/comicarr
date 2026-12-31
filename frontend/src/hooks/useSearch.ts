@@ -20,6 +20,12 @@ interface SortingProgress {
   error?: string;
 }
 
+/** What was searched for when no series is called what was typed. */
+interface LoosenedSearch {
+  name: string;
+  year: string | null;
+}
+
 type SearchProvider = "comicvine" | "metron" | "mangadex" | "myanimelist";
 
 interface SearchResponse {
@@ -28,6 +34,7 @@ interface SearchResponse {
   searched?: SearchProvider;
   pagination: PaginationMeta;
   sorting?: SortingProgress;
+  loosened?: LoosenedSearch;
 }
 
 interface RawSearchResult {
@@ -43,6 +50,7 @@ type RawSearchResponse =
       searched?: SearchProvider;
       pagination?: PaginationMeta;
       sorting?: SortingProgress;
+      loosened?: LoosenedSearch;
     };
 
 function isReading(data: RawSearchResponse | undefined): boolean {
@@ -106,6 +114,7 @@ export function useSearchComics(
         pagination: data.pagination || { total: 0, limit, offset, returned: 0 },
         searched: data.searched,
         sorting: data.sorting,
+        loosened: data.loosened,
       };
     },
     enabled: !!query && query.length > 2,

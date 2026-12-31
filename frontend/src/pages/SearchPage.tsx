@@ -198,8 +198,16 @@ export default function SearchPage() {
       ? t`Sorted among the ${ph({ read })} of ${ph({ total: sorting.total })} results that were read. ${ph({ reason: sorting.error })}`
       : t`Sorted among the ${ph({ read })} of ${ph({ total: sorting.total })} results read so far.`
     : hasNewerRows
-      ? t`All results are read.`
+      ? urlSort === "relevance"
+        ? t`A better order is ready.`
+        : t`All results are read.`
       : null;
+  const loosened = latest?.loosened;
+  const loosenedNote = loosened
+    ? loosened.year
+      ? t`No series is called "${urlQuery}". Showing results for "${ph({ name: loosened.name })}", closest to ${ph({ year: loosened.year })} first.`
+      : t`No series is called "${urlQuery}". Showing results for "${ph({ name: loosened.name })}".`
+    : null;
   const sortOptions = SORT_OPTIONS[searchMode];
 
   const handleSearch = (e: React.FormEvent<HTMLFormElement>) => {
@@ -309,6 +317,7 @@ export default function SearchPage() {
             ? isLoading || (sorting && !sorting.error)
               ? t`searching "${urlQuery}"…`
               : (sortingNote ??
+                loosenedNote ??
                 plural(resultCount, {
                   one: `# result for "${urlQuery}"`,
                   other: `# results for "${urlQuery}"`,
@@ -517,6 +526,12 @@ export default function SearchPage() {
               />
             </div>
           )}
+
+        {!isLoading && !error && loosenedNote && (
+          <p className="px-8 pt-3 text-[13px] text-foreground-2">
+            {loosenedNote}
+          </p>
+        )}
 
         {!isLoading && !error && searchResults.length > 0 && isGridView && (
           <SearchResultsGrid results={searchResults} contentType={searchMode} />

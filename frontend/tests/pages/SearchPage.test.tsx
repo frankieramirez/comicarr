@@ -579,4 +579,40 @@ describe("SearchPage sorting by year or issue count", () => {
       focusManager.setFocused(undefined);
     }
   });
+
+  it("says that a better order by relevance is ready, not that all is read", async () => {
+    const { answer } = answers();
+    render(<SearchPage />, {
+      useMemoryRouter: true,
+      route: "/search?q=example&type=comic",
+    });
+    await answer(reading(100, ["Beta", "Alpha"]));
+    fireEvent.pointerMove(await screen.findByText("Alpha"));
+    await answer(whole(["Gamma", "Beta"]));
+    await screen.findByRole("button", { name: "Show them in order" });
+    expect(screen.getByRole("status").textContent).toBe(
+      "A better order is ready.",
+    );
+    expect(shown()).toEqual(["Beta", "Alpha"]);
+  });
+
+  it.each([
+    [
+      { name: "example", year: "2016" },
+      'No series is called "example 2016". Showing results for "example", closest to 2016 first.',
+    ],
+    [
+      { name: "example", year: null },
+      'No series is called "example 2016". Showing results for "example".',
+    ],
+  ])("says what it searched for instead: %o", async (loosened, note) => {
+    const { answer } = answers();
+    render(<SearchPage />, {
+      useMemoryRouter: true,
+      route: "/search?q=example+2016&type=comic",
+    });
+    await answer({ ...whole(["Alpha"]), loosened });
+    expect((await screen.findAllByText(note)).length).toBe(2);
+    expect(shown()).toEqual(["Alpha"]);
+  });
 });

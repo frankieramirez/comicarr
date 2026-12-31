@@ -38,12 +38,22 @@ from comicarr.app.search.routes import classify, route_health
 
 
 def find_comic(
-    ctx, name, issue=None, type_="comic", mode="series", limit=None, offset=None, sort=None, content_type=None
+    ctx,
+    name,
+    issue=None,
+    type_="comic",
+    mode="series",
+    limit=None,
+    offset=None,
+    sort=None,
+    content_type=None,
+    asks_once=False,
 ):
     """Search for comics across configured providers.
 
     Delegates to MangaDex for manga, or mb.findComic for comics/story arcs.
-    Returns results with in_library boolean added.
+    Returns results with in_library boolean added. ``asks_once`` is for a caller
+    that sorts by "relevance" and does not ask again while the answer has ``sorting``.
     """
     from comicarr.app.search import mb
 
@@ -97,6 +107,7 @@ def find_comic(
                 sort=sort,
                 content_type=None if story_arc else content_type,
                 strict=True,
+                asks_once=asks_once,
             )
         except mb.ComicVineError as e:
             logger.warn("[SEARCH] ComicVine gave no results to show: %s" % (e,))

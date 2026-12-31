@@ -139,8 +139,9 @@ def test_mark_issues_prepare_annual_scope_and_no_match(chat_db):
 
 
 def test_add_series_prepare_returns_trimmed_candidates(chat_db, monkeypatch):
-    def fake_find_comic(ctx, name, **_kwargs):
+    def fake_find_comic(ctx, name, **kwargs):
         assert name == "Wonder Woman"
+        assert kwargs["sort"] == "relevance" and kwargs["asks_once"]
         return {
             "results": [
                 {

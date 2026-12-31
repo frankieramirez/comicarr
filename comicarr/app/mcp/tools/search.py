@@ -197,7 +197,9 @@ def register(server, get_ctx):
             if kind == "manga":
                 result = search_service.find_manga(ctx, name, limit=limit, offset=offset)
             else:
-                result = search_service.find_comic(ctx, name, limit=limit, offset=offset)
+                result = search_service.find_comic(
+                    ctx, name, limit=limit, offset=offset, sort="relevance", asks_once=True
+                )
         except Exception as e:
             logger.warn("[MCP] find_series lookup for %s failed: %r" % (kind, e))
             raise ContractError(

@@ -1298,6 +1298,10 @@ msgstr "2. الفحص"
 msgid "3. Share"
 msgstr "3. المشاركة"
 
+#: src/pages/SearchPage.tsx
+msgid "A better order is ready."
+msgstr "ظهر ترتيب أفضل."
+
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "A different maintenance operation owns the write fence."
 msgstr "عملية صيانة أخرى تملك قفل الكتابة."
@@ -6418,6 +6422,14 @@ msgstr "لا توجد مهام مجدولة متاحة."
 #: src/components/settings/ProviderOrderSettings.tsx
 msgid "No Search providers are enabled yet. Add an indexer or turn on Prowlarr search to set an order."
 msgstr "لم يُفعَّل أي مزوّد بحث بعد. أضف مفهرسًا أو فعّل بحث Prowlarr لضبط الترتيب."
+
+#: src/pages/SearchPage.tsx
+msgid "No series is called \"{urlQuery}\". Showing results for \"{name}\", closest to {year} first."
+msgstr "لا توجد سلسلة باسم \"{urlQuery}\". تُعرض نتائج \"{name}\"، والأقرب إلى {year} أولًا."
+
+#: src/pages/SearchPage.tsx
+msgid "No series is called \"{urlQuery}\". Showing results for \"{name}\"."
+msgstr "لا توجد سلسلة باسم \"{urlQuery}\". تُعرض نتائج \"{name}\"."
 
 #: src/components/import/ImportPickPanel.tsx
 msgid "No series scored close enough to suggest."

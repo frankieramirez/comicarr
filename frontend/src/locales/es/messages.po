@@ -1298,6 +1298,10 @@ msgstr "2. Revisar"
 msgid "3. Share"
 msgstr "3. Compartir"
 
+#: src/pages/SearchPage.tsx
+msgid "A better order is ready."
+msgstr "Hay un orden mejor."
+
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "A different maintenance operation owns the write fence."
 msgstr "Otra operación de mantenimiento controla el bloqueo de escritura."
@@ -6418,6 +6422,14 @@ msgstr "No hay tareas del planificador disponibles."
 #: src/components/settings/ProviderOrderSettings.tsx
 msgid "No Search providers are enabled yet. Add an indexer or turn on Prowlarr search to set an order."
 msgstr "Aún no hay proveedores de búsqueda activados. Añade un indexador o activa la búsqueda de Prowlarr para definir un orden."
+
+#: src/pages/SearchPage.tsx
+msgid "No series is called \"{urlQuery}\". Showing results for \"{name}\", closest to {year} first."
+msgstr "Ninguna serie se llama \"{urlQuery}\". Se muestran resultados para \"{name}\", primero los más cercanos a {year}."
+
+#: src/pages/SearchPage.tsx
+msgid "No series is called \"{urlQuery}\". Showing results for \"{name}\"."
+msgstr "Ninguna serie se llama \"{urlQuery}\". Se muestran resultados para \"{name}\"."
 
 #: src/components/import/ImportPickPanel.tsx
 msgid "No series scored close enough to suggest."

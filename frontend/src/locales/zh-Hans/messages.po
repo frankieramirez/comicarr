@@ -1298,6 +1298,10 @@ msgstr "2. 检查"
 msgid "3. Share"
 msgstr "3. 分享"
 
+#: src/pages/SearchPage.tsx
+msgid "A better order is ready."
+msgstr "更好的排序已就绪。"
+
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "A different maintenance operation owns the write fence."
 msgstr "另一个维护操作持有写入锁。"
@@ -6418,6 +6422,14 @@ msgstr "没有可用的调度任务。"
 #: src/components/settings/ProviderOrderSettings.tsx
 msgid "No Search providers are enabled yet. Add an indexer or turn on Prowlarr search to set an order."
 msgstr "尚未启用任何搜索提供方。添加索引器或开启 Prowlarr 搜索后即可设置顺序。"
+
+#: src/pages/SearchPage.tsx
+msgid "No series is called \"{urlQuery}\". Showing results for \"{name}\", closest to {year} first."
+msgstr "没有名为“{urlQuery}”的系列。正在显示“{name}”的结果，最接近 {year} 年的排在前面。"
+
+#: src/pages/SearchPage.tsx
+msgid "No series is called \"{urlQuery}\". Showing results for \"{name}\"."
+msgstr "没有名为“{urlQuery}”的系列。正在显示“{name}”的结果。"
 
 #: src/components/import/ImportPickPanel.tsx
 msgid "No series scored close enough to suggest."
