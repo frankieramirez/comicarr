@@ -974,6 +974,22 @@ def mark_done(release_key, payload=None, conn=None, **fields):
     )
 
 
+def close_imported(row):
+    """Close a ``snatched`` grab whose comic another record already imported and told of. Returns whether it did.
+
+    Does nothing if the grab was stopped or sent again since ``row`` was read.
+    """
+    with db.get_engine().begin() as conn:
+        closed = conn.execute(
+            update(pipeline_journal)
+            .where(pipeline_journal.c.release_key == row["release_key"])
+            .where(pipeline_journal.c.stage == SNATCHED)
+            .where(pipeline_journal.c.payload_json == row["payload_json"])
+            .values(stage=POST_PROCESSED, stage_rank=STAGE_RANK[POST_PROCESSED], updated_date=_now())
+        )
+    return bool(closed.rowcount)
+
+
 def mark_manual_review(release_key, reason, payload=None, conn=None, _activity_sink=None, **fields):
     """Quarantine an obligation whose safe automatic continuation is unknown."""
     return record_transition(
