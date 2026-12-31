@@ -2327,3 +2327,83 @@ def test_a_direct_download_still_in_the_queue_gets_no_second_journal_row(queues,
         conn.execute(ddl_info.insert().values(ID="4241", issueid="210", status=status))
 
     assert recovery.replay_pipeline(probes=_probe("still"))["reconstructed"] == rebuilt
+
+
+def _grab_on_its_way(monkeypatch, journal_label, link_label, client, mode="want", link_id="78"):
+    """A grab as the search stores it: the journal's label holds the indexer's type, nzblog's does not."""
+    for name in ("use_sabnzbd", "use_nzbget", "use_qbittorrent", "use_deluge", "use_rtorrent"):
+        monkeypatch.setattr(runtime.current(), name, name == "use_" + client, raising=False)
+    rkey = journal.release_key("78", journal_label)
+    with get_engine().begin() as conn:
+        if link_label:
+            conn.execute(nzblog.insert().values(IssueID=link_id, PROVIDER=link_label))
+        conn.execute(issues.insert().values(IssueID="78", Status="Snatched"))
+    return _insert_journal(
+        rkey,
+        journal.SNATCHED,
+        payload={"issueid": "78", "mode": mode, "route": client},
+        issueid="78",
+        provider=journal_label,
+        downloader_type=client,
+    )
+
+
+def _nothing_answers(row):
+    return "unreachable"
+
+
+@pytest.mark.parametrize(
+    "journal_label, link_label, client",
+    [
+        ("Indexer (newznab)", "Indexer", "sabnzbd"),
+        ("Indexer (newznab)", "Indexer", "nzbget"),
+        ("Indexer (newznab) [RSS]", "indexer", "sabnzbd"),
+        ("Indexer (newznab)", "Indexer [nzbhydra]", "sabnzbd"),
+        ("Prowlarr (Usenet) (newznab)", "Prowlarr (Usenet)", "nzbget"),
+        ("Prowlarr (torznab)", "Prowlarr", "qbittorrent"),
+        ("Tracker (torznab)", "Tracker", "deluge"),
+        ("experimental", "experimental", "sabnzbd"),
+    ],
+)
+def test_a_client_that_is_still_starting_does_not_send_its_downloads_to_the_person(
+    queues, monkeypatch, journal_label, link_label, client
+):
+    """After a restart of the host, Comicarr can be up before SABnzbd."""
+    rkey = _grab_on_its_way(monkeypatch, journal_label, link_label, client)["release_key"]
+
+    recovery.replay_pipeline(probes={client: _nothing_answers})
+
+    row = _journal_row(rkey)
+    assert (row["stage"], row["fail_reason"]) == (journal.SNATCHED, None)
+    # The in-flight sweep asks again.
+    assert journal.load_payload(row["payload_json"])[recovery.RECHECK_FLAG] is True
+
+
+@pytest.mark.parametrize(
+    "link_label, link_id, in_use",
+    [
+        (None, None, "sabnzbd"),  # the link goes when the comic is imported
+        ("Another", "78", "sabnzbd"),
+        ("Indexer", "S78", "sabnzbd"),  # a story arc with the same number
+        ("Indexer", "78", "nzbget"),  # SABnzbd was replaced, so it never answers
+    ],
+)
+def test_a_download_that_is_done_or_has_no_client_left_is_still_told(queues, monkeypatch, link_label, link_id, in_use):
+    rkey = _grab_on_its_way(monkeypatch, "Indexer (newznab)", link_label, "sabnzbd", link_id=link_id)["release_key"]
+    monkeypatch.setattr(runtime.current(), "use_sabnzbd", in_use == "sabnzbd")
+    monkeypatch.setattr(runtime.current(), "use_nzbget", in_use == "nzbget")
+
+    recovery.replay_pipeline(probes={"sabnzbd": _nothing_answers})
+
+    row = _journal_row(rkey)
+    assert (row["stage"], row["fail_reason"]) == (journal.MANUAL_REVIEW, "done_signal_without_library_placement")
+
+
+def test_an_imported_download_is_closed_while_its_client_is_down(queues, monkeypatch):
+    rkey = _grab_on_its_way(monkeypatch, "Indexer (newznab)", "Indexer", "sabnzbd")["release_key"]
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().values(Status="Downloaded", Location="78.cbz"))
+
+    recovery.replay_pipeline(probes={"sabnzbd": _nothing_answers})
+
+    assert _journal_row(rkey)["stage"] == journal.POST_PROCESSED

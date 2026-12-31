@@ -359,6 +359,47 @@ def test_a_restart_in_between_changes_nothing(usenet):
     assert usenet.told() == []
 
 
+def _restart_before_the_client_is_up(setup, monkeypatch):
+    """The journal names the indexer with its type and nzblog without it, as the search records them."""
+
+    def refuse(*_args, **_kwargs):
+        raise ConnectionRefusedError
+
+    with db.get_engine().begin() as conn:
+        conn.execute(update(nzblog).values(PROVIDER="Indexer"))
+    with monkeypatch.context() as down:
+        down.setattr(setup.client, "reachable", False, raising=False)
+        down.setattr(setup.client, "handle_xmlrpc", refuse, raising=False)
+        setup.restart()
+        setup.sweep()
+
+
+def test_a_download_goes_on_when_comicarr_is_up_before_its_client(usenet, monkeypatch):
+    monkeypatch.setattr(pipeline, "INDEXER", "Indexer (newznab)")
+    job = usenet.grab()
+    _restart_before_the_client_is_up(usenet, monkeypatch)
+    assert usenet.told() == []
+    assert journal.read_one(pipeline.release_key())["stage"] == journal.SNATCHED
+
+    usenet.lands(job, pipeline.FILENAME)
+    inflight_sweep.sweep()
+    pipeline.postprocessing.run(runtime.current().pp_queue.get_nowait())
+    assert usenet.status() == "Downloaded"
+    assert usenet.told() == []
+
+
+def test_a_download_the_client_has_forgotten_is_told_until_it_arrives(usenet, monkeypatch):
+    monkeypatch.setattr(pipeline, "INDEXER", "Indexer (newznab)")
+    usenet.client.forget(usenet.grab())
+    _restart_before_the_client_is_up(usenet, monkeypatch)
+    usenet.sweep()
+    assert len(usenet.told()) == 1
+    pipeline.write_download(usenet.finished / pipeline.FILENAME)
+    usenet.scan()
+    assert usenet.status() == "Downloaded"
+    assert usenet.told() == []
+
+
 class _Killed(BaseException):
     pass
 
