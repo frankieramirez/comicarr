@@ -57,6 +57,7 @@ def test_waiting_pages_leave_threads_for_the_rest_of_the_app(monkeypatch):
         return None, None, None
 
     monkeypatch.setattr(opds_router, "_resolve_issue_file", slow)
+    monkeypatch.setattr(opds_router, "_owned_volume_path", lambda volume_id: None)
     app = FastAPI()
     app.include_router(opds_router.router)
     app.dependency_overrides[require_opds_auth] = lambda: None
