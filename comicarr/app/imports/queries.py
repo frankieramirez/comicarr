@@ -87,6 +87,16 @@ def get_issue_id(series_id: str, issue_number: str | None) -> str | None:
     return row["IssueID"] if row else None
 
 
+def issue_years(series_id: str, issue_number: str | None) -> set[str] | None:
+    """The years of an issue's cover and release. Empty when there is no such issue, None when it has no date."""
+    issue_id = get_issue_id(series_id, issue_number)
+    if issue_id is None:
+        return set()
+    row = db.select_one(select(t_issues.c.IssueDate, t_issues.c.ReleaseDate).where(t_issues.c.IssueID == issue_id))
+    dates = [str(value or "")[:4] for value in (row or {}).values()]
+    return {year for year in dates if year.isdigit() and year != "0000"} or None
+
+
 def get_new_series_issue_id(series_id: str, issue_number: str | None) -> str | None:
     """Require one exact issue, with no already-filed library holding."""
     if not issue_number:
