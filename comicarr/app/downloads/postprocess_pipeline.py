@@ -561,10 +561,36 @@ class PostProcessNotification:
     log_module: str = "[POST-PROCESSING]"
 
 
+def _shown_number(number):
+    if number is None or "#" in number or number.startswith("v"):
+        return number
+    return "#%s" % number
+
+
+def _shown_arrivals(chapters, volumes):
+    """``#21-80``, ``v3`` or ``#4,v1-2``. No spaces: Discord shows the last word as the issue."""
+    return ",".join(sign + _spans(numbers) for sign, numbers in (("#", chapters), ("v", volumes)) if numbers) or None
+
+
+def _spans(numbers):
+    def order(number):
+        try:
+            return (0, float(number), number)
+        except ValueError:
+            return (1, 0, number)
+
+    spans = []
+    for number in sorted(numbers, key=order):
+        if spans and number.isdecimal() and spans[-1][1].isdecimal() and int(number) == int(spans[-1][1]) + 1:
+            spans[-1][1] = number
+        else:
+            spans.append([number, number])
+    shown = [first if first == last else "%s-%s" % (first, last) for first, last in spans[:5]]
+    return ",".join(shown) + ("..." if len(spans) > 5 else "")
+
+
 def _completion_lines(item: PostProcessNotification) -> tuple[str, str]:
-    number = item.issue_number
-    if number is not None and "#" not in number:
-        number = "#%s" % number
+    number = _shown_number(item.issue_number)
     parts = [item.series]
     if item.issue_year is not None:
         parts.append("(%s)" % item.issue_year)
@@ -655,9 +681,7 @@ class PostProcessNotifyStage:
         n = self._notifiers
         module = item.log_module
         prline, prline2 = _completion_lines(item)
-        number = item.issue_number
-        if number is not None and "#" not in number:
-            number = "#%s" % number
+        number = _shown_number(item.issue_number)
         title = "Download and Postprocessing completed"
         if config.PROWL_ENABLED:
             attempt("Prowl", lambda: n.PROWL().notify(prline, title, module=module))
@@ -932,17 +956,19 @@ def run_script(kind, run, nzb_name, nzb_folder, filename, path, seriesmetadata):
 def _notify(run, deps, completion, *, series, issue_year, issue_number, placed_path, issue_id):
     # No completion attempt on this path means legacy behaviour: notify.
     completed = True if completion is None else bool(completion.recorded)
-    PostProcessNotifyStage(read_cover=deps.read_cover).notify(
-        PostProcessNotification(
-            series=series,
-            issue_year=issue_year,
-            issue_number=issue_number,
-            placed_path=placed_path,
-            issue_id=issue_id,
-            log_module=run.module,
-        ),
-        completed=completed,
+    item = PostProcessNotification(
+        series=series,
+        issue_year=issue_year,
+        issue_number=issue_number,
+        placed_path=placed_path,
+        issue_id=issue_id,
+        log_module=run.module,
     )
+    try:
+        PostProcessNotifyStage(read_cover=deps.read_cover).notify(item, completed=completed)
+    except Exception as e:
+        # The file is in the library. A message about it must not stop the import.
+        logger.warn("%s [NOTIFICATION] Unable to send notification: %s" % (run.module, e))
 
 
 _ISSUE_SUFFIXES = (
@@ -2390,6 +2416,9 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
     # The first download that could not be removed.
     kept = None
     matched_issueids = []
+    # For the one message about this download.
+    first_placed = None
+    chapters, volumes = set(), set()
     from comicarr.app.manga.manga_parser import outside_series_name
     from comicarr.app.manga.parse import parse_in_series_context
 
@@ -2577,6 +2606,13 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
             processed += 1
         else:
             logger.warn("%s Unable to match %s to any chapter for %s" % (module, filename, series_name))
+            continue
+
+        first_placed = first_placed or dst
+        if volume_number is not None:
+            volumes.add(str(volume_number))
+        elif matching.get("Issue_Number"):
+            chapters.add(str(matching["Issue_Number"]))
 
     if processed > 0:
         reconcile.recount_series(comic_id)
@@ -2623,7 +2659,7 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
         from comicarr.app.downloads._postprocess_completion import complete
 
         run.journal(journal.MOVED, issue_id=closing_issueid)
-        complete(
+        completion = complete(
             run.context,
             issue_id=closing_issueid,
             anchor_ids=tuple(matched_issueids),
@@ -2631,6 +2667,17 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
             download_kept=kept,
         )
         tidy_manga_folder(run)
+        if first_placed is not None:
+            _notify(
+                run,
+                deps,
+                completion,
+                series=series_name,
+                issue_year=comicnzb.get("ComicYear") or None,
+                issue_number=_shown_arrivals(chapters, volumes),
+                placed_path=first_placed,
+                issue_id=closing_issueid,
+            )
 
     extra = {"comicid": comic_id}
     if last_matched_issueid:

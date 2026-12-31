@@ -67,6 +67,12 @@ def _mock_db():
         yield mock_db
 
 
+@pytest.fixture(autouse=True)
+def _no_messages(monkeypatch):
+    """A mock config has every notifier on, and their thread would outlive the test."""
+    monkeypatch.setattr(postprocess_pipeline.PostProcessNotifyStage, "notify", lambda *_a, **_k: False)
+
+
 def test_scan_summary_emits_one_bounded_line_without_candidate_chatter():
     selected = [{"ComicID": "42", "ComicName": "Saga"}]
     with patch("comicarr.app.downloads.postprocess_match.logger.fdebug") as fdebug:
