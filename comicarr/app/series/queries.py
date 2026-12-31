@@ -57,6 +57,8 @@ COMICS_COLUMNS = [
     t_comics.c.MangaDexID.label("MangaDexID"),
     t_comics.c.dirlocked.label("LocationOverride"),
     t_comics.c.RetainedLocations.label("RetainedLocations"),
+    t_comics.c.ComicPublished.label("ComicPublished"),
+    t_comics.c.ForceContinuing.label("ForceContinuing"),
 ]
 
 ISSUES_COLUMNS = [

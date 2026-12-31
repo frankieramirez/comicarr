@@ -271,17 +271,45 @@ def _remove_comic_location(comic_location):
     return "skipped"
 
 
-def list_comics(ctx, limit=None, offset=None, name=None, kind=None, status=None, publisher=None):
+# ComicVine does not say that a series ended. Few late issues take longer than a year.
+ENDED_DAYS = 365
+
+
+def with_shown_status(rows):
+    """Series rows as the pages show them: ``Ended`` instead of ``Active`` once a series is over.
+
+    Only for what a person looks at. ``Ended`` is never stored, and every job
+    goes on with the stored status.
+    """
+    cutoff = (datetime.date.today() - datetime.timedelta(days=ENDED_DAYS)).isoformat()
+    for row in rows:
+        published, kept_going = row.pop("ComicPublished", None), row.pop("ForceContinuing", None)
+        if row.get("Status") != "Active" or kept_going == 1:
+            continue
+        if series_kind.is_manga(row):
+            # MangaDex and MyAnimeList say so themselves.
+            over = published == "Ended"
+        else:
+            latest = str(row.get("LatestDate") or "")[:10]
+            over = len(latest) == 10 and "1900" < latest < cutoff
+        if over:
+            row["Status"] = "Ended"
+    return rows
+
+
+def list_comics(ctx, limit=None, offset=None, name=None, kind=None, status=None, publisher=None, shown=False):
     """List all comics, optionally paginated and filtered by name, kind, status and publisher.
 
     Filters apply only with a ``limit``; the unpaginated form lists everything.
+    ``shown`` gives the status that the pages show instead of the stored one.
     """
     if limit is not None:
         paginated = series_queries.list_comics_paginated(
             limit, offset=offset or 0, name=name, kind=kind, status=status, publisher=publisher
         )
+        rows = [series_queries.with_library_cover_src(row) for row in paginated["results"]]
         return {
-            "comics": [series_queries.with_library_cover_src(row) for row in paginated["results"]],
+            "comics": with_shown_status(rows) if shown else rows,
             "pagination": {
                 "total": paginated["total"],
                 "limit": paginated["limit"],
@@ -289,7 +317,8 @@ def list_comics(ctx, limit=None, offset=None, name=None, kind=None, status=None,
                 "has_more": paginated["has_more"],
             },
         }
-    return [series_queries.with_library_cover_src(row) for row in series_queries.list_comics()]
+    rows = [series_queries.with_library_cover_src(row) for row in series_queries.list_comics()]
+    return with_shown_status(rows) if shown else rows
 
 
 def list_matching_comics(ctx, name=None, kind=None, status=None, publisher=None):
