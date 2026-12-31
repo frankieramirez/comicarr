@@ -308,6 +308,21 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
     placeholder_count, total = _upsert_placeholder_manga_chapters(mangaid, manga_name, last_chapter)
     if mangadex_uuid and all_language_date_fallback:
         _backfill_mangadex_chapter_dates(mangaid, mdex_id)
+        if latest_chapter is not None and latest_date in _MISSING_CHAPTER_DATES:
+            latest_issue = db.select_one(
+                select(issues.c.ReleaseDate, issues.c.IssueDate).where(
+                    issues.c.IssueID == f"{mangaid}-ch{latest_chapter}"
+                )
+            )
+            if latest_issue:
+                latest_date = next(
+                    (
+                        value
+                        for value in (latest_issue["ReleaseDate"], latest_issue["IssueDate"])
+                        if value not in _MISSING_CHAPTER_DATES
+                    ),
+                    None,
+                )
     if placeholder_count:
         logger.info(
             "[MANGA-IMPORT] Generated %d missing placeholder chapters for %s (last chapter: %d, detailed: %d)"

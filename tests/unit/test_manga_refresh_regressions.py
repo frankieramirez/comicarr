@@ -22,6 +22,7 @@ from comicarr.app.manga import mangadex
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.search.engine import searchforissue_checker
 from comicarr.app.series import comic_add, folder_rescan, watchlist_refresh
+from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
 
 
@@ -712,6 +713,32 @@ class TestMangaRefreshPreservesLibraryState:
         )
         refresh()
         assert all_language_queries == [["3", "4", "5"]]
+
+    def test_series_preview_shows_fallback_date_after_first_refresh(self, monkeypatch):
+        engine = create_engine("sqlite://")
+        metadata.create_all(engine)
+        self._seed_existing_mal(engine)
+        monkeypatch.setattr(comic_add.db, "get_engine", lambda: engine)
+        monkeypatch.setattr(
+            runtime.current(),
+            "config",
+            SimpleNamespace(AUTOWANT_ALL=True, MANGADEX_ALL_LANGUAGE_DATE_FALLBACK=True),
+        )
+        monkeypatch.setattr(mangadex, "get_all_chapters", lambda _id, **_kwargs: [{"chapter": "2", "title": "Two"}])
+        monkeypatch.setattr(mangadex, "get_highest_chapter_number", lambda _id: 3)
+        monkeypatch.setattr(
+            mangadex, "get_fallback_chapter_dates", lambda _id, _numbers: {"2": "2025-02-04", "3": "2025-02-05"}
+        )
+
+        manga_add._populate_manga_chapters("mal-13", "One Piece", "uuid-1", None, {"ComicID": "mal-13"})
+
+        with engine.connect() as conn:
+            chapter_date = conn.execute(
+                select(issues.c.ReleaseDate).where(issues.c.IssueID == "mal-13-ch2")
+            ).scalar_one()
+        (preview,) = series_queries.list_comics()
+        assert chapter_date == "2025-02-04"
+        assert (preview["LatestIssue"], preview["LatestDate"]) == ("2", chapter_date)
 
 
 class TestMangaRefreshPreservesContentKind:
