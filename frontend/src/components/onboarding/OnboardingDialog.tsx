@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import {
   ArrowRight,
   Check,
+  FolderDown,
   FolderOpen,
   Loader2,
   TriangleAlert,
@@ -459,7 +460,7 @@ function FreshStep({ onFinish }: { onFinish: () => void }) {
         <Trans>Start fresh</Trans>
       </MonoLabel>
       <div className="text-[18px] font-semibold tracking-tight">
-        <Trans>Four steps to your first download</Trans>
+        <Trans>Five steps to your first download</Trans>
       </div>
       <div className="text-[12px] text-muted-foreground leading-relaxed">
         <Trans>
@@ -472,7 +473,7 @@ function FreshStep({ onFinish }: { onFinish: () => void }) {
         {[
           {
             label: t`Choose a library folder`,
-            hint: t`Settings → General`,
+            hint: t`Settings → Folders and naming`,
             icon: FolderOpen,
           },
           {
@@ -489,6 +490,11 @@ function FreshStep({ onFinish }: { onFinish: () => void }) {
             label: t`Add a download client`,
             hint: t`Settings → Download clients`,
             icon: Download,
+          },
+          {
+            label: t`Choose the completed downloads folder`,
+            hint: t`Settings → Download clients. Not needed for direct downloads.`,
+            icon: FolderDown,
           },
         ].map(({ label, hint, icon: Icon }) => (
           <div key={label} className="flex items-start gap-3 px-3.5 py-3">

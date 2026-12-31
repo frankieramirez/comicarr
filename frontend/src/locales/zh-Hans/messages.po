@@ -2649,6 +2649,15 @@ msgstr "请选择 JPEG、PNG 或 WebP 图片。"
 msgid "Choose one result for this issue. Nothing downloads until you confirm."
 msgstr "为这一期选择一个结果。确认之前不会下载任何东西。"
 
+#: src/components/onboarding/OnboardingDialog.tsx
+msgid "Choose the completed downloads folder"
+msgstr "选择已完成下载文件夹"
+
+#: src/lib/searchBlockers.ts
+#: src/lib/setupSteps.ts
+msgid "Choose the folder"
+msgstr "选择文件夹"
+
 #: src/pages/SettingsPage.tsx
 msgid "Choose what happens to the files in the import folder."
 msgstr "请选择如何处理导入文件夹中的文件。"
@@ -2879,6 +2888,10 @@ msgstr "Comicarr 没有响应。请确认它正在运行，然后重试。"
 msgid "Comicarr did not say why."
 msgstr "Comicarr 没有说明原因。"
 
+#: src/lib/searchBlockers.ts
+msgid "Comicarr does not know the folder your download client puts them in."
+msgstr "Comicarr 不知道下载客户端把它们放在哪个文件夹。"
+
 #: src/components/activity/attention/ImportManuallyDialog.tsx
 msgid "Comicarr doesn't know where this download went. Enter the folder and name yourself."
 msgstr "Comicarr 不知道此下载去了哪里。请自行输入文件夹和名称。"
@@ -3045,6 +3058,7 @@ msgid "Completed downloads"
 msgstr "已完成的下载"
 
 #: src/components/settings/DownloadClientsTab.tsx
+#: src/lib/setupSteps.ts
 msgid "Completed downloads folder"
 msgstr "已完成下载文件夹"
 
@@ -4555,6 +4569,10 @@ msgstr "找出缺口"
 msgid "Finish setting up"
 msgstr "完成设置"
 
+#: src/lib/searchBlockers.ts
+msgid "Finished downloads do not reach your library"
+msgstr "已完成的下载没有进入你的书库"
+
 #: src/lib/healthBand.ts
 msgid "Finished torrents are not imported: no completed downloads folder is set"
 msgstr "已完成的种子不会被导入：尚未设置已完成下载文件夹"
@@ -4570,6 +4588,10 @@ msgstr "已完成，没有可报告的内容"
 #: src/pages/LoginPage.tsx
 msgid "first-run · create admin"
 msgstr "首次运行 · 创建管理员"
+
+#: src/components/onboarding/OnboardingDialog.tsx
+msgid "Five steps to your first download"
+msgstr "五步完成你的第一次下载"
 
 #: src/components/activity/attention/ImportManuallyDialog.tsx
 #: src/components/search/SearchAddButton.tsx
@@ -4618,10 +4640,6 @@ msgstr "{foundAgo}在书库扫描中找到"
 #: src/components/import/ImportPickPanel.tsx
 msgid "found in inbox {foundAgo}"
 msgstr "{foundAgo}在收件箱中找到"
-
-#: src/components/onboarding/OnboardingDialog.tsx
-msgid "Four steps to your first download"
-msgstr "四步完成你的第一次下载"
 
 #: src/lib/setupSteps.ts
 msgid "Free from comicvine.gamespot.com. Needed to add series and fetch issues."
@@ -6780,6 +6798,10 @@ msgstr "不在书库中"
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "not live"
 msgstr "未上线"
+
+#: src/lib/setupSteps.ts
+msgid "Not needed with your settings"
+msgstr "按你的设置不需要"
 
 #: src/lib/setupSteps.ts
 msgid "Not needed: ComicVine is off"
@@ -9170,8 +9192,12 @@ msgid "Settings → Download clients"
 msgstr "设置 → 下载客户端"
 
 #: src/components/onboarding/OnboardingDialog.tsx
-msgid "Settings → General"
-msgstr "设置 → 常规"
+msgid "Settings → Download clients. Not needed for direct downloads."
+msgstr "设置 → 下载客户端。直接下载不需要。"
+
+#: src/components/onboarding/OnboardingDialog.tsx
+msgid "Settings → Folders and naming"
+msgstr "设置 → 文件夹与命名"
 
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Settings → General → API Key in Prowlarr"
@@ -11055,6 +11081,10 @@ msgstr "Comicarr 发送所选发布的位置：每种发布类型对应一个客
 #: src/components/releases/MyReleasesView.tsx
 msgid "Where it stands"
 msgstr "当前状况"
+
+#: src/lib/setupSteps.ts
+msgid "Where your client puts finished downloads. Without it they never reach your library."
+msgstr "下载客户端存放已完成下载的位置。没有它，下载永远不会进入你的书库。"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Where your comics and manga live. Downloads are filed here, and Import scans these folders for what you already have."

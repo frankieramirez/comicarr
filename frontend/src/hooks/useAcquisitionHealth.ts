@@ -5,6 +5,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
 import {
+  folderGap,
+  needsDownloadsFolder,
   searchBlockers,
   searchPausedReason,
   type SearchBlocker,
@@ -109,6 +111,8 @@ export interface AcquisitionHealthResponse {
   providers?: Array<Record<string, unknown>>;
   routes?: Record<string, AcquisitionRouteHealth>;
   viable_route?: boolean;
+  /** A client was given a download, and no folder is set to import it from. */
+  waits_for_folder?: boolean;
   acquisition?: Record<string, AcquisitionRunHealth>;
   workers?: Record<string, AcquisitionWorkerHealth>;
   maintenance?: AcquisitionMaintenanceHealth;
@@ -322,6 +326,9 @@ export function useSearchHealth() {
 export function useSearchBlockers(): {
   blockers: SearchBlocker[];
   pausedReason: string | null;
+  /** Downloads wait for a folder nobody set. Searching goes on. */
+  folderGap: SearchBlocker | null;
+  needsFolder: boolean;
   /** Health has been read, so an empty `blockers` really means ready. */
   known: boolean;
 } {
@@ -330,6 +337,8 @@ export function useSearchBlockers(): {
   return {
     blockers,
     pausedReason: searchPausedReason(blockers),
+    folderGap: folderGap(health.isError ? null : health.data),
+    needsFolder: needsDownloadsFolder(health.data),
     known: health.isSuccess,
   };
 }

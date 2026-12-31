@@ -2648,6 +2648,15 @@ msgstr "Choose JPEG, PNG, or WebP images."
 msgid "Choose one result for this issue. Nothing downloads until you confirm."
 msgstr "Choose one result for this issue. Nothing downloads until you confirm."
 
+#: src/components/onboarding/OnboardingDialog.tsx
+msgid "Choose the completed downloads folder"
+msgstr "Choose the completed downloads folder"
+
+#: src/lib/searchBlockers.ts
+#: src/lib/setupSteps.ts
+msgid "Choose the folder"
+msgstr "Choose the folder"
+
 #: src/pages/SettingsPage.tsx
 msgid "Choose what happens to the files in the import folder."
 msgstr "Choose what happens to the files in the import folder."
@@ -2878,6 +2887,10 @@ msgstr "Comicarr did not answer. Check that it is running, then try again."
 msgid "Comicarr did not say why."
 msgstr "Comicarr did not say why."
 
+#: src/lib/searchBlockers.ts
+msgid "Comicarr does not know the folder your download client puts them in."
+msgstr "Comicarr does not know the folder your download client puts them in."
+
 #: src/components/activity/attention/ImportManuallyDialog.tsx
 msgid "Comicarr doesn't know where this download went. Enter the folder and name yourself."
 msgstr "Comicarr doesn't know where this download went. Enter the folder and name yourself."
@@ -3044,6 +3057,7 @@ msgid "Completed downloads"
 msgstr "Completed downloads"
 
 #: src/components/settings/DownloadClientsTab.tsx
+#: src/lib/setupSteps.ts
 msgid "Completed downloads folder"
 msgstr "Completed downloads folder"
 
@@ -4554,6 +4568,10 @@ msgstr "Find the gaps"
 msgid "Finish setting up"
 msgstr "Finish setting up"
 
+#: src/lib/searchBlockers.ts
+msgid "Finished downloads do not reach your library"
+msgstr "Finished downloads do not reach your library"
+
 #: src/lib/healthBand.ts
 msgid "Finished torrents are not imported: no completed downloads folder is set"
 msgstr "Finished torrents are not imported: no completed downloads folder is set"
@@ -4569,6 +4587,10 @@ msgstr "Finished, nothing to report"
 #: src/pages/LoginPage.tsx
 msgid "first-run · create admin"
 msgstr "first-run · create admin"
+
+#: src/components/onboarding/OnboardingDialog.tsx
+msgid "Five steps to your first download"
+msgstr "Five steps to your first download"
 
 #: src/components/activity/attention/ImportManuallyDialog.tsx
 #: src/components/search/SearchAddButton.tsx
@@ -4617,10 +4639,6 @@ msgstr "found in a library scan {foundAgo}"
 #: src/components/import/ImportPickPanel.tsx
 msgid "found in inbox {foundAgo}"
 msgstr "found in inbox {foundAgo}"
-
-#: src/components/onboarding/OnboardingDialog.tsx
-msgid "Four steps to your first download"
-msgstr "Four steps to your first download"
 
 #: src/lib/setupSteps.ts
 msgid "Free from comicvine.gamespot.com. Needed to add series and fetch issues."
@@ -6779,6 +6797,10 @@ msgstr "Not in library"
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "not live"
 msgstr "not live"
+
+#: src/lib/setupSteps.ts
+msgid "Not needed with your settings"
+msgstr "Not needed with your settings"
 
 #: src/lib/setupSteps.ts
 msgid "Not needed: ComicVine is off"
@@ -9169,8 +9191,12 @@ msgid "Settings → Download clients"
 msgstr "Settings → Download clients"
 
 #: src/components/onboarding/OnboardingDialog.tsx
-msgid "Settings → General"
-msgstr "Settings → General"
+msgid "Settings → Download clients. Not needed for direct downloads."
+msgstr "Settings → Download clients. Not needed for direct downloads."
+
+#: src/components/onboarding/OnboardingDialog.tsx
+msgid "Settings → Folders and naming"
+msgstr "Settings → Folders and naming"
 
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Settings → General → API Key in Prowlarr"
@@ -11054,6 +11080,10 @@ msgstr "Where Comicarr sends the releases it picks: one client for each kind of 
 #: src/components/releases/MyReleasesView.tsx
 msgid "Where it stands"
 msgstr "Where it stands"
+
+#: src/lib/setupSteps.ts
+msgid "Where your client puts finished downloads. Without it they never reach your library."
+msgstr "Where your client puts finished downloads. Without it they never reach your library."
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Where your comics and manga live. Downloads are filed here, and Import scans these folders for what you already have."

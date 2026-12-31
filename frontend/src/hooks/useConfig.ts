@@ -44,6 +44,8 @@ export function useUpdateConfig(): UseMutationResult<
       apiRequest("PUT", "/api/config", configData),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["config"] });
+      // The setup steps and "Needs you" follow from this.
+      queryClient.invalidateQueries({ queryKey: ["acquisition", "health"] });
       // A saved client host adds a connection the Test button waits for;
       // without this it stayed disabled until a reload (#1502).
       queryClient.invalidateQueries({ queryKey: ["system", "connections"] });

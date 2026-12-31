@@ -52,6 +52,10 @@ _CLIENT_REST = 3600
 _WITHIN = datetime.timedelta(days=7)
 
 _USENET = ("sabnzbd", "nzbget", "nzb")
+# A grab sent to a watch folder goes to a client Comicarr knows nothing about.
+_CLIENTS = {"nzb": _USENET, "torrent": ("qbittorrent", "transmission", "deluge", "rtorrent", "utorrent")}
+# With a folder, a download that is done would be imported within the monitor's default interval.
+_NO_FOLDER_GRACE = datetime.timedelta(minutes=5)
 # Needs you entries that are settled when the issue arrives after all.
 _NOT_IMPORTED = (
     "no_matching_issue",
@@ -359,3 +363,37 @@ def _close_arrived():
     for entry in told:
         if str(entry["issueid"]) in arrived:
             recovery.close_fulfilled_band_row(entry)
+
+
+def waits_for_a_folder(config, routes):
+    """True when a client was given a download that Comicarr cannot fetch, as no monitored folder is set.
+
+    ``routes`` is the route part of the health answer. Someone who gets the
+    downloads into the library another way, with a script of their own or a
+    library scan, looks the same until the first one is there. From then on
+    this stays False.
+    """
+    from comicarr.app.downloads.pp_commands import monitored_folders
+
+    clients = [
+        client
+        for route, names in _CLIENTS.items()
+        if routes[route]["enabled"] and routes[route]["imports_finished"] is False
+        for client in names
+    ]
+    if not clients or monitored_folders(config):
+        return False
+    row = pipeline_journal.c
+    grabs = select(row.release_key).join(issues, issues.c.IssueID == row.issueid)
+    sent_before = (datetime.datetime.now() - _NO_FOLDER_GRACE).strftime("%Y-%m-%d %H:%M:%S")
+    waiting = grabs.where(
+        row.stage == journal.SNATCHED,
+        row.downloader_type.in_(clients),
+        row.updated_date < sent_before,
+        issues.c.Status == "Snatched",
+    )
+    arrived = grabs.where(
+        row.downloader_type.in_(sum(_CLIENTS.values(), ())),
+        issues.c.Status.in_(("Downloaded", "Archived")),
+    )
+    return bool(db.select_all(waiting.limit(1))) and not db.select_all(arrived.limit(1))

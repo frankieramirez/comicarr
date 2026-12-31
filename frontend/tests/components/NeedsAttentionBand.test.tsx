@@ -132,6 +132,33 @@ describe("NeedsAttentionBand", () => {
     expect(screen.queryByText("Nothing needs you")).toBeNull();
   });
 
+  it("says that finished downloads wait for a folder", async () => {
+    server.use(
+      bandHandler([]),
+      http.get("/api/search/health", () =>
+        HttpResponse.json({
+          ...UNCONFIGURED_SEARCH_HEALTH,
+          viable_route: true,
+          waits_for_folder: true,
+        }),
+      ),
+    );
+
+    render(<NeedsAttentionBand />);
+
+    const row = await screen.findByTestId("needs-attention-blocker");
+    expect(row.textContent).toContain(
+      "Finished downloads do not reach your library",
+    );
+    expect(
+      screen
+        .getByRole("link", { name: "Choose the folder" })
+        .getAttribute("href"),
+    ).toBe("/settings?section=clients");
+    expect(screen.getByText("1 setup step")).toBeTruthy();
+    expect(screen.queryByText("Nothing needs you")).toBeNull();
+  });
+
   it("holds the setup checklist on a fresh install", async () => {
     server.use(
       bandHandler([]),
@@ -160,10 +187,11 @@ describe("NeedsAttentionBand", () => {
 
     const checklist = await screen.findByTestId("setup-checklist");
     expect(checklist.textContent).toContain("Finish setting up");
-    expect(screen.getByText("1 of 4 set up")).toBeTruthy();
+    expect(screen.getByText("1 of 5 set up")).toBeTruthy();
     const steps = screen.getAllByTestId("setup-step");
     expect(steps.map((step) => step.getAttribute("data-done"))).toEqual([
       "true",
+      "false",
       "false",
       "false",
       "false",
