@@ -2092,26 +2092,24 @@ def _zip_reads_clean(path):
         return False
 
 
-def _failed_zip_check(path):
-    """Why ``path`` is a damaged ZIP, or None when it is good or can't be judged.
+def _failed_archive_check(path):
+    """Why ``path`` is a damaged ZIP or RAR, or None when it is good or can't be judged.
 
-    A RAR is not judged: a compressed one is tested with an external tool, and
-    with none a good one fails too. Neither is a file that can't be opened now.
+    A compressed RAR is tested with an external tool, and with none a good one
+    can't be read either. A file that can't be opened now is not judged.
     """
     try:
-        with open(path, "rb") as file:
-            start = file.read(len(downloads_service.magic_numbers["RAR"]))
+        with open(path, "rb"):
+            pass
     except OSError:
         return None
-    if start == downloads_service.magic_numbers["RAR"]:
-        return None
     condition = downloads_service.check_file_condition(path)
-    if condition["status"] is not False:
+    if condition["status"] is not False or condition.get("untested"):
         return None
     # A .cbz that starts as none of the known formats (zeroed or missing start,
     # empty, a web page) fails as well, unless zipfile still reads it, as it
     # does a ZIP with other bytes in front.
-    if condition["type"] == "ZIP" or (
+    if condition["type"] in ("ZIP", "RAR") or (
         condition["type"] == "unknown" and path.lower().endswith(".cbz") and not _zip_reads_clean(path)
     ):
         return condition["quality"]
@@ -2482,10 +2480,10 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
             logger.warning("%s Skipping file outside download directory: %s" % (module, filepath))
             continue
 
-        failure = _failed_zip_check(filepath)
+        failure = _failed_archive_check(filepath)
         if failure is not None:
-            logger.warn("%s [MANGA] %s failed the ZIP check (%s) - not importing it." % (module, filename, failure))
-            run.narrate("ZIP check failed, not imported: %s" % filename)
+            logger.warn("%s [MANGA] %s failed the file check (%s) - not importing it." % (module, filename, failure))
+            run.narrate("File check failed, not imported: %s" % filename)
             skipped += 1
             continue
 
