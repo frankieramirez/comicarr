@@ -86,6 +86,14 @@ An automatic search sets accepted torrents aside whose indexer says "0 seeders"
 provider had anything else. The verdict is not affected, and a missing number
 counts as unknown.
 
+It does the same with a release whose title says that it is in another language
+(`_release_title.other_language`), and offers it before a torrent without seeders.
+Only a tag that holds nothing but languages counts, or a word in capitals after the
+number of a scene name. The languages in `MANGADEX_LANGUAGES`, and those of the
+series title, are not other languages. An issue that only has such a release costs
+the requests of a search that finds nothing, once, because it is taken then. The
+RSS job takes such releases as they come.
+
 Pack membership currently registers queue-suppression claims during evaluation,
 before handoff. The private adapter preserves that timing, but leaves the claims
 of a pack that is already queued for download. Moving claims to

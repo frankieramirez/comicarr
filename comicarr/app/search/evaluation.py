@@ -182,6 +182,19 @@ def _other_edition(title, names):
 _NAME_KEYS = ("series_name", "series_name_decoded", "alt_series")
 
 
+def _in_another_language(match, info):
+    """Whether the release says that it is in a language that nobody here is known to read."""
+    # The setting is made for names and chapters of manga. It is also the only one that says what somebody reads.
+    wanted = (getattr(runtime.current().config, "MANGADEX_LANGUAGES", None) or "en").split(",")
+    name = info.get("manga_match_name") or info.get("ComicName")
+    return _release_title.other_language(match.candidate["title"], name, wanted) is not None
+
+
+def _nobody_shares(match, info):
+    """Whether it is a torrent without seeders, by the number that the indexer gives."""
+    return (info.get("provider_stat") or {}).get("type") == "torznab" and match.candidate["metrics"].get("seeders") == 0
+
+
 def _same_release(left, right):
     identity = "provider_item_id"
     return (
@@ -243,21 +256,25 @@ class EvaluationSession:
         self._unshared = []
 
     def without_unshared(self, matches, is_info):
-        """``matches`` but for the torrents that nobody shares by the indexer's number, kept for ``take_unshared``."""
-        if ((is_info or {}).get("provider_stat") or {}).get("type") != "torznab":
-            return matches
-        unshared = [match for match in matches if match.candidate["metrics"].get("seeders") == 0]
+        """``matches`` but for what comes last, kept for ``take_unshared``.
+
+        That is a torrent that nobody shares by the indexer's number, and a release in another language.
+        """
+        # What is there, in whatever language, goes before what may never arrive.
+        info = is_info or {}
+        late = [(match, _in_another_language(match, info) + 2 * _nobody_shares(match, info)) for match in matches]
         # The next spelling of the query finds the same releases again.
-        known = [match for answer, _info in self._unshared for match in answer]
-        new = [match for match in unshared if not any(_same_release(match, other) for other in known)]
-        if new:
-            self._unshared.append((new, is_info))
-        return tuple(match for match in matches if match not in unshared)
+        known = [match for _late, answer, _info in self._unshared for match in answer]
+        for how_late in sorted({when for _match, when in late if when}):
+            new = [m for m, when in late if when == how_late and not any(_same_release(m, other) for other in known)]
+            if new:
+                self._unshared.append((how_late, new, is_info))
+        return tuple(match for match, when in late if not when)
 
     def take_unshared(self):
-        """What ``without_unshared`` kept: the matches of each answer, with what was asked."""
-        unshared, self._unshared = self._unshared, []
-        return unshared
+        """What ``without_unshared`` kept, the better ones first: the matches of each answer, with what was asked."""
+        unshared, self._unshared = sorted(self._unshared, key=lambda kept: kept[0]), []
+        return [(matches, info) for _late, matches, info in unshared]
 
     def evaluate(self, entries, is_info=None, *, prefer_pack=None):
         """Return ordered verdicts and selected candidates for one collection.

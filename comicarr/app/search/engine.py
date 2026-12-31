@@ -996,9 +996,9 @@ def _search_init(
 
     unshared_from = None
     if findit["status"] is False:
-        # The number is the indexer's and may be old, so these come last instead of never.
+        # They come last instead of never: the indexer's number of seeders may be old, for one.
         for matches, info in evaluator.take_unshared():
-            logger.info("[%s] Nothing else found. Trying a torrent without seeders." % info["nzbprov"])
+            logger.info("[%s] Nothing else found. Trying a release that comes last." % info["nzbprov"])
             verification(matches, info)
             if info["foundc"]["status"] is True:
                 findit, unshared_from = info["foundc"], info["nzbprov"]
@@ -1513,6 +1513,8 @@ def NZB_SEARCH(
                 search_diagnostics.log_query(is_info, "rss", rss_query, len(bb["entries"]))
                 if len(bb["entries"]) > 0:
                     verified_matches = evaluator.evaluate(bb["entries"], is_info).selected
+                    if not (manual or evaluator.review):
+                        verified_matches = evaluator.without_unshared(verified_matches, is_info)
                 else:
                     verified_matches = "no results"
 

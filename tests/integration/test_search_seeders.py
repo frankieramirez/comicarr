@@ -7,7 +7,7 @@
 #  the Free Software Foundation, either version 3 of the License, or
 #  (at your option) any later version.
 
-"""A torrent without seeders comes last, and a dead link is followed by the next release.
+"""A torrent without seeders or a release in another language comes last, and a dead link is followed by the next release.
 
 The search runs from the indexer's answer to the hand-off. Only the indexers and
 the download client are played.
@@ -208,6 +208,65 @@ def test_a_release_without_seeders_is_still_taken_when_there_is_nothing_else(ind
 @pytest.mark.parametrize("seeders", [None, "", "unknown", 1])
 def test_a_release_with_no_usable_number_keeps_its_place(indexers, monkeypatch, seeders):
     indexers.offers["one.test"] = [(ONE, 0), (TWO, seeders), (THREE, 50)]
+
+    _search(indexers, monkeypatch)
+    assert indexers.sent == [TWO]
+
+
+def _take_usenet_too(monkeypatch):
+    monkeypatch.setattr(engine.sabnzbd, "SABnzbd", lambda *_args: _Sab([]))
+
+
+@pytest.mark.parametrize("tag", ["(French)", "[ES]", "(Spanish) (Digital)", "[ITA]", "(Digital-FR)", "(PT-BR)"])
+@pytest.mark.parametrize("host", ["one.test", "usenet.test"])
+def test_a_release_in_another_language_comes_last(indexers, monkeypatch, tag, host):
+    _take_usenet_too(monkeypatch)
+    indexers.offers[host] = [("Absolute Batman 001 (2024) " + tag, 50), (THREE, 5)]
+
+    assert _search(indexers, monkeypatch) == (True, host)
+    assert indexers.fetched == [THREE]
+
+
+FRENCH = "Absolute Batman 001 (2024) (French) (Digital)"
+
+
+def test_another_indexer_is_asked_before_a_release_in_another_language(indexers, monkeypatch):
+    _take_usenet_too(monkeypatch)
+    indexers.offers = {"usenet.test": [(FRENCH, None)], "two.test": [(TWO, 50)]}
+
+    assert _search(indexers, monkeypatch) == (True, "two.test")
+    assert indexers.fetched == [TWO]
+
+
+def test_the_order_of_what_comes_last(indexers, monkeypatch):
+    nobody_shares_it = FRENCH.replace("French", "Spanish")
+    indexers.offers["one.test"] = [(nobody_shares_it, 0), (ONE, 0), (FRENCH, 5)]
+    indexers.links = {FRENCH: (404, b""), ONE: (404, b"")}
+
+    assert _search(indexers, monkeypatch) == (True, "one.test")
+    assert indexers.fetched == [FRENCH, ONE, nobody_shares_it]
+
+
+def test_the_languages_of_the_setting_keep_their_place(indexers, monkeypatch):
+    runtime.current().config.MANGADEX_LANGUAGES = "en, fr"
+    indexers.offers["one.test"] = [(FRENCH.replace("French", "German"), 5), (FRENCH, 5), (TWO, 5)]
+
+    _search(indexers, monkeypatch)
+    assert indexers.sent == [FRENCH]
+
+
+def test_a_stored_feed_entry_in_another_language_waits_for_the_indexers(indexers, monkeypatch):
+    runtime.current().config.ENABLE_RSS = True
+    entry = {
+        **{
+            "title": FRENCH,
+            "link": "http://one.test/dl/" + FRENCH.replace(" ", "+"),
+            "pubdate": formatdate(1733000000),
+        },
+        **{"site": "one.test", "length": "41943040", "pack": False, "issues": None, "id": "9"},
+    }
+    monkeypatch.setattr(engine.rsscheck, "nzbdbsearch", lambda *_args, **_kwargs: {"entries": [entry]})
+    indexers.offers["one.test"] = [(TWO, 5)]
 
     _search(indexers, monkeypatch)
     assert indexers.sent == [TWO]
