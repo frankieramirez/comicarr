@@ -181,7 +181,10 @@ All eight stages have landed:
    plainly shows another comic (`tag_contradiction`): such a download goes to
    Needs you, and Import there files it anyway (`trust_tag`). Other downloads
    have no tag. There Import files the one file the operator named
-   (`file_chosen`), and gives it the issue's name. The
+   (`file_chosen`), and gives it the issue's name. What the library's file of
+   an issue means for a new one is decided by `duplicate_filecheck` with
+   `app/downloads/library_file.py`, and `_replaceable` picks a name that loses
+   no other file. The
    pipeline does the rest in `process_download`, in the old order: arc-only
    files are placed first (`place_arc_only_matches`), then each snatched
    download (`process_snatched_match`), then the library matches

@@ -108,6 +108,7 @@ _BESIDE_LANGUAGE = {"digital", "retail", "webrip", "hd", "scan", "scans", "editi
 _WITH_ENGLISH = re.compile(r"(?<![^\W_])(?:english|multi|multilingual)(?![^\W_])", re.IGNORECASE)
 
 _BRACKETED_YEAR = re.compile(r"\[((?:19|20)\d{2})\]")
+_YEARS = re.compile(r"[(\[]\s*((?:19|20)\d{2})(?:\s*[-\u2013]\s*((?:19|20)\d{2}))?\s*[)\]]")
 
 
 def _name_pattern(name):
@@ -157,6 +158,12 @@ def is_comic_ebook(title):
 def says_ebook(title):
     """Tell whether ``title`` has the word "eBook". The "ebook" of "Sourcebook" and "The Notebook" is not it."""
     return re.search(r"(?<![^\W_])ebook", title, re.IGNORECASE) is not None
+
+
+def years_stated(title):
+    """The first and last year of the one "(1998)" or "(1998-2001)" tag of ``title``, or None."""
+    found = {(int(first), int(last or first)) for first, last in _YEARS.findall(title)}
+    return found.pop() if len(found) == 1 else None
 
 
 def bracketed_year(title):

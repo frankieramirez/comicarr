@@ -1361,6 +1361,33 @@ def _holds_another_issue(comic_id, issue_id, folder, path):
     return bool(here) and all(str(row["IssueID"]) != str(issue_id) for row in here)
 
 
+def _replaceable(comic_id, issue_id, folder, source, download, path):
+    """``path``, or the first name like it that loses nothing. None when all are taken.
+
+    Only the recorded file of this issue may be replaced, or a copy of the same
+    comic. Anything else was put there by somebody, or belongs to another series.
+    ``source`` is ``download`` or its tagged copy.
+    """
+    table = issues if db.select_one(select(issues.c.IssueID).where(issues.c.IssueID == issue_id)) else annuals
+    held = db.select_one(select(table.c.Location).where(table.c.IssueID == issue_id, table.c.ComicID == comic_id))
+    recorded = os.path.join(folder, held["Location"]) if held and held["Location"] else None
+
+    def loses_nothing(there):
+        if not os.path.lexists(there):
+            return True
+        if any(is_same_file(own, there) for own in (source, download, recorded) if own):
+            return True
+        try:
+            return _same_book(source, there)
+        except OSError as e:
+            logger.warn("[POST-PROCESSING] Unable to compare %s with %s, so it is left alone: %s" % (source, there, e))
+            return False
+
+    name = os.path.basename(path)
+    paths = (os.path.join(folder, free) for free in (name, *(_another_name(name, n) for n in range(1, 100))))
+    return next(filter(loses_nothing, paths), None)
+
+
 def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps: PostProcessItemDeps):
     """Post-process one file matched to a library issue or annual.
 
@@ -1748,6 +1775,19 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
             run.narrate("Another issue already uses this file name. Post-Processing ABORTED.")
             run.failed_files += 1
             return run.finish("stop")
+    download = ml["ComicLocation"] if ml else os.path.join(run.nzb_folder, orig_filename)
+    taken, dst = dst, _replaceable(comicid, issueid, comlocation, src, download, dst)
+    if dst is None:
+        logger.error("%s Every name like %s is taken. Aborting." % (module, taken))
+        run.narrate("Other files already use this file name. Post-Processing ABORTED.")
+        run.failed_files += 1
+        return run.finish("stop")
+    if dst != taken:
+        nfilename = os.path.splitext(os.path.basename(dst))[0]
+        logger.warn(
+            "%s %s is there already and is not the recorded file of this issue, so this one is saved as %s."
+            % (module, taken, os.path.basename(dst))
+        )
     run.narrate("Source: %s" % src)
     run.narrate("Destination: %s" % dst)
     logger.fdebug("%s Source: %s" % (module, src))
@@ -2518,7 +2558,7 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
                 wanted = os.path.join(series_folder, _manga_library_name(comicnzb, series_issues, filename, **number))
         try:
             # A file imported from its own place in the library is replaced, by itself with new tags.
-            if rename_files and not _is_same_place(pre_tag_path, dst):
+            if (rename_files or os.path.lexists(dst)) and not _is_same_place(pre_tag_path, dst):
                 names = [os.path.basename(wanted), filename, *(_another_name(filename, n) for n in range(1, 100))]
                 dst, placed = place_under_free_name(filepath, series_folder, names, same_book=_same_book)
                 filename = os.path.basename(dst)
@@ -3291,7 +3331,9 @@ def dispatch_library_matches(run: PostProcessRun, deps: PostProcessItemDeps, man
                 )
                 break
 
-            dupthis = downloads_service.duplicate_filecheck(ml["ComicLocation"], ComicID=comicid, IssueID=issueid)
+            dupthis = downloads_service.duplicate_filecheck(
+                ml["ComicLocation"], ComicID=comicid, IssueID=issueid, came_along=_came_along(run, issueid)
+            )
             # Before the library's own copy makes way for this one.
             if dupthis["action"] in ("write", "dupe_src") and _damaged_since_it_passed(run, ml["ComicLocation"]):
                 continue
@@ -3824,7 +3866,9 @@ def process_snatched_match(run: PostProcessRun, deps: PostProcessItemDeps, tinfo
             issuenumOG = ml["IssueNumber"]
             deps.settle(ml["ComicLocation"])
 
-            dupthis = downloads_service.duplicate_filecheck(ml["ComicLocation"], ComicID=comicid, IssueID=issueid)
+            dupthis = downloads_service.duplicate_filecheck(
+                ml["ComicLocation"], ComicID=comicid, IssueID=issueid, came_along=_came_along(run, issueid)
+            )
             if dupthis["action"] == "dupe_src" or dupthis["action"] == "dupe_file":
                 if runtime.current().config.DDUMP and not all(
                     [runtime.current().config.DUPLICATE_DUMP is None, runtime.current().config.DUPLICATE_DUMP == ""]
@@ -3871,6 +3915,11 @@ def process_snatched_match(run: PostProcessRun, deps: PostProcessItemDeps, tinfo
             return run.finish("stop", issueid=issueid, comicid=comicid)
 
 
+def _came_along(run, issueid):
+    """Whether a download that was made for something else brought this issue too."""
+    return run.nzb_name != "Manual Run" and str(run.context.issue_id) != str(issueid)
+
+
 def _move_duplicate(deps, dupeinfo):
 
     path_to_move = dupeinfo["to_dupe"]
@@ -3903,6 +3952,13 @@ def _move_duplicate(deps, dupeinfo):
             deps.validate_directory(dump_folder, True, module="[DUPLICATE-DATED CLEANUP]")
         else:
             dump_folder = runtime.current().config.DUPLICATE_DUMP
+
+        # All library files of an issue can have the same name, and each one is kept.
+        stem, ext = os.path.splitext(file_to_move)
+        number = 2
+        while os.path.lexists(os.path.join(dump_folder, file_to_move)):
+            file_to_move = "%s (%d)%s" % (stem, number, ext)
+            number += 1
 
         try:
             shutil.move(path_to_move, os.path.join(dump_folder, file_to_move))
