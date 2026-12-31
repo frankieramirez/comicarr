@@ -15,6 +15,7 @@ reports differently shows up here.
 """
 
 import xmlrpc.client
+from types import SimpleNamespace
 
 import pytest
 
@@ -300,3 +301,40 @@ def test_a_host_without_a_protocol_refuses_the_hand_off(nzb, capture_logs):
 
     assert nzbget.submit(str(nzb.nzb)) == {"status": False}
     assert "must start with http:// or https://" in capture_logs.text
+
+
+def _ended(nzb, tmp_path, status, *, announced=44, fetched=40):
+    """What Comicarr makes of a job with this history status, its folder in place."""
+    nzb.main_dir = str(tmp_path)
+    _send(nzb)
+    [nzbid] = nzb.jobs
+    nzb.complete(nzbid)
+    (tmp_path / "completed" / "comics" / pipeline.RELEASE).mkdir(parents=True)
+    client = nzbget.NZBGet()
+    [entry] = client.server.history(True)
+    entry.update(Status=status, FileSizeMB=announced, DownloadedSizeMB=fetched)
+    client.server = SimpleNamespace(history=lambda _hidden: [entry])
+    return client.historycheck(_monitor_item(nzbid))
+
+
+@pytest.mark.parametrize("status", ["SUCCESS/ALL", "SUCCESS/UNPACK", "SUCCESS/PAR", "SUCCESS/HEALTH"])
+def test_repair_files_left_on_the_server_do_not_hide_a_good_download(nzb, tmp_path, status):
+    """FileSizeMB counts every file of the NZB, DownloadedSizeMB only what NZBGet fetched."""
+    found = _ended(nzb, tmp_path, status)
+
+    assert found["status"] is True and found["failed"] is False
+    assert found["location"] == str(tmp_path / "completed" / "comics" / pipeline.RELEASE)
+
+
+@pytest.mark.parametrize(
+    "status",
+    ["WARNING/HEALTH", "WARNING/DAMAGED", "WARNING/REPAIRABLE", "WARNING/PASSWORD", "WARNING/SPACE", "WARNING/SCRIPT"]
+    # Marked by hand: NZBGet checked nothing, so the size still has a say.
+    + ["SUCCESS/GOOD", "SUCCESS/MARK"],
+)
+def test_what_nzbget_did_not_find_whole_is_still_refused(nzb, tmp_path, status):
+    assert _ended(nzb, tmp_path, status) == {"status": "file not found", "failed": False}
+
+
+def test_a_download_marked_good_by_hand_is_taken_at_its_full_size(nzb, tmp_path):
+    assert _ended(nzb, tmp_path, "SUCCESS/GOOD", fetched=44)["status"] is True
