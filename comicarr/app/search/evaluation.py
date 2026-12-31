@@ -184,16 +184,28 @@ _NAME_KEYS = ("series_name", "series_name_decoded", "alt_series")
 
 # Many Usenet servers keep their posts longer than this, but not all of them do.
 _OLD_POST_DAYS = 3500
+# How much a release that comes last can be hoped for. The lowest comes first.
+_MAY_BE_OLD, _HARDLY = 1, 2
 
 
-def _comes_last(match, provider_type):
-    """Whether a release may well not arrive: nobody shares it, or the person's Usenet server may be too short for it."""
+def _comes_last(match, info):
+    """0, or how late a release comes that may well not arrive.
+
+    Nobody shares it, or the person's Usenet server may not reach back to it. The
+    date of a post does not settle that: a Usenet indexer may give the day it
+    listed the post, years later. Only the issue tells how old it can be.
+    """
+    provider_type = (info.get("provider_stat") or {}).get("type")
     if provider_type == "torznab":
-        return match.candidate["metrics"].get("seeders") == 0
+        return _HARDLY if match.candidate["metrics"].get("seeders") == 0 else 0
     # Whoever sets the days of their server gets nothing older than that anyway.
     if provider_type != "newznab" or runtime.current().config.USENET_RETENTION:
-        return False
-    return not prowlarr.within_retention([{"pubdate": match.candidate["published_at"]}], _OLD_POST_DAYS)
+        return 0
+    if not prowlarr.within_retention([{"pubdate": match.candidate["published_at"]}], _OLD_POST_DAYS):
+        return _HARDLY
+    came_out = [str(info[key])[:10] for key in ("StoreDate", "IssueDate") if str(info.get(key) or "0")[0] != "0"]
+    old = (datetime.date.today() - datetime.timedelta(days=_OLD_POST_DAYS)).isoformat()
+    return _MAY_BE_OLD if came_out and min(came_out) < old else 0
 
 
 def _same_release(left, right):
@@ -257,20 +269,20 @@ class EvaluationSession:
         self._unshared = []
 
     def without_unshared(self, matches, is_info):
-        """``matches`` but for torrents without seeders and very old posts, which are kept for ``take_unshared``."""
-        provider_type = ((is_info or {}).get("provider_stat") or {}).get("type")
-        unshared = [match for match in matches if _comes_last(match, provider_type)]
+        """``matches`` but for torrents without seeders and posts that may be very old, kept for ``take_unshared``."""
+        late = [(match, _comes_last(match, is_info or {})) for match in matches]
         # The next spelling of the query finds the same releases again.
-        known = [match for answer, _info in self._unshared for match in answer]
-        new = [match for match in unshared if not any(_same_release(match, other) for other in known)]
-        if new:
-            self._unshared.append((new, is_info))
-        return tuple(match for match in matches if match not in unshared)
+        known = [match for _late, answer, _info in self._unshared for match in answer]
+        for how_late in (_MAY_BE_OLD, _HARDLY):
+            new = [m for m, when in late if when == how_late and not any(_same_release(m, other) for other in known)]
+            if new:
+                self._unshared.append((how_late, new, is_info))
+        return tuple(match for match, when in late if not when)
 
     def take_unshared(self):
-        """What ``without_unshared`` kept: the matches of each answer, with what was asked."""
-        unshared, self._unshared = self._unshared, []
-        return unshared
+        """What ``without_unshared`` kept, the likelier ones first: the matches of each answer, with what was asked."""
+        unshared, self._unshared = sorted(self._unshared, key=lambda kept: kept[0]), []
+        return [(matches, info) for _late, matches, info in unshared]
 
     def evaluate(self, entries, is_info=None, *, prefer_pack=None):
         """Return ordered verdicts and selected candidates for one collection.

@@ -23,7 +23,7 @@ import requests
 
 from comicarr.app.config.registry import REGISTRY
 from comicarr.app.core import db, runtime
-from comicarr.app.core.tables import comics, failed, issues
+from comicarr.app.core.tables import comics, failed, issues, pipeline_journal
 from comicarr.app.downloads import journal, next_release
 from comicarr.app.search import engine, rss_feeds
 from comicarr.app.search import service as search_service
@@ -365,9 +365,40 @@ def test_old_posts_wait_while_every_usenet_download_fails(usenet, monkeypatch):
     assert usenet.fetched == []
     assert db.select_one(issues.select())["Status"] == "Wanted"
 
-    # A post that every server still has does not wait.
-    usenet.offers["usenet.test"] = [(OLD_ONE, None, IN_2012), (OLD_TWO, None, IN_2024)]
-    assert _search(usenet, monkeypatch, date=RELEASED)[0] is True
+    # A post of an issue that no server has lost yet does not wait.
+    usenet.offers["usenet.test"] = [(TWO, None, IN_2024)]
+    assert _search(usenet, monkeypatch)[0] is True
+    assert usenet.fetched == [TWO]
+
+
+@pytest.mark.parametrize("setting", [("FAILED_DOWNLOAD_HANDLING", True), ("RETRY_FAILED_DOWNLOADS", False)])
+def test_old_posts_wait_whatever_happens_to_failed_downloads(usenet, monkeypatch, setting):
+    setattr(runtime.current().config, *setting)
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with db.get_engine().begin() as conn:
+        for n in range(5):
+            row = {"release_key": "other-%s|n" % n, "stage": journal.FAILED, "downloader_type": "sabnzbd"}
+            rank = journal.STAGE_RANK[journal.FAILED]
+            conn.execute(pipeline_journal.insert().values(stage_rank=rank, updated_date=now, **row))
+    usenet.offers["usenet.test"] = [(OLD_ONE, None, IN_2012)]
+
+    assert _search(usenet, monkeypatch, date=RELEASED)[0] is False
+    assert usenet.fetched == []
+
+
+def test_the_day_an_indexer_listed_a_post_does_not_make_it_new(usenet, monkeypatch):
+    """Many indexers give that day as the date. The issue is of 2012, so the post may be too."""
+    usenet.offers = {"usenet.test": [(OLD_ONE, None, IN_2024)], "one.test": [(OLD_TWO, 50, IN_2024)]}
+
+    assert _search(usenet, monkeypatch, date=RELEASED) == (True, "one.test")
+    assert usenet.fetched == [OLD_TWO]
+    assert not [url for url in usenet.asked if "extended" in url]
+
+
+def test_of_two_posts_that_may_be_old_the_newer_one_goes_first(usenet, monkeypatch):
+    usenet.offers = {"usenet.test": [(OLD_ONE, None, IN_2012)], "usenet2.test": [(OLD_TWO, None, IN_2024)]}
+
+    assert _search(usenet, monkeypatch, date=RELEASED) == (True, "usenet2.test")
     assert usenet.fetched == [OLD_TWO]
 
 
