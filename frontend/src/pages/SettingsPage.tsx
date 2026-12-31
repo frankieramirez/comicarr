@@ -14,6 +14,7 @@ import { hostKey } from "@/lib/downloadClients";
 import { AiTab } from "@/components/settings/AiTab";
 import { AgentsTab } from "@/components/settings/AgentsTab";
 import { NotificationsTab } from "@/components/settings/NotificationsTab";
+import MovedLibraryNotice from "@/components/settings/MovedLibraryNotice";
 import { MediaManagementTab } from "@/components/settings/MediaManagementTab";
 import { AcquisitionHealthTab } from "@/components/settings/AcquisitionHealthTab";
 import { AboutTab } from "@/components/settings/AboutTab";
@@ -468,6 +469,7 @@ export default function SettingsPage() {
               />
             )}
             {section === "acquisition" && <AcquisitionHealthTab />}
+            {section === "media" && <MovedLibraryNotice place="settings" />}
             {section === "media" && <MediaManagementTab {...tabProps} />}
             {section === "notifications" && <NotificationsTab {...tabProps} />}
             {section === "clients" && <DownloadClientsTab {...tabProps} />}
