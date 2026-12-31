@@ -64,7 +64,7 @@ from comicarr.app.core.tables import (
 from comicarr.app.downloads import release_evidence, snatch_record
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.postprocess_pipeline import PostProcessItemDeps
-from comicarr.app.library import filechecker, getimage
+from comicarr.app.library import book_names, filechecker, getimage
 from comicarr.app.manga.ledger import normalize_volume_number
 from comicarr.app.series import folder_rescan, watchlist_refresh
 from comicarr.app.weekly import pull_list as weeklypull
@@ -497,6 +497,18 @@ def _without_chapter_word(fl, alt_list):
     return {**fl, "series_name": name, "series_name_decoded": decoded and _CHAPTER_WORD.sub("", decoded)}
 
 
+def _as_the_book(fl, comicid):
+    """``fl`` read again without its volume number, when it has the name of the one book ``comicid``."""
+    if fl["issueid"] is not None:
+        return fl
+    series = db.select_one(select(comics.c.ComicName).where(comics.c.ComicID == str(comicid)))
+    read = book_names.without_volume(fl["comicfilename"], series and series["ComicName"], comicid)
+    if read == fl["comicfilename"]:
+        return fl
+    place = {key: fl[key] for key in ("comiclocation", "sub", "comicfilename")}
+    return {**filechecker.FileChecker(file=read, pp_mode=True).listFiles(), **place}
+
+
 # Words that say nothing about which series a name belongs to.
 _FILLER_WORDS = frozenset({"the", "a", "an", "and", "of", "in", "on", "to", "for", "vs", "comic", "comics", "magazine"})
 
@@ -744,6 +756,8 @@ def _match_files(
             fl.update(comiclocation=comic, sub=None, comicfilename=os.path.basename(comic))
             filelist = {"comiclist": [fl], "comiccount": 1}
         alt_list = []
+        if scan.comicid is not None:
+            filelist["comiclist"] = [_as_the_book(fl, scan.comicid) for fl in filelist["comiclist"]]
         alt_db = db.select_all(select(comics).where(comics.c.AlternateSearch != "None"))
         if alt_db is not None:
             for aldb in alt_db:

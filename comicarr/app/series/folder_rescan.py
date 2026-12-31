@@ -253,6 +253,10 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
             fcb,
             lambda location: has_verified_library_file(rescan["ComicLocation"], location, retained),
         )
+    elif archive is None:
+        from comicarr.app.library.book_names import unread_books
+
+        fcb += unread_books(rescan, tval.failed_files)
 
     havefiles = 0
     if runtime.current().config.ANNUALS_ON:
