@@ -111,6 +111,8 @@ export interface AcquisitionHealthResponse {
   workers?: Record<string, AcquisitionWorkerHealth>;
   maintenance?: AcquisitionMaintenanceHealth;
   blocked_producer_count?: number;
+  /** Library folders that hold nothing while the library lists comics in them. */
+  missing_libraries?: string[];
 }
 
 export interface ScheduledJobHealth {

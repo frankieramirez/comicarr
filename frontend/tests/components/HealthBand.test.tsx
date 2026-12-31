@@ -197,4 +197,21 @@ describe("HealthBand", () => {
       expect(screen.queryByTestId("health-band-loading")).toBeNull(),
     );
   });
+
+  it("asks for the disk when the library folder is empty", async () => {
+    installHealth({
+      ...healthyPayload,
+      missing_libraries: ["/comics", "/manga"],
+    });
+    installConfig(1440);
+
+    renderMinimal(<HealthBand />);
+
+    expect((await band()).getAttribute("data-tone")).toBe("blocked");
+    expect(
+      screen.getByText(
+        /^The library folder looks empty\. Is the disk connected\?.*: \/comics and \/manga\..*put any file or folder in it\.$/,
+      ),
+    ).toBeTruthy();
+  });
 });

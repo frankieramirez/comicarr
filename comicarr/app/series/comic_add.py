@@ -36,6 +36,7 @@ from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.library import directories, filechecker, filers, moveit
+from comicarr.app.library.presence import library_is_missing
 from comicarr.app.manga import add as manga_add
 from comicarr.app.metadata import cv, series_metadata
 from comicarr.app.metadata import service as metadata_service
@@ -331,7 +332,7 @@ def add_comic(
                 latestissueinfo = []
                 latestissueinfo.append({"latestiss": dbcomic["LatestIssue"], "latestdate": dbcomic["LatestDate"]})
 
-            if runtime.current().config.CREATE_FOLDERS is True:
+            if runtime.current().config.CREATE_FOLDERS is True and not library_is_missing(comlocation):
                 checkdirectory = directories.validateAndCreateDirectory(comlocation, True)
                 if not checkdirectory:
                     logger.warn("Error trying to validate/create directory. Aborting this process at this time.")
@@ -549,7 +550,7 @@ def add_comic(
         if os.path.isdir(comlocation):
             logger.info("Directory (" + comlocation + ") already exists! Continuing...")
         else:
-            if runtime.current().config.CREATE_FOLDERS is True:
+            if runtime.current().config.CREATE_FOLDERS is True and not library_is_missing(comlocation):
                 checkdirectory = directories.validateAndCreateDirectory(comlocation, True)
                 if not checkdirectory:
                     logger.warn("Error trying to validate/create directory. Aborting this process at this time.")

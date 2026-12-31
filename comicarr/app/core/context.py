@@ -164,6 +164,8 @@ class AppContext:
     loglist: list = field(default_factory=list)
     ddl_queued: set = field(default_factory=set)
     ddl_stuck_notified: set = field(default_factory=set)
+    # Library folders whose disk or share seems to be gone (library/presence.py).
+    missing_libraries: set = field(default_factory=set)
     # (script, client) pairs for retired client-side scripts seen on a download
     # since start (downloads/retired_scripts.py).
     retired_scripts_seen: set = field(default_factory=set)

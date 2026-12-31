@@ -43,7 +43,14 @@ export interface HealthFix {
 
 export interface HealthSignal {
   /** Stable identity for keys and tests, never rendered. */
-  key: "route" | "import" | "indexers" | "workers" | "gate" | "unknown";
+  key:
+    | "library"
+    | "route"
+    | "import"
+    | "indexers"
+    | "workers"
+    | "gate"
+    | "unknown";
   tone: HealthTone;
   text: string;
   fix?: HealthFix;
@@ -317,6 +324,19 @@ function gateSignal(health: AcquisitionHealthResponse): HealthSignal | null {
   return null;
 }
 
+/** An unmounted disk leaves an empty folder. Comicarr writes nothing into it. */
+function librarySignals(health: AcquisitionHealthResponse): HealthSignal[] {
+  const folders = listPhrase(health.missing_libraries ?? []);
+  if (!folders) return [];
+  return [
+    {
+      key: "library",
+      tone: "blocked",
+      text: t`The library folder looks empty. Is the disk connected? Imports wait until it is: ${folders}. If it is empty on purpose, put any file or folder in it.`,
+    },
+  ];
+}
+
 /**
  * The newest completed provider search. Never hidden, and loud on absence:
  * "never" is the reading a pipeline that has produced nothing deserves.
@@ -477,6 +497,7 @@ export function healthBandView({
     checkedSignal(indexerSignal(health), connections, "indexers"),
     blockers.length > 0 ? pausedSignal(blockers[0]) : workerSignal(health),
     ...(gate ? [gate] : []),
+    ...librarySignals(health),
   ];
 
   return {
