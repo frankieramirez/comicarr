@@ -27,7 +27,7 @@ from comicarr.app.common.placement import PlacementError, Purpose, place
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import annuals, comics, issues, metadata, nzblog, pipeline_journal, storyarcs
-from comicarr.app.downloads import journal, postprocessing
+from comicarr.app.downloads import journal, postprocess_pipeline, postprocessing
 from comicarr.app.downloads.postprocess_pipeline import (
     ABORTED,
     COMPLETED,
@@ -694,6 +694,97 @@ def test_a_manga_chapter_is_placed_and_marked_downloaded(tmp_path):
         "comicid": "md-csm",
         "issueid": "md-csm-ch165",
     }
+
+
+@pytest.fixture
+def announced(monkeypatch):
+    """The completion messages that go out; one of them can be made to fail."""
+    sent = []
+
+    def notify(_self, item, *, completed):
+        if completed:
+            sent.append(postprocess_pipeline._completion_lines(item)[0])
+            if announced_error:
+                raise announced_error.pop()
+        return completed
+
+    announced_error = []
+    monkeypatch.setattr(postprocess_pipeline.PostProcessNotifyStage, "notify", notify)
+    return types.SimpleNamespace(sent=sent, error=announced_error)
+
+
+def _manga_download(tmp_path, names, *, chapters=range(1, 13), key="rk-manga"):
+    download = tmp_path / "download"
+    download.mkdir()
+    for name in names:
+        (download / name).write_bytes(comic_archive())
+    root = tmp_path / "manga"
+    with get_engine().begin() as conn:
+        conn.execute(
+            insert(comics).values(
+                ComicID="md-csm",
+                ComicName="Chainsaw Man",
+                ComicLocation=str(root / "Chainsaw Man"),
+                ComicYear="2018",
+                ContentType="manga",
+            )
+        )
+        for n in chapters:
+            conn.execute(
+                insert(issues).values(
+                    IssueID="md-csm-ch%d" % n,
+                    ComicID="md-csm",
+                    ComicName="Chainsaw Man",
+                    Issue_Number=str(n),
+                    ChapterNumber=str(n),
+                    Status="Snatched",
+                )
+            )
+    _claim(key, None)
+
+    def go():
+        run = _run(download, comic_id="md-csm", issue_id=None, release_key=key, nzb_name=names[0])
+        with patch.object(runtime.current(), "config", Config(MANGA_DESTINATION_DIR=str(root), FILE_OPTS="copy")):
+            return process_manga_download(run, Fakes().deps(manga_destination=str(root)))
+
+    return go
+
+
+@pytest.mark.parametrize(
+    "names, told",
+    [
+        (["Chainsaw Man 012.cbz"], "Chainsaw Man (2018) #12"),
+        (["Chainsaw Man v03.cbz"], "Chainsaw Man (2018) v3"),
+        (["Chainsaw Man %03d.cbz" % n for n in range(1, 13)], "Chainsaw Man (2018) #1-12"),
+        (["Chainsaw Man v0%d.cbz" % n for n in (1, 2, 3)], "Chainsaw Man (2018) v1-3"),
+        (["Chainsaw Man 004.cbz", "Chainsaw Man 007.cbz", "Chainsaw Man v01.cbz"], "Chainsaw Man (2018) #4,7,v1"),
+        (["Chainsaw Man %03d.cbz" % n for n in range(1, 13, 2)], "Chainsaw Man (2018) #1,3,5,7,9..."),
+    ],
+)
+def test_a_manga_download_is_announced_once(tmp_path, announced, names, told):
+    go = _manga_download(tmp_path, names)
+
+    assert go().outcome == COMPLETED
+    assert announced.sent == [told]
+
+    go()
+    assert announced.sent == [told], "a second run of a completed download says nothing"
+
+
+def test_a_manga_download_that_matches_nothing_is_not_announced(tmp_path, announced):
+    go = _manga_download(tmp_path, ["Chainsaw Man 099.cbz"])
+
+    go()
+    assert announced.sent == []
+
+
+def test_a_message_that_fails_does_not_stop_a_manga_import(tmp_path, announced):
+    announced.error.append(OSError("no thread to be had"))
+
+    assert _manga_download(tmp_path, ["Chainsaw Man 012.cbz"])().outcome == COMPLETED
+    assert len(announced.sent) == 1
+    assert _row(issues, IssueID="md-csm-ch12")["Status"] == "Downloaded"
+    assert _stage("rk-manga") == journal.POST_PROCESSED
 
 
 def test_manga_cleanup_does_not_treat_an_overlapping_series_folder_as_a_tagging_cache(tmp_path):

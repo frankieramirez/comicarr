@@ -1001,13 +1001,13 @@ class GOTIFY:
             payload = {
                 "title": text,
                 "message": markdown,
-                "extras": {
-                    "client::display": {"contentType": "text/markdown"},
-                    "client::notification": {
-                        "click": {"url": "https://comicvine.gamespot.com/issue/4000-" + metadata["issueid"] + "/"}
-                    },
-                },
+                "extras": {"client::display": {"contentType": "text/markdown"}},
             }
+            issue_id = str(metadata["issueid"])
+            if issue_id.isdecimal():
+                # A MangaDex chapter or a whole volume has no page at ComicVine.
+                url = "https://comicvine.gamespot.com/issue/4000-" + issue_id + "/"
+                payload["extras"]["client::notification"] = {"click": {"url": url}}
 
         try:
             response = requests.post(self.webhook_url, json=payload, verify=True, timeout=SEND_TIMEOUT)
