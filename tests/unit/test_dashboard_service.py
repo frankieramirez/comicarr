@@ -121,7 +121,7 @@ class TestUpcomingPanel:
 
         panel = service.get_upcoming_panel()
 
-        get_upcoming.assert_called_once_with(include_downloaded=True, preview_limit=6)
+        get_upcoming.assert_called_once_with(include_downloaded=True, preview_limit=6, today=None)
         assert panel == {"releases": upcoming}
 
 

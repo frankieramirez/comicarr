@@ -40,7 +40,7 @@ test("search list and weekly pull keep the title readable on a phone", async ({
       },
     });
   });
-  await page.route("**/api/weekly", async (route) => {
+  await page.route("**/api/weekly?**", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       json: {

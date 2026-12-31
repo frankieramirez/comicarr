@@ -60,6 +60,22 @@ def _week_key(sunday):
     return str(int(week)), str(year)
 
 
+def reader_day(day):
+    """The date on a reader's own calendar, or None to go by the server's.
+
+    A page in another time zone is in the next or the last week for some hours,
+    so it sends its date. Time zones are one day apart at the most, but for a
+    few islands: a date further off comes from a wrong clock and does not count.
+    """
+    if day is None or abs((day - datetime.date.today()).days) > 1:
+        return None
+    return day
+
+
+def _current_sunday(today=None):
+    return week_sunday(*storyarcs_service.get_current_week(today=today or datetime.date.today()))
+
+
 def _parse(week, year):
     try:
         week_number, year_number = int(week), int(year)
@@ -77,8 +93,7 @@ def week_window(week=None, year=None, today=None):
     ``WEEKS_BEHIND`` weeks back and ``WEEKS_AHEAD`` weeks ahead of the
     current week.
     """
-    today = today or datetime.date.today()
-    current_sunday = week_sunday(*storyarcs_service.get_current_week(today=today))
+    current_sunday = _current_sunday(today)
     if week is None and year is None:
         sunday = current_sunday
     else:
@@ -150,8 +165,10 @@ def _ensure_week(window):
     return "fetched" if source else "unavailable"
 
 
-def _reread_future_week(window):
+def _reread_future_week(window, current):
     """Read a saved week that has not begun again when it is due; return whether that is going on.
+
+    ``current`` is the Sunday of this week.
 
     The scheduled job reads this week and the last one only, so a future week kept the releases
     that were known when someone first opened it. Only Walksoftly is asked: the backup sources
@@ -162,7 +179,6 @@ def _reread_future_week(window):
 
     workers = runtime.current().background_workers
     week, year = key = window["week"], window["year"]
-    current = datetime.date.fromisoformat(window["start"]) - datetime.timedelta(weeks=window["offset"])
     this_week = tuple(int(value) for value in reversed(_week_key(current)))
 
     def store(pull, *_week):
@@ -303,15 +319,19 @@ def refresh_manga():
         mangaupdates.ensure_fresh(force=True)
 
 
-def get_week(week=None, year=None, today=None):
+def get_week(week=None, year=None, today=None, reader_today=None):
     """Return one week's releases with library state and navigation.
+
+    ``reader_today`` is the reader's own date (:func:`reader_day`). It decides which week is
+    this week on the page; what is read and stored goes by the server's date.
 
     ``rows`` are comics from the pull list; ``manga`` holds the week's manga,
     manhwa and manhua from MangaUpdates.
     """
-    window = week_window(week, year, today=today)
+    window = week_window(week, year, today=reader_today or today)
+    current = _current_sunday(today)
     # Asked before the rows are read: the last answer with ``refreshing`` false has the new rows.
-    refreshing = window["offset"] > 0 and _reread_future_week(window)
+    refreshing = window["start"] > current.isoformat() and _reread_future_week(window, current)
     rows = weekly_queries.get_weekly_releases(window["week"], window["year"])
     if rows:
         source = "stored"

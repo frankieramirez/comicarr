@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
 import { render, screen, within } from "../test-utils";
 import ReleasesPage from "@/pages/ReleasesPage";
+import { todayParam } from "@/lib/releaseWeek";
 import { landedLabel, releaseNumber, releaseState } from "@/lib/releaseState";
 import type { UpcomingIssue } from "@/types";
 import { UNCONFIGURED_SEARCH_HEALTH } from "../mocks/searchHealth";
@@ -151,7 +152,9 @@ describe("Releases > Mine by day", () => {
       route: "/releases?view=mine&week=42&year=2026",
     });
     await screen.findByText("Dandadan");
-    expect(seen).toContain("?include_downloaded_issues=true&week=42&year=2026");
+    expect(seen).toContain(
+      `?include_downloaded_issues=true&week=42&year=2026&${todayParam()}`,
+    );
   });
 });
 

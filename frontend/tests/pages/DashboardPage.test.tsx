@@ -13,6 +13,7 @@ import { server } from "../mocks/server";
 import { http, HttpResponse } from "msw";
 import { createTestQueryClient, render, screen, within } from "../test-utils";
 import DashboardPage from "@/pages/DashboardPage";
+import { todayParam } from "@/lib/releaseWeek";
 
 function LocationProbe() {
   return <div data-testid="location">{useLocation().pathname}</div>;
@@ -398,7 +399,8 @@ describe("DashboardPage", () => {
               ],
             });
       }),
-      http.get("/api/dashboard/upcoming", () => {
+      http.get("/api/dashboard/upcoming", ({ request }) => {
+        expect(new URL(request.url).search).toBe(`?${todayParam()}`);
         upcomingRequests += 1;
         return HttpResponse.json({ releases: [] });
       }),
