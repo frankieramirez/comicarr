@@ -2875,4 +2875,12 @@ def pipeline_deps():
 def _tag_file(*args, **kwargs):
     from comicarr.app.metadata import tagging
 
-    return tagging.run(*args, **kwargs)
+    try:
+        answer = tagging.run(*args, **kwargs)
+    except Exception as e:
+        # Tags are an extra: whatever goes wrong with them, the comic is still imported.
+        logger.error("[POST-PROCESSING] Tagging raised for %s [%s]" % (kwargs.get("filename"), e))
+        answer = tagging.NotTagged("fail", detail=e)
+    if answer == "fail":
+        tagging.record_untagged(answer, kwargs.get("issueid"), kwargs["filename"])
+    return answer

@@ -1977,6 +1977,11 @@ def metatag_manga_file(run, deps, filepath, issueid):
             "%s [MANGA] Unable to write metadata to %s [%s] - placing it untagged."
             % (module, os.path.basename(filepath), pcheck)
         )
+        if pcheck != "fail":
+            # These stop a comic, but manga goes on without tags. "fail" is in Activity already.
+            from comicarr.app.metadata import tagging
+
+            tagging.record_untagged(pcheck, issueid, filepath)
         return filepath
 
     if pcheck != filepath:

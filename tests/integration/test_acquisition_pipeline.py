@@ -29,6 +29,7 @@ from comicarr.app.core.context import AppContext
 from comicarr.app.core.tables import (
     acquisition_run_items,
     acquisition_runs,
+    activity_events,
     comics,
     issues,
     metadata,
@@ -454,6 +455,49 @@ def test_sab_file_that_does_not_name_its_issue_is_imported_as_the_release_it_was
     assert issue["fulfillment"] == "downloaded"
     assert _names(sab.series_root) == [filename]
     assert journal.read_one(pipeline.release_key())["stage"] == journal.POST_PROCESSED
+
+
+def _tag_entries():
+    with db.get_engine().connect() as conn:
+        rows = conn.execute(select(activity_events).where(activity_events.c.activity == "tag")).mappings().all()
+    return [(row["status"], row["subject_id"], row["subject_label"], row["reason_code"]) for row in rows]
+
+
+@pytest.mark.parametrize("extension, content", [(".pdf", b"%PDF-1.4\npage"), (".cb7", b"7z\xbc\xaf\x27\x1c\x00\x04")])
+def test_sab_comic_that_cannot_hold_tags_is_imported_and_the_reason_shown(
+    sab, tmp_path, monkeypatch, extension, content
+):
+    monkeypatch.setattr(runtime.current().config, "ENABLE_META", True)
+    monkeypatch.setattr(runtime.current().config, "CACHE_DIR", str(tmp_path / "cache"))
+    _response, item = pipeline.send_to_sab(sab.nzb)
+    [nzo_id] = sab.jobs
+    landed = sab.local_complete / sab.category / pipeline.RELEASE / pipeline.FILENAME.replace(".cbz", extension)
+    pipeline.write_download(landed).write_bytes(content)
+    sab.complete(nzo_id, str(landed))
+    pipeline.monitor_sab(item)
+    assert pipeline.post_process_next().status == "processed"
+
+    issue, _summary = pipeline.library_issue()
+    assert issue["fulfillment"] == "downloaded"
+    assert (sab.series_root / landed.name).read_bytes() == content
+    assert journal.read_one(pipeline.release_key())["stage"] == journal.POST_PROCESSED
+    assert _tag_entries() == [("failed", pipeline.ISSUE_ID, "Absolute Batman #1", "untaggable_format")]
+
+
+def test_sab_comic_is_imported_when_tagging_raises(sab, tmp_path, monkeypatch):
+    def broken(*_args, **_kwargs):
+        raise ValueError("unforeseen")
+
+    monkeypatch.setattr("comicarr.app.metadata.tagging.run", broken)
+    monkeypatch.setattr(runtime.current().config, "ENABLE_META", True)
+    _response, item = pipeline.send_to_sab(sab.nzb)
+    [nzo_id] = sab.jobs
+    sab.complete(nzo_id, str(_download_lands(sab, nzo_id)))
+    pipeline.monitor_sab(item)
+    assert pipeline.post_process_next().status == "processed"
+
+    _assert_in_library(sab)
+    assert [entry[3] for entry in _tag_entries()] == ["metadata_write_failed"]
 
 
 def test_sab_rejected_upload_is_a_named_failure(sab, tmp_path):
