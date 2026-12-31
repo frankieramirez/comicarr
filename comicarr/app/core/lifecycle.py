@@ -92,6 +92,12 @@ def _arm_release_check(job, last_run):
     job.modify(next_run_time=due)
 
 
+def _folder_monitor_is_on(config):
+    """Whether the Folder Monitor has a folder and an interval. An import from Mylar3 may have brought them."""
+    minutes = str(getattr(config, "DOWNLOAD_SCAN_INTERVAL", None))
+    return bool(getattr(config, "CHECK_FOLDER", None)) and minutes.isdigit() and int(minutes) > 0
+
+
 def _arm_ledger_sweep(job):
     """Clean the ledgers up once the start has settled, if the last sweep is a day old.
 
@@ -634,7 +640,7 @@ def resume_acquisition_runtime(config=None):
             "search": runtime.current().search_status,
             "weekly": runtime.current().weekly_status,
             "rss": runtime.current().rss_status,
-            "monitor": runtime.current().monitor_status,
+            "monitor": "Waiting" if _folder_monitor_is_on(config) else runtime.current().monitor_status,
             "importinbox": runtime.current().importinbox_status,
             "manga_sync": runtime.current().manga_sync_status,
         }

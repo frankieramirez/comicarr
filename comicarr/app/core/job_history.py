@@ -44,7 +44,7 @@ _RUNTIME_FIELDS = {
     "manga_sync": ("sched_manga_sync_last", "manga_sync_status"),
 }
 # Config that turns a job off. A job left Paused by it must not outlive it.
-_SWITCHES = {"rss": "ENABLE_RSS", "version": "CHECK_GITHUB", "monitor": "CHECK_FOLDER"}
+SWITCHES = {"rss": "ENABLE_RSS", "version": "CHECK_GITHUB", "monitor": "CHECK_FOLDER"}
 SEARCH_RETRY_MINUTES = 10
 
 _weekly_refresh_lock = threading.Lock()
@@ -185,7 +185,7 @@ def restore_at_startup():
         if job_id not in _RUNTIME_FIELDS:
             continue
 
-        switch = _SWITCHES.get(job_id)
+        switch = SWITCHES.get(job_id)
         if switch is not None:
             enabled = getattr(ctx.config, switch)
             if not enabled:

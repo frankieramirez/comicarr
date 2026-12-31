@@ -158,6 +158,28 @@ def test_runtime_resume_replays_obligations_starts_queues_and_resumes_jobs(monke
     assert all(job.resumed for job in scheduler.jobs.values())
 
 
+def test_runtime_resume_starts_the_folder_monitor_an_import_brought(monkeypatch):
+    """The start had no folder, so the job was paused then. An import writes the interval as text."""
+    config = SimpleNamespace(ACQUISITION_MAINTENANCE=False, CHECK_FOLDER="/downloads", DOWNLOAD_SCAN_INTERVAL="5")
+    job = SimpleNamespace(resume=lambda: None)
+    current = runtime.current()
+    monkeypatch.setattr(current, "acquisition_schema_ready", True)
+    monkeypatch.setattr(current, "scheduler", SimpleNamespace(get_job=lambda job_id: job))
+    monkeypatch.setattr(lifecycle, "replay_acquisition_obligations", lambda: {"search": 0, "refresh": 0})
+    monkeypatch.setattr(lifecycle, "queue_schedule", lambda queue_name, mode: None)
+    for name in ("updater", "search", "weekly", "rss", "monitor", "importinbox", "manga_sync"):
+        monkeypatch.setattr(current, name + "_status", "Paused")
+
+    assert lifecycle.resume_acquisition_runtime(config)["scheduler_jobs_resumed"] == ["monitor"]
+
+    for interval in ("0", "", "often", None):
+        config.DOWNLOAD_SCAN_INTERVAL = interval
+        assert lifecycle.resume_acquisition_runtime(config)["scheduler_jobs_resumed"] == []
+
+    config.CHECK_FOLDER, config.DOWNLOAD_SCAN_INTERVAL = None, "5"
+    assert lifecycle.resume_acquisition_runtime(config)["scheduler_jobs_resumed"] == []
+
+
 @pytest.mark.parametrize(
     ("downloader", "expected"),
     [
