@@ -12,9 +12,9 @@
 
 Section 6 of docs/architecture/mcp-server.md. Every tool is named
 ``verb_noun`` with a verb from :data:`VERBS`, returns :func:`tool_result`
-(a published ``outputSchema``, ``structuredContent`` and a one-line text
-summary) or :func:`tool_error`, and takes :data:`Limit` and :data:`Offset`
-when it lists. Identifiers are Comicarr's own, always strings.
+(a published ``outputSchema``, ``structuredContent``, a one-line text summary
+and the same data as JSON text) or :func:`tool_error`, and takes
+:data:`Limit` and :data:`Offset` when it lists. Identifiers are Comicarr's own, always strings.
 """
 
 from typing import Annotated, Literal
@@ -84,9 +84,14 @@ def paging(offset: int, returned: int, total: int) -> dict:
 
 
 def tool_result(output: BaseModel, summary: str) -> CallToolResult:
-    """A successful result: ``output`` as ``structuredContent``, ``summary`` as its one line of text."""
+    """A successful result: ``output`` as ``structuredContent``, and as text its one-line ``summary`` and its JSON.
+
+    Many clients give the model the text only, so data that is not in the text never reaches it.
+    The MCP specification asks for the copy: "a tool that returns structured content SHOULD also
+    return the serialized JSON in a TextContent block".
+    """
     return CallToolResult(
-        content=[TextContent(type="text", text=summary)],
+        content=[TextContent(type="text", text=summary), TextContent(type="text", text=output.model_dump_json())],
         structured_content=output.model_dump(mode="json"),
     )
 

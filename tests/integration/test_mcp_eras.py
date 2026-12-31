@@ -15,6 +15,7 @@ sample call per tool; a tool missing from it fails the test, so each new tool
 adds its call here.
 """
 
+import json
 import queue
 
 import pytest
@@ -138,6 +139,22 @@ async def test_writes_off_then_on_in_each_protocol_era(mode, version):
             result = await mcp.call_tool(name, arguments)
             assert result.is_error == (name in EXPECTED_ERRORS), (name, result.content)
             assert check(result.structured_content), (name, result.structured_content)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode, version", ERAS)
+async def test_a_client_that_reads_only_the_text_gets_the_whole_answer(mode, version):
+    async with mcp_client(make_app(writes=True), mode=mode, Authorization="Bearer " + KEY) as mcp:
+        for name, (arguments, _check) in {**CALLS, **WRITE_CALLS}.items():
+            result = await mcp.call_tool(name, arguments)
+            texts = [block.text for block in result.content]
+            if result.is_error:
+                body = result.structured_content
+                assert texts == ["%s: %s" % (body["code"], body["message"])], name
+            else:
+                summary, data = texts
+                assert summary and "\n" not in summary, name
+                assert json.loads(data) == result.structured_content, name
 
 
 @pytest.mark.asyncio

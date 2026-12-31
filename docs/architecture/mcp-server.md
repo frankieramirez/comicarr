@@ -189,8 +189,13 @@ Decision: [ticket](https://github.com/frankieramirez/comicarr/issues/1249).
   `add`, `set`, `search`, `refresh`, `retry`, `resolve`, `cancel`, `pause`,
   `resume`. A new verb changes this list first.
 - Shape: Pydantic input and output models, a published `outputSchema`,
-  `structuredContent` plus a one-line text summary, a `title`, and truthful
+  `structuredContent`, a one-line text summary, a `title`, and truthful
   annotations.
+- Text: a successful result has two text blocks, the summary and then the same
+  data as `structuredContent` as JSON. Clients differ in which part they give
+  the model, and the specification says a tool that returns structured content
+  "SHOULD also return the serialized JSON in a TextContent block". An error
+  has one text block, `code: message`.
 - Identifiers: strings, Comicarr's own (`series_id`, `issue_id`, `run_id`,
   `release_key`). Write tools never accept names in place of ids.
 - Errors: malformed calls are protocol errors. Everything else is
