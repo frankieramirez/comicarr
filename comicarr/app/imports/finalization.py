@@ -542,6 +542,7 @@ def _finalize_locked(
             effective_name,
             match_source=match_source,
             match_confidence=match_confidence,
+            in_place=not move_enabled,
         )
     except Exception as e:
         rollback_errors = _rollback_moves(moved_files, series_id, reconcile=True) if move_enabled else []

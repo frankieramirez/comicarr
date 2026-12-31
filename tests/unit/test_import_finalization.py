@@ -177,7 +177,7 @@ def test_move_mode_finalizes_through_one_interface(tmp_path):
     assert (target_directory / source.name).read_text() == "chapter"
     force_rescan.assert_called_once_with("mal-123")
     mark_imported.assert_called_once_with(
-        [("imp-1", "mal-123-ch1")], "mal-123", "Berserk", match_source="manual", match_confidence=100
+        [("imp-1", "mal-123-ch1")], "mal-123", "Berserk", match_source="manual", match_confidence=100, in_place=False
     )
     assert events == ["rescan", "commit"]
 
@@ -243,6 +243,7 @@ def test_issue_ids_resolve_per_record_with_fallback(tmp_path):
         "Berserk",
         match_source="manual",
         match_confidence=100,
+        in_place=True,
     )
 
 

@@ -221,6 +221,11 @@ def _resolve_mode(config, purpose, multiple):
     return config.FILE_OPTS
 
 
+def imports_are_moved(config) -> bool:
+    """True when placing an imported file takes it out of the import folder."""
+    return _resolve_mode(config, Purpose.IMPORT, None) == "move"
+
+
 def _resolve_softlink_type(config, purpose):
     if purpose in (Purpose.ONE_OFF, Purpose.ARC):
         if config.ARC_FILEOPS_SOFTLINK_RELATIVE is True:

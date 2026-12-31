@@ -1923,10 +1923,6 @@ msgstr "已应用"
 msgid "Applied"
 msgstr "已应用"
 
-#: src/components/settings/MediaManagementTab.tsx
-msgid "Applies to files imported from now on."
-msgstr "适用于从现在起导入的文件。"
-
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Apply confirmed repair"
 msgstr "应用已确认的修复"
@@ -10733,6 +10729,10 @@ msgstr "开启后，Comicarr 会按计划自动检查新版本。关闭即可停
 #: src/components/settings/AboutTab.tsx
 msgid "When enabled, send a message through enabled notifiers when a new release is available. Uses enabled notifiers only; does not reuse snatch or grab flags."
 msgstr "开启后，有新版本可用时会通过已启用的通知器发送消息。仅使用已启用的通知器；不复用抓取相关的开关。"
+
+#: src/components/settings/MediaManagementTab.tsx
+msgid "When you choose to file them, files left in the import folder earlier are filed too."
+msgstr "如果选择归档，之前留在导入文件夹中的文件也会一并归档。"
 
 #: src/lib/setupSteps.ts
 msgid "Where Comicarr keeps your comics. New series folders go here."

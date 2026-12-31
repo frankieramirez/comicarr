@@ -296,6 +296,7 @@ def _match_group(group_key, group_info, series_list, matcher=None):
     group_name = group_info["group_name"]
     files = group_info["files"]
 
+    result["auto_imported"] += _file_what_was_left(files)
     pending_files = _files_pending_import(files)
     skipped = len(files) - len(pending_files)
     if skipped:
@@ -483,6 +484,31 @@ def _files_pending_import(files):
     return [filepath for filepath in files if _filepath_to_impid(filepath) not in done]
 
 
+def _file_what_was_left(files):
+    """Place files in the library that were imported while matched files stayed in the import folder.
+
+    Does nothing until the person chooses to have files placed. Returns how many
+    were placed. One that cannot be placed waits on the Import page like any other.
+    """
+    from comicarr.app.common import placement
+    from comicarr.app.imports.queries import get_left_in_place, wait_again
+
+    config = runtime.current().config
+    if not getattr(config, "IMP_MOVE", False):
+        return 0
+    filed = 0
+    rows = get_left_in_place(
+        [_filepath_to_impid(filepath) for filepath in files], moving=placement.imports_are_moved(config)
+    )
+    for row in rows:
+        series = {"ComicID": row["ComicID"], "ComicName": row["ComicName"]}
+        wait_again(row["impID"])
+        filed += _finalize_auto_import_group(
+            [row["ComicLocation"]], series, row["MatchConfidence"] or 100, issue_id=row["IssueID"]
+        )
+    return filed
+
+
 def _series_issue_number(filepath, series, context):
     from comicarr.app.manga.parse import parse_in_series_context
 
@@ -522,7 +548,7 @@ def _pending_auto_import_record(filepath, series, confidence, issue_number):
     logger.fdebug("[IMPORT-INBOX] Auto-match pending finalization: %s -> %s" % (filename, series.get("ComicName", "")))
 
 
-def _finalize_auto_import_group(files, series, confidence):
+def _finalize_auto_import_group(files, series, confidence, issue_id=None):
     """Move and register auto-matched inbox files through the finalization seam."""
     from types import SimpleNamespace
 
@@ -540,6 +566,7 @@ def _finalize_auto_import_group(files, series, confidence):
             imp_ids,
             series["ComicID"],
             series_name=series.get("ComicName"),
+            fallback_issue_id=issue_id,
             match_source="inbox-auto",
             match_confidence=confidence,
         )

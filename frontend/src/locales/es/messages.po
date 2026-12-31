@@ -1923,10 +1923,6 @@ msgstr "aplicado"
 msgid "Applied"
 msgstr "Aplicado"
 
-#: src/components/settings/MediaManagementTab.tsx
-msgid "Applies to files imported from now on."
-msgstr "Se aplica a los archivos que se importen a partir de ahora."
-
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Apply confirmed repair"
 msgstr "Aplicar la reparación confirmada"
@@ -10733,6 +10729,10 @@ msgstr "Si está activado, Comicarr busca versiones nuevas automáticamente seg�
 #: src/components/settings/AboutTab.tsx
 msgid "When enabled, send a message through enabled notifiers when a new release is available. Uses enabled notifiers only; does not reuse snatch or grab flags."
 msgstr "Si está activado, envía un mensaje mediante los notificadores activados cuando haya una versión nueva disponible. Solo usa los notificadores activados; no reutiliza las opciones de captura."
+
+#: src/components/settings/MediaManagementTab.tsx
+msgid "When you choose to file them, files left in the import folder earlier are filed too."
+msgstr "Si eliges archivarlos, también se archivan los que se quedaron antes en la carpeta de importación."
 
 #: src/lib/setupSteps.ts
 msgid "Where Comicarr keeps your comics. New series folders go here."

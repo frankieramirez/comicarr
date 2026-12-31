@@ -1923,10 +1923,6 @@ msgstr "مُطبَّق"
 msgid "Applied"
 msgstr "مُطبَّق"
 
-#: src/components/settings/MediaManagementTab.tsx
-msgid "Applies to files imported from now on."
-msgstr "ينطبق على الملفات التي تُستورد من الآن فصاعدًا."
-
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Apply confirmed repair"
 msgstr "تطبيق الإصلاح المؤكد"
@@ -10733,6 +10729,10 @@ msgstr "عند التفعيل، يتحقق Comicarr تلقائيًا من الإ
 #: src/components/settings/AboutTab.tsx
 msgid "When enabled, send a message through enabled notifiers when a new release is available. Uses enabled notifiers only; does not reuse snatch or grab flags."
 msgstr "عند التفعيل، تُرسَل رسالة عبر المُبلِّغات المفعّلة عند توفر إصدار جديد. يستخدم المُبلِّغات المفعّلة فقط؛ ولا يعيد استخدام خيارات الخطف أو الالتقاط."
+
+#: src/components/settings/MediaManagementTab.tsx
+msgid "When you choose to file them, files left in the import folder earlier are filed too."
+msgstr "عند اختيار حفظها في المكتبة، تُحفظ فيها أيضًا الملفات التي بقيت سابقًا في مجلد الاستيراد."
 
 #: src/lib/setupSteps.ts
 msgid "Where Comicarr keeps your comics. New series folders go here."

@@ -101,7 +101,7 @@ function ImportedFilesChoice({
         </p>
       ) : (
         <p className="mt-1 text-[11px] text-muted-foreground">
-          {t`Applies to files imported from now on.`}
+          {t`When you choose to file them, files left in the import folder earlier are filed too.`}
         </p>
       )}
     </fieldset>
