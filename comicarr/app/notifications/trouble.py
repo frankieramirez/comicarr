@@ -111,11 +111,15 @@ def _news(connections):
 
 
 def _outages(connections):
-    found = {
-        "connection:%s" % row["key"]: "%s: the connection has failed for an hour or more" % row["label"]
-        for row in connections
-        if row["kind"] in ("client", "indexers") and row["ok"] is False
-    }
+    found = {}
+    for row in connections:
+        if row["kind"] not in ("client", "indexers") or row["ok"] is not False:
+            continue
+        mark, label = "connection:%s" % row["key"], row["label"]
+        if row.get("responding"):
+            # One row stands for every indexer. One that is away must not hide that all are, later on.
+            mark, label = mark + ":some", "%s of %s indexers" % (row["count"] - row["responding"], row["count"])
+        found[mark] = "%s: the connection has failed for an hour or more" % label
     if _library_is_gone():
         found["library"] = "A library folder is empty or does not answer. Is its disk connected?"
     return found

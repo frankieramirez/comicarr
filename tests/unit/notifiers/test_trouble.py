@@ -55,7 +55,9 @@ def world(tmp_path, monkeypatch):
     with get_engine().begin() as conn:
         conn.execute(insert(comics).values(ComicID="C1", ComicName="Saga", Have=3, ComicLocation=str(library / "Saga")))
 
-    world = types.SimpleNamespace(config=context.config, library=library, context=context, sent=[], down=set())
+    world = types.SimpleNamespace(
+        config=context.config, library=library, context=context, sent=[], down=set(), indexers={}
+    )
     clock = _Hours()
     monkeypatch.setattr(trouble, "time", clock)
     monkeypatch.setattr(trouble, "_first_seen", {})
@@ -81,6 +83,7 @@ def world(tmp_path, monkeypatch):
                         "kind": kind,
                         "ok": key not in world.down,
                         "result": "http://10.0.0.7/x",
+                        **(world.indexers if key == "indexers" else {}),
                     }
                     for key, label, kind in (
                         ("sabnzbd", "SABnzbd", "client"),
@@ -168,6 +171,15 @@ def test_an_outage_is_told_once_and_the_next_one_too(world):
     assert world.check(2) == []
     world.down.add("indexers")
     assert world.check(5) == told
+
+
+def test_one_indexer_of_several_is_not_told_as_all_and_does_not_hide_that_all_fail_later(world):
+    world.check()
+    world.down.add("indexers")
+    world.indexers.update(count=3, responding=2)
+    assert world.check(5) == ["Comicarr needs you\n1 of 3 indexers: the connection has failed for an hour or more"]
+    world.indexers.update(responding=0)
+    assert world.check(5) == ["Comicarr needs you\nIndexers: the connection has failed for an hour or more"]
 
 
 def test_a_connection_that_comes_and_goes_is_told_once_a_day(world):
