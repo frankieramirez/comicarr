@@ -1561,6 +1561,10 @@ msgstr "إضافة السلسلة واستيرادها"
 msgid "Add series and want #{issue}"
 msgstr "إضافة السلسلة وطلب #{issue}"
 
+#: src/components/settings/GeneralTab.tsx
+msgid "Add this address in the app. Sign in with your Comicarr username and password, or with the ones set for OPDS in config.ini. If the address says localhost, use the server's name or IP address instead."
+msgstr "أضف هذا العنوان في التطبيق. سجّل الدخول باسم المستخدم وكلمة المرور الخاصين بك في Comicarr، أو بالبيانات المحددة لـ OPDS في config.ini. إذا ظهر localhost في العنوان، فاستخدم اسم الخادم أو عنوان IP الخاص به بدلًا منه."
+
 #: src/components/search/SearchAddButton.tsx
 msgid "Add to a chosen folder"
 msgstr "إضافة إلى مجلد محدد"
@@ -1838,6 +1842,10 @@ msgstr "في أي لحظة"
 #: src/components/settings/SearchTab.tsx
 msgid "Any Quality"
 msgstr "أي جودة"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Anyone who signs in to the catalog can browse and download everything in your library. While this is off, the catalog does not exist."
+msgstr "يمكن لأي شخص يسجّل الدخول إلى الكتالوج تصفح كل ما في مكتبتك وتنزيله. ما دام هذا الخيار متوقفًا، فالكتالوج غير موجود."
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "API key"
@@ -2295,6 +2303,10 @@ msgstr "لا يمكن تحديد السلامة"
 #: src/lib/healthBand.ts
 msgid "Cannot determine worker liveness"
 msgstr "لا يمكن تحديد ما إذا كانت العمّال تعمل"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Catalog address"
+msgstr "عنوان الكتالوج"
 
 #: src/components/series/SeriesContentKind.tsx
 msgid "Catalog this as"
@@ -3807,6 +3819,10 @@ msgstr "تفعيل الحد الأدنى للحجم"
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Enable Newznab indexers"
 msgstr "تفعيل مفهرسات Newznab"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Enable OPDS catalog"
+msgstr "تفعيل كتالوج OPDS"
 
 #: src/components/settings/NotificationsTab.tsx
 msgid "Enable Prowl"
@@ -7350,9 +7366,17 @@ msgstr "حدود المعدل"
 msgid "Read about {name}"
 msgstr "اقرأ عن {name}"
 
+#: src/components/settings/GeneralTab.tsx
+msgid "Read your library in an app such as Panels, Chunky or KOReader. Changes apply as soon as you save."
+msgstr "اقرأ مكتبتك في تطبيق مثل Panels أو Chunky أو KOReader. تُطبَّق التغييرات فور الحفظ."
+
 #: src/components/settings/SettingField.tsx
 msgid "read-only"
 msgstr "للقراءة فقط"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Reading apps (OPDS)"
+msgstr "تطبيقات القراءة (OPDS)"
 
 #: src/pages/StoryArcDetailPage.tsx
 msgid "Reading order"

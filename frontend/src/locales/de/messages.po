@@ -1561,6 +1561,10 @@ msgstr "Serie hinzufügen und importieren"
 msgid "Add series and want #{issue}"
 msgstr "Serie hinzufügen und #{issue} suchen"
 
+#: src/components/settings/GeneralTab.tsx
+msgid "Add this address in the app. Sign in with your Comicarr username and password, or with the ones set for OPDS in config.ini. If the address says localhost, use the server's name or IP address instead."
+msgstr "Füge diese Adresse in der App hinzu. Melde dich mit deinem Comicarr-Benutzernamen und -Passwort an oder mit den Zugangsdaten, die in config.ini für OPDS festgelegt sind. Steht in der Adresse localhost, verwende stattdessen den Namen oder die IP-Adresse des Servers."
+
 #: src/components/search/SearchAddButton.tsx
 msgid "Add to a chosen folder"
 msgstr "Zu einem gewählten Ordner hinzufügen"
@@ -1838,6 +1842,10 @@ msgstr "jeden Moment"
 #: src/components/settings/SearchTab.tsx
 msgid "Any Quality"
 msgstr "Beliebige Qualität"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Anyone who signs in to the catalog can browse and download everything in your library. While this is off, the catalog does not exist."
+msgstr "Wer sich beim Katalog anmeldet, kann alles in deiner Bibliothek durchsuchen und herunterladen. Solange dies ausgeschaltet ist, gibt es den Katalog nicht."
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "API key"
@@ -2295,6 +2303,10 @@ msgstr "Zustand kann nicht ermittelt werden"
 #: src/lib/healthBand.ts
 msgid "Cannot determine worker liveness"
 msgstr "Aktivität der Worker kann nicht ermittelt werden"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Catalog address"
+msgstr "Katalogadresse"
 
 #: src/components/series/SeriesContentKind.tsx
 msgid "Catalog this as"
@@ -3807,6 +3819,10 @@ msgstr "Mindestgröße aktivieren"
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Enable Newznab indexers"
 msgstr "Newznab-Indexer aktivieren"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Enable OPDS catalog"
+msgstr "OPDS-Katalog aktivieren"
 
 #: src/components/settings/NotificationsTab.tsx
 msgid "Enable Prowl"
@@ -7350,9 +7366,17 @@ msgstr "Ratenlimits"
 msgid "Read about {name}"
 msgstr "Über {name} lesen"
 
+#: src/components/settings/GeneralTab.tsx
+msgid "Read your library in an app such as Panels, Chunky or KOReader. Changes apply as soon as you save."
+msgstr "Lies deine Bibliothek in einer App wie Panels, Chunky oder KOReader. Änderungen gelten sofort nach dem Speichern."
+
 #: src/components/settings/SettingField.tsx
 msgid "read-only"
 msgstr "schreibgeschützt"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Reading apps (OPDS)"
+msgstr "Lese-Apps (OPDS)"
 
 #: src/pages/StoryArcDetailPage.tsx
 msgid "Reading order"
