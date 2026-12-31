@@ -117,3 +117,13 @@ def test_a_secondary_root_replaces_the_destination(config):
     config()
 
     assert _folder(_series(), secondary="/more/comics")["comlocation"] == "/more/comics/Saga (2012)"
+
+
+@pytest.mark.parametrize(
+    ("name", "folder"),
+    [("寄生獣", "寄生獣 (2012)"), ("Foo | Bar", "Foo - Bar (2012)"), ("A<B>\n", "AB (2012)")],
+)
+def test_other_scripts_stay_and_characters_that_windows_refuses_go(config, name, folder):
+    config()
+
+    assert _folder(_series(ComicName=name))["comlocation"] == "/comics/" + folder

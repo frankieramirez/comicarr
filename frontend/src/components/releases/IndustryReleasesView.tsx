@@ -13,7 +13,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Check, ExternalLink, ImageOff, Plus, X } from "lucide-react";
 import { StatusDot } from "@/components/ui/status-dot";
 import { AiSuggestions } from "@/components/weekly/AiSuggestions";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import FilterField from "@/components/ui/FilterField";
 import FilterSelect from "@/components/ui/FilterSelect";
 import StatusBadge from "@/components/StatusBadge";
@@ -54,6 +54,7 @@ import { getErrorMessage } from "@/lib/api";
 import { dayHeading, isoDay, parseDay, weekDays } from "@/lib/releaseWeek";
 import { COVER_WIDTH, seriesCoverSrc } from "@/lib/series-utils";
 import { statusTone } from "@/lib/statusTone";
+import { cn } from "@/lib/utils";
 import type { UpcomingIssue } from "@/types";
 import {
   weeklyReleaseRowKey,
@@ -806,6 +807,19 @@ const WeeklyTable = memo(function WeeklyTable({
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
+                ) : state === "not_in_library" && !issue.ComicID ? (
+                  // The source gave no ComicVine id (Metron never does), so
+                  // the series has to be picked from a search.
+                  <Link
+                    to={`/search?${new URLSearchParams({ q: issue.COMIC, type: "comic" })}`}
+                    aria-label={t`Add ${ph({ COMIC: issue.COMIC })}`}
+                    className={cn(
+                      buttonVariants({ variant: "outline", size: "compact" }),
+                    )}
+                  >
+                    <Plus />
+                    <Trans>Add</Trans>
+                  </Link>
                 ) : state === "in_library" && issue.library_issue_id ? (
                   <Button
                     type="button"

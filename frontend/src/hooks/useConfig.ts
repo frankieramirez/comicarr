@@ -6,6 +6,7 @@ import {
   type UseMutationResult,
 } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
+import { MOVED_LIBRARY } from "@/hooks/useMovedLibrary";
 import type {
   Config,
   ConfigUpdate,
@@ -43,9 +44,13 @@ export function useUpdateConfig(): UseMutationResult<
       apiRequest("PUT", "/api/config", configData),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["config"] });
+      // The setup steps and "Needs you" follow from this.
+      queryClient.invalidateQueries({ queryKey: ["acquisition", "health"] });
       // A saved client host adds a connection the Test button waits for;
       // without this it stayed disabled until a reload (#1502).
       queryClient.invalidateQueries({ queryKey: ["system", "connections"] });
+      // Series can still be in the library folder from before this save.
+      queryClient.invalidateQueries({ queryKey: MOVED_LIBRARY });
     },
     // No toast here: the Settings page explains a failed save itself
     // (including which field was refused), and two toasts doubled it (#1502).

@@ -30,7 +30,8 @@ GROUPNAME=${GROUPNAME:-comicarr}
 
 # Create or update user
 if ! getent passwd comicarr >/dev/null 2>&1; then
-    useradd -u "${PUID}" -g "${GROUPNAME}" -d /opt/comicarr -s /bin/sh comicarr
+    # -o: the id may belong to an account of the image, such as 0 or 33
+    useradd -o -u "${PUID}" -g "${GROUPNAME}" -d /opt/comicarr -s /bin/sh comicarr
 else
     usermod -u "${PUID}" -g "${GROUPNAME}" comicarr 2>/dev/null || true
 fi
@@ -41,17 +42,43 @@ if [ -n "${TZ}" ] && [ -f "/usr/share/zoneinfo/${TZ}" ]; then
     echo "${TZ}" > /etc/timezone
 fi
 
-# Ensure config directory structure exists
-mkdir -p /config/comicarr
+# Ensure config directory structure exists. A share that refuses root lets the
+# app user do it.
+DATA=/config/comicarr
+OWNER="comicarr:${GROUPNAME}"
+mkdir -p "${DATA}" 2>/dev/null || gosu comicarr mkdir -p "${DATA}"
 
-# Set ownership on /config top-level (non-recursive)
-chown comicarr:"${GROUPNAME}" /config
-chown comicarr:"${GROUPNAME}" /config/comicarr
+# Set ownership on the top level (non-recursive). A network share or a
+# read-only mount may refuse this; the check below says when that matters.
+chown "${OWNER}" /config "${DATA}" 2>/dev/null || true
 
 # Recursive ownership only on subdirs that need it (e.g. logs)
-if [ -d /config/comicarr/logs ]; then
-    chown -R comicarr:"${GROUPNAME}" /config/comicarr/logs
+if [ -d "${DATA}/logs" ]; then
+    chown -R "${OWNER}" "${DATA}/logs" 2>/dev/null || true
 fi
+
+# After a change of PUID the private files (config.ini, .secure) still belong
+# to the old id, and the app cannot start. Hand over the files at the top and
+# the folders that Comicarr makes itself, once. Any other folder, and what is
+# mounted below, is left alone. config.ini comes last, so a stop half-way is
+# made up for at the next start.
+foreign() { [ -n "$(find "$@" -maxdepth 0 ! -uid "${PUID}" 2>/dev/null)" ]; }
+if foreign "${DATA}/config.ini" "${DATA}/.secure" "${DATA}/comicarr.db" && ! foreign "${DATA}"; then
+    echo "Handing the files in ${DATA} over to ${PUID}:${PGID}"
+    find "${DATA}" -mindepth 1 -xdev -regextype posix-extended -path "${DATA}/config.ini" -o \
+        -type d ! -regex "${DATA}/(\.secure|cache|backups?|chat_attachments|waiting_notifications)(/.*)?" -prune -o \
+        -exec chown -h "${OWNER}" {} + 2>/dev/null || true
+    chown -h "${OWNER}" "${DATA}/config.ini" 2>/dev/null || true
+fi
+
+for path in "${DATA}" "${DATA}/config.ini" "${DATA}/.secure" "${DATA}/comicarr.db"; do
+    if [ -e "${path}" ] && ! gosu comicarr test -w "${path}" 2>/dev/null; then
+        echo "WARNING: ${path} is not writable by comicarr (PUID=${PUID}/PGID=${PGID}). Comicarr may not start."
+        echo "         This container was not allowed to change that. Make the folder mounted at /config"
+        echo "         writable on the host, for example: sudo chown -R ${PUID}:${PGID} <that folder>"
+        break
+    fi
+done
 
 # Verify write access to media volumes (warn only, do NOT chown)
 for dir in /comics /downloads /manga; do

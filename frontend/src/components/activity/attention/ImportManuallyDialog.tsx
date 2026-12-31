@@ -25,6 +25,9 @@ import { useToast } from "@/components/ui/toast";
 import { useImportSource, useManualImport } from "@/hooks/useIssueStoryDetails";
 import { getErrorMessage } from "@/lib/api";
 
+// The files that the server imports as the issue when a person names one.
+const COMIC_FILE = /\.(cbz|cbr|cb7|pdf)$/i;
+
 export function ImportManuallyDialog({
   releaseKey,
   label,
@@ -42,6 +45,12 @@ export function ImportManuallyDialog({
   const [editedName, setName] = useState<string | null>(null);
   const folder = editedFolder ?? source.data?.nzb_folder ?? "";
   const name = editedName ?? source.data?.nzb_name ?? "";
+  const file = name.trim();
+  const filedAs = source.data?.filed_as;
+  const files = source.data?.files ?? [];
+  // A job can be called "….cbz" as well.
+  const isFile =
+    COMIC_FILE.test(file) && (files.length < 2 || files.includes(file));
 
   const submit = async () => {
     try {
@@ -115,6 +124,34 @@ export function ImportManuallyDialog({
               autoComplete="off"
             />
           </div>
+          {filedAs && isFile ? (
+            <p className="text-[13px] text-foreground-2 [overflow-wrap:anywhere]">
+              <Trans>
+                Comicarr will file{" "}
+                <strong className="text-foreground">{file}</strong> as{" "}
+                <strong className="text-foreground">{filedAs}</strong>, whatever
+                the file name says.
+              </Trans>
+            </p>
+          ) : (
+            filedAs &&
+            files.length > 1 && (
+              <div className="space-y-1.5 text-[13px] text-foreground-2">
+                <p>
+                  <Trans>
+                    This download holds more than one comic, and Comicarr goes
+                    by their names. To file one of them as {filedAs}, enter its
+                    file name.
+                  </Trans>
+                </p>
+                <ul className="max-h-32 list-disc overflow-y-auto ps-5 font-mono text-xs [overflow-wrap:anywhere]">
+                  {files.map((comic) => (
+                    <li key={comic}>{comic}</li>
+                  ))}
+                </ul>
+              </div>
+            )
+          )}
           {source.isError && (
             <p className="text-[13px] text-foreground-2">
               <Trans>

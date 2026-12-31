@@ -44,6 +44,7 @@ from comicarr.app.downloads.postprocess_match import (
     volume_match_settles_year,
     volume_settles_year_for_match,
 )
+from comicarr.app.metadata import tagging
 from tests.conftest import placement_result
 from tests.fakes import folder_request
 from tests.fakes.pipeline import comic_archive
@@ -999,6 +1000,12 @@ class TestMangaMetatagOnImport:
         )
         result = messages
         assert "Post Processing SUCCESSFUL" in result[0]["self.log"]
+
+    def test_the_activity_names_a_damaged_manga_file_that_stayed_untagged(self, tmp_path):
+        with patch("comicarr.app.activity.producers.emit_tag_activity") as emit:
+            self._run(tmp_path, tagging.NotTagged("corrupt", "bad_archive"), self._meta_config())
+
+        assert [call.kwargs["reason_code"] for call in emit.call_args_list] == ["bad_archive"]
 
     def test_an_unmatched_file_is_not_tagged(self, tmp_path):
         """No ledger row means no IssueID, and the tagger needs one."""

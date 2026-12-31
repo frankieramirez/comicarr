@@ -26,6 +26,7 @@ from comicarr.app.common import series_kind
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues
 from comicarr.app.library import directories, filechecker, filers
+from comicarr.app.library.presence import library_is_missing
 from comicarr.app.series.bare_files import bare_files
 
 
@@ -74,7 +75,7 @@ def _roster_by_number(roster):
     return by_number
 
 
-def force_rescan(ComicID, archive=None, module=None, recheck=False):
+def force_rescan(ComicID, archive=None, module=None, recheck=False, files=None):
     if module is None:
         module = ""
     module += "[FILE-RESCAN]"
@@ -82,11 +83,15 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
     if rescan and (series_kind.is_manga(rescan) or series_kind.provider_of(ComicID) in series_kind.MANGA_PROVIDERS):
         from comicarr.app.manga.rescan import rescan_manga_series
 
-        rescan_manga_series(rescan, directory=archive or rescan.get("ComicLocation"))
+        rescan_manga_series(rescan, directory=archive or rescan.get("ComicLocation"), files=files)
         return
     from comicarr.app.acquisition.evidence import has_verified_library_file
     from comicarr.app.series.location import retained_locations
 
+    if archive is None and library_is_missing(rescan["ComicLocation"]):
+        # Its comics are not gone, only out of reach.
+        logger.warn("%s Not checking %s until its library is back" % (module, rescan["ComicName"]))
+        return
     retained = retained_locations(rescan)
 
     if rescan["AlternateSearch"] is not None:
@@ -203,6 +208,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
             watchcomic=rescan["ComicName"],
             Publisher=rescan["ComicPublisher"],
             AlternateSearch=rescan["AlternateSearch"],
+            only=files,
         )
         files_arc = arcval.listFiles()
         fca.append(files_arc)

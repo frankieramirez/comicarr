@@ -62,6 +62,7 @@ def complete(
     arc_scope=_UNSCOPED,
     database=None,
     close=True,
+    download_kept=None,
 ):
     """Atomically delete completion anchors and write ``post_processed``.
 
@@ -73,7 +74,8 @@ def complete(
     propagates and rolls back the anchor deletion.
 
     ``close=False`` only deletes the anchors: the release holds more files, and
-    the one it was grabbed for is still to come.
+    the one it was grabbed for is still to come. ``download_kept`` is the path
+    of a download that could not be removed, for Activity to say so.
     """
     store = database or db
     narrated = []
@@ -91,6 +93,7 @@ def complete(
             journal.POST_PROCESSED,
             issue_id=issue_id,
             issue_arc_id=issue_arc_id,
+            placing={"download_kept": download_kept} if download_kept else None,
             conn=conn,
             activity_sink=narrated,
         )

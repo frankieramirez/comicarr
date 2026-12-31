@@ -65,6 +65,7 @@ def search_comics(
         offset=request_body.get("offset"),
         sort=request_body.get("sort"),
         content_type=request_body.get("content_type"),
+        read=request_body.get("read"),
     )
 
     if isinstance(result, dict) and "error" in result:

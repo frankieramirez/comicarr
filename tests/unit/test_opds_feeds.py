@@ -15,7 +15,7 @@ import threading
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 from xml.etree import ElementTree
 
 import bcrypt
@@ -24,7 +24,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 from comicarr.app.core import db, encrypted, runtime, security
-from comicarr.app.core.tables import comics, issues, metadata, storyarcs
+from comicarr.app.core.tables import annuals, comics, issues, metadata, snatched, storyarcs
 from comicarr.app.opds import router as opds_router
 from comicarr.app.series import service as series_service
 from tests.query_count import count_statements
@@ -557,3 +557,170 @@ def test_feeds_never_read_the_pages_of_the_comics_they_list(opds, monkeypatch):
     assert read == []
     assert _page_counts(feed) == ["0", "2"]
     assert text == plain
+
+
+def _titles(feed):
+    return [entry.findtext(ATOM + "title") for entry in feed.findall(ATOM + "entry")]
+
+
+def _rename_series(**values):
+    with db.get_engine().begin() as conn:
+        conn.execute(comics.update().where(comics.c.ComicID == "2914").values(**values))
+
+
+def _search(client, text):
+    """Search the way a reading app does: root, description, template, results."""
+    _, root = _feed(client, "/opds/")
+    (description,) = _links(root, "search")
+    response = client.get(description, auth=AUTH)
+    assert response.headers["content-type"].startswith("application/opensearchdescription+xml")
+    url = ElementTree.fromstring(response.content).find("{http://a9.com/-/spec/opensearch/1.1/}Url")
+    assert url.get("type").startswith("application/atom+xml")
+    return _feed(client, url.get("template").replace("{searchTerms}", quote(text)))[1]
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("Star Wars", "star wars"),
+        ("Star Wars", "WARS 1977"),
+        ("Spider-Man", "spiderman"),
+        ("Spider-Man", "spider man"),
+        ("S.H.I.E.L.D.", "shield"),
+        ("Marvel's Voices", "marvel\u2019s voices"),
+        ("Batman & Robin", "batman and robin"),
+        ("Pokémon", "pokemon"),
+        ("進撃の巨人", "巨人"),
+        ('50% <Off> & "More"', '50% <off> & "more"'),
+    ],
+)
+def test_search_finds_a_series_by_what_people_type(opds, name, text):
+    _rename_series(ComicName=name)
+
+    assert _titles(_search(opds, text)) == ["%s (1977) (comicID: 2914)" % name]
+
+
+def test_search_finds_the_other_names_of_a_series(opds):
+    _rename_series(ComicName="Shingeki no Kyojin", AlternateSearch="Attack on Titan##AoT")
+
+    assert _titles(_search(opds, "attack on titan")) == ["Shingeki no Kyojin (1977) (comicID: 2914)"]
+
+
+def test_search_answers_valid_xml_for_any_text(opds):
+    assert _titles(_search(opds, "\x00\x0b<zzz>&%_")) == []
+
+
+def test_search_lists_the_exact_name_first(opds):
+    with db.get_engine().begin() as conn:
+        conn.execute(comics.update().values(ComicName="A Saga of Kings", ComicSortName="A"))
+    _rename_series(ComicName="Saga", ComicSortName="Saga")
+
+    assert _titles(_search(opds, "saga"))[0].startswith("Saga (")
+
+
+def test_search_leaves_out_series_without_files(opds):
+    _rename_series(Have=0)
+
+    assert _titles(_search(opds, "star wars")) == []
+
+
+def test_search_result_pages_keep_the_search(opds, monkeypatch):
+    monkeypatch.setattr(runtime.current().config, "OPDS_PAGESIZE", 1)
+    feed = _search(opds, "1977 #+?")
+    seen = _titles(feed)
+    _, second = _feed(opds, _links(feed, "next")[0])
+
+    assert sorted(seen + _titles(second)) == ["Other (1977) (comicID: 5000)", "Star Wars (1977) (comicID: 2914)"]
+    assert _links(second, "next") == []
+    assert _titles(_feed(opds, _links(second, "previous")[0])[1]) == seen
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/opds"),
+        ("GET", "/opds/opensearch.xml"),
+        ("GET", "/opds/search?q=star"),
+        ("HEAD", "/opds/issues/i1"),
+    ],
+)
+def test_new_addresses_need_the_same_sign_in(opds, method, path):
+    for auth in (None, ("reader", "wrong")):
+        answer = opds.request(method, path, auth=auth, follow_redirects=False)
+        assert answer.status_code == 401
+        assert answer.headers["WWW-Authenticate"].startswith("Basic ")
+    runtime.current().config.OPDS_ENABLE = False
+    assert opds.request(method, path, auth=AUTH, follow_redirects=False).status_code == 404
+
+
+def test_the_search_address_keeps_http_root(opds, monkeypatch):
+    monkeypatch.setattr(runtime.current().config, "HTTP_ROOT", "/comicarr/")
+
+    assert 'template="/comicarr/opds/search?q={searchTerms}"' in opds.get("/opds/opensearch.xml", auth=AUTH).text
+
+
+def test_the_address_works_without_the_last_slash(opds):
+    answer = opds.get("/opds", auth=AUTH, follow_redirects=False)
+
+    assert answer.status_code == 200
+    assert ElementTree.fromstring(answer.content).tag == ATOM + "feed"
+
+
+@pytest.mark.parametrize("size", [0, -5])
+def test_a_page_size_below_one_does_not_loop(opds, monkeypatch, size):
+    monkeypatch.setattr(runtime.current().config, "OPDS_PAGESIZE", size)
+    _, first = _feed(opds, "/opds/titles")
+    _, second = _feed(opds, _links(first, "next")[0])
+
+    assert _titles(first) + _titles(second) == ["Other (1977) (comicID: 5000)", "Star Wars (1977) (comicID: 2914)"]
+
+
+def test_asking_for_an_issue_with_head_does_not_mark_it_read(opds, monkeypatch):
+    marked = []
+    monkeypatch.setattr("comicarr.app.opds.router.mark_issue_read", lambda *args: marked.append(args))
+    head = opds.head("/opds/issues/i1", auth=AUTH)
+
+    assert head.status_code == 200 and head.content == b"" and marked == []
+    got = opds.get("/opds/issues/i1", auth=AUTH)
+    assert head.headers["content-length"] == str(len(got.content))
+    assert head.headers["content-disposition"] == got.headers["content-disposition"]
+    assert len(marked) == 1
+
+
+# Adding a series stores the text "None" for an issue that has no title.
+@pytest.mark.parametrize("name", [None, "", "None"])
+def test_an_issue_without_a_title_is_listed_by_its_number(opds, monkeypatch, name):
+    monkeypatch.setattr(runtime.current().config, "OPDS_PAGESIZE", 10)
+    monkeypatch.setattr(runtime.current().config, "ANNUALS_ON", True)
+    with db.get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == "i1").values(IssueName=name))
+        conn.execute(
+            annuals.insert(),
+            {
+                "IssueID": "a1",
+                "ComicID": "2914",
+                "ComicName": "Star Wars",
+                "Issue_Number": "1",
+                "IssueName": name,
+                "ReleaseDate": "1977-05-01",
+                "Location": "Star Wars 001.cbz",
+            },
+        )
+        conn.execute(
+            snatched.insert(),
+            [
+                {"IssueID": "i%d" % n, "ComicID": "2914", "Status": "Downloaded", "DateAdded": "2026-11-0%d" % (4 - n)}
+                for n in (1, 2)
+            ],
+        )
+
+    assert _titles(_feed(opds, "/opds/comics/2914")[1]) == [
+        "Star Wars (1977) #3 - Part 3",
+        "Star Wars (1977) #2 - Part 2",
+        "Star Wars (1977) #1",
+        "Annual 1",
+    ]
+    assert _titles(_feed(opds, "/opds/recent")[1]) == [
+        "001: Star Wars #1 (In stores 1977-01-01)",
+        "002: Star Wars #2 - Part 2 (In stores 1977-02-01)",
+    ]

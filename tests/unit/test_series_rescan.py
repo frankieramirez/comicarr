@@ -651,14 +651,19 @@ def test_a_manga_series_is_rematched_by_the_manga_rescan_not_filechecker(engine,
     assert volume["Location"] == "Naruto 12.cbz"
 
 
-def test_the_seam_passes_archive_only_when_given(monkeypatch):
+def test_the_seam_passes_archive_and_its_files_only_when_given(monkeypatch):
     calls = []
     monkeypatch.setattr(folder_rescan, "force_rescan", lambda *args, **kwargs: calls.append((args, kwargs)))
 
     rescan.rescan_series("4050")
     rescan.rescan_series("4050", archive="/inbox")
+    rescan.rescan_series("4050", archive="/inbox", files=["/inbox/1.cbz"])
 
-    assert calls == [(("4050",), {}), (("4050",), {"archive": "/inbox"})]
+    assert calls == [
+        (("4050",), {}),
+        (("4050",), {"archive": "/inbox", "files": None}),
+        (("4050",), {"archive": "/inbox", "files": ["/inbox/1.cbz"]}),
+    ]
 
 
 def test_the_seam_lets_a_rescan_failure_propagate(monkeypatch):
