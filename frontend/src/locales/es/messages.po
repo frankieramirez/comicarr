@@ -1302,6 +1302,10 @@ msgstr "2. Revisar"
 msgid "3. Share"
 msgstr "3. Compartir"
 
+#: src/pages/SearchPage.tsx
+msgid "A better order is ready."
+msgstr "Hay un orden mejor."
+
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "A different maintenance operation owns the write fence."
 msgstr "Otra operación de mantenimiento controla el bloqueo de escritura."
@@ -5508,6 +5512,14 @@ msgstr "Registros"
 msgid "Long box 1"
 msgstr "Caja larga 1"
 
+#: src/pages/SearchPage.tsx
+msgid "Look in more results"
+msgstr "Buscar en más resultados"
+
+#: src/pages/SearchPage.tsx
+msgid "Looked for series called \"{name}\" in {read} of {total} results."
+msgstr "Se buscaron series llamadas \"{name}\" en {read} de {total} resultados."
+
 #: src/components/import/ImportPickPanel.tsx
 msgid "Looking for series outside your library…"
 msgstr "Buscando series fuera de tu biblioteca…"
@@ -5515,6 +5527,10 @@ msgstr "Buscando series fuera de tu biblioteca…"
 #: src/pages/DiscoverPage.tsx
 msgid "Looking for series that fit your library."
 msgstr "Buscando series que encajen con tu biblioteca."
+
+#: src/pages/SearchPage.tsx
+msgid "Looking…"
+msgstr "Buscando…"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Lowercase filenames"
@@ -6648,6 +6664,10 @@ msgstr "No se puede descargar nada hasta que añadas un cliente de descarga"
 #: src/components/releases/SearchBlockedBanner.tsx
 msgid "Nothing can be searched until you add an indexer"
 msgstr "No se puede buscar nada hasta que añadas un indexador"
+
+#: src/pages/SearchPage.tsx
+msgid "Nothing found for \"{urlQuery}\". Showing results for \"{name}\"."
+msgstr "No se encontró nada para \"{urlQuery}\". Se muestran resultados para \"{name}\"."
 
 #: src/components/series/IssueStory.tsx
 msgid "Nothing has happened to this issue yet. Searches, downloads and imports show up here as they run."

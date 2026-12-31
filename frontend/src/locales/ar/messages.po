@@ -1302,6 +1302,10 @@ msgstr "2. الفحص"
 msgid "3. Share"
 msgstr "3. المشاركة"
 
+#: src/pages/SearchPage.tsx
+msgid "A better order is ready."
+msgstr "ظهر ترتيب أفضل."
+
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "A different maintenance operation owns the write fence."
 msgstr "عملية صيانة أخرى تملك قفل الكتابة."
@@ -5508,6 +5512,14 @@ msgstr "السجلات"
 msgid "Long box 1"
 msgstr "الصندوق الطويل 1"
 
+#: src/pages/SearchPage.tsx
+msgid "Look in more results"
+msgstr "البحث في نتائج أكثر"
+
+#: src/pages/SearchPage.tsx
+msgid "Looked for series called \"{name}\" in {read} of {total} results."
+msgstr "تم البحث عن سلاسل باسم \"{name}\" في {read} من {total} نتيجة."
+
 #: src/components/import/ImportPickPanel.tsx
 msgid "Looking for series outside your library…"
 msgstr "جارٍ البحث عن سلاسل خارج مكتبتك…"
@@ -5515,6 +5527,10 @@ msgstr "جارٍ البحث عن سلاسل خارج مكتبتك…"
 #: src/pages/DiscoverPage.tsx
 msgid "Looking for series that fit your library."
 msgstr "جارٍ البحث عن سلاسل تناسب مكتبتك."
+
+#: src/pages/SearchPage.tsx
+msgid "Looking…"
+msgstr "جارٍ البحث…"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Lowercase filenames"
@@ -6648,6 +6664,10 @@ msgstr "لا يمكن تنزيل أي شيء حتى تضيف عميل تنزيل
 #: src/components/releases/SearchBlockedBanner.tsx
 msgid "Nothing can be searched until you add an indexer"
 msgstr "لا يمكن البحث عن أي شيء حتى تضيف مفهرسًا"
+
+#: src/pages/SearchPage.tsx
+msgid "Nothing found for \"{urlQuery}\". Showing results for \"{name}\"."
+msgstr "لم يُعثر على شيء لـ \"{urlQuery}\". تُعرض نتائج \"{name}\"."
 
 #: src/components/series/IssueStory.tsx
 msgid "Nothing has happened to this issue yet. Searches, downloads and imports show up here as they run."
