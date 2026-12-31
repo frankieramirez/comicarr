@@ -86,7 +86,7 @@ _GITHUB_ON_BEFORE_16 = {("Git", "check_github"): "True"}
 _RETIRED_BEFORE_17 = {("Interface", "host_return"): None}
 _RETIRED_BEFORE_18 = {("General", "folder_scan_log_verbose"): None}
 _SEARCH_DELAY_SECONDS_BEFORE_19 = {("General", "search_delay"): "60"}  # default 1 minute
-_CURRENT_CONFIG_VERSION = {("General", "config_version"): "21"}
+_CURRENT_CONFIG_VERSION = {("General", "config_version"): "19"}
 
 
 @dataclass(frozen=True)
@@ -146,13 +146,11 @@ ROWS = (
         "0.4x",
         sql="0.4x.sql",
         config="0.4x.config.ini",
-        config_changes=_CURRENT_CONFIG_VERSION,
     ),
     Row(
         "0.5x",
         sql="0.5x.sql",
         config="0.5x.config.ini",
-        config_changes=_CURRENT_CONFIG_VERSION,
     ),
     *(
         Row(

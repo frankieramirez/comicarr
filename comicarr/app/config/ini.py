@@ -40,7 +40,6 @@ from comicarr.app.config.log_level import record_startup_argument, resolve_start
 from comicarr.app.config.registry import REGISTRY, as_legacy_definitions
 from comicarr.app.core import db, encrypted, lifecycle, logger, runtime
 from comicarr.app.library import directories
-from comicarr.app.notifications.service import SERVICES
 from comicarr.app.search import provider_config, prowlarr
 from comicarr.app.system import maintenance
 
@@ -283,7 +282,7 @@ class Config(object):
             else:
                 count = 0
 
-            self.newconfig = 21
+            self.newconfig = 19
 
             if count == 0:
                 CONFIG_VERSION = 0
@@ -501,13 +500,6 @@ class Config(object):
                 config.set("General", "search_delay", str(seconds))
                 logger.info(
                     "[CONFIG] Search delay is now seconds: %s minute(s) is now %s seconds." % (stored_minutes, seconds)
-                )
-            if self.CONFIG_VERSION < 21 and any(getattr(self, "%s_ENABLED" % name, False) is True for name in SERVICES):
-                self.NOTIFY_NEEDS_YOU = True
-                config.set("General", "notify_needs_you", "True")
-                logger.info(
-                    "[CONFIG] Your notifiers now also tell you when something needs you. "
-                    "Settings > Notifications has a switch for it."
                 )
             self.CONFIG_VERSION = self.newconfig
             config.set("General", "CONFIG_VERSION", str(self.newconfig))

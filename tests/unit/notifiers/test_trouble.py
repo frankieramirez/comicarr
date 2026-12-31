@@ -285,16 +285,14 @@ def test_the_hourly_check_tells(world, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "version, notifier, on",
-    [(19, "True", "True"), (19, "False", None), (21, "True", None)],
-    ids=["update-with-a-notifier", "update-without", "notifier-set-up-later"],
+    "line, on", [("", True), ("notify_needs_you = False\n", False)], ids=["update", "switched-off"]
 )
-def test_the_update_switches_it_on_only_with_a_notifier(tmp_path, monkeypatch, version, notifier, on):
+def test_it_is_on_unless_a_person_switched_it_off(tmp_path, monkeypatch, line, on):
     (tmp_path / "secure").mkdir()
     path = tmp_path / "config.ini"
     path.write_text(
-        "[General]\nconfig_version = %s\nsecure_dir = %s\n[SLACK]\nslack_enabled = %s\n"
-        % (version, tmp_path / "secure", notifier)
+        "[General]\nconfig_version = 19\nsecure_dir = %s\n%s[SLACK]\nslack_enabled = True\n"
+        % (tmp_path / "secure", line)
     )
     monkeypatch.setattr(ini, "config", configparser.ConfigParser())
     for name in ("data_dir", "prog_dir"):
@@ -305,8 +303,5 @@ def test_the_update_switches_it_on_only_with_a_notifier(tmp_path, monkeypatch, v
     monkeypatch.setattr(runtime.current(), "config", config, raising=False)
     config.read()
 
-    assert config.NOTIFY_NEEDS_YOU is (on == "True")
-    written = configparser.ConfigParser()
-    written.read(path)
-    assert written.get("General", "notify_needs_you", fallback="False") == (on or "False")
-    assert written.get("General", "config_version") == "21"
+    assert config.NOTIFY_NEEDS_YOU is on
+    assert trouble._wanted(config) is on

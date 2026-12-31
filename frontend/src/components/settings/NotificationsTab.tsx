@@ -38,7 +38,7 @@ export function NotificationsTab({
         <SettingField
           label={t`Tell me when something needs me`}
           type="checkbox"
-          checked={formData.notify_needs_you ?? false}
+          checked={formData.notify_needs_you ?? true}
           onChange={(v) => onChange("notify_needs_you", v)}
           helpText={t`A download under Needs you, or an indexer, a download client or a library folder that has been away for an hour. One message for all of it, once an hour at most.`}
         />

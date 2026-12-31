@@ -61,10 +61,10 @@ check_github_on_startup = True
 
     assert cfg.read(startup=False) is cfg
 
-    assert cfg.CONFIG_VERSION == 21
+    assert cfg.CONFIG_VERSION == 19
     assert cfg.CHECK_GITHUB is True
     assert REGISTRY["CHECK_GITHUB"].default is True
-    assert REGISTRY["CONFIG_VERSION"].default == 21
+    assert REGISTRY["CONFIG_VERSION"].default == 19
     assert "AUTO_UPDATE" not in REGISTRY
     assert "CHECK_GITHUB_ON_STARTUP" not in REGISTRY
 
@@ -91,7 +91,7 @@ check_github = False
 
     assert cfg.read(startup=False) is cfg
 
-    assert cfg.CONFIG_VERSION == 21
+    assert cfg.CONFIG_VERSION == 19
     assert cfg.CHECK_GITHUB is False
 
 
@@ -118,7 +118,7 @@ host_return = http://comicarr.example:8090/
 
     assert cfg.read(startup=False) is cfg
 
-    assert cfg.CONFIG_VERSION == 21
+    assert cfg.CONFIG_VERSION == 19
     assert "HOST_RETURN" not in REGISTRY
     assert not hasattr(cfg, "HOST_RETURN")
 
@@ -144,8 +144,8 @@ folder_scan_log_verbose = True
 
     assert cfg.read(startup=False) is cfg
 
-    assert cfg.CONFIG_VERSION == 21
-    assert REGISTRY["CONFIG_VERSION"].default == 21
+    assert cfg.CONFIG_VERSION == 19
+    assert REGISTRY["CONFIG_VERSION"].default == 19
     assert "FOLDER_SCAN_LOG_VERBOSE" not in REGISTRY
     assert not hasattr(cfg, "FOLDER_SCAN_LOG_VERBOSE")
     assert "folder_scan_log_verbose" not in ini.read_text(encoding="utf-8").lower()
@@ -387,12 +387,12 @@ search_delay = 1
 
     assert cfg.read(startup=False) is cfg
 
-    assert cfg.CONFIG_VERSION == 21
+    assert cfg.CONFIG_VERSION == 19
     assert cfg.SEARCH_DELAY == 60
     saved = configparser.ConfigParser()
     saved.read(ini)
     assert saved.getint("General", "search_delay") == 60
-    assert saved.getint("General", "config_version") == 21
+    assert saved.getint("General", "config_version") == 19
 
 
 def test_migration_does_not_scale_a_missing_search_delay(tmp_path, monkeypatch):
