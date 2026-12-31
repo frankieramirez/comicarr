@@ -45,6 +45,21 @@ describe("sentenceFor", () => {
   });
 });
 
+describe("reasonDetailLine", () => {
+  it("says a finished import left its download where it is", () => {
+    const line = reasonDetailLine(
+      "download_not_removed",
+      "/downloads/Saga 001.cbz",
+    );
+    expect(line).toEqual({
+      phrase:
+        "it is in your library, but Comicarr may not delete the download, so that stays where it is",
+      rawCode: null,
+      detail: "/downloads/Saga 001.cbz",
+    });
+  });
+});
+
 describe("reasonPhrase", () => {
   it("maps known codes and degrades unmapped codes without snake_case primary", () => {
     expect(reasonPhrase("disk_full")).toBe(

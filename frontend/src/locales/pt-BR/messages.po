@@ -5110,6 +5110,10 @@ msgstr "Não inclui seu banco de dados, valores de configuração, linhas brutas
 msgid "It is an operator diagnostic and can contain series names and library paths. Copy results copies only the records shown above."
 msgstr "É um diagnóstico para o operador e pode conter nomes de séries e caminhos da biblioteca. Copiar resultados copia só os registros mostrados acima."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "it is in your library, but Comicarr may not delete the download, so that stays where it is"
+msgstr "já está na sua biblioteca, mas o Comicarr não tem permissão para excluir o download, então ele fica onde está"
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "It may have been deleted, or the link points to a series this library never had."
 msgstr "Ela pode ter sido excluída, ou o link aponta para uma série que esta biblioteca nunca teve."

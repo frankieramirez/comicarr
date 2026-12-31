@@ -5110,6 +5110,10 @@ msgstr "Es enthält nicht deine Datenbank, Einstellungswerte, rohe Protokollzeil
 msgid "It is an operator diagnostic and can contain series names and library paths. Copy results copies only the records shown above."
 msgstr "Es ist eine Diagnose für Betreiber und kann Seriennamen und Bibliothekspfade enthalten. Ergebnisse kopieren kopiert nur die oben angezeigten Einträge."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "it is in your library, but Comicarr may not delete the download, so that stays where it is"
+msgstr "es ist in deiner Bibliothek, aber Comicarr darf den Download nicht löschen, deshalb bleibt er, wo er ist"
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "It may have been deleted, or the link points to a series this library never had."
 msgstr "Sie wurde vielleicht gelöscht, oder der Link zeigt auf eine Serie, die diese Bibliothek nie hatte."

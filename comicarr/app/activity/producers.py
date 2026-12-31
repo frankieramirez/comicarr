@@ -182,6 +182,9 @@ def emit_for_journal_stage(
                 reason_detail = redact_sensitive_text(str(detail))[:1000]
     elif stage == "snatched" and isinstance(payload, dict):
         reason_detail = payload.get("handoff_detail")
+    elif stage == "post_processed" and isinstance(payload, dict) and payload.get("download_kept"):
+        reason_code = "download_not_removed"
+        reason_detail = redact_sensitive_text(str(payload["download_kept"]))[:1000]
 
     return record_activity(
         activity,
