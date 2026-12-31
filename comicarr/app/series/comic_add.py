@@ -314,7 +314,7 @@ def add_comic(
                 "ComicID: " + str(comicid) + " already exists. Not adding from the future pull list at this time."
             )
             return "Exists"
-        newValueDict = {"Status": "Loading"}
+        newValueDict = {}
         comlocation = dbcomic["ComicLocation"]
         if comlocation is None:
             bypass = False
@@ -346,7 +346,7 @@ def add_comic(
             }
 
     if dbcomic is None or bypass is False:
-        newValueDict = {"Status": "Loading"}
+        newValueDict = {}
         if dbcomic is None:
             # Only a new series gets the placeholder name: a series already in
             # the library keeps its name, so a failed fetch cannot rename it
@@ -370,7 +370,7 @@ def add_comic(
         old_description = None
         db_check_values = None
 
-    db.upsert("comics", newValueDict, controlValueDict)
+    series_queries.begin_loading(comicid, dbcomic and dbcomic["Status"], newValueDict)
 
     if all([pullupd is None, calledfrom != "maintenance"]):
         series_service.ComicSort(comicorder=runtime.current().comic_sort, imported=comicid)
@@ -396,6 +396,7 @@ def add_comic(
             i_choose_violence = cv.check_that_biatch(comicid, db_check_values, comic)
             if i_choose_violence:
                 db.upsert("comics", {"Status": "Paused", "cv_removed": 1}, {"ComicID": comicid})
+                series_queries.end_loading(comicid)
                 return {"status": "incomplete"}
 
     comic["Corrected_Type"] = fixed_type

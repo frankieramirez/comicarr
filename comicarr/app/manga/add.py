@@ -350,7 +350,7 @@ def add_mangadex(mangaid, imported=None, calledfrom=None, location=None, announc
         if existing:
             return _refuse_duplicate_manga(mangaid, existing)
 
-    db.upsert("comics", {"Status": "Loading"}, controlValueDict)
+    series_queries.begin_loading(mangaid, dbmanga and dbmanga["Status"])
 
     if dbmanga is not None:
         manga = mangadex.get_manga_details(mangaid)
@@ -516,7 +516,7 @@ def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None, anno
         if existing:
             return _refuse_duplicate_manga(mangaid, existing)
 
-    db.upsert("comics", {"Status": "Loading"}, controlValueDict)
+    series_queries.begin_loading(mangaid, dbmanga and dbmanga["Status"])
 
     if dbmanga is not None:
         manga = myanimelist.get_manga_details(mangaid)
