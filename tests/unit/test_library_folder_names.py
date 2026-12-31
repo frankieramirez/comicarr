@@ -127,3 +127,10 @@ def test_other_scripts_stay_and_characters_that_windows_refuses_go(config, name,
     config()
 
     assert _folder(_series(ComicName=name))["comlocation"] == "/comics/" + folder
+
+
+@pytest.mark.parametrize(("publisher", "folder"), [("集英社", "集英社"), ("?!", "Unknown"), ("Глагол!", "Глагол")])
+def test_a_publisher_without_latin_letters_keeps_the_series_in_the_library(config, publisher, folder):
+    config(FOLDER_FORMAT="$Publisher/$Series ($Year)")
+
+    assert _folder(_series(ComicPublisher=publisher))["comlocation"] == "/comics/%s/Saga (2012)" % folder

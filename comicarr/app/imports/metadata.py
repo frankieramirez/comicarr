@@ -153,6 +153,7 @@ def _comic_metadata(series_id, deadline):
 def _manga_metadata(series_id, deadline):
     from comicarr.app.config.ini import get_manga_destination
     from comicarr.app.manga import mangadex, myanimelist
+    from comicarr.app.manga.add import _manga_series_folder
     from comicarr.app.manga.duplicates import find_existing_manga_series
 
     mal = series_kind.provider_of(series_id) is series_kind.SeriesProvider.MYANIMELIST
@@ -218,13 +219,11 @@ def _manga_metadata(series_id, deadline):
     destination = get_manga_destination()
     if not destination:
         raise ValueError("Manga library destination must be configured")
-    folder_format = runtime.current().config.FOLDER_FORMAT or "$Series ($Year)"
-    folder = common_strings.foldersafe(name, folder_format.replace("$Year", year))
     values = {
         "ComicName": name,
         "ComicYear": year,
         "ComicPublisher": details.get("author") or "Unknown",
-        "ComicLocation": os.path.join(destination, folder),
+        "ComicLocation": _manga_series_folder(destination, name, year, details.get("author")),
         "ContentType": "manga",
         "Type": "Manga",
         "MetadataSource": "mal" if mal else "mangadex",
