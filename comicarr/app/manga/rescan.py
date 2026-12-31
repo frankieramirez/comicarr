@@ -248,12 +248,12 @@ def _volume_sort_key(number):
         return (1, 0.0, str(number))
 
 
-def rescan_manga_series(series, *, directory=None):
-    """Walk the series folder and rematch files with the manga parser."""
+def rescan_manga_series(series, *, directory=None, files=None):
+    """Walk the series folder, or take only ``files``, and rematch them with the manga parser."""
     folder = directory or (series or {}).get("ComicLocation")
     comic_id = (series or {}).get("ComicID")
     logger.info("[MANGA-RESCAN] Checking files for %s in %s" % ((series or {}).get("ComicName"), folder))
-    paths = list_manga_files(folder)
+    paths = list_manga_files(folder) if files is None else sorted(files)
     if not comic_id:
         return 0
     issue_rows = db.select_all(select(t_issues).where(t_issues.c.ComicID == comic_id))

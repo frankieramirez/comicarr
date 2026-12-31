@@ -30,6 +30,22 @@ def get_import_rows(import_ids: Sequence[str]) -> list[dict]:
     return db.select_all(select(t_importresults).where(t_importresults.c.impID.in_(import_ids)))
 
 
+def get_imported_in_place(series_id: str, filename: str) -> list[str]:
+    """Where imported files of a series with this name came from.
+
+    A file that was imported without being placed in the library is still there,
+    and its issue stores only the name.
+    """
+    rows = db.select_all(
+        select(t_importresults.c.ComicLocation)
+        .where(t_importresults.c.ComicID == series_id)
+        .where(t_importresults.c.ComicFilename == filename)
+        .where(func.lower(t_importresults.c.Status) == "imported")
+        .where(t_importresults.c.ComicLocation.is_not(None))
+    )
+    return [row["ComicLocation"] for row in rows]
+
+
 def require_issue_resolution(import_ids: Sequence[str]) -> None:
     """Persist strict readiness before any confirmed series creation starts."""
     pending = or_(t_importresults.c.Status.is_(None), func.lower(t_importresults.c.Status) != "imported")

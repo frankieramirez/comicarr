@@ -118,6 +118,7 @@ class FileChecker(object):
         justparse=None,
         file=None,
         pp_mode=False,
+        only=None,
     ):
         if dir:
             self.dir = dir
@@ -168,6 +169,9 @@ class FileChecker(object):
         else:
             self.pp_mode = False
 
+        # Look at these paths alone, not at everything in ``dir``.
+        self.only = only
+
         self.failed_files = []
         self.dynamic_handlers = list(DYNAMIC_HANDLERS)
         self.dynamic_replacements = list(DYNAMIC_REPLACEMENTS)
@@ -203,7 +207,7 @@ class FileChecker(object):
                 "booktype": runresults["booktype"],
             }
         else:
-            filelist = self.traverse_directories(self.dir)
+            filelist = self.traverse_directories(self.dir) if self.only is None else self._only_files()
             parsed_names = self._parsed_names_of_series()
             for files in filelist:
                 filedir = files["directory"]
@@ -1931,6 +1935,26 @@ class FileChecker(object):
         logger.info("there are %s files." % len(filelist))
 
         return filelist
+
+    def _only_files(self):
+        """The chosen files as ``traverse_directories`` would list them."""
+        found = []
+        for path in self.only:
+            directory, filename = os.path.split(path)
+            try:
+                comicsize = os.path.getsize(path)
+            except OSError as e:
+                logger.warn("error: %s" % e)
+                continue
+            if comicsize:
+                found.append(
+                    {
+                        "directory": None if directory == self.dir else directory,
+                        "filename": filename,
+                        "comicsize": comicsize,
+                    }
+                )
+        return found
 
     def dynamic_replace(self, series_name):
         mod_watchcomic = None

@@ -299,7 +299,9 @@ def _match_group(group_key, group_info, series_list, matcher=None):
     pending_files = _files_pending_import(files)
     skipped = len(files) - len(pending_files)
     if skipped:
-        logger.fdebug("[IMPORT-INBOX] Skipping %d already-imported file(s) in group '%s'" % (skipped, group_name))
+        logger.fdebug(
+            "[IMPORT-INBOX] Skipping %d already-imported or ignored file(s) in group '%s'" % (skipped, group_name)
+        )
     if not pending_files:
         return result
 
@@ -469,12 +471,16 @@ def _filepath_to_impid(filepath):
 
 
 def _files_pending_import(files):
-    """Filter out files whose importresults row is already Imported."""
+    """Filter out files whose importresults row is already Imported, and files a person told to ignore."""
     from comicarr.app.imports.queries import get_import_rows
 
     rows = get_import_rows([_filepath_to_impid(filepath) for filepath in files])
-    imported = {row["impID"] for row in rows if str(row.get("Status") or "").strip().casefold() == "imported"}
-    return [filepath for filepath in files if _filepath_to_impid(filepath) not in imported]
+    done = {
+        row["impID"]
+        for row in rows
+        if str(row.get("Status") or "").strip().casefold() == "imported" or row.get("IgnoreFile") == 1
+    }
+    return [filepath for filepath in files if _filepath_to_impid(filepath) not in done]
 
 
 def _series_issue_number(filepath, series, context):

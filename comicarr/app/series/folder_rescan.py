@@ -74,7 +74,7 @@ def _roster_by_number(roster):
     return by_number
 
 
-def force_rescan(ComicID, archive=None, module=None, recheck=False):
+def force_rescan(ComicID, archive=None, module=None, recheck=False, files=None):
     if module is None:
         module = ""
     module += "[FILE-RESCAN]"
@@ -82,7 +82,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
     if rescan and (series_kind.is_manga(rescan) or series_kind.provider_of(ComicID) in series_kind.MANGA_PROVIDERS):
         from comicarr.app.manga.rescan import rescan_manga_series
 
-        rescan_manga_series(rescan, directory=archive or rescan.get("ComicLocation"))
+        rescan_manga_series(rescan, directory=archive or rescan.get("ComicLocation"), files=files)
         return
     from comicarr.app.acquisition.evidence import has_verified_library_file
     from comicarr.app.series.location import retained_locations
@@ -203,6 +203,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
             watchcomic=rescan["ComicName"],
             Publisher=rescan["ComicPublisher"],
             AlternateSearch=rescan["AlternateSearch"],
+            only=files,
         )
         files_arc = arcval.listFiles()
         fca.append(files_arc)
