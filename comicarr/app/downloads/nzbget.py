@@ -57,6 +57,15 @@ def _download_succeeded(status, retired):
     return retired is not None and status == "WARNING/SCRIPT"
 
 
+# A person said that these are good; NZBGet itself checked nothing.
+_MARKED_BY_HAND = ("SUCCESS/GOOD", "SUCCESS/MARK")
+
+
+def _size_is_right(history_item):
+    size = history_item["FileSizeMB"]
+    return size * 0.95 <= history_item["DownloadedSizeMB"] <= size * 1.05
+
+
 STILL_DOWNLOADING = "still_downloading"
 
 # Seconds to wait for NZBGet to answer a status call. It builds the whole
@@ -253,11 +262,10 @@ class NZBGet(object):
             if retired is not None:
                 retired_scripts.note_seen(retired, "NZBGet")
 
-            if all(
-                [
-                    _download_succeeded(hq[0]["Status"], retired),
-                    (hq[0]["FileSizeMB"] * 0.95) <= hq[0]["DownloadedSizeMB"] <= (hq[0]["FileSizeMB"] * 1.05),
-                ]
+            # NZBGet leaves the repair files on the server when nothing is broken, so a good
+            # download is often smaller than its NZB. Its size says nothing after NZBGet's own checks.
+            if _download_succeeded(hq[0]["Status"], retired) and (
+                hq[0]["Status"] not in _MARKED_BY_HAND or _size_is_right(hq[0])
             ):
                 logger.fdebug("%s has final file size of %sMB" % (hq[0]["Name"], hq[0]["DownloadedSizeMB"]))
                 if os.path.isdir(hq[0]["DestDir"]):
