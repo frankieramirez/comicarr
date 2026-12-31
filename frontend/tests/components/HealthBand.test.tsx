@@ -109,6 +109,33 @@ describe("HealthBand", () => {
     ).toBe("/settings?section=clients");
   });
 
+  it.each([
+    [
+      { ready: false, path_ready: false, imports_finished: false },
+      "Finished Usenet downloads are not imported: no completed downloads folder is set",
+    ],
+    [
+      { ready: true, path_ready: false, imports_finished: true },
+      "The completed downloads folder cannot be read, so finished Usenet downloads may not be imported",
+    ],
+    [{ ready: true, path_ready: null, imports_finished: true }, null],
+    [{ ready: true, path_ready: true, imports_finished: true }, null],
+  ])("warns when a Usenet download has no folder: %o", async (nzb, text) => {
+    installHealth({
+      ...healthyPayload,
+      routes: { nzb: { enabled: true, downstream: "sabnzbd", ...nzb } },
+    });
+    installConfig(1440);
+
+    renderMinimal(<HealthBand />);
+
+    await band();
+    const warnings = screen
+      .queryAllByText(/completed downloads folder/)
+      .map((row) => row.textContent);
+    expect(warnings).toEqual(text ? [text] : []);
+  });
+
   it("links a blocked route to where it is fixed", async () => {
     installHealth({
       ...healthyPayload,
