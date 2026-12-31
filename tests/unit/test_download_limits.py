@@ -147,6 +147,17 @@ def test_behind_an_address_that_sends_on_only_the_indexer_with_the_limit_rests(i
     assert download_limits.resting(first) == 0
 
 
+@pytest.mark.parametrize("sent_on_to", ["www.indexer.example", "indexer.example"])
+def test_an_indexer_that_sends_on_to_its_own_other_name_rests_as_a_whole(indexer, sent_on_to):
+    """Someone wrote the address without the www. That is no reason to ask for each release at the limit."""
+    host = {"www.indexer.example": "indexer.example", "indexer.example": "www.indexer.example"}[sent_on_to]
+    first, second = ("https://%s/getnzb/%s" % (host, n) for n in range(2))
+    indexer.answers = {first: [_sent_on(sent_on_to, 429, 3600)], second: [_sent_on(sent_on_to, 429, 3600)]}
+
+    assert [indexer.take(first), indexer.take(second)] == ["limit-fail", "limit-fail"]
+    assert indexer.asked == [first]
+
+
 def test_a_few_seconds_are_waited_out(indexer):
     indexer.answers = {ONE: [_answer(429, 5), _answer(404)]}
 

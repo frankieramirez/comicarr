@@ -41,6 +41,11 @@ _told = {}
 _lock = threading.Lock()
 
 
+def _is_part_of(one, other):
+    """Whether *one* is a name below *other*, as www.indexer.example is below indexer.example."""
+    return (one.hostname or "").endswith(".%s" % other.hostname)
+
+
 def _indexer_of(link, answer=None):
     parts = urlsplit(str(link))
     # All indexers behind one Prowlarr share its address. The number in the path tells them apart.
@@ -48,7 +53,9 @@ def _indexer_of(link, answer=None):
         return parts.netloc.lower(), parts.path
     if getattr(answer, "history", None):
         # NZBHydra2 sends each link on to the indexer that has the NZB. Only that one rests, not all of them.
-        parts = urlsplit(answer.url)
+        sent_on = urlsplit(answer.url)
+        if not _is_part_of(sent_on, parts) and not _is_part_of(parts, sent_on):
+            parts = sent_on
     return parts.netloc.lower(), ""
 
 
