@@ -226,6 +226,11 @@ def imports_are_moved(config) -> bool:
     return _resolve_mode(config, Purpose.IMPORT, None) == "move"
 
 
+def downloads_are_moved(config) -> bool:
+    """True when placing a download in its series folder takes it out of the download folder."""
+    return _resolve_mode(config, Purpose.SERIES, None) == "move"
+
+
 def _resolve_softlink_type(config, purpose):
     if purpose in (Purpose.ONE_OFF, Purpose.ARC):
         if config.ARC_FILEOPS_SOFTLINK_RELATIVE is True:

@@ -919,8 +919,14 @@ def renamefile_readingorder(readorder):
     return readord
 
 
-def duplicate_filecheck(filename, ComicID=None, IssueID=None, StoryArcID=None, rtnval=None):
+def duplicate_filecheck(filename, ComicID=None, IssueID=None, StoryArcID=None, rtnval=None, came_along=False):
+    """Whether ``filename`` is imported, or is a duplicate of the file that its issue has.
+
+    ``came_along`` says that the download was for another issue, as in a pack.
+    """
     from sqlalchemy import select
+
+    from comicarr.app.downloads import library_file
 
     logger.info("[DUPECHECK] Duplicate check for " + filename)
     try:
@@ -940,6 +946,12 @@ def duplicate_filecheck(filename, ComicID=None, IssueID=None, StoryArcID=None, r
     series = db.select_one(select(comics).where(comics.c.ComicID == dupchk["ComicID"]))
 
     if dupchk["Status"] == "Downloaded" or dupchk["Status"] == "Archived":
+        # Nobody waits for an archived issue that a pack brings along.
+        if series and not (came_along and dupchk["Status"] == "Archived"):
+            if library_file.leaves_its_folder(filename) and library_file.is_gone(series, dupchk):
+                logger.info("[DUPECHECK] The library file %s is gone, so this one takes its place" % dupchk["Location"])
+                return {"action": "write"}
+
         try:
             dupsize = dupchk["ComicSize"]
         except Exception:
@@ -951,14 +963,14 @@ def duplicate_filecheck(filename, ComicID=None, IssueID=None, StoryArcID=None, r
                 if havechk["Have"] > havechk["Total"]:
                     cid = [ComicID]
                     series_refresh.refresh_series_metadata(cid, calledfrom="dupechk")
-                    return duplicate_filecheck(filename, ComicID, IssueID, StoryArcID)
+                    return duplicate_filecheck(filename, ComicID, IssueID, StoryArcID, came_along=came_along)
                 else:
                     if rtnval is not None:
                         return rtnval
                     else:
                         rtnval = {"action": "dont_dupe"}
                         series_rescan.rescan_series(ComicID)
-                        chk1 = duplicate_filecheck(filename, ComicID, IssueID, StoryArcID, rtnval)
+                        chk1 = duplicate_filecheck(filename, ComicID, IssueID, StoryArcID, rtnval, came_along)
                         rtnval = chk1
             else:
                 rtnval = {"action": "dupe_file", "to_dupe": os.path.join(series["ComicLocation"], dupchk["Location"])}
@@ -988,6 +1000,13 @@ def duplicate_filecheck(filename, ComicID=None, IssueID=None, StoryArcID=None, r
                         "action": "dupe_src",
                         "to_dupe": os.path.join(series["ComicLocation"], dupchk["Location"]),
                     }
+            if rtnval is not None and rtnval["action"] == "dupe_src":
+                if edition := library_file.other_edition(filename, series, dupchk):
+                    logger.info(
+                        "[DUPECHECK] %s does not replace %s, because its name says %s"
+                        % (filename, dupchk["Location"], edition)
+                    )
+                    rtnval = {"action": "dupe_file", "to_dupe": filename}
     else:
         rtnval = {"action": "write"}
     return rtnval
