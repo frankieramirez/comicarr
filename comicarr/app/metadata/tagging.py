@@ -217,6 +217,35 @@ def local_values(comversion, manga_volume, readingorder, agerating, module=""):
     return values
 
 
+def chapter_values(issueid):
+    """Number and Title of a chapter that ComicVine does not list, from its row in the library.
+
+    The other fields are left out because the library cannot tell them. Its date
+    is the day of the upload to MangaDex, and a series name that differs from
+    the one in the file name would make a reader show the untagged volumes and
+    chapters as a second series.
+    """
+    from sqlalchemy import select
+
+    from comicarr.app.core import db
+    from comicarr.app.core.tables import issues
+
+    try:
+        row = db.select_one(select(issues.c.ChapterNumber, issues.c.IssueName).where(issues.c.IssueID == issueid))
+    except Exception as e:
+        logger.fdebug("[META-TAGGER] Could not read chapter %s: %s" % (issueid, e))
+        return None
+    chapter = str(row["ChapterNumber"] or "").strip() if row else ""
+    # Readers take a number like "Extra" for 0.
+    if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", chapter):
+        return None
+    # One control character would make the whole ComicInfo.xml unreadable.
+    title = " ".join(re.sub(r"[\x00-\x1f\ufffe\uffff]", " ", row["IssueName"] or "").split())
+    if title in ("", "None", "Chapter %s" % chapter):
+        title = None
+    return {"Number": comicinfo.issue_number(chapter), "Title": title}
+
+
 def is_comicvine_id(issueid):
     """A ComicVine issue id is numeric; MangaDex ids such as ``md-csm-ch165`` are not.
 
@@ -440,6 +469,7 @@ def run(
             )
         elif issueid is not None and not is_comicvine_id(issueid):
             logger.fdebug("%s %s is not a ComicVine issue id -- tagging from local metadata." % (module, issueid))
+            cv_values = chapter_values(issueid)
 
         manga_volume = manga_volume_for_issue(issueid)
         values = local_values(comversion, manga_volume, readingorder, agerating, module)

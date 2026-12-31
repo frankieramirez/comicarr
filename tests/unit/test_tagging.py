@@ -25,8 +25,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
 
 from comicarr.app.core import runtime
+from comicarr.app.core.tables import comics, issues, metadata
 from comicarr.app.metadata import comicinfo
 from comicarr.app.metadata import tagging as cmtag
 from tests.fakes.rar import rar_archive
@@ -283,6 +286,69 @@ def test_an_issue_without_a_comicvine_id_is_tagged_locally(tmp_path, issueid):
     tags = _tags(result)
     assert tags["Volume"] == "2012"
     assert "Series" not in tags
+
+
+def _run_chapter(tmp_path, chapter, title=None, comicinfo_xml=None, volume="2", **config):
+    """The tags of a MangaDex chapter's file, with its row as the library stores it."""
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(comics.insert().values(ComicID="md-csm", ComicName="Chainsaw Man", ContentType="manga"))
+        conn.execute(
+            issues.insert().values(
+                IssueID="md-csm-ch1",
+                ComicID="md-csm",
+                Issue_Number=chapter,
+                ChapterNumber=chapter,
+                VolumeNumber=volume,
+                IssueName=title,
+                IssueDate="2037-12-31",
+            )
+        )
+    source = _cbz(tmp_path / "library" / "Chainsaw Man c001.cbz", comicinfo_xml=comicinfo_xml)
+    with (
+        patch.object(runtime.current(), "config", _config(tmp_path, **config)),
+        patch("comicarr.app.core.db.get_engine", lambda: engine),
+        patch.object(cmtag, "comicvine_issue", side_effect=AssertionError("ComicVine does not know this chapter")),
+    ):
+        return cmtag.run(str(source.parent), issueid="md-csm-ch1", filename=str(source))
+
+
+@pytest.mark.parametrize(
+    ("chapter", "title", "expected"),
+    [
+        ("1", 'The "Dog" & <Saw>', {"Number": "1", "Title": 'The "Dog" & <Saw>'}),
+        ("10.5", "犬と\x02\nチェンソー", {"Number": "10.5", "Title": "犬と チェンソー"}),
+        ("0", "Chapter 0", {"Number": "0"}),
+        ("012", None, {"Number": "12"}),
+    ],
+)
+def test_a_mangadex_chapter_gets_its_number_and_title(tmp_path, chapter, title, expected):
+    tags = _tags(_run_chapter(tmp_path, chapter, title))
+
+    assert tags.pop("Pages") == ""
+    assert tags == expected, "nothing else is known for certain"
+
+
+@pytest.mark.parametrize("chapter", ["Extra", "", None, "1-2"])
+def test_a_chapter_without_a_plain_number_is_tagged_as_before(tmp_path, chapter):
+    tags = _tags(_run_chapter(tmp_path, chapter, "Side Story", volume=None))
+
+    assert tags == {"Pages": ""}
+
+
+def test_a_mangadex_chapter_keeps_the_tags_it_came_with(tmp_path):
+    result = _run_chapter(tmp_path, "1", "Dog & Chainsaw", comicinfo_xml=CR_TAG)
+
+    assert _tags(result) == {"Series": "Mine"}
+
+
+def test_a_mangadex_chapter_gets_its_number_in_the_zip_comment_too(tmp_path):
+    result = _run_chapter(tmp_path, "7", "Dog & Chainsaw", CT_TAG_CR=False, CT_TAG_CBL=True)
+
+    with zipfile.ZipFile(result) as archive:
+        block = json.loads(archive.comment)[comicinfo.CBL_KEY]
+    assert (block["issue"], block["title"]) == ("7", "Dog & Chainsaw")
 
 
 def test_comicvine_failure_leaves_the_file_untagged(tmp_path):
