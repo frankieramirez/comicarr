@@ -46,6 +46,7 @@ from comicarr.app.imports.scanutil import (
     scanned_folders,
 )
 from comicarr.app.metadata import comicinfo
+from comicarr.app.metadata.metron import METRON_ID_PREFIX
 from comicarr.app.series import folder_names
 from comicarr.app.series.add import queue_library_import
 from comicarr.app.series.library_match import FolderClues
@@ -157,7 +158,9 @@ def comicScan(scan_dir=None):
 
             try:
                 search = []
-                match_result = _match_folder(series_key, files, existing_series, tagged_series.get(series_key), search)
+                match_result = _match_folder(
+                    series_key, files, existing_series, tagged_series.get(series_key), search, root=comic_dir
+                )
                 requests += bool(search)
                 if search and not _is_settled(match_result):
                     if series_key in _SEARCHED_BEFORE:
@@ -375,6 +378,13 @@ def _reconcile_existing_series(existing_series, files):
         if changed_location:
             db.upsert("comics", {"ComicLocation": previous_location}, {"ComicID": comic_id})
         raise
+    # The scan can come to another folder of this series.
+    existing_series["ComicLocation"] = scanned_location
+
+
+def _is_below(path, folder):
+    """Whether ``path`` is ``folder`` or in it."""
+    return os.path.join(os.path.realpath(path), "").startswith(os.path.join(os.path.realpath(folder), ""))
 
 
 def _is_kept_elsewhere(existing, files):
@@ -382,10 +392,39 @@ def _is_kept_elsewhere(existing, files):
     location = existing.get("ComicLocation")
     if not location or not os.path.isdir(location):
         return False
-    return not os.path.join(_series_directory(files), "").startswith(os.path.join(os.path.normpath(location), ""))
+    return not _is_below(_series_directory(files), location)
 
 
-def _match_folder(series_key, files, existing_series, tagged=None, search=None):
+def _has_comics(folder):
+    return any(name.lower().endswith(COMIC_EXTENSIONS) for _, _, names in os.walk(folder) for name in names)
+
+
+def _is_of_another_year(existing, series_name, files):
+    """Whether files that are not in the folder of this series begin with an issue of another year."""
+    year = str(existing.get("ComicYear") or "")
+    if os.path.normpath(existing.get("ComicLocation") or "") == _series_directory(files) or not year.isdecimal():
+        return False
+    began = FolderClues(series_name, None, files).began
+    return bool(began) and abs(began - int(year)) > 1
+
+
+def _keeps_its_folder(existing, series_name, files, root):
+    """Whether a series with comics in its own folder stays there when the scan finds it in ``files`` too.
+
+    Not when this scan does not see its folder, as after the library was copied,
+    when the folder is a part of the scanned one, or when only the scanned one has the year.
+    """
+    location = existing["ComicLocation"]
+    year = _split_trailing_year(series_name)[1]
+    return bool(
+        root
+        and _is_below(location, root)
+        and not _is_below(location, _series_directory(files))
+        and (not year or year == _split_trailing_year(os.path.basename(os.path.normpath(location)))[1])
+    )
+
+
+def _match_folder(series_key, files, existing_series, tagged=None, search=None, root=None):
     """``_match_series`` for a folder, also when its name is not "Series" or "Series (Year)".
 
     A name that has to be read, and a series below a publisher or a letter,
@@ -396,7 +435,7 @@ def _match_folder(series_key, files, existing_series, tagged=None, search=None):
     name, certain = folder_names.read_name(series_name, files)
     on_shelf = series_key.count(os.sep) > _series_folder_depth()
     if not on_shelf and (name == series_name or _find_existing_series(series_name, existing_series)):
-        return _match_series(series_name, files, existing_series, tagged, search)
+        return _match_series(series_name, files, existing_series, tagged, search, root)
 
     result = {
         "series_name": series_name,
@@ -409,7 +448,7 @@ def _match_folder(series_key, files, existing_series, tagged=None, search=None):
     if existing and _is_kept_elsewhere(existing, files):
         logger.info("[COMIC-SCAN] The series of '%s' has another folder in the library" % series_name)
     else:
-        result = _match_series(name, files, existing_series, tagged, search)
+        result = _match_series(name, files, existing_series, tagged, search, root)
         result["series_name"] = series_name
         if result.get("reconciled") or result.get("error"):
             return result
@@ -574,6 +613,41 @@ def _judge(result, clues, rows, is_all):
         result["choices"] = [{field: row.get(name) for field, name in _CHOICE_FIELDS} for row in choices]
 
 
+def _is_series(existing, choice):
+    """Whether a result of the search is this series of the library."""
+    comicid = str(choice["comicid"])
+    # Metron has ids of its own.
+    return comicid == existing["ComicID"] or (
+        comicid.startswith(METRON_ID_PREFIX) and str(choice["year"]) == str(existing["ComicYear"])
+    )
+
+
+def _leave_out(result, existing):
+    """Do not offer a series that the library has in another folder."""
+    choices = [choice for choice in result.pop("choices", ()) if not _is_series(existing, choice)]
+    if result["matched"] and _is_series(existing, result["match"]):
+        result["matched"] = bool(choices)
+        result["match"] = {**result["match"], **choices[0], "image": None} if choices else None
+    if len(choices) > 1:
+        result["choices"] = choices
+
+
+def _reconciled(result, existing, files, is_kept=False):
+    """The result of a folder whose series is in the library."""
+    if is_kept:
+        # Its folder is read last, so that an issue in both is Downloaded.
+        rescan_series(existing["ComicID"], archive=_series_directory(files))
+        rescan_series(existing["ComicID"])
+        logger.info("[COMIC-SCAN] '%s' keeps its folder %s" % (result["series_name"], existing["ComicLocation"]))
+    else:
+        _reconcile_existing_series(existing, files)
+    result.update(
+        matched=False, match=None, already_in_library=True, existing_comic_id=existing["ComicID"], reconciled=True
+    )
+    logger.info("[COMIC-SCAN] Reconciled existing series '%s'" % result["series_name"])
+    return result
+
+
 def _newest_year(rows):
     """About the year in which ComicVine got these series. A few can have a later year by mistake."""
     years = sorted((int(row["comicyear"]) for row in rows if str(row["comicyear"]).isdecimal()), reverse=True)
@@ -631,11 +705,12 @@ def _read_on(result, clues, rows, seen, total, spent):
     return requests
 
 
-def _match_series(series_name, files, existing_series, tagged=None, search=None):
+def _match_series(series_name, files, existing_series, tagged=None, search=None, root=None):
     """Match a series folder against ComicVine and return structured result.
 
     ``tagged`` is the ComicVine series its files are tagged with, when known.
     ``search`` is a list that takes what ``_read_on`` needs, when ComicVine answered a search.
+    ``root`` is the folder that is scanned.
     """
     from comicarr.app.search import mb
 
@@ -647,14 +722,24 @@ def _match_series(series_name, files, existing_series, tagged=None, search=None)
         "match": None,
     }
 
+    # A "Series (2016)" folder searches ComicVine for "Series"; the year
+    # then picks between volumes that share the title.
+    search_title, folder_year = _split_trailing_year(series_name)
     existing = _find_existing_series(series_name, existing_series)
+    if not existing and not folder_year:
+        # With several runs in the library, the folder is that of the one that has it.
+        located = [
+            series
+            for series in existing_series.get(normalize_title(series_name), ())
+            if series.get("ComicLocation") and os.path.normpath(series["ComicLocation"]) == _series_directory(files)
+        ]
+        existing = located[0] if len(located) == 1 else None
     if existing:
-        _reconcile_existing_series(existing, files)
-        result["already_in_library"] = True
-        result["existing_comic_id"] = existing["ComicID"]
-        result["reconciled"] = True
-        logger.info("[COMIC-SCAN] Reconciled existing series '%s'" % series_name)
-        return result
+        has_own = _is_kept_elsewhere(existing, files) and _has_comics(existing["ComicLocation"])
+        is_kept = has_own and _keeps_its_folder(existing, series_name, files, root)
+        # Without a year in its name, another folder can hold another run of the title. The search tells.
+        if folder_year or not (has_own or _is_of_another_year(existing, series_name, files)):
+            return _reconciled(result, existing, files, is_kept)
 
     if tagged:
         logger.info("[COMIC-SCAN] The tags in '%s' name ComicVine series %s" % (series_name, tagged["comicid"]))
@@ -662,9 +747,6 @@ def _match_series(series_name, files, existing_series, tagged=None, search=None)
         result["match"] = _match_entry(tagged, 100)
         return result
 
-    # A "Series (2016)" folder searches ComicVine for "Series"; the year
-    # then picks between volumes that share the title.
-    search_title, folder_year = _split_trailing_year(series_name)
     if _REFUSED_ERROR in COMIC_SCAN_PROGRESS["errors"]:
         # ComicVine refused an earlier search of this scan, and its limit is counted by the hour.
         return _not_checked(result)
@@ -695,6 +777,13 @@ def _match_series(series_name, files, existing_series, tagged=None, search=None)
     if search is not None:
         search += [clues, clues.same_title(comic_list), {row["comicid"] for row in comic_list}, total]
 
+    if existing:
+        if _is_settled(result) and _is_series(existing, result["match"]):
+            return _reconciled(result, existing, files, is_kept)
+        _leave_out(result, existing)
+        if search:
+            # Reading on would offer it again.
+            search[-1] = 0
     match = result["match"]
     if not match:
         logger.info("[COMIC-SCAN] No match found for: %s" % series_name)

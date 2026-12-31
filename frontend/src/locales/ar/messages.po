@@ -759,6 +759,10 @@ msgstr "{groupCount} · {fileCount} محددة"
 msgid "{groups, plural, one {# group} other {# groups}}"
 msgstr "{groups, plural, one {مجموعة واحدة} two {مجموعتان} few {# مجموعات} many {# مجموعة} other {# مجموعة}}"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "{guesses, plural, one {# of them is a guess. Check its year first.} other {# of them are guesses. Check their years first.}}"
+msgstr "{guesses, plural, zero {لا شيء منها تخمين.} one {واحدة منها تخمين. تحقق من سنتها أولًا.} two {اثنتان منها تخمين. تحقق من سنتيهما أولًا.} few {# منها تخمينات. تحقق من سنواتها أولًا.} many {# منها تخمينات. تحقق من سنواتها أولًا.} other {# منها تخمينات. تحقق من سنواتها أولًا.}}"
+
 #: src/components/dashboard/NeedsAttentionBand.tsx
 #: src/pages/AttentionPage.tsx
 msgid "{head} {skipped_for_cap} left for another go (max {cap} at a time)."
@@ -5931,6 +5935,10 @@ msgstr "المزيد من الخيارات في «بانتظارك»"
 #: src/pages/SeriesDetailPage.tsx
 msgid "More series actions"
 msgstr "المزيد من إجراءات السلسلة"
+
+#: src/components/import/LibraryScanResults.tsx
+msgid "More than one folder is set to this series. Only one of them will be used."
+msgstr "أكثر من مجلد محدد لهذه السلسلة. سيُستخدم واحد منها فقط."
 
 #: src/components/activity/timeline/sentences.ts
 msgid "more than one issue matches this file"
