@@ -135,7 +135,7 @@ def test_router_pads_the_week_it_asks_for(monkeypatch):
     from comicarr.app.weekly import service as weekly_service
 
     seen = {}
-    monkeypatch.setattr(weekly_service, "week_window", lambda week, year: {"week": "5", "year": "2026"})
+    monkeypatch.setattr(weekly_service, "week_window", lambda week, year, today=None: {"week": "5", "year": "2026"})
     monkeypatch.setattr(arc_service, "get_upcoming", lambda **kwargs: seen.update(kwargs) or [])
 
     assert arc_router.get_upcoming(include_downloaded=True, week=5, year=2026) == []
@@ -150,7 +150,7 @@ def test_router_needs_both_week_and_year():
 def test_router_rejects_weeks_outside_the_window(monkeypatch):
     from comicarr.app.weekly import service as weekly_service
 
-    def out_of_range(week, year):
+    def out_of_range(week, year, today=None):
         raise weekly_service.WeekError("nope")
 
     monkeypatch.setattr(weekly_service, "week_window", out_of_range)

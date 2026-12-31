@@ -7,6 +7,7 @@ import {
   type UseMutationResult,
 } from "@tanstack/react-query";
 import { ApiError, apiGetWithTimeout, apiRequest } from "@/lib/api";
+import { todayParam } from "@/lib/releaseWeek";
 import type {
   ForceSearchResult,
   WantedIssue,
@@ -203,7 +204,7 @@ export function useUpcoming(
     ],
     queryFn: ({ signal }) =>
       apiGetWithTimeout<UpcomingIssue[]>(
-        `/api/upcoming${query ? `?${query}` : ""}`,
+        `/api/upcoming?${query ? `${query}&` : ""}${todayParam()}`,
         30_000,
         signal,
       ),

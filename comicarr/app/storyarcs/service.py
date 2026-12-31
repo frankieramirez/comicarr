@@ -913,15 +913,15 @@ def get_current_week(today=None):
     return common_dates.current_week(today)
 
 
-def get_upcoming(include_downloaded=False, week=None, year=None, *, preview_limit=None):
-    """Get upcoming issues for one Sunday-based week, the current one by default.
+def get_upcoming(include_downloaded=False, week=None, year=None, *, preview_limit=None, today=None):
+    """Get upcoming issues for one Sunday-based week, by default the one that ``today`` is in.
 
     Each row carries ``attention``: the Needs attention reason for that issue,
     or ``None``, so Releases can say which of this week's issues need the
     operator without a second request.
     """
     if week is None or year is None:
-        week, year = get_current_week()
+        week, year = get_current_week(today)
 
     rows = [dict(row) for row in arc_queries.get_upcoming(week, year, include_downloaded=include_downloaded)]
     # Library rows only append. If a visible download needs progress, keep

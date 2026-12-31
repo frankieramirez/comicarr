@@ -61,9 +61,13 @@ def get_activity_panel():
     }
 
 
-def get_upcoming_panel():
-    """Return this week's releases for series already in the library."""
-    releases = storyarcs_service.get_upcoming(include_downloaded=True, preview_limit=UPCOMING_PREVIEW_LIMIT)
+def get_upcoming_panel(today=None):
+    """Return this week's releases for series already in the library; ``today`` is the reader's own date."""
+    from comicarr.app.weekly.service import reader_day
+
+    releases = storyarcs_service.get_upcoming(
+        include_downloaded=True, preview_limit=UPCOMING_PREVIEW_LIMIT, today=reader_day(today)
+    )
     return {"releases": releases}
 
 

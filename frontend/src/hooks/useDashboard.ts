@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { TimelineEvent } from "@/components/activity/timeline/types";
 import { apiRequest } from "@/lib/api";
 import { ACTIVITY_TIMELINE_QUERY_KEY } from "@/lib/activityKeys";
+import { todayParam } from "@/lib/releaseWeek";
 
 /**
  * One query per dashboard panel.
@@ -82,7 +83,10 @@ export function useDashboardUpcoming() {
   return useQuery<DashboardUpcomingResponse>({
     queryKey: ["dashboard", "upcoming"],
     queryFn: () =>
-      apiRequest<DashboardUpcomingResponse>("GET", "/api/dashboard/upcoming"),
+      apiRequest<DashboardUpcomingResponse>(
+        "GET",
+        `/api/dashboard/upcoming?${todayParam()}`,
+      ),
     staleTime: PANEL_STALE_TIME,
   });
 }
