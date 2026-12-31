@@ -170,7 +170,7 @@ def add_comic(ctx, comic_id, folder=None, *, want=False, announce=False):
 
     ``announce`` narrates the add as soon as the series page has something to show.
     """
-    from comicarr.app.metadata import metron
+    from comicarr.app.metadata import metron, metron_limit
     from comicarr.app.series import add as series_add
     from comicarr.app.series import location as series_location
 
@@ -199,6 +199,10 @@ def add_comic(ctx, comic_id, folder=None, *, want=False, announce=False):
         if announce:
             watch["announce"] = True
         series_add.queue_series_adds([watch])
+    except metron_limit.MetronRefused as e:
+        return {"success": False, "error": str(e), "status": 429}
+    except metron_limit.MetronUnavailable as e:
+        return {"success": False, "error": str(e)}
     except Exception as e:
         logger.error("[SEARCH] Error adding comic %s: %s" % (comic_id, e))
         return {"success": False, "error": "Could not queue this series. The log has the reason."}
@@ -302,24 +306,26 @@ def add_series_from_provider(ctx, provider, provider_id, *, want=False):
     a folder Comicarr cannot use), plus ``error``.
     """
     from comicarr.app.common import series_kind
-    from comicarr.app.metadata import metron
+    from comicarr.app.metadata import metron, metron_limit
     from comicarr.app.series import queries as series_queries
 
     provider_id = str(provider_id).strip()
     if provider == "metron":
         try:
             cv_id = metron.get_cv_id(metron.METRON_ID_PREFIX + metron.strip_metron_prefix(provider_id))
+        except metron_limit.MetronUnavailable as e:
+            return {"success": False, "reason": "unavailable", "error": str(e)}
         except Exception as e:
             logger.error("[SEARCH] Metron lookup failed for %s: %s" % (provider_id, e))
             return {"success": False, "reason": "unavailable", "error": "Metron could not be reached."}
         if not cv_id:
-            # get_cv_id answers None both for a series with no mapping and for
-            # a failed lookup, so this cannot say which.
+            # get_cv_id answers None both for a series with no mapping and
+            # without a Metron login, so this cannot say which.
             return {
                 "success": False,
                 "reason": "unavailable",
                 "error": "Metron gave no ComicVine id for series %s: it has none, or Metron "
-                "could not be reached." % provider_id,
+                "search is not set up." % provider_id,
             }
         provider, provider_id = "comicvine", str(cv_id)
 

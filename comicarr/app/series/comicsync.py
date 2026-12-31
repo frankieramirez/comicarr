@@ -754,6 +754,11 @@ def _match_series(series_name, files, existing_series, tagged=None, search=None,
         result["error"] = "ComicVine search failed. See the server log for details."
         return result
 
+    if (search_results or {}).get("error"):
+        # Metron did not answer, which is not the same as no match.
+        result["error"] = search_results["error"]
+        return result
+
     comic_list = (search_results or {}).get("results", [])
     total = (search_results or {}).get("pagination", {}).get("total", len(comic_list))
     clues = FolderClues(search_title, folder_year, files)

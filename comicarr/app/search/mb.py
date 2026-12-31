@@ -191,7 +191,8 @@ def findComic(
     ``strict`` raises ComicVineError when ComicVine gives no usable answer, or
     only a part of it, which otherwise reads as a search without results.
 
-    ``plain`` leaves out the imprint and the cover of the rows that take a request each.
+    ``plain`` leaves out the imprint and the cover of the rows that take a request each. It is for
+    work in the background, so a search of Metron waits for its request limit.
     """
     search_start_time = time.time()
     search_name = name
@@ -211,7 +212,15 @@ def findComic(
         from comicarr.app.metadata import metron
 
         return metron.search_series(
-            name, mode=mode, issue=issue, limityear=limityear, limit=limit, offset=offset, sort=sort, covers=not plain
+            name,
+            mode=mode,
+            issue=issue,
+            limityear=limityear,
+            limit=limit,
+            offset=offset,
+            sort=sort,
+            covers=not plain,
+            patient=plain,
         )
 
     comicLibrary = listLibrary()
