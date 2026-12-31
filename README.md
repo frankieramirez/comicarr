@@ -65,7 +65,8 @@ services:
 ```
 
 Replace the host paths with your folders. Set `PUID` and `PGID` to the user and
-group that can write to them, and choose your timezone. The
+group that can write to them, and choose your timezone. If you change them later,
+Comicarr takes over its own files under `/config` at the next start. The
 [repository compose file](docker-compose.yml) includes migration and logging options.
 
 Comicarr stores its database, settings, logs, and encryption keys under
