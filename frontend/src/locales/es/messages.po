@@ -1569,6 +1569,10 @@ msgstr "Añadir serie e importar"
 msgid "Add series and want #{issue}"
 msgstr "Añadir serie y buscar #{issue}"
 
+#: src/components/settings/GeneralTab.tsx
+msgid "Add this address in the app. Sign in with your Comicarr username and password, or with the ones set for OPDS in config.ini. If the address says localhost, use the server's name or IP address instead."
+msgstr "Añade esta dirección en la aplicación. Inicia sesión con tu usuario y contraseña de Comicarr, o con los definidos para OPDS en config.ini. Si la dirección dice localhost, usa en su lugar el nombre o la dirección IP del servidor."
+
 #: src/components/search/SearchAddButton.tsx
 msgid "Add to a chosen folder"
 msgstr "Añadir a una carpeta elegida"
@@ -1846,6 +1850,10 @@ msgstr "en cualquier momento"
 #: src/components/settings/SearchTab.tsx
 msgid "Any Quality"
 msgstr "Cualquier calidad"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Anyone who signs in to the catalog can browse and download everything in your library. While this is off, the catalog does not exist."
+msgstr "Quien inicie sesión en el catálogo puede explorar y descargar todo lo que hay en tu biblioteca. Mientras esté desactivado, el catálogo no existe."
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "API key"
@@ -2303,6 +2311,10 @@ msgstr "No se puede determinar el estado"
 #: src/lib/healthBand.ts
 msgid "Cannot determine worker liveness"
 msgstr "No se puede determinar si los procesos están activos"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Catalog address"
+msgstr "Dirección del catálogo"
 
 #: src/components/series/SeriesContentKind.tsx
 msgid "Catalog this as"
@@ -3823,6 +3835,10 @@ msgstr "Activar tamaño mínimo"
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Enable Newznab indexers"
 msgstr "Activar indexadores Newznab"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Enable OPDS catalog"
+msgstr "Activar catálogo OPDS"
 
 #: src/components/settings/NotificationsTab.tsx
 msgid "Enable Prowl"
@@ -7394,9 +7410,17 @@ msgstr "Límites de frecuencia"
 msgid "Read about {name}"
 msgstr "Leer sobre {name}"
 
+#: src/components/settings/GeneralTab.tsx
+msgid "Read your library in an app such as Panels, Chunky or KOReader. Changes apply as soon as you save."
+msgstr "Lee tu biblioteca en una aplicación como Panels, Chunky o KOReader. Los cambios se aplican en cuanto guardas."
+
 #: src/components/settings/SettingField.tsx
 msgid "read-only"
 msgstr "solo lectura"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Reading apps (OPDS)"
+msgstr "Aplicaciones de lectura (OPDS)"
 
 #: src/pages/StoryArcDetailPage.tsx
 msgid "Reading order"

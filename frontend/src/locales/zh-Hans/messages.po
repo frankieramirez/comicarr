@@ -1569,6 +1569,10 @@ msgstr "添加系列并导入"
 msgid "Add series and want #{issue}"
 msgstr "添加系列并将 #{issue} 标记为待获取"
 
+#: src/components/settings/GeneralTab.tsx
+msgid "Add this address in the app. Sign in with your Comicarr username and password, or with the ones set for OPDS in config.ini. If the address says localhost, use the server's name or IP address instead."
+msgstr "在应用中添加此地址。使用你的 Comicarr 用户名和密码登录，或使用 config.ini 中为 OPDS 设置的用户名和密码。如果地址显示 localhost，请改用服务器的名称或 IP 地址。"
+
 #: src/components/search/SearchAddButton.tsx
 msgid "Add to a chosen folder"
 msgstr "添加到所选文件夹"
@@ -1846,6 +1850,10 @@ msgstr "随时"
 #: src/components/settings/SearchTab.tsx
 msgid "Any Quality"
 msgstr "任意质量"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Anyone who signs in to the catalog can browse and download everything in your library. While this is off, the catalog does not exist."
+msgstr "任何登录此目录的人都可以浏览和下载你书库中的所有内容。关闭时，此目录不存在。"
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "API key"
@@ -2303,6 +2311,10 @@ msgstr "无法判断健康状况"
 #: src/lib/healthBand.ts
 msgid "Cannot determine worker liveness"
 msgstr "无法判断工作进程是否存活"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Catalog address"
+msgstr "目录地址"
 
 #: src/components/series/SeriesContentKind.tsx
 msgid "Catalog this as"
@@ -3823,6 +3835,10 @@ msgstr "启用最小大小"
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Enable Newznab indexers"
 msgstr "启用 Newznab 索引器"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Enable OPDS catalog"
+msgstr "启用 OPDS 目录"
 
 #: src/components/settings/NotificationsTab.tsx
 msgid "Enable Prowl"
@@ -7394,9 +7410,17 @@ msgstr "速率限制"
 msgid "Read about {name}"
 msgstr "了解 {name}"
 
+#: src/components/settings/GeneralTab.tsx
+msgid "Read your library in an app such as Panels, Chunky or KOReader. Changes apply as soon as you save."
+msgstr "在 Panels、Chunky 或 KOReader 等应用中阅读你的书库。保存后立即生效。"
+
 #: src/components/settings/SettingField.tsx
 msgid "read-only"
 msgstr "只读"
+
+#: src/components/settings/GeneralTab.tsx
+msgid "Reading apps (OPDS)"
+msgstr "阅读应用 (OPDS)"
 
 #: src/pages/StoryArcDetailPage.tsx
 msgid "Reading order"
