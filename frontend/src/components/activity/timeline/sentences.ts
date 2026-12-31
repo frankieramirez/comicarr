@@ -19,6 +19,7 @@ const REASON_LEXICON = (): Record<string, string> => ({
   ambiguous_issue: t`more than one issue matches this file`,
   bad_archive: t`the archive wouldn't open`,
   missing_metadata: t`the file carries no usable metadata`,
+  download_not_removed: t`it is in your library, but Comicarr may not delete the download, so that stays where it is`,
   path_conflict: t`a file already exists at the destination`,
   ignored_by_operator: t`you ignored this`,
   search_lock_held: t`another search was already running`,

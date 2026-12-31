@@ -423,6 +423,8 @@ class PostProcessCleanupStage:
     def __init__(self, *, narrate=lambda _message: None, log=logger):
         self._narrate = narrate
         self._log = log
+        # The imported download, when it could not be removed.
+        self.kept = None
 
     def tidy(self, context, odir=None, del_nzbdir=False, sub_path=None, cacheonly=False, filename=None):
         try:
@@ -516,6 +518,7 @@ class PostProcessCleanupStage:
             os.remove(target)
         except Exception as e:
             self._log.warn("%s [%s] Unable to remove file : %s" % (context.log_module, e, target))
+            self.kept = target
             return False
         return True
 
@@ -827,7 +830,8 @@ class PostProcessRun:
     def tidy(self, odir=None, del_nzbdir=False, sub_path=None, cacheonly=False, filename=None, *, placed_path=None):
 
         config = runtime.current().config
-        PostProcessCleanupStage(narrate=self.narrate).tidy(
+        stage = PostProcessCleanupStage(narrate=self.narrate)
+        stage.tidy(
             PostProcessCleanupContext(
                 nzb_folder=self.nzb_folder,
                 nzb_name=self.nzb_name,
@@ -845,6 +849,7 @@ class PostProcessRun:
             cacheonly=cacheonly,
             filename=filename,
         )
+        return stage.kept
 
     def log_placement_failure(self, operation, src, dst, error, *, module=None):
         logger.error(
@@ -1715,6 +1720,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
 
     run.journal(journal.POST_PROCESSING, issue_id=issueid, placing=_placing(src, dst))
 
+    kept = None
     if ml is None:
         downtype = "True"
         logger.fdebug("%s self.nzb_folder: %s" % (module, run.nzb_folder))
@@ -1739,7 +1745,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
         run.journal(journal.MOVED, issue_id=issueid)
 
         if any([config.FILE_OPTS == "move", config.FILE_OPTS == "copy"]):
-            run.tidy(tag_folder, True, filename=os.path.basename(orig_filename), placed_path=dst)
+            kept = run.tidy(tag_folder, True, filename=os.path.basename(orig_filename), placed_path=dst)
     else:
         downtype = "PP"
         _log_rename(
@@ -1768,7 +1774,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
         run.journal(journal.MOVED, issue_id=issueid)
 
         if any([config.FILE_OPTS == "move", config.FILE_OPTS == "copy"]):
-            run.tidy(tag_folder, True, subpath, filename=os.path.basename(orig_filename), placed_path=dst)
+            kept = run.tidy(tag_folder, True, subpath, filename=os.path.basename(orig_filename), placed_path=dst)
 
     _enforce_permissions(module, config, deps, dst)
 
@@ -1797,7 +1803,12 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     )
 
     completion = complete(
-        run.context, issue_id=issueid, anchor_ids=(issueid,), database=db, close=not run.leaves_row_open(issueid)
+        run.context,
+        issue_id=issueid,
+        anchor_ids=(issueid,),
+        database=db,
+        close=not run.leaves_row_open(issueid),
+        download_kept=kept,
     )
 
     dispiss = "#%s" % issuenumOG
@@ -2364,6 +2375,8 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
     processed = 0
     skipped = 0
     last_matched_issueid = None
+    # The first download that could not be removed.
+    kept = None
     matched_issueids = []
     from comicarr.app.manga.manga_parser import outside_series_name
     from comicarr.app.manga.parse import parse_in_series_context
@@ -2503,6 +2516,14 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
                     % (module, pre_tag_path, e)
                 )
 
+        if (
+            placed
+            and getattr(runtime.current().config, "FILE_OPTS", None) == "move"
+            and not _is_same_place(pre_tag_path, dst)
+            and os.path.isfile(pre_tag_path)
+        ):
+            kept = kept or pre_tag_path
+
         if filepath != pre_tag_path:
             # The tagged copy has its own folder in the cache.
             run.tidy(os.path.dirname(filepath), cacheonly=True, placed_path=dst)
@@ -2590,7 +2611,13 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
         from comicarr.app.downloads._postprocess_completion import complete
 
         run.journal(journal.MOVED, issue_id=closing_issueid)
-        complete(run.context, issue_id=closing_issueid, anchor_ids=tuple(matched_issueids), database=db)
+        complete(
+            run.context,
+            issue_id=closing_issueid,
+            anchor_ids=tuple(matched_issueids),
+            database=db,
+            download_kept=kept,
+        )
         tidy_manga_folder(run)
 
     extra = {"comicid": comic_id}

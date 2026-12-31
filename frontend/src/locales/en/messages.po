@@ -5197,6 +5197,10 @@ msgstr "It does not include your database, settings values, raw log lines, libra
 msgid "It is an operator diagnostic and can contain series names and library paths. Copy results copies only the records shown above."
 msgstr "It is an operator diagnostic and can contain series names and library paths. Copy results copies only the records shown above."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "it is in your library, but Comicarr may not delete the download, so that stays where it is"
+msgstr "it is in your library, but Comicarr may not delete the download, so that stays where it is"
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "It may have been deleted, or the link points to a series this library never had."
 msgstr "It may have been deleted, or the link points to a series this library never had."

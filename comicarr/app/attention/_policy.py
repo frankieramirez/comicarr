@@ -93,6 +93,7 @@ CAUSE_COPY = {
     "recovered_postprocess_error": {"headline": "Post-processing failed after a restart", "icon": "failed"},
     "recovery_attempts_exhausted": {
         "headline": "Post-processing couldn't finish after several tries",
+        "hint": "Often the library folder is full or Comicarr may not write to it.",
         "icon": "failed",
     },
     "no_matching_issue": {
@@ -134,6 +135,8 @@ CAUSE_COPY = {
     },
     "done_signal_without_library_placement": {
         "headline": "Finished downloads were never imported",
+        "hint": "Comicarr can't find or read them in its Completed downloads folder, or the library folder is full or "
+        "Comicarr may not write to it. They are imported once that is put right.",
         "icon": "file",
     },
     "torrent_monitor_unreachable": {

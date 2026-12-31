@@ -5198,6 +5198,10 @@ msgstr "它不包含你的数据库、设置值、原始日志行、书库名称
 msgid "It is an operator diagnostic and can contain series names and library paths. Copy results copies only the records shown above."
 msgstr "这是运维诊断信息，可能包含系列名称和书库路径。“复制结果”只复制上面显示的记录。"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "it is in your library, but Comicarr may not delete the download, so that stays where it is"
+msgstr "它已在你的书库中，但 Comicarr 无权删除下载文件，因此下载文件会留在原处"
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "It may have been deleted, or the link points to a series this library never had."
 msgstr "它可能已被删除，或者链接指向的系列从未在此库中。"

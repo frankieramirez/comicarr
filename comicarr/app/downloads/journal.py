@@ -287,6 +287,8 @@ _PAYLOAD_KEYS = frozenset(
         "file_chosen",
         # What happened on the way to a successful handoff, such as a failed mirror.
         "handoff_detail",
+        # Where an imported download still is, because it could not be removed.
+        "download_kept",
         "recovery_count",
         # How often a stop cut this direct download off (recovery.MAX_DDL_RESTARTS).
         "ddl_restarts",

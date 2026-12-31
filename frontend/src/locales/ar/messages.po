@@ -5198,6 +5198,10 @@ msgstr "لا يتضمن قاعدة بياناتك أو قيم الإعدادات
 msgid "It is an operator diagnostic and can contain series names and library paths. Copy results copies only the records shown above."
 msgstr "هذا تشخيص للمشغّل وقد يحتوي على أسماء سلاسل ومسارات مكتبة. «نسخ النتائج» ينسخ السجلات المعروضة أعلاه فقط."
 
+#: src/components/activity/timeline/sentences.ts
+msgid "it is in your library, but Comicarr may not delete the download, so that stays where it is"
+msgstr "أصبح في مكتبتك، لكن لا يُسمح لـ Comicarr بحذف التنزيل، لذلك يبقى في مكانه"
+
 #: src/pages/SeriesDetailPage.tsx
 msgid "It may have been deleted, or the link points to a series this library never had."
 msgstr "ربما حُذفت، أو أن الرابط يشير إلى سلسلة لم تكن في هذه المكتبة قط."
