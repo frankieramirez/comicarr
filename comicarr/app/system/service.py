@@ -592,7 +592,9 @@ def update_config(ctx, key_values):
     interval_changed = not _JOB_CONFIG_KEYS.isdisjoint(filtered)
 
     with config_transaction_lock():
-        rss_was_on = bool(getattr(ctx.config, "ENABLE_RSS", False))
+        switches_before = _job_switches(ctx.config)
+        ai_before = _setting_values(ctx.config, _AI_KEYS)
+        metron_before = _setting_values(ctx.config, _METRON_KEYS)
         try:
             persisted = ctx.config.apply_transaction(filtered)
         except Exception as e:
@@ -603,16 +605,21 @@ def update_config(ctx, key_values):
             return {"success": False, "error": CONFIG_PERSISTENCE_ERROR}
 
         runtime.current().config = ctx.config
-        rss_switched = bool(getattr(ctx.config, "ENABLE_RSS", False)) != rss_was_on
+        switched = [job_id for job_id, value in _job_switches(ctx.config).items() if value != switches_before[job_id]]
 
         if "LOG_LEVEL" in filtered:
             _apply_log_level_now(filtered["LOG_LEVEL"])
 
+        # Under the lock, so that a client is never made from half of another save.
+        if _setting_values(ctx.config, _AI_KEYS) != ai_before:
+            _apply_ai_settings(ctx)
+        if _setting_values(ctx.config, _METRON_KEYS) != metron_before:
+            _apply_metron_settings(ctx)
+
     if interval_changed:
         _reconfigure_schedulers(ctx)
 
-    if rss_switched:
-        _apply_rss_switch(ctx)
+    _apply_job_switches(ctx, switched)
 
     if any(k.startswith(_CONNECTION_KEY_PREFIXES) for k in filtered):
         recheck_connections(ctx)
@@ -621,6 +628,36 @@ def update_config(ctx, key_values):
         logger.warn("[CONFIG] %s" % notice)
 
     return {"success": True}
+
+
+_AI_KEYS = tuple(sorted(key for key in WRITABLE_CONFIG_KEYS if key.startswith("AI_")))
+_METRON_KEYS = ("USE_METRON_SEARCH", "METRON_USERNAME", "METRON_PASSWORD")
+
+
+def _setting_values(config, keys):
+    return [getattr(config, key, None) for key in keys]
+
+
+def _apply_ai_settings(ctx):
+    """Use the saved AI settings from the next request on. Never raises: the save is already done."""
+    try:
+        runtime.refresh_ai_clients(ctx)
+    except Exception as e:
+        logger.error("[CONFIG] Saved the AI settings but could not apply them until restart: %s" % type(e).__name__)
+
+
+def _apply_metron_settings(ctx):
+    """Use the saved Metron login and switch from the next request on. Never raises, for the same reason."""
+    from comicarr.app.metadata import metron
+    from comicarr.app.weekly import metron_source
+
+    try:
+        metron_source.forget_client()
+        # Switched off, the client stays for results that are still on screen. Searches read the switch.
+        if ctx.config.USE_METRON_SEARCH or ctx.metron_api is not None:
+            ctx.metron_api = metron.initialize_metron_api()
+    except Exception as e:
+        logger.error("[CONFIG] Saved the Metron settings but could not apply them until restart: %s" % type(e).__name__)
 
 
 def _apply_log_level_now(level):
@@ -888,8 +925,13 @@ def _job_may_run(ctx, job_id):
     return True
 
 
-def _apply_rss_switch(ctx):
-    """Start or pause the RSS job after a save changed ENABLE_RSS.
+def _job_switches(config):
+    """The value of each setting that turns a job off while it is empty, by job id."""
+    return {job_id: getattr(config, key, None) or None for job_id, key in job_history.SWITCHES.items()}
+
+
+def _apply_job_switches(ctx, job_ids):
+    """Run or pause the jobs whose switch a save changed. A start reads the switch only once.
 
     Never raises, for the same reason as _reconfigure_schedulers.
     """
@@ -897,16 +939,17 @@ def _apply_rss_switch(ctx):
     if scheduler is None:
         return
 
-    try:
-        job = scheduler.get_job("rss")
-        if job is None:
-            return
-        if not ctx.config.ENABLE_RSS:
-            scheduler.pause_job("rss")
-        elif _job_may_run(ctx, "rss"):
-            job.modify(next_run_time=datetime.datetime.now(datetime.timezone.utc))
-    except Exception as e:
-        logger.error("[SYSTEM] Could not switch the RSS job: %s" % e)
+    for job_id in job_ids:
+        try:
+            job = scheduler.get_job(job_id)
+            if job is None:
+                continue
+            if not getattr(ctx.config, job_history.SWITCHES[job_id], None):
+                job.pause()
+            elif _job_may_run(ctx, job_id) and job_id not in _INTERVAL_PARKED_JOBS:
+                job.modify(next_run_time=datetime.datetime.now(datetime.timezone.utc))
+        except Exception as e:
+            logger.error("[SYSTEM] Could not switch %s: %s" % (JOBS[job_id].name, e))
 
 
 def _reconfigure_schedulers(ctx):
@@ -947,7 +990,8 @@ def _reconfigure_schedulers(ctx):
             trigger = IntervalTrigger(minutes=minutes, timezone="UTC")
             pending = job.next_run_time
             if pending is None:
-                if job_id in _INTERVAL_PARKED_JOBS and _job_may_run(ctx, job_id):
+                # Only its interval or its empty setting pauses a job with a gate, perhaps at the start.
+                if (spec.gate_key or job_id in _INTERVAL_PARKED_JOBS) and _job_may_run(ctx, job_id):
                     job.modify(trigger=trigger, next_run_time=now + datetime.timedelta(minutes=minutes))
                     _INTERVAL_PARKED_JOBS.discard(job_id)
                 else:
@@ -1322,14 +1366,17 @@ def get_startup_diagnostics(ctx, include_acquisition=True):
 
     db_empty is computed live so it reflects the current library state rather
     than the boot-time snapshot — adding series via the normal flow flips it
-    without requiring a restart.
+    without requiring a restart. It also reads True while a Mylar3 import that a
+    stop cut off is unfinished, so that the wizard offers it again.
     """
     from sqlalchemy import func, select
+
+    from comicarr.app.system import migration
 
     try:
         with db.get_engine().connect() as conn:
             count = conn.execute(select(func.count()).select_from(comics)).scalar() or 0
-            db_empty = count == 0
+            db_empty = count == 0 or migration.import_was_interrupted()
     except Exception as e:
         logger.warn("[DIAGNOSTICS] Live db_empty check failed, falling back to startup flag: %s" % e)
         db_empty = ctx.db_empty
@@ -1369,7 +1416,7 @@ def preview_migration(ctx, path):
         return result
     error = result.get("error", "Invalid Mylar3 data path")
     refusal = {"success": False, "error": error}
-    code = _MIGRATION_PATH_CODES.get(error)
+    code = _MIGRATION_PATH_CODES.get(error) or migration.DATABASE_PROBLEM_CODES.get(error)
     if code:
         # The UI words these itself. Docker users usually have not mounted the
         # Mylar3 folder, so say whether the path was checked inside a
@@ -1517,6 +1564,22 @@ def get_migration_progress(ctx):
     }
 
 
+def _apply_imported_settings(config):
+    """Make the settings that an import brought work without a restart.
+
+    The import writes them as text. Until they are saved or read again the passwords
+    and keys stay encrypted in memory, SABnzbd or NZBGet stays unused and the ignored
+    words match every release, so the work that a resume starts would find nothing.
+    """
+    try:
+        applied = config.apply_transaction({})
+    except Exception as e:
+        logger.error("[MIGRATION] The imported settings need a restart: %s" % type(e).__name__)
+    else:
+        if not applied:
+            logger.error("[MIGRATION] The imported settings need a restart: they could not be saved")
+
+
 def mark_reconciliation_ready(ctx, *, actor, reason):
     """Explicitly lift the durable post-migration acquisition gate."""
     if not reason or not str(reason).strip():
@@ -1539,6 +1602,8 @@ def mark_reconciliation_ready(ctx, *, actor, reason):
         current = get_reconciliation_status(db.get_engine())
         if current["state"] == "migrating":
             return {"success": False, "error": "migration is still running", "status_code": 409}
+        if current["state"] != "ready":
+            _apply_imported_settings(ctx.config)
         reconciliation = set_reconciliation_state(
             "ready",
             "operator %s: %s" % (str(actor)[:80], str(reason)[:160]),

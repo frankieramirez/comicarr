@@ -41,6 +41,18 @@ function ApiTabHarness({
 }
 
 describe("ApiTab", () => {
+  it("does not offer to read ComicVine without dates", () => {
+    render(
+      <ApiTabHarness
+        config={{ comicvine_enabled: true }}
+        formData={{ comicvine_enabled: true, cv_only: false }}
+      />,
+    );
+
+    expect(screen.getByText("Verify SSL")).toBeTruthy();
+    expect(screen.queryByText("Comic Vine Only")).toBeNull();
+  });
+
   it("shows saved state for a redacted Metron password", () => {
     render(
       <ApiTabHarness

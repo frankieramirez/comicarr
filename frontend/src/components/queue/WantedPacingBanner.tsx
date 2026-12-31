@@ -3,21 +3,9 @@ import { Trans } from "@lingui/react/macro";
 import { Gauge, Search } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { approxDuration, untilLabel } from "@/lib/wantedPacing";
+import { approxDuration, everyLabel, untilLabel } from "@/lib/wantedPacing";
 import type { WantedPacing } from "@/types";
 import { formatNumber } from "@/lib/intl";
-
-function everyLabel(minutes: number): string {
-  if (minutes % 1440 === 0) {
-    const days = minutes / 1440;
-    return plural(days, { one: "every day", other: "every # days" });
-  }
-  if (minutes % 60 === 0) {
-    const hours = minutes / 60;
-    return plural(hours, { one: "every hour", other: "every # hours" });
-  }
-  return plural(minutes, { one: "every minute", other: "every # minutes" });
-}
 
 /**
  * "Auto-search is checking the backlog at 612 an hour" (v2 Wanted design).

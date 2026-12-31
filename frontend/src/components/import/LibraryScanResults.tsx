@@ -52,6 +52,11 @@ function folderKey(result: ScanResult): string {
   return result.folder ?? result.series_name;
 }
 
+/** The series of these folders. Two folders can have one series. */
+function idsOf(results: ScanResult[]): string[] {
+  return [...new Set(results.map((r) => r.match!.comicid))];
+}
+
 export default function LibraryScanResults({
   results: scanResults,
   scanId,
@@ -74,9 +79,7 @@ export default function LibraryScanResults({
   );
   const reconciledResults = results.filter((r) => r.reconciled);
   // A match that may be another series of the same name waits for the person.
-  const certainIds = matchedResults
-    .filter((r) => !r.match!.unsure)
-    .map((r) => r.match!.comicid);
+  const certainIds = idsOf(matchedResults.filter((r) => !r.match!.unsure));
   const [selectedIds, setSelectedIds] = useState<string[]>(certainIds);
 
   useEffect(() => {
@@ -119,8 +122,15 @@ export default function LibraryScanResults({
   };
 
   const selectAll = () => {
-    setSelectedIds(matchedResults.map((r) => r.match!.comicid));
+    setSelectedIds(idsOf(matchedResults));
   };
+
+  // "Select All" takes the guesses too.
+  const isGuess = (r: ScanResult) => r.match!.unsure && !chosen[folderKey(r)];
+  const settledIds = idsOf(matchedResults.filter((r) => !isGuess(r)));
+  const guesses = idsOf(matchedResults.filter(isGuess)).filter(
+    (id) => selectedIds.includes(id) && !settledIds.includes(id),
+  ).length;
 
   const deselectAll = () => {
     setSelectedIds([]);
@@ -174,6 +184,14 @@ export default function LibraryScanResults({
               {t`(${ph({ count: selectedIds.length })} selected)`}
             </span>
           )}
+          {guesses > 0 && (
+            <span className="ms-2 font-medium text-foreground">
+              {plural(guesses, {
+                one: "# of them is a guess. Check its year first.",
+                other: "# of them are guesses. Check their years first.",
+              })}
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <Button variant="ghost" size="sm" onClick={selectAll}>
@@ -198,6 +216,10 @@ export default function LibraryScanResults({
           const comicId = result.match?.comicid;
           const isSelected = comicId ? selectedIds.includes(comicId) : false;
           const isSelectable = result.matched && !!comicId;
+          const isShared =
+            isSelected &&
+            matchedResults.filter((r) => r.match!.comicid === comicId).length >
+              1;
 
           return (
             <div
@@ -278,6 +300,14 @@ export default function LibraryScanResults({
                         ))}
                       </select>
                     )}
+                  </div>
+                )}
+                {isShared && (
+                  <div className="text-sm text-foreground mt-0.5">
+                    <Trans>
+                      More than one folder is set to this series. Only one of
+                      them will be used.
+                    </Trans>
                   </div>
                 )}
                 {result.error && (

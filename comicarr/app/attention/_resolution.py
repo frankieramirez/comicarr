@@ -19,6 +19,7 @@ from comicarr.app.attention._policy import (
     ATTENTION_ACTIONS,
     STAGE_ACTIONS,
     TROUBLE_STAGES,
+    base_reason,
 )
 from comicarr.app.attention.contracts import (
     BATCH_CAP,
@@ -30,6 +31,7 @@ from comicarr.app.attention.contracts import (
 )
 from comicarr.app.core import logger, runtime
 from comicarr.app.downloads import journal
+from comicarr.app.downloads.release_evidence import is_comic_name
 
 
 class _RuntimeResolutionEffects:
@@ -63,6 +65,11 @@ class _RuntimeResolutionEffects:
                 % (removed, issue_id, provider)
             )
         return removed
+
+    def refuse_release(self, row):
+        from comicarr.app.downloads import grabs
+
+        grabs.refuse_release(row)
 
     def locate_job_folder(self, nzb_name):
         from comicarr.app.downloads import sab_reconcile
@@ -103,6 +110,7 @@ class _RuntimeResolutionEffects:
                 "journal_release_key": attempt_key,
                 "provider": item.get("provider"),
                 "attention_release_key": band_key,
+                "file_chosen": item.get("file_chosen") or False,
             }
         )
         return {
@@ -181,6 +189,21 @@ def _forgive_rejected_release(row, issue_id, effects):
             logger.warn("[ATTENTION] Could not clear the rejected release mark for %s: %s" % (issue_id, e))
 
 
+# The release came, and it was not the issue. The same one would not be either.
+DID_NOT_FIT = ("no_matching_issue", "download_unreadable")
+
+
+def _refuse_release(row, effects):
+    """Search again after a release that did not fit has to find another one."""
+    refuse = getattr(effects, "refuse_release", None)
+    if refuse is None or base_reason(row.get("fail_reason")) not in DID_NOT_FIT:
+        return
+    try:
+        refuse(row)
+    except Exception as e:
+        logger.warn("[ATTENTION] Could not put the release of %s aside: %s" % (row["release_key"], type(e).__name__))
+
+
 def _retry_or_search(row, key, *, action, actor, effects):
     issue_id = _issue_id(row)
     if not issue_id:
@@ -207,6 +230,8 @@ def _retry_or_search(row, key, *, action, actor, effects):
     resolved_type = wanted.get("entity_type") or entity_type
     if action == ACTION_RETRY and str(row.get("fail_reason") or "").startswith(SUBMISSION_REJECTED):
         _forgive_rejected_release(row, issue_id, effects)
+    if action == ACTION_SEARCH_AGAIN:
+        _refuse_release(row, effects)
     trigger = "band_retry" if action == ACTION_RETRY else "band_search_again"
     result = effects.search(issue_id, trigger, entity_type=resolved_type)
     if not result.get("success"):
@@ -272,6 +297,8 @@ def _import(row, key, *, source, effects):
             "oneoff": bool(payload.get("oneoff")),
             "provider": row.get("provider") or payload.get("provider"),
             "attention_release_key": key,
+            # A person who names a comic file says that it is this issue. A bulk import names none.
+            "file_chosen": is_comic_name(source.nzb_name),
         }
     )
     if not outcome.get("success"):

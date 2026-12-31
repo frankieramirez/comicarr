@@ -182,6 +182,9 @@ def emit_for_journal_stage(
                 reason_detail = redact_sensitive_text(str(detail))[:1000]
     elif stage == "snatched" and isinstance(payload, dict):
         reason_detail = payload.get("handoff_detail")
+    elif stage == "post_processed" and isinstance(payload, dict) and payload.get("download_kept"):
+        reason_code = "download_not_removed"
+        reason_detail = redact_sensitive_text(str(payload["download_kept"]))[:1000]
 
     return record_activity(
         activity,
@@ -374,8 +377,12 @@ def emit_tag_activity(
     reason_code=None,
     reason_detail=None,
     subject_level="issue",
+    label=None,
 ):
-    """Metatagger narrative — always ``tag.*``, never ``refresh`` (#430 §3.1)."""
+    """Metatagger narrative — always ``tag.*``, never ``refresh`` (#430 §3.1).
+
+    ``label`` names an issue the library does not know, such as a one-off.
+    """
     if subject_level == "series":
         if comicid in (None, ""):
             return None
@@ -401,7 +408,7 @@ def emit_tag_activity(
                 status,
                 "issue",
                 str(issueid),
-                str(issueid),
+                label or str(issueid),
                 reason_code=reason_code,
                 reason_detail=reason_detail,
                 parent_series_id=str(comicid) if comicid not in (None, "") else None,
@@ -447,6 +454,25 @@ def emit_search_cancelled(entity_type, entity_id, *, label=None, reason_code="ca
     )
 
 
+def emit_grab_failed(issueid, provider, *, reason_code, reason_detail=None):
+    """Narrate a release that a search found but could not take: ``grab.failed`` @ issue|annual."""
+    subject = _issue_subject(issueid)
+    if subject is None:
+        return None
+    subject_type, subject_id, subject_label, parent_series_id = subject
+    return record_activity(
+        "grab",
+        "failed",
+        subject_type,
+        subject_id,
+        subject_label,
+        reason_code=reason_code,
+        reason_detail=reason_detail,
+        provider=provider,
+        parent_series_id=parent_series_id,
+    )
+
+
 def emit_grab_cancelled_series(comicid, *, reason_code="pack_reversed", count=None):
     """Pack-reversal producer — ``grab.cancelled`` @ series (#430)."""
     if comicid in (None, ""):
@@ -471,6 +497,7 @@ __all__ = [
     "emit_arc_activity",
     "emit_for_journal_stage",
     "emit_grab_cancelled_series",
+    "emit_grab_failed",
     "emit_search_cancelled",
     "emit_run_completion",
     "emit_run_started",

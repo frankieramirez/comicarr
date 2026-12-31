@@ -26,10 +26,11 @@ from sqlalchemy import select, update
 from comicarr.app import attention
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
 from comicarr.app.core import db, runtime
-from comicarr.app.core.tables import comics, issues, metadata, nzblog, pipeline_journal
+from comicarr.app.core.tables import activity_events, comics, issues, metadata, nzblog, pipeline_journal
 from comicarr.app.downloads import (
     client_state,
     folder_monitor,
+    handoff,
     inflight_sweep,
     journal,
     left_behind,
@@ -37,6 +38,7 @@ from comicarr.app.downloads import (
     postprocess_pipeline,
     recovery,
 )
+from comicarr.app.search.health import build_route_readiness
 from comicarr.app.series import folder_rescan
 from tests.fakes import pipeline
 from tests.fakes import sabnzbd as sab_fake
@@ -501,6 +503,28 @@ def test_a_download_that_never_arrives_is_told_after_hours_and_forgotten_when_it
     assert sab.told() == []
 
 
+def test_a_missing_folder_stops_no_search_and_its_downloads_are_told(usenet):
+    """The search is let through on the promise that a person hears of what was not imported."""
+    config = runtime.current().config
+    config.SAB_DIRECTORY = config.NZBGET_DIRECTORY = None
+    config.NZB_DOWNLOADER = 0 if runtime.current().use_sabnzbd else 1
+    config.NEWZNAB, config.EXTRA_NEWZNABS = True, [["Indexer", "https://indexer.test", "1", "key", "", "1"]]
+    usenet.lands(usenet.grab(), RANDOM)
+    share = usenet.finished.rename(usenet.root / "share")
+
+    route = build_route_readiness(config)["nzb"]
+    assert (route["ready"], route["path_ready"]) == (True, False)
+    usenet.scan(12 * 7)
+    assert usenet.told() == ["done_signal_without_library_placement"]
+    assert attention.read().member_total == 1
+
+    share.rename(usenet.finished)
+    pipeline.write_download(usenet.finished / pipeline.FILENAME)
+    usenet.scan()
+    assert usenet.status() == "Downloaded"
+    assert usenet.told() == []
+
+
 def test_a_job_without_a_folder_of_its_own_is_only_that_file(sab):
     """With "comics*" as the category folder SABnzbd puts every job into one folder."""
     shared = sab.finished
@@ -519,3 +543,107 @@ def test_a_failure_here_does_not_stop_the_folder_monitor(sab, monkeypatch):
     sab.scan()
     assert sab.status() == "Downloaded"
     assert db.select_all(select(nzblog)) == []
+
+
+BETTER = "Absolute.Batman.001.2024.Better"
+
+
+def _stage():
+    return journal.read_one(pipeline.release_key())["stage"]
+
+
+def _imported_told():
+    events = db.select_all(select(activity_events).where(activity_events.c.activity == "import"))
+    return [event["status"] for event in events]
+
+
+def test_a_comic_that_is_wanted_again_is_grabbed_again(usenet):
+    """The indexer has one record per issue. The first grab must not hold it once its comic is here."""
+    [first] = usenet.lands(usenet.grab(), pipeline.FILENAME)
+    usenet.scan()
+    assert usenet.status() == "Downloaded"
+    assert _imported_told().count("succeeded") == 1
+
+    second = usenet.grab(BETTER)
+    assert _stage() == journal.SNATCHED
+    usenet.scan(2)
+    assert (usenet.status(), _stage()) == ("Snatched", journal.SNATCHED)
+    with pytest.raises(handoff.HandoffReservationError):
+        usenet.grab(BETTER)
+
+    usenet.lands(second, "Absolute Batman 001 (2024) (Better).cbz", name=BETTER)
+    usenet.scan()
+    assert (usenet.status(), _stage()) == ("Downloaded", journal.POST_PROCESSED)
+    assert not first.exists()
+
+
+def test_a_grab_that_is_still_on_its_way_holds_its_place(usenet):
+    """The comic came from somewhere else. A second grab from this indexer would make two."""
+    running = usenet.grab()
+    pipeline.write_download(usenet.finished / pipeline.FILENAME)
+    usenet.scan(3)
+    assert (usenet.status(), _stage()) == ("Downloaded", journal.SNATCHED)
+    with pytest.raises(handoff.HandoffReservationError):
+        usenet.grab(BETTER)
+
+    usenet.library.joinpath(pipeline.FILENAME).unlink()
+    usenet.lands(running, pipeline.FILENAME)
+    usenet.scan()
+    assert (usenet.status(), _stage()) == ("Downloaded", journal.POST_PROCESSED)
+
+
+@pytest.mark.parametrize("restart_after", ["import", "wish"])
+def test_a_restart_before_the_comic_is_wanted_again_changes_nothing(usenet, restart_after):
+    usenet.lands(usenet.grab(), pipeline.FILENAME)
+    usenet.scan()
+    if restart_after == "wish":
+        usenet.want(pipeline.ISSUE_ID)
+    usenet.restart()
+    usenet.sweep()
+    assert _imported_told().count("succeeded") == 1
+    usenet.grab(BETTER)
+    assert _stage() == journal.SNATCHED
+
+
+def test_a_client_that_is_not_there_right_after_the_import_is_asked_later(sab, monkeypatch):
+    sab.lands(sab.grab(), pipeline.FILENAME)
+    with monkeypatch.context() as patch:
+        patch.setattr(client_state, "ask", lambda *_args: 1 / 0)
+        sab.scan()
+        assert (sab.status(), _stage()) == ("Downloaded", journal.SNATCHED)
+    sab.scan(12)
+    assert _stage() == journal.POST_PROCESSED
+
+
+def test_a_grab_that_was_sent_again_while_the_client_answered_stays_open(sab, monkeypatch):
+    sab.lands(sab.grab(), pipeline.FILENAME)
+    ask = client_state.ask
+
+    def sent_again(*args):
+        states = ask(*args)
+        if sab.status() == "Downloaded":
+            with db.get_engine().begin() as conn:
+                conn.execute(
+                    update(pipeline_journal)
+                    .where(pipeline_journal.c.release_key == pipeline.release_key())
+                    .values(payload_json='{"route": "sabnzbd", "nzo_id": "SABnzbd_nzo_2"}')
+                )
+        return states
+
+    monkeypatch.setattr(client_state, "ask", sent_again)
+    sab.scan()
+    assert (sab.status(), _stage()) == ("Downloaded", journal.SNATCHED)
+
+
+def test_nothing_is_closed_while_completed_download_handling_or_maintenance_has_the_grab(sab, monkeypatch):
+    sab.lands(sab.grab(), pipeline.FILENAME)
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.current(), "nzb_pool", threading.current_thread())
+        sab.scan(2)
+        assert (sab.status(), _stage()) == ("Downloaded", journal.SNATCHED)
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.current(), "acquisition_workers_blocked", True)
+        sab.scan()
+        assert _stage() == journal.SNATCHED
+    sab.scan()
+    assert _stage() == journal.POST_PROCESSED

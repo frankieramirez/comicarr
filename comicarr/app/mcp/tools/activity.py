@@ -17,6 +17,7 @@ from pydantic import Field
 
 from comicarr.app import attention
 from comicarr.app.activity import service as activity_service
+from comicarr.app.common.dates import with_utc_offset
 from comicarr.app.mcp.contracts import (
     ActivityEvent,
     ActivityPage,
@@ -95,8 +96,8 @@ def _problem(group) -> AttentionProblem:
         reason=group.reason_phrase,
         stage=group.stage,
         count=group.member_count,
-        newest_at=_text(group.newest_updated_at),
-        oldest_at=_text(group.oldest_updated_at),
+        newest_at=with_utc_offset(_text(group.newest_updated_at)),
+        oldest_at=with_utc_offset(_text(group.oldest_updated_at)),
         actions=list(group.available_actions),
         items=[
             AttentionItem(
@@ -105,7 +106,7 @@ def _problem(group) -> AttentionProblem:
                 issue_label=member.issue_label,
                 stage=member.stage,
                 actions=list(member.available_actions),
-                updated_at=_text(member.updated_at),
+                updated_at=with_utc_offset(_text(member.updated_at)),
             )
             for member in group.members
         ],

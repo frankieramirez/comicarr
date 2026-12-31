@@ -58,35 +58,40 @@ POOL_FIELDS = (
 )
 
 
-def _initialize_ai_clients(ctx):
-    """Create one AI client bundle at the runtime lifecycle boundary.
+def refresh_ai_clients(ctx):
+    """Create one AI client bundle from the saved settings, at the start and after a change.
 
-    Consumers read this bundle from the runtime context.
+    Consumers read this bundle from the runtime context. A request that runs
+    keeps the client it started with. The breaker and the limiter stay when AI
+    is switched off, because such a request still reports to them, and what was
+    used today still counts after a change.
     """
     ai_config = ctx.config
-    if not ai_config or not getattr(ai_config, "AI_BASE_URL", None):
-        return
+    sync_client = async_client = None
+    if ai_config and getattr(ai_config, "AI_BASE_URL", None):
+        from comicarr.app.ai.client import create_ai_clients
 
-    from comicarr.app.ai.circuit_breaker import CircuitBreaker
-    from comicarr.app.ai.client import create_ai_clients
-    from comicarr.app.ai.rate_limiter import AIRateLimiter
-    from comicarr.app.core import logger
+        sync_client, async_client = create_ai_clients(ai_config)
 
-    sync_client, async_client = create_ai_clients(ai_config)
-    if not sync_client:
-        return
+    if sync_client:
+        from comicarr.app.ai.circuit_breaker import CircuitBreaker
+        from comicarr.app.ai.rate_limiter import AIRateLimiter
+        from comicarr.app.core import logger
+
+        rpm_limit = getattr(ai_config, "AI_RPM_LIMIT", 20)
+        daily_token_limit = getattr(ai_config, "AI_DAILY_TOKEN_LIMIT", 100000)
+        if ctx.ai_rate_limiter is None:
+            ctx.ai_rate_limiter = AIRateLimiter(rpm_limit=rpm_limit, daily_token_limit=daily_token_limit)
+        else:
+            ctx.ai_rate_limiter.update_limits(rpm_limit, daily_token_limit)
+        ctx.ai_circuit_breaker = CircuitBreaker(
+            threshold=getattr(ai_config, "AI_CIRCUIT_THRESHOLD", 5),
+            cooldown=getattr(ai_config, "AI_CIRCUIT_COOLDOWN", 300),
+        )
+        logger.info("[AI] Client initialized: %s" % getattr(ai_config, "AI_BASE_URL", ""))
 
     ctx.ai_client = sync_client
-    ctx.ai_async_client = async_client
-    ctx.ai_circuit_breaker = CircuitBreaker(
-        threshold=getattr(ai_config, "AI_CIRCUIT_THRESHOLD", 5),
-        cooldown=getattr(ai_config, "AI_CIRCUIT_COOLDOWN", 300),
-    )
-    ctx.ai_rate_limiter = AIRateLimiter(
-        rpm_limit=getattr(ai_config, "AI_RPM_LIMIT", 20),
-        daily_token_limit=getattr(ai_config, "AI_DAILY_TOKEN_LIMIT", 100000),
-    )
-    logger.info("[AI] Client initialized: %s" % getattr(ai_config, "AI_BASE_URL", ""))
+    ctx.ai_async_client, ctx.ai_model = async_client, getattr(ai_config, "AI_MODEL", None)
 
 
 def create_runtime():
@@ -115,7 +120,7 @@ def create_runtime():
         secure_dir = getattr(ctx.config, "SECURE_DIR", None)
         ctx.jwt_secure_dir = secure_dir
         ctx.jwt_secret_key = load_or_create_jwt_key(secure_dir) if secure_dir else os.urandom(32)
-        _initialize_ai_clients(ctx)
+        refresh_ai_clients(ctx)
         _runtime = ctx
         return ctx
 

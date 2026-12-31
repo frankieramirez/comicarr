@@ -18,6 +18,7 @@ import { AlertTriangle } from "lucide-react";
 import { StatusDot } from "@/components/ui/status-dot";
 import RelativeTime from "@/components/ui/RelativeTime";
 import { stageLabel, stageTone } from "./attentionStage";
+import { attentionReason } from "./sentences";
 import type { AttentionGroup } from "./types";
 
 /** One card row, so the feed below never moves further than this. */
@@ -55,7 +56,7 @@ function GroupCard({ group, href }: { group: AttentionGroup; href: string }) {
       </div>
 
       <div className="mt-auto line-clamp-2 text-[12px] text-foreground-2">
-        {group.reason_phrase}
+        {attentionReason(group)}
       </div>
     </Link>
   );

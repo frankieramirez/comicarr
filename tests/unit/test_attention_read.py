@@ -128,6 +128,7 @@ def test_canonical_get_serializes_the_attention_view(attention_db):
     from fastapi.testclient import TestClient
 
     from comicarr.app.attention.router import router
+    from comicarr.app.common.dates import with_utc_offset
     from comicarr.app.core.security import require_session
 
     with attention_db.begin() as conn:
@@ -140,6 +141,7 @@ def test_canonical_get_serializes_the_attention_view(attention_db):
     with TestClient(app) as client:
         response = client.get("/api/attention")
 
+    updated = with_utc_offset("2026-07-10 12:00:00")
     assert response.status_code == 200
     assert response.json() == {
         "results": [
@@ -150,8 +152,8 @@ def test_canonical_get_serializes_the_attention_view(attention_db):
                 "base_reason": "submission_rejected",
                 "reason_phrase": "the downloader rejected the submission",
                 "member_count": 1,
-                "newest_updated_at": "2026-07-10 12:00:00",
-                "oldest_updated_at": "2026-07-10 12:00:00",
+                "newest_updated_at": updated,
+                "oldest_updated_at": updated,
                 "members": [
                     {
                         "release_key": "actionable",
@@ -159,7 +161,7 @@ def test_canonical_get_serializes_the_attention_view(attention_db):
                         "issueid": "iss-1",
                         "stage": "failed",
                         "available_actions": ["retry", "stop_wanting"],
-                        "updated_date": "2026-07-10 12:00:00",
+                        "updated_date": updated,
                     }
                 ],
                 "stage": "failed",
@@ -179,7 +181,7 @@ def test_canonical_get_serializes_the_attention_view(attention_db):
                 "available_actions": ["retry", "stop_wanting"],
                 "series_count": 1,
                 "member_count": 1,
-                "newest_updated_at": "2026-07-10 12:00:00",
+                "newest_updated_at": updated,
                 "series": [
                     {
                         "group_key": "42|submission_rejected",

@@ -15,9 +15,11 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from comicarr.app.core import logger
 from comicarr.app.core.context import AppContext, get_context
 from comicarr.app.core.security import require_session
 from comicarr.app.system import service as system_service
+from comicarr.app.weekly import new_runs
 from comicarr.app.weekly import service as weekly_service
 
 router = APIRouter(prefix="/api/weekly", tags=["weekly"])
@@ -27,6 +29,10 @@ class AddFromWeekRequest(BaseModel):
     rowid: int
     want: bool = False
     folder: str | None = None
+
+
+class NewRunRequest(BaseModel):
+    key: str
 
 
 @router.get("", dependencies=[Depends(require_session)])
@@ -60,6 +66,34 @@ def add_from_week(body: AddFromWeekRequest, ctx: AppContext = Depends(get_contex
     if not result.get("success"):
         return JSONResponse(status_code=result.get("status", 500), content={"detail": result.get("error")})
     return result
+
+
+@router.get("/new-runs", dependencies=[Depends(require_session)])
+def get_new_runs(series: str | None = Query(None)):
+    """Return later runs of followed series that are not in the library, or those of one series."""
+    return new_runs.told(series)
+
+
+@router.post("/new-runs/add", dependencies=[Depends(require_session)])
+def add_new_run(body: NewRunRequest, ctx: AppContext = Depends(get_context)):
+    """Add one told run to the library, as the run it follows is kept."""
+    result = new_runs.add(ctx, body.key)
+    if not result.get("success"):
+        return JSONResponse(status_code=result.get("status", 500), content={"detail": result.get("error")})
+    return result
+
+
+@router.post("/new-runs/hide", dependencies=[Depends(require_session)])
+def hide_new_run(body: NewRunRequest):
+    """Do not tell about one run again."""
+    try:
+        found = new_runs.hide(body.key)
+    except OSError as e:
+        logger.error("[NEW-RUN] %s could not be hidden: %s" % (body.key, e))
+        return JSONResponse(status_code=500, content={"detail": "Could not save this. The log has the reason."})
+    if not found:
+        return JSONResponse(status_code=404, content={"detail": "That run is no longer on the pull list."})
+    return {"success": True}
 
 
 @router.post("/refresh", dependencies=[Depends(require_session)])

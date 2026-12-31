@@ -160,6 +160,20 @@ class TestGotifyNotify:
         assert gotify_metadata["issueid"] in click_url
 
     @responses.activate
+    def test_a_manga_chapter_has_no_comicvine_link(self, notifiers_module, mock_notifier_config, sample_image_base64):
+        responses.add(responses.POST, "https://gotify.example.com/message?token=test_gotify_token", json={"id": 1})
+
+        for issue_id in ("0a1b2c3d-1111-2222-3333-444455556666", None):
+            assert notifiers_module.GOTIFY().notify(
+                text="Comicarr",
+                attachment_text="Test notification",
+                imageFile=sample_image_base64,
+                metadata={"series": "Saga", "issue": "#1", "year": "2012", "issueid": issue_id},
+            )
+            extras = json.loads(responses.calls[-1].request.body)["extras"]
+            assert extras == {"client::display": {"contentType": "text/markdown"}}
+
+    @responses.activate
     def test_notify_module_appended(self, notifiers_module, mock_notifier_config):
         """Module name should be appended for logging."""
         responses.add(

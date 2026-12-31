@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { searchBlockers, searchPausedReason } from "@/lib/searchBlockers";
+import {
+  folderGap,
+  needsDownloadsFolder,
+  searchBlockers,
+  searchPausedReason,
+} from "@/lib/searchBlockers";
 import { UNCONFIGURED_SEARCH_HEALTH } from "../mocks/searchHealth";
 
 const keys = (health: Parameters<typeof searchBlockers>[0]) =>
@@ -76,5 +81,66 @@ describe("searchBlockers", () => {
         },
       }),
     ).toEqual([]);
+  });
+
+  const paused = (reason: string, run_id: string | null = null) => ({
+    ...UNCONFIGURED_SEARCH_HEALTH,
+    maintenance: { blocked: true, reason, run_id },
+  });
+
+  it.each([
+    "migration_reconciliation_pending_preview",
+    "migration_reconciliation_failed",
+  ])("puts the pause after an import first: %s", (reason) => {
+    const blockers = searchBlockers(paused(reason));
+    expect(blockers.map((b) => b.key)).toEqual(["paused", "indexer", "client"]);
+    expect(blockers[0].fix).toEqual({
+      label: "Review and resume",
+      to: "/settings?section=acquisition",
+    });
+  });
+
+  it("leaves a pause that ends by itself to the health band", () => {
+    expect(keys(paused("series repair", "repair-1"))).not.toContain("paused");
+    expect(keys(paused("migration_in_progress"))).not.toContain("paused");
+    expect(keys(paused("operator_maintenance"))).not.toContain("paused");
+  });
+});
+
+describe("needsDownloadsFolder", () => {
+  const needed = needsDownloadsFolder;
+  const on = (imports_finished: boolean | null) => ({
+    enabled: true,
+    imports_finished,
+  });
+
+  it("is needed until a client or direct downloads are set up", () => {
+    expect(needed(UNCONFIGURED_SEARCH_HEALTH)).toBe(true);
+    expect(needed(null)).toBe(true);
+    expect(needed({ routes: { ddl: { enabled: true } } })).toBe(false);
+  });
+
+  it("is not needed when Comicarr asks the client itself", () => {
+    expect(needed({ routes: { nzb: on(true) } })).toBe(false);
+    expect(needed({ routes: { nzb: on(true), torrent: on(false) } })).toBe(
+      true,
+    );
+    expect(needed({ routes: { nzb: on(null) } })).toBe(true);
+    // Direct downloads next to a client do not import what the client gets.
+    expect(
+      needed({ routes: { ddl: { enabled: true }, torrent: on(false) } }),
+    ).toBe(true);
+  });
+});
+
+describe("folderGap", () => {
+  it("speaks only when the server says that a download waits", () => {
+    expect(folderGap(null)).toBeNull();
+    expect(folderGap(UNCONFIGURED_SEARCH_HEALTH)).toBeNull();
+    expect(folderGap({ waits_for_folder: true })?.fix.to).toBe(
+      "/settings?section=clients",
+    );
+    // It stops no search.
+    expect(searchBlockers({ waits_for_folder: true })).toEqual([]);
   });
 });

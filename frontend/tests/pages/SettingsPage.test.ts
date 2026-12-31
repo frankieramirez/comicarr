@@ -41,13 +41,107 @@ describe("settings configuration", () => {
     const inbox = screen.getByLabelText("Import folder");
     expect(inbox.hasAttribute("readonly")).toBe(false);
     await user.type(inbox, "/data/imports");
+    await user.click(
+      screen.getByRole("radio", { name: "File them into the library" }),
+    );
     await user.click(screen.getByRole("button", { name: "Save Changes" }));
 
     await waitFor(() => expect(saved).not.toBeNull());
     expect(saved).toMatchObject({
       destination_dir: "/data/comics",
       import_dir: "/data/imports",
+      imp_move: true,
     });
+  });
+
+  it("makes the browser ask before unsaved settings are lost", async () => {
+    server.use(
+      http.get("/api/config", () => HttpResponse.json({ rename_files: true })),
+    );
+    const leaves = () =>
+      window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    render(createElement(SettingsPage), {
+      route: "/settings?section=media",
+      useMemoryRouter: true,
+    });
+
+    const rename = await screen.findByRole("checkbox", {
+      name: /^Rename downloaded files\b/,
+    });
+    await waitFor(() =>
+      expect((rename as HTMLInputElement).checked).toBe(true),
+    );
+    expect(leaves()).toBe(true);
+    await userEvent.click(rename);
+    expect(leaves()).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(leaves()).toBe(true);
+  });
+
+  it("asks what happens to the files when an import folder is set for the first time", async () => {
+    let saved: unknown = null;
+    server.use(
+      http.get("/api/config", () =>
+        HttpResponse.json({ comic_dir: "/comics", imp_move: false }),
+      ),
+      http.put("/api/config", async ({ request }) => {
+        saved = await request.json();
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    const user = userEvent.setup();
+    render(createElement(SettingsPage), {
+      route: "/settings?section=media",
+      useMemoryRouter: true,
+    });
+    const inbox = await screen.findByLabelText("Import folder");
+    expect(screen.queryByRole("radio")).toBeNull();
+    await user.type(inbox, "/data/imports");
+    const [file, leave] = screen.getAllByRole("radio") as HTMLInputElement[];
+    expect([file.checked, leave.checked]).toEqual([false, false]);
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    const group = screen.getByRole("group", {
+      name: "When a file matches a series in your library",
+    });
+    await waitFor(() =>
+      expect(group.textContent).toContain(
+        "Choose what happens to the files in the import folder.",
+      ),
+    );
+    expect(saved).toBeNull();
+
+    await user.click(leave);
+    expect(leave.checked).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => expect(saved).toEqual({ import_dir: "/data/imports" }));
+  });
+
+  it("asks nothing when an import folder is already set, and shows what it does", async () => {
+    let saved: unknown = null;
+    server.use(
+      http.get("/api/config", () =>
+        HttpResponse.json({ import_dir: "/imports", imp_move: false }),
+      ),
+      http.put("/api/config", async ({ request }) => {
+        saved = await request.json();
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    const user = userEvent.setup();
+    render(createElement(SettingsPage), {
+      route: "/settings?section=media",
+      useMemoryRouter: true,
+    });
+    const leave = await screen.findByRole("radio", {
+      name: "Leave them in the import folder",
+    });
+    expect((leave as HTMLInputElement).checked).toBe(true);
+    await user.type(screen.getByLabelText("Import folder"), "2");
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => expect(saved).toEqual({ import_dir: "/imports2" }));
   });
 
   it("turns off renaming of downloaded files from Folders and naming", async () => {
@@ -370,6 +464,7 @@ describe("settings configuration", () => {
         nzb_downloader: 3,
         torrent_downloader: 5,
         enable_torrents: true,
+        enable_torrent_search: true,
       }),
     );
   });
