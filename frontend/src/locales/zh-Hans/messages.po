@@ -2770,6 +2770,10 @@ msgstr "Comicarr API 密钥"
 msgid "Comicarr asks providers in this order and stops at the first good match. The new order applies from the next search, including issues already on your Wanted list. A series with its own provider order keeps using it."
 msgstr "Comicarr 按此顺序询问提供方，并在第一个合适的匹配处停止。新顺序从下一次搜索开始生效，包括已在待获取列表中的期刊。有自己提供方顺序的系列会继续使用该顺序。"
 
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Comicarr asks your torrent indexers for wanted issues and sends what it finds to this client."
+msgstr "Comicarr 会在你的种子索引器中查找期待获取的刊物，并把找到的内容发送到此客户端。"
+
 #: src/components/settings/SupportBundleSection.tsx
 #: src/lib/supportBundle.ts
 msgid "Comicarr blocked the request. Refresh the page before trying again."
@@ -3920,7 +3924,9 @@ msgstr "启用 Slack"
 msgid "Enable Telegram"
 msgstr "启用 Telegram"
 
+#: src/components/settings/DownloadClientsTab.tsx
 #: src/components/settings/ProwlarrSettings.tsx
+#: src/components/settings/SearchTab.tsx
 msgid "Enable torrent search"
 msgstr "启用种子搜索"
 
@@ -10122,6 +10128,23 @@ msgstr "种子监视器在处理此下载时遇到意外错误"
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Torrent results come from a provider named Prowlarr. You can remove the separate Torznab indexers you copied from it."
 msgstr "种子结果来自名为 Prowlarr 的提供方。你可以移除从中复制的单独 Torznab 索引器。"
+
+#: src/lib/healthBand.ts
+msgid "Torrent search is off, so your torrent indexers are not searched"
+msgstr "种子搜索已关闭，因此不会搜索你的种子索引器"
+
+#: src/components/settings/DownloadClientsTab.tsx
+#: src/components/settings/SearchTab.tsx
+msgid "Torrent search is off, so your torrent indexers are not searched."
+msgstr "种子搜索已关闭，因此不会搜索你的种子索引器。"
+
+#: src/components/settings/SearchTab.tsx
+msgid "Torrent search is off. Add a torrent client under Download clients to turn it on."
+msgstr "种子搜索已关闭。请在“下载客户端”中添加种子客户端以启用。"
+
+#: src/components/settings/SearchTab.tsx
+msgid "Torrent search turns on when you save the changes on this page."
+msgstr "保存此页面的更改后，种子搜索将启用。"
 
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Torznab category IDs, comma-separated. Use the IDs your indexer documents for comics."

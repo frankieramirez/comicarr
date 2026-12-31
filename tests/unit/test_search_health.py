@@ -169,6 +169,38 @@ def test_disabled_torrent_handoff_is_not_reported_as_executable(tmp_path):
     assert routes["torrent"]["executable_provider_count"] == 0
 
 
+_PROWLARR_ONLY = {
+    "ENABLE_TORZNAB": False,
+    "ENABLE_PROWLARR": True,
+    "PROWLARR_HOST": "http://prowlarr.test:9696",
+    "PROWLARR_APIKEY": "key",
+}
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({}, True),
+        ({"ENABLE_TORRENT_SEARCH": True}, False),
+        # Without a torrent client nobody expects torrents.
+        ({"ENABLE_TORRENTS": False}, False),
+        ({"ENABLE_TORZNAB": False}, False),
+        ({"EXTRA_TORZNABS": [["Torrent", "https://torrent.test", "1", "key", "", "0"]]}, False),
+        (_PROWLARR_ONLY, True),
+        # Asking Prowlarr for its Usenet side only is a choice.
+        ({**_PROWLARR_ONLY, "PROWLARR_USENET": True}, False),
+    ],
+)
+def test_torrent_route_says_when_its_indexers_are_never_asked(tmp_path, overrides, expected):
+    routes = health.build_route_readiness(_config(tmp_path, **{"ENABLE_TORRENT_SEARCH": False, **overrides}))
+
+    assert {route: row["search_off"] for route, row in routes.items()} == {
+        "ddl": False,
+        "nzb": False,
+        "torrent": expected,
+    }
+
+
 def test_watchfolder_is_never_reported_viable(tmp_path):
     """A watch folder hands the torrent off with no client-side identity to
     poll, so a restart cannot correlate it with anything."""

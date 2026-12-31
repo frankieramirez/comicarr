@@ -2,6 +2,8 @@ import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { useEffect, useState, type ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
 import { useProviderConfig } from "@/hooks/useConfig";
 import type { ProviderConfigResponse } from "@/types";
 import { SettingGroup } from "./SettingGroup";
@@ -63,10 +65,47 @@ function ProviderQueryStatus({
   return children;
 }
 
+/**
+ * Said above the torrent indexers, whose own switches and Test buttons say
+ * nothing about it. The switch belongs to the page form, not to the indexer
+ * list, so the notice stays until the page is saved.
+ */
+function TorrentSearchOff({
+  hasClient,
+  chosen,
+  onTurnOn,
+}: {
+  hasClient: boolean;
+  chosen: boolean;
+  onTurnOn: () => void;
+}) {
+  return (
+    <Callout
+      tone="warning"
+      className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 text-xs"
+    >
+      <span>
+        {chosen
+          ? t`Torrent search turns on when you save the changes on this page.`
+          : hasClient
+            ? t`Torrent search is off, so your torrent indexers are not searched.`
+            : t`Torrent search is off. Add a torrent client under Download clients to turn it on.`}
+      </span>
+      {hasClient && !chosen && (
+        <Button type="button" variant="outline" size="sm" onClick={onTurnOn}>
+          <Trans>Enable torrent search</Trans>
+        </Button>
+      )}
+    </Callout>
+  );
+}
+
 function SearchProviderSettings({
   onDirtyChange,
+  torrentSearchOff,
 }: {
   onDirtyChange?: (dirty: boolean) => void;
+  torrentSearchOff: ReactNode;
 }) {
   const providerQuery = useProviderConfig();
   const [newznabDirty, setNewznabDirty] = useState(false);
@@ -112,6 +151,9 @@ function SearchProviderSettings({
         title={t`Torrent indexers`}
         description={t`Configure the Torznab-compatible sources Comicarr searches before handing a torrent to your download client.`}
       >
+        {torznab.enabled &&
+          torznab.providers.some((provider) => provider.enabled) &&
+          torrentSearchOff}
         <ProviderQueryStatus
           isLoading={providerQuery.isLoading}
           error={queryError}
@@ -160,7 +202,18 @@ export function SearchTab({
 
       {/* Where results come from goes first: new users missed the indexer
           list below the pacing knobs (#1505). */}
-      <SearchProviderSettings onDirtyChange={onProviderDirtyChange} />
+      <SearchProviderSettings
+        onDirtyChange={onProviderDirtyChange}
+        torrentSearchOff={
+          config.enable_torrent_search ? null : (
+            <TorrentSearchOff
+              hasClient={Boolean(formData.enable_torrents)}
+              chosen={Boolean(formData.enable_torrent_search)}
+              onTurnOn={() => onChange("enable_torrent_search", true)}
+            />
+          )
+        }
+      />
 
       <SettingGroup
         title={t`Search pace`}

@@ -2769,6 +2769,10 @@ msgstr "Comicarr API Key"
 msgid "Comicarr asks providers in this order and stops at the first good match. The new order applies from the next search, including issues already on your Wanted list. A series with its own provider order keeps using it."
 msgstr "Comicarr asks providers in this order and stops at the first good match. The new order applies from the next search, including issues already on your Wanted list. A series with its own provider order keeps using it."
 
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Comicarr asks your torrent indexers for wanted issues and sends what it finds to this client."
+msgstr "Comicarr asks your torrent indexers for wanted issues and sends what it finds to this client."
+
 #: src/components/settings/SupportBundleSection.tsx
 #: src/lib/supportBundle.ts
 msgid "Comicarr blocked the request. Refresh the page before trying again."
@@ -3919,7 +3923,9 @@ msgstr "Enable Slack"
 msgid "Enable Telegram"
 msgstr "Enable Telegram"
 
+#: src/components/settings/DownloadClientsTab.tsx
 #: src/components/settings/ProwlarrSettings.tsx
+#: src/components/settings/SearchTab.tsx
 msgid "Enable torrent search"
 msgstr "Enable torrent search"
 
@@ -10121,6 +10127,23 @@ msgstr "torrent monitor hit an unexpected error on this download"
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Torrent results come from a provider named Prowlarr. You can remove the separate Torznab indexers you copied from it."
 msgstr "Torrent results come from a provider named Prowlarr. You can remove the separate Torznab indexers you copied from it."
+
+#: src/lib/healthBand.ts
+msgid "Torrent search is off, so your torrent indexers are not searched"
+msgstr "Torrent search is off, so your torrent indexers are not searched"
+
+#: src/components/settings/DownloadClientsTab.tsx
+#: src/components/settings/SearchTab.tsx
+msgid "Torrent search is off, so your torrent indexers are not searched."
+msgstr "Torrent search is off, so your torrent indexers are not searched."
+
+#: src/components/settings/SearchTab.tsx
+msgid "Torrent search is off. Add a torrent client under Download clients to turn it on."
+msgstr "Torrent search is off. Add a torrent client under Download clients to turn it on."
+
+#: src/components/settings/SearchTab.tsx
+msgid "Torrent search turns on when you save the changes on this page."
+msgstr "Torrent search turns on when you save the changes on this page."
 
 #: src/components/settings/SearchProviderEditor.tsx
 msgid "Torznab category IDs, comma-separated. Use the IDs your indexer documents for comics."
