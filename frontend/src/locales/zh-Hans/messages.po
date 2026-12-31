@@ -3500,6 +3500,10 @@ msgid "Direct downloads"
 msgstr "直接下载"
 
 #: src/pages/ActivityPage.tsx
+msgid "Direct downloads are off. Turn them on in Settings to try this download again."
+msgstr "直接下载已关闭。请在“设置”中开启后再重试此下载。"
+
+#: src/pages/ActivityPage.tsx
 msgid "Direct downloads, live"
 msgstr "直接下载，实时"
 

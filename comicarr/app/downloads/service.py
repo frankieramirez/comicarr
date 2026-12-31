@@ -431,6 +431,13 @@ def requeue_ddl_item(item_id):
             "error": "DDL item status %s cannot be requeued" % status,
             "validation_error": True,
         }
+    if getattr(runtime.current().config, "ENABLE_DDL", None) is False:
+        # The worker would put it away and want its issues again instead.
+        return {
+            "success": False,
+            "error": "Direct downloads are off. Turn them on in Settings to try this download again.",
+            "code": "direct_downloads_off",
+        }
 
     try:
         command = DDLCommand.from_mapping(item)

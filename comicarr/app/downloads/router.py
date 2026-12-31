@@ -150,6 +150,8 @@ def requeue_ddl_item(item_id: str):
     """Requeue a failed DDL download."""
     result = dl_service.requeue_ddl_item(item_id)
     if not result["success"]:
+        if result.get("code"):
+            return JSONResponse(status_code=409, content={"detail": result["error"], "code": result["code"]})
         if result.get("not_found"):
             status_code = 404
         elif result.get("validation_error"):

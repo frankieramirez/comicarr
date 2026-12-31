@@ -280,3 +280,21 @@ def test_getcomics_is_asked_last_unless_somebody_chose_otherwise():
     assert _order("0, DDL(GetComics), 1, one, 2, two") == ["DDL(GetComics)", "one", "two"]
     assert _order("0, one, 1, two") == ["one", "two", "DDL(GetComics)"]
     assert _order(None) == ["one", "two", "DDL(GetComics)"]
+
+
+def test_retry_while_they_are_off_says_so_and_keeps_the_failed_download(world):
+    from comicarr.app.downloads.router import requeue_ddl_item
+
+    _grabbed(1)
+    _set(ddl_info, status="Failed")
+    _switch(False)
+
+    answer = requeue_ddl_item("d1")
+
+    assert (answer.status_code, json.loads(answer.body)["code"]) == (409, "direct_downloads_off")
+    world.work_on()
+    assert _all(ddl_info.c.status) == ["Failed"]
+    assert _all(issues.c.Status) == ["Snatched"]
+
+    _switch(True)
+    assert requeue_ddl_item("d1")["success"]
