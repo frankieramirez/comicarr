@@ -1,10 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { focusManager, QueryClient } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "../test-utils";
+import { act, fireEvent, render, screen, waitFor, within } from "../test-utils";
 import { Link } from "react-router-dom";
+import {
+  acceptSeriesAdd,
+  refuseSeriesAdd,
+  SEEN_MS,
+  settleSeriesAdd,
+  startSeriesAdd,
+} from "@/lib/seriesAdds";
 import SearchPage from "@/pages/SearchPage";
 import { http, HttpResponse } from "msw";
+import { addEvent } from "../addEvent";
 import { server } from "../mocks/server";
 
 const SEARCH_VIEW_KEY = "comicarr-search-view";
@@ -86,9 +94,9 @@ describe("SearchPage result views", () => {
     expect(
       screen.getByRole("button", { name: "Add Amazing Spider-Man" }),
     ).toBeTruthy();
-    // A series already in the library keeps its added state on the card.
+    // A series already in the library links to it on the card too.
     expect(
-      screen.getByRole("button", { name: "Spider-Man: Miles Morales added" }),
+      screen.getByRole("link", { name: "Open Spider-Man: Miles Morales" }),
     ).toBeTruthy();
     expect(localStorage.getItem(SEARCH_VIEW_KEY)).toBe("grid");
   });
@@ -496,6 +504,81 @@ describe("SearchPage sorting by year or issue count", () => {
     expect(screen.queryByRole("button", { name: /Show them/ })).toBeNull();
     expect(screen.queryByText(/In library/i)).toBeNull();
   });
+
+  it("keeps a running add when the list is updated", async () => {
+    const { answer } = answers();
+    server.use(
+      http.post("/api/search/add", () =>
+        HttpResponse.json({ success: true, comicid: "5Alpha" }),
+      ),
+    );
+    render(<SearchPage />, { useMemoryRouter: true, route });
+    await answer(reading(20, ["Beta", "Alpha"]));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Add Alpha" }),
+    );
+    await answer(whole(["Alpha", "Gamma"]));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Show them in order" }),
+    );
+    expect(shown()).toEqual(["Alpha", "Gamma"]);
+    expect(screen.getByRole("button", { name: "Adding Alpha" })).toBeTruthy();
+    act(() => {
+      settleSeriesAdd(addEvent("5Alpha", "succeeded"));
+    });
+    expect(screen.getByRole("link", { name: "Open Alpha" })).toBeTruthy();
+  });
+
+  it("shows what the server says about a failed add on the next visit", async () => {
+    const { answer } = answers();
+    const listed = whole(["Alpha"]);
+    listed.results = listed.results.map((row) => ({
+      ...row,
+      in_library: true,
+    }));
+    // It failed after the page was left.
+    refuseSeriesAdd("5Alpha", startSeriesAdd("5Alpha", "Alpha"));
+    render(<SearchPage />, { useMemoryRouter: true, route });
+    await answer(listed);
+    expect(
+      await screen.findByRole("link", { name: "Open Alpha" }),
+    ).toBeTruthy();
+  });
+
+  it.each([
+    ["was deleted elsewhere", SEEN_MS, "missing", "Add Alpha"],
+    ["is there after all", SEEN_MS, "added", "Open Alpha"],
+    ["was only just added", SEEN_MS - 1, "missing", "Open Alpha"],
+  ])(
+    "looks up a series the search misses in the library: it %s",
+    async (_, later, status, name) => {
+      const urls: string[] = [];
+      server.use(
+        http.get("/api/series/:id/add-status", ({ request }) => {
+          urls.push(new URL(request.url).pathname);
+          return HttpResponse.json({
+            status: urls.length > 1 ? status : "added",
+          });
+        }),
+      );
+      const { answer } = answers();
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+      // A Metron result has another ID in the library.
+      const attempt = startSeriesAdd("5Alpha", "Alpha");
+      await acceptSeriesAdd("5Alpha", attempt, "77");
+      settleSeriesAdd(addEvent("77", "succeeded"));
+      clock.mockReturnValue(now + later);
+      render(<SearchPage />, { useMemoryRouter: true, route });
+      await answer(whole(["Alpha"]));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(screen.getByLabelText(name)).toBeTruthy();
+      expect(urls).toEqual(
+        Array(later < SEEN_MS ? 1 : 2).fill("/api/series/77/add-status"),
+      );
+      clock.mockRestore();
+    },
+  );
 
   it("forgets the kept rows when another sort is chosen", async () => {
     const { answer } = answers();

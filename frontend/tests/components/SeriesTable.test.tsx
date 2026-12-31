@@ -343,7 +343,12 @@ describe("SeriesTable", () => {
     let deleted = 1;
     server.use(
       http.post("*/api/series/bulk-delete", () =>
-        HttpResponse.json({ success: deleted > 0, deleted, total: 2 }),
+        HttpResponse.json({
+          success: deleted > 0,
+          deleted,
+          total: 2,
+          results: ["1", "2"].map((id, i) => ({ id, success: i < deleted })),
+        }),
       ),
     );
     render(

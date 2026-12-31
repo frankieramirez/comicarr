@@ -96,7 +96,7 @@ class ConfigKey:
 DEFAULT_IGNORED_SEARCH_WORDS = (".exe", ".iso", "pdf-xpost", "pdf", "ebook")
 
 _KEYS: tuple[ConfigKey, ...] = (
-    ConfigKey("CONFIG_VERSION", int, "General", 20),
+    ConfigKey("CONFIG_VERSION", int, "General", 21),
     ConfigKey("MINIMAL_INI", bool, "General", False),
     ConfigKey("CACHE_DIR", str, "General", None, readable=True),
     ConfigKey("REFRESH_CACHE", int, "General", 7),

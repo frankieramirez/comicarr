@@ -28,7 +28,7 @@ import time
 from sqlalchemy import or_, select
 
 from comicarr.app.core import db, logger, runtime
-from comicarr.app.core.tables import issues, pipeline_journal
+from comicarr.app.core.tables import annuals, issues, pipeline_journal
 from comicarr.app.downloads import client_state, folder_watch, journal
 from comicarr.app.downloads.failed import (
     FAIL_REASON_TORRENT_ERROR,
@@ -61,6 +61,8 @@ _NOT_IMPORTED = (
     "no_matching_issue",
     "download_unreadable",
     "done_signal_without_library_placement",
+    # A restart found that the client had forgotten the download.
+    "invalid_recovered_postprocess_command",
     "route_not_restart_safe",
     # A disk that was full, or a share that was gone, for too long.
     "recovery_attempts_exhausted",
@@ -151,7 +153,7 @@ class LeftBehind:
             grabs, _hands_off = folder_watch.outstanding(ctx, within=_WITHIN)
             for grab in self._stopped.keys() & set(grabs):
                 _tell(journal.read_one(grab.release_key), self._stopped[grab])
-        _close_arrived()
+        close_arrived()
         self._close_imported()
 
     def _close_imported(self):
@@ -343,7 +345,7 @@ def _is_monitored(folder, is_comic):
     return any(folder.startswith(os.path.join(root, "")) or (is_comic and folder == root) for root in roots)
 
 
-def _close_arrived():
+def close_arrived():
     """Take a download out of Needs you when its issue is in the library after all, as a restart does."""
     from comicarr.app.downloads import recovery
 
@@ -358,8 +360,13 @@ def _close_arrived():
     if not told:
         return
     ids = {str(entry["issueid"]) for entry in told if entry["issueid"]}
-    arrived = db.select_all(select(issues.c.IssueID).where(issues.c.IssueID.in_(ids), issues.c.Status == "Downloaded"))
-    arrived = {str(issue["IssueID"]) for issue in arrived}
+    arrived = {
+        str(found["IssueID"])
+        for table in (issues, annuals)
+        for found in db.select_all(
+            select(table.c.IssueID).where(table.c.IssueID.in_(ids), table.c.Status == "Downloaded")
+        )
+    }
     for entry in told:
         if str(entry["issueid"]) in arrived:
             recovery.close_fulfilled_band_row(entry)

@@ -131,7 +131,7 @@ def test_every_failure_is_narrated_once_and_the_rest_continue(ctx, adds):
     def fetch_failed():
         db.upsert("comics", {"ComicName": "Fetch failed, try refreshing. (5)"}, {"ComicID": "5"})
         comic_add.emit_add_activity("failed", "5", reason_detail="told")
-        return {"status": "incomplete"}
+        return {"status": "incomplete", "reported": True}
 
     adds.answers.update(
         {"1": RuntimeError("boom"), "2": {"status": "incomplete"}, "3": None, "4": told("4"), "5": fetch_failed}
@@ -287,7 +287,7 @@ def test_an_add_whose_outcome_can_never_be_recorded_is_not_repeated_forever(ctx,
 def test_status_counts_each_series_once_and_names_the_failures(ctx, adds):
     def fetch_failed():
         db.upsert("comics", {"ComicName": "Fetch failed, try refreshing. (2)"}, {"ComicID": "2"})
-        return {"status": "incomplete"}
+        return {"status": "incomplete", "reported": True}
 
     adds.answers.update({"1": RuntimeError("boom"), "2": fetch_failed, "3": None})
     series_add.queue_library_import(_series("1", "2", "3", "4"))

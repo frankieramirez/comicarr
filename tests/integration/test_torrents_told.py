@@ -14,15 +14,16 @@ reads the answers is real. So are the folders and the database.
 """
 
 import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import insert, select, update
 
 from comicarr.app import attention
 from comicarr.app.core import db, runtime
-from comicarr.app.core.tables import issues, pipeline_journal
-from comicarr.app.downloads import folder_monitor, journal, recovery
+from comicarr.app.core.tables import annuals, comics, issues, pipeline_journal
+from comicarr.app.downloads import folder_monitor, inflight_sweep, journal, recovery
 from comicarr.app.downloads.torrent.clients import rtorrent, utorrent
 from comicarr.app.search import health
 from tests.fakes import pipeline
@@ -416,6 +417,59 @@ def test_a_grab_in_a_watch_folder_is_shown_only_when_it_did_not_come_back(tmp_pa
     pipeline.write_download(setup.finished / READABLE)
     setup.scan()
     assert setup.status() == "Downloaded"
+    assert attention.read().member_total == 0
+    db.shutdown_engine()
+
+
+def test_a_grab_in_a_watch_folder_leaves_needs_you_when_a_rescan_finds_its_comic(tmp_path, monkeypatch):
+    """Without a completed downloads folder the person's own tool files the comic, and no scan runs."""
+    setup = _setup(None, tmp_path, monkeypatch)
+    setup.want(pipeline.ISSUE_ID)
+    pipeline._hand_off("blackhole", lambda: {"status": True, "hash": None}, pipeline.RELEASE)
+    with db.get_engine().begin() as conn:
+        conn.execute(update(pipeline_journal).values(updated_date=_hours_ago(25)))
+    inflight_sweep.sweep()
+    assert attention.read().member_total == 1
+
+    folder = db.select_one(select(comics.c.ComicLocation))["ComicLocation"]
+    pipeline.write_download(Path(folder) / READABLE)
+    with db.get_engine().begin() as conn:
+        found = update(issues).where(issues.c.IssueID == pipeline.ISSUE_ID)
+        conn.execute(found.values(Status="Downloaded", Location=READABLE))
+    inflight_sweep.sweep()
+    assert attention.read().member_total == 0
+    db.shutdown_engine()
+
+
+def test_an_annual_in_a_watch_folder_leaves_needs_you_when_it_is_imported(tmp_path, monkeypatch):
+    setup = _setup(None, tmp_path, monkeypatch)
+    runtime.current().config.ANNUALS_ON = True
+    series = db.select_one(select(comics))
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            insert(annuals).values(
+                ComicID=series["ComicID"],
+                ComicName=series["ComicName"],
+                ReleaseComicID="999",
+                ReleaseComicName=series["ComicName"] + " Annual",
+                IssueID="A77",
+                Issue_Number="1",
+                Int_IssueNumber=1000,
+                IssueDate="2024-12-01",
+                ReleaseDate="2024-12-01",
+                Status="Snatched",
+                Deleted=0,
+            )
+        )
+    name = "Absolute.Batman.Annual.001.2024.Digital"
+    pipeline._hand_off("blackhole", lambda: {"status": True, "hash": None}, name, issueid="A77")
+    with db.get_engine().begin() as conn:
+        conn.execute(update(pipeline_journal).values(updated_date=_hours_ago(25)))
+    assert attention.read().member_total == 1
+
+    pipeline.write_download(setup.finished / "Absolute Batman Annual 001 (2024).cbz")
+    setup.scan(3)
+    assert db.select_one(select(annuals.c.Status))["Status"] == "Downloaded"
     assert attention.read().member_total == 0
     db.shutdown_engine()
 

@@ -9,6 +9,7 @@
 
 """Refuse adding the same manga from both MangaDex and MyAnimeList."""
 
+import queue
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -21,6 +22,7 @@ from comicarr.app.manga import add as manga_add
 from comicarr.app.manga.duplicates import find_existing_manga_series
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.search.service import add_manga
+from comicarr.app.series import add_workers
 from comicarr.app.series import service as series_service
 from comicarr.app.series.service import listLibrary
 
@@ -344,3 +346,18 @@ def test_mal_add_does_not_refuse_a_fuzzy_mangadex_title_match(manga_db, monkeypa
     assert result["comicid"] == "mal-" + MAL_ID
     assert _row(manga_db, "mal-" + MAL_ID) is not None
     assert _row(manga_db, "md-" + fuzzy_uuid) is not None
+
+
+@pytest.mark.parametrize(("comic_id", "provider"), [("md-" + MD_UUID, "mangadex"), ("mal-" + MAL_ID, "myanimelist")])
+def test_mass_add_worker_reports_a_failed_manga_fetch_once(manga_db, monkeypatch, comic_id, provider):
+    monkeypatch.setattr("comicarr.app.manga.%s.get_manga_details" % provider, lambda *a, **k: None)
+    monkeypatch.setattr(add_workers.time, "sleep", lambda seconds: None)
+    add_queue = queue.Queue()
+    add_queue.put({"comicid": comic_id, "comicname": None, "seriesyear": None})
+    add_queue.put("exit")
+
+    with patch("comicarr.app.activity.producers.emit_series_activity") as emit:
+        add_workers.run_mass_add_queue(add_queue, queue.Queue())
+
+    emit.assert_called_once()
+    assert emit.call_args.args == ("add", "failed", comic_id)
