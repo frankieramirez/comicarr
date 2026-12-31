@@ -29,6 +29,13 @@ export default function ImportSourcesStrip() {
         state={inbox ? t`Watching` : t`Not set`}
         live={Boolean(inbox)}
         paths={inbox ? [inbox] : []}
+        note={
+          !inbox
+            ? undefined
+            : config?.imp_move
+              ? t`Matched files are filed into the library.`
+              : t`Matched files stay here. They are not added to the library folder.`
+        }
         empty={t`Choose an import folder to watch for new files`}
       />
       <Source
@@ -55,6 +62,7 @@ function Source({
   live,
   paths,
   empty,
+  note,
   divided = false,
 }: {
   icon: React.ReactNode;
@@ -63,6 +71,7 @@ function Source({
   live: boolean;
   paths: string[];
   empty: string;
+  note?: string;
   divided?: boolean;
 }) {
   return (
@@ -79,6 +88,7 @@ function Source({
         <div className="truncate font-mono text-[11px] text-foreground-2">
           {paths.length ? paths.join("  ·  ") : empty}
         </div>
+        {note && <div className="text-xs text-foreground-2">{note}</div>}
       </div>
       <Link
         to={SETTINGS_FOLDERS}

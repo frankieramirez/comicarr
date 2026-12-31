@@ -1,6 +1,7 @@
 import { ph, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { Check } from "lucide-react";
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { SectionHeader } from "@/components/ui/section-header";
 import { buttonVariants } from "@/components/ui/button";
@@ -12,7 +13,14 @@ import type { SetupStep } from "@/lib/setupSteps";
  * a first download, each done or one button away. The first open step carries
  * the page's one filled button.
  */
-export default function SetupChecklist({ steps }: { steps: SetupStep[] }) {
+export default function SetupChecklist({
+  steps,
+  notice,
+}: {
+  steps: SetupStep[];
+  /** What else needs the person, above the steps. */
+  notice?: ReactNode;
+}) {
   const done = steps.filter((step) => step.done).length;
   const next = steps.find((step) => !step.done)?.key;
 
@@ -22,7 +30,8 @@ export default function SetupChecklist({ steps }: { steps: SetupStep[] }) {
         title={t`Needs you`}
         meta={t`${done} of ${ph({ length: steps.length })} set up`}
       />
-      <div className="border-t border-border-subtle pt-3">
+      {notice && <div className="border-t border-border-subtle">{notice}</div>}
+      <div className={cn("pt-3", !notice && "border-t border-border-subtle")}>
         <p className="text-sm font-medium text-foreground">
           <Trans>Finish setting up</Trans>
         </p>

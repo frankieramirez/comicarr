@@ -1127,14 +1127,24 @@ class TestWholeCopies:
     def test_a_share_that_refuses_the_file_mode_still_gets_the_comic(self, volumes):
         source, destination = volumes
 
-        with (
-            patch.object(placement.shutil, "copystat", side_effect=PermissionError(errno.EPERM, "refused")),
-            pytest.raises(PlacementError),
-        ):
-            self._place(source, destination)
+        with patch.object(placement.shutil, "copystat", side_effect=PermissionError(errno.EPERM, "refused")):
+            result = self._place(source, destination)
 
         assert self._library(destination) == {os.path.basename(destination): b"payload"}
-        assert os.path.exists(source)
+        assert result.effective_mode == "move"
+        assert not os.path.exists(source)
+
+    @pytest.mark.parametrize("error", (errno.EACCES, errno.EPERM, errno.EROFS))
+    @pytest.mark.parametrize("on_existing", (OnExisting.UNGUARDED, OnExisting.DISPLACE))
+    def test_a_download_that_cannot_be_removed_is_in_the_library_and_stays(self, volumes, error, on_existing):
+        source, destination = volumes
+
+        with patch.object(placement.os, "unlink", side_effect=OSError(error, "refused", source)):
+            result = self._place(source, destination, policy=on_existing)
+
+        assert (result.effective_mode, result.source_survived) == ("copy", True)
+        assert self._library(destination) == {os.path.basename(destination): b"payload"}
+        assert open(source, "rb").read() == b"payload"
 
     def test_on_one_volume_the_file_is_only_renamed(self, paths):
         source, destination = paths

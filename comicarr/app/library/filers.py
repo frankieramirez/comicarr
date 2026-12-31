@@ -120,7 +120,7 @@ class FileHandlers(object):
                 publisher = publisher[:-1]
 
         u_comicnm = self.comic["ComicName"]
-        comicname_filesafe = common_strings.filesafe(u_comicnm)
+        comicname_filesafe = common_strings.foldersafe(u_comicnm)
         comicdir = comicname_filesafe
 
         series = comicdir

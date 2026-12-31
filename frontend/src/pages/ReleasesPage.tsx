@@ -16,6 +16,7 @@ import {
   useWeeklyRefresh,
 } from "@/hooks/useWeekly";
 import IndustryReleasesView from "@/components/releases/IndustryReleasesView";
+import NewRunBanner from "@/components/releases/NewRunBanner";
 import MyReleasesView from "@/components/releases/MyReleasesView";
 import { withLibraryManga } from "@/components/releases/industryRows";
 import WeekBar from "@/components/releases/WeekBar";
@@ -24,6 +25,7 @@ import { describePullAttempts } from "@/components/releases/pullAttempts";
 import { formatDay } from "@/lib/releaseWeek";
 import {
   INDUSTRY_FORMATS,
+  isMangaFormat,
   LIBRARY_FORMATS,
   libraryFormat,
   releasePrefs,
@@ -103,6 +105,7 @@ export default function ReleasesPage() {
     }
     refreshInvalidated.current = true;
     queryClient.invalidateQueries({ queryKey: ["weekly"] });
+    queryClient.invalidateQueries({ queryKey: ["new-runs"] });
     queryClient.invalidateQueries({ queryKey: ["upcoming"] });
     queryClient.invalidateQueries({ queryKey: ["dashboard"] });
   }, [queryClient, refreshObservedActive, refreshRequested, weeklyStatus]);
@@ -235,6 +238,13 @@ export default function ReleasesPage() {
             ) && <> {t`Retry after fixing the pull source connection.`}</>}
         </div>
       )}
+
+      <NewRunBanner
+        enabled={
+          (!selectedWeek || week?.offset === 0) && !isMangaFormat(format)
+        }
+        className="mx-4 max-h-[40vh] shrink-0 md:mx-8"
+      />
 
       <div className="flex-1 min-h-0 flex flex-col">
         {libraryOnly ? (

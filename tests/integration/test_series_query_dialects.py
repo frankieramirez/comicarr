@@ -16,26 +16,43 @@ COMICARR_TEST_DATABASE_URL to run the same statements on a server.
 
 import ast
 import datetime
+import queue
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import event, select, text
 from sqlalchemy.sql import Select, visitors
 from sqlalchemy.sql.functions import FunctionElement
 
 import comicarr
+from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
 from comicarr.app.ai import query_patterns
+from comicarr.app.attention import _reconciliation as band_reconcile
 from comicarr.app.common import configured
 from comicarr.app.core import db, job_history, runtime
-from comicarr.app.core.tables import annuals, comics, issues, metadata, snatched, storyarcs, weekly
+from comicarr.app.core.context import AppContext
+from comicarr.app.core.tables import (
+    acquisition_search_previews,
+    annuals,
+    comics,
+    exceptions_log,
+    issues,
+    metadata,
+    nzblog,
+    snatched,
+    storyarcs,
+    weekly,
+)
+from comicarr.app.downloads import snatch_record
 from comicarr.app.library.filechecker import FileChecker
 from comicarr.app.series import comic_add, folder_rescan, watchlist_refresh
 from comicarr.app.series import refresh as series_refresh
 from comicarr.app.series import service as series_service
 from comicarr.app.storyarcs import queries as storyarc_queries
+from comicarr.app.storyarcs import service as storyarc_service
 from comicarr.app.weekly import pull_list
 from comicarr.app.weekly import queries as weekly_queries
 
@@ -362,3 +379,149 @@ def test_a_release_of_a_watched_series_reaches_the_pull_list_and_the_dashboard(l
     (listed,) = weekly_queries.get_weekly_releases("9", "2026")
     assert (listed["ComicID"], listed["IssueID"], listed["STATUS"]) == ("10", "i3", "Wanted")
     assert [shown["IssueNumber"] for shown in storyarc_queries.get_upcoming("09", "2026")] == ["3"]
+
+
+def test_one_odd_series_does_not_stop_the_pull_list(library, monkeypatch, tmp_path):
+    """Nothing here replaces log_that_exception. It asked every database for SQLite's rowid, which ended the check."""
+    library.config.ANNUALS_ON = False
+    library.config.AUTO_MASS_ADD = False
+    library.config.WEEKFOLDER_LOC = None
+    library.config.WEEKFOLDER_FORMAT = 0
+    library.config.DESTINATION_DIR = str(library.folder.parent)
+    library.config.BIGGIE_PUB = 55
+    library.config.INDIE_PUB = 75
+    library.config.LOG_DIR = str(tmp_path)
+    (tmp_path / "comicarr.log").write_text("the line before it\n")
+    checked = Mock(return_value=None)
+    monkeypatch.setattr(pull_list.watchlist_match, "upcoming_update", checked)
+    today = datetime.date.today().isoformat()
+    with library.engine.begin() as conn:
+        for number, name in enumerate(("Amber", "Birch", "Cedar", "Dune")):
+            ids = {"ComicID": str(100 + number), "DynamicComicName": name.lower(), "ComicName": name}
+            series = {"LatestDate": today, "ComicPublished": "2004 - Present", "Type": "Print", "Status": "Active"}
+            series |= {"LatestIssue": None if name == "Birch" else "2", "ComicPublisher": "DC"}
+            conn.execute(comics.insert(), ids | series)
+            row = {"ComicID": ids["ComicID"], "COMIC": name, "DynamicName": name.lower(), "ISSUE": "3"}
+            row |= {"weeknumber": "9", "year": "2026", "SHIPDATE": today, "PUBLISHER": "DC", "IssueID": "i%s" % number}
+            conn.execute(weekly.insert(), row)
+
+    pull_list.new_pullcheck(9, "2026")
+
+    assert sorted(call.kwargs["ComicName"] for call in checked.call_args_list) == ["Amber", "Cedar", "Dune"]
+    with library.engine.connect() as conn:
+        (report,) = conn.execute(select(exceptions_log)).mappings()
+    assert "NoneType" in report["error"]
+    (written,) = tmp_path.glob("specific_*.log")
+    # SQLite users keep the name they had, the number of the row.
+    number = "1" if library.engine.dialect.name == "sqlite" else "".join(filter(str.isdigit, report["date"]))
+    assert written.name == "specific_%s.log" % number
+    assert written.read_text().startswith("the line before it\n") and "AttributeError" in written.read_text()
+
+
+def test_a_series_without_issues_finishes_loading(library):
+    """The number that stands for "no issue yet" did not fit into the column of PostgreSQL and MySQL."""
+    library.config.SERIES_METADATA_LOCAL = False
+    library.config.BIGGIE_PUB = 55
+    library.config.INDIE_PUB = 75
+    with library.engine.begin() as conn:
+        conn.execute(comics.update().where(comics.c.ComicID == "10").values(Status="Loading", LatestIssue=None))
+
+    comic_add.update_issue_data(
+        "10", "Harbor Lights", issued={"issuechoice": []}, comicIssues=0, SeriesYear="2004", find_annuals=False
+    )
+
+    with library.engine.connect() as conn:
+        stored = conn.execute(select(comics).where(comics.c.ComicID == "10")).mappings().one()
+    assert (stored["Status"], stored["Total"]) == ("Active", 0)
+    sqlite = library.engine.dialect.name == "sqlite"
+    assert stored["intLatestIssue"] == (-999999999001 if sqlite else configured.NOT_A_NUMBER)
+    assert configured.stored_issue_number("2147483") == 2147483000
+    assert configured.stored_issue_number("2147484") == (2147484000 if sqlite else configured.NOT_A_NUMBER)
+
+
+def test_an_arc_shows_how_much_of_it_is_there(library, tmp_path):
+    library.config.CACHE_DIR = str(tmp_path)
+    with library.engine.begin() as conn:
+        for number, status in enumerate(("Downloaded", "Archived", "Wanted")):
+            row = {"IssueArcID": "a%s" % number, "StoryArcID": "a", "StoryArc": "Court", "ComicName": "Batman"}
+            conn.execute(storyarcs.insert(), row | {"Status": status})
+
+    (arc,) = storyarc_service.list_arcs()
+
+    assert (arc["Have"], arc["Total"], arc["percent"]) == (2, 3, 66.7)
+    assert type(arc["Have"]) is int
+
+
+def test_search_missing_takes_a_long_series(library, monkeypatch):
+    """MySQL's TEXT ends at 64 KB, which about 280 issues fill."""
+    count = 400
+    monkeypatch.setattr(runtime.current(), "search_queue", queue.Queue(), raising=False)
+    health = {"viable_route": True, "routes": {"ddl": {"ready": True}, "nzb": {}, "torrent": {}}}
+    monkeypatch.setattr("comicarr.app.search.health.get_search_health", lambda *_args, **_kwargs: health)
+    # Reading the schema of PostgreSQL groups by a label, which the check for our own queries does not follow.
+    event.remove(library.engine, "before_execute", _strict_grouping)
+    assert ensure_acquisition_schema(library.engine).ready
+    first = datetime.date(1995, 1, 4)
+    rows = []
+    for number in range(count):
+        day = (first + datetime.timedelta(weeks=number)).isoformat()
+        row = {"IssueID": str(400000 + number), "ComicID": "15", "ComicName": "Same", "Issue_Number": str(number)}
+        row |= {"Int_IssueNumber": number * 1000, "IssueDate": day, "ReleaseDate": day, "DigitalDate": "0000-00-00"}
+        rows.append(row | {"Status": None, "AcquisitionIntent": None})
+    with library.engine.begin() as conn:
+        conn.execute(issues.insert(), rows)
+    ctx = AppContext(config=library.config)
+
+    preview = series_service.preview_search_all_missing(ctx, "15", actor="reader", session_id="browser")
+    with library.engine.connect() as conn:
+        stored = conn.execute(select(acquisition_search_previews.c.eligible_json)).scalar_one()
+    accepted = [
+        series_service.search_all_missing(
+            ctx,
+            "15",
+            "reader",
+            confirm=True,
+            preview_token=preview["preview_token"],
+            fingerprint=preview["fingerprint"],
+            session_id="browser",
+        )
+        for _press in range(2)
+    ]
+
+    assert preview["eligibleCount"] == count
+    assert [(answer["success"], answer["accepted"]) for answer in accepted] == [(True, count)] * 2
+    assert accepted[0]["run_id"] == accepted[1]["run_id"]
+    if library.engine.dialect.name == "mysql":
+        assert stored.startswith("zlib:")
+    else:
+        assert stored.startswith("[{") and len(stored) > 65535
+
+
+def test_a_one_off_download_is_stored_as_its_readers_look_for_it(library):
+    library.config.HIGHCOUNT = 0
+
+    snatch_record.record_release_link(None, "Odd One 001", "Odd One", provider="indexer", nzb_id="n1", one_off=True)
+    snatch_record.record_release_link("i7", "Odd Two 001", "Odd Two", provider="indexer", nzb_id="n2", one_off=True)
+    snatch_record.record_release_link("i8", "Known 001", "Known", provider="indexer", nzb_id="n3")
+
+    # The condition of the two lookups in postprocess_match.
+    with library.engine.connect() as conn:
+        found = conn.execute(select(nzblog.c.IssueID).where(nzblog.c.OneOff == "1").order_by(nzblog.c.IssueID))
+        assert found.scalars().all() == ["900000", "i7"]
+
+
+def test_phantom_issue_rows_are_copied_and_deleted(library):
+    with library.engine.begin() as conn:
+        for issue_id, comic_id in (("a1", None), ("i1", "10")):
+            row = {"IssueID": issue_id, "ComicID": comic_id, "Issue_Number": "1", "Status": "Wanted"}
+            conn.execute(issues.insert(), row)
+
+    try:
+        assert band_reconcile.cleanup_phantom_issue_rows() == {"copied": 1, "deleted": 1}
+        assert band_reconcile.cleanup_phantom_issue_rows() == {"copied": 0, "deleted": 0}
+        (kept,) = db.raw_select_all("SELECT IssueID, Issue_Number FROM %s" % band_reconcile.PHANTOM_BACKUP_TABLE)
+        assert kept == {"IssueID": "a1", "Issue_Number": "1"}
+        assert db.select_all(select(issues.c.IssueID)) == [{"IssueID": "i1"}]
+    finally:
+        with library.engine.begin() as conn:
+            conn.execute(text("DROP TABLE IF EXISTS %s" % band_reconcile.PHANTOM_BACKUP_TABLE))

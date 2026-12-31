@@ -286,11 +286,11 @@ def _manga_series_folder(manga_dest, manga_name, manga_year):
     Comicarr watching the empty one.
     """
     folder_format = runtime.current().config.FOLDER_FORMAT or "$Series ($Year)"
-    formatted = common_strings.filesafe(folder_format.replace("$Series", manga_name).replace("$Year", str(manga_year)))
+    formatted = common_strings.foldersafe(manga_name, folder_format.replace("$Year", str(manga_year)))
     root = os.path.normpath(os.path.abspath(manga_dest))
     formatted_path = os.path.join(manga_dest, formatted)
     checked_formatted = os.path.normpath(os.path.join(root, formatted))
-    plain_path = os.path.normpath(os.path.join(root, common_strings.filesafe(manga_name)))
+    plain_path = os.path.normpath(os.path.join(root, common_strings.foldersafe(manga_name)))
     if not checked_formatted.startswith(root + os.sep) or not plain_path.startswith(root + os.sep):
         return formatted_path
     if plain_path != checked_formatted and not os.path.isdir(checked_formatted) and os.path.isdir(plain_path):
@@ -350,7 +350,7 @@ def add_mangadex(mangaid, imported=None, calledfrom=None, location=None, announc
         if existing:
             return _refuse_duplicate_manga(mangaid, existing)
 
-    db.upsert("comics", {"Status": "Loading"}, controlValueDict)
+    series_queries.begin_loading(mangaid, dbmanga and dbmanga["Status"])
 
     if dbmanga is not None:
         manga = mangadex.get_manga_details(mangaid)
@@ -516,7 +516,7 @@ def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None, anno
         if existing:
             return _refuse_duplicate_manga(mangaid, existing)
 
-    db.upsert("comics", {"Status": "Loading"}, controlValueDict)
+    series_queries.begin_loading(mangaid, dbmanga and dbmanga["Status"])
 
     if dbmanga is not None:
         manga = myanimelist.get_manga_details(mangaid)

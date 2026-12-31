@@ -623,7 +623,7 @@ def test_a_failed_pack_releases_only_the_issues_it_still_holds(worker):
 
     worker.run(comicinfo=[{"pack": True, "booktype": None}], pack=True)
 
-    assert _statuses() == {"issue-1": "Wanted", "issue-2": "Skipped", "issue-3": "Downloaded"}
+    assert _statuses() == {"issue-1": "Wanted", "issue-2": "Wanted", "issue-3": "Downloaded"}
 
 
 def test_a_pack_releases_its_issues_before_it_is_marked_failed(worker, monkeypatch):
@@ -642,7 +642,7 @@ def test_a_pack_releases_its_issues_before_it_is_marked_failed(worker, monkeypat
     with pytest.raises(SystemExit):
         worker.run(comicinfo=[{"pack": True, "booktype": None}], pack=True)
 
-    assert _statuses()["issue-2"] == "Skipped"
+    assert _statuses()["issue-2"] == "Wanted"
 
 
 @pytest.mark.parametrize(

@@ -395,3 +395,40 @@ describe("NeedsAttentionBand", () => {
     expect(sent.map((keys) => keys.length)).toEqual([25, 25, 10]);
   });
 });
+
+describe("NeedsAttentionBand after a Mylar3 import", () => {
+  function pausedImport(reason: string, series: number) {
+    server.use(
+      bandHandler([]),
+      http.get("/api/search/health", () =>
+        HttpResponse.json({
+          ...UNCONFIGURED_SEARCH_HEALTH,
+          maintenance: { blocked: true, reason, run_id: null },
+        }),
+      ),
+      http.get("/api/config", () => HttpResponse.json({})),
+      http.get("/api/dashboard/library", () =>
+        HttpResponse.json({ stats: { total_series: series } }),
+      ),
+    );
+  }
+
+  it("says that work is paused and links to the way out", async () => {
+    pausedImport("migration_reconciliation_pending_preview", 40);
+    render(<NeedsAttentionBand />);
+    await screen.findByText("Paused since the Mylar3 import");
+    expect(
+      screen
+        .getByRole("link", { name: "Review and resume" })
+        .getAttribute("href"),
+    ).toBe("/settings?section=acquisition");
+    expect(screen.getByText("2 setup steps")).toBeTruthy();
+  });
+
+  it("says it beside the setup steps when a failed import left no series", async () => {
+    pausedImport("migration_reconciliation_failed", 0);
+    render(<NeedsAttentionBand />);
+    await screen.findByTestId("setup-checklist");
+    expect(screen.getByText("Paused since the Mylar3 import")).toBeTruthy();
+  });
+});

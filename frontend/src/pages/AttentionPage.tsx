@@ -40,6 +40,7 @@ import { getErrorMessage } from "@/lib/api";
 import {
   BATCH_REASONS_TOAST_MS,
   actionLabel,
+  attentionReason,
   batchFailureLines,
   batchFailureTitle,
   batchInterruptedLines,
@@ -145,7 +146,7 @@ export default function AttentionPage() {
       if (!q) return true;
       return (
         group.series_label.toLowerCase().includes(q) ||
-        group.reason_phrase.toLowerCase().includes(q)
+        attentionReason(group).toLowerCase().includes(q)
       );
     });
   }, [groups, stage, age, query]);
@@ -470,6 +471,11 @@ export default function AttentionPage() {
                             ? selectedMembers[0].group.series_label
                             : undefined,
                         );
+                      } else if (action === "import" && keys.length === 1) {
+                        setImporting({
+                          releaseKey: keys[0],
+                          label: selectedMembers[0].member.issue_label,
+                        });
                       } else {
                         void runAction(action, keys);
                       }
@@ -658,7 +664,7 @@ function GroupPanel({
           </div>
 
           <div className="mt-1 text-[12px] text-muted-foreground">
-            {group.reason_phrase}
+            {attentionReason(group)}
           </div>
 
           <div className="mt-2 flex flex-wrap items-center gap-1.5">

@@ -33,6 +33,22 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [needsSetup, setNeedsSetup] = useState(false);
   const [needsMigration, setNeedsMigration] = useState(false);
 
+  const offerMigration = async () => {
+    try {
+      // The app waits for this answer. Acquisition health looks at the
+      // download folders, which may be on a share that does not answer.
+      const diag = await apiRequest<StartupDiagnostics>(
+        "GET",
+        "/api/system/diagnostics?include_acquisition=false",
+      );
+      if (diag.db_empty && !diag.migration_dismissed) {
+        setNeedsMigration(true);
+      }
+    } catch (ignored) {
+      void ignored;
+    }
+  };
+
   useEffect(() => {
     const verifySession = async () => {
       try {
@@ -45,20 +61,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         const result = await checkSession();
         if (result.authenticated && result.username) {
           setUser({ username: result.username });
-
-          try {
-            // The app waits for this answer. Acquisition health looks at the
-            // download folders, which may be on a share that does not answer.
-            const diag = await apiRequest<StartupDiagnostics>(
-              "GET",
-              "/api/system/diagnostics?include_acquisition=false",
-            );
-            if (diag.db_empty && !diag.migration_dismissed) {
-              setNeedsMigration(true);
-            }
-          } catch (ignored) {
-            void ignored;
-          }
+          await offerMigration();
         }
       } catch (error) {
         console.error("Session verification failed:", error);
@@ -80,6 +83,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       const result = await apiLogin(username, password, remember);
       if (result.success && result.username) {
         setUser({ username: result.username });
+        void offerMigration();
         return { success: true };
       } else {
         return { success: false, error: result.error || t`Login failed` };

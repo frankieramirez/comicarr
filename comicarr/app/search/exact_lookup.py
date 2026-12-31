@@ -14,6 +14,7 @@ from mokkari.exceptions import ApiError
 from requests.exceptions import HTTPError
 
 from comicarr.app.core import logger, runtime
+from comicarr.app.metadata import metron_limit
 from comicarr.app.search import mb
 
 # ComicVine puts the resource type in front of the ID.
@@ -74,7 +75,9 @@ def lookup(ctx, provider, identifier):
         if not getattr(ctx.config, "USE_METRON_SEARCH", False) or api is None:
             return {"error": "Metron integration is not configured"}
         try:
-            series = api.series(int(identifier))
+            series = metron_limit.ask(lambda: api.series(int(identifier)))
+        except metron_limit.MetronRefused as e:
+            return {"error": str(e)}
         except ApiError as e:
             # Mokkari wraps HTTP failures and API detail strings in ApiError.
             cause = e.__cause__

@@ -580,6 +580,14 @@ def get_migration_progress(ctx: AppContext = Depends(get_context)):
     return system_service.get_migration_progress(ctx)
 
 
+@router.get("/system/migration/series-folders", dependencies=[Depends(require_session)])
+def get_series_folders():
+    """How many series folders of the imported library are visible here."""
+    from comicarr.app.system import series_folders
+
+    return series_folders.look()
+
+
 @router.post("/system/acquisition/reconciliation/ready", dependencies=[Depends(require_session)])
 async def mark_reconciliation_ready(
     request: Request,

@@ -281,9 +281,17 @@ _PAYLOAD_KEYS = frozenset(
         "picked",
         # The last import run found no issue for the file.
         "unmatched",
+        # And that was because no comic in it can be read.
+        "unreadable",
+        # A person named the file that is the issue.
+        "file_chosen",
         # What happened on the way to a successful handoff, such as a failed mirror.
         "handoff_detail",
+        # Where an imported download still is, because it could not be removed.
+        "download_kept",
         "recovery_count",
+        # The last import run found the library folder empty: its disk is probably gone.
+        "library_missing",
         # How often a stop cut this direct download off (recovery.MAX_DDL_RESTARTS).
         "ddl_restarts",
         # Set when startup recovery could not reach the downloader; the
@@ -964,6 +972,22 @@ def mark_done(release_key, payload=None, conn=None, **fields):
         conn=conn,
         **fields,
     )
+
+
+def close_imported(row):
+    """Close a ``snatched`` grab whose comic another record already imported and told of. Returns whether it did.
+
+    Does nothing if the grab was stopped or sent again since ``row`` was read.
+    """
+    with db.get_engine().begin() as conn:
+        closed = conn.execute(
+            update(pipeline_journal)
+            .where(pipeline_journal.c.release_key == row["release_key"])
+            .where(pipeline_journal.c.stage == SNATCHED)
+            .where(pipeline_journal.c.payload_json == row["payload_json"])
+            .values(stage=POST_PROCESSED, stage_rank=STAGE_RANK[POST_PROCESSED], updated_date=_now())
+        )
+    return bool(closed.rowcount)
 
 
 def mark_manual_review(release_key, reason, payload=None, conn=None, _activity_sink=None, **fields):

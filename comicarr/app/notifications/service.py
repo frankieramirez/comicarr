@@ -790,7 +790,8 @@ class MATTERMOST:
         try:
             response = requests.post(self.webhook_url, json=payload, verify=True, timeout=SEND_TIMEOUT)
         except Exception as e:
-            logger.info(module + "Mattermost notify failed: " + str(e))
+            # The text of the error holds the webhook's path, which is its secret.
+            logger.info(module + "Mattermost notify failed: " + type(e).__name__)
             return False
 
         sent_successfuly = True

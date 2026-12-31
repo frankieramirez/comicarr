@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import threading
 import time
 from typing import TYPE_CHECKING, Any
@@ -56,7 +57,7 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import Connection, Engine
     from sqlalchemy.sql.expression import BinaryExpression
 
-from comicarr.app.core import logger, runtime
+from comicarr.app.core import logger, pacing, runtime
 from comicarr.app.core.tables import TABLE_MAP, UPSERT_KEYS, WANTED_ISSUES, issues
 
 _engine = None
@@ -100,6 +101,65 @@ def _apply_sqlite_pragmas(dbapi_conn, _connection_record):
     cursor.execute("PRAGMA journal_mode = WAL")
     cursor.execute("PRAGMA cache_size = -64000")
     cursor.close()
+
+
+# A full disk is an I/O error when SQLite cannot grow its shared-memory file.
+_SQLITE_OUTAGES = (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_CANTOPEN)
+# Connection lost, out of disk or connections, shutting down or starting.
+_POSTGRESQL_OUTAGES = ("08", "53", "57P")
+# Too many connections, shutting down, no server, connection lost.
+_MYSQL_OUTAGES = (1040, 1053, 2002, 2003, 2006, 2013)
+
+
+def is_unavailable(error):
+    """True when ``error`` says that the database cannot be used now and may be again without a restart.
+
+    A damaged database, a read-only file, a deadlock and a wrong statement are not outages.
+    """
+    if not isinstance(error, (OperationalError, InterfaceError)):
+        return False
+    cause = error.orig
+    if error.connection_invalidated:
+        return True
+    if isinstance(cause, sqlite3.Error):
+        return getattr(cause, "sqlite_errorcode", 0) & 0xFF in _SQLITE_OUTAGES
+    if hasattr(cause, "pgcode"):
+        # Without a code the server did not answer.
+        return cause.pgcode is None or cause.pgcode.startswith(_POSTGRESQL_OUTAGES)
+    return bool(getattr(cause, "args", None)) and cause.args[0] in _MYSQL_OUTAGES
+
+
+_OUTAGE_REMINDER_SECONDS = 600
+
+
+def keep_trying(write, waiting):
+    """Call ``write`` until the database takes it. False when the app stops first.
+
+    Only for a worker that holds no lock and no transaction. ``waiting`` names in the log what waits.
+    """
+    delay = 1
+    began = time.monotonic()
+    told = None
+    while True:
+        try:
+            write()
+        except Exception as e:
+            if not is_unavailable(e):
+                raise
+            now = time.monotonic()
+            if told is None or now - told >= _OUTAGE_REMINDER_SECONDS:
+                told = now
+                logger.error(
+                    "[DATABASE] The database cannot be used (%d minutes so far). %s waits until it answers: %s"
+                    % ((now - began) // 60, waiting, e.orig)
+                )
+        else:
+            if told is not None:
+                logger.info("[DATABASE] The database answers again. %s goes on." % waiting)
+            return True
+        if pacing.stopped_within(delay):
+            return False
+        delay = min(delay * 2, 30)
 
 
 def get_engine() -> Engine:

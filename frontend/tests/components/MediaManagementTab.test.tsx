@@ -99,15 +99,24 @@ describe("MediaManagementTab import file operation", () => {
     expect(onChange).not.toHaveBeenCalledWith("imp_file_opts", "file_opts");
   });
 
-  it("labels the IMP_MOVE checkbox as placement, not as a move", () => {
-    render(<MediaManagementTab config={{}} formData={{}} onChange={vi.fn()} />);
+  it("offers IMP_MOVE as a choice beside the import folder", async () => {
+    const onChange = vi.fn();
+    render(
+      <MediaManagementTab
+        config={{}}
+        formData={{ import_dir: "/imports", imp_move: true }}
+        onChange={onChange}
+      />,
+    );
 
-    expect(
-      screen.getByRole("checkbox", {
-        name: /^Place imported files in the library/,
-      }),
-    ).toBeTruthy();
-    expect(screen.queryByText("Move files on import")).toBeNull();
+    const file = screen.getByRole("radio", {
+      name: "File them into the library",
+    });
+    expect((file as HTMLInputElement).checked).toBe(true);
+    await userEvent.click(
+      screen.getByRole("radio", { name: "Leave them in the import folder" }),
+    );
+    expect(onChange).toHaveBeenCalledWith("imp_move", false);
   });
 
   it("saves an auto-import confidence of 0 as 0", () => {
@@ -183,5 +192,16 @@ describe("MediaManagementTab auto-import", () => {
       (screen.getByLabelText("Auto-import confidence") as HTMLInputElement)
         .value,
     ).toBe("101");
+  });
+});
+
+describe("MediaManagementTab offers only what works", () => {
+  it("has no switch and no file name variable that nothing reads", () => {
+    render(<MediaManagementTab config={{}} formData={{}} onChange={vi.fn()} />);
+
+    expect(screen.getByText(/^Pattern for issue files/).textContent).toBe(
+      "Pattern for issue files. Variables: $Series, $Issue, $Year",
+    );
+    expect(screen.queryByText("Create series folders")).toBeNull();
   });
 });

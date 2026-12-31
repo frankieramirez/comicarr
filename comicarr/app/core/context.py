@@ -117,6 +117,7 @@ class AppContext:
 
     ai_client: object = None
     ai_async_client: object = None
+    ai_model: object = None  # The model saved with the client above: during a save the config is ahead of it.
     ai_circuit_breaker: object = None
     ai_rate_limiter: object = None
 
@@ -164,6 +165,8 @@ class AppContext:
     loglist: list = field(default_factory=list)
     ddl_queued: set = field(default_factory=set)
     ddl_stuck_notified: set = field(default_factory=set)
+    # Library folders whose disk or share seems to be gone (library/presence.py).
+    missing_libraries: set = field(default_factory=set)
     # (script, client) pairs for retired client-side scripts seen on a download
     # since start (downloads/retired_scripts.py).
     retired_scripts_seen: set = field(default_factory=set)

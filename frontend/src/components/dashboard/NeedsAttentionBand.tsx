@@ -6,6 +6,7 @@ import {
   CircleX,
   FileWarning,
   MoreHorizontal,
+  Pause,
   Plug,
   Search,
   Wrench,
@@ -224,6 +225,12 @@ function CauseRow({
   );
 }
 
+const BLOCKER_ICONS = {
+  indexer: Search,
+  client: Plug,
+  paused: Pause,
+} as const;
+
 /** One setup gap: what it stops, and the one link that fixes it. */
 function BlockerRow({
   blocker,
@@ -232,7 +239,7 @@ function BlockerRow({
   blocker: SearchBlocker;
   primaryRow: boolean;
 }) {
-  const Icon = blocker.key === "indexer" ? Search : Plug;
+  const Icon = BLOCKER_ICONS[blocker.key];
   return (
     <div
       className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5 border-b border-border-subtle py-3 max-sm:items-start"
@@ -367,7 +374,14 @@ export default function NeedsAttentionBand() {
     library.data?.stats.total_series === 0 &&
     steps.some((step) => !step.done)
   ) {
-    return <SetupChecklist steps={steps} />;
+    // An import that failed can leave an empty library behind, and its pause.
+    const paused = blockers.find((blocker) => blocker.key === "paused");
+    return (
+      <SetupChecklist
+        steps={steps}
+        notice={paused && <BlockerRow blocker={paused} primaryRow={false} />}
+      />
+    );
   }
 
   if (band.isPending) {
@@ -400,9 +414,10 @@ export default function NeedsAttentionBand() {
   const hiddenSeries = distinctSeries(hidden);
   const hiddenIssues = hidden.reduce((n, c) => n + c.member_count, 0);
 
+  const gaps = blockers.filter((blocker) => blocker.key !== "paused");
   const blockerMeta =
-    blockers.length > 0
-      ? plural(blockers.length, { one: "# setup step", other: "# setup steps" })
+    gaps.length > 0
+      ? plural(gaps.length, { one: "# setup step", other: "# setup steps" })
       : null;
 
   if (total === 0 && blockers.length === 0) {

@@ -14,6 +14,7 @@ Pure functions — no comicarr imports, no side effects.
 """
 
 import logging
+import os
 import platform
 import re
 import unicodedata
@@ -155,6 +156,32 @@ def filesafe(comic):
         comicname_filesafe = re.sub(r"[\/\*]", "-", comicname_filesafe)
 
     return comicname_filesafe
+
+
+_LONGEST_FOLDER_TITLE = 130  # bytes, since an encrypted share may allow 143 for a name
+
+
+def foldersafe(series_name, folder_format="$Series"):
+    """``filesafe`` for the folder of a new series, also for a title in another script.
+
+    ``filesafe`` drops every letter that is not Latin, so all such series of one
+    year got the folder "(2016)". Such a title keeps its own letters here.
+    """
+    folder = filesafe(folder_format.replace("$Series", series_name))
+    name = unicodedata.normalize("NFC", series_name)
+    kept = sum(map(str.isalpha, filesafe(series_name)))
+    if sum(map(str.isalpha, name)) > 2 * kept:
+        name = re.sub(r"[:'\",?!\\]", "", name)
+        name = re.sub(r"[/*|]", "-", name).strip(" .")
+        try:
+            name = name.encode("utf-8")[:_LONGEST_FOLDER_TITLE].decode("utf-8", "ignore").rstrip(" .")
+            os.fsencode(name)
+        except UnicodeEncodeError:
+            pass  # This system cannot write the title.
+        else:
+            folder = filesafe(folder_format).replace("$Series", name)
+    # Windows refuses these too.
+    return re.sub(r"[<>\x00-\x1f]", "", folder.replace("|", "-"))
 
 
 def replace_all(text, dic):
