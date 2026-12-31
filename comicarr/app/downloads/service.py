@@ -25,6 +25,7 @@ import requests
 
 import comicarr
 from comicarr.app.attention import Failure, ManualReview, record
+from comicarr.app.common.dates import with_utc_offset
 from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
 from comicarr.app.common.redaction import redacted_traceback
 from comicarr.app.common.solid_rar import unpack_once
@@ -142,10 +143,16 @@ def _record_monitor_trouble(entry, release_key):
         )
 
 
+def _with_utc_offsets(rows):
+    """Return the rows with the stored server times made readable in any time zone."""
+    times = ("updated_date", "submit_date", "DateAdded")
+    return [{**row, **{key: with_utc_offset(row[key]) for key in times if key in row}} for row in rows]
+
+
 def _paginated_activity_response(key, query, **options):
     paginated = query(**options)
     return {
-        key: paginated["results"],
+        key: _with_utc_offsets(paginated["results"]),
         "pagination": {
             "total": paginated["total"],
             "limit": paginated["limit"],
@@ -230,12 +237,7 @@ def get_history(limit=None, offset=None, search=None, status=None, sort=None, or
             sort=sort,
             order=order,
         )
-    return dl_queries.get_history(
-        search=search,
-        status=status,
-        sort=sort,
-        order=order,
-    )
+    return _with_utc_offsets(dl_queries.get_history(search=search, status=status, sort=sort, order=order))
 
 
 def clear_history(status_type=None):
@@ -304,12 +306,7 @@ def get_ddl_queue(limit=None, offset=None, search=None, status=None, sort=None, 
             sort=sort,
             order=order,
         )
-    return dl_queries.get_ddl_queue(
-        search=search,
-        status=status,
-        sort=sort,
-        order=order,
-    )
+    return _with_utc_offsets(dl_queries.get_ddl_queue(search=search, status=status, sort=sort, order=order))
 
 
 def delete_ddl_item(item_id):
