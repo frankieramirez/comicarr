@@ -959,6 +959,8 @@ def start(ctx):
                     "[DDL-HEALTH] DDL health check enabled, running every %s minutes"
                     % runtime.current().config.DDL_STUCK_CHECK_INTERVAL
                 )
+            else:
+                downloads_service.put_away_waiting_ddl()
 
             series_service.latestdate_fix()
 
@@ -1241,9 +1243,8 @@ def queue_schedule(queuetype, mode, ctx=None):
                 return
             shutdown(get_pool("pp_pool"), queues.pp_queue, "post-processing queue")
 
-        if (queuetype == "ddl_queue") or mode == "shutdown":
-            if all([runtime.current().config.ENABLE_DDL is True, mode != "shutdown"]):
-                return
+        # Not when direct downloads are switched off: the worker looks at the switch between two files.
+        if mode == "shutdown":
             shutdown(get_pool("ddl_pool"), queues.ddl_queue, "DDL download queue")
 
 

@@ -2027,8 +2027,6 @@ class Config(object):
 
             if self.ENABLE_DDL is True:
                 lifecycle.queue_schedule("ddl_queue", "start")
-            elif self.ENABLE_DDL is False:
-                lifecycle.queue_schedule("ddl_queue", "stop")
 
         if self.FOLDER_FORMAT is None:
             self.FOLDER_FORMAT = "$Series ($Year)"
@@ -2324,6 +2322,8 @@ class Config(object):
 
         else:
             logger.fdebug("creating provider sequence order now...")
+            # Nobody chose an order. GetComics has no download client behind it, so it is asked last.
+            PR.sort(key=lambda name: name == "DDL(GetComics)")
             TMPPR_NUM = 0
             PROV_ORDER = []
             while TMPPR_NUM < PR_NUM:

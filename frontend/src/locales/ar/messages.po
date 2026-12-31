@@ -3528,6 +3528,10 @@ msgid "Direct downloads"
 msgstr "التنزيلات المباشرة"
 
 #: src/pages/ActivityPage.tsx
+msgid "Direct downloads are off. Turn them on in Settings to try this download again."
+msgstr "التنزيلات المباشرة متوقفة. فعّلها في الإعدادات لإعادة محاولة هذا التنزيل."
+
+#: src/pages/ActivityPage.tsx
 msgid "Direct downloads, live"
 msgstr "التنزيلات المباشرة، مباشرة"
 

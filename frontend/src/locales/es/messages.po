@@ -3528,6 +3528,10 @@ msgid "Direct downloads"
 msgstr "Descargas directas"
 
 #: src/pages/ActivityPage.tsx
+msgid "Direct downloads are off. Turn them on in Settings to try this download again."
+msgstr "Las descargas directas están desactivadas. Actívalas en Ajustes para volver a intentar esta descarga."
+
+#: src/pages/ActivityPage.tsx
 msgid "Direct downloads, live"
 msgstr "Descargas directas, en directo"
 

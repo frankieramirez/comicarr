@@ -195,6 +195,36 @@ def release_stopped(row, payload):
         reverse_the_pack_snatch(release_id, comicid, provider=provider)
 
 
+def release_waiting(row):
+    """Drop a direct download that still waits and want its issues again. False when it has to wait on.
+
+    Unlike after Stop, the release is not remembered: it may be taken again once
+    direct downloads are on. A download without an issue in the library waits on,
+    and so does one whose issue has another download on its way.
+    """
+    from comicarr.app.downloads.queries import delete_queued_ddl
+    from comicarr.app.downloads.recovery import cut_off_release_key
+    from comicarr.app.downloads.service import reverse_the_pack_snatch
+    from comicarr.app.series import queries as series_queries
+
+    issueid = row.get("issueid")
+    if journal.is_synthetic_oneoff(issueid) or series_queries.resolve_obligation_target(issueid) is None:
+        return False
+    if cut_off := cut_off_release_key(row):
+        journal.record_transition(cut_off, journal.CANCELLED, issueid=issueid, provider="DDL", downloader_type="ddl")
+    if has_open_grab(issueid):
+        return False
+    # A post can be split into several downloads, "7" into "7-1" and "7-2".
+    release_id = row["ID"].split("-")[0] if row.get("site") == "DDL(GetComics)" else row["ID"]
+    series_queries.update_obligation_intent(
+        issueid, "user:direct-downloads-off", intent="wanted", only_from_status=_REWANT_FROM_STATUSES
+    )
+    if set(issues_of_release(release_id, "DDL", row.get("comicid"))) - {str(issueid)}:
+        reverse_the_pack_snatch(release_id, row.get("comicid"))
+    delete_queued_ddl(row["ID"], release_id)
+    return True
+
+
 def was_stopped(issueid, provider, release_id, name):
     """True when somebody pressed Stop on this release of the issue."""
     if issueid in (None, ""):
