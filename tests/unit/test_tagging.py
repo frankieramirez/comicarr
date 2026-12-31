@@ -511,6 +511,9 @@ class _FakeRar:
     def is_solid(self):
         return False
 
+    def needs_password(self):
+        return False
+
     def infolist(self):
         return [
             SimpleNamespace(

@@ -566,6 +566,54 @@ def test_a_collected_edition_from_before_the_series_is_another_book(title, accep
     assert verdict["accepted"] is accepted, verdict
 
 
+@pytest.mark.parametrize("version", [None, "v1"])
+@pytest.mark.parametrize(
+    "title,accepted",
+    [
+        ("Example City Stories Vol. 2 (2009)", False),
+        ("Example City Stories v02 (2009) (Digital)", False),
+        ("Example City Stories v02 (1998-2001) (Digital)", False),
+        ("Example City Stories Vol. 2 (2016)", True),
+        ("Example City Stories v02 (2015) (Digital)", True),
+        ("Example City Stories v02 (2018) (Digital)", True),
+        ("Example City Stories v02 (Digital)", True),
+    ],
+)
+def test_a_later_book_from_before_the_series_is_another_book_too(title, accepted, version):
+    """#1978"""
+    values = {
+        "ComicName": "Example City Stories",
+        "ComicVersion": version,
+        "booktype": "TPB",
+        "UseFuzzy": None,
+        "chktpb": 1,
+        "cmloopit": 1,
+        "IssueNumber": "2",
+        "findcomiciss": "2",
+        "intIss": 2000,
+        "ComicYear": "2016",
+        "SeriesYear": "2015",
+    }
+    verdict = EvaluationSession().evaluate([entry(title=title, filename=title)], info(**values)).evaluations[0].verdict
+    assert verdict["accepted"] is accepted, verdict
+
+
+@pytest.mark.parametrize(
+    "title,expected",
+    [
+        ("Example Heroes 005 (1998-2001)", "rejected.year_mismatch"),
+        ("Example Heroes 005 (1998 - 2001) (Digital)", "rejected.year_mismatch"),
+        # These years do not say that it is another series.
+        ("Example Heroes 005 (2021-2023)", "accepted.issue"),
+        ("Example Heroes 005 (2019-2022)", "accepted.issue"),
+        ("Example Heroes 005", "accepted.issue"),
+    ],
+)
+def test_years_that_ended_before_the_series_began_are_another_series(title, expected):
+    """#1978"""
+    assert _reason(title, "Example Heroes", "5", "2021", "2021", None) == expected
+
+
 @pytest.mark.parametrize(
     "title,expected",
     [

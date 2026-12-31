@@ -41,7 +41,7 @@ from datetime import datetime
 
 import rarfile
 
-from comicarr.app.common.solid_rar import unpack_once
+from comicarr.app.common.solid_rar import read_all
 
 COMICINFO_MEMBER = "ComicInfo.xml"
 CBL_KEY = "ComicBookInfo/1.0"
@@ -441,11 +441,8 @@ def rar_to_cbz(path):
             members = [m for m in source.infolist() if not m.is_dir()]
             if not any(_is_image(m.filename) for m in members):
                 raise NoPages(path)
-            with contextlib.closing(unpack_once(source, path, members)) as unpacked:
-                for member in members:
-                    data = next(unpacked, None)
-                    if data is None:
-                        data = source.read(member)
+            with contextlib.closing(read_all(source, path, members)) as unpacked:
+                for member, data in zip(members, unpacked, strict=True):
                     method = zipfile.ZIP_STORED if _is_incompressible(member) else zipfile.ZIP_DEFLATED
                     dest.writestr(member.filename, data, compress_type=method)
     except (rarfile.Error, OSError, zipfile.BadZipFile) as e:

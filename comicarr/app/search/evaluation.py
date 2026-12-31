@@ -961,6 +961,10 @@ class EvaluationSession:
                     parsed_comic["issue_year"] = post_year
                 if parsed_comic["issue_year"] is None:
                     parsed_comic["issue_year"] = _release_title.bracketed_year(ComicTitle)
+                if parsed_comic["issue_year"] is None and (years := _release_title.years_stated(ComicTitle)):
+                    # "(1998-2001)" is the whole run. One that ended before this series began is another run.
+                    if _year_before(years[1], SeriesYear):
+                        parsed_comic["issue_year"] = str(years[1])
                 if manga_volume_pass:
                     dated = _VOLUME_THEN_YEAR.fullmatch(parsed_comic["series_volume"] or "")
                     if dated:
@@ -1114,10 +1118,11 @@ class EvaluationSession:
         # carries the later year of a digital edition: only a year from before
         # the series counts against it, unless the name states no volume. For a
         # one-shot only such an early year counts.
+        older_book = False
         if booktype in ("TPB", "HC", "GN", "TPB/GN/HC/One-Shot"):
-            v1_needs_year = bool(parsed_comic.get("series_volume_implied")) or _year_before(
-                parsed_comic["issue_year"], SeriesYear
-            )
+            # Such a year is that of an older edition for every book number.
+            older_book = _year_before(parsed_comic["issue_year"], SeriesYear)
+            v1_needs_year = bool(parsed_comic.get("series_volume_implied")) or older_book
         elif booktype == "One-Shot":
             v1_needs_year = _year_before(parsed_comic["issue_year"], SeriesYear)
         else:
@@ -1125,7 +1130,7 @@ class EvaluationSession:
         ambiguous_v1 = (
             v1_needs_year
             and vers4vol != "no"
-            and int(re.sub("[^0-9]", "", vers4vol)) == 1
+            and (older_book or int(re.sub("[^0-9]", "", vers4vol)) == 1)
             and parsed_comic["issue_year"] is not None
             and manga_volume_pass is False
         )
