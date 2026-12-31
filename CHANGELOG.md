@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.68.5
+
+### Patch Changes
+
+- 6dd91a6: A damaged manga CBR is no longer imported and marked Downloaded. Like a damaged CBZ, it stays in the download folder, and the volume or chapter is not counted as yours. Good files in the same download are still imported. When Comicarr has no working tool to read RAR files, CBR files are imported as before.
+- 02ce5ec: An import no longer costs you a comic you already have. A download replaces only the file that Comicarr has on record for that issue. A file you copied into the series folder yourself is kept, and the download is saved beside it with "(another file)" in its name. The same goes for manga when "Rename downloaded files" is off. A bigger file replaces a comic only when it is the same edition: a name that says another language, "Covers Only", "Facsimile" or a year from before the series no longer does. The duplicate folder keeps every file it gets. When the library file of an issue is gone, a new copy is imported instead of refused as a duplicate. Series with the same name and year always get a folder of their own.
+- 82e8ac5: When SABnzbd or NZBGet gives up on a pack, all its issues are searched for again. Before, only the issue you searched for was handled, and the others stayed Snatched for good. The failed pack is not taken for them again. A search no longer takes a later book of an older series with the same name, such as "Vol. 2 (2009)" for a series from 2015, or an issue whose name says that its series ended before yours began, such as "(1998-2001)". More healthy CBR files pass the check after a download: when the first tool cannot read one, `unar` is tried for every kind of RAR file, not only for solid ones.
+
 ## 0.68.4
 
 ### Patch Changes
