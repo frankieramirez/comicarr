@@ -1564,6 +1564,7 @@ def NZB_SEARCH(
             if nzbprov == "":
                 verified_matches = "no results"
             elif nzbprov != "experimental":
+                books_added = False
                 if provider_stat["type"] == "newznab" and prowlarr.is_search_endpoint(host_newznab):
                     host_newznab_fix = host_newznab.rstrip("/")
                     findurl = prowlarr.search_url(host_newznab_fix, comsearch, category_newznab, prowlarr.USENET)
@@ -1584,7 +1585,11 @@ def NZB_SEARCH(
                     else:
                         torznab_fix = host_torznab
                     if prowlarr.is_search_endpoint(torznab_fix):
-                        findurl = prowlarr.search_url(torznab_fix, comsearch, category_torznab, prowlarr.TORRENT)
+                        # Not for a title without a number: books could crowd the comics out of the answer.
+                        if (manga_volume_terms or manga_chapter_terms) and cmloopit in (1, 2, 3):
+                            books_added = category_torznab == prowlarr.DEFAULT_CATEGORIES
+                        asked = "%s,%s" % (category_torznab, prowlarr.BOOKS) if books_added else category_torznab
+                        findurl = prowlarr.search_url(torznab_fix, comsearch, asked, prowlarr.TORRENT)
                     else:
                         findurl = str(torznab_fix) + "?t=search&q=" + str(comsearch)
                         if category_torznab is not None:
@@ -1757,7 +1762,9 @@ def NZB_SEARCH(
 
                     if data and prowlarr_protocol is not None:
                         try:
-                            prowlarr_entries = prowlarr.entries_from_response(data, prowlarr_protocol)
+                            prowlarr_entries = prowlarr.entries_from_response(
+                                data, prowlarr_protocol, books_added=books_added
+                            )
                             if prowlarr_protocol == prowlarr.USENET:
                                 # Prowlarr's search takes no maxage, so apply
                                 # Usenet retention to its results here.
