@@ -466,71 +466,12 @@ def _fan_out_release_announce(event, body, current_version, latest_version):
     """Send the release template through every ENABLED notifier (no snatch flags)."""
     from comicarr.app.notifications import service as notifiers
 
-    module = "[RELEASE_ANNOUNCE]"
-    mattermost_meta = {
+    metadata = {
         "series": "Comicarr",
         "issue": str(latest_version),
         "year": str(current_version) if current_version is not None else "",
     }
-
-    def _try(label, send):
-        try:
-            send()
-        except Exception as e:
-            logger.warn("%s %s notify failed: %s" % (module, label, e))
-
-    if runtime.current().config.PROWL_ENABLED:
-        logger.info("%s Sending Prowl notification" % module)
-        _try("Prowl", lambda: notifiers.PROWL().notify(body, event, module=module))
-
-    if runtime.current().config.PUSHOVER_ENABLED:
-        logger.info("%s Sending Pushover notification" % module)
-        _try("Pushover", lambda: notifiers.PUSHOVER().notify(event, message=body, module=module))
-
-    if runtime.current().config.BOXCAR_ENABLED:
-        logger.info("%s Sending Boxcar notification" % module)
-        _try("Boxcar", lambda: notifiers.BOXCAR().notify(prline=event, prline2=body, module=module))
-
-    if runtime.current().config.PUSHBULLET_ENABLED:
-        logger.info("%s Sending Pushbullet notification" % module)
-        _try(
-            "Pushbullet",
-            lambda: notifiers.PUSHBULLET().notify(prline=event, prline2=body, module=module),
-        )
-
-    if runtime.current().config.TELEGRAM_ENABLED:
-        logger.info("%s Sending Telegram notification" % module)
-        _try("Telegram", lambda: notifiers.TELEGRAM().notify("%s - %s" % (event, body)))
-
-    if runtime.current().config.SLACK_ENABLED:
-        logger.info("%s Sending Slack notification" % module)
-        _try("Slack", lambda: notifiers.SLACK().notify(event, body, module=module))
-
-    if runtime.current().config.MATTERMOST_ENABLED:
-        logger.info("%s Sending Mattermost notification" % module)
-        _try(
-            "Mattermost",
-            lambda: notifiers.MATTERMOST().notify(event, body, metadata=mattermost_meta, module=module),
-        )
-
-    if runtime.current().config.DISCORD_ENABLED:
-        logger.info("%s Sending Discord notification" % module)
-        _try("Discord", lambda: notifiers.DISCORD().notify(event, body, module=module))
-
-    if runtime.current().config.EMAIL_ENABLED:
-        logger.info("%s Sending email notification" % module)
-        _try(
-            "Email",
-            lambda: notifiers.EMAIL().notify(body, "Comicarr notification - %s" % event, module=module),
-        )
-
-    if runtime.current().config.GOTIFY_ENABLED:
-        logger.info("%s Sending Gotify notification" % module)
-        _try("Gotify", lambda: notifiers.GOTIFY().notify(event, body, module=module))
-
-    if runtime.current().config.MATRIX_ENABLED:
-        logger.info("%s Sending Matrix notification" % module)
-        _try("Matrix", lambda: notifiers.MATRIX().notify(event, body, module=module))
+    notifiers.broadcast(event, body, module="[RELEASE_ANNOUNCE]", metadata=metadata)
 
 
 def announce_release(current_version, latest_version):

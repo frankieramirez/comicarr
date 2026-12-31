@@ -15,6 +15,7 @@ OPDS domain router -- Atom XML catalog feeds for OPDS-compatible readers.
 import glob
 import io
 import os
+import re
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote, urlencode
 from xml.sax.saxutils import escape, quoteattr
@@ -32,6 +33,7 @@ from comicarr.app.core.file_response import ComicFileResponse
 from comicarr.app.core.security import require_opds_auth
 from comicarr.app.core.tables import annuals, comics, issues, manga_volumes, readlist, snatched, storyarcs
 from comicarr.app.imports.scanutil import COMIC_EXTENSIONS
+from comicarr.app.manga.manga_parser import plain_letters
 from comicarr.app.manga.volumes import COVERING
 from comicarr.app.opds import solid_pages
 from comicarr.app.opds.service import (
@@ -51,6 +53,9 @@ router = APIRouter(prefix="/opds", tags=["opds"])
 _resized_pages = CapacityLimiter(MOST_PAGES_AT_ONCE)
 
 OPDS_MEDIA = "application/atom+xml; profile=opds-catalog"
+SEARCH_MEDIA = "application/opensearchdescription+xml"
+_MAX_SEARCH_LENGTH = 200
+_MAX_PAGE_SIZE = 1000
 
 
 def _opds_base():
@@ -84,14 +89,14 @@ def _opds_url(*segments, **params):
     return path
 
 
-def _page_links(segments, index, page_size, total):
+def _page_links(segments, index, page_size, total, **params):
     """Return next/previous links for a paged feed at the given route."""
     links = []
     if total > index + page_size:
-        links.append(_next_link(_opds_url(*segments, index=index + page_size)))
+        links.append(_next_link(_opds_url(*segments, index=index + page_size, **params)))
     if index >= page_size:
         # The first page's canonical URL carries no index, matching its self link.
-        links.append(_prev_link(_opds_url(*segments, index=(index - page_size) or None)))
+        links.append(_prev_link(_opds_url(*segments, index=(index - page_size) or None, **params)))
     return links
 
 
@@ -264,7 +269,8 @@ def _error_xml(message):
 
 
 def _page_size():
-    return runtime.current().config.OPDS_PAGESIZE
+    # With 0 every page would be empty and link to itself as the next one.
+    return max(1, min(runtime.current().config.OPDS_PAGESIZE, _MAX_PAGE_SIZE))
 
 
 def _nav_link(ltype="application/atom+xml; profile=opds-catalog; kind=navigation"):
@@ -279,12 +285,21 @@ def _self_link(href):
     return {"href": href, "type": _nav_link(), "rel": "self"}
 
 
+def _search_link():
+    return {"href": _opds_url("opensearch.xml"), "type": SEARCH_MEDIA, "rel": "search", "title": "Search"}
+
+
 def _next_link(href):
     return {"href": href, "type": _nav_link(), "rel": "next"}
 
 
 def _prev_link(href):
     return {"href": href, "type": _nav_link(), "rel": "previous"}
+
+
+def _with_issue_name(title, name):
+    """Add the issue's own title, which many issues lack. Adding a series stores that as the text "None"."""
+    return title if name in (None, "", "None") else "%s - %s" % (title, name)
 
 
 def _owned_volume_files():
@@ -338,6 +353,8 @@ _NAVIGATION_COUNTS = select(
 )
 
 
+# Without its own route, an address typed without the last slash gets the web page.
+@router.get("", dependencies=[Depends(require_opds_auth)])
 @router.get("/", dependencies=[Depends(require_opds_auth)])
 def opds_root(request: Request, ctx: AppContext = Depends(get_context)):
     """OPDS catalog root -- navigation feed."""
@@ -350,6 +367,7 @@ def opds_root(request: Request, ctx: AppContext = Depends(get_context)):
     entries = []
 
     links.append(_start_link(opdsroot))
+    links.append(_search_link())
     links.append(_self_link(opdsroot))
 
     counts = db.select_one(_NAVIGATION_COUNTS)
@@ -499,16 +517,73 @@ def opds_all_titles(
     ctx: AppContext = Depends(get_context),
 ):
     """OPDS all titles list."""
+    return _series_feed("titles", "All Titles", "AllTitles", index, series_service.havetotals())
+
+
+@router.get("/opensearch.xml", dependencies=[Depends(require_opds_auth)])
+def opds_search_description():
+    """Tell a reading app the address to search at."""
+    template = _opds_url("search") + "?q={searchTerms}"  # The app fills in the braces, so they stay literal.
+    return Response(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">\n'
+        "  <ShortName>Comicarr</ShortName>\n"
+        "  <Description>Search the series in your library</Description>\n"
+        "  <InputEncoding>UTF-8</InputEncoding>\n"
+        "  <OutputEncoding>UTF-8</OutputEncoding>\n"
+        "  <Url type=%s template=%s/>\n"
+        "</OpenSearchDescription>" % (quoteattr("application/atom+xml;profile=opds-catalog"), quoteattr(template)),
+        media_type=SEARCH_MEDIA,
+    )
+
+
+_OTHER_NAMES = select(comics.c.ComicID, comics.c.AlternateSearch).where(comics.c.AlternateSearch.is_not(None))
+
+
+@router.get("/search", dependencies=[Depends(require_opds_auth)])
+def opds_search(
+    q: str = Query("", max_length=_MAX_SEARCH_LENGTH),
+    index: int = Query(0, ge=0),
+):
+    """The series whose names, other names or year hold every word of ``q``; every series without a word."""
+    wanted = _search_text(q)
+    words = wanted.split()
+    other_names = {row["ComicID"]: row["AlternateSearch"] for row in db.select_all(_OTHER_NAMES)}
+    first, others = [], []
+    for comic in series_service.havetotals():
+        name = _search_text(comic["ComicName"])
+        names = "%s %s" % (name, _search_text(other_names.get(comic["ComicID"])))
+        text = "%s %s %s" % (names, comic["ComicYear"], names.replace(" ", ""))  # "spiderman" finds Spider-Man.
+        if all(word in text for word in words):
+            (first if (name + " ").startswith(wanted + " ") else others).append(comic)
+    # Not ``q`` itself: it can hold characters that XML has no way to write.
+    return _series_feed("search", "Search: %s" % wanted, "Search:%s" % wanted, index, first + others, q=q)
+
+
+def _search_text(name):
+    """``name`` in small letters and single spaces, without accents and punctuation."""
+    name = str(name or "")
+    if not name.isascii():
+        name = plain_letters(name).replace("\u2019", "'")
+    name = name.lower().replace("'", "").replace("&", " and ")
+    return " ".join(re.findall(r"[^\W_]+", name))
+
+
+def _series_feed(route, title, feed_id, index, comics_list, **params):
+    """One page of those series that have files."""
     opdsroot = _opds_root()
     page_size = _page_size()
     feed = {}
-    feed["title"] = "Comicarr OPDS - All Titles"
-    feed["id"] = "AllTitles"
+    feed["title"] = "Comicarr OPDS - %s" % title
+    feed["id"] = feed_id
     feed["updated"] = common_dates.now()
-    links = [_start_link(opdsroot), _self_link(_opds_url("titles", index=index or None))]
+    links = [
+        _start_link(opdsroot),
+        _search_link(),
+        _self_link(_opds_url(route, index=index or None, **params)),
+    ]
     entries = []
 
-    comics_list = series_service.havetotals()
     owned_volumes = _series_with_owned_volumes()
     for comic in comics_list:
         if (comic["haveissues"] or 0) > 0 or comic["ComicID"] in owned_volumes:
@@ -524,7 +599,7 @@ def opds_all_titles(
                 }
             )
 
-    links.extend(_page_links(["titles"], index, page_size, len(entries)))
+    links.extend(_page_links([route], index, page_size, len(entries), **params))
 
     feed["links"] = links
     feed["entries"] = entries[index : (index + page_size)]
@@ -639,16 +714,12 @@ def opds_comic(
             image = None
             thumbnail = None
             if "ReleaseComicID" not in issue:
-                title = "%s (%s) #%s - %s" % (
-                    issue["ComicName"],
-                    comic["ComicYear"],
-                    issue["Issue_Number"],
-                    issue["IssueName"],
-                )
+                title = "%s (%s) #%s" % (issue["ComicName"], comic["ComicYear"], issue["Issue_Number"])
                 image = issue["ImageURL_ALT"]
                 thumbnail = issue["ImageURL"]
             else:
-                title = "Annual %s - %s" % (issue["Issue_Number"], issue["IssueName"])
+                title = "Annual %s" % issue["Issue_Number"]
+            title = _with_issue_name(title, issue["IssueName"])
 
             fileloc = os.path.join(comic["ComicLocation"], issue["Location"])
             if not os.path.isfile(fileloc):
@@ -760,33 +831,20 @@ def opds_recent(
 
             if issuebook:
                 if "ReleaseComicID" not in list(issuebook.keys()):
+                    title = "%03d: %s #%s" % (index + number, issuebook["ComicName"], issuebook["Issue_Number"])
                     if issuebook["DateAdded"] is None:
-                        title = "%03d: %s #%s - %s (In stores %s)" % (
-                            index + number,
-                            issuebook["ComicName"],
-                            issuebook["Issue_Number"],
-                            issuebook["IssueName"],
-                            issuebook["ReleaseDate"],
-                        )
+                        dates = "In stores %s" % issuebook["ReleaseDate"]
                     else:
-                        title = "%03d: %s #%s - %s (Added to Comicarr %s, in stores %s)" % (
-                            index + number,
-                            issuebook["ComicName"],
-                            issuebook["Issue_Number"],
-                            issuebook["IssueName"],
+                        dates = "Added to Comicarr %s, in stores %s" % (
                             issuebook["DateAdded"],
                             issuebook["ReleaseDate"],
                         )
                     image = issuebook.get("ImageURL_ALT")
                     thumbnail = issuebook.get("ImageURL")
                 else:
-                    title = "%03d: %s Annual %s - %s (In stores %s)" % (
-                        index + number,
-                        issuebook["ComicName"],
-                        issuebook["Issue_Number"],
-                        issuebook["IssueName"],
-                        issuebook["ReleaseDate"],
-                    )
+                    title = "%03d: %s Annual %s" % (index + number, issuebook["ComicName"], issuebook["Issue_Number"])
+                    dates = "In stores %s" % issuebook["ReleaseDate"]
+                title = "%s (%s)" % (_with_issue_name(title, issuebook["IssueName"]), dates)
 
                 number += 1
                 if not issuebook["Location"] or comic is None:
@@ -829,8 +887,9 @@ def opds_recent(
     return _xml_response(feed)
 
 
-@router.get("/issues/{issue_id}", dependencies=[Depends(require_opds_auth)])
+@router.api_route("/issues/{issue_id}", methods=["GET", "HEAD"], dependencies=[Depends(require_opds_auth)])
 def opds_issue(
+    request: Request,
     issue_id: str,
     file: str = Query(None),
     ctx: AppContext = Depends(get_context),
@@ -843,7 +902,8 @@ def opds_issue(
     if not is_servable_library_file(file_path, runtime.current().config):
         return Response(status_code=403)
 
-    mark_issue_read(resolved_issue_id, filename)
+    if request.method != "HEAD":  # Asks for the size or name only.
+        mark_issue_read(resolved_issue_id, filename)
 
     return ComicFileResponse(
         path=file_path,

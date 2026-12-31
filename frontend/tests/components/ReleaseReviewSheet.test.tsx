@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
 import { render, screen } from "../test-utils";
+import { ApiError } from "@/lib/api";
 import { ReleaseReviewSheet } from "@/components/releases/ReleaseReviewSheet";
 
 describe("ReleaseReviewSheet", () => {
@@ -93,6 +94,28 @@ describe("ReleaseReviewSheet", () => {
       await screen.findByRole("heading", { name: "Review releases" }),
     ).toBeTruthy();
     expect(screen.getByText("Starting provider search…")).toBeTruthy();
+  });
+
+  it.each([
+    ["path_not_ready", /^Comicarr cannot read the download folder, or none/],
+    ["persistent_maintenance", "Search is blocked: persistent maintenance."],
+    ["No enabled search provider is currently available", /^No enabled/],
+  ])("says in words why the search was refused: %s", async (code, words) => {
+    render(
+      <ReleaseReviewSheet
+        issue={issue}
+        sessionId={null}
+        startPending={false}
+        startError={new ApiError(409, code)}
+        onRetry={vi.fn()}
+        onClose={vi.fn()}
+        onGrabbed={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("Search unavailable")).toBeTruthy();
+    expect(screen.getByText(words)).toBeTruthy();
+    expect(screen.queryByText(/_/)).toBeNull();
   });
 
   it("explains candidates and submits an accepted grab", async () => {

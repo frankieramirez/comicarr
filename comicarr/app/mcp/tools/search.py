@@ -210,6 +210,13 @@ def register(server, get_ctx):
             if "not enabled" in error or "not configured" in error:
                 raise ContractError("provider_unavailable", "%s. Turn it on in Settings." % error)
             raise ContractError("provider_unavailable", error, retryable=True)
+        if error and kind == "comic" and search_service.series_search_needs_key(ctx):
+            # Without a key nothing was asked, which is not the same as no match.
+            raise ContractError(
+                "provider_unavailable",
+                "Comic Vine needs an API key, and none is set, so nothing was searched. "
+                "Add one in Settings → Sources and keys.",
+            )
         found = [item for item in (_found(row, kind) for row in result.get("results") or []) if item]
         total = (result.get("pagination") or {}).get("total")
         if not isinstance(total, int):
@@ -271,6 +278,8 @@ def register(server, get_ctx):
         result = series_service.search_wanted_issue_now(issue_id, actor=ACTOR, session_id=_session_id())
         if not result.get("success") and result.get("status_code") == 404:
             raise ContractError("invalid_argument", "Issue %s is no longer Wanted." % issue_id)
+        if result.get("status") == "series_paused":
+            raise ContractError("invalid_argument", "The series of issue %s is paused; resume it first." % issue_id)
         started = _started(result, series_id=None, scope_type="issue", scope_id=issue_id)
         return tool_result(started, "Searching for issue %s; run %s." % (issue_id, started.run_id))
 

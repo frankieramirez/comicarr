@@ -84,7 +84,11 @@ the previous collect-all path did.
 An automatic search sets accepted torrents aside whose indexer says "0 seeders"
 (`EvaluationSession.without_unshared`). It offers them for handoff when no
 provider had anything else. The verdict is not affected, and a missing number
-counts as unknown.
+counts as unknown. While no Usenet retention is set, Usenet posts older than 3500
+days come last in the same way, because not every server still has them. An
+indexer may give the day it listed a post as its date. So the posts of an issue
+that came out more than 3500 days ago all come last, the newer dates first. They
+wait while the last five Usenet downloads failed (`next_release.only_usenet_failures`).
 
 It does the same with a release whose title says that it is in another language
 (`_release_title.other_language`), and offers it before a torrent without seeders.

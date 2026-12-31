@@ -27,6 +27,7 @@ export interface ReadableConfig {
   use_maxsize?: boolean;
   maxsize?: string;
   nzb_startup_search?: boolean;
+  notify_needs_you?: boolean;
   rss_checkinterval?: number;
   search_interval?: number;
   download_scan_interval?: number;
@@ -203,6 +204,7 @@ export interface WritableConfig {
   maxsize?: string;
   nzb_startup_search?: boolean;
   migration_dismissed?: boolean;
+  notify_needs_you?: boolean;
   rss_checkinterval?: number;
   search_interval?: number;
   download_scan_interval?: number;
@@ -361,6 +363,6 @@ export const CONFIG_MINIMUMS = {
   rss_checkinterval: 20,
   search_interval: 360,
   dbupdate_interval: 60,
-  usenet_retention: 1,
+  usenet_retention: 0,
   ai_rpm_limit: 1,
 } as const satisfies Partial<Record<keyof WritableConfig, number>>;

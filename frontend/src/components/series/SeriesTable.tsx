@@ -221,14 +221,23 @@ export default function SeriesTable({
     });
     if (!confirmed) return;
     try {
-      await bulkDeleteMutation.mutateAsync(selectedSeriesIds);
-      addToast({
-        type: "success",
-        message: plural(selectedSeriesIds.length, {
-          one: "# series deleted",
-          other: "# series deleted",
-        }),
-      });
+      const result = await bulkDeleteMutation.mutateAsync(selectedSeriesIds);
+      const { deleted, total } = result;
+      if (deleted === 0) throw new Error("nothing was deleted");
+      addToast(
+        deleted < total
+          ? {
+              type: "info",
+              message: t`${ph({ deleted })} of ${ph({ total })} series deleted. Try again for the rest in a moment.`,
+            }
+          : {
+              type: "success",
+              message: plural(result.deleted, {
+                one: "# series deleted",
+                other: "# series deleted",
+              }),
+            },
+      );
       clearSelection();
     } catch {
       addToast({

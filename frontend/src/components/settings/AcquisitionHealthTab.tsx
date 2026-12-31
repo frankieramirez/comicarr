@@ -30,7 +30,9 @@ import {
   type AcquisitionWorkerHealth,
   type ScheduledJobHealth,
 } from "@/hooks/useAcquisitionHealth";
+import ImportPauseReview from "@/components/onboarding/ImportPauseReview";
 import { formatCompactDuration, formatDate } from "@/lib/intl";
+import { importFailed, isPausedAfterImport } from "@/lib/searchBlockers";
 
 type Tone = "ready" | "warning" | "danger" | "neutral";
 
@@ -465,6 +467,7 @@ export function AcquisitionHealthTab() {
     useState<AcquisitionRepairResult | null>(null);
   const [rollbackReason, setRollbackReason] = useState("");
   const [resumeReason, setResumeReason] = useState("");
+  const [resumed, setResumed] = useState(false);
   const [operatorError, setOperatorError] = useState<string | null>(null);
   const [operatorMessage, setOperatorMessage] = useState<string | null>(null);
   const operations = useAcquisitionHealth(activeRunId, pollRepair);
@@ -474,6 +477,9 @@ export function AcquisitionHealthTab() {
   const latestRun = operations.repairRun.data?.run;
   const visibleRun = latestRun || toRun(lastRepairResult, activeRunId);
   const maintenanceBlocked = Boolean(maintenance?.blocked);
+  // This pause ends only on this page. While it lasts every route reads "not
+  // ready", so asking for a ready route first would keep the button off for good.
+  const pausedAfterImport = isPausedAfterImport(health);
   const maintenanceOwnedByActiveRepair = Boolean(
     activeRunId && maintenance?.run_id && maintenance.run_id === activeRunId,
   );
@@ -645,6 +651,30 @@ export function AcquisitionHealthTab() {
 
   return (
     <div className="space-y-6">
+      {pausedAfterImport && (
+        <SettingGroup
+          title={t`Paused since the Mylar3 import`}
+          description={
+            importFailed(health)
+              ? t`The import or the last try to resume did not finish, so check first that your library is complete. Nothing is searched, downloaded, imported or refreshed until you resume.`
+              : t`Nothing is searched, downloaded, imported or refreshed until you resume.`
+          }
+        >
+          <ImportPauseReview
+            place="settings"
+            onResumed={() => setResumed(true)}
+          />
+        </SettingGroup>
+      )}
+      {resumed && !pausedAfterImport && (
+        <Callout
+          tone="success"
+          className="flex items-start gap-2 px-3 py-2 text-xs"
+        >
+          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <Trans>Automatic work has resumed.</Trans>
+        </Callout>
+      )}
       <SettingGroup
         title={t`Acquisition health`}
         description={t`Live, sanitized readiness for routes, durable workers, and repair maintenance.`}
@@ -727,7 +757,7 @@ export function AcquisitionHealthTab() {
           )}
         </div>
 
-        {maintenanceBlocked && (
+        {maintenanceBlocked && !pausedAfterImport && (
           <div className="mt-3">
             <Message tone={blockedByAnotherOperation ? "danger" : "warning"}>
               {maintenance?.reason
@@ -1137,60 +1167,62 @@ export function AcquisitionHealthTab() {
         </div>
       </SettingGroup>
 
-      <SettingGroup
-        title={t`Resume automatic acquisition`}
-        description={t`Only release automatic work after repair is complete, routes are ready, and you have recorded why this instance is safe to resume.`}
-      >
-        <div className="space-y-2">
-          <label
-            htmlFor="reconciliation-reason"
-            className="text-[12px] font-medium"
-          >
-            <Trans>Resume reason</Trans>
-          </label>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <input
-              id="reconciliation-reason"
-              value={resumeReason}
-              onChange={(event) => setResumeReason(event.target.value)}
-              placeholder={t`e.g. repair run reviewed and one supported route is ready`}
-              className="h-9 min-w-0 flex-1 rounded-md border bg-background px-3 text-sm"
-            />
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => void handleResume()}
-              disabled={
-                !resumeReason.trim() ||
-                maintenanceBlocked ||
-                !health?.viable_route ||
-                operations.markReconciliationReady.isPending
-              }
+      {!pausedAfterImport && (
+        <SettingGroup
+          title={t`Resume automatic acquisition`}
+          description={t`Only release automatic work after repair is complete, routes are ready, and you have recorded why this instance is safe to resume.`}
+        >
+          <div className="space-y-2">
+            <label
+              htmlFor="reconciliation-reason"
+              className="text-[12px] font-medium"
             >
-              {operations.markReconciliationReady.isPending && (
-                <LoaderCircle className="animate-spin" />
-              )}
-              <Trans>Resume automatic acquisition</Trans>
-            </Button>
+              <Trans>Resume reason</Trans>
+            </label>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                id="reconciliation-reason"
+                value={resumeReason}
+                onChange={(event) => setResumeReason(event.target.value)}
+                placeholder={t`e.g. repair run reviewed and one supported route is ready`}
+                className="h-9 min-w-0 flex-1 rounded-md border bg-background px-3 text-sm"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void handleResume()}
+                disabled={
+                  !resumeReason.trim() ||
+                  maintenanceBlocked ||
+                  !health?.viable_route ||
+                  operations.markReconciliationReady.isPending
+                }
+              >
+                {operations.markReconciliationReady.isPending && (
+                  <LoaderCircle className="animate-spin" />
+                )}
+                <Trans>Resume automatic acquisition</Trans>
+              </Button>
+            </div>
+            {maintenanceBlocked && (
+              <p className="text-[11px] text-muted-foreground">
+                <Trans>
+                  Automatic acquisition cannot be resumed while maintenance is
+                  active.
+                </Trans>
+              </p>
+            )}
+            {!maintenanceBlocked && !health?.viable_route && (
+              <p className="text-[11px] text-muted-foreground">
+                <Trans>
+                  Configure at least one restart-safe route before resuming
+                  automatic acquisition.
+                </Trans>
+              </p>
+            )}
           </div>
-          {maintenanceBlocked && (
-            <p className="text-[11px] text-muted-foreground">
-              <Trans>
-                Automatic acquisition cannot be resumed while maintenance is
-                active.
-              </Trans>
-            </p>
-          )}
-          {!maintenanceBlocked && !health?.viable_route && (
-            <p className="text-[11px] text-muted-foreground">
-              <Trans>
-                Configure at least one restart-safe route before resuming
-                automatic acquisition.
-              </Trans>
-            </p>
-          )}
-        </div>
-      </SettingGroup>
+        </SettingGroup>
+      )}
 
       {operatorMessage && (
         <Callout

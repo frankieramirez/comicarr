@@ -187,6 +187,7 @@ class TestMatchGroup:
             [importinbox._filepath_to_impid(filepath) for filepath in files],
             "cv-100",
             series_name="Batman",
+            fallback_issue_id=None,
             match_source="inbox-auto",
             match_confidence=100,
         )

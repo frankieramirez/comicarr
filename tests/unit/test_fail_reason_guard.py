@@ -208,6 +208,21 @@ def test_timeline_lexicon_must_match_the_registry(guard, tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize(
+    "entry",
+    ["", "  shown_only: t`other words`,\n"],
+    ids=["missing", "different-words"],
+)
+def test_lexicon_must_cover_the_reasons_that_only_needs_you_shows(guard, tmp_path, monkeypatch, capsys, entry):
+    path = _write_fake_registry(tmp_path)
+    path.write_text(_FAKE_REGISTRY + 'SHOWN = "shown_only"\nDISPLAY_REASON_PHRASES = {SHOWN: "nothing to import"}\n')
+    _write_fake_lexicon(tmp_path, "  known_reason: t`a known reason`,\n" + entry)
+    _point_at_fake_tree(guard, monkeypatch, tmp_path)
+
+    assert guard.main() == 1
+    assert "'shown_only'" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
     "source",
     [
         'emit(reason_code="new_code")\n',
@@ -226,3 +241,11 @@ def test_timeline_lexicon_must_cover_producer_reason_codes(guard, tmp_path, monk
 
     assert guard.main() == 1
     assert "'new_code'" in capsys.readouterr().err
+
+
+def test_the_interface_knows_the_generic_phrase_of_the_server():
+    """The interface translates it by comparing the text, so both have to be the same."""
+    from comicarr.app.attention._policy import UNMAPPED_REASON_PHRASE
+
+    source = (ROOT / "frontend/src/components/activity/timeline/sentences.ts").read_text(encoding="utf-8")
+    assert 'const SERVER_UNMAPPED_PHRASE = "%s";' % UNMAPPED_REASON_PHRASE in source

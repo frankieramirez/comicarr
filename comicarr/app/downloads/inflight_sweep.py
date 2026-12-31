@@ -29,6 +29,7 @@ import datetime
 
 from comicarr.app.core import logger, runtime
 from comicarr.app.downloads import journal
+from comicarr.app.library import presence
 
 INTERVAL_MINUTES = 10
 JOB_ID = "inflight_recheck"
@@ -51,6 +52,7 @@ def sweep(now=None):
 
     summary = {"stopped": 0, "redriven": 0, "rechecked": 0}
     ctx = runtime.current()
+    presence.look_again()
     if getattr(ctx, "acquisition_workers_blocked", False):
         return summary
     next_release.follow_up()
@@ -69,6 +71,8 @@ def sweep(now=None):
         try:
             if postprocessing.is_stalled_stop(row, payload):
                 summary["stopped"] += 1
+                if payload.get("library_missing") and ctx.missing_libraries:
+                    continue
                 if not _redrive_due(row, postprocessing.recovery_attempts(payload), now):
                     continue
                 result = postprocessing.recover(rkey)

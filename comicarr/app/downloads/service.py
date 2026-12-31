@@ -25,6 +25,7 @@ import requests
 
 import comicarr
 from comicarr.app.attention import Failure, ManualReview, record
+from comicarr.app.common.dates import with_utc_offset
 from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
 from comicarr.app.common.redaction import redacted_traceback
 from comicarr.app.common.solid_rar import unpack_once
@@ -77,11 +78,9 @@ def _is_transient_monitor_error(exc):
 
     if isinstance(exc, (requests.RequestException, TimeoutError, ConnectionError)):
         return True
-    try:
-        from sqlalchemy.exc import OperationalError
-    except Exception:
-        return False
-    return isinstance(exc, OperationalError) and "locked" in str(exc).lower()
+    from sqlalchemy.exc import OperationalError
+
+    return db.is_unavailable(exc) or (isinstance(exc, OperationalError) and "locked" in str(exc).lower())
 
 
 def _record_poison_monitor_item(kind, item, error):
@@ -144,10 +143,16 @@ def _record_monitor_trouble(entry, release_key):
         )
 
 
+def _with_utc_offsets(rows):
+    """Return the rows with the stored server times made readable in any time zone."""
+    times = ("updated_date", "submit_date", "DateAdded")
+    return [{**row, **{key: with_utc_offset(row[key]) for key in times if key in row}} for row in rows]
+
+
 def _paginated_activity_response(key, query, **options):
     paginated = query(**options)
     return {
-        key: paginated["results"],
+        key: _with_utc_offsets(paginated["results"]),
         "pagination": {
             "total": paginated["total"],
             "limit": paginated["limit"],
@@ -232,12 +237,7 @@ def get_history(limit=None, offset=None, search=None, status=None, sort=None, or
             sort=sort,
             order=order,
         )
-    return dl_queries.get_history(
-        search=search,
-        status=status,
-        sort=sort,
-        order=order,
-    )
+    return _with_utc_offsets(dl_queries.get_history(search=search, status=status, sort=sort, order=order))
 
 
 def clear_history(status_type=None):
@@ -306,12 +306,7 @@ def get_ddl_queue(limit=None, offset=None, search=None, status=None, sort=None, 
             sort=sort,
             order=order,
         )
-    return dl_queries.get_ddl_queue(
-        search=search,
-        status=status,
-        sort=sort,
-        order=order,
-    )
+    return _with_utc_offsets(dl_queries.get_ddl_queue(search=search, status=status, sort=sort, order=order))
 
 
 def delete_ddl_item(item_id):
@@ -386,6 +381,31 @@ def recover_queued_ddl_commands(queue=None):
     return result
 
 
+def put_away_waiting_ddl():
+    """Let the issues of waiting direct downloads be searched for elsewhere, because direct downloads are switched off."""
+    from comicarr.app.downloads import grabs
+
+    count = 0
+    try:
+        waiting = dl_queries.get_queued_ddl_items()
+    except Exception as e:
+        logger.error("[DOWNLOADS-DDL] Could not read the waiting downloads: %s" % e)
+        return
+    for row in waiting:
+        try:
+            count += grabs.release_waiting(row)
+        except Exception as e:
+            logger.error("[DOWNLOADS-DDL] Could not put away the waiting download %s: %s" % (row.get("ID"), e))
+    if count:
+        logger.info("[DOWNLOADS-DDL] Direct downloads are off. %d waiting download(s) put away." % count)
+
+
+DIRECT_DOWNLOADS_OFF = {
+    "error": "Direct downloads are off. Turn them on in Settings to try this download again.",
+    "code": "direct_downloads_off",
+}
+
+
 def requeue_ddl_item(item_id):
     """Requeue a failed DDL download."""
     try:
@@ -412,6 +432,9 @@ def requeue_ddl_item(item_id):
             "error": "DDL item status %s cannot be requeued" % status,
             "validation_error": True,
         }
+    if getattr(runtime.current().config, "ENABLE_DDL", None) is False:
+        # The worker would put it away and want its issues again instead.
+        return {"success": False, **DIRECT_DOWNLOADS_OFF}
 
     try:
         command = DDLCommand.from_mapping(item)
@@ -971,22 +994,16 @@ def duplicate_filecheck(filename, ComicID=None, IssueID=None, StoryArcID=None, r
 
 
 def reverse_the_pack_snatch(pack_id, comicid, provider="DDL"):
-    from sqlalchemy import update
-
     from comicarr.app.downloads import grabs
 
     logger.info(
         "[REVERSE UNO] Reversal of issues marked as Snatched via pack download reversing due to invalid link retrieval.."
     )
-    reverselist = {
+    claimed = {
         issueid for issueid, packid in dict(runtime.current().pack_issueids_dont_queue).items() if pack_id == packid
     }
     # The claims are only in memory. The download history still has the pack's issues after a restart (#1895).
-    reverselist.update(grabs.issues_of_release(pack_id, provider, comicid))
-    # Only what is still Snatched: the issue that was searched for is Wanted again, others may be Downloaded by now.
-    still_snatched = issues.c.IssueID.in_(reverselist) & (issues.c.Status == "Snatched")
-    with db.get_engine().begin() as conn:
-        reversed_count = conn.execute(update(issues).where(still_snatched).values(Status="Skipped")).rowcount
+    reversed_count = grabs.want_again(grabs.issues_of_release(pack_id, provider, comicid, claimed))
     if reversed_count:
         logger.info("[REVERSE UNO] Reversal completed for %s issues" % reversed_count)
         try:
@@ -1297,6 +1314,14 @@ def _ddl_downloader_loop(queue, link_type_failure, active_item):
         if runtime.current().stopping.is_set():
             # What still waits is stored as Queued, and is queued again at the next start.
             break
+        if getattr(runtime.current().config, "ENABLE_DDL", None) is False:
+            # What is not put away is queued again from the database once the switch is on.
+            if "exit" in [queue.get_nowait() for _ in range(queue.qsize())]:
+                break
+            runtime.current().ddl_queued.clear()
+            put_away_waiting_ddl()
+            pacing.stopped_within(5)
+            continue
         if runtime.current().ddl_lock.locked():
             pacing.stopped_within(5)
         elif not runtime.current().ddl_lock.locked() and queue.qsize() >= 1:
@@ -1830,9 +1855,9 @@ def worker_main(queue):
         if item == "exit":
             logger.info("Cleaning up workers for shutdown")
             break
-        controller = MaintenanceController()
         delay = None
         try:
+            controller = MaintenanceController()
             with controller.lease(
                 "torrent-monitor",
                 "download-monitor",
@@ -2200,8 +2225,8 @@ def nzb_monitor(queue):
                 break
             logger.fdebug("Now monitoring NZB client id=%s" % (item.get("nzo_id") or item.get("NZBID")))
             route = item.get("clientmode")
-            controller = MaintenanceController()
             try:
+                controller = MaintenanceController()
                 with controller.lease(
                     "nzb-monitor",
                     "download-monitor",

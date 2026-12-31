@@ -42,6 +42,9 @@ class _Archive:
     def __exit__(self, *exc):
         return False
 
+    def strerror(self):
+        return None
+
     def is_solid(self):
         return self.solid
 

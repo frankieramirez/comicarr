@@ -22,7 +22,7 @@ import re
 from email.utils import parsedate_to_datetime
 
 import requests
-from sqlalchemy import and_, delete
+from sqlalchemy import and_, bindparam, delete, insert, select, update
 
 from comicarr.app.common.series_names import dynamic_series_key
 from comicarr.app.core import db, logger, runtime
@@ -68,8 +68,8 @@ def _retry_after_seconds(retry_after):
     return seconds if seconds > 0 else None
 
 
-def locg(pulldate=None, weeknumber=None, year=None):
-
+def locg(pulldate=None, weeknumber=None, year=None, store=None, timeout=None):
+    """Read one week from Walksoftly and hand its rows to ``store``, which is ``store_week`` by default."""
     todaydate = datetime.datetime.today().replace(second=0, microsecond=0)
     if pulldate:
         logger.info("pulldate is : " + str(pulldate))
@@ -105,6 +105,7 @@ def locg(pulldate=None, weeknumber=None, year=None):
                 "User-Agent": runtime.current().user_agent[: runtime.current().user_agent.find("/") + 7]
                 + runtime.current().user_agent[runtime.current().user_agent.find("(") + 1]
             },
+            timeout=timeout,
         )
     except requests.exceptions.RequestException as e:
         logger.warn("[PULL-LIST] Error encountered retrieving pull-list: %s" % (e,))
@@ -177,7 +178,7 @@ def locg(pulldate=None, weeknumber=None, year=None):
             )
             return {"status": "failure"}
 
-        store_week(pull, weeknumber, year)
+        (store or store_week)(pull, weeknumber, year)
 
         return {"status": "success", "count": len(data), "weeknumber": weeknumber, "year": year}
 
@@ -188,6 +189,37 @@ def locg(pulldate=None, weeknumber=None, year=None):
         else:
             logger.warn("[%s] The error returned is: %s" % (r.status_code, r.headers))
             return {"status": "failure"}
+
+
+def _row(x):
+    """One release as the saved row's values and its name and number."""
+    comicid = None
+    issueid = None
+    comicname = x["series"]
+    if x["comicid"] is not None:
+        comicid = x["comicid"]
+    if x["issueid"] is not None:
+        issueid = x["issueid"]
+
+    dynamic_name = dynamic_series_key(comicname)
+
+    controlValueDict = {"DynamicName": dynamic_name, "ISSUE": re.sub("#", "", x["issue"]).strip()}
+
+    newValueDict = {
+        "SHIPDATE": x["shipdate"],
+        "PUBLISHER": x["publisher"],
+        "STATUS": "Skipped",
+        "COMIC": comicname,
+        "ComicID": comicid,
+        "IssueID": issueid,
+        "weeknumber": x["weeknumber"],
+        "annuallink": x["annuallink"],
+        "year": x["year"],
+        "volume": x["volume"],
+        "seriesyear": x["seriesyear"],
+        "format": x["format"],
+    }
+    return newValueDict, controlValueDict
 
 
 def store_week(pull, weeknumber, year):
@@ -214,34 +246,73 @@ def store_week(pull, weeknumber, year):
         )
 
     for x in pull:
-        comicid = None
-        issueid = None
-        comicname = x["series"]
-        if x["comicid"] is not None:
-            comicid = x["comicid"]
-        if x["issueid"] is not None:
-            issueid = x["issueid"]
-
-        dynamic_name = dynamic_series_key(comicname)
-
-        controlValueDict = {"DynamicName": dynamic_name, "ISSUE": re.sub("#", "", x["issue"]).strip()}
-
-        newValueDict = {
-            "SHIPDATE": x["shipdate"],
-            "PUBLISHER": x["publisher"],
-            "STATUS": "Skipped",
-            "COMIC": comicname,
-            "ComicID": comicid,
-            "IssueID": issueid,
-            "weeknumber": x["weeknumber"],
-            "annuallink": x["annuallink"],
-            "year": x["year"],
-            "volume": x["volume"],
-            "seriesyear": x["seriesyear"],
-            "format": x["format"],
-        }
-        db.upsert("weekly", newValueDict, controlValueDict)
+        db.upsert("weekly", *_row(x))
 
     logger.info("[PULL-LIST] Successfully populated pull-list into Comicarr for week %s of %s" % (weeknumber, year))
     pull_refresh = todaydate.strftime("%Y-%m-%d %H:%M:%S")
     runtime.current().config.writeconfig(values={"pull_refresh": pull_refresh})
+
+
+def update_week(pull, weeknumber, year, this_week):
+    """Bring the saved list of a week that has not begun up to date, all or nothing.
+
+    ``store_week`` gives every row a new rowid, and Releases adds a series by the rowid it was shown. Here a
+    release keeps its row. Rows that are not listed any more go, unless the list is shorter than the saved
+    one: then it may be incomplete. An issue saved for ``this_week``, as (year, week), or before stays there,
+    because the pull job reads those weeks more often.
+    """
+    week, year = str(int(weeknumber)), str(int(year))
+    listed = {}
+    for position, x in enumerate(pull):
+        values, name = _row(x)
+        if (str(values["weeknumber"]), str(values["year"])) == (week, year):
+            listed[str(values["IssueID"] or "") or position] = {**values, **name, "weeknumber": week, "year": year}
+
+    def work(conn):
+        rows = select(weekly)
+        saved = conn.execute(rows.where(weekly.c.weeknumber == week, weekly.c.year == year)).mappings()
+        saved = {row["rowid"]: row for row in saved}
+        same_issue = conn.execute(rows.where(weekly.c.IssueID.in_([key for key in listed if isinstance(key, str)])))
+        by_issue = {row["IssueID"]: row for row in same_issue.mappings()}
+        unlisted = dict(saved)
+        changed, unmatched, new = [], [], []
+        for key, row in listed.items():
+            held = by_issue.get(key)
+            if held is None:
+                unmatched.append(row)
+            elif unlisted.pop(held["rowid"], None) or _week_of(held) > this_week:
+                changed.append((held, row))
+        for row in unmatched:
+            held = next((other for other in unlisted.values() if _same_release(other, row)), None)
+            if held is None:
+                new.append(row)
+            else:
+                del unlisted[held["rowid"]]
+                changed.append((held, row))
+
+        if changed:
+            values = [
+                {**row, **{key: row[key] or held[key] for key in ("ComicID", "IssueID")}, "held": held["rowid"]}
+                for held, row in changed
+            ]
+            conn.execute(update(weekly).where(weekly.c.rowid == bindparam("held")), values)
+        if new:
+            conn.execute(insert(weekly), new)
+        if unlisted and len(listed) >= len(saved):
+            conn.execute(delete(weekly).where(weekly.c.rowid.in_(list(unlisted))))
+        return len(new)
+
+    if listed:
+        added = db.run_transaction(work)
+        logger.info("[PULL-LIST] Read week %s of %s again: %s new releases" % (week, year, added))
+
+
+def _week_of(row):
+    return int(row["year"] or 0), int(row["weeknumber"] or 0)
+
+
+def _same_release(saved, listed):
+    """Whether two rows of one week agree on name and number, and on each id that both have."""
+    return all(saved[key] == listed[key] for key in ("DynamicName", "ISSUE")) and all(
+        not saved[key] or not listed[key] or str(saved[key]) == str(listed[key]) for key in ("ComicID", "IssueID")
+    )

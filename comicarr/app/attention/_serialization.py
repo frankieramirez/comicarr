@@ -10,6 +10,7 @@
 """Private compatibility serialization for immutable Attention contracts."""
 
 from comicarr.app.attention._policy import cause_copy
+from comicarr.app.common.dates import with_utc_offset
 
 
 def serialize_member(member):
@@ -19,7 +20,7 @@ def serialize_member(member):
         "issueid": member.issue_id,
         "stage": member.stage,
         "available_actions": list(member.available_actions),
-        "updated_date": member.updated_at,
+        "updated_date": with_utc_offset(member.updated_at),
     }
 
 
@@ -31,8 +32,8 @@ def serialize_group(group):
         "base_reason": group.base_reason,
         "reason_phrase": group.reason_phrase,
         "member_count": group.member_count,
-        "newest_updated_at": group.newest_updated_at,
-        "oldest_updated_at": group.oldest_updated_at,
+        "newest_updated_at": with_utc_offset(group.newest_updated_at),
+        "oldest_updated_at": with_utc_offset(group.oldest_updated_at),
         "members": [serialize_member(member) for member in group.members],
         "stage": group.stage,
         "available_actions": list(group.available_actions),
@@ -99,6 +100,8 @@ def serialize_causes(groups):
         cause["series"].sort(key=lambda series: (-series["member_count"], series["series_label"] or ""))
     causes.sort(key=lambda cause: (cause["newest_updated_at"] or "", cause["cause_key"]), reverse=True)
     causes.sort(key=lambda cause: cause["member_count"], reverse=True)
+    for cause in causes:
+        cause["newest_updated_at"] = with_utc_offset(cause["newest_updated_at"])
     return causes
 
 

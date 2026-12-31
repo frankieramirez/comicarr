@@ -118,14 +118,12 @@ def delete_story_arc(arc_id: str):
     return arc_service.delete_arc(arc_id)
 
 
-@router.put(
-    "/storyarcs/{arc_id}/issues/{issue_arc_id}/status",
-    dependencies=[Depends(require_session)],
-)
+@router.put("/storyarcs/{arc_id}/issues/{issue_arc_id}/status")
 def set_arc_issue_status(
     arc_id: str,
     issue_arc_id: str,
     request_body: dict = None,
+    username: str = Depends(require_session),
 ):
     """Set the status of an individual arc issue."""
     if request_body is None:
@@ -135,7 +133,7 @@ def set_arc_issue_status(
     if not status:
         return JSONResponse(status_code=400, content={"detail": "Missing status"})
 
-    result = arc_service.set_issue_status(issue_arc_id, status)
+    result = arc_service.set_issue_status(issue_arc_id, status, audit_identity=username)
     if not result["success"]:
         return JSONResponse(
             status_code=int(result.get("status_code") or 400),

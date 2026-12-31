@@ -159,7 +159,7 @@ class FakeIndexers:
             "<item><title>{title}</title><guid>http://{host}/details/{key}</guid>"
             "<link>http://{host}/get/{key}.nzb</link><pubDate>Tue, 02 Jan 2024 00:00:00 +0000</pubDate>"
             "<enclosure url='http://{host}/get/{key}.nzb' length='41943040' type='application/x-nzb'/></item>".format(
-                title=title, host=host, key=title.replace(" ", "-")
+                title=title, host=host, key=title.replace(" ", "-").replace("'", "%27")
             )
             for title in self.titles(host, query)
         )

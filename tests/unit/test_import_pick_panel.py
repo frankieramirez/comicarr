@@ -78,6 +78,16 @@ def _group(pick, folder, names, *, suggested=None, confidence=0, sizes=None):
     return key, ids
 
 
+def test_the_panel_says_when_the_issue_already_has_a_file(pick_db):
+    _series(pick_db.engine, "cv-1", "Saga", "2012")
+    _, ids = _group(pick_db, "Saga", ["Saga 001.cbz"], suggested="cv-1", confidence=100)
+    assert candidates.group_candidates(pick_db.ctx, ids)["reason"] == "confident"
+
+    db.upsert("importresults", {"Status": "Possible Duplicate"}, {"impID": ids[0]})
+
+    assert candidates.group_candidates(pick_db.ctx, ids)["reason"] == "duplicate"
+
+
 def test_candidates_rank_library_series_and_explain_a_tie(pick_db):
     _series(pick_db.engine, "cv-2016", "BLAME!", "2016", publisher="Vertical", total=6, have=6)
     _series(pick_db.engine, "cv-1998", "BLAME!", "1998", total=10)

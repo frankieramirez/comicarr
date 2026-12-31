@@ -31,7 +31,7 @@ from comicarr.app.common import series_kind
 from comicarr.app.core import logger, runtime
 from comicarr.app.library import filechecker
 from comicarr.app.manga import manga_parser
-from comicarr.app.search import _pack_membership, _release_title
+from comicarr.app.search import _pack_membership, _release_title, prowlarr
 from comicarr.app.search._release_identity import generate_id
 from comicarr.app.search.diagnostics import log_evaluation, safe_provider_name
 
@@ -182,17 +182,40 @@ def _other_edition(title, names):
 _NAME_KEYS = ("series_name", "series_name_decoded", "alt_series")
 
 
+# Many Usenet servers keep their posts longer than this, but not all of them do.
+_OLD_POST_DAYS = 3500
+# How much a release that comes last can be hoped for. The lowest comes first.
+_MAY_BE_OLD, _OTHER_LANGUAGE, _HARDLY = 2, 4, 8
+
+
+def _comes_last(match, info):
+    """0, or how late a release comes that may well not arrive.
+
+    Nobody shares it, or the person's Usenet server may not reach back to it. The
+    date of a post does not settle that: a Usenet indexer may give the day it
+    listed the post, years later. Only the issue tells how old it can be.
+    """
+    if info.get("RSS") == "yes":
+        return 0
+    provider_type = (info.get("provider_stat") or {}).get("type")
+    if provider_type == "torznab":
+        return _HARDLY if match.candidate["metrics"].get("seeders") == 0 else 0
+    # Whoever sets the days of their server gets nothing older than that anyway.
+    if provider_type != "newznab" or runtime.current().config.USENET_RETENTION:
+        return 0
+    if not prowlarr.within_retention([{"pubdate": match.candidate["published_at"]}], _OLD_POST_DAYS):
+        return _HARDLY
+    came_out = [str(info[key])[:10] for key in ("StoreDate", "IssueDate") if str(info.get(key) or "0")[0] != "0"]
+    old = (datetime.date.today() - datetime.timedelta(days=_OLD_POST_DAYS)).isoformat()
+    return _MAY_BE_OLD if came_out and min(came_out) < old else 0
+
+
 def _in_another_language(match, info):
     """Whether the release says that it is in a language that nobody here is known to read."""
     # The setting is made for names and chapters of manga. It is also the only one that says what somebody reads.
     wanted = (getattr(runtime.current().config, "MANGADEX_LANGUAGES", None) or "en").split(",")
     name = info.get("manga_match_name") or info.get("ComicName")
     return _release_title.other_language(match.candidate["title"], name, wanted) is not None
-
-
-def _nobody_shares(match, info):
-    """Whether it is a torrent without seeders, by the number that the indexer gives."""
-    return (info.get("provider_stat") or {}).get("type") == "torznab" and match.candidate["metrics"].get("seeders") == 0
 
 
 def _same_release(left, right):
@@ -258,11 +281,12 @@ class EvaluationSession:
     def without_unshared(self, matches, is_info):
         """``matches`` but for what comes last, kept for ``take_unshared``.
 
-        That is a torrent that nobody shares by the indexer's number, and a release in another language.
+        That is a torrent without seeders, a post that may be very old, and a release in another language.
         """
-        # What is there, in whatever language, goes before what may never arrive.
         info = is_info or {}
-        late = [(match, _in_another_language(match, info) + 2 * _nobody_shares(match, info)) for match in matches]
+        late = [
+            (match, _comes_last(match, info) + _OTHER_LANGUAGE * _in_another_language(match, info)) for match in matches
+        ]
         # The next spelling of the query finds the same releases again.
         known = [match for _late, answer, _info in self._unshared for match in answer]
         for how_late in sorted({when for _match, when in late if when}):
@@ -270,6 +294,12 @@ class EvaluationSession:
             if new:
                 self._unshared.append((how_late, new, is_info))
         return tuple(match for match, when in late if not when)
+
+    @staticmethod
+    def may_be_too_old(matches, info):
+        """Whether the person's Usenet server may not reach back to one of these posts."""
+        usenet = (info.get("provider_stat") or {}).get("type") == "newznab"
+        return usenet and any(_comes_last(match, info) for match in matches)
 
     def take_unshared(self):
         """What ``without_unshared`` kept, the better ones first: the matches of each answer, with what was asked."""
@@ -326,9 +356,10 @@ class EvaluationSession:
             elif not selected and fallback is not None:
                 selected = [fallback]
         if self.review and error is None:
-            if (is_info or {}).get("manga_match_name") or (is_info or {}).get("manga_chapter_target"):
+            query = is_info or {}
+            if query.get("manga_match_name") or query.get("manga_chapter_target") or query.get("plain_spelling"):
                 # The "vNN" and "vol NN" (or "cNNN" and "chapter NNN") queries can return the same release,
-                # and a grab needs exactly one match.
+                # and so can both spellings of a title. A grab needs exactly one match.
                 _add_once(self.evaluations, outcomes)
             else:
                 self.evaluations.extend(outcomes)

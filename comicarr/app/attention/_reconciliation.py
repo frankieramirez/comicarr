@@ -350,14 +350,15 @@ def cleanup_phantom_issue_rows():
         columns = list(conn.execute(text("SELECT * FROM %s LIMIT 0" % PHANTOM_BACKUP_TABLE)).keys())
         col_sql = ",".join(columns)
         conn.execute(
-            text(
+            db.raw_text(
                 "INSERT INTO %s (%s) SELECT %s FROM issues WHERE issues.ComicID IS NULL AND ("
                 "EXISTS (SELECT 1 FROM annuals WHERE annuals.IssueID = issues.IssueID) OR "
                 "EXISTS (SELECT 1 FROM storyarcs WHERE storyarcs.IssueArcID = issues.IssueID)) AND NOT ("
                 "EXISTS (SELECT 1 FROM snatched WHERE snatched.IssueID = issues.IssueID) OR "
                 "EXISTS (SELECT 1 FROM nzblog WHERE nzblog.IssueID = issues.IssueID) OR "
                 "EXISTS (SELECT 1 FROM acquisition_run_items WHERE acquisition_run_items.entity_id = issues.IssueID))"
-                % (PHANTOM_BACKUP_TABLE, col_sql, col_sql)
+                % (PHANTOM_BACKUP_TABLE, col_sql, col_sql),
+                engine,
             )
         )
         deleted = conn.execute(issues.delete().where(phantom_filter)).rowcount

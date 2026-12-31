@@ -70,6 +70,22 @@ function signal(
 }
 
 describe("healthBandView", () => {
+  it("says that torrent indexers are not searched, beside a working route", () => {
+    const health = healthy();
+    health.routes!.torrent.search_off = true;
+    const result = view(health);
+
+    expect(result.tone).toBe("degraded");
+    expect(
+      result.signals.find((item) => item.key === "torrent-search"),
+    ).toEqual({
+      key: "torrent-search",
+      tone: "degraded",
+      text: "Torrent search is off, so your torrent indexers are not searched",
+      fix: { label: "open search providers", to: "/settings?section=search" },
+    });
+  });
+
   describe("healthy", () => {
     it("reads as one quiet set of signals with no fix links", () => {
       const result = view(healthy());
@@ -182,6 +198,24 @@ describe("healthBandView", () => {
       expect(signal(result, "gate")!.text).toBe(
         "Paused for maintenance: repair token=[redacted]",
       );
+    });
+
+    it("names the pause after an import once, with the way out", () => {
+      const result = view({
+        ...healthy(),
+        viable_route: false,
+        maintenance: {
+          blocked: true,
+          reason: "migration_reconciliation_pending_preview",
+        },
+      });
+      expect(signal(result, "gate")).toBeUndefined();
+      // Its routes read "not ready" whatever the download client says.
+      expect(signal(result, "route")).toBeUndefined();
+      expect(signal(result, "workers")).toMatchObject({
+        text: "Search paused: Mylar3 import not reviewed",
+        fix: { to: "/settings?section=acquisition" },
+      });
     });
 
     it("reports deferred producers even while the gate is open", () => {

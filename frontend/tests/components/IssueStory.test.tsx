@@ -3,8 +3,9 @@ import { Route, Routes } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
-import { render, screen } from "../test-utils";
+import { cleanup, render, screen } from "../test-utils";
 import IssueDetailPage from "@/pages/IssueDetailPage";
+import { ImportManuallyDialog } from "@/components/activity/attention/ImportManuallyDialog";
 
 const issue = {
   IssueID: "iss-18",
@@ -285,5 +286,50 @@ describe("Issue story", () => {
       "41 results, 38 rejected, 3 acceptable.",
     );
     expect(summary.textContent).toContain("21 wrong issue · 9 wrong series");
+  });
+});
+
+describe("Import manually", () => {
+  const source = (extra: Record<string, unknown>) => {
+    server.use(
+      http.get("/api/attention/import-source", () =>
+        HttpResponse.json({
+          release_key: "rk-18",
+          nzb_name: "Absolute.Flash.018.2026",
+          nzb_folder: "/done",
+          filed_as: "Absolute Flash #18",
+          files: [],
+          ...extra,
+        }),
+      ),
+    );
+    render(<ImportManuallyDialog releaseKey="rk-18" onClose={() => {}} />);
+  };
+
+  it("says which file becomes which issue", async () => {
+    source({ nzb_name: "Copper Kings 007 (2021).cbz" });
+    const said = await screen.findByText(/Comicarr will file/);
+    expect(said.textContent).toBe(
+      "Comicarr will file Copper Kings 007 (2021).cbz as Absolute Flash #18, whatever the file name says.",
+    );
+    cleanup();
+    // Manga goes by the name, so nothing is promised.
+    source({ nzb_name: "Night Garden v05.cbz", filed_as: null });
+    await screen.findByDisplayValue("Night Garden v05.cbz");
+    expect(screen.queryByText(/Comicarr will file/)).toBeNull();
+  });
+
+  it("lists several comics and files none of them unless one is named", async () => {
+    source({
+      nzb_name: "Absolute.Flash.018.2026.cbz",
+      files: ["One 001.cbz", "Two 002.cbz"],
+    });
+    expect(await screen.findByText("Two 002.cbz")).toBeTruthy();
+    expect(screen.queryByText(/Comicarr will file/)).toBeNull();
+    const name = screen.getByLabelText("File or folder name");
+    const user = userEvent.setup();
+    await user.clear(name);
+    await user.type(name, "One 001.cbz");
+    expect(await screen.findByText(/Comicarr will file/)).toBeTruthy();
   });
 });
