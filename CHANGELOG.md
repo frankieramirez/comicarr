@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.68.6
+
+### Patch Changes
+
+- 3fbfea6: Searching for a comic from before mid-2017 is quick again when you use Usenet indexers. Since 0.68.4, such a search asked every indexer with every way to write the issue number before it took the first good release, so one click could take half a minute and use up to nine requests. Now it takes the first good release as soon as no other kind of source is left to ask, like a search for a newer comic. The release that is taken is the same.
+- 4825149: Adding several series from the search page is no longer interrupted. If you go on after clicking "Add", no series page opens; "Adding…" becomes "In library" with an "Open" link, in the list and on the covers. If you wait, the series still opens by itself. An add keeps its state when the list is sorted again or you leave the page and come back. When an add fails, a message says so and "Add" comes back, also for adds that stopped early on the server and until now were only mentioned in the log.
+
 ## 0.68.5
 
 ### Patch Changes
