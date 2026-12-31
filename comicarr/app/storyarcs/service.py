@@ -114,8 +114,11 @@ def delete_arc_issue(issue_arc_id, manual=None):
     return {"success": True}
 
 
-def set_issue_status(issue_arc_id, status):
-    """Update the status of a single arc issue. "Unread" brings back what it was before it was read."""
+def set_issue_status(issue_arc_id, status, audit_identity="storyarc"):
+    """Update the status of a single arc issue, and search for one that is Wanted now.
+
+    "Unread" brings back what it was before it was read.
+    """
     if status == "Unread":
         if not arc_queries.set_issue_unread(issue_arc_id):
             return {"success": False, "status_code": 404, "error": "Arc issue not found: %s" % issue_arc_id}
@@ -125,6 +128,8 @@ def set_issue_status(issue_arc_id, status):
 
     if not arc_queries.set_issue_status(issue_arc_id, status):
         return {"success": False, "status_code": 404, "error": "Arc issue not found: %s" % issue_arc_id}
+    if status == "Wanted":
+        _search_arc_rows([arc_queries.get_arc_row(issue_arc_id)], audit_identity, issue_arc_id)
     return {"success": True}
 
 
@@ -299,7 +304,7 @@ def _want_issues_after_imports(arc_id, comic_ids, arc_name):
         for comic_id in comic_ids:
             if not _wait_for_series_added(comic_id):
                 logger.warn("[STORYARC] Timed out waiting for series %s to finish adding" % comic_id)
-        summary = _want_arc_issues(arc_id, "storyarc-add-missing")
+        summary = _want_arc_issues(arc_id, "storyarc-add-missing", added=comic_ids)
         logger.info(
             "[STORYARC] Add-missing for %s: %d wanted, %d unresolved"
             % (arc_name, summary["wanted"], summary["unresolved"])
@@ -327,13 +332,14 @@ def _want_issues_after_imports(arc_id, comic_ids, arc_name):
             logger.fdebug("[ACTIVITY] add.failed @arc emit skipped: %s" % emit_error)
 
 
-def _want_arc_issues(arc_id, audit_identity):
+def _want_arc_issues(arc_id, audit_identity, added=()):
     """Mark every acquirable arc issue Wanted, linking real IssueIDs.
 
     Rows whose issue exists in the library take that issue's identity; newly
     wanted issues get a search queued. Rows still without a library issue are
     only marked Wanted in the arc. Add-missing does not override an earlier
-    explicit Skip or Ignore on the library issue.
+    explicit Skip or Ignore on the library issue. In the series of ``added``,
+    Skipped without such an intent is only what every issue starts with.
     """
     from comicarr.app.series import queries as series_queries
 
@@ -346,6 +352,9 @@ def _want_arc_issues(arc_id, audit_identity):
             continue
 
         issue = _library_issue(row)
+        if issue is None and row["LibraryHasIt"]:
+            skipped += 1
+            continue
         if issue is None:
             unresolved += 1
             arc_queries.set_arc_issue_fields(row["IssueArcID"], {"Status": "Wanted"})
@@ -353,7 +362,9 @@ def _want_arc_issues(arc_id, audit_identity):
 
         fields = {"IssueID": issue["IssueID"], "ComicID": issue["ComicID"]}
         intent = str(issue.get("AcquisitionIntent") or "").strip().lower()
-        declined = intent in ("skipped", "ignored") or str(issue["Status"]).strip().lower() in ("skipped", "ignored")
+        status = str(issue["Status"]).strip().lower()
+        untouched = not intent and status == "skipped" and str(issue["ComicID"]) in added
+        declined = intent in ("skipped", "ignored") or (status in ("skipped", "ignored") and not untouched)
         if issue["Status"] in ("Downloaded", "Archived", "Snatched"):
             fields["Status"] = issue["Status"]
             skipped += 1
@@ -485,15 +496,22 @@ def _read_get_wanted(arc_id, audit_identity):
     An issue that the library lists is wanted and searched there, also when it
     was skipped or ignored before. Any other one is searched for the arc alone.
     """
+    _search_arc_rows(arc_queries.get_arc_rows(arc_id), audit_identity, arc_id)
+
+
+def _search_arc_rows(rows, audit_identity, scope_id):
     from comicarr.app.search.commands import SearchCommand, enqueue_search_commands, waiting_searches
     from comicarr.app.series import queries as series_queries
 
     waiting = waiting_searches()
     commands = []
-    for row in arc_queries.get_arc_rows(arc_id):
+    for row in rows:
         if row["Status"] in ("Downloaded", "Archived", "Snatched", "Read"):
             continue
         issue = _library_issue(row)
+        if issue is None and row["LibraryHasIt"]:
+            # An annual, which the library keeps in a table of its own.
+            continue
         if issue is None:
             arc_queries.set_arc_issue_fields(row["IssueArcID"], {"Status": "Wanted"})
             command = SearchCommand(
@@ -519,7 +537,7 @@ def _read_get_wanted(arc_id, audit_identity):
     if not commands:
         return
     failures = enqueue_search_commands(
-        commands, trigger="storyarc_wanted", run_id=str(uuid.uuid4()), scope_type="story_arc", scope_id=arc_id
+        commands, trigger="storyarc_wanted", run_id=str(uuid.uuid4()), scope_type="story_arc", scope_id=scope_id
     )
     for command, error in failures:
         logger.error("[STORYARC] Failed to queue search for %s: %s" % (command.issueid, error))

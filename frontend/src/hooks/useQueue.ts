@@ -6,7 +6,7 @@ import {
   type UseQueryResult,
   type UseMutationResult,
 } from "@tanstack/react-query";
-import { apiGetWithTimeout, apiRequest } from "@/lib/api";
+import { ApiError, apiGetWithTimeout, apiRequest } from "@/lib/api";
 import type {
   ForceSearchResult,
   WantedIssue,
@@ -273,7 +273,14 @@ export function useSearchWantedIssue(): UseMutationResult<
       const preview = await apiRequest<WantedSearchPreview>(
         "GET",
         `/api/series/issues/${issueId}/search-preview`,
-      );
+      ).catch((err: unknown) => {
+        if (err instanceof ApiError && err.body?.status === "series_paused") {
+          throw new Error(
+            t`This series is paused. Resume it to search for this issue.`,
+          );
+        }
+        throw err;
+      });
       return apiRequest<SearchMissingResult>(
         "POST",
         `/api/series/issues/${issueId}/search`,

@@ -911,6 +911,13 @@ def _wanted_issue_selection(issue_id):
     row = db.select_one(sqlalchemy.select(issues).where(issues.c.IssueID == issue_id))
     if row is None or row.get("Status") != "Wanted":
         return None, {"success": False, "error": "Wanted issue not found", "status_code": 404}
+    if series_queries.get_comic_status(row["ComicID"]) == "Paused":
+        return None, {
+            "success": False,
+            "status": "series_paused",
+            "error": "This series is paused. Resume it to search for this issue.",
+            "status_code": 409,
+        }
     return [
         {
             "entity_type": "issue",
