@@ -2837,6 +2837,11 @@ _RAR5_MAGIC = b"Rar!\x1a\x07\x01\x00"
 
 
 def check_file_condition(file_path):
+    """Whether the archive at ``file_path`` can be read in full.
+
+    ``untested`` is True when a RAR could not be read here, such as without a
+    working tool. That says nothing about the file.
+    """
     logger.fdebug(f"Checking file condition of {file_path}")
     max_number_length = max(len(m) for m in (_RAR5_MAGIC, *magic_numbers.values()))
     try:
@@ -2871,7 +2876,8 @@ def check_file_condition(file_path):
                 if test_result is not None:
                     return {"status": False, "type": "RAR", "quality": f"CRC error in file {test_result}."}
         except Exception as e:
-            return {"status": False, "type": "RAR", "quality": f"Error processing rar compressed file: {e}."}
+            condition = {"status": False, "type": "RAR", "quality": f"Error processing rar compressed file: {e}."}
+            return {**condition, "untested": True} if isinstance(e, (rarfile.RarCannotExec, OSError)) else condition
         return {"status": True, "type": "RAR", "quality": "Good condition."}
     elif header.startswith(magic_numbers["7Z"]):
         return {"status": True, "type": "7Z", "quality": "File is using 7zip compression."}

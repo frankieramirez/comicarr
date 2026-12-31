@@ -18,6 +18,7 @@ import zipfile
 from types import SimpleNamespace
 
 import pytest
+import rarfile
 from sqlalchemy import select
 
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
@@ -47,6 +48,7 @@ from tests.fakes import manga as manga_fake
 from tests.fakes import pipeline
 from tests.fakes import sabnzbd as sab_fake
 from tests.fakes.nzbget import FakeNzbget
+from tests.fakes.rar import rar_archive
 from tests.fakes.sabnzbd import FakeSabnzbd
 
 
@@ -1500,17 +1502,32 @@ def test_manga_zip_check_covers_every_file_of_a_usenet_job(manga, monkeypatch):
     assert [path.name for path in job.rglob("*.cbz")] == [_volume_file(2)]
 
 
-def test_manga_rar_is_imported_without_a_test(manga, monkeypatch):
-    """A compressed RAR is tested with an external tool, and with none a good one fails too."""
+def _cbr(number):
+    return _volume_file(number).replace(".cbz", ".cbr")
 
-    def not_for_a_rar(path):
-        raise AssertionError("a RAR was tested")
 
-    monkeypatch.setattr(downloads_service, "check_file_condition", not_for_a_rar)
-    name = _volume_file(1).replace(".cbz", ".cbr")
-    _import_folder(manga, {name: downloads_service.magic_numbers["RAR"] + b"not a real archive"})
+@pytest.mark.parametrize("damage", [_cut_short, _bad_crc, lambda _data: downloads_service.magic_numbers["RAR"]])
+def test_manga_rar_that_fails_the_check_is_not_imported(manga, damage):
+    """#1695"""
+    good = rar_archive({"001.jpg": b"page one", "002.jpg": b"page two"})
+    folder, _result = _import_folder(manga, {_cbr(1): damage(good), _cbr(2): good})
 
-    assert [path.name for path in manga.manga_root.iterdir()] == [name]
+    assert [path.name for path in manga.manga_root.iterdir()] == [_cbr(2)]
+    assert _owned_volumes() == {"2": "Downloaded"}
+    assert [path.name for path in folder.iterdir()] == [_cbr(1)]
+
+
+@pytest.mark.parametrize("error", [rarfile.RarCannotExec("Cannot find working tool"), OSError(5, "I/O error")])
+def test_manga_rar_that_cannot_be_tested_here_is_not_called_damaged(manga, monkeypatch, error):
+    """A compressed RAR is tested with an external tool, and with none a good one can't be read either."""
+
+    def refuse(*_args):
+        raise error
+
+    monkeypatch.setattr(downloads_service, "find_damage", refuse)
+    _import_folder(manga, {_cbr(1): rar_archive({"001.jpg": b"page one"})})
+
+    assert [path.name for path in manga.manga_root.iterdir()] == [_cbr(1)]
     assert _owned_volumes() == {"1": "Downloaded"}
 
 
@@ -1604,7 +1621,7 @@ def test_manga_cbz_that_zipfile_cannot_read_is_not_imported(manga, monkeypatch, 
             _chapter_file(9): content(good),
             _volume_file(1): b"other bytes in front" + good,
             _volume_file(2): good,
-            _volume_file(3): b"Rar!\x1a\x07\x00 not a real archive",
+            _volume_file(3): rar_archive({"001.jpg": b"page one"}),
             _volume_file(4).replace(".cbz", ".cbr"): content(good),
         },
         reported=_volume_file(2),
