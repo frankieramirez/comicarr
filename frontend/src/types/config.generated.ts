@@ -50,6 +50,7 @@ export interface ReadableConfig {
   mangadex_languages?: string;
   mangadex_content_rating?: string;
   mangadex_include_unavailable?: boolean;
+  mangadex_all_language_date_fallback?: boolean;
   mal_enabled?: boolean;
   log_dir?: string;
   max_logsize?: number;
@@ -226,6 +227,7 @@ export interface WritableConfig {
   mangadex_languages?: string;
   mangadex_content_rating?: string;
   mangadex_include_unavailable?: boolean;
+  mangadex_all_language_date_fallback?: boolean;
   mal_enabled?: boolean;
   mal_client_id?: string;
   log_level?: number;

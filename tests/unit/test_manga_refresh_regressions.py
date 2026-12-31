@@ -572,6 +572,109 @@ class TestMangaRefreshPreservesLibraryState:
         assert downloaded["ReleaseDate"] == "1997-07-23"
         assert wanted["ReleaseDate"] == new["ReleaseDate"] == "2024-12-24"
 
+    def test_all_language_fallback_updates_only_missing_dates(self, monkeypatch):
+        engine = create_engine("sqlite://")
+        metadata.create_all(engine)
+        self._seed_existing_mal(engine)
+        with engine.begin() as conn:
+            conn.execute(issues.update().where(issues.c.IssueID == "mal-13-ch1").values(ReleaseDate="1997-07-23"))
+            conn.execute(
+                issues.insert(),
+                {
+                    "IssueID": "mal-13-ch3",
+                    "ComicID": "mal-13",
+                    "Issue_Number": "3",
+                    "ChapterNumber": "3",
+                    "IssueName": "Local title",
+                    "VolumeNumber": "2",
+                    "Status": "Wanted",
+                    "IssueDate": "0000-00-00",
+                },
+            )
+
+        config = SimpleNamespace(AUTOWANT_ALL=True, MANGADEX_LANGUAGES="en,de")
+        monkeypatch.setattr(runtime.current(), "config", config)
+        monkeypatch.setattr(comic_add.db, "get_engine", lambda: engine)
+        monkeypatch.setattr(mangadex, "_CHAPTER_CACHE", {})
+        monkeypatch.setattr(mangadex, "get_manga_details", lambda _id: {"last_chapter": "3"})
+        monkeypatch.setattr(mangadex, "get_highest_chapter_number", lambda _id: 5)
+
+        def entry(number, language, title, volume, published=None):
+            return {
+                "id": f"{number}-{language}",
+                "attributes": {
+                    "chapter": number,
+                    "translatedLanguage": language,
+                    "title": title,
+                    "volume": volume,
+                    "publishAt": published,
+                },
+            }
+
+        all_language_queries = []
+
+        def request(path, params):
+            assert path == "/chapter"
+            if "translatedLanguage[]" in params:
+                assert params["translatedLanguage[]"] == ["en", "de"]
+                assert "includeUnavailable" not in params
+                data = [
+                    entry("2", "de", "Zwei", "7", "2025-01-02T00:00:00Z"),
+                    entry("2", "en", "Two", "1"),
+                    entry("4", "en", "Four", "3"),
+                ]
+            else:
+                assert params["includeUnavailable"] == 1
+                all_language_queries.append(params["chapter[]"])
+                data = [
+                    entry("3", "ru", "Три", "8", "2025-02-03T00:00:00Z"),
+                    entry("4", "ru", "Четыре", "8", "2025-02-04T00:00:00Z"),
+                    entry("5", "ru", "Пять", "8", "2025-02-05T00:00:00Z"),
+                ]
+                data = [c for c in data if c["attributes"]["chapter"] in params["chapter[]"]]
+            return {"result": "ok", "data": data, "total": len(data)}
+
+        monkeypatch.setattr(mangadex, "_make_request", request)
+
+        def refresh():
+            manga_add._populate_manga_chapters("mal-13", "One Piece", "uuid-1", None, {"ComicID": "mal-13"})
+            with engine.connect() as conn:
+                return conn.execute(select(issues).order_by(issues.c.IssueID)).mappings().all()
+
+        assert refresh()[2]["ReleaseDate"] is None
+        assert all_language_queries == []
+        config.MANGADEX_ALL_LANGUAGE_DATE_FALLBACK = True
+        existing, configured, wanted, preferred, aggregate = refresh()
+        assert all_language_queries == [["3", "4", "5"]]
+        assert existing["ReleaseDate"] == "1997-07-23"
+        assert (configured["ReleaseDate"], configured["IssueName"], configured["VolumeNumber"]) == (
+            "2025-01-02",
+            "Two",
+            "1",
+        )
+        assert (wanted["ReleaseDate"], wanted["IssueName"], wanted["VolumeNumber"], wanted["Status"]) == (
+            "2025-02-03",
+            "Local title",
+            "2",
+            "Wanted",
+        )
+        assert searchforissue_checker(
+            wanted["IssueID"], wanted["ReleaseDate"], wanted["IssueDate"], None, {"entity_type": "issue"}
+        )["status"]
+        assert (preferred["ReleaseDate"], preferred["IssueName"], preferred["VolumeNumber"]) == (
+            "2025-02-04",
+            "Four",
+            "3",
+        )
+        assert (aggregate["ReleaseDate"], aggregate["IssueName"], aggregate["VolumeNumber"], aggregate["Status"]) == (
+            "2025-02-05",
+            "Chapter 5",
+            None,
+            "Skipped",
+        )
+        refresh()
+        assert all_language_queries == [["3", "4", "5"]]
+
 
 class TestMangaRefreshPreservesContentKind:
     @pytest.mark.parametrize(

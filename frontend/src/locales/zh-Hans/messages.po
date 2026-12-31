@@ -10280,6 +10280,10 @@ msgstr "URL"
 msgid "URL of your Gotify server"
 msgstr "你的 Gotify 服务器 URL"
 
+#: src/components/settings/ApiTab.tsx
+msgid "Use all languages for missing chapter dates"
+msgstr "使用所有语言补全章节日期"
+
 #: src/components/series/SeriesFolder.tsx
 msgid "Use automatic folder"
 msgstr "使用自动文件夹"
@@ -10663,6 +10667,10 @@ msgstr "无法加载新内容"
 #: src/components/settings/DdlMirrorOrder.tsx
 msgid "When a GetComics post offers several download links, Comicarr tries them in this order."
 msgstr "当 GetComics 帖子提供多个下载链接时，Comicarr 会按此顺序尝试。"
+
+#: src/components/settings/ApiTab.tsx
+msgid "When adding or refreshing manga, look for missing publication dates in any language, including unavailable MangaDex chapters."
+msgstr "添加或刷新漫画时，在所有语言中查找缺失的发布日期，包括 MangaDex 上不可用章节的发布日期。"
 
 #: src/components/settings/AboutTab.tsx
 msgid "When enabled, Comicarr checks for new releases automatically on a schedule. Turn off to stop automatic checks; you can still use Check now."

@@ -16,7 +16,7 @@ modules add a manga through ``app/series/add.add_manga``.
 
 import os
 
-from sqlalchemy import delete, select
+from sqlalchemy import bindparam, delete, or_, select, update
 
 from comicarr.app.common import configured as configured
 from comicarr.app.common import dates as common_dates
@@ -128,6 +128,40 @@ def _prune_placeholders_beyond(mangaid, last_chapter, fetched_issue_ids):
     return len(stale)
 
 
+def _backfill_mangadex_chapter_dates(mangaid, mangadex_id):
+    """Fill dates on undated chapter rows, including aggregate-only placeholders."""
+    from comicarr.app.manga import mangadex
+
+    undated = [
+        or_(*(column == empty for empty in _MISSING_CHAPTER_DATES))
+        for column in (issues.c.ReleaseDate, issues.c.IssueDate)
+    ]
+    rows = db.select_all(
+        select(issues.c.IssueID, issues.c.ChapterNumber, issues.c.Issue_Number).where(
+            issues.c.ComicID == mangaid, *undated
+        )
+    )
+    numbers_by_id = {
+        row["IssueID"]: row["ChapterNumber"] or row["Issue_Number"]
+        for row in rows
+        if row["ChapterNumber"] or row["Issue_Number"]
+    }
+    dates = mangadex.get_fallback_chapter_dates(mangadex_id, numbers_by_id.values())
+    updates = [
+        {"target_issue_id": issue_id, "publication": dates[number]}
+        for issue_id, number in numbers_by_id.items()
+        if number in dates
+    ]
+    if updates:
+        with db.get_engine().begin() as conn:
+            conn.execute(
+                update(issues)
+                .where(issues.c.ComicID == mangaid, issues.c.IssueID == bindparam("target_issue_id"), *undated)
+                .values(ReleaseDate=bindparam("publication"), IssueDate=bindparam("publication")),
+                updates,
+            )
+
+
 def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapters, controlValueDict):
     """Shared helper: fetch chapters and set Total/Have for a manga series.
 
@@ -160,13 +194,16 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
     fetched_issue_ids = set()
     latest_chapter = None
     latest_date = None
+    all_language_date_fallback = getattr(runtime.current().config, "MANGADEX_ALL_LANGUAGE_DATE_FALLBACK", False)
 
     if mangadex_uuid:
         mdex_id = series_kind.strip_prefix(mangadex_uuid)
 
         logger.info("[MANGA-IMPORT] Fetching chapters for: %s" % manga_name)
         chapters = mangadex.get_all_chapters(
-            mdex_id, include_unavailable_metadata=mangadex.include_unavailable_metadata()
+            mdex_id,
+            include_unavailable_metadata=mangadex.include_unavailable_metadata(),
+            fill_missing_dates=all_language_date_fallback,
         )
 
         if chapters:
@@ -199,6 +236,9 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
                         "ChapterNumber": str(chapter_num),
                         "VolumeNumber": str(chapter.get("volume")) if chapter.get("volume") else None,
                     }
+                    if existing is not None and chapter.get("placeholder"):
+                        issue_values.pop("IssueName")
+                        issue_values.pop("VolumeNumber")
                     if release_date not in _MISSING_CHAPTER_DATES:
                         for date_field in ("ReleaseDate", "IssueDate"):
                             if existing is None or existing[date_field] in _MISSING_CHAPTER_DATES:
@@ -265,6 +305,8 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
             logger.error("[MANGA-IMPORT] Invalid MAL chapter count for %s: %s" % (manga_name, mal_num_chapters))
 
     placeholder_count, total = _upsert_placeholder_manga_chapters(mangaid, manga_name, last_chapter)
+    if mangadex_uuid and all_language_date_fallback:
+        _backfill_mangadex_chapter_dates(mangaid, mdex_id)
     if placeholder_count:
         logger.info(
             "[MANGA-IMPORT] Generated %d missing placeholder chapters for %s (last chapter: %d, detailed: %d)"

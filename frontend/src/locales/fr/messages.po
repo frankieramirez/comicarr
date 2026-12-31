@@ -10280,6 +10280,10 @@ msgstr "URL"
 msgid "URL of your Gotify server"
 msgstr "URL de votre serveur Gotify"
 
+#: src/components/settings/ApiTab.tsx
+msgid "Use all languages for missing chapter dates"
+msgstr "Rechercher les dates de chapitre manquantes dans toutes les langues"
+
 #: src/components/series/SeriesFolder.tsx
 msgid "Use automatic folder"
 msgstr "Utiliser le dossier automatique"
@@ -10663,6 +10667,10 @@ msgstr "Impossible de charger les nouveautés"
 #: src/components/settings/DdlMirrorOrder.tsx
 msgid "When a GetComics post offers several download links, Comicarr tries them in this order."
 msgstr "Quand une publication GetComics propose plusieurs liens de téléchargement, Comicarr les essaie dans cet ordre."
+
+#: src/components/settings/ApiTab.tsx
+msgid "When adding or refreshing manga, look for missing publication dates in any language, including unavailable MangaDex chapters."
+msgstr "Lors de l’ajout ou de l’actualisation d’un manga, rechercher les dates de publication manquantes dans toutes les langues, y compris pour les chapitres indisponibles sur MangaDex."
 
 #: src/components/settings/AboutTab.tsx
 msgid "When enabled, Comicarr checks for new releases automatically on a schedule. Turn off to stop automatic checks; you can still use Check now."
