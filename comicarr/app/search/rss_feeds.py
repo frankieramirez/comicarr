@@ -21,6 +21,7 @@ import io
 import os
 import re
 import sys
+import time
 import urllib.parse
 from datetime import datetime
 
@@ -56,6 +57,23 @@ from comicarr.app.search.provider_config import provider_enabled
 from comicarr.app.series import service as series_service
 
 REDIRECT_STATUS_CODES = (301, 302, 303, 307, 308)
+
+# Stored releases are never removed, so a link that is gone would be asked for at every scan.
+# An indexer in trouble may say so of a link that works, hence the short first rest.
+_FIRST_REST_SECONDS = 60 * 60
+_LONGEST_REST_SECONDS = 24 * 60 * 60
+_dead_links: dict[str, tuple[float, float]] = {}
+
+
+def rest_dead_link(link: str) -> None:
+    """Leave out a stored release the indexer says is gone: for an hour, then twice as long each time, up to a day."""
+    _until, rest = _dead_links.get(link, (0, _FIRST_REST_SECONDS / 2))
+    rest = min(rest * 2, _LONGEST_REST_SECONDS)
+    _dead_links[link] = (time.monotonic() + rest, rest)
+
+
+def _is_resting(link: str) -> bool:
+    return link in _dead_links and time.monotonic() < _dead_links[link][0]
 
 
 class _MagnetLinkAdapter(requests.adapters.BaseAdapter):
@@ -884,7 +902,7 @@ def nzbdbsearch(
                     }
                 )
 
-    nzbinfo["entries"] = nzbtheinfo
+    nzbinfo["entries"] = [entry for entry in nzbtheinfo if not _is_resting(entry["link"])]
     if cache_key is not None:
         put_rss_provider_lookup(cache_key, nzbinfo)
     return nzbinfo

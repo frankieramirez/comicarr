@@ -1902,6 +1902,8 @@ def verification(verified_matches, is_info):
                 elif searchresult == "link-fail":
                     # The release's own link is dead. The next one may be fine, unless the indexer itself is broken.
                     is_info["foundc"]["status"] = False
+                    if is_info["RSS"] == "yes":
+                        rsscheck.rest_dead_link(verified["entry"]["link"])
                     dead_links += 1
                     if dead_links == _DEAD_LINKS:
                         return is_info
