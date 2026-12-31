@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import insert
 
+from comicarr.app.common import dates
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import comics, issues, metadata, weekly
 from comicarr.app.storyarcs import service as storyarcs_service
@@ -55,6 +56,45 @@ def test_current_week_uses_the_sunday_based_year_at_new_year_boundary():
     week, year = storyarcs_service.get_current_week(today=datetime.date(2021, 1, 1))
 
     assert (week, year) == ("52", "2020")
+
+
+def _pull_job_week(monkeypatch, day):
+    """The weeks the scheduled pull reads on ``day``: this one and the one before."""
+
+    class Clock(datetime.datetime):
+        @classmethod
+        def today(cls):
+            return cls(day.year, day.month, day.day, 12)
+
+    monkeypatch.setattr(
+        dates, "datetime", SimpleNamespace(datetime=Clock, date=datetime.date, timedelta=datetime.timedelta)
+    )
+    info = dates.weekly_info()
+    monkeypatch.undo()
+    return (
+        {"week": str(info["weeknumber"]), "year": str(info["year"])},
+        {"week": str(info["prev_weeknumber"]), "year": str(info["prev_year"])},
+        info["midweek"],
+    )
+
+
+def test_the_pull_job_and_the_releases_page_mean_the_same_week(monkeypatch):
+    """On January 1 and 2, 2027 the job filled "week 0 of 2027" and emptied the week on the page."""
+    different = []
+    for year in range(2027, 2040):
+        for offset in range(-14, 21):
+            day = datetime.date(year, 1, 1) + datetime.timedelta(days=offset)
+            page = weekly_service.week_window(today=day)
+            now, before, midweek = _pull_job_week(monkeypatch, day)
+            wednesday = datetime.date.fromisoformat(page["start"]) + datetime.timedelta(days=3)
+            if (now, before, midweek) != (
+                {"week": page["week"], "year": page["year"]},
+                page["prev"],
+                wednesday.isoformat(),
+            ):
+                different.append((day.isoformat(), now, before, midweek))
+
+    assert different == []
 
 
 def test_week_window_describes_the_current_week_and_its_neighbours():

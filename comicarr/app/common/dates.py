@@ -207,6 +207,11 @@ def weekly_info(
     else:
         weeknumber = current_weeknumber
         year = int(todaydate.strftime("%Y"))
+        if weeknumber == 0:
+            # Releases counts these days to the last week of the year before. An issue is stored
+            # in one week only, so a week of their own took the issues off that page.
+            weeknumber, year = (int(value) for value in current_week(todaydate.date()))
+            current_weeknumber = weeknumber
 
     if all([weeknumber == 52, c_weeknumber == 51, c_weekyear == 2018]):
         weeknumber = 0
@@ -257,9 +262,8 @@ def weekly_info(
     else:
         prev_week = int(weeknumber) - 1
         prev_year = year
-        if prev_week < 0:
-            prev_week = 52
-            prev_year = int(year) - 1
+        if prev_week < 1:
+            prev_week, prev_year = (int(value) for value in current_week(startweek.date() - timedelta(days=7)))
 
     next_week = int(weeknumber) + 1
     next_year = year
