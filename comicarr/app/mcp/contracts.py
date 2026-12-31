@@ -117,6 +117,23 @@ class IssueStatusChange(BaseModel):
     changed: bool = Field(description="False when the issue already had this status.")
 
 
+Numbers = Annotated[
+    str,
+    Field(min_length=1, max_length=2000, description="Issue numbers and ranges, such as 12 or 1-20, 25."),
+]
+
+
+class IssuesStatusChange(BaseModel):
+    series_id: str
+    status: Literal["Wanted", "Skipped"]
+    matched: int = Field(description="Issues that numbers names.")
+    changed: int
+    changed_numbers: list[str]
+    already: int = Field(description="Issues that had this status before.")
+    left_alone: dict[str, int] = Field(description="Issues in any other state, by state; this tool never changes them.")
+    unknown_numbers: list[str] = Field(description="Numbers this series has no issue for.")
+
+
 class SeriesStatusChange(BaseModel):
     series_id: str
     status: Literal["Paused", "Active"]
@@ -199,8 +216,19 @@ class SeriesSummary(BaseModel):
     latest_issue: str | None
 
 
+class SeriesGroup(BaseModel):
+    name: str
+    series: int
+    have: int = Field(description="Issues on disk.")
+    total: int = Field(description="Issues the series have.")
+    wanted: int = Field(description="Wanted issues.")
+    complete: int = Field(description="Series with every issue on disk.")
+
+
 class SeriesPage(Paged):
-    series: list[SeriesSummary]
+    series: list[SeriesSummary] = Field(description="Empty when group_by is given.")
+    groups: list[SeriesGroup] = Field(default=[], description="Filled when group_by is given, most series first.")
+    totals: SeriesGroup | None = Field(default=None, description="All groups together; null without group_by.")
 
 
 IssueState = Literal[
@@ -228,7 +256,7 @@ class IssueCounts(BaseModel):
     issues: int
     annuals: int
     owned: int = Field(description="On disk or archived.")
-    wanted: int
+    wanted: int = Field(description="Marked Wanted and not here yet, by the operator or by Comicarr.")
     missing: int = Field(description="Not owned, not in flight and not covered by a pack.")
     in_flight: int = Field(description="Snatched or reserved, on its way.")
     skipped: int

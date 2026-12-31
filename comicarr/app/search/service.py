@@ -133,6 +133,17 @@ def find_comic(
         return {"error": "Search returned no results"}
 
 
+def series_search_needs_key(ctx):
+    """Whether a search for a comic series would ask ComicVine, and there is no key to ask it with."""
+    from comicarr.app.search import mb
+
+    return mb.provider_of_series_search() == "comicvine" and getattr(ctx.config, "COMICVINE_API", None) in (
+        None,
+        "",
+        "None",
+    )
+
+
 def find_manga(ctx, name, limit=None, offset=None, sort=None):
     """Search for manga via MAL (primary) or MangaDex (fallback)."""
     mal_ok = getattr(ctx.config, "MAL_ENABLED", False) and getattr(ctx.config, "MAL_CLIENT_ID", None)
