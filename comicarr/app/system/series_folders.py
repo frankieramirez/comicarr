@@ -20,7 +20,7 @@ import threading
 
 from sqlalchemy import select
 
-from comicarr.app.core import db
+from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import comics
 
 # A share that is gone may never answer. The page does not wait longer than this.
@@ -55,7 +55,11 @@ def look(wait=WAIT_SECONDS):
         finally:
             _looking.release()
 
-    worker = threading.Thread(target=count, name="SeriesFolders", daemon=True)
-    worker.start()
+    try:
+        # It only reads, so a stop does not wait for a share that never answers.
+        worker = runtime.current().background_workers.start(count, name="SERIES-FOLDERS", daemon=True, drain=False)
+    except RuntimeError:  # Comicarr is stopping.
+        _looking.release()
+        return found
     worker.join(wait)
     return dict(found)
