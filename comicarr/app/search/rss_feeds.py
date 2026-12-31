@@ -30,13 +30,14 @@ from bs4 import BeautifulSoup
 from packaging.version import parse as parse_version
 from sqlalchemy import Column, Integer, MetaData, Table, Text, func, or_, select
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.schema import DropTable
 
-import comicarr
 from comicarr.app.common import configured as configured
 from comicarr.app.common import numbers as common_numbers
 from comicarr.app.common import strings as common_strings
 from comicarr.app.common import utilities as common_utilities
 from comicarr.app.common.cfscrape_compat import import_cfscrape
+from comicarr.app.common.series_names import dynamic_series_key
 from comicarr.app.core import db, logger, pacing, runtime
 from comicarr.app.core.tables import comics, rssdb
 from comicarr.app.downloads.torrent.clients import deluge as deluge
@@ -440,15 +441,12 @@ def _ddl_name_pattern(seriesname):
     return "%" + dsearch_seriesname + "%"
 
 
-def _nzb_name_pattern(seriesname):
-    """ILIKE pattern nzbdbsearch matches against rssdb.Title for the primary name."""
-    nsearch_seriesname = re.sub("['\\!\\@\\#\\$\\%\\:\\;\\/\\=\\?\\.\\-\\s]", "%", seriesname)
-    return "%" + nsearch_seriesname + "%"
+def name_pattern(name):
+    """ILIKE pattern for a series name in rssdb: its words in order, with anything between them.
 
-
-def _nzb_alt_pattern(alternate):
-    """ILIKE pattern nzbdbsearch matches against rssdb.Title for one ##-separated alternate."""
-    return "%" + re.sub("##", "", alternate) + "%"
+    A release name has dots or underscores where the series has spaces, and often leaves out other signs.
+    """
+    return "%" + "%".join(re.findall(r"[^\W_]+", name) or [name]) + "%"
 
 
 def series_has_rss_match(seriesname, alternate_search=None):
@@ -460,11 +458,11 @@ def series_has_rss_match(seriesname, alternate_search=None):
     "no results". Fails open: an error reports a match so nothing is skipped.
     """
     conditions = [
-        rssdb.c.Title.ilike(_nzb_name_pattern(seriesname)),
+        rssdb.c.Title.ilike(name_pattern(seriesname)),
         rssdb.c.ComicName.ilike(_ddl_name_pattern(seriesname)),
     ]
     if alternate_search is not None:
-        conditions.extend(rssdb.c.Title.ilike(_nzb_alt_pattern(alt)) for alt in alternate_search.split("##"))
+        conditions.extend(rssdb.c.Title.ilike(name_pattern(alt)) for alt in alternate_search.split("##"))
     try:
         with db.get_engine().connect() as conn:
             return conn.execute(select(rssdb.c.Title).where(or_(*conditions)).limit(1)).first() is not None
@@ -599,10 +597,8 @@ def nzbdbsearch(
         variable_table = _WANTED_TABLE
 
         with db.get_engine().connect() as conn:
-            try:
-                variable_table.drop(conn, checkfirst=False)
-            except OperationalError:
-                pass
+            # PostgreSQL refuses everything after a failed DROP in the same transaction.
+            conn.execute(DropTable(variable_table, if_exists=True))
             variable_table.create(conn)
 
             dialect = db.get_dialect()
@@ -647,6 +643,8 @@ def nzbdbsearch(
                         "BookType": row_tuple[21],
                         "Ignore_Booktype": row_tuple[22],
                     }
+                    # PostgreSQL does not store a boolean in an integer column, and writes "true" in a text one.
+                    row_dict = {k: int(v) if isinstance(v, bool) else v for k, v in row_dict.items()}
                     if dialect == "sqlite":
                         batch.append(row_dict)
                     elif dialect == "postgresql":
@@ -669,7 +667,9 @@ def nzbdbsearch(
             r = rssdb
             v = variable_table
             like_pattern = func.concat("%", v.c.SQLquery_name, "%")
-            join_cond = r.c.Title.ilike(like_pattern)
+            # LIKE ignores case in SQLite already; ILIKE would also lower both sides of every pair.
+            ilike = "like" if dialect == "sqlite" else "ilike"
+            join_cond = getattr(r.c.Title, ilike)(like_pattern)
             j = r.join(v, join_cond)
             join_stmt = (
                 select(
@@ -684,7 +684,7 @@ def nzbdbsearch(
                 )
                 .select_from(j)
                 .where(
-                    r.c.ComicName.ilike(like_pattern),
+                    getattr(r.c.ComicName, ilike)(like_pattern),
                     v.c.SQLquery_name.isnot(None),
                     v.c.IssueKey == r.c.Issue_Number,
                 )
@@ -711,10 +711,7 @@ def nzbdbsearch(
                         if nzbprov != nzb["Site"]:
                             continue
 
-                fmod = comicarr.app.library.filechecker.FileChecker()
-                formatrem_seriesname = fmod.dynamic_replace(nzb["ComicName"])["mod_seriesname"]
-                formatrem_nzbsplit = fmod.dynamic_replace(nzbTITLE)["mod_seriesname"]
-                if formatrem_seriesname.lower() in formatrem_nzbsplit.lower():
+                if dynamic_series_key(nzb["ComicName"]) in dynamic_series_key(nzbTITLE):
                     issues = None
                     pack = False
                     pack_fields = {}
@@ -779,7 +776,7 @@ def nzbdbsearch(
             logger.fdebug("[RSS-CACHE] hit for %s / %s" % (cache_key[1], nzbprov))
             return cached
 
-        nsearch = _nzb_name_pattern(seriesname)
+        nsearch = name_pattern(seriesname)
 
         with db.get_engine().connect() as conn:
             stmt = select(rssdb).where(
@@ -797,7 +794,7 @@ def nzbdbsearch(
             else:
                 chkthealt = seriesname_alt.split("##")
                 for calt in chkthealt:
-                    AS_Alternate = _nzb_alt_pattern(calt)
+                    AS_Alternate = name_pattern(calt)
                     with db.get_engine().connect() as conn:
                         stmt = select(rssdb).where(
                             rssdb.c.Title.ilike(AS_Alternate),

@@ -2622,11 +2622,10 @@ def searchforissue(
                             continue
                         else:
                             if not [x for x in rss_queue if result["IssueID"] == x[8]]:
-                                sqlquery_name = re.sub(r"[\:\-]", "%", comic["ComicName"]).strip()
                                 rss_queue.append(
                                     (
                                         comic["ComicName"],
-                                        sqlquery_name,
+                                        rsscheck.name_pattern(comic["ComicName"]),
                                         result["Issue_Number"],
                                         ComicYear,
                                         SeriesYear,
