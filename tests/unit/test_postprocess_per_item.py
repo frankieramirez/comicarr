@@ -19,7 +19,7 @@ import types
 from unittest.mock import MagicMock, patch
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
 from comicarr.app.common import disk_space
@@ -221,6 +221,27 @@ def test_a_comic_issue_is_placed_reconciled_and_completed(library):
     assert run.messages[-1]["mode"] == "stop"
     assert run.messages[-1]["issueid"] == "I1"
     assert "Post Processing SUCCESSFUL!" in run.log
+
+
+@pytest.mark.parametrize(
+    "number, name", [("FCBD", "FCBD"), ("One-Shot", "One-Shot"), ("Alpha", "Alpha"), ("A/B", "A-B")]
+)
+@pytest.mark.parametrize("rename", [True, False])
+def test_an_issue_without_a_number_is_placed_under_its_words(library, number, name, rename):
+    with get_engine().begin() as conn:
+        conn.execute(update(issues).values(Issue_Number=number))
+    (library.download / "release.cbz").write_bytes(b"issue")
+    _claim("rk-I1", "I1")
+    settings = Config(RENAME_FILES=rename, FILE_FORMAT="$Series $Issue ($Year)", ZERO_LEVEL=True, ZERO_LEVEL_N="00x")
+
+    with patch.object(runtime.current(), "config", settings):
+        result = process_comic_issue(PostProcessComicMatch("C1", "I1", number), _run(library.download), Fakes().deps())
+
+    assert result.outcome == COMPLETED
+    assert [file.name for file in library.series_folder.iterdir()] == [
+        "Saga %s (2012).cbz" % name if rename else "release.cbz"
+    ]
+    assert _row(issues, IssueID="I1")["Status"] == "Downloaded"
 
 
 @pytest.mark.parametrize("mode", ["copy", "move"])

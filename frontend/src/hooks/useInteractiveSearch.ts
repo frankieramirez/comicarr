@@ -1,8 +1,8 @@
 import { t } from "@lingui/core/macro";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/components/ui/toast";
-import { ApiError, apiRequest } from "@/lib/api";
+import { ApiError, apiRequest, isNotFoundError } from "@/lib/api";
 import type {
   InteractiveGrabResult,
   InteractiveSearchSession,
@@ -14,6 +14,23 @@ const ACTIVE_STATES = new Set(["queued", "running"]);
 
 export function isInteractiveSessionExpired(error: unknown): boolean {
   return error instanceof ApiError && error.status === 410;
+}
+
+/** Expired, or replaced by a newer search for the same item. */
+export function isInteractiveSessionGone(error: unknown): boolean {
+  return isInteractiveSessionExpired(error) || isNotFoundError(error);
+}
+
+/** Quick until something is found, and slower once a search takes a minute. */
+function pollInterval(
+  session: InteractiveSearchSession | undefined,
+  polls: number,
+) {
+  if (!ACTIVE_STATES.has(session?.state ?? "")) return false;
+  if (polls > 30) return 5_000;
+  return polls <= 10 && !session?.candidates.length
+    ? 1_000
+    : INTERACTIVE_POLL_MS;
 }
 
 export interface StartInteractiveSearchInput {
@@ -52,13 +69,11 @@ export function useInteractiveSearch(sessionId: string | null) {
     staleTime: 0,
     gcTime: 15 * 60 * 1_000,
     retry: (failureCount, error) =>
-      !isInteractiveSessionExpired(error) && failureCount < 1,
-    refetchInterval: (query) => {
-      if (isInteractiveSessionExpired(query.state.error)) return false;
-      return ACTIVE_STATES.has(query.state.data?.state ?? "")
-        ? INTERACTIVE_POLL_MS
-        : false;
-    },
+      !isInteractiveSessionGone(error) && failureCount < 1,
+    refetchInterval: ({ state }) =>
+      isInteractiveSessionGone(state.error)
+        ? false
+        : pollInterval(state.data, state.dataUpdateCount),
   });
 }
 
@@ -87,6 +102,17 @@ export function useGrabInteractiveCandidate() {
   });
 }
 
+/** A series search can ask providers for minutes. Closing its review ends that. */
+function stopSeriesSearch(sessionId: string) {
+  apiRequest(
+    "DELETE",
+    `/api/search/interactive/${encodeURIComponent(sessionId)}`,
+    null,
+    undefined,
+    true,
+  ).catch((ignored) => void ignored);
+}
+
 export function useInteractiveReview() {
   const startInteractiveSearch = useStartInteractiveSearch();
   const { addToast } = useToast();
@@ -97,6 +123,35 @@ export function useInteractiveReview() {
   const [reviewTarget, setReviewTarget] =
     useState<StartInteractiveSearchInput | null>(null);
   const startInFlight = useRef(false);
+  const openTarget = useRef<StartInteractiveSearchInput | null>(null);
+  const queryClient = useQueryClient();
+  const seriesSessionId =
+    reviewTarget?.entityType === "series" ? reviewSessionId : null;
+
+  useEffect(() => {
+    if (!seriesSessionId) return;
+    const stop = () => {
+      const session = queryClient.getQueryData<InteractiveSearchSession>([
+        "interactive-search",
+        seriesSessionId,
+      ]);
+      if (!session || ACTIVE_STATES.has(session.state)) {
+        stopSeriesSearch(seriesSessionId);
+      }
+    };
+    window.addEventListener("pagehide", stop);
+    return () => {
+      window.removeEventListener("pagehide", stop);
+      stop();
+    };
+  }, [queryClient, seriesSessionId]);
+
+  useEffect(
+    () => () => {
+      openTarget.current = null;
+    },
+    [],
+  );
 
   const { mutateAsync, reset } = startInteractiveSearch;
   const startReview = useCallback(
@@ -104,13 +159,19 @@ export function useInteractiveReview() {
       if (!target.entityId) return;
       if (startInFlight.current) return;
       startInFlight.current = true;
+      openTarget.current = target;
       setReviewIssue(issue);
       setReviewTarget(target);
       setReviewSessionId(null);
       reset();
       try {
         const session = await mutateAsync(target);
-        setReviewSessionId(session.session_id);
+        if (openTarget.current === target) {
+          setReviewSessionId(session.session_id);
+        } else if (target.entityType === "series") {
+          // Closed before the search had an id.
+          stopSeriesSearch(session.session_id);
+        }
       } catch (ignored) {
         void ignored;
       } finally {
@@ -121,6 +182,7 @@ export function useInteractiveReview() {
   );
 
   const closeReview = () => {
+    openTarget.current = null;
     setReviewIssue(null);
     setReviewSessionId(null);
     setReviewTarget(null);

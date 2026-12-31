@@ -36,10 +36,11 @@ from comicarr.app.common import configured as configured
 from comicarr.app.common import dates as common_dates
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, futureupcoming, issues, weekly
+from comicarr.app.core.workers import queued_series
 from comicarr.app.library import directories
 from comicarr.app.search import mb
 from comicarr.app.search import service as search_service
-from comicarr.app.series import add_workers, comic_add
+from comicarr.app.series import add_workers, comic_add, watchlist_refresh
 from comicarr.app.series import service as series_service
 from comicarr.app.storyarcs import readinglist
 from comicarr.app.weekly import locg, watchlist_match
@@ -622,7 +623,7 @@ def pullit(forcecheck=None, weeknumber=None, year=None):
         except TypeError:
             weektmp = datetime.date.today()
 
-        weeknumber = weektmp.strftime("%U")
+        weeknumber, pull_year = common_dates.current_week(weektmp)
 
         logger.info("Populating the NEW Weekly Pull list into Comicarr for week " + str(weeknumber))
 
@@ -657,7 +658,7 @@ def pullit(forcecheck=None, weeknumber=None, year=None):
                     "COMICID": None,
                     "DYNAMICNAME": dynamic_name,
                     "WEEKNUMBER": int(weeknumber),
-                    "YEAR": runtime.current().current_year,
+                    "YEAR": pull_year,
                 }
                 db.upsert("weekly", newValueDict, controlValueDict)
             except Exception:
@@ -994,14 +995,15 @@ def pullitcheck(comic1off_name=None, comic1off_id=None, forcecheck=None, futurep
                                     cstatusid = None
                                     cstatus = None
 
+                                this_week, this_year = common_dates.current_week()
                                 if date_downloaded is None:
                                     watchlist_match.weekly_update(
                                         ComicName=week["COMIC"],
                                         IssueNumber=ComicIssue,
                                         CStatus=cstatus,
                                         CID=cstatusid,
-                                        weeknumber=runtime.current().current_weeknumber,
-                                        year=runtime.current().current_year,
+                                        weeknumber=this_week,
+                                        year=this_year,
                                         altissuenumber=altissuenum,
                                     )
                                 else:
@@ -1010,8 +1012,8 @@ def pullitcheck(comic1off_name=None, comic1off_id=None, forcecheck=None, futurep
                                         IssueNumber=ComicIssue,
                                         CStatus=date_downloaded,
                                         CID=cstatusid,
-                                        weeknumber=runtime.current().current_weeknumber,
-                                        year=runtime.current().current_year,
+                                        weeknumber=this_week,
+                                        year=this_year,
                                         altissuenumber=altissuenum,
                                     )
                         break
@@ -1329,9 +1331,6 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
                                     continue
 
                     logger.fdebug("Watchlist hit for : " + week["ComicName"] + " #: " + str(week["issue"]))
-                    if runtime.current().current_weeknumber is None:
-                        runtime.current().current_weeknumber = todaydate.strftime("%U")
-
                     statusupdate = watchlist_match.upcoming_update(
                         ComicID=comicid,
                         ComicName=comicname,
@@ -1502,10 +1501,9 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
                                         "serieslast_updated": lastupdated,
                                     }
 
-                                if {
-                                    "comicid": watch["comicid"],
-                                    "comicname": comicname,
-                                } not in runtime.current().refresh_queue.queue:
+                                if not watchlist_refresh.refresh_is_queued(
+                                    comicid, "updateissuedata", manual_comicid=anncid
+                                ):
                                     logger.info(
                                         "[SHIZZLE-WHIZZLE] Now queueing to refresh : %s (%s)" % (comicname, seriesyear)
                                     )
@@ -1529,6 +1527,7 @@ def new_pullcheck(weeknumber, pullyear, comic1off_name=None, comic1off_id=None, 
                                             isschk["Status"] != "Snatched",
                                             isschk["Status"] != "Archived",
                                             isschk["Status"] != "Ignored",
+                                            isschk["AcquisitionIntent"] not in ("skipped", "ignored"),
                                         ]
                                     )
                                     and newValue["STATUS"] == "Wanted"
@@ -1621,9 +1620,11 @@ def mass_publishers(publishers, weeknumber, year):
     )
 
     if watchlist:
+        queued = {item["comicid"] for item in queued_series(runtime.current().add_list)}
         for wt in watchlist:
             if wt["ComicID"] not in watchlibrary and wt["ComicID"] is not None:
-                if {"comicid": wt["ComicID"], "comicname": wt["COMIC"]} not in runtime.current().add_list.queue:
+                # A series with two issues in this week is on the list twice.
+                if str(wt["ComicID"]) not in queued and not add_workers.is_being_added(wt["ComicID"]):
                     if wt["PUBLISHER"] in runtime.current().config.IGNORED_PUBLISHERS:
                         logger.info(
                             "[SHIZZLE-WHIZZLE] %s is in your ignored_publishers list skipping %s either it's a configuration issue or a mismatch in the weekly pull-list"
@@ -1631,6 +1632,7 @@ def mass_publishers(publishers, weeknumber, year):
                         )
                         continue
                     watch.append({"comicid": wt["ComicID"], "comicname": wt["COMIC"], "seriesyear": wt["seriesyear"]})
+                    queued.add(str(wt["ComicID"]))
 
     if len(watch) > 0:
         logger.info("[SHIZZLE-WHIZZLE] Now queueing to mass add %s new series to your watchlist" % len(watch))

@@ -39,6 +39,7 @@ import ImportInboxSection from "@/components/import/ImportInboxSection";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 import { candidateTitle } from "@/lib/importPick";
+import { inboxScanStarted } from "@/lib/inboxScan";
 import ImportSourcesStrip from "@/components/import/ImportSourcesStrip";
 import { useServerPage } from "@/components/data-table/useServerPage";
 import { useTableState } from "@/components/data-table/useTableState";
@@ -412,10 +413,10 @@ export default function ImportPage() {
 
   const handleScanInboxNow = async () => {
     try {
-      await refreshImportMutation.mutateAsync();
+      const scan = await refreshImportMutation.mutateAsync();
       addToast({
         type: "success",
-        message: t`Import inbox scan started`,
+        message: inboxScanStarted(scan.arriving),
       });
     } catch (err) {
       addToast({

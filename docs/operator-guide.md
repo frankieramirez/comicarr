@@ -23,7 +23,9 @@ other providers return results.
 
 **Review missing** on a series page runs that same review across every eligible
 missing issue at once, and shows which of them each release would satisfy, so a
-single grab can close out more than one. Per-issue review is still there on the
+single grab can close out more than one. Results appear while the search goes on,
+which can take minutes. Comicarr picks out the best release when the search is
+done, and closing the review stops it. Per-issue review is still there on the
 series and story-arc issue rows.
 
 Selecting **Review grab** opens a final confirmation before Comicarr hands the
@@ -51,6 +53,54 @@ of an issue-tracked comic. On manga series, Comicarr also recognizes numberless
 complete-series releases such as `Solo Leveling (2021-2026) (Digital)` and
 treats them as covering every issue you do not already have, leaving out any
 issue published after the pack's own year span.
+
+## Torrents that do not arrive
+
+Finished torrents are imported from **Settings → Download clients → Completed
+downloads folder**. Without one, or when your client saves somewhere else,
+nothing is imported. The dashboard says so when no folder is set.
+
+Comicarr asks you under **Needs you** when a torrent:
+
+- finished six hours ago and was not imported
+- was removed from the client six hours ago and never imported
+- has an error in the client for an hour
+- got no further for twelve hours, a day or more after it was sent; a queued or
+  paused torrent does not count
+
+The last two need qBittorrent, Transmission or Deluge. rTorrent and uTorrent do
+not say it.
+
+Comicarr changes nothing in the client and does not search again by itself. If
+the comic arrives after all, the entry goes away. **Retry** looks for another
+release, and leaves the stuck one alone for a week. A torrent sent to a watch
+folder is shown when the issue has not arrived after a day.
+
+## Failed Usenet downloads
+
+When SABnzbd or NZBGet gives up on a download, Comicarr puts that release aside
+for the issue and searches again, like Auto-Search does. It does not take the
+release again, also not from another indexer; Interactive Search still offers it.
+After three failed releases of one issue it asks you under **Needs you**. The
+count starts again when you press **Retry** or search for the issue yourself.
+
+When no other release has turned up a day after the failure, the issue shows
+under **Needs you** as well, once for each failed release. It stays Wanted and
+Comicarr keeps searching: every day for three days, then in turn with your older
+Wanted issues. The entry goes away by itself when Comicarr finds a release.
+
+It asks you at once, and does not search again, for:
+
+- a release you picked in Interactive Search, and a pack
+- a paused series, or when Auto-Search is off
+- a file that is damaged or cannot be found, and a script that failed
+- every download after five failures in a row within a day, because then the
+  Usenet provider or the disk is the likely cause. The five releases get one
+  more chance once a Usenet download arrives again.
+
+Switch it off with **Settings → Download clients → Failed downloads**, or
+`RETRY_FAILED_DOWNLOADS` in the config file. `FAILED_DOWNLOAD_HANDLING` and
+`FAILED_AUTO` work as before; with the first one on, this setting does nothing.
 
 ## Logging verbosity
 

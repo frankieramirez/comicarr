@@ -17,10 +17,11 @@ from sqlalchemy import select
 
 from comicarr.app.common import configured, placement
 from comicarr.app.core import db, runtime
-from comicarr.app.core.tables import comics, importresults, issues, metadata
+from comicarr.app.core.tables import annuals, comics, importresults, issues, metadata
 from comicarr.app.imports import importinbox
 from comicarr.app.library import filechecker
 from comicarr.app.series import folder_rescan
+from comicarr.app.series import queries as series_queries
 
 SERIES = "4050"
 
@@ -119,6 +120,7 @@ def names_read(monkeypatch):
     return read
 
 
+@pytest.mark.usefixtures("files_have_settled")
 def test_a_scan_reads_each_library_file_name_once(library, names_read):
     _seed(library, range(1, 21), owned=range(1, 11))
     for number in range(11, 21):
@@ -130,6 +132,34 @@ def test_a_scan_reads_each_library_file_name_once(library, names_read):
     assert _downloaded() == {"wiz-%s" % number for number in range(1, 21)}
     assert _rows(comics, "ComicID")[SERIES]["Have"] == 20
     assert not list(library.inbox.iterdir())
+
+
+def test_a_comic_that_lands_while_its_folder_is_read_is_not_missing(library, monkeypatch):
+    runtime.current().config.ANNUALS_ON = True
+    _seed(library, range(1, 6), owned=[1, 2])
+    (library.folder / _name(2)).unlink()
+    annual = {"IssueID": "ann-1", "ComicID": SERIES, "Issue_Number": "1", "Status": "Snatched", "Deleted": 0}
+    with db.get_engine().begin() as conn:
+        conn.execute(annuals.insert(), annual | {"ReleaseComicID": "4051", "ReleaseComicName": "Wizard Annual"})
+    read_folder = filechecker.FileChecker.listFiles
+
+    def import_meanwhile(self):
+        found = read_folder(self)
+        for issue_id, name in (("wiz-3", _name(3)), ("ann-1", "Wizard Annual 001 (1991).cbz")):
+            (library.folder / name).write_bytes(b"new")
+            series_queries.mark_issue_downloaded(issue_id, name, annual=issue_id == "ann-1")
+        series_queries.mark_issue_downloaded("wiz-4", "gone again.cbz")
+        return found
+
+    monkeypatch.setattr(filechecker.FileChecker, "listFiles", import_meanwhile)
+
+    folder_rescan.force_rescan(SERIES)
+
+    status = {key: row["Status"] for key, row in _rows(issues, "IssueID").items()}
+    expected = {"wiz-1": "Downloaded", "wiz-2": "Archived", "wiz-3": "Downloaded", "wiz-4": "Archived"}
+    assert status == {**expected, "wiz-5": "Wanted"}
+    assert _rows(annuals, "IssueID")["ann-1"]["Status"] == "Downloaded"
+    assert _rows(comics, "ComicID")[SERIES]["Have"] == 5, "three files and two in an Archived state"
 
 
 def test_loose_files_of_one_title_follow_each_other():
@@ -148,6 +178,7 @@ def test_loose_files_of_one_title_follow_each_other():
     assert order == ["file:2", "file:4", "file:1", "file:3", "folder:1", "folder:2"]
 
 
+@pytest.mark.usefixtures("files_have_settled")
 def test_every_file_is_on_record_before_the_next_one_moves(library, monkeypatch):
     _seed(library, range(1, 7), owned=(1,))
     for number in range(2, 7):
@@ -243,12 +274,46 @@ def test_a_rescan_works_out_each_number_a_fixed_number_of_times(library, monkeyp
     assert len(calls) == 60 + 2 * 40
 
 
-def test_an_unreadable_issue_number_stops_only_the_files_that_reach_it(library):
-    _seed(library, ["1", "1.A", "2"])
-    (library.folder / _name(1)).write_bytes(b"one")
+def test_an_unreadable_issue_number_stops_no_file(library):
+    _seed(library, ["FCBD", "1.A", "HC", "2"])
+    for number in ("#1.A", "002", "#HC", "#Ashcan"):
+        (library.folder / ("Wizard %s (2024).cbz" % number)).write_bytes(b"one")
+
+    folder_rescan.force_rescan(SERIES)
+
+    assert _downloaded() == {"wiz-1.A", "wiz-2", "wiz-HC"}, "a file goes to the issue that says the same"
+
+
+def test_a_file_that_says_no_number_stays_with_its_issue(library):
+    _seed(library, ["1", "FCBD"], owned=["1", "FCBD"])
+    folder_rescan.force_rescan(SERIES)
+    assert _downloaded() == {"wiz-1", "wiz-FCBD"}
+
+    (library.folder / _name("FCBD")).unlink()
     folder_rescan.force_rescan(SERIES)
     assert _downloaded() == {"wiz-1"}
 
-    (library.folder / _name(2)).write_bytes(b"two")
-    with pytest.raises(ValueError):
-        folder_rescan.force_rescan(SERIES)
+
+def test_a_comic_that_is_still_being_copied_stays_in_the_inbox(library):
+    """Taking it would file the part that is there, delete the original and call the issue Downloaded."""
+    _seed(library, [1])
+    incoming = library.inbox / _name(1)
+    incoming.write_bytes(b"the first third")
+    told = []
+
+    result = importinbox.inboxScan(tell_arriving=told.append)
+
+    assert (result["arriving"], result["auto_imported"], result["queued_for_review"]) == (1, 0, 0)
+    assert told == [1]
+    assert incoming.exists() and not list(library.folder.iterdir())
+    assert not _downloaded() and not _rows(importresults, "impID")
+
+
+def test_a_comic_that_has_landed_is_filed(library, files_have_settled):
+    _seed(library, [1])
+    (library.inbox / _name(1)).write_bytes(b"whole")
+    told = []
+
+    assert importinbox.inboxScan(tell_arriving=told.append)["auto_imported"] == 1
+    assert told == [0]
+    assert _downloaded() == {"wiz-1"}

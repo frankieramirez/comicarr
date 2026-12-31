@@ -80,8 +80,14 @@ def parse_in_series_context(filename, *, series=None, filenames=None, series_nam
     ``context`` is the folder's ``folder_context`` and replaces ``series``,
     ``filenames`` and ``issues``.
     """
-    from comicarr.app.manga.manga_parser import parse_manga_filename
+    from comicarr.app.manga.manga_parser import parse_manga_filename, parse_release_filename, parse_underscored_number
 
     if context is None:
         context = folder_context(series, filenames or (filename,), issues)
-    return parse_manga_filename(filename, series_name=series_name, **context)
+    parsed = parse_manga_filename(filename, series_name=series_name, **context)
+    if parsed is None and not context.get("release_names"):
+        # Automatic search accepts these release names, so an import has to read them too.
+        parsed = parse_release_filename(filename, series_name) or parse_underscored_number(
+            filename, series_name, context.get("bare_number_mode")
+        )
+    return parsed

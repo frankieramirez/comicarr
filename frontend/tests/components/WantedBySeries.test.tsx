@@ -67,6 +67,7 @@ describe("Wanted by series", () => {
             total: 251,
             indexers: 0,
             new_issue_days: 30,
+            older_search_days: 7,
             search_interval_minutes: 1440,
             next_pass_at: null,
           },
@@ -176,6 +177,35 @@ describe("Wanted by series", () => {
     const before = asked.length;
     await user.click(screen.getByRole("button", { name: /^Refresh/ }));
     await waitFor(() => expect(asked.length).toBeGreaterThan(before));
+  });
+
+  it("shows the page before when the last page has no series any more", async () => {
+    let total = 51;
+    server.use(
+      http.get("/api/wanted/series", ({ request }) => {
+        const offset = Number(new URL(request.url).searchParams.get("offset"));
+        return HttpResponse.json({
+          series: offset < total ? [series()] : [],
+          counts,
+          pagination: {
+            total,
+            limit: 50,
+            offset,
+            has_more: offset + 50 < total,
+          },
+        });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<WantedPage />);
+    await user.click(await screen.findByRole("button", { name: /^Next/ }));
+    await screen.findByText("51–51 of 51 series");
+
+    total = 50;
+    await user.click(screen.getByRole("button", { name: /^Refresh/ }));
+    await waitFor(() => expect(screen.queryByText(/^51–/)).toBeNull());
+    expect(await screen.findByText("Absolute Superman")).toBeTruthy();
+    expect(screen.queryByText("Nothing is wanted.")).toBeNull();
   });
 
   it("opens a series to its issues", async () => {

@@ -150,3 +150,69 @@ def test_reference_does_not_hide_affirmative_edition_metadata():
         )
         == "TPB"
     )
+
+
+def _new_series(current_month=6, series_year=2026, series_type="Print", issue_count=1, volume="8", **text):
+    return resolve_series_edition(
+        series_type=series_type,
+        issue_count=issue_count,
+        series_year=series_year,
+        current_year=2026,
+        current_month=current_month,
+        volume=volume,
+        **text,
+    )
+
+
+@pytest.mark.parametrize(
+    "description, issue_name",
+    [
+        ("Volume 8.", "The Red Fist"),
+        ("Eighth volume.", None),
+        ("Vol. 3. Ongoing series.", "Chapter One"),
+        ("Volume 2. Collected Editions: none yet.", "None"),
+    ],
+)
+def test_a_volume_number_alone_does_not_make_a_new_run_a_book(description, issue_name):
+    assert _new_series(description=description, first_issue_name=issue_name) == "Print"
+    assert _new_series(description=description, first_issue_name=issue_name, series_year=2027) == "Print"
+
+
+def test_a_run_that_began_in_december_is_still_new_until_its_second_issue_is_listed():
+    assert _new_series(series_year=2025, current_month=1, description="Volume 8.") == "Print"
+    assert _new_series(series_year=2025, current_month=3, description="Volume 8.") == "Print"
+    assert _new_series(series_year=2025, current_month=4, description="Volume 8.") == "TPB"
+    assert _new_series(series_year=2024, current_month=1, description="Volume 8.") == "TPB"
+
+
+@pytest.mark.parametrize(
+    "expected, text",
+    [
+        ("TPB", {"description": "Trade paperback collecting #1-5. Volume 2."}),
+        ("TPB", {"description": "Volume 2.", "deck": "Hardcover."}),
+        ("TPB", {"description": "Original graphic novel. Vol. 2."}),
+        ("TPB", {"description": "Volume 3 collects issues 11-15."}),
+        ("TPB", {"description": "Volume 2. Collected edition."}),
+        ("TPB", {"description": "Volume 2 of the French album."}),
+        ("TPB", {"description": "Volume 2.", "deck": "Book 2 of the series."}),
+        ("TPB", {"description": "Volume 2.", "first_issue_name": "Volume 2"}),
+        ("TPB", {"description": "Volume 2.", "first_issue_name": "Vol. 2: The Wolf"}),
+        ("TPB", {"description": "Volume 2.", "first_issue_name": "HC"}),
+        ("TPB", {"description": "Volume 2.", "issue_names": ["Book 2"]}),
+        ("TPB", {"series_name": "Shepherdess Warriors Vol. 2"}),
+        ("One-Shot", {"description": "Volume 2.", "series_type": "One-Shot"}),
+    ],
+)
+def test_a_new_book_that_says_so_keeps_its_type(expected, text):
+    assert _new_series(**text) == expected
+
+
+@pytest.mark.parametrize(
+    "volume, description", [("1", "Volume 1."), ("v1", None), (None, "Vol. 1."), ("2", "Volume 1.")]
+)
+def test_volume_1_of_a_new_series_stays_a_book(volume, description):
+    assert _new_series(volume=volume, description=description, first_issue_name="The Wolf") == "TPB"
+
+
+def test_the_first_issue_name_changes_nothing_for_older_series():
+    assert _new_series(series_year=2024, volume=None, description="A story.", first_issue_name="Volume 1") == "One-Shot"

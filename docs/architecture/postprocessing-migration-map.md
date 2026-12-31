@@ -12,7 +12,7 @@ gone, and `comicarr.app.downloads.postprocessing` is the only entry point.
 | `postprocess_pipeline.process_download` | `postprocessing._run_processor` | library file, issue state, notifications, cleanup |
 | `postprocessor.match_folder` | `process_download` (passed in by the facade) | typed `FolderMatches`; no side effects |
 | `process_comic_issue` / `process_manga_download` | `process_download` and focused tests | one issue processed, or a manga download's chapters |
-| Folder monitor | `app/downloads/folder_monitor.FolderCheck` | each monitored folder sent to `postprocessing.run` as a manual run |
+| Folder monitor | `app/downloads/folder_monitor.FolderCheck` | each monitored folder sent to `postprocessing.run` as a manual run; a finished grab that this leaves behind follows as its known issue (`app/downloads/left_behind.py`) |
 
 Until stage 8 the table read `PostProcessor.Process()`, `Process_next()` and
 `_process_manga()`; the contract below is what those methods kept.
@@ -155,6 +155,10 @@ All eight stages have landed:
    from the payload alone: at `post_processing` it copies from the library
    file, at `moved` it only records `arc_destination`. The download is never
    re-processed for it.
+   The library copy itself is claimed with its `library_file` and
+   `library_size` just before the move. When a restart cut the run off after
+   the move, `recover` records that file for its issue (`record_placed_file`):
+   the download is gone, and a rescan may not read the issue from its name.
 7. Orchestration (landed). `comicarr/process.py` is deleted. The retry loop
    is `_post_process` in `app/downloads/postprocessing.py`: the folder is
    processed, a failed download goes to `FailedProcessor` unchanged, and a
@@ -172,7 +176,10 @@ All eight stages have landed:
    was snatched and how the rules ended the request. It moves no files,
    writes no rows and sends nothing. Its two old side effects, stripping a
    forced `[__issueid__]` tag and refreshing a series with incomplete dates,
-   are the `rename` and `refresh_series` callables its caller passes. The
+   are the `rename` and `refresh_series` callables its caller passes. The tag
+   is a direct download's grabbed issue. It no longer wins over a name that
+   plainly shows another comic (`tag_contradiction`): such a download goes to
+   Needs you, and Import there files it anyway (`trust_tag`). The
    pipeline does the rest in `process_download`, in the old order: arc-only
    files are placed first (`place_arc_only_matches`), then each snatched
    download (`process_snatched_match`), then the library matches

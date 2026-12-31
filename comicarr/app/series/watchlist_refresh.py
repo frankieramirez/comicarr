@@ -39,10 +39,12 @@ from comicarr.app.core.tables import (
     issues,
     jobhistory,
 )
-from comicarr.app.metadata import cv, series_metadata
+from comicarr.app.core.workers import queued_series
+from comicarr.app.metadata import cv, rate_limiter, series_metadata
 from comicarr.app.series import add, rescan
 from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
+from comicarr.app.series.new_issues import listed_late
 
 # How often, and for how many seconds, a refresh waits when ComicVine's hourly
 # limit is reached. Together a little over that hour.
@@ -104,6 +106,17 @@ def _refresh_turn():
         yield
     finally:
         runtime.current().last_refresh_ended = time.monotonic()
+
+
+def refresh_is_queued(comicid, *covered_by, manual_comicid=None):
+    """Whether a full refresh of this series waits in the queue, or one of the lighter ``covered_by`` modes.
+
+    With ``manual_comicid``, whether adding that annual to the series waits there.
+    """
+    waiting = [item for item in queued_series(runtime.current().refresh_queue) if item["comicid"] == str(comicid)]
+    if manual_comicid is not None:
+        return any(str(item.get("manual_comicid")) == str(manual_comicid) for item in waiting)
+    return any(item.get("r_mode") in (None, *covered_by) for item in waiting)
 
 
 def run_refresh_queue(queue, ledger=None, maintenance=None):
@@ -173,7 +186,7 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
                 entity_id=comicid,
             )
             started = time.monotonic()
-            with lease_context as lease, _refresh_turn(), cv.fresh_answers():
+            with lease_context as lease, _refresh_turn(), cv.fresh_answers(), rate_limiter.standing_back():
                 if r_mode == "updateissuedata":
                     logger.info(
                         "[MASS-REFRESH][WEEKLY-UPDATER] Now updating series data for %s (%s) [%s] "
@@ -275,6 +288,25 @@ def _report_refresh_failed(comicid, comicname, seriesyear, reason_code="refresh_
         logger.fdebug("[ACTIVITY] refresh.failed emit skipped: %s" % emit_err)
 
 
+def _with_current_state(conn, ComicID, iss_list):
+    """``iss_list`` with the status and file each issue has now, locked until ``conn`` commits.
+
+    ``iss_list`` was read before the refresh waited for ComicVine. An issue wanted, skipped, grabbed
+    or imported since must stay so. Its dates stay those of ``iss_list``: the refresh has already
+    written ComicVine's over the ones a user edited. An issue that was deleted since keeps what it had;
+    the refresh has already stored it again, without a status.
+    """
+    # Changes nothing. SQLite holds off other writers from the first write on, and on a server a
+    # second refresh of this series waits here, or it would look for rows that the first one replaced.
+    conn.execute(comics.update().where(comics.c.ComicID == ComicID).values(ComicID=ComicID))
+    current = {}
+    for table in (issues, annuals):
+        columns = (table.c[name] for name in ("IssueID", "Status", "AcquisitionIntent", "Location", "ComicSize"))
+        stmt = select(*columns).where(table.c.ComicID == ComicID).order_by(table.c.IssueID).with_for_update()
+        current.update((row["IssueID"], row) for row in conn.execute(stmt).mappings() if row["Status"] is not None)
+    return [{**row, **current.get(row["IssueID"], {})} for row in iss_list]
+
+
 def _replace_issue_rows(conn, ComicID, chkstatus, iss_list, lastupdated, pause_status):
     """Swap a series' issues for the ones just fetched, and put back what ``iss_list`` had for them.
 
@@ -282,6 +314,7 @@ def _replace_issue_rows(conn, ComicID, chkstatus, iss_list, lastupdated, pause_s
     rows nor, on SQLite, be allowed to write. The caller commits once, so a
     refresh that stops half way leaves the series as it was.
     """
+    iss_list = _with_current_state(conn, ComicID, iss_list)
     logger.fdebug("Deleting all old issue data to make sure new data is clean...")
     conn.execute(issues.delete().where(issues.c.ComicID == ComicID))
     conn.execute(annuals.delete().where(annuals.c.ComicID == ComicID))
@@ -337,6 +370,8 @@ def _replace_issue_rows(conn, ComicID, chkstatus, iss_list, lastupdated, pause_s
 
                     intent = _explicit_intent(issue)
                     if intent is None and all([issuenew["Status"] is None, issue["Status"] == "Skipped"]):
+                        # It is Skipped because it had no date, which ComicVine may have added now.
+                        undated = {issue["ReleaseDate"], issue["IssueDate"]} <= {None, "0000-00-00"}
                         if issuenew["ReleaseDate"] == "0000-00-00":
                             dk = re.sub("-", "", issue["IssueDate"]).strip()
                         else:
@@ -365,7 +400,8 @@ def _replace_issue_rows(conn, ComicID, chkstatus, iss_list, lastupdated, pause_s
                                     newVAL = {"Status": "Wanted"}
                                 elif all(
                                     [
-                                        int(re.sub("-", "", lastupdated).strip()) < int(dk),
+                                        int(re.sub("-", "", lastupdated).strip()) < int(dk)
+                                        or (undated and listed_late(ComicID, dk, conn)),
                                         runtime.current().config.AUTOWANT_UPCOMING is True,
                                     ]
                                 ):
@@ -382,6 +418,8 @@ def _replace_issue_rows(conn, ComicID, chkstatus, iss_list, lastupdated, pause_s
                         newVAL["AcquisitionIntent"] = intent
 
                     if newVAL is not None:
+                        if issue["DateAdded"]:
+                            newVAL["DateAdded"] = issue["DateAdded"]
                         if issue["IssueDate_Edit"] is not None:
                             if issue["IssueDate_Edit"] == "0000-00-00":
                                 logger.fdebug(
@@ -663,6 +701,9 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                     )
                     if chkstatus["status"] != "complete":
                         return _give_up(calledfrom, ComicID, ComicName, dspyear)
+                    if "series_status" in chkstatus:
+                        # It may have been paused or resumed while ComicVine answered.
+                        pause_status = chkstatus["series_status"] == "Paused"
 
                     icount = db.run_transaction(
                         partial(
@@ -721,7 +762,7 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                                     newstatus = "Wanted"
                                 elif all(
                                     [
-                                        int(re.sub("-", "", lastupdated).strip()) < int(dk),
+                                        int(re.sub("-", "", lastupdated).strip()) < int(dk) or listed_late(ComicID, dk),
                                         runtime.current().config.AUTOWANT_UPCOMING is True,
                                     ]
                                 ):
@@ -1078,7 +1119,7 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
 
     watch = []
     for x in to_check:
-        if {"comicid": x["comicid"], "comicname": x["comicname"]} not in runtime.current().refresh_queue.queue:
+        if not refresh_is_queued(x["comicid"]):
             watch.append({"comicid": x["comicid"], "comicname": x["comicname"], "seriesyear": x["seriesyear"]})
 
     if len(watch) > 0:

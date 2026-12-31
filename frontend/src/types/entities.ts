@@ -253,7 +253,8 @@ export interface SearchRunItem {
   reason: string | null;
   updated_at: string;
   completed_at: string | null;
-  queue_priority: "interactive" | "routine" | "recovery";
+  queue_priority:
+    "interactive" | "new_issue" | "routine" | "recovery" | "later";
   attempt_status: "queued" | "searching" | SearchRunItemState;
 }
 
@@ -358,6 +359,8 @@ export interface WantedPacing {
   finishes_in_hours: number | null;
   next_pass_at: string | null;
   new_issue_days: number;
+  /** About how many days pass between two searches of an older issue. */
+  older_search_days: number;
   search_interval_minutes: number;
   next_search_at: string | null;
   indexers: number;
@@ -746,6 +749,8 @@ export interface ScanResultMatch {
   issues?: string;
   image?: string | null;
   confidence: number;
+  /** Other series could be meant, so the page does not select it by itself. */
+  unsure?: boolean;
   source?: string;
 }
 
@@ -757,6 +762,12 @@ export interface ScanResult {
   reconciled?: boolean;
   existing_comic_id?: string;
   match?: ScanResultMatch | null;
+  /** The series of this name, when the match is not certain. */
+  choices?: Pick<
+    ScanResultMatch,
+    "comicid" | "name" | "year" | "publisher" | "issues"
+  >[];
+  folder?: string | null;
   error?: string;
   /** Set when the UI words the error itself. */
   error_code?: "comicvine_refused";

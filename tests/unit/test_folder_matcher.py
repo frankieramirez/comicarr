@@ -28,6 +28,7 @@ from sqlalchemy import select
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import annuals, comics, issues, metadata, nzblog, storyarcs
+from comicarr.app.downloads import service as downloads_service
 from tests.fakes import folder_request, pipeline
 
 
@@ -112,6 +113,32 @@ def test_a_library_issue_matches_its_series_and_issue(tmp_path, library):
         "arc_only": [],
         "one_off": [],
     }
+
+
+@pytest.mark.parametrize("stored", [-999999999, 999999999999999])
+@pytest.mark.parametrize(
+    "name, matched",
+    [
+        ("Absolute Batman #FCBD (2024).cbz", ["FCBD"]),
+        ("Absolute Batman #fcbd (2024).cbz", ["FCBD"]),
+        ("Absolute Batman #HC (2024).cbz", []),
+        ("Absolute Batman #9.X (2024).cbz", []),
+        ("Absolute Batman (2024).cbz", []),
+        ("Absolute Batman v01 (2024).cbz", []),
+        ("Absolute Batman 001 (2024).cbz", ["1"]),
+    ],
+)
+def test_an_issue_without_a_number_only_takes_the_file_that_says_so(tmp_path, library, name, matched, stored):
+    """Every such text has the same value as a number. An import from a file's own tags stores it as 999999999999999."""
+    odd = [("a1", "FCBD"), ("a2", "One-Shot")]
+    with db.get_engine().begin() as conn:
+        for issue_id, number in odd:
+            row = {**pipeline.comic_issue_row(), "IssueID": issue_id, "Issue_Number": number, "Int_IssueNumber": stored}
+            conn.execute(issues.insert().values(**row))
+
+    found = _scan(_download(tmp_path, name).parent)
+
+    assert [number for _comic, _issue, number, _path in found["library"]] == matched
 
 
 def test_forced_tag_does_not_replace_an_existing_download(tmp_path, library):
@@ -785,6 +812,55 @@ def test_a_manga_chapter_matches_a_series_stored_with_the_shared_lookup_key(tmp_
     assert found["library"] == [(MANGA_ID, "%s-ch12" % MANGA_ID, "12", str(path))]
 
 
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "Moon Garden Chapter 012.cbz",
+        "Moon Garden - Chapter 12.cbz",
+        "Moon Garden Ch.012.cbz",
+        "Moon Garden Ch 12.cbz",
+        "Moon Garden c012.cbz",
+    ],
+)
+def test_a_manga_chapter_matches_with_the_word_for_chapter_in_its_name(tmp_path, filename):
+    _manga_series(tmp_path, name="Moon Garden", dynamic_name="moongarden")
+    path = _download(tmp_path, filename)
+
+    found = _scan(path.parent)
+
+    assert found["library"] == [(MANGA_ID, "%s-ch12" % MANGA_ID, "12", str(path))]
+
+
+def test_a_chapter_file_matches_a_manga_by_its_alternate_name(tmp_path):
+    _manga_series(tmp_path, name="Moon Garden", dynamic_name="moongarden")
+    with db.get_engine().begin() as conn:
+        conn.execute(comics.update().where(comics.c.ComicID == MANGA_ID).values(AlternateSearch="Tsuki no Niwa"))
+    path = _download(tmp_path, "Tsuki no Niwa Chapter 012.cbz")
+
+    found = _scan(path.parent)
+
+    assert found["library"] == [(MANGA_ID, "%s-ch12" % MANGA_ID, "12", str(path))]
+
+
+def test_a_series_whose_title_ends_in_chapter_keeps_its_files(tmp_path):
+    _manga_series(tmp_path, name="The Final Chapter", dynamic_name="finalchapter")
+    with db.get_engine().begin() as conn:
+        other = dict(conn.execute(select(comics)).mappings().one(), ComicID="md-other", ComicName="The Final")
+        conn.execute(comics.insert().values(**{**other, "DynamicComicName": "final"}))
+    path = _download(tmp_path, "The Final Chapter 012.cbz")
+
+    found = _scan(path.parent)
+
+    assert found["library"] == [(MANGA_ID, "%s-ch12" % MANGA_ID, "12", str(path))]
+
+
+def test_the_word_for_chapter_is_left_in_the_name_for_a_comic(tmp_path, library):
+    path = _download(tmp_path, pipeline.FILENAME.replace(" 0", " Chapter 0", 1))
+    assert "Chapter" in path.name
+
+    assert _scan(path.parent)["library"] == []
+
+
 def test_the_old_lookup_key_fallback_only_considers_manga(tmp_path, library):
     with db.get_engine().begin() as conn:
         conn.execute(comics.update().where(comics.c.ComicID == pipeline.COMIC_ID).values(DynamicComicName="stale key"))
@@ -953,3 +1029,80 @@ def test_a_manga_volume_matches_whatever_year_its_release_names(tmp_path, year):
     path = _download(tmp_path, "Moon Garden v07 (%s) (Digital) (Group).cbz" % year)
 
     assert [match[2] for match in _scan(path.parent)["library"]] == ["7"]
+
+
+def _process_issue(folder, issueid=pipeline.ISSUE_ID):
+    """What ``POST /api/downloads/process/issue`` does with a folder and an issue."""
+    with patch("comicarr.app.downloads.snatch_record.foundsearch"), patch("comicarr.app.notifications.service"):
+        return downloads_service.process_issue(pipeline.COMIC_ID, str(folder), issueid=issueid)
+
+
+def _snatched(issueid):
+    with db.get_engine().begin() as conn:
+        conn.execute(nzblog.insert().values(IssueID=issueid, NZBName=pipeline.RELEASE, PROVIDER=pipeline.INDEXER))
+
+
+@pytest.mark.parametrize("snatched", [False, True])
+def test_processing_one_issue_places_its_file_once(tmp_path, library, snatched):
+    if snatched:
+        _snatched(pipeline.ISSUE_ID)
+    path = _download(tmp_path, pipeline.FILENAME)
+
+    result = _process_issue(path.parent)
+
+    assert result["success"] is True
+    assert [file.suffix for file in library.iterdir()] == [".cbz"]
+    assert db.select_one(select(issues.c.Status))["Status"] == "Downloaded"
+
+
+def test_processing_a_snatched_issue_places_a_file_whose_name_says_nothing(tmp_path, library):
+    _snatched(pipeline.ISSUE_ID)
+    path = _download(tmp_path, "a1b2c3.cbz")
+
+    result = _process_issue(path.parent)
+
+    assert result["success"] is True
+    assert [file.suffix for file in library.iterdir()] == [".cbz"]
+
+
+@pytest.mark.parametrize(
+    "issueid, filename",
+    [
+        (pipeline.ISSUE_ID, "Detective Comics 027 (1939).cbz"),
+        ("777777", pipeline.FILENAME),
+    ],
+)
+def test_processing_an_issue_that_was_not_snatched_and_matches_no_file_says_so(tmp_path, library, issueid, filename):
+    path = _download(tmp_path, filename)
+
+    result = _process_issue(path.parent, issueid)
+
+    assert result["success"] is True
+    assert [(message["mode"], message["unmatched"]) for message in result["data"]] == [("stop", True)]
+    assert list(library.iterdir()) == []
+    assert path.exists()
+
+
+def test_processing_an_arc_issue_that_was_not_snatched_is_no_error(tmp_path, library):
+    path = _download(tmp_path, pipeline.FILENAME)
+
+    assert _process_issue(path.parent, "arc_1")["success"] is True
+    assert path.exists()
+
+
+def test_processing_an_annual_finds_its_series(tmp_path, library):
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            annuals.insert().values(
+                IssueID="annual-1", ComicID=pipeline.COMIC_ID, Issue_Number="1", Int_IssueNumber=1000, Deleted=0
+            )
+        )
+    path = _download(tmp_path, pipeline.FILENAME)
+
+    from comicarr.app.downloads import postprocess_match
+
+    found = postprocess_match.match_folder(
+        pipeline.COMIC_ID, str(path.parent), issueid="annual-1", refresh_series=None, rename=None
+    )
+
+    assert found.comic_id == pipeline.COMIC_ID

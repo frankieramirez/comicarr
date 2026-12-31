@@ -154,11 +154,12 @@ msgstr "{0, plural, one {# Ausgabe in Lesereihenfolge} other {# Ausgaben in Lese
 msgid "{0, plural, one {# issue is excluded from this run.} other {# issues are excluded from this run.}}"
 msgstr "{0, plural, one {# Ausgabe ist von diesem Lauf ausgeschlossen.} other {# Ausgaben sind von diesem Lauf ausgeschlossen.}}"
 
+#. placeholder {0}: Number(choice.issues) || 0
 #. placeholder {0}: Number(result.count_of_issues)
 #. placeholder {0}: candidate.issues
-#. placeholder {0}: data.issues.length
 #: src/components/ai/ChatActionCard.tsx
 #: src/components/discover/RecommendationCard.tsx
+#: src/components/import/LibraryScanResults.tsx
 #: src/components/import/MatchModal.tsx
 #: src/components/storyarcs/ArcMissingSeries.tsx
 #: src/components/storyarcs/ArcSearchResultCard.tsx
@@ -301,6 +302,11 @@ msgstr "{0, plural, one {# Datei importiert} other {# Dateien importiert}}"
 msgid "{0, plural, one {Issues added in the last {days} days also get a full search on your indexer {every}.} other {Issues added in the last {days} days also get a full search on your # indexers {every}.}}"
 msgstr "{0, plural, one {Ausgaben, die in den letzten {days} Tagen hinzugefügt wurden, werden außerdem {every} vollständig auf deinem Indexer gesucht.} other {Ausgaben, die in den letzten {days} Tagen hinzugefügt wurden, werden außerdem {every} vollständig auf deinen # Indexern gesucht.}}"
 
+#. placeholder {0}: pacing.older_search_days
+#: src/components/queue/WantedPacingBanner.tsx
+msgid "{0, plural, one {Issues added in the last {days} days get a full search {every}. Older ones take turns, each about once a day. Turn on RSS in Search settings to also check all of them against new releases.} other {Issues added in the last {days} days get a full search {every}. Older ones take turns, each about every # days. Turn on RSS in Search settings to also check all of them against new releases.}}"
+msgstr "{0, plural, one {Ausgaben, die in den letzten {days} Tagen hinzugefügt wurden, werden {every} vollständig gesucht. Ältere sind reihum dran, jede etwa einmal am Tag. Aktiviere RSS in den Sucheinstellungen, um alle auch mit Neuerscheinungen abzugleichen.} other {Ausgaben, die in den letzten {days} Tagen hinzugefügt wurden, werden {every} vollständig gesucht. Ältere sind reihum dran, jede etwa alle # Tage. Aktiviere RSS in den Sucheinstellungen, um alle auch mit Neuerscheinungen abzugleichen.}}"
+
 #. placeholder {0}: s.librarySeries
 #: src/lib/activityStatus.ts
 msgid "{0, plural, one {library: # series} other {library: # series}}"
@@ -387,6 +393,10 @@ msgstr "{added, plural, one {Story-Arc {label} hinzugefügt – # Ausgabe} other
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "{age} oldest"
 msgstr "{age} am ältesten"
+
+#: src/lib/inboxScan.ts
+msgid "{arriving, plural, one {Import inbox scan started. # file is still being copied and waits for a later scan.} other {Import inbox scan started. # files are still being copied and wait for a later scan.}}"
+msgstr "{arriving, plural, one {Scan des Import-Eingangs gestartet. # Datei wird noch kopiert und wartet auf einen späteren Scan.} other {Scan des Import-Eingangs gestartet. # Dateien werden noch kopiert und warten auf einen späteren Scan.}}"
 
 #: src/lib/healthBand.ts
 msgid "{blocked, plural, one {# indexer unreachable} other {# indexers unreachable}}"
@@ -634,6 +644,18 @@ msgstr "{done} von {total} Anbietern fertig"
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "{done} of {total} providers complete · {provider}"
 msgstr "{done} von {total} Anbietern fertig · {provider}"
+
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "{done} of {total} searches done"
+msgstr "{done} von {total} Suchen fertig"
+
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "{done} of {total} searches done · asking {provider}"
+msgstr "{done} von {total} Suchen fertig · {provider} wird gefragt"
+
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "{done} searches done · {candidate_count} candidates"
+msgstr "{done} Suchen fertig · {candidate_count} Kandidaten"
 
 #: src/lib/healthRows.ts
 #: src/lib/releaseState.ts
@@ -2115,10 +2137,6 @@ msgstr "Hintergrundaufgaben und Verbindungen, und ob jede funktioniert"
 msgid "Backlog checked this round"
 msgstr "Rückstand in dieser Runde geprüft"
 
-#: src/components/queue/WantedPacingBanner.tsx
-msgid "Backlog checks are off"
-msgstr "Rückstandsprüfungen sind aus"
-
 #: src/pages/SeriesDetailPage.tsx
 msgid "Bare numbers"
 msgstr "Reine Nummern"
@@ -2461,6 +2479,10 @@ msgstr "wird geprüft…"
 msgid "Checking…"
 msgstr "Wird geprüft…"
 
+#: src/components/queue/WantedPacingBanner.tsx
+msgid "Checks against new releases are off"
+msgstr "Abgleich mit Neuerscheinungen ist aus"
+
 #: src/components/settings/SearchTab.tsx
 msgid "Checks the Wanted backlog against your indexers’ new-release feeds, a batch at a time."
 msgstr "Gleicht den Rückstand gesuchter Ausgaben stapelweise mit den Neuerscheinungs-Feeds deiner Indexer ab."
@@ -2774,6 +2796,14 @@ msgstr "Comicarr hatte ein Problem beim Anzeigen dieser Seite. Lade neu, um sie 
 #: src/hooks/useInteractiveSearch.ts
 msgid "Comicarr returned the existing handoff outcome."
 msgstr "Comicarr hat das bestehende Übergabeergebnis zurückgegeben."
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Comicarr skips the failed release and searches again. It asks you under Needs you after three failed releases of one issue, or when no other release turns up within a day."
+msgstr "Comicarr überspringt die fehlgeschlagene Erscheinung und sucht erneut. Es fragt dich unter „Braucht dich“ nach drei fehlgeschlagenen Erscheinungen einer Ausgabe oder wenn innerhalb eines Tages keine andere auftaucht."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr stopped several times during this direct download"
+msgstr "Comicarr wurde während dieses direkten Downloads mehrmals beendet"
 
 #: src/components/import/LibraryImportStatus.tsx
 msgid "Comicarr stopped several times while adding this series."
@@ -3567,10 +3597,6 @@ msgid "Download events will appear here."
 msgstr "Download-Ereignisse erscheinen hier."
 
 #: src/components/activity/timeline/sentences.ts
-msgid "download failed and auto-handling is off"
-msgstr "Download fehlgeschlagen und die automatische Behandlung ist aus"
-
-#: src/components/activity/timeline/sentences.ts
 msgid "download finished but was never imported into the library"
 msgstr "Download abgeschlossen, aber nie in die Bibliothek importiert"
 
@@ -3983,6 +4009,10 @@ msgstr "fehlgeschlagen"
 msgid "Failed"
 msgstr "Fehlgeschlagen"
 
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Failed downloads"
+msgstr "Fehlgeschlagene Downloads"
+
 #: src/components/search/SearchAddButton.tsx
 msgid "Failed to Add Comic"
 msgstr "Comic konnte nicht hinzugefügt werden"
@@ -4370,6 +4400,10 @@ msgstr "Lücken finden"
 #: src/components/dashboard/SetupChecklist.tsx
 msgid "Finish setting up"
 msgstr "Einrichtung abschließen"
+
+#: src/lib/healthBand.ts
+msgid "Finished torrents are not imported: no completed downloads folder is set"
+msgstr "Fertige Torrents werden nicht importiert: Es ist kein Ordner für fertige Downloads gesetzt"
 
 #: src/lib/healthRows.ts
 msgid "Finished, nothing to report"
@@ -4793,11 +4827,7 @@ msgstr "Importordner"
 msgid "Import inbox"
 msgstr "Import-Eingang"
 
-#: src/pages/ImportPage.tsx
-msgid "Import inbox scan started"
-msgstr "Scan des Import-Eingangs gestartet"
-
-#: src/components/import/ImportInboxSection.tsx
+#: src/lib/inboxScan.ts
 msgid "Import inbox scan started."
 msgstr "Scan des Import-Eingangs gestartet."
 
@@ -6475,6 +6505,10 @@ msgid "Not a match"
 msgstr "Kein Treffer"
 
 #: src/components/import/LibraryScanResults.tsx
+msgid "Not certain. Select it if this is the right series."
+msgstr "Nicht sicher. Wähle sie aus, wenn es die richtige Serie ist."
+
+#: src/components/import/LibraryScanResults.tsx
 msgid "Not checked"
 msgstr "Nicht geprüft"
 
@@ -6751,10 +6785,6 @@ msgstr "online"
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Only applies when auto-import is on. Minimum series match score (0–100) for the Import Inbox to import files without review. Files whose issue number is missing from the matched series always go to review. Set above 100 to review everything (default: 80)."
 msgstr "Gilt nur bei aktivem automatischem Import. Mindestwert der Serienzuordnung (0–100), damit der Import-Eingang Dateien ohne Prüfung importiert. Dateien, deren Ausgabennummer in der zugeordneten Serie fehlt, gehen immer in die Prüfung. Setze einen Wert über 100, um alles zu prüfen (Standard: 80)."
-
-#: src/components/queue/WantedPacingBanner.tsx
-msgid "Only issues added in the last {new_issue_days} days are searched automatically. Turn on RSS in Search settings to work through the rest."
-msgstr "Nur Ausgaben, die in den letzten {new_issue_days} Tagen hinzugefügt wurden, werden automatisch gesucht. Aktiviere RSS in den Sucheinstellungen, um den Rest abzuarbeiten."
 
 #: src/components/releases/ReleasesModeBar.tsx
 msgid "Only my library"
@@ -8738,6 +8768,10 @@ msgstr "Torrent-Erscheinungen an {client} senden"
 msgid "Send Usenet releases to {client}"
 msgstr "Usenet-Erscheinungen an {client} senden"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "sent to a watch folder, where Comicarr can't follow it"
+msgstr "an einen überwachten Ordner übergeben, wo Comicarr den Download nicht verfolgen kann"
+
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "series"
 msgstr "Serie"
@@ -8764,6 +8798,10 @@ msgstr "Serienordner ist wieder automatisch"
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Series Folders"
 msgstr "Serienordner"
+
+#: src/components/import/LibraryScanResults.tsx
+msgid "Series for {series_name}"
+msgstr "Serie für {series_name}"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Series ID"
@@ -9479,6 +9517,10 @@ msgid "the download failed"
 msgstr "der Download ist fehlgeschlagen"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the download failed and no other release has turned up yet"
+msgstr "der Download ist fehlgeschlagen und bisher ist keine andere Erscheinung aufgetaucht"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the download failed, so Comicarr is searching for another copy"
 msgstr "der Download ist fehlgeschlagen, deshalb sucht Comicarr nach einer anderen Kopie"
 
@@ -9636,6 +9678,18 @@ msgid "the torrent client no longer has this torrent"
 msgstr "der Torrent-Client hat diesen Torrent nicht mehr"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the torrent client no longer has this torrent, and it was never imported"
+msgstr "der Torrent-Client hat diesen Torrent nicht mehr, und er wurde nie importiert"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent client reports an error for this torrent"
+msgstr "der Torrent-Client meldet einen Fehler bei diesem Torrent"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent stopped moving, maybe because nobody shares it any more"
+msgstr "der Torrent kommt nicht mehr voran, vielleicht weil ihn niemand mehr teilt"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
 msgstr "der Hash des Torrents ist ungültig"
 
@@ -9728,10 +9782,6 @@ msgstr "Diese Erscheinung stammt von MangaUpdates, daher sucht Comicarr dieselbe
 msgid "This repair owns the fence; wait for durable progress before another action."
 msgstr "Diese Reparatur hält die Sperre; warte auf dauerhaften Fortschritt, bevor du eine andere Aktion startest."
 
-#: src/components/activity/timeline/sentences.ts
-msgid "this route can't resume after a restart"
-msgstr "diese Route kann nach einem Neustart nicht fortgesetzt werden"
-
 #: src/components/ErrorBoundary.tsx
 msgid "This screen needs a fresh start."
 msgstr "Diese Ansicht muss neu starten."
@@ -9743,6 +9793,10 @@ msgstr "Diese Suchsitzung ist abgelaufen, bevor sie fertig war. Starte eine neue
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "This search session expired. Start a new search to get fresh results."
 msgstr "Diese Suchsitzung ist abgelaufen. Starte eine neue Suche, um aktuelle Ergebnisse zu erhalten."
+
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "This search session expired. These are the results found until then, but they can no longer be grabbed. Start a new search to get fresh results."
+msgstr "Diese Suchsitzung ist abgelaufen. Das sind die bis dahin gefundenen Ergebnisse, sie können aber nicht mehr abgerufen werden. Starte eine neue Suche, um aktuelle Ergebnisse zu erhalten."
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "This search session has expired, so its results can no longer be grabbed. Close this dialog and start a new search."
@@ -9778,6 +9832,10 @@ msgstr "Der Erscheinungsplan dieser Woche ist noch nicht verfügbar"
 #: src/hooks/useShelf.ts
 msgid "Those are already on your shelf"
 msgstr "Die stehen schon in deinem Regal"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "three releases of this issue failed to download"
+msgstr "drei Erscheinungen dieser Ausgabe konnten nicht heruntergeladen werden"
 
 #: src/components/activity/timeline/TimelineView.tsx
 msgid "Time"
@@ -9950,6 +10008,10 @@ msgstr "Versuche es später erneut oder prüfe unten die Anbieterfehlschläge."
 #: src/pages/ActivityPage.tsx
 msgid "Try again."
 msgstr "Versuche es erneut."
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Try another release when a Usenet download fails"
+msgstr "Eine andere Erscheinung versuchen, wenn ein Usenet-Download fehlschlägt"
 
 #: src/components/releases/IndustryReleasesView.tsx
 msgid "Turn off Popular only to see every release MangaUpdates lists."

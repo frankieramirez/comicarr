@@ -94,9 +94,9 @@ def _build_legacy_fixture(engine):
 
 def test_fresh_database_uses_application_runner_and_is_idempotent(engine):
 
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
-    assert current_revision(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
+    assert current_revision(engine) == "0026_issue_page_indexes"
     assert set(metadata.tables).issubset(set(inspect(engine).get_table_names()))
 
 
@@ -161,9 +161,9 @@ def test_minimally_shaped_database_cannot_spoof_a_known_revision(engine):
 def test_legacy_adoption_preserves_data_and_is_idempotent_across_dialects(engine):
     _build_legacy_fixture(engine)
 
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
-    assert upgrade_database(engine) == "0025_storyarcs_empty_rows"
-    assert current_revision(engine) == "0025_storyarcs_empty_rows"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
+    assert upgrade_database(engine) == "0026_issue_page_indexes"
+    assert current_revision(engine) == "0026_issue_page_indexes"
 
     table_names = set(inspect(engine).get_table_names())
     assert "readinglist" not in table_names

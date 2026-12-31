@@ -29,7 +29,8 @@ const columnHelper = createColumnHelper<ComicarrTableFeatures, WantedIssue>();
  * same select column (#395).
  */
 export function useWantedColumns() {
-  const unqueueIssueMutation = useUnqueueIssue();
+  // Not the whole object: it is new on every render, and with it every cell.
+  const { mutate: unqueueIssue, isPending: unqueueing } = useUnqueueIssue();
   const { addToast } = useToast();
 
   return useMemo(
@@ -197,7 +198,7 @@ export function useWantedColumns() {
               variant="ghost"
               onClick={(e) => {
                 e.stopPropagation();
-                unqueueIssueMutation.mutate(row.original.IssueID, {
+                unqueueIssue(row.original.IssueID, {
                   onError: (err) => {
                     addToast({
                       type: "error",
@@ -206,7 +207,7 @@ export function useWantedColumns() {
                   },
                 });
               }}
-              disabled={unqueueIssueMutation.isPending}
+              disabled={unqueueing}
               className="text-foreground-2 opacity-60 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
             >
               <X />
@@ -215,6 +216,6 @@ export function useWantedColumns() {
           ),
         }),
       ]),
-    [addToast, unqueueIssueMutation],
+    [addToast, unqueueIssue, unqueueing],
   );
 }

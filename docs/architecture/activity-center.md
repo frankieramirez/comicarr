@@ -66,7 +66,7 @@ SELECT * FROM pipeline_journal
    AND (status IS NULL OR status NOT IN ('retried', 'ignored', 'imported'))
    AND (fail_reason IS NULL OR fail_reason NOT IN (
          -- excluded base reasons from Attention's private reason registry
-         'download_gone', 'download_failed_researching',
+         'download_gone', 'download_failed_researching', 'download_failed_next_release',
          'ddl_download_or_artifact_validation_failed', 'ddl-worker-rejected',
          'ddl_stalled', 'torrent_hash_not_in_client',
          'legacy_downloading_without_correlation',
@@ -108,6 +108,8 @@ is the contract: the timeline's position on the page must not depend on how much
 gone wrong.
 
 - Work queue, not notice board: rows clear only when an operator action moves the item.
+  A failed Usenet download is the exception: it also clears when the issue arrives, and
+  `download_failed_no_other_release` when Comicarr grabs another release.
 - Red + actions live **only** on the band and its triage route; stream rows for the same
   trouble are muted history with **no** actions
   ([Decide how failure, retry and degraded states read in the timeline](https://github.com/frankieramirez/comicarr/issues/432)).

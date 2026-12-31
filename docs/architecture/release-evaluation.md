@@ -31,14 +31,25 @@ asks different addresses at the same time. `interactive._collect` joins the
 results in provider order, so the list is the one a single search would build, and
 publishes them while others are still being asked. A published row keeps its id
 and place and is never rewritten, so a grab can claim it at any time. Providers on
-one address are asked by one worker, in provider order, and
-`interactive._address_turns` holds a lock per address for a whole pass, across
+one address are asked by one worker, in provider order. The indexers of one
+Prowlarr or Jackett have a path each, which counts as an address of its own
+(`providers.provider_address`), and all searches together ask four of them at a
+time. `interactive._address_turns` holds a lock per address for a whole pass, across
 searches and grabs, so cooldowns and last-request times are read after the
 previous pass wrote them. A pass waits 30 seconds at most and then goes ahead,
 and a search that finds three others under way asks two addresses at a time, so a
 provider that hangs holds up neither later searches nor a grab. A search that
-expired or was started again asks no further provider. A series search covers up to eight items and still asks
-one provider at a time, so that no provider gets those searches back to back.
+expired or was started again asks no further provider.
+
+A series search covers up to eight items and asks one provider at a time, item
+after item, so that no provider gets those searches back to back: an indexer that
+limits its request rate would refuse the later ones. It publishes after each
+answer. A later item can add coverage to a release or improve its verdict, so the
+unclaimed rows are written again each time. A row keeps its id, unless it is now
+refused for another reason than the one an override was offered for. A grab claims
+the row by its fingerprint. Two series searches take turns item by item. Closing
+the review (`DELETE /api/search/interactive/{session_id}`) expires a session that
+still runs, and the search asks no further provider.
 
 The searched item and eligible items supplied to a series review let evaluation
 compute `satisfies`. Series aggregation merges and ranks those results without
@@ -70,6 +81,11 @@ raises it when selection is requested. Failed batches do not publish partial
 review results. GetComics review retains structured errors and continues, as
 the previous collect-all path did.
 
+An automatic search sets accepted torrents aside whose indexer says "0 seeders"
+(`EvaluationSession.without_unshared`). It offers them for handoff when no
+provider had anything else. The verdict is not affected, and a missing number
+counts as unknown.
+
 Pack membership currently registers queue-suppression claims during evaluation,
 before handoff. The private adapter preserves that timing, but leaves the claims
 of a pack that is already queued for download. Moving claims to
@@ -83,6 +99,23 @@ issue is rejected as `rejected.pack_issue_absent`, as before.
 The grab of a series review evaluates a pack again for an issue whose search accepted
 it, because the years can differ for the other items in `satisfies`. If the pack was
 only accepted for an item it doesn't list, such as an annual, it uses the first one.
+
+A search for one manga chapter reads titles that name their chapter ("Series Ch. 23",
+"[Group] Series - c023", "Series v03 c023") with `manga_parser.chapter_release`, which
+an import uses too; the filename parser reads all others. The queries "Series c023" and "Series chapter 023" are
+judged against the series name, so Automatic search, RSS and Interactive search give the
+same verdict. A volume in the title must be the chapter's own volume, and a title with
+another number between the name and the chapter ("Series 2 c023") is another series.
+
+The series type decides whether an issue or a book is accepted, and it comes from
+`metadata/series_type.py` at every add and refresh. A series with one listed issue
+and a volume number counts as a book. With a number above 1 that is not so in its
+start year and up to March of the next: "Volume 8" also names a new run whose
+second issue is not listed yet. There the text or the name of the first issue has to say that it is a book.
+
+A search for annual 1 or a one-shot also asks for the name alone. It accepts only
+number 1 or a name without a number ("Annual 1998" and "Annual 98 (1998)" count as
+that), and a stated v1 doesn't excuse the year of an older annual or one-shot.
 
 Provider progress callbacks remain in `progress.py`; they carry only completion
 and failure updates. They do not carry evaluations or determine review mode.

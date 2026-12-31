@@ -25,6 +25,7 @@ from typing import Any
 
 from sqlalchemy import and_, or_, select, update
 
+from comicarr.app.acquisition.evidence import has_verified_library_file
 from comicarr.app.ai import metatag as ai_metatag
 from comicarr.app.common import configured as configured
 from comicarr.app.common import dates as common_dates
@@ -37,7 +38,7 @@ from comicarr.app.common.placement import OnExisting, Outcome, Purpose, is_same_
 from comicarr.app.common.redaction import redacted_traceback
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues, snatched, storyarcs, weekly
-from comicarr.app.downloads import journal
+from comicarr.app.downloads import journal, release_evidence
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.pp_commands import safe_walk
 from comicarr.app.manga.acquisition import comicvine_volume_number
@@ -214,6 +215,7 @@ class PostProcessJournalStage:
         issue_id: str | None = None,
         issue_arc_id: str | None = None,
         payload: dict[str, Any] | None = None,
+        placing: dict[str, Any] | None = None,
         conn=None,
         activity_sink: list | None = None,
     ) -> PostProcessTransitionResult:
@@ -229,6 +231,7 @@ class PostProcessJournalStage:
                     "nzb_folder": context.nzb_folder,
                     "apicall": context.api_call,
                     "ddl": context.ddl,
+                    **(placing or {}),
                 }
             recorded = self._journal.record_transition(
                 release_key,
@@ -792,6 +795,8 @@ class PostProcessRun:
     closes_with: str | None = None
     # The download was scanned, and nothing in it fits an issue of the library.
     unmatched: bool = False
+    # A file's name shows another comic than the one it was downloaded for.
+    contradicted: bool = False
 
     def narrate(self, message):
         self.log += message + "\n"
@@ -807,10 +812,12 @@ class PostProcessRun:
     def abort(self):
         return PostProcessItemResult(ABORTED, False)
 
-    def journal(self, stage, *, issue_id=None, issue_arc_id=None, payload=None):
+    def journal(self, stage, *, issue_id=None, issue_arc_id=None, payload=None, placing=None):
         if issue_arc_id is None and self.leaves_row_open(issue_id):
             return PostProcessTransitionResult(self.context.canonical_release_key, stage, False)
-        return _JOURNAL.transition(self.context, stage, issue_id=issue_id, issue_arc_id=issue_arc_id, payload=payload)
+        return _JOURNAL.transition(
+            self.context, stage, issue_id=issue_id, issue_arc_id=issue_arc_id, payload=payload, placing=placing
+        )
 
     def leaves_row_open(self, issue_id):
         """The journal row stands for the grabbed issue, so another one of the download must not move or close it."""
@@ -1227,6 +1234,41 @@ def recover_arc_copy(release_key, row, payload, *, config=None):
     return finish_arc_copy(context, membership, payload.get("library_file"), config=config, destination=destination)
 
 
+def _placing(source, destination):
+    """What a restart needs to know the file again that a run was moving into the library."""
+    try:
+        return {"library_file": destination, "library_size": os.path.getsize(source)}
+    except OSError:
+        return None
+
+
+def record_placed_file(row, payload, deps):
+    """Record the file that a run moved into the library just before it was cut off.
+
+    The download is gone by then, and the name of the file need not say which
+    issue it is. Returns True when the issue has its file.
+    """
+    issue_id, name = row.get("issueid"), os.path.basename((payload or {}).get("library_file") or "")
+    if not issue_id or not name:
+        return False
+    series = db.select_one(
+        select(comics.c.ComicID, comics.c.ComicLocation)
+        .select_from(comics.join(issues, comics.c.ComicID == issues.c.ComicID))
+        .where(issues.c.IssueID == str(issue_id))
+    )
+    if not series or not has_verified_library_file(series["ComicLocation"], name):
+        return False
+    path = os.path.join(series["ComicLocation"], name)
+    if os.path.getsize(path) != payload.get("library_size"):
+        return False
+    if _holds_another_issue(series["ComicID"], issue_id, series["ComicLocation"], path):
+        return False
+    result = PostProcessReconcileStage(totals=deps.totals, foundsearch=deps.foundsearch).reconcile(
+        PostProcessPlacedItem(series["ComicID"], str(issue_id), ISSUE, path, download_type="PP")
+    )
+    return result.marked_downloaded
+
+
 def _copy_to_arcs(run, deps, ml, claims, dst):
     """The legacy arc branch, now through ``copy_issue_to_arc``.
 
@@ -1340,9 +1382,11 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     )
     logger.fdebug("%s issueid: %s" % (module, issueid))
     logger.fdebug("%s issuenumOG: %s" % (module, issuenumOG))
-    issuenum, issue_except = _split_issue_suffix(issuenzb["Issue_Number"])
-
-    prettycomiss, _issueno = _pretty_issue_number(run, issuenum, issue_except)
+    issuenum = issuenzb["Issue_Number"]
+    prettycomiss = configured.issue_words(issuenum)
+    if prettycomiss is None:
+        issuenum, issue_except = _split_issue_suffix(issuenum)
+        prettycomiss, _issueno = _pretty_issue_number(run, issuenum, issue_except)
     if prettycomiss is False:
         return run.abort()
 
@@ -1630,7 +1674,8 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
             nfilename = nfilename.replace(" ", config.REPLACE_CHAR or "_")
     nfilename = re.sub("[\\,\\:\\?\"']", "", nfilename)
     nfilename = re.sub(r"[\/\*]", "-", nfilename)
-    if ml is not None and ml["ForcedMatch"] is True:
+    if ml is not None:
+        # A tag that named the wrong issue was ignored, and is still in the name.
         nfilename = _strip_forced_issueid(nfilename)
 
     run.narrate("New Filename: %s" % nfilename)
@@ -1665,7 +1710,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     logger.fdebug("%s Source: %s" % (module, src))
     logger.fdebug("%s Destination: %s" % (module, dst))
 
-    run.journal(journal.POST_PROCESSING, issue_id=issueid)
+    run.journal(journal.POST_PROCESSING, issue_id=issueid, placing=_placing(src, dst))
 
     if ml is None:
         downtype = "True"
@@ -2034,6 +2079,19 @@ _NAMES_ITSELF = re.compile(
 _NUMBER_ALONE = re.compile(r"(?<![^\W_])\d+(?![^\W_])")
 
 
+def _as_grabbed_volume(run, parsed, filename):
+    """``parsed`` as the volume that was asked for, when the file says so and was read as a chapter: "Example Vol. 14"."""
+    from comicarr.app.manga.ledger import volume_number_from_id
+
+    asked = volume_number_from_id(run.context.comic_id, run.context.issue_id)
+    if asked is None or parsed is None or parsed["volume_number"] or parsed["chapter_number"] is None:
+        return parsed
+    stated = [
+        (marker[:1].lower(), normalize_volume_number(n), more) for marker, n, more in _NAMES_ITSELF.findall(filename)
+    ]
+    return {**parsed, "chapter_number": None, "volume_number": asked} if stated == [("v", asked, "")] else parsed
+
+
 def _grabbed_volume(run, series, series_issues, filename):
     """The volume an obfuscated file ("abc6q1.pdf") was grabbed for, or None.
 
@@ -2315,6 +2373,7 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
             series_name=series_name,
             issues=series_issues,
         )
+        parsed = _as_grabbed_volume(run, parsed, filename)
         run.narrate("Found manga file: %s" % filename)
 
         if not os.path.realpath(filepath).startswith(os.path.realpath(nzb_dir)):
@@ -2546,6 +2605,7 @@ class PostProcessRequest:
 
     ``nzb_name`` is ``"Manual Run"`` for a folder scan. ``journal_release_key``
     is the journal row the caller claimed, so every marker advances it.
+    ``issue_chosen`` says that a person picked the issue for this file.
     """
 
     nzb_name: str
@@ -2556,6 +2616,7 @@ class PostProcessRequest:
     ddl: bool = False
     module: str | None = None
     journal_release_key: str | None = None
+    issue_chosen: bool = False
 
 
 _INPUT = PostProcessInputStage()
@@ -2639,15 +2700,20 @@ def process_download(request: PostProcessRequest, *, match: Callable, deps: Post
             process_manga_download(run, deps)
             return run.messages or None
 
+    grabbed = None
+    if api_call and not ddl:
+        grabbed = release_evidence.grabbed_release(request.journal_release_key, request.issue_id)
     matches = match(
         request.nzb_name,
         nzb_folder,
+        **({"release": grabbed} if grabbed else {}),
         issueid=request.issue_id,
         comicid=request.comic_id,
         apicall=api_call,
         module=module,
         extensions=extensions,
         log=log,
+        trust_tag=request.issue_chosen,
         refresh_series=deps.refresh_series,
         rename=lambda src, dst: _rename(deps, src, dst),
     )
@@ -2690,6 +2756,7 @@ def process_folder_matches(run: PostProcessRun, deps: PostProcessItemDeps, match
     download is processed, then the library matches.
     """
     run.unread = matches.unread
+    run.contradicted = matches.contradicted
     library = [m.values for m in matches.library]
     arc_only = [m.values for m in matches.arc_only]
     if matches.exit is None:
@@ -3079,7 +3146,7 @@ def dispatch_library_matches(run: PostProcessRun, deps: PostProcessItemDeps, man
         if len(manual_list) == 0 and len(manual_arclist) == 0:
             if run.nzb_name == "Manual Run":
                 logger.info("%s No matches for Manual Run ... exiting." % module)
-            return run.finish("stop", unmatched=run.unmatched)
+            return run.finish("stop", unmatched=run.unmatched, contradicted=run.contradicted)
         elif len(manual_arclist) > 0:
             if len(manual_arclist) > 1:
                 logger.info(

@@ -203,3 +203,19 @@ def test_live_searching_state_while_accepted_or_running(wanted_db):
 def test_get_latest_search_items_empty_input():
     assert series_queries.get_latest_search_items_by_entity_ids([]) == {}
     assert series_queries.get_latest_search_items_by_entity_ids(None) == {}
+
+
+def test_more_wanted_issues_than_one_statement_takes_are_annotated(wanted_db):
+    """SQLite refuses a statement with more than 32,766 values."""
+    issue_ids = ["issue-%05d" % n for n in range(33000)]
+    ledger = RunLedger(wanted_db)
+    ledger.create_run("run-1", command_kind="search", trigger="manual")
+    for issue_id in (issue_ids[0], issue_ids[-1]):
+        ledger.accept_item("run-1", entity_type="issue", entity_id=issue_id)
+    with wanted_db.begin() as conn:
+        conn.execute(insert(issues), [{"IssueID": issue_id, "ComicID": "comic-1"} for issue_id in issue_ids])
+
+    found = series_queries.get_latest_search_items_by_entity_ids(issue_ids)
+
+    assert set(found) == {issue_ids[0], issue_ids[-1]}
+    assert series_queries.find_issue_status_targets(issue_ids) == dict.fromkeys(issue_ids, "issues")

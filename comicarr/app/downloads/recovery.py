@@ -38,12 +38,12 @@ never aborting the loop.
 
 import time
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, update
 
-from comicarr.app.attention import ManualReview, record
+from comicarr.app.attention import Failure, ManualReview, record
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import ddl_info, nzblog, pipeline_journal, snatched, storyarcs
-from comicarr.app.downloads import journal, postprocessing, recovery_classify
+from comicarr.app.downloads import grabs, journal, postprocessing, recovery_classify
 from comicarr.app.downloads.ddl_commands import DDLCommand, DDLCommandError
 from comicarr.app.downloads.pp_commands import PostProcessCommandError, configured_roots, validate_postprocess_item
 
@@ -54,6 +54,10 @@ _ENQUEUE_THROTTLE_SECONDS = 0.05
 STARTUP_CLIENT_SECONDS = 5
 
 _MAX_INLINE_PP_REDRIVE_PER_PASS = postprocessing._MAX_INLINE_PP_REDRIVE_PER_PASS
+
+# How often a direct download that a stop cut off starts again. A file that
+# takes the whole app down must not be fetched at every start.
+MAX_DDL_RESTARTS = 3
 
 
 def ddl_journal_anchors(ddl_row):
@@ -72,6 +76,15 @@ def ddl_journal_anchors(ddl_row):
         if str(payload.get("ddl_id") or payload.get("id") or di.get("id") or "") == str(ddl_id):
             anchors.append(candidate)
     return anchors
+
+
+def cut_off_release_key(ddl_row):
+    """The journal key of a waiting direct download that a stop cut off, or None for one that never started."""
+    rkey = journal.release_key(
+        ddl_row.get("issueid"), "DDL", nzbname=ddl_row.get("filename"), discriminant=ddl_row.get("ID")
+    )
+    stage = (journal.read_one(rkey) or {}).get("stage")
+    return rkey if stage in (journal.RESERVED, journal.SNATCHED) else None
 
 
 def quarantine_unanchored_ddl_row(ddl_row):
@@ -112,7 +125,8 @@ def _reconcile_legacy_ddl_downloading():
     rows = db.select_all(select(ddl_info).where(ddl_info.c.status == "Downloading")) or []
     reviewed = 0
     for ddl_row in rows:
-        if ddl_journal_anchors(ddl_row):
+        # The worker of this start journals its own row a moment after it takes it.
+        if ddl_row.get("ID") in runtime.current().ddl_queued or ddl_journal_anchors(ddl_row):
             continue
         quarantine_unanchored_ddl_row(ddl_row)
         reviewed += 1
@@ -176,6 +190,19 @@ def _select_history(stmt, **hints):
     except Exception as e:
         logger.warn("[RECOVERY] startup scan without hints, checking every row: %s" % type(e).__name__)
         return db.select_all(stmt)
+
+
+def _ddl_given_up(issueid):
+    """True while a direct download that took the app down several times waits for a person."""
+    return bool(
+        db.select_one(
+            select(pipeline_journal.c.release_key).where(
+                pipeline_journal.c.issueid == str(issueid),
+                pipeline_journal.c.stage == journal.FAILED,
+                pipeline_journal.c.fail_reason == "ddl_interrupted_repeatedly",
+            )
+        )
+    )
 
 
 def _in_ddl_queue(issueid):
@@ -311,9 +338,9 @@ def _reconstruct_anchors():
                 )
 
             is_ddl = "DDL" in str(provider or "").upper()
-            if is_ddl and _in_ddl_queue(issueid):
+            if is_ddl and (_in_ddl_queue(issueid) or grabs.has_open_grab(issueid) or _ddl_given_up(issueid)):
                 # The download worker journals it under the download's own ID.
-                logger.fdebug("[RECOVERY] anchor skip %s/%s: still in the download queue." % (issueid, provider))
+                logger.fdebug("[RECOVERY] anchor skip %s/%s: the download has its own row." % (issueid, provider))
                 continue
             if srow.get("Hash"):
                 downloader_type = "torrent"
@@ -484,13 +511,12 @@ def _nzb_name(row, payload):
 
 
 def terminalize_failed_completion(row, payload, details):
-    """SAB failed the job and failed-download handling is off: close the row."""
-    from comicarr.app.downloads import failed as failed_mod
+    """The client failed the job and failed-download handling is off: close the row. Returns the reason."""
+    from comicarr.app.downloads import next_release
 
-    failed_mod.terminalize_failed_download(
+    return next_release.close_failed_download(
         row.get("release_key"),
-        failed_mod.FAIL_REASON_NO_AUTO_HANDLING,
-        status=None,
+        client_gave_up=details.get("client_gave_up", False),
         issueid=row.get("issueid"),
         provider=row.get("provider"),
         nzbname=row.get("nzbname") or details.get("name") or (payload or {}).get("nzbname"),
@@ -742,6 +768,66 @@ def recheck(row):
         raise
 
 
+def _continue_direct_download(row, payload):
+    """Take up a direct download that a stop cut off. Returns an action, or None to leave it to a person.
+
+    Comicarr fetches the file itself and with one worker, so no download client
+    can hold a copy and starting over cannot send anything twice.
+    """
+    from comicarr.app.downloads import queries as dl_queries
+    from comicarr.app.downloads import service as downloads_service
+
+    ddl_id = (payload or {}).get("ddl_id") or (payload or {}).get("id")
+    ctx = runtime.current()
+    if row.get("downloader_type") != "ddl" or not ddl_id or not getattr(ctx.config, "ENABLE_DDL", False):
+        return None
+    # The worker drops an ID only after it saved how the download ended, so look here first.
+    if ddl_id in ctx.ddl_queued:
+        return "ddl-with-worker"
+    rkey = row["release_key"]
+    item = dl_queries.get_ddl_item(ddl_id) or {}
+    if item.get("status") == "Queued":
+        return "ddl-waiting"
+    if item.get("status") != "Downloading":
+        latest = journal.read_one(rkey) or {}
+        return None if latest.get("stage") == row["stage"] else "skip-advanced"
+    try:
+        DDLCommand.from_mapping(item)
+    except DDLCommandError:
+        return None
+
+    restarts = int(payload.get("ddl_restarts") or 0) + 1
+    if restarts > MAX_DDL_RESTARTS:
+        record(
+            Failure(
+                release_key=rkey,
+                reason="ddl_interrupted_repeatedly",
+                payload=payload,
+                issue_id=row.get("issueid"),
+                provider=row.get("provider"),
+                downloader_type="ddl",
+                nzb_name=row.get("nzbname"),
+                release_id=ddl_id,
+            )
+        )
+        dl_queries.claim_downloading_ddl(ddl_id, "Failed")
+        logger.warn("[RECOVERY] %s was cut off %d times; not started again." % (rkey, restarts))
+        return "ddl-given-up"
+
+    with db.get_engine().begin() as conn:
+        # The host's file name replaced the name that the journal and the blocklist know the download by.
+        name = row.get("nzbname") or item.get("filename")
+        conn.execute(
+            update(ddl_info)
+            .where(ddl_info.c.ID == ddl_id, ddl_info.c.status == "Downloading")
+            .values(status="Queued", filename=name)
+        )
+        journal.record_transition(rkey, row["stage"], payload={"ddl_restarts": restarts}, conn=conn, only_at_stage=True)
+    logger.info("[RECOVERY] %s was cut off by a stop; the direct download starts again." % rkey)
+    downloads_service.recover_queued_ddl_commands()
+    return "ddl-queued-again"
+
+
 def _resolve_row(snapshot_row, probes=None, classify=None):
     """Resolve ONE open obligation. RECHECKS the row's current stage with a
     cheap point lookup before acting (workers are live; skip if it advanced
@@ -774,6 +860,11 @@ def _resolve_row(snapshot_row, probes=None, classify=None):
 
     row = current
     payload = journal.load_payload(row.get("payload_json"))
+
+    if cur_stage in (journal.RESERVED, journal.SNATCHED):
+        continued = _continue_direct_download(row, payload)
+        if continued:
+            return continued
 
     if cur_stage == journal.RESERVED:
         record(

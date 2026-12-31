@@ -14,8 +14,11 @@ from sqlalchemy import func, select
 from comicarr.app.core import db
 
 
-def paginated_query(stmt, limit=None, offset=None):
-    """Execute a statement with optional pagination. Returns dict with results/total/has_more."""
+def paginated_query(stmt, limit=None, offset=None, count_stmt=None):
+    """Execute a statement with optional pagination. Returns dict with results/total/has_more.
+
+    ``count_stmt`` replaces the count of ``stmt``'s rows when a cheaper statement gives the same number.
+    """
     current_limit = int(limit) if limit is not None else None
     current_offset = int(offset) if offset else 0
     page = stmt
@@ -33,7 +36,8 @@ def paginated_query(stmt, limit=None, offset=None):
         elif len(results) < current_limit and (results or current_offset <= 0):
             total = max(0, current_offset) + len(results)
         else:
-            count_stmt = select(func.count()).select_from(stmt.order_by(None).subquery())
+            if count_stmt is None:
+                count_stmt = select(func.count()).select_from(stmt.order_by(None).subquery())
             total = conn.execute(count_stmt).scalar() or 0
 
     has_more = (current_offset + len(results)) < total

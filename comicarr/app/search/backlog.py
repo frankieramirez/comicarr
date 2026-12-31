@@ -7,7 +7,7 @@
 #  the Free Software Foundation, either version 3 of the License, or
 #  (at your option) any later version.
 
-"""Bounded Wanted/RSS watchlist passes and the manga RSS lookup memo.
+"""Bounded Wanted/RSS watchlist passes, the turns of older issues, and the manga RSS lookup memo.
 
 A scheduled RSS watchlist pass over a large Wanted list used to run to
 completion while holding search_lock, then start again because the trigger
@@ -16,6 +16,10 @@ wall-clock budget, remembers which issues were already checked against the
 current rssdb generation, and keeps the work off search_lock so a manual search
 can proceed.
 
+The scheduled Auto-Search asks the indexers for every issue added in the last
+``SEARCH_TIER_CUTOFF`` days. ``older_searches_due`` picks which of the older
+ones come up too, so that a release posted late is still found without RSS.
+
 ``rss_lookup_memo`` is a separate, pass-scoped cache for the manga RSS pass:
 identical rssdb lookups inside one ``mangaCheck()`` run once. It is off unless
 a caller opens it, and it never outlives the pass or crosses threads.
@@ -23,6 +27,8 @@ a caller opens it, and it never outlives the pass or crosses threads.
 
 from __future__ import annotations
 
+import hashlib
+import math
 import threading
 import time
 from contextlib import contextmanager
@@ -40,6 +46,11 @@ PASS_RSSDB = "rssdb"
 DEFAULT_ITEM_BUDGET = 250
 DEFAULT_SECONDS_BUDGET = 120
 RECENT_RELEASE_DAYS = 14
+
+# Each issue older than SEARCH_TIER_CUTOFF gets a search about once in this many
+# days, but all of them together no more than this many a day.
+OLDER_SEARCH_DAYS = 7
+OLDER_SEARCHES_A_DAY = 100
 
 _PASS_LOCK = threading.Lock()
 _LOOKUP_MEMO: ContextVar[dict | None] = ContextVar("rss_lookup_memo", default=None)
@@ -60,6 +71,65 @@ def _config_int(name: str, default: int) -> int:
         except ValueError:
             return default
     return default
+
+
+def new_issue_cutoff(today: date | None = None) -> str:
+    """The first day whose issues still get a search on every scan. A server can run for months, so ask each time."""
+    return ((today or date.today()) - timedelta(days=_config_int("SEARCH_TIER_CUTOFF", 14))).isoformat()
+
+
+def is_older_issue(date_added, release_date, first_new_day: str) -> bool:
+    """Whether an issue takes turns. One that was added long before its release is new when it comes out."""
+    return max(str(date_added), str(release_date or "")) < first_new_day
+
+
+def _limit_of(indexer) -> str:
+    """The key that the last limit of one indexer is saved under. It has 32 characters, too few for an address."""
+    return "limit:" + hashlib.sha256(repr(indexer).encode()).hexdigest()[:24]
+
+
+def indexer_limit_reached(indexer) -> None:
+    """Remember that *indexer* refused a search because of its request limit."""
+    _save_state(_limit_of(indexer), None, "")
+
+
+def left_to_new_issues(indexer) -> bool:
+    """Whether older issues skip *indexer*, because it reached its request limit in the last day."""
+    saved = _load_state(_limit_of(indexer))
+    return saved is not None and 0 <= float(_now_iso()) - float(saved["updated_at"]) < 86400
+
+
+def older_searches_a_scan(total: int) -> int:
+    """How many of *total* older Wanted issues one scheduled scan searches."""
+    scan_days = max(1, _config_int("SEARCH_INTERVAL", 1440)) / 1440
+    return min(total, math.ceil(min(total / OLDER_SEARCH_DAYS, OLDER_SEARCHES_A_DAY) * scan_days))
+
+
+def older_search_days(total: int) -> int:
+    """About how many days pass between two searches of the same older issue."""
+    if not total:
+        return OLDER_SEARCH_DAYS
+    scan_days = max(1, _config_int("SEARCH_INTERVAL", 1440)) / 1440
+    return max(1, round(total / older_searches_a_scan(total) * scan_days))
+
+
+def older_searches_due(commands, already_waiting: int = 0, *, ledger=None) -> list:
+    """The older issues whose turn it is, longest without a search first.
+
+    *already_waiting* others are still in the queue and count as part of this turn.
+    The ledger keeps every search for 90 days, so a restart does not lose the order.
+    """
+    from comicarr.app.acquisition.runs import RunLedger
+
+    share = older_searches_a_scan(len(commands) + already_waiting) - already_waiting
+    if share <= 0:
+        return []
+    try:
+        latest = (ledger or RunLedger()).latest_item_ids("search")
+    except Exception as e:
+        logger.warn("[SEARCH-BACKLOG] Unable to tell when older issues were last searched: %s" % e)
+        latest = {}
+    return sorted(commands, key=lambda command: latest.get((command.entity_type, command.issueid), 0))[:share]
 
 
 def _now_iso() -> str:

@@ -9,12 +9,13 @@
 
 """How fast auto-search is working through Wanted, for the Wanted page.
 
-Two lanes reach a Wanted issue. Issues added in the last
-``SEARCH_TIER_CUTOFF`` days get a full indexer search every
-``SEARCH_INTERVAL``. Everything older waits for the RSS watchlist pass, which
-checks up to ``WANTED_SEARCH_PASS_ITEMS`` issues per ``RSS_CHECKINTERVAL``
-against the cached feeds, newest release first, and remembers what it checked
-this cycle in ``rss_search_seen`` (see ``app/search/backlog.py``).
+Issues added in the last ``SEARCH_TIER_CUTOFF`` days get a full indexer search
+every ``SEARCH_INTERVAL``. Older ones take turns for one, about once a week, or
+less often when there are many. With RSS on, all of them also go through the RSS
+watchlist pass, which checks up to ``WANTED_SEARCH_PASS_ITEMS`` issues per
+``RSS_CHECKINTERVAL`` against the cached feeds, newest release first, and
+remembers what it checked this cycle in ``rss_search_seen`` (see
+``app/search/backlog.py``).
 
 This module reads that state back: how far through the cycle the pass is, the
 rate it has actually managed lately, when it runs next, and so roughly when
@@ -31,7 +32,14 @@ from sqlalchemy import select
 
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import rss_search_seen
-from comicarr.app.search.backlog import DEFAULT_ITEM_BUDGET, PASS_RSS_WANTED, _config_int
+from comicarr.app.search.backlog import (
+    DEFAULT_ITEM_BUDGET,
+    PASS_RSS_WANTED,
+    _config_int,
+    is_older_issue,
+    new_issue_cutoff,
+    older_search_days,
+)
 
 # The measured rate looks back this far, and never over less than one pass.
 RATE_WINDOW_HOURS = 6
@@ -123,6 +131,13 @@ def pacing(rows, *, config=None, now=None):
     checked = sum(1 for issue_id in wanted_ids if issue_id in seen)
     waiting = len(wanted_ids) - checked
 
+    first_new_day = new_issue_cutoff()
+    older = sum(
+        1
+        for row in ordered
+        if row.get("DateAdded") and is_older_issue(row["DateAdded"], row.get("ReleaseDate"), first_new_day)
+    )
+
     eta = {}
     position = 0
     for row in ordered:
@@ -154,6 +169,7 @@ def pacing(rows, *, config=None, now=None):
         "finishes_in_hours": (math.ceil(waiting / rate * 10) / 10) if state == "checking" and rate > 0 else None,
         "next_pass_at": _job_next_run("rss") if state in ("checking", "waiting_for_feed") else None,
         "new_issue_days": max(0, _config_int("SEARCH_TIER_CUTOFF", 14)),
+        "older_search_days": older_search_days(older),
         "search_interval_minutes": max(1, _config_int("SEARCH_INTERVAL", 1440)),
         "next_search_at": _job_next_run("search"),
         "indexers": _indexer_count(config),

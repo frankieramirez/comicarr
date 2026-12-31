@@ -108,6 +108,7 @@ def _run_processor(item, *, outside=False):
             api_call=item.get("apicall", False),
             ddl=item.get("ddl", False),
             journal_release_key=item.get("journal_release_key"),
+            issue_chosen=bool(item.get("attention_release_key")),
         )
         if _downloaded_here(item):
             # Nothing is still writing the file, and stripping its issue tag
@@ -339,6 +340,7 @@ def _command(row, payload):
         "apicall": payload.get("apicall", True),
         "ddl": payload.get("ddl", False),
         "download_info": payload.get("download_info"),
+        "attention_release_key": payload.get("attention_release_key"),
         "journal_release_key": row["release_key"],
     }
 
@@ -364,6 +366,22 @@ def _legacy_stop_result(value):
 def _found_no_issue(value):
     first = value[0] if isinstance(value, (list, tuple)) and value else value
     return isinstance(first, dict) and first.get("unmatched") is True
+
+
+def _direct_download_refused(item, execution, release_key):
+    """Send a direct download whose name shows another comic to Needs you; None when this is not one.
+
+    A later attempt would read the same name, so this does not wait for the
+    restarts a stopped run gets. A file that is damaged or not there yet does.
+    """
+    value = execution.value if execution else None
+    first = value[0] if isinstance(value, (list, tuple)) and value else value
+    if not (_downloaded_here(item) and release_key and _found_no_issue(value) and first.get("contradicted")):
+        return None
+    _quarantine(item, "no_matching_issue", release_key)
+    return PostProcessResult(
+        "failed", value=value, detail="no_matching_issue", outcome=FAILED, fail_reason="no_matching_issue"
+    )
 
 
 def _spent_result(payload):
@@ -520,6 +538,8 @@ def run(request):
         item["journal_release_key"] = key
         step = "process"
         execution = _execute(item)
+        if refused := _direct_download_refused(item, execution, key):
+            return refused
         _try_note_unfinished_claim(key, execution.value if execution else None)
         _settle_attention_import(item, key)
         return _processed(execution)
@@ -563,6 +583,21 @@ def _recover_arc_copy(release_key, row, payload):
         logger.warn("[POST-PROCESSING] Story-arc copy for %s is still owed: %s", release_key, e)
         return PostProcessResult("failed", detail=str(e), action="arc-copy-owed", outcome=DEFERRED)
     return PostProcessResult("processed", action="arc-copy-finished", outcome=COMPLETED)
+
+
+def _record_placed_file(release_key, row, payload):
+    """True when the file that a run was moving when it was cut off is in the library, and now on record.
+
+    Its name need not say which issue it is, so a rescan may not find it.
+    """
+    from comicarr.app.downloads import postprocess_match
+    from comicarr.app.downloads.postprocess_pipeline import record_placed_file
+
+    try:
+        return record_placed_file(row, payload, postprocess_match.pipeline_deps())
+    except Exception as e:
+        logger.warn("[POST-PROCESSING] Could not record the file of %s: %s", release_key, type(e).__name__)
+        return False
 
 
 def _rescan_moved_series(release_key, payload):
@@ -618,7 +653,8 @@ def recover(release_key):
                 return PostProcessResult("processed", action="arc-only-finished", outcome=COMPLETED)
         if row["stage"] == journal.MOVED or obligation_already_fulfilled(row):
             if row["stage"] == journal.MOVED and not obligation_already_fulfilled(row):
-                _rescan_moved_series(release_key, payload)
+                if not _record_placed_file(release_key, row, payload):
+                    _rescan_moved_series(release_key, payload)
             finish_obligation(release_key, row, payload)
             action = "moved-finish-dbfacts" if row["stage"] == journal.MOVED else "post_processing-already-fulfilled"
             return PostProcessResult("processed", action=action, outcome=COMPLETED)
@@ -644,6 +680,17 @@ def recover(release_key):
         if budget is not None:
             budget["count"] += 1
         execution = _execute(item)
+        latest = journal.read_one(release_key)
+        if (
+            latest
+            and latest["stage"] == journal.POST_PROCESSING
+            and _record_placed_file(release_key, latest, journal.load_payload(latest["payload_json"]))
+        ):
+            # The download was moved before the restart, so this run had nothing left to import.
+            finish_obligation(release_key, latest, payload)
+            return PostProcessResult("processed", action="post_processing-already-placed", outcome=COMPLETED)
+        if refused := _direct_download_refused(item, execution, release_key):
+            return replace(refused, action="post_processing-manual-review")
         _try_note_unfinished_claim(release_key, execution.value if execution else None)
         return _processed(execution, action="post_processing-redrive")
     except MaintenanceBlocked:

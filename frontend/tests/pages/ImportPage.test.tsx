@@ -67,6 +67,24 @@ function libraryImport(overrides: Record<string, unknown> = {}) {
 }
 
 describe("ImportPage", () => {
+  it("says after Scan now that files are still being copied", async () => {
+    server.use(
+      http.get("/api/config", () =>
+        HttpResponse.json({ import_dir: "/imports" }),
+      ),
+      http.post("/api/import/refresh", () =>
+        HttpResponse.json({ success: true, message: "", arriving: 2 }),
+      ),
+    );
+    render(<ImportPage />);
+
+    const scan = await screen.findByRole("button", { name: "Scan now" });
+    await waitFor(() => expect(scan.hasAttribute("disabled")).toBe(false));
+    await userEvent.click(scan);
+
+    await screen.findByText(/2 files are still being copied/);
+  });
+
   it("hydrates and displays a comic scan started from another page", async () => {
     server.use(
       http.get("/api/import/comic/progress", () =>

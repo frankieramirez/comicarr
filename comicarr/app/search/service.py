@@ -16,6 +16,7 @@ import errno
 import re
 import time
 import uuid
+from contextlib import nullcontext
 from dataclasses import replace
 from operator import itemgetter
 from pathlib import Path
@@ -32,6 +33,7 @@ from comicarr.app.downloads.torrent import monitor as torrent_monitor
 from comicarr.app.library import filers
 from comicarr.app.search import fast_start, rss
 from comicarr.app.search.commands import SearchCommand, SearchCommandError
+from comicarr.app.search.queue import LATER
 from comicarr.app.search.routes import classify, route_health
 
 
@@ -82,26 +84,23 @@ def find_comic(
         from comicarr.app.manga import mangadex
 
         searchresults = mangadex.search_manga(name, limit=parsed_limit, offset=parsed_offset, sort=sort)
-    elif type_ == "story_arc":
-        searchresults = mb.findComic(
-            name,
-            mode,
-            issue=None,
-            search_type="story_arc",
-            limit=parsed_limit,
-            offset=parsed_offset,
-            sort=sort,
-        )
     else:
-        searchresults = mb.findComic(
-            name,
-            mode,
-            issue=issue,
-            limit=parsed_limit,
-            offset=parsed_offset,
-            sort=sort,
-            content_type=content_type,
-        )
+        story_arc = type_ == "story_arc"
+        try:
+            searchresults = mb.findComic(
+                name,
+                mode,
+                issue=None if story_arc else issue,
+                search_type="story_arc" if story_arc else None,
+                limit=parsed_limit,
+                offset=parsed_offset,
+                sort=sort,
+                content_type=None if story_arc else content_type,
+                strict=True,
+            )
+        except mb.ComicVineError as e:
+            logger.warn("[SEARCH] ComicVine gave no results to show: %s" % (e,))
+            return {"error": mb.search_error_text(e)}
 
     def add_in_library(comic):
         comic["in_library"] = comic.get("haveit") != "No"
@@ -1054,12 +1053,14 @@ def provider_unreachable(exc):
     return isinstance(exc, (requests.exceptions.ConnectionError, requests.exceptions.Timeout))
 
 
-def disable_provider(site, reason=None, delay=0):
+def disable_provider(site, reason=None, delay=0, at_most=None):
     if not delay:
         if runtime.current().config.BLOCKLIST_TIMER > 0:
             delay = int(runtime.current().config.BLOCKLIST_TIMER)
         else:
             delay = 3600
+    if at_most:
+        delay = min(delay, at_most)
     mins = int(delay / 60) + (delay % 60 > 0)
     logger.info("Temporarily blocking provider %s for %s minutes..." % (site, mins))
     for entry in list(runtime.current().provider_blocklist):
@@ -1147,11 +1148,13 @@ def _process_search_command(command):
             }
         )
         return {"status": True, "source": "local"}
-    return comicarr.app.search.engine.searchforissue(
-        command.issueid,
-        manual=command.manual,
-        entity_type=command.entity_type,
-    )
+    engine = comicarr.app.search.engine
+    with engine.older_issue_search() if command.queue_priority == LATER else nullcontext():
+        return engine.searchforissue(
+            command.issueid,
+            manual=command.manual,
+            entity_type=command.entity_type,
+        )
 
 
 def _search_outcome(result, held=False):
@@ -1203,6 +1206,7 @@ def search_queue(queue, ledger=None, maintenance=None):
     import queue as queue_module
 
     from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController, maintenance_retry_delay
+    from comicarr.app.search import new_wanted
 
     worker_maintenance = maintenance
     last_heartbeat = 0.0
@@ -1265,7 +1269,10 @@ def search_queue(queue, ledger=None, maintenance=None):
                 ) as lease:
                     worker_maintenance.assert_lease_current(lease)
                     started = time.monotonic()
-                    result = _process_search_command(command)
+                    run = command_ledger.get_run(command.run_id) if command_ledger and command.run_id else None
+                    engine = comicarr.app.search.engine
+                    with engine.without_feeds() if new_wanted.skips_feeds(run) else nullcontext():
+                        result = _process_search_command(command)
             except Exception as e:
                 if not isinstance(e, MaintenanceBlocked):
                     if command_ledger and command.run_id:

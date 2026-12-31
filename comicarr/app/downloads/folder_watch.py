@@ -15,6 +15,8 @@ monitored folders every few seconds for a few minutes. It imports nothing
 itself: when a new comic has stopped changing it moves the next run of the
 ``monitor`` job to now. Everything it is not sure about waits for the job's own
 interval, and with no grab outstanding nothing here runs at all.
+
+A download that the client gave up on is not waited for: it goes to Needs you.
 """
 
 import datetime
@@ -30,6 +32,7 @@ from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import nzblog, pipeline_journal
 from comicarr.app.downloads import client_state, journal
+from comicarr.app.downloads.failed import FAIL_REASON_NEXT_RELEASE
 
 # Also how long a file must keep still, like postprocess_match.wait_until_settled.
 LOOK_SECONDS = 10
@@ -88,6 +91,8 @@ class FolderWatch:
         # When a client was first seen to be done with a grab, and the grabs that wait for the interval.
         self._done = {}
         self._left = set()
+        # Grabs that a client called failed the last time it was asked.
+        self._failed = set()
         # Clients that did not answer: how often in a row, and when to ask again.
         self._silent = {}
 
@@ -121,6 +126,9 @@ class FolderWatch:
                 # The first look comes before the clients are done, so what lies there by then is old.
                 if not folders or self._clients_done(grabs):
                     self.look(ctx, folders, min(grab.sent for grab in grabs))
+                    if not folders:
+                        # The Folder Monitor is off or slowed down. A failed download is still worth telling.
+                        self._clients_done(grabs)
                 if self._done:
                     pause = 0
             pause = max(LOOK_SECONDS, pause, _PAUSE_PER_LOOK * (time.monotonic() - began))
@@ -130,6 +138,7 @@ class FolderWatch:
         now = time.monotonic()
         self._left.update(grab for grab, since in self._done.items() if now - since >= _LONGEST_INTERVAL * 60)
         self._left.intersection_update(grabs)
+        self._failed.intersection_update(grabs)
         grabs = [grab for grab in grabs if grab not in self._left]
         self._done = {grab: since for grab, since in self._done.items() if grab in grabs}
         return grabs
@@ -158,6 +167,10 @@ class FolderWatch:
             self._silent.pop(route, None)
             for grab in waiting:
                 state = states[grab.client_id]
+                if state == client_state.FAILED:
+                    self._note_failure(grab)
+                    continue
+                self._failed.discard(grab)
                 if state == client_state.DONE:
                     self._done[grab] = time.monotonic()
                 elif state == client_state.UNCLEAR:
@@ -165,6 +178,18 @@ class FolderWatch:
                 elif state == client_state.BUSY:
                     quiet = False
         return quiet and bool(self._done)
+
+    def _note_failure(self, grab):
+        """Send a download that failed to Needs you, once the client has said so twice in a row."""
+        ctx = runtime.current()
+        if ctx.config.FAILED_DOWNLOAD_HANDLING:
+            # Failed-download handling takes it from here, as before.
+            self._left.add(grab)
+        elif grab not in self._failed or ctx.acquisition_workers_blocked:
+            self._failed.add(grab)
+        else:
+            self._left.add(grab)
+            _record_failure(grab)
 
     def look(self, ctx, folders, since):
         """List each folder once, and start the monitor if a new comic is ready."""
@@ -177,7 +202,7 @@ class FolderWatch:
             return
         files = []
         for path in monitored_folders(ctx.config):
-            files.extend(folders.setdefault(path, _Folder(path)).new_files(since))
+            files.extend(folders.setdefault(path, Folder(path)).new_files(since))
         if not _ready(files):
             return
         monitor = self._monitor
@@ -188,6 +213,24 @@ class FolderWatch:
             file.runs += 1
         logger.info("[FOLDER-WATCH] A finished download has landed. Running the Folder Monitor now.")
         job.modify(next_run_time=datetime.datetime.now(datetime.timezone.utc))
+
+
+def _record_failure(grab):
+    """Close a failed download the way startup recovery does, unless it was stopped or sent again meanwhile."""
+    from comicarr.app.downloads import recovery
+
+    try:
+        row = journal.read_one(grab.release_key)
+        if not row or row["stage"] != journal.SNATCHED or _client_id(row) != grab.client_id:
+            return
+        payload = journal.load_payload(row["payload_json"])
+        reason = recovery.terminalize_failed_completion(row, payload, {"client_gave_up": True})
+        then = "Searching for another release" if reason == FAIL_REASON_NEXT_RELEASE else "It is under Needs you"
+        if grab.route == "sabnzbd":
+            recovery.release_sab_history(grab.client_id, True)
+        logger.warn("[FOLDER-WATCH] %s gave up on %s. %s." % (grab.route, row["nzbname"], then))
+    except Exception as e:
+        logger.error("[FOLDER-WATCH] Could not record that %s failed: %s" % (grab.release_key, type(e).__name__))
 
 
 @dataclass(frozen=True)
@@ -232,14 +275,15 @@ def _ready(files):
     return ready
 
 
-class _Folder:
-    """What one monitored folder held before the grab (``old``) and what is new."""
+class Folder:
+    """What one monitored folder held before the grab (``old``) and what is new. ``folders`` are those it listed."""
 
     def __init__(self, path):
         self.path = path
         self.old = None
         self.old_folders = 0
         self.fresh = {}
+        self.folders = []
 
     def new_files(self, since):
         """List the names, and read the size and times of the new files only.
@@ -248,10 +292,11 @@ class _Folder:
         landed since the grab counts as new after a restart too.
         """
         first = self.old is None
-        old, old_folders, fresh = set(), 0, {}
+        old, old_folders, fresh, folders = set(), 0, {}, []
         pending = [(self.path, False)]
         while pending:
             folder, half_done = pending.pop()
+            folders.append(folder)
             try:
                 with os.scandir(folder) as entries:
                     entries = list(entries)
@@ -283,16 +328,16 @@ class _Folder:
                         fresh[entry.path] = file
                 except OSError:
                     continue
-        self.old, self.old_folders, self.fresh = old, old_folders, fresh
+        self.old, self.old_folders, self.fresh, self.folders = old, old_folders, fresh, folders
         return list(fresh.values())
 
 
-def outstanding(ctx, now=None):
+def outstanding(ctx, now=None, within=WAIT_LIMIT):
     """``(grabs, hands_off)`` for the grabs that are sent and not imported.
 
     ``grabs`` are those that only the Folder Monitor can pick up. ``hands_off``
     is True while another download is open that Comicarr imports itself, as its
-    own code follows it.
+    own code follows it. A grab older than ``within`` is left out.
     """
     now = now or datetime.datetime.now()
     row = pipeline_journal.c
@@ -301,7 +346,7 @@ def outstanding(ctx, now=None):
             row.release_key, row.downloader_type, row.stage, row.issueid, row.updated_date, row.hash, row.payload_json
         ).where(
             row.stage.in_(journal.OPEN_STAGES),
-            or_(row.downloader_type == "ddl", row.updated_date >= (now - WAIT_LIMIT).strftime(_DATE_FORMAT)),
+            or_(row.downloader_type == "ddl", row.updated_date >= (now - within).strftime(_DATE_FORMAT)),
         )
     )
     sent = [grab for grab in rows if grab["downloader_type"] not in (None, "", "ddl")]

@@ -109,7 +109,9 @@ export const ISSUE_GRID_COLS =
 export const MID_COL = "@max-[640px]:hidden";
 export const WIDE_COL = "@max-[952px]:hidden";
 
-export function issueRowKey(issue: Issue): string {
+export function issueRowKey(
+  issue: Partial<Pick<Issue, "annual" | "id" | "IssueID">>,
+): string {
   return `${issue.annual ? "annual" : "issue"}:${issue.id ?? issue.IssueID}`;
 }
 

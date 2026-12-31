@@ -35,6 +35,7 @@ import {
 import { SeriesContentKind } from "@/components/series/SeriesContentKind";
 import { SeriesSearchProviders } from "@/components/series/SeriesSearchProviders";
 import { SeriesFolder } from "@/components/series/SeriesFolder";
+import { useHistoryScroll, useHistoryState } from "@/hooks/useHistoryPlace";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useSearchBlockers } from "@/hooks/useAcquisitionHealth";
@@ -82,6 +83,7 @@ import {
   useSearchMissingPreview,
   useSearchRun,
   useSeriesDetail,
+  usePendingIssueStatuses,
   useSetIssueStatus,
   useUpdateSeriesSearchSettings,
   useUpdateSeriesContentKind,
@@ -283,9 +285,25 @@ export default function SeriesDetailPage() {
       mutationObserver.disconnect();
     };
   }, []);
+  const keepBodyScroll = useHistoryScroll("body");
+  const keepListScroll = useHistoryScroll("list");
+  const bodyRef = useCallback(
+    (body: HTMLDivElement | null) => {
+      const stopObserving = observeBody(body);
+      const stopKeeping = keepBodyScroll(body);
+      return () => {
+        stopObserving?.();
+        stopKeeping?.();
+      };
+    },
+    [observeBody, keepBodyScroll],
+  );
   const confirm = useConfirm();
-  const [filter, setFilter] = useState<IssueFilter>("all");
-  const [tab, setTab] = useState<"issues" | "volumes" | "settings">("issues");
+  const [filter, setFilter] = useHistoryState<IssueFilter>("filter", "all");
+  const [tab, setTab] = useHistoryState<"issues" | "volumes" | "settings">(
+    "tab",
+    "issues",
+  );
   const [searchDialogOpen, setSearchDialogOpen] = useState(false);
   const [preview, setPreview] = useState<SearchMissingPreview | null>(null);
   const [searchOutcome, setSearchOutcome] =
@@ -315,7 +333,23 @@ export default function SeriesDetailPage() {
   const retrySearchRun = useRetrySearchRun();
   const searchSettingsMutation = useUpdateSeriesSearchSettings();
   const contentKindMutation = useUpdateSeriesContentKind();
-  const setIssueStatus = useSetIssueStatus();
+  const savingStatuses = usePendingIssueStatuses();
+  const pendingStatuses = useMemo(
+    () =>
+      new Map(
+        savingStatuses.flatMap((change) =>
+          change
+            ? [
+                [
+                  issueRowKey({ id: change.issueId, annual: change.annual }),
+                  change.status,
+                ] as const,
+              ]
+            : [],
+        ),
+      ),
+    [savingStatuses],
+  );
   const bulkSetIssueStatus = useBulkSetIssueStatus();
   const { startReview, reviewSheetProps } = useInteractiveReview();
   const searchBlocker = useSearchBlockers().blockers[0];
@@ -415,21 +449,21 @@ export default function SeriesDetailPage() {
     [bulkPending],
   );
 
-  const mutateIssueStatus = setIssueStatus.mutate;
+  const { mutateAsync: mutateIssueStatus } = useSetIssueStatus();
   const handleIssueStatusSelect = useCallback(
     (issue: Issue, status: SettableIssueStatus) => {
       const issueId = issue.id ?? issue.IssueID;
       if (!issueId || bulkPending) return;
-      mutateIssueStatus(
-        { issueId: String(issueId), annual: Boolean(issue.annual), status },
-        {
-          onError: (statusError) =>
-            addToast({
-              type: "error",
-              title: t`Error`,
-              description: t`Failed to update status: ${ph({ message: statusError.message })}`,
-            }),
-        },
+      mutateIssueStatus({
+        issueId: String(issueId),
+        annual: Boolean(issue.annual),
+        status,
+      }).catch((statusError: Error) =>
+        addToast({
+          type: "error",
+          title: t`Error`,
+          description: t`Failed to update status: ${ph({ message: statusError.message })}`,
+        }),
       );
     },
     [addToast, bulkPending, mutateIssueStatus],
@@ -720,7 +754,7 @@ export default function SeriesDetailPage() {
   const handleBulkSetStatus = async (status: SettableIssueStatus) => {
     if (
       bulkSetIssueStatus.isPending ||
-      setIssueStatus.isPending ||
+      savingStatuses.length > 0 ||
       selectedTargets.length === 0
     )
       return;
@@ -873,7 +907,7 @@ export default function SeriesDetailPage() {
         table the inner scroller.
       */}
       <div
-        ref={observeBody}
+        ref={bodyRef}
         onScroll={onBodyScroll}
         className={`min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden ${headerFits ? "split:flex split:flex-col split:overflow-hidden" : ""}`}
         data-testid="series-body-scroll"
@@ -1215,7 +1249,7 @@ export default function SeriesDetailPage() {
                 </span>
                 <IssueStatusMenu
                   disabled={
-                    bulkSetIssueStatus.isPending || setIssueStatus.isPending
+                    bulkSetIssueStatus.isPending || savingStatuses.length > 0
                   }
                   trigger={
                     <Button
@@ -1262,6 +1296,7 @@ export default function SeriesDetailPage() {
             )}
 
             <div
+              ref={keepListScroll}
               className={`@container min-w-0 md:overflow-x-auto ${headerFits ? "split:min-h-0 split:flex-1 split:overflow-auto" : ""}`}
               data-testid="series-issue-list"
             >
@@ -1332,6 +1367,7 @@ export default function SeriesDetailPage() {
                     key={comicId}
                     issues={filteredIssues}
                     selectedRows={selectedRows}
+                    pendingStatuses={pendingStatuses}
                     shelfCount={shelfOnIssues ? shelfCount : null}
                     row={{
                       comicId: comicId ?? "",
@@ -1339,7 +1375,6 @@ export default function SeriesDetailPage() {
                       isManga,
                       showVolume: Boolean(mangaView),
                       canSearch: !searchBlocker,
-                      statusPending: setIssueStatus.isPending,
                       bulkPending,
                       onToggle: toggleRowSelected,
                       onSetStatus: handleIssueStatusSelect,

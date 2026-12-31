@@ -104,10 +104,10 @@ def test_usenet_skips_alternate_titles_without_latin_letters(monkeypatch, passes
     _search_chapter_two(NON_LATIN_ALTS)
 
     api = [(name, loop) for name, loop, rss in passes if rss == "no"]
-    assert sorted({name for name, _ in api}) == sorted([SERIES, "Exemple Manga", *CHAPTER_TERMS])
+    assert sorted({name for name, _ in api}) == sorted([SERIES, "Exemple Manga", "Exemple Manga c002", *CHAPTER_TERMS])
     # Two names x three paddings, plus each chapter term once. The bare pack
     # pass (loop 0) sends no query to a usenet indexer.
-    assert len([name for name, loop in api if loop != 0]) == 2 * 3 + 2
+    assert len([name for name, loop in api if loop != 0]) == 2 * 3 + 3
     assert search._bare_pack_pass_allowed({"type": "newznab"}) is False
 
 
@@ -117,7 +117,7 @@ def test_torrents_keep_every_alternate_title(monkeypatch, passes):
     _search_chapter_two(NON_LATIN_ALTS)
 
     names = {name for name, loop, rss in passes if rss == "no"}
-    assert len(names) == 2 + 3 + 2
+    assert len(names) == 2 + 3 + 3
 
 
 def test_a_non_latin_series_name_is_still_searched_on_usenet(monkeypatch, passes):
@@ -226,7 +226,7 @@ def test_a_chapter_term_is_sent_without_an_appended_number(prowlarr_calls, cmloo
         RSS="no",
         manual=True,
         torznab_host=entry,
-        manga_chapter_terms=frozenset(CHAPTER_TERMS),
+        manga_chapter_terms=dict.fromkeys(CHAPTER_TERMS, SERIES),
         evaluator=EvaluationSession(),
     )
 

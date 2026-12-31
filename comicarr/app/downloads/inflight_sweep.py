@@ -21,6 +21,8 @@ Two kinds of row used to wait for the next restart:
   the startup replay. Recovery flags it (``recovery_recheck``); this sweep
   probes it again with the replay's own rules, so a download that is still
   running goes back on its monitor queue and a finished one is imported.
+
+It also looks after the issues whose download failed (``next_release.follow_up``).
 """
 
 import datetime
@@ -45,12 +47,13 @@ def _redrive_due(row, attempts, now):
 
 def sweep(now=None):
     """Run one pass. Returns counts for logging and tests; never raises."""
-    from comicarr.app.downloads import postprocessing, recovery
+    from comicarr.app.downloads import next_release, postprocessing, recovery
 
     summary = {"stopped": 0, "redriven": 0, "rechecked": 0}
     ctx = runtime.current()
     if getattr(ctx, "acquisition_workers_blocked", False):
         return summary
+    next_release.follow_up()
     if getattr(ctx.config, "POST_PROCESSING", False) is not True:
         return summary
     now = now or datetime.datetime.now()

@@ -31,7 +31,7 @@ from sqlalchemy import select
 from comicarr.app.core import db, logger, pacing, runtime
 from comicarr.app.core.tables import comics
 from comicarr.app.core.workers import start_background_thread
-from comicarr.app.metadata import cv
+from comicarr.app.metadata import cv, rate_limiter
 from comicarr.app.metadata.cv_shared import SharedReads
 from comicarr.app.search import mb
 from comicarr.app.series import comic_add, watchlist_refresh
@@ -175,6 +175,7 @@ class _Covers:
             comic_add.fetch_cover(self._waiting.popleft())
 
 
+@rate_limiter.standing_back()
 def _run_library_import(queues, shared, covers):
     """Take the next step of a library import; False when none is waiting.
 
@@ -627,6 +628,35 @@ def refresh_worker_should_retire(refresh_queue):
         if worker is threading.current_thread():
             _set_mass_refresh_pool(ctx, None)
         return True
+
+
+# So many refreshes may be in front of the others. Someone who asks for hundreds
+# gets the rest in the order of the queue, or a single one would wait for all of them.
+MAX_REFRESHES_AHEAD = 10
+
+
+def refresh_sooner(comicids):
+    """Move the waiting refreshes of these series before those that nobody asked for.
+
+    They go behind the ones moved earlier. The order is not kept over a restart.
+    """
+    ctx = _mass_add_runtime_context()
+    refresh_queue = (ctx if ctx is not None else runtime.current()).refresh_queue
+    mutex = getattr(refresh_queue, "mutex", None)
+    if mutex is None or len(comicids) > MAX_REFRESHES_AHEAD:
+        return
+    with mutex:
+        waiting = refresh_queue.queue
+        ahead = 0
+        for position, item in enumerate(list(waiting)):
+            if not isinstance(item, Mapping):
+                continue
+            if position == ahead and item.get("asked_for"):
+                ahead += 1
+            elif ahead < MAX_REFRESHES_AHEAD and str(item.get("comicid")) in comicids:
+                del waiting[position]
+                waiting.insert(ahead, {**item, "asked_for": True})
+                ahead += 1
 
 
 def _handoff_refresh_items(queue_items, *, start_worker, maintenance=None):

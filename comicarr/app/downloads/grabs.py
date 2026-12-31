@@ -11,17 +11,21 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+import datetime
+
+from sqlalchemy import func, select
 
 from comicarr.app.common import dates as common_dates
 from comicarr.app.core import db
-from comicarr.app.core.tables import failed, issues, nzblog, pipeline_journal
+from comicarr.app.core.tables import activity_events, failed, issues, nzblog, pipeline_journal
 from comicarr.app.downloads import journal
+from comicarr.app.downloads.failed import FAIL_REASON_TORRENT_ERROR, FAIL_REASON_TORRENT_STILL
 
 STOPPED = "Stopped"
 STOP_AUDIT_IDENTITY = "user:stopped-download"
 # Anything else was changed by somebody since the grab, or is already in the library.
 _REWANT_FROM_STATUSES = ("Snatched", "Reserved")
+_LONGEST_REST = datetime.timedelta(days=7)
 
 
 def _same_source(one, other):
@@ -59,6 +63,16 @@ def issues_of_release(release_id, provider, comicid):
     return [row["IssueID"] for row in of_series if not has_open_grab(row["IssueID"])]
 
 
+def logged_grab(issueid, provider):
+    """The download history's row for the issue and the indexer, or None when it has none or several."""
+    found = [
+        grab
+        for grab in db.select_all(select(nzblog).where(nzblog.c.IssueID.in_((issueid, "S" + issueid))))
+        if _same_source(grab["PROVIDER"], provider)
+    ]
+    return found[0] if len(found) == 1 else None
+
+
 def release_stopped(row, payload):
     """Let the issues of a stopped download be searched for again (#1899).
 
@@ -77,12 +91,7 @@ def release_stopped(row, payload):
     logged = None
     if row.get("stage") != journal.RESERVED:
         # Until it is accepted, the history still has the grab before this one.
-        found = [
-            grab
-            for grab in db.select_all(select(nzblog).where(nzblog.c.IssueID.in_((issueid, "S" + issueid))))
-            if _same_source(grab["PROVIDER"], provider)
-        ]
-        logged = found[0] if len(found) == 1 else None
+        logged = logged_grab(issueid, provider)
     release_id = (logged or {}).get("ID")
     name = row.get("nzbname") or payload.get("nzbname") or (logged or {}).get("NZBName")
     if name or release_id:
@@ -123,3 +132,46 @@ def was_stopped(issueid, provider, release_id, name):
         and ((row["ID"] and row["ID"] == str(release_id)) or (row["NZBName"] and row["NZBName"] == name))
         for row in db.select_all(stmt)
     )
+
+
+def torrent_does_not_go_on(release_key, name):
+    """True when the issue's last torrent from this indexer is still in the client, stuck or with an error.
+
+    The client would refuse to add it again, so Retry under Needs you takes another release.
+    After a week it is tried again: there may be no other, and it may be gone from the client.
+    """
+    row = journal.read_one(release_key)
+    since = (datetime.datetime.now() - _LONGEST_REST).strftime("%Y-%m-%d %H:%M:%S")
+    return bool(
+        row
+        and row["stage"] == journal.FAILED
+        and row["fail_reason"] in (FAIL_REASON_TORRENT_ERROR, FAIL_REASON_TORRENT_STILL)
+        and row["nzbname"] == name
+        and str(row["updated_date"]) >= since
+    )
+
+
+def direct_download_rests(issueid, release_id):
+    """True when a direct download that failed more than once should not be tried again yet.
+
+    It rests for half as long again as it has been failing, a week at most. One
+    failure never holds it back, and a post that was repaired is found again.
+    """
+    if journal.is_synthetic_oneoff(issueid):
+        return False
+    event = activity_events.c
+    found = db.select_one(
+        select(func.min(event.created_at).label("first"), func.max(event.created_at).label("last")).where(
+            event.subject_id == str(issueid),
+            event.release_key == journal.release_key(issueid, "DDL", discriminant=release_id),
+            event.activity == "download",
+            event.status == "failed",
+        )
+    )
+    if not found or not found["last"]:
+        return False
+    first, last = (
+        common_dates.normalize_utc_datetime(datetime.datetime.fromisoformat(found[name])) for name in ("first", "last")
+    )
+    since = datetime.datetime.now(datetime.timezone.utc) - last
+    return datetime.timedelta(0) <= since < min(1.5 * (last - first), _LONGEST_REST)

@@ -1,6 +1,7 @@
 
 import { afterAll, afterEach, beforeAll, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
+import { forgetHistoryPlaces } from "@/hooks/useHistoryPlace";
 import { clearSeriesAdds } from "@/lib/seriesAdds";
 import { server } from "./mocks/server";
 
@@ -24,6 +25,7 @@ afterEach(async () => {
   // responses a turn to settle before MSW resets or the worker tears down.
   await new Promise((resolve) => setTimeout(resolve, 0));
   server.resetHandlers();
+  forgetHistoryPlaces();
 });
 
 afterAll(async () => {

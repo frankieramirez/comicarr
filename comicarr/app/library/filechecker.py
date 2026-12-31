@@ -277,6 +277,7 @@ class FileChecker(object):
                                 "sub": runresults["sub"],
                                 "comicfilename": runresults["comicfilename"],
                                 "comiclocation": runresults["comiclocation"],
+                                "comicsize": files["comicsize"],
                                 "series_name": runresults["series_name"],
                                 "series_volume": runresults["series_volume"],
                                 "alt_series": runresults["alt_series"],
@@ -639,6 +640,7 @@ class FileChecker(object):
                             }
                         )
 
+            test_exception = "".join([i for i in sf if not i.isdigit()])
             if re.sub("g11", "'", sf.lower()) == "director's":
                 try:
                     tmp_test = split_file.index(sf) + 1
@@ -657,8 +659,6 @@ class FileChecker(object):
                             test_exception = "Director's Cut"
                     except Exception:
                         pass
-            else:
-                test_exception = "".join([i for i in sf if not i.isdigit()])
 
             if any(ext == test_exception.upper() for ext in ISSUE_EXCEPTIONS):
                 logger.fdebug("Exception match: %s" % test_exception)
@@ -1135,7 +1135,7 @@ class FileChecker(object):
                 if len(possible_issuenumbers) > 0:
                     for x in possible_years:
                         logger.fdebug("yearposition[%s] -- dc[position][%s]" % (yearposition, x["yearposition"]))
-                        if yearposition < x["yearposition"]:
+                        if yearposition is None or yearposition < x["yearposition"]:
                             if all(
                                 [
                                     len(possible_issuenumbers) == 1,
@@ -1426,9 +1426,9 @@ class FileChecker(object):
             series_name = " ".join(split_file[:highest_series_pos])
         else:
             if highest_series_pos <= issue_number_position and all([len(split_file[0]) == 4, split_file[0].isdigit()]):
-                if re.sub(r"[\.\s]", "", split_file[yearposition + 1]).strip().lower() == "ad" or all(
-                    [split_file[yearposition + 1].lower() == "a" and split_file[yearposition + 2].lower() == "d"]
-                ):
+                # A file may be named by a year alone ("2000.cbz"), so nothing has to follow it.
+                following = [re.sub(r"[\.\s]", "", x).lower() for x in split_file[yearposition + 1 : yearposition + 3]]
+                if following[:1] == ["ad"] or following == ["a", "d"]:
                     series_name = " ".join(split_file[yearposition:highest_series_pos])
                     issue_year = None
                 else:

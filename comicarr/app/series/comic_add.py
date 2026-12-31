@@ -32,11 +32,9 @@ from comicarr.app.common import configured as configured
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common import series_kind
 from comicarr.app.common import strings as common_strings
-from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues
 from comicarr.app.core.workers import start_background_thread
-from comicarr.app.downloads import snatch_record
 from comicarr.app.library import directories, filechecker, filers, moveit
 from comicarr.app.manga import add as manga_add
 from comicarr.app.metadata import cv, series_metadata
@@ -44,9 +42,11 @@ from comicarr.app.metadata import service as metadata_service
 from comicarr.app.metadata.series_type import resolve_series_edition
 from comicarr.app.search import engine as search
 from comicarr.app.search import mb
+from comicarr.app.series import queries as series_queries
 from comicarr.app.series import rescan
 from comicarr.app.series import service as series_service
 from comicarr.app.series.add_activity import emit_add_activity
+from comicarr.app.series.new_issues import listed_late
 from comicarr.app.series.queries import is_failed_add_placeholder
 from comicarr.app.weekly import pull
 
@@ -157,22 +157,6 @@ def mark_issue_wanted(issueId):
     logger.fdebug(f"Finished changing status of {comicname} [ID:{comicid}] issue #{issuenumber} to Wanted")
 
 
-def _end_loading(comicid):
-    """Make a series ``Active`` once its add is over, and return its status.
-
-    Its page is open while the issues are still on their way, so a series that
-    was paused meanwhile stays paused.
-    """
-    with db.get_engine().begin() as conn:
-        conn.execute(
-            update(comics)
-            .where(comics.c.ComicID == comicid)
-            .where(comics.c.Status.is_(None) | (comics.c.Status == "Loading"))
-            .values(Status="Active")
-        )
-        return conn.execute(select(comics.c.Status).where(comics.c.ComicID == comicid)).scalar()
-
-
 def _abandon_add(comicid, dbcomic, limit_since=None):
     """Undo the ``Loading`` status after ComicVine failed to answer an add or refresh.
 
@@ -184,19 +168,15 @@ def _abandon_add(comicid, dbcomic, limit_since=None):
     if failed_add:
         # A retry of a failed add fails the same way: keep the marker so
         # the next add retries instead of finding the series "in the library".
-        values = {"ComicName": "Fetch failed, try refreshing. (%s)" % (comicid)}
-    else:
-        # Restore the status the series had before this run set it to
-        # Loading, so a failed refresh does not un-pause it (#1346).
-        values = {"Status": "Paused" if dbcomic.get("Status") == "Paused" else "Active"}
-    db.upsert("comics", values, {"ComicID": comicid})
-    if failed_add:
-        _end_loading(comicid)
-        # Only a new (or still-placeholder) series is a failed add; a
-        # failed refresh of a series already in the library is not.
-        if limit_since is None or not cv.limit_reached_since(limit_since):
-            emit_add_activity("failed", comicid, reason_detail="Metadata provider fetch failed")
-            return {"status": "incomplete", "reported": True}
+        db.upsert("comics", {"ComicName": "Fetch failed, try refreshing. (%s)" % (comicid)}, {"ComicID": comicid})
+    # Restore the status the series had before this run set it to
+    # Loading, so a failed refresh does not un-pause it (#1346).
+    series_queries.end_loading(comicid)
+    # Only a new (or still-placeholder) series is a failed add; a
+    # failed refresh of a series already in the library is not.
+    if failed_add and (limit_since is None or not cv.limit_reached_since(limit_since)):
+        emit_add_activity("failed", comicid, reason_detail="Metadata provider fetch failed")
+        return {"status": "incomplete", "reported": True}
     return {"status": "incomplete"}
 
 
@@ -328,19 +308,13 @@ def add_comic(
         dbcomic = next((dict(row._mapping) for row in conn.execute(stmt)), None)
 
     bypass = True
+    series_status = series_queries.status_before_loading(comicid, dbcomic and dbcomic["Status"])
     if dbcomic is not None:
         if chkwant is not None:
             logger.fdebug(
                 "ComicID: " + str(comicid) + " already exists. Not adding from the future pull list at this time."
             )
             return "Exists"
-        if dbcomic["Status"] == "Active":
-            series_status = "Active"
-        elif dbcomic["Status"] == "Paused":
-            series_status = "Paused"
-        else:
-            series_status = "Loading"
-
         newValueDict = {"Status": "Loading"}
         comlocation = dbcomic["ComicLocation"]
         if comlocation is None:
@@ -636,11 +610,11 @@ def add_comic(
         "Type": booktype,
         "Corrected_Type": comic["Corrected_Type"],
         "Collects": issue_list,
-        "DateAdded": common_dates.today(),
-        "Status": "Loading",
+        "DateAdded": (dbcomic or {}).get("DateAdded") or common_dates.today(),
     }
 
-    db.upsert("comics", newValueDict, controlValueDict)
+    # The series is Loading since the start, unless a person has paused or resumed it.
+    db.upsert("comics", series_queries.without_unchanged(newValueDict, dbcomic), controlValueDict)
 
     if announce and dbcomic is None:
         emit_add_activity("started", comicid, comicname=comic["ComicName"])
@@ -778,7 +752,7 @@ def add_comic(
     if any([calledfrom is None, calledfrom == "maintenance"]):
         store_issue_rows(issuedata, nostatus="False", serieslast_updated=serieslast_updated)
         if anndata:
-            add_manual_annual(annchk=anndata, series_status=series_status)
+            add_manual_annual(annchk=anndata, series_status=importantdates["SeriesStatus"])
 
     if runtime.current().config.ALTERNATE_LATEST_SERIES_COVERS is True:
         cimage = cover_cache_path(comicid)
@@ -824,6 +798,7 @@ def add_comic(
             "status": "complete",
             "issuedata": issuedata,
             "anndata": anndata,
+            "series_status": importantdates["SeriesStatus"],
         }
 
     elif calledfrom == "weeklycheck":
@@ -1104,7 +1079,8 @@ def store_issue_rows(issuedata, nostatus, serieslast_updated=None, suppress_adda
                                         newValueDict["Status"] = "Wanted"
                                     elif all(
                                         [
-                                            int(re.sub("-", "", serieslast_updated).strip()) < int(dk),
+                                            int(re.sub("-", "", serieslast_updated).strip()) < int(dk)
+                                            or listed_late(issue["ComicID"], dk),
                                             runtime.current().config.AUTOWANT_UPCOMING is True,
                                         ]
                                     ):
@@ -1373,182 +1349,17 @@ def update_issue_data(
             issdate = str(firstval["Issue_Date"])
             storedate = str(firstval["Store_Date"])
             digitaldate = str(firstval["Digital_Date"])
-            int_issnum = None
-            if issnum.isdigit():
-                int_issnum = int(issnum) * 1000
-            else:
-                if "a.i." in issnum.lower() or "ai" in issnum.lower():
-                    issnum = re.sub(r"\.", "", issnum)
-                if "au" in issnum.lower():
-                    int_issnum = (int(issnum[:-2]) * 1000) + ord("a") + ord("u")
-                elif "inh" in issnum.lower():
-                    int_issnum = (int(issnum[:-4]) * 1000) + ord("i") + ord("n") + ord("h")
-                elif "now" in issnum.lower():
-                    int_issnum = (int(issnum[:-4]) * 1000) + ord("n") + ord("o") + ord("w")
-                elif "bey" in issnum.lower():
-                    int_issnum = (int(issnum[:-4]) * 1000) + ord("b") + ord("e") + ord("y")
-                elif "mu" in issnum.lower():
-                    int_issnum = (int(issnum[:-3]) * 1000) + ord("m") + ord("u")
-                elif "lr" in issnum.lower():
-                    int_issnum = (int(issnum[:-3]) * 1000) + ord("l") + ord("r")
-                elif "hu" in issnum.lower():
-                    int_issnum = (int(issnum[:-3]) * 1000) + ord("h") + ord("u")
-                elif "deaths" in issnum.lower():
-                    int_issnum = (
-                        (int(issnum[:-7]) * 1000) + ord("d") + ord("e") + ord("a") + ord("t") + ord("h") + ord("s")
-                    )
-                elif "\xbd" in issnum:
-                    tmpiss = re.sub("[^0-9]", "", issnum).strip()
-                    if len(tmpiss) > 0:
-                        int_issnum = (int(tmpiss) + 0.5) * 1000
-                    else:
-                        int_issnum = 0.5 * 1000
-                    logger.fdebug("1/2 issue detected :" + issnum + " === " + str(int_issnum))
-                elif "\xbc" in issnum:
-                    int_issnum = 0.25 * 1000
-                elif "\xbe" in issnum:
-                    int_issnum = 0.75 * 1000
-                elif "\u221e" in issnum:
-                    int_issnum = 9999999999 * 1000
-                elif "." in issnum or "," in issnum:
-                    if "," in issnum:
-                        issnum = re.sub(",", ".", issnum)
-                    issst = str(issnum).find(".")
-                    if issst == 0:
-                        issb4dec = 0
-                    else:
-                        issb4dec = str(issnum)[:issst]
-                    decis = str(issnum)[issst + 1 :]
-                    if len(decis) == 1:
-                        decisval = int(decis) * 10
-                        issaftdec = str(decisval)
-                    elif len(decis) == 2:
-                        decisval = int(decis)
-                        issaftdec = str(decisval)
-                    else:
-                        decisval = decis
-                        issaftdec = str(decisval)
-                    if issaftdec[-1:] == ".":
-                        logger.fdebug(
-                            "Trailing decimal located within issue number. Irrelevant to numbering. Obliterating."
-                        )
-                        issaftdec = issaftdec[:-1]
-                    try:
-                        int_issnum = (int(issb4dec) * 1000) + (int(issaftdec) * 10)
-                    except ValueError:
-                        try:
-                            ordtot = 0
-                            if any(ext == issaftdec.upper() for ext in ISSUE_EXCEPTIONS):
-                                logger.fdebug("issue_exception detected..")
-                                inu = 0
-                                while inu < len(issaftdec):
-                                    ordtot += ord(issaftdec[inu].lower())
-                                    inu += 1
-                                int_issnum = (int(issb4dec) * 1000) + ordtot
-                        except Exception as e:
-                            logger.warn("error: %s" % e)
-                            ordtot = 0
-                        if ordtot == 0:
-                            logger.error("This has no issue # for me to get - Either a Graphic Novel or one-shot.")
-                            snatch_record.no_searchresults(comicid)
-                            return {"status": "failure"}
-                elif all(["[" in issnum, "]" in issnum]):
-                    issnum_tmp = issnum.find("[")
-                    int_issnum = int(issnum[:issnum_tmp].strip()) * 1000
-                    legacy_num = issnum[issnum_tmp + 1 : issnum.find("]")]
-                else:
-                    try:
-                        x = float(issnum)
-                        if x < 0:
-                            logger.fdebug(
-                                "I have encountered a negative issue #: " + str(issnum) + ". Trying to accomodate."
-                            )
-                            logger.fdebug("value of x is : " + str(x))
-                            int_issnum = (int(x) * 1000) - 1
-                        else:
-                            raise ValueError
-                    except ValueError:
-                        x = 0
-                        tstord = None
-                        issno = None
-                        invchk = "false"
-                        if issnum.lower() != "preview":
-                            while x < len(issnum):
-                                if issnum[x].isalpha():
-                                    tstord = issnum[x:].rstrip()
-                                    tstord = re.sub(r"[\-\,\.\+]", "", tstord).rstrip()
-                                    issno = issnum[:x].rstrip()
-                                    issno = re.sub(r"[\-\,\.\+]", "", issno).rstrip()
-                                    try:
-                                        float(issno)
-                                    except ValueError:
-                                        if len(issnum) == 1 and issnum.isalpha():
-                                            logger.fdebug("detected lone alpha issue. Attempting to figure this out.")
-                                            break
-                                        logger.fdebug(
-                                            "[" + issno + "] invalid numeric for issue - cannot be found. Ignoring."
-                                        )
-                                        issno = None
-                                        tstord = None
-                                        invchk = "true"
-                                    break
-                                x += 1
-
-                        if all([tstord is not None, issno is not None, int_issnum is None]):
-                            a = 0
-                            ordtot = 0
-                            if len(issnum) == 1 and issnum.isalpha():
-                                int_issnum = ord(tstord.lower())
-                            else:
-                                while a < len(tstord):
-                                    ordtot += ord(tstord[a].lower())
-                                    a += 1
-                                int_issnum = (int(issno) * 1000) + ordtot
-                        elif invchk == "true":
-                            if any(
-                                [
-                                    issnum.lower() == "omega",
-                                    issnum.lower() == "alpha",
-                                    issnum.lower() == "fall 2005",
-                                    issnum.lower() == "spring 2005",
-                                    issnum.lower() == "summer 2006",
-                                    issnum.lower() == "winter 2009",
-                                ]
-                            ):
-                                issnum = re.sub("[0-9]+", "", issnum).strip()
-                                inu = 0
-                                ordtot = 0
-                                while inu < len(issnum):
-                                    ordtot += ord(issnum[inu].lower())
-                                    inu += 1
-                                int_issnum = ordtot
-                            else:
-                                logger.fdebug("this does not have an issue # that I can parse properly.")
-                                return {"status": "failure"}
-                        else:
-                            match = re.match(r"(?P<first>\d+)\s?[-&/\\]\s?(?P<last>\d+)", issnum)
-                            if int_issnum is not None:
-                                pass
-                            elif match:
-                                first_num, last_num = map(int, match.groups())
-                                if last_num > first_num:
-                                    int_issnum = (first_num * 1000) + int(((last_num - first_num) * 0.5) * 1000)
-                                else:
-                                    int_issnum = (first_num * 1000) + (0.5 * 1000)
-                            elif issnum.lower() == "preview":
-                                inu = 0
-                                ordtot = 0
-                                while inu < len(issnum):
-                                    ordtot += ord(issnum[inu].lower())
-                                    inu += 1
-                                int_issnum = ordtot
-                            else:
-                                logger.error(
-                                    issnum + " this has an alpha-numeric in the issue # which I cannot account for."
-                                )
-                                return {"status": "failure"}
+            if "a.i." in issnum.lower() or "ai" in issnum.lower():
+                issnum = re.sub(r"\.", "", issnum)
+            elif issnum.lower() in ("fall 2005", "spring 2005", "summer 2006", "winter 2009"):
+                issnum = issnum[:-5]
+            elif "[" in issnum and "]" in issnum:
+                legacy_num = issnum[issnum.find("[") + 1 : issnum.find("]")]
+            elif "," in issnum:
+                issnum = issnum.replace(",", ".")
+            int_issnum = configured.stored_issue_number(issnum)
             if any([firstval["Issue_Date"] >= latestdate, storedate >= latestdate]):
-                if int_issnum > configured.issuedigits(latestiss):
+                if int_issnum != configured.NOT_A_NUMBER and int_issnum > configured.issuedigits(latestiss):
                     latestiss = issnum
                     latestissueid = issid
                 if firstval["Issue_Date"] != "0000-00-00":
@@ -1594,6 +1405,9 @@ def update_issue_data(
             )
 
             n += 1
+
+    if latestissueid is None and issuedata:
+        latestiss, latestissueid = issuedata[-1]["Issue_Number"], issuedata[-1]["IssueID"]
 
     if calledfrom == "futurecheck" and len(issuedata) == 0:
         logger.fdebug(
@@ -1695,18 +1509,14 @@ def update_issue_data(
         "ComicPublished": publishfigure,
         "NewPublish": newpublish,
         "LatestIssue": latestiss,
-        "intLatestIssue": configured.issuedigits(latestiss),
+        "intLatestIssue": configured.stored_issue_number(latestiss),
         "LatestIssueID": latestissueid,
         "LatestDate": latestdate,
         "LastUpdated": common_dates.now(),
     }
 
-    if series_status != "Loading":
-        newValueStat["Status"] = series_status
-
     db.upsert("comics", newValueStat, controlValueStat)
-    if series_status == "Loading":
-        series_status = _end_loading(comicid)
+    series_status = series_queries.end_loading(comicid)
 
     importantdates = {}
     importantdates["LatestIssue"] = latestiss
@@ -1927,7 +1737,9 @@ def check_annuals(
 
                         n += 1
             num_res += 1
-        add_manual_annual(annchk=annualslist, series_status=series_status)
+        # A refresh stores them itself, with the statuses that the stored annuals have by then.
+        if not keep_known:
+            add_manual_annual(annchk=annualslist, series_status=series_status)
         return annualslist
 
 

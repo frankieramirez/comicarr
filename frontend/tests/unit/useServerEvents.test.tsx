@@ -450,6 +450,66 @@ describe("reconnect", () => {
     expect(REFUSED_RECONNECT_DELAY_MS).toBe(64_000);
   });
 
+  describe("a tab whose session is over", () => {
+    /** Refuse the stream; `session` answers the sign-in check. */
+    async function refused(session: () => Response, times = 1) {
+      const location = {
+        href: "/library/42",
+        pathname: "/library/42",
+        origin: window.location.origin,
+      };
+      vi.stubGlobal("location", location);
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((input: URL | string) =>
+          Promise.resolve(
+            String(input).includes("check-session")
+              ? session()
+              : Response.json({ status: "ok" }),
+          ),
+        ),
+      );
+      mount();
+      for (let i = 0; i < times; i += 1) {
+        act(refuse);
+        await act(() => vi.advanceTimersByTimeAsync(2 ** i * 1_000));
+      }
+      return location;
+    }
+    const signedOut = () =>
+      Response.json({ success: true, authenticated: false });
+
+    it("goes to the sign-in page", async () => {
+      expect((await refused(signedOut)).href).toBe("/login");
+    });
+
+    it("keeps what the user typed until they open another page", async () => {
+      const location = await refused(signedOut, 0);
+      const field = document.body.appendChild(document.createElement("input"));
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.remove();
+      act(refuse);
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      expect(location.href).toBe("/library/42");
+
+      location.pathname = "/library/43";
+      act(refuse);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(location.href).toBe("/login");
+    });
+
+    it.each([
+      ["is not over", () => Response.json({ authenticated: true })],
+      [
+        "could not be checked",
+        () => Response.json({ detail: "Busy" }, { status: 500 }),
+      ],
+      ["was checked by a proxy", () => new Response("<html>")],
+    ])("stays when the session %s", async (_, session) => {
+      expect((await refused(session, 3)).href).toBe("/library/42");
+    });
+  });
+
   it("keeps asking a proxy whose Comicarr is away", async () => {
     vi.stubGlobal(
       "fetch",
@@ -735,7 +795,118 @@ describe("pages that show an issue", () => {
     act(() => MockEventSource.latest.open());
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(series).toHaveBeenCalledTimes(2);
-    expect(other).toHaveBeenCalledTimes(1);
+    // No event names it, but another device may have changed it meanwhile.
+    expect(other).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a page that loads while something changes", () => {
+  /** A first load whose answers are given by hand. */
+  function load(queryKey: string[]) {
+    const answers: ((data: unknown) => void)[] = [];
+    new QueryObserver(queryClient, {
+      queryKey,
+      queryFn: () => new Promise((resolve) => answers.push(resolve)),
+      staleTime: Infinity,
+    }).subscribe(() => {});
+    return answers;
+  }
+
+  it.each([
+    [["series", "42"], 2],
+    [["issue-detail", "42", "9001"], 2],
+    [["wanted"], 2],
+    [["upcoming"], 2],
+    [["storyArcs", "a"], 2],
+    [["activity", "in-flight"], 2],
+    [["series", "7"], 1],
+    // Asks Comic Vine.
+    [["storyArcs", "a", "missing"], 1],
+  ])("%j is read %d times", async (queryKey, reads) => {
+    const answers = load(queryKey);
+    mount();
+    act(() => MockEventSource.latest.open());
+    for (let event_id = 1; event_id <= 20; event_id += 1) {
+      act(() =>
+        MockEventSource.latest.emit(
+          "activity",
+          narrative({ event_id, parent_series_id: "42" }),
+        ),
+      );
+      await act(() => vi.advanceTimersByTimeAsync(200));
+    }
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(answers).toHaveLength(1);
+
+    answers[0]({});
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(answers).toHaveLength(reads);
+  });
+});
+
+describe("a change that no event tells", () => {
+  async function leaveAndReturn(seconds = 6) {
+    await show(true);
+    await act(() => vi.advanceTimersByTimeAsync(seconds * 1_000));
+    await show(false);
+    act(() => MockEventSource.latest.open());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+  }
+  async function open() {
+    serveTimeline([narrative({ event_id: 10 })]);
+    mount();
+    act(() => MockEventSource.latest.open());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+  }
+
+  it("is on the page after a return, without the large or outside reads", async () => {
+    const pages = [
+      ["series", "42"],
+      ["wanted", "50"],
+      ["issue-detail", "42", "9001"],
+      ["upcoming", "current"],
+      ["storyArcs", "a"],
+    ].map((key) => watch(key, {}));
+    const others = [
+      ["series"],
+      ["series", "names"],
+      ["storyArcs", "a", "missing"],
+      ["config"],
+    ].map((key) => watch(key, {}));
+    await open();
+    await leaveAndReturn();
+
+    for (const read of pages) expect(read).toHaveBeenCalledTimes(2);
+    for (const read of others) expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("is read when a page that was left is opened again", async () => {
+    queryClient.setQueryData(["series", "42"], {});
+    await open();
+    await leaveAndReturn();
+    expect(queryClient.getQueryState(["series", "42"])?.isInvalidated).toBe(
+      true,
+    );
+  });
+
+  it("does not overwrite a change that is being saved", async () => {
+    const arc = watch(["storyArcs", "a"], {});
+    await open();
+    void queryClient
+      .getMutationCache()
+      .build(queryClient, { mutationFn: () => new Promise(() => {}) })
+      .execute(undefined);
+    await leaveAndReturn();
+    expect(arc).toHaveBeenCalledTimes(1);
+  });
+
+  it("costs a tab that is switched all the time a read every so often", async () => {
+    const page = watch(["series", "42"], {});
+    await open();
+    for (let i = 0; i < 100; i += 1) await leaveAndReturn(6);
+    const most = ISSUE_REFRESHES + (100 * 6_000) / ISSUE_REFRESH_MS;
+    expect(page.mock.calls.length - 1).toBeGreaterThan(ISSUE_REFRESHES);
+    expect(page.mock.calls.length - 1).toBeLessThanOrEqual(most + 1);
   });
 });
 
@@ -936,17 +1107,15 @@ describe("hidden tab", () => {
     );
   });
 
-  /** A mounted status query that reads these open-trouble counts in turn. */
+  /** A mounted status query: open trouble before the tab was left, and after. */
   function watchAttention(before: number, after: number) {
-    const counts = [before, after];
-    let read = 0;
     const observer = new QueryObserver(queryClient, {
       queryKey: ACTIVITY_STATUS_QUERY_KEY,
       queryFn: () =>
         Promise.resolve({
           in_flight: 0,
           recovery_pending: 0,
-          attention: counts[Math.min(read++, 1)],
+          attention: MockEventSource.instances.length > 1 ? after : before,
         }),
       staleTime: Infinity,
     });

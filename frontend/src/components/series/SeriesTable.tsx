@@ -58,6 +58,7 @@ import {
   useBulkPauseSeries,
   useBulkResumeSeries,
 } from "@/hooks/useSeries";
+import { useHistoryScroll } from "@/hooks/useHistoryPlace";
 import { useToast } from "@/components/ui/toast";
 import type { Comic } from "@/types";
 
@@ -100,6 +101,7 @@ export default function SeriesTable({
     history: "replace",
   });
   const confirm = useConfirm();
+  const keepScroll = useHistoryScroll("list");
 
   const bulkDeleteMutation = useBulkDeleteSeries();
   const bulkPauseMutation = useBulkPauseSeries();
@@ -459,14 +461,17 @@ export default function SeriesTable({
 
       {/* Body */}
       {isGridView ? (
-        <div className="flex-1 min-h-0 overflow-auto px-8 pb-6 pt-1">
+        <div
+          ref={keepScroll}
+          className="flex-1 min-h-0 overflow-auto px-8 pb-6 pt-1"
+        >
           <SeriesGrid
             rows={pageRows}
             onCardClick={(comic) => navigate(`/library/${comic.ComicID}`)}
           />
         </div>
       ) : (
-        <div className="flex-1 min-h-0 overflow-auto">
+        <div ref={keepScroll} className="flex-1 min-h-0 overflow-auto">
           {/* min-width only on md+: phone list is a 3-col adaptive row, not a
               squeezed desktop table that collapses the title track (#414). */}
           <div

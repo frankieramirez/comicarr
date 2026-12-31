@@ -1414,6 +1414,7 @@ def test_auto_duplicate_leaves_database_issue_and_import_unchanged(tmp_path):
     engine.dispose()
 
 
+@pytest.mark.usefixtures("files_have_settled")
 @pytest.mark.parametrize("unselected", [True, False])
 def test_auto_archive_rescan_consumes_only_selected_files(tmp_path, unselected):
     from comicarr.app.core.tables import comics, issues, metadata

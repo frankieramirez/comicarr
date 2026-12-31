@@ -134,7 +134,7 @@ def _comics_with_wanted():
     # page: SQLite counts before it sorts and applies LIMIT.
     wanted = (
         select(t_issues.c.ComicID, func.count().label("Wanted"))
-        .where(t_issues.c.Status == "Wanted")
+        .where(db.wanted_issues())
         .group_by(t_issues.c.ComicID)
         .subquery()
     )
@@ -479,6 +479,49 @@ def resume_comic(comic_id, *, conn=None):
     return _update_one(stmt, conn=conn)
 
 
+# What each series was before an add or refresh made it Loading. Two of them can run at once.
+_before_loading = {}
+
+
+def status_before_loading(comic_id, stored):
+    """Note and return the status that ``end_loading`` gives back to a series.
+
+    ``stored`` is its status now, or None for a new series. "Loading" when it is not known.
+    """
+    if stored in ("Active", "Paused"):
+        _before_loading[str(comic_id)] = stored
+    elif stored is None:
+        _before_loading.pop(str(comic_id), None)
+    return _before_loading.get(str(comic_id), "Loading")
+
+
+def end_loading(comic_id):
+    """Give a series its status back once its add or refresh is over, and return it.
+
+    Its page is open meanwhile, so a series that was paused or resumed since stays so.
+    """
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            update(t_comics)
+            .where(t_comics.c.ComicID == comic_id)
+            .where(t_comics.c.Status.is_(None) | (t_comics.c.Status == "Loading"))
+            .values(Status=_before_loading.get(str(comic_id), "Active"))
+        )
+        status = conn.execute(select(t_comics.c.Status).where(t_comics.c.ComicID == comic_id)).scalar()
+    _before_loading.pop(str(comic_id), None)
+    return status
+
+
+def without_unchanged(values, stored):
+    """``values`` for a series without what an add or refresh only read from ``stored``.
+
+    A person can change these while it waits for the provider.
+    """
+    read = ("ComicLocation", "dirlocked", "AlternateSearch", "ContentType")
+    stored = stored or {}
+    return {key: value for key, value in values.items() if key not in read or value != stored.get(key)}
+
+
 def get_issues(comic_id):
     """Get all issues for a comic, ordered by issue number descending."""
     stmt = select(*ISSUES_COLUMNS).where(t_issues.c.ComicID == comic_id).order_by(t_issues.c.Int_IssueNumber.desc())
@@ -720,23 +763,31 @@ def set_issue_status(issue_id, status, audit_identity, *, table, conn=None):
     return _update_one(stmt.values(**values), conn=conn)
 
 
+# SQLite accepts 32,766 bind parameters per statement, and 999 before version 3.32.
+_IDS_PER_QUERY = 900
+
+
+def _id_batches(ids):
+    return (ids[start : start + _IDS_PER_QUERY] for start in range(0, len(ids), _IDS_PER_QUERY))
+
+
 def find_issue_status_targets(issue_ids, entity_type=None):
     """Resolve many issue ids as ``find_issue_status_target`` does, as ``{id: table}``."""
     normalized = str(entity_type or "").strip().lower()
-    ids = [str(issue_id) for issue_id in issue_ids]
-    targets = {}
-    if normalized in ("", "annual"):
-        rows = db.select_all(
-            select(t_annuals.c.IssueID).where(
-                t_annuals.c.IssueID.in_(ids),
-                or_(t_annuals.c.Deleted.is_(None), t_annuals.c.Deleted != 1),
+    annual_ids, regular_ids = set(), set()
+    for ids in _id_batches([str(issue_id) for issue_id in issue_ids]):
+        if normalized in ("", "annual"):
+            rows = db.select_all(
+                select(t_annuals.c.IssueID).where(
+                    t_annuals.c.IssueID.in_(ids),
+                    or_(t_annuals.c.Deleted.is_(None), t_annuals.c.Deleted != 1),
+                )
             )
-        )
-        targets.update((row["IssueID"], "annuals") for row in rows)
-    if normalized in ("", "issue"):
-        rows = db.select_all(select(t_issues.c.IssueID).where(t_issues.c.IssueID.in_(ids)))
-        targets.update((row["IssueID"], "issues") for row in rows)
-    return targets
+            annual_ids.update(row["IssueID"] for row in rows)
+        if normalized in ("", "issue"):
+            rows = db.select_all(select(t_issues.c.IssueID).where(t_issues.c.IssueID.in_(ids)))
+            regular_ids.update(row["IssueID"] for row in rows)
+    return {**dict.fromkeys(annual_ids, "annuals"), **dict.fromkeys(regular_ids, "issues")}
 
 
 def set_issue_statuses(targets, status, audit_identity):
@@ -821,8 +872,20 @@ def get_wanted_issues(limit=None, offset=None, search=None, comic_id=None):
             )
         )
     if limit is not None:
-        return paginated_query(stmt, limit=limit, offset=offset)
+        # A filter needs the rows, or SQLite's choice of index for that one series.
+        filtered = any(value is not None and str(value).strip() for value in (search, comic_id))
+        count_stmt = None if filtered else _count_wanted_issues()
+        return paginated_query(stmt, limit=limit, offset=offset, count_stmt=count_stmt)
     return db.select_all_at_once(stmt)
+
+
+def _count_wanted_issues():
+    """Count what an unfiltered :func:`get_wanted_issues` lists, without reading the issues."""
+    return (
+        select(func.count())
+        .select_from(t_comics.join(t_issues, t_comics.c.ComicID == t_issues.c.ComicID))
+        .where(db.wanted_issues())
+    )
 
 
 def get_wanted_storyarc_issues():
@@ -890,9 +953,13 @@ def get_latest_search_items_by_entity_ids(entity_ids):
             continue
         seen.add(entity_id)
         ids.append(entity_id)
-    if not ids:
-        return {}
+    latest = {}
+    for batch in _id_batches(ids):
+        latest.update(_latest_search_items(batch))
+    return latest
 
+
+def _latest_search_items(ids):
     row_number = func.row_number(type_=Integer).over(
         partition_by=(
             t_acquisition_run_items.c.entity_type,

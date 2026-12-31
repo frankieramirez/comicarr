@@ -100,6 +100,24 @@ def normalized_similarity(n1, n2, floor=0.0):
     return score
 
 
+def differs_by_a_word(name1, name2):
+    """Whether one name has a word the other lacks, as in "City Stories" and "City Stories Annual".
+
+    A long name with one more word is still a close match for
+    ``name_similarity``, but it names another series. Generic words, spelling
+    and word order don't count: "Spider Man" and "Spiderman" are the same.
+    """
+    words1, words2 = (
+        [word for word in normalize_title(name).split() if word not in GENERIC_TITLE_WORDS and word != "and"]
+        for name in (name1, name2)
+    )
+    if "".join(words1) == "".join(words2):
+        return False
+    only1 = "".join(word for word in words1 if word not in words2)
+    only2 = "".join(word for word in words2 if word not in words1)
+    return only1 != only2 and SequenceMatcher(None, only1, only2).ratio() < 0.7
+
+
 def find_best_match(search_name, results, name_key="name", alt_titles_key="alt_titles"):
     """Find the best matching result from a search results list.
 
@@ -140,9 +158,13 @@ def scanned_folder(root, folder, files):
 
 
 def scanned_folders(results):
-    """The folder of each matched series. Of several folders of one series, the one with most files."""
+    """The folder of each matched series. Of several folders of one series, a certain one, then the one with most files."""
     folders = {}
-    for result in sorted(results, key=lambda result: result.get("file_count", 0)):
+
+    def order(result):
+        return not (result.get("match") or {}).get("unsure"), result.get("file_count", 0)
+
+    for result in sorted(results, key=order):
         if result.get("matched") and result.get("match"):
             folders[result["match"]["comicid"]] = result.get("folder")
     return folders

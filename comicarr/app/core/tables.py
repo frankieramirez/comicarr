@@ -40,6 +40,7 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    literal_column,
 )
 
 metadata = MetaData()
@@ -1080,6 +1081,16 @@ Index("issues_id", issues.c.IssueID)
 Index("comics_id", comics.c.ComicID)
 Index("issues_comicid", issues.c.ComicID)
 Index("issues_status", issues.c.Status)
+# Two SQLite indexes for pages that would otherwise read rows from all over the issues
+# table: one counts the Wanted issues of each series, one finds the issues of a week.
+# Their conditions are Status = 'Wanted' and ReleaseDate IS NOT NULL, written so that no
+# query uses them unless it repeats the condition (WANTED_ISSUES, DATED_ISSUES).
+# SQLite would otherwise also take them for lists without an ORDER BY, and those would
+# change their order.
+WANTED_ISSUES = issues.c.Status.op("||")(literal_column("''")) == literal_column("'Wanted'")
+DATED_ISSUES = issues.c.ReleaseDate.op("||")(literal_column("''")).is_not(None)
+Index("issues_wanted", issues.c.Status, issues.c.ComicID, sqlite_where=WANTED_ISSUES).ddl_if(dialect="sqlite")
+Index("issues_release_date", issues.c.ReleaseDate, sqlite_where=DATED_ISSUES).ddl_if(dialect="sqlite")
 Index("annuals_comicid", annuals.c.ComicID)
 Index("comics_status", comics.c.Status)
 Index("snatched_issueid", snatched.c.IssueID)

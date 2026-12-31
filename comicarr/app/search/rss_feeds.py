@@ -81,7 +81,8 @@ cfscrape = import_cfscrape()
 
 
 def _start_newznab_attr(self, attrsD):
-    context = self._getContext()
+    # feedparser 6 renamed it, and says nothing about an AttributeError in here.
+    context = self._get_context() if hasattr(self, "_get_context") else self._getContext()
 
     context.setdefault("newznab", feedparser.FeedParserDict())
     context["newznab"].setdefault("tags", feedparser.FeedParserDict())
@@ -95,10 +96,19 @@ def _start_newznab_attr(self, attrsD):
         context["newznab"][name] = value
 
 
+def _start_torznab_attr(self, attrsD):
+    """Keep the number of seeders. feedparser itself keeps only the last attribute of an entry."""
+    if attrsD.get("name") == "seeders":
+        context = self._get_context() if hasattr(self, "_get_context") else self._getContext()
+        context["seeders"] = attrsD.get("value")
+
+
 if parse_version(feedparser.__version__) < parse_version("6.0.0"):
     feedparser._FeedParserMixin._start_newznab_attr = _start_newznab_attr
+    feedparser._FeedParserMixin._start_torznab_attr = _start_torznab_attr
 else:
     feedparser.mixin._FeedParserMixin._start_newznab_attr = _start_newznab_attr
+    feedparser.mixin._FeedParserMixin._start_torznab_attr = _start_torznab_attr
 
 
 def ddl(forcerss=False):
@@ -969,8 +979,25 @@ def torsend2client(seriesname, issue, seriesyear, linkit, site, pubhash=None, co
         return "fail"
 
     if not filepath.startswith("magnet:"):
+        try:
+            chunks = r.iter_content(chunk_size=1024)
+            first = next(chunks, b"") if r.ok else b""
+        except Exception as e:
+            logger.warn("[TORRENT] Error fetching data from %s (%s): %s" % (site, url, e))
+            return "fail"
+        if first[:1] != b"d":
+            # A .torrent file is a bencoded dictionary. This is an error page or a login page.
+            r.close()
+            logger.warn("[TORRENT] %s gave no torrent for this link (HTTP %s)." % (site, r.status_code))
+            return {
+                "status": False,
+                "handoff_detail": "The indexer's link gave no torrent (HTTP %s)." % r.status_code,
+                # These say that the indexer refuses for now, which the next link would not change.
+                "dead_link": r.status_code not in (401, 403, 429),
+            }
         with open(filepath, "wb") as f:
-            for chunk in r.iter_content(chunk_size=1024):
+            f.write(first)
+            for chunk in chunks:
                 if chunk:
                     f.write(chunk)
                     f.flush()

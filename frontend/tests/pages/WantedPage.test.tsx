@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
+import { Link, useNavigate } from "react-router-dom";
 import { server } from "../mocks/server";
 import { render, screen } from "../test-utils";
 import WantedPage from "@/pages/WantedPage";
@@ -25,6 +26,7 @@ function renderWantedWithForceResult(result: Record<string, unknown>) {
           finishes_in_hours: 0.1,
           next_pass_at: null,
           new_issue_days: 14,
+          older_search_days: 7,
           search_interval_minutes: 1440,
           next_search_at: null,
           indexers: 2,
@@ -463,5 +465,80 @@ describe("WantedPage", () => {
     await clickBulkSkip(user);
     expect(await screen.findByText("3 issues skipped")).toBeTruthy();
     expect(requests).toHaveLength(2);
+  });
+
+  /** `count()` issues, one shown per page; the filter "saga" finds one. */
+  function serveIssues(count: () => number) {
+    server.use(
+      http.get("/api/wanted", ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        const offset = Number(params.get("offset"));
+        const total = params.get("q") ? 1 : count();
+        return HttpResponse.json({
+          issues: offset < total ? [sagaIssue(`row-${offset}`, "1")] : [],
+          pagination: { total, limit: 50, offset, has_more: false },
+        });
+      }),
+    );
+  }
+
+  it("shows the page before when the last page has no issues any more", async () => {
+    let total = 51;
+    serveIssues(() => total);
+    server.use(
+      http.post("/api/series/issues/bulk-status", () => {
+        total = 50;
+        return HttpResponse.json({
+          results: [{ id: "row-50", success: true }],
+        });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<WantedPage />, {
+      useMemoryRouter: true,
+      route: "/wanted?view=issue",
+    });
+    await user.click(await screen.findByRole("button", { name: /next/i }));
+    await screen.findByText("51–51 of 51");
+    await user.click(
+      (await screen.findAllByRole("checkbox", { name: /select/i }))[1],
+    );
+    await clickBulkSkip(user);
+
+    await screen.findByText("50 missing issues");
+    await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(2));
+    expect(screen.queryByText(/no wanted issues/i)).toBeNull();
+  });
+
+  it("keeps the page that Back returns to while the filter is still the other one's", async () => {
+    serveIssues(() => 90);
+    function Nav() {
+      const navigate = useNavigate();
+      return (
+        <>
+          <Link to="/wanted?view=issue&again=1">Wanted again</Link>
+          <button onClick={() => navigate(-1)}>Back</button>
+        </>
+      );
+    }
+    const user = userEvent.setup();
+    render(
+      <>
+        <Nav />
+        <WantedPage />
+      </>,
+      { useMemoryRouter: true, route: "/wanted?view=issue" },
+    );
+    await user.click(await screen.findByRole("button", { name: "Next page" }));
+    await screen.findByText("51–90 of 90");
+    await user.click(screen.getByText("Wanted again"));
+    await user.type(
+      screen.getByRole("textbox", { name: "Filter wanted issues" }),
+      "saga",
+    );
+    await screen.findByText("1 match");
+
+    await user.click(screen.getByText("Back"));
+    expect(await screen.findByText("51–90 of 90")).toBeTruthy();
   });
 });

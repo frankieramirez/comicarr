@@ -32,6 +32,8 @@ from comicarr.app.metadata import cover_thumbs, image_fetch
 from comicarr.app.metadata import router as metadata_router
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.series import service as series_service
+from comicarr.app.storyarcs import router as storyarcs_router
+from comicarr.app.storyarcs import service as arc_service
 
 
 def _cover(path, size=(640, 984), mode="RGB", fmt="JPEG", **save):
@@ -58,6 +60,17 @@ def client(cache):
     with TestClient(app) as client:
         yield client
     image_fetch.forget_failures()
+
+
+@pytest.fixture
+def arc_pictures(client, cache, monkeypatch):
+    """The folder of the story arc pictures, with their route added to the client."""
+    client.app.include_router(storyarcs_router.router)
+    config = SimpleNamespace(CACHE_DIR=str(cache))
+    monkeypatch.setattr(arc_service.runtime, "current", lambda: SimpleNamespace(config=config))
+    folder = cache / "storyarcs"
+    folder.mkdir()
+    return folder
 
 
 @pytest.fixture
@@ -124,6 +137,40 @@ def test_an_unchanged_cover_is_not_sent_again(client, cache, url):
 
     assert (again.status_code, again.content) == (304, b"")
     assert again.headers["etag"] == first.headers["etag"]
+
+
+def test_a_story_arc_picture_has_small_copies_and_is_not_sent_again(client, arc_pictures, renders):
+    source = _cover(arc_pictures / "7-banner.jpg")
+    url = "/api/storyarcs/images/7"
+
+    full, small = client.get(url), client.get(url + "?w=120")
+
+    assert full.content == open(source, "rb").read()
+    with Image.open(BytesIO(small.content)) as img:
+        assert img.width == 120
+    for address, answer in ((url, full), (url + "?w=120", small)):
+        again = client.get(address, headers={"If-None-Match": answer.headers["etag"]})
+        assert (again.status_code, again.content) == (304, b"")
+    assert renders == [120]
+
+
+def test_a_story_arc_picture_that_is_missing_or_broken(client, arc_pictures):
+    assert client.get("/api/storyarcs/images/7?w=120").status_code == 404
+    assert client.get("/api/storyarcs/images/x?w=120").status_code == 404
+    (arc_pictures / "7-banner.jpg").write_bytes(b"not a picture")
+    assert client.get("/api/storyarcs/images/7?w=120").content == b"not a picture"
+
+
+def test_a_story_arc_picture_replaced_by_a_refresh_is_shown(client, arc_pictures):
+    source = _cover(arc_pictures / "7-banner.jpg")
+    before = client.get("/api/storyarcs/images/7?w=120")
+    Image.new("RGB", (640, 984), "red").save(source, "JPEG")
+
+    after = client.get("/api/storyarcs/images/7?w=120", headers={"If-None-Match": before.headers["etag"]})
+
+    with Image.open(BytesIO(after.content)) as img:
+        assert img.width == 120
+        assert img.getpixel((60, 90))[0] > 200
 
 
 def _truncate(path):
@@ -246,11 +293,11 @@ def provider(monkeypatch):
     """A fake image host: ``provider.answer`` is called for each request."""
     fake = SimpleNamespace(calls=[], answer=None)
 
-    def get(url, **_kwargs):
+    def get(_session, url, **_kwargs):
         fake.calls.append(url)
         return fake.answer(url)
 
-    monkeypatch.setattr(image_fetch.requests, "get", get)
+    monkeypatch.setattr(image_fetch.requests.Session, "get", get)
     return fake
 
 

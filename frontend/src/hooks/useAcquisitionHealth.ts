@@ -41,6 +41,8 @@ export interface AcquisitionRouteHealth {
   client_ready?: boolean;
   /** null: Comicarr cannot see the client's folder, so it cannot tell. */
   path_ready?: boolean | null;
+  /** False when nothing would import what this route finishes; null when that is not known. */
+  imports_finished?: boolean | null;
   downstream_ready?: boolean;
   restart_safe?: boolean;
   ready?: boolean;

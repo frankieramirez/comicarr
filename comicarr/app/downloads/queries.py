@@ -182,6 +182,18 @@ def claim_downloading_ddl(item_id, status):
     return result.rowcount == 1
 
 
+def drop_queued_ddl(item_id):
+    """Take one waiting row out of the durable outbox after a person stopped its download."""
+
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            update(t_ddl_info)
+            .where(t_ddl_info.c.ID == str(item_id))
+            .where(t_ddl_info.c.status == "Queued")
+            .values(status="Failed")
+        )
+
+
 def claim_failed_ddl_retry(item_id):
     """Atomically move one terminal failure into the durable outbox."""
 

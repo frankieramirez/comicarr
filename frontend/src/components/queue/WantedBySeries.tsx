@@ -20,6 +20,7 @@ import {
   useWantedSeries,
   type WantedSeriesParams,
 } from "@/hooks/useQueue";
+import { useHistoryScroll, useHistoryState } from "@/hooks/useHistoryPlace";
 import { useUnqueueIssue } from "@/hooks/useSeries";
 import { getErrorMessage } from "@/lib/api";
 import {
@@ -199,7 +200,7 @@ function SeriesRow({
   series: WantedSeries;
   searchPaused: string | null;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useHistoryState(`open ${series.comicid}`, false);
   return (
     <li data-testid="wanted-series-row">
       <div className="grid grid-cols-[20px_32px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-b border-border-subtle py-2 pe-2 md:py-1.5 md:grid-cols-[20px_24px_minmax(0,1fr)_70px_200px_150px_110px]">
@@ -271,10 +272,19 @@ export default function WantedBySeries({
   onTotals?: (totals: { issues: number; series: number }) => void;
 }) {
   const { blockers, pausedReason } = useSearchBlockers();
-  const [state, setState] = useState<WantedSeriesParams["state"]>("all");
-  const [kind, setKind] = useState<WantedSeriesParams["kind"]>("all");
-  const [sort, setSort] = useState<WantedSeriesParams["sort"]>("problems");
-  const [offset, setOffset] = useState(0);
+  const [state, setState] = useHistoryState<WantedSeriesParams["state"]>(
+    "state",
+    "all",
+  );
+  const [kind, setKind] = useHistoryState<WantedSeriesParams["kind"]>(
+    "kind",
+    "all",
+  );
+  const [sort, setSort] = useHistoryState<WantedSeriesParams["sort"]>(
+    "sort",
+    "problems",
+  );
+  const [offset, setOffset] = useHistoryState("offset", 0);
   const [searched, setSearched] = useState(search);
   if (searched !== search) {
     setSearched(search);
@@ -290,8 +300,14 @@ export default function WantedBySeries({
   });
 
   const data = query.data;
+  const keepScroll = useHistoryScroll("list", !query.isPending);
   const counts = data?.counts;
   const pagination = data?.pagination;
+  // Back can return to a page whose series are no longer wanted.
+  if (pagination && offset > 0 && offset >= pagination.total) {
+    const pages = Math.ceil(pagination.total / PAGE_SIZE);
+    setOffset(Math.max(0, pages - 1) * PAGE_SIZE);
+  }
   const allIssues = state === "all" ? data?.counts.all : undefined;
   const allSeries = state === "all" ? data?.pagination.total : undefined;
   useEffect(() => {
@@ -360,7 +376,10 @@ export default function WantedBySeries({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 md:px-8">
+      <div
+        ref={keepScroll}
+        className="min-h-0 flex-1 overflow-y-auto px-4 md:px-8"
+      >
         <div className="grid grid-cols-[20px_24px_minmax(0,1fr)_70px_200px_150px_110px] gap-x-3 border-b border-border-subtle pb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground max-md:hidden">
           <span className="col-span-3">
             <Trans>Series</Trans>

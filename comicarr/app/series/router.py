@@ -829,15 +829,18 @@ def comic_scan_confirm(
 
     selected_ids = request_body.get("selected_ids", [])
     scan_id = request_body.get("scan_id")
+    chosen_folders = request_body.get("chosen_folders") or {}
 
     if not isinstance(selected_ids, list) or not all(isinstance(i, str) for i in selected_ids):
         return JSONResponse(status_code=400, content={"detail": "selected_ids must be a list of strings"})
     if not selected_ids:
         return JSONResponse(status_code=400, content={"detail": "No series selected"})
+    if not isinstance(chosen_folders, dict) or not all(isinstance(folder, str) for folder in chosen_folders.values()):
+        return JSONResponse(status_code=400, content={"detail": "chosen_folders must be an object of strings"})
     if not scan_id or not isinstance(scan_id, str):
         return JSONResponse(status_code=400, content={"detail": "Missing or invalid scan_id"})
 
-    result = series_service.comic_scan_confirm(ctx, selected_ids, scan_id)
+    result = series_service.comic_scan_confirm(ctx, selected_ids, scan_id, chosen_folders)
     if not result["success"]:
         status = 409 if result.get("stale") else 400
         return JSONResponse(status_code=status, content={"detail": result.get("error")})

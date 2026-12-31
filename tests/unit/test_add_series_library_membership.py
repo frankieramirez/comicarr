@@ -65,7 +65,7 @@ def test_search_marks_only_matching_comicvine_id_as_added(monkeypatch):
         for comic_id in comic_ids
     )
     response = parseString(
-        f"<response><number_of_total_results>5</number_of_total_results><results>{volumes}</results></response>"
+        f"<response><status_code>1</status_code><number_of_total_results>5</number_of_total_results><results>{volumes}</results></response>"
     )
     config = SimpleNamespace(USE_METRON_SEARCH=False, COMICVINE_API="test-key", CV_SKIP_IMPRINT_VALIDATION=True)
     monkeypatch.setattr(runtime.current(), "config", config)

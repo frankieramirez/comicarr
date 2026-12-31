@@ -22,10 +22,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from comicarr.app import attention
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
 from comicarr.app.core import db, runtime
-from comicarr.app.core.tables import metadata
-from comicarr.app.downloads import client_state, folder_watch, journal
+from comicarr.app.core.tables import activity_events, metadata
+from comicarr.app.downloads import client_state, folder_watch, journal, recovery
 from comicarr.app.downloads.torrent.clients import deluge, qbittorrent, transmission
 from tests.fakes import pipeline
 from tests.fakes.nzbget import OUTCOMES, FakeNzbget
@@ -276,6 +277,215 @@ def test_a_client_that_restarts_is_asked_again(evening, sab):
     assert 100 < evening.play()[0] <= 60 + 6 * MINUTE + 30
 
 
+# --- a download the client gave up on -----------------------------------------
+
+
+def _needs_you():
+    """What Needs you shows: the reason and the buttons of each download."""
+    groups = attention.read().groups
+    return [(group.base_reason, member.available_actions) for group in groups for member in group.members]
+
+
+TOLD = [("download_failed_no_auto_handling", ("retry", "stop_wanting"))]
+
+
+def _until(evening, condition):
+    """Play on, and return after how many seconds ``condition`` was first true."""
+    seen = []
+    wait = evening.wait
+
+    def watch(seconds):
+        ended = wait(seconds)
+        if not seen and condition():
+            seen.append(evening.now - evening.started)
+        return ended
+
+    evening.wait = watch
+    evening.play()
+    return seen[0] if seen else None
+
+
+def test_a_download_that_failed_in_sabnzbd_goes_to_needs_you_once(evening, sab):
+    evening.at(60, sab.set, "Failed")
+
+    assert 60 < _until(evening, _needs_you) <= 60 + 45
+
+    assert _needs_you() == TOLD
+    assert len(db.select_all(activity_events.select().where(activity_events.c.status == "failed"))) == 1
+    # Nothing was changed at SABnzbd, so that it can still be retried there.
+    assert {call["mode"] for call in sab.calls} == {"history"} and "nzo_1" in sab.jobs
+    assert not [call for call in sab.calls if call.get("name")]
+    assert len(sab.calls) <= 9
+
+
+@pytest.mark.parametrize("how", ["health", "unpack", "par", "scan"])
+def test_a_download_that_failed_in_nzbget_goes_to_needs_you(evening, nzbget, how):
+    evening.at(60, nzbget.set, OUTCOMES[how])
+
+    assert 60 < _until(evening, _needs_you) <= 60 + 45
+
+    assert _needs_you() == TOLD
+
+
+@pytest.mark.parametrize("folder", [{"CHECK_FOLDER": None}, {"DOWNLOAD_SCAN_INTERVAL": 60}])
+def test_a_failure_is_told_without_the_folder_monitor_too(evening, sab, folder):
+    vars(runtime.current().config).update(folder)
+    evening.at(60, sab.set, "Failed")
+
+    evening.play()
+
+    assert _needs_you() == TOLD
+    assert evening.listings == []
+
+
+def test_an_answer_that_is_wrong_once_is_not_believed(evening, sab):
+    evening.at(60, sab.set, "Failed")
+    handle, failed = sab.handle, []
+
+    def once(*args, **kwargs):
+        answer = handle(*args, **kwargs)
+        if sab.jobs["nzo_1"]["state"] == "Failed":
+            failed.append(evening.now)
+            evening.write("Saga/Saga 001.cbz")
+            sab.set("Completed")
+        return answer
+
+    sab.handle = once
+
+    assert evening.play(10)
+    assert len(failed) == 1
+    assert _needs_you() == []
+
+
+def test_a_job_that_sabnzbd_still_works_on_has_not_failed_yet(evening, sab):
+    evening.at(60, sab.jobs["nzo_1"].update, {"state": "Failed", "extra": {"loaded": True}})
+    evening.at(600, sab.jobs["nzo_1"].update, {"state": "Completed", "extra": {}})
+
+    evening.play()
+
+    assert _needs_you() == []
+
+
+def test_a_good_file_whose_script_failed_is_left_to_the_folder_monitor(evening, sab):
+    evening.at(60, sab.fail_on_script, "nzo_1", "/config/Downloads/complete/Saga", "tidy.sh")
+
+    evening.play()
+
+    assert _needs_you() == []
+
+
+def test_a_job_retried_before_it_was_believed_is_not_told(evening, sab):
+    """SABnzbd gives it a new id and forgets the old one, as it does when its history is cleared."""
+    handle = sab.handle
+
+    def retried(*args, **kwargs):
+        answer = handle(*args, **kwargs)
+        if sab.jobs.get("nzo_1", {}).get("state") == "Failed":
+            sab.jobs.clear()
+        return answer
+
+    sab.handle = retried
+    evening.at(60, sab.set, "Failed")
+
+    evening.play()
+
+    assert _needs_you() == []
+
+
+def test_a_client_that_is_down_says_nothing_until_it_is_back(evening, sab):
+    evening.at(60, sab.set, "Failed")
+    evening.at(50, setattr, sab, "reachable", False)
+    evening.at(300, setattr, sab, "reachable", True)
+
+    assert 300 < _until(evening, _needs_you) <= 300 + 6 * MINUTE + 45
+
+
+def test_failed_download_handling_keeps_the_download(evening, sab):
+    """A restart hands it to the handler, which searches again. A closed row would end that."""
+    runtime.current().config.FAILED_DOWNLOAD_HANDLING = True
+    evening.at(60, sab.set, "Failed")
+
+    evening.play()
+
+    assert _needs_you() == []
+    assert journal.read_one("1|sabnzbd")["stage"] == journal.SNATCHED
+
+
+@pytest.mark.parametrize("meanwhile", ["stopped", "sent again"])
+def test_a_late_answer_does_not_touch_what_happened_since(evening, sab, meanwhile):
+    """The answer is about the job it was asked about. The row can be another one by now."""
+    handle, answers = sab.handle, []
+
+    def slow(*args, **kwargs):
+        answer = handle(*args, **kwargs)
+        answers.append(sab.jobs["nzo_1"]["state"])
+        if answers.count("Failed") == 2:
+            journal.record_transition("1|sabnzbd", journal.CANCELLED)
+            if meanwhile == "sent again":
+                journal.record_transition("1|sabnzbd", journal.RESERVED, issueid="1")
+                sab.grab("nzo_2")
+        return answer
+
+    sab.handle = slow
+    evening.at(60, sab.set, "Failed")
+
+    evening.play()
+
+    stage = journal.CANCELLED if meanwhile == "stopped" else journal.SNATCHED
+    assert journal.read_one("1|sabnzbd")["stage"] == stage
+    assert _needs_you() == []
+
+
+def test_nothing_is_recorded_while_maintenance_has_the_downloads(evening, sab, monkeypatch):
+    ctx = runtime.current()
+    monkeypatch.setattr(ctx, "acquisition_workers_blocked", True)
+    evening.at(60, sab.set, "Failed")
+    evening.at(900, setattr, ctx, "acquisition_workers_blocked", False)
+
+    assert 900 < _until(evening, _needs_you) <= 900 + 90
+
+
+def test_a_database_that_is_busy_does_not_end_the_watch(evening, sab, monkeypatch):
+    def locked(*_args):
+        raise RuntimeError("locked")
+
+    monkeypatch.setattr(recovery, "terminalize_failed_completion", locked)
+    sab.grab("nzo_2", "2")
+    evening.at(60, sab.set, "Failed")
+    evening.at(300, evening.write, "Saga/Saga 002.cbz")
+    evening.at(300, sab.set, "Completed", "nzo_2")
+
+    assert evening.play()
+
+
+def test_old_failures_are_not_brought_up(evening, sab):
+    """Before this, each of these waited for a restart. The first start does those, as every start did."""
+    for number in range(2, 302):
+        sab.grab("nzo_%d" % number, str(number))
+        sab.set("Failed", "nzo_%d" % number)
+    old = (datetime.datetime.now() - datetime.timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S")
+    with db.get_engine().begin() as conn:
+        table = journal.pipeline_journal
+        conn.execute(table.update().where(table.c.release_key != "1|sabnzbd").values(updated_date=old))
+    evening.at(60, sab.set, "Failed")
+
+    evening.play()
+
+    assert _needs_you() == TOLD
+    assert {call["nzo_ids"] for call in sab.calls} == {"nzo_1"}
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_the_setting_to_remove_failed_jobs_from_sabnzbd_is_followed(evening, sab, remove):
+    runtime.current().config.SAB_REMOVE_FAILED = remove
+    evening.at(60, sab.set, "Failed")
+
+    evening.play()
+
+    assert _needs_you() == TOLD
+    assert ("nzo_1" in sab.jobs) is not remove
+
+
 # --- torrent clients ----------------------------------------------------------
 
 
@@ -308,7 +518,7 @@ class _Transmission:
         return self.conn
 
     def list_progress(self, _hashes):
-        return [SimpleNamespace(hashString=HASH, progress=self.progress)]
+        return [SimpleNamespace(hashString=HASH, progress=self.progress, status="downloading", error=0)]
 
     def finish(self):
         self.progress = 100.0
@@ -325,7 +535,7 @@ class _Deluge:
     def call(self, method, *_args):
         if method == "core.get_enabled_plugins":
             return ["Label", "Execute"] if self.script else ["Label"]
-        return {"state": self.state, "is_finished": self.finished}
+        return {"state": self.state, "is_finished": self.finished, "progress": 100.0 if self.finished else 40.0}
 
     def move(self):
         self.finished, self.state = True, "Moving"

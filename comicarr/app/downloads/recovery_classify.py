@@ -724,6 +724,8 @@ def classify_details(row, probes=None, payload=None, keep_history=False):
         "nzo_id": nzo_id,
         "raw_state": raw_state,
     }
+    if isinstance(raw, dict):
+        details.update({key: raw[key] for key in ("client_gave_up", "fail_cause") if raw.get(key)})
 
     if raw_state == "still":
         logger.fdebug("[RECOVERY-CLASSIFY] %s -> still (in client)" % rkey)

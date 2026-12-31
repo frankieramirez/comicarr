@@ -1707,6 +1707,12 @@ class Config(object):
 
         self.ENABLE_PUBLIC = False
 
+        if self.ENABLE_DDL is True and not (self.ENABLE_GETCOMICS or self.ENABLE_EXTERNAL_SERVER):
+            # Settings has one switch for direct downloads. Without a source that switch does nothing.
+            self.ENABLE_GETCOMICS = True
+            config.set("DDL", "enable_getcomics", str(self.ENABLE_GETCOMICS))
+            logger.info("[CONFIG] Direct downloads are on and had no source, so GetComics is on now too.")
+
         if self.GIT_TOKEN:
             self._normalize_git_token_auth()
 

@@ -1,4 +1,4 @@
-import { ph, plural, t } from "@lingui/core/macro";
+import { plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { Gauge, Search } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -22,10 +22,11 @@ function everyLabel(minutes: number): string {
 /**
  * "Auto-search is checking the backlog at 612 an hour" (v2 Wanted design).
  *
- * Older Wanted issues are matched against the indexers' new-release feeds by
- * the RSS watchlist pass, a batch at a time, newest release first; issues
- * added recently also get a full indexer search on the search interval. The
- * numbers come from the pass's own progress, never a guess.
+ * With RSS on, Wanted issues are matched against the indexers' new-release
+ * feeds by the RSS watchlist pass, a batch at a time, newest release first;
+ * its numbers come from its own progress, never a guess. Issues added recently
+ * also get a full indexer search on the search interval, and older ones take
+ * turns for one.
  */
 export default function WantedPacingBanner({
   pacing,
@@ -59,8 +60,11 @@ export default function WantedPacingBanner({
     title = t`Every Wanted issue has been checked against new releases`;
     detail = t`The next round starts when the feeds bring something new. ${fresh}`;
   } else {
-    title = t`Backlog checks are off`;
-    detail = t`Only issues added in the last ${ph({ new_issue_days: pacing.new_issue_days })} days are searched automatically. Turn on RSS in Search settings to work through the rest.`;
+    title = t`Checks against new releases are off`;
+    detail = plural(pacing.older_search_days, {
+      one: `Issues added in the last ${days} days get a full search ${every}. Older ones take turns, each about once a day. Turn on RSS in Search settings to also check all of them against new releases.`,
+      other: `Issues added in the last ${days} days get a full search ${every}. Older ones take turns, each about every # days. Turn on RSS in Search settings to also check all of them against new releases.`,
+    });
   }
 
   const share = pacing.total > 0 ? pacing.checked / pacing.total : 0;

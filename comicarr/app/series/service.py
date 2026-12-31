@@ -16,10 +16,10 @@ Module-level functions (not classes) — matches existing codebase style.
 import datetime
 import json
 import os
+import queue
 import re
 import shutil
 import threading
-from collections.abc import Mapping
 
 import sqlalchemy
 
@@ -46,6 +46,8 @@ from comicarr.app.series import queries as series_queries
 
 _COMIC_SCAN_START_LOCK = threading.Lock()
 _MANGA_SCAN_START_LOCK = threading.Lock()
+# How long "Scan now" waits to hear how many files are still arriving.
+_INBOX_LISTING_SECONDS = 2
 
 _DISPLAY_BY_FULFILLMENT = {
     Fulfillment.RESERVED: "Reserved",
@@ -813,30 +815,10 @@ def resume_comic(ctx, comic_id):
     return {"success": True}
 
 
-def _refresh_queue_contains(comic_id):
-    refresh_queue = runtime.current().refresh_queue
-    mutex = getattr(refresh_queue, "mutex", None)
-    if mutex is not None:
-        with mutex:
-            pending = list(refresh_queue.queue)
-    else:
-        pending = list(getattr(refresh_queue, "queue", ()))
-
-    expected = str(comic_id)
-    for item in pending:
-        if isinstance(item, Mapping):
-            values = {str(key).lower(): value for key, value in item.items()}
-            if str(values.get("comicid")) == expected:
-                return True
-        elif str(item) == expected:
-            return True
-    return False
-
-
 def refresh_comic(ctx, comic_id):
     """Refresh comic metadata in the background."""
     from comicarr.app.series import add as series_add
-    from comicarr.app.series import add_workers
+    from comicarr.app.series import add_workers, watchlist_refresh
 
     id_list = [cid.strip() for cid in comic_id.split(",") if cid.strip()]
 
@@ -851,7 +833,7 @@ def refresh_comic(ctx, comic_id):
         chkdb = series_queries.get_comic_for_refresh(cid)
         if not chkdb:
             notfound.append({"comicid": cid})
-        elif _refresh_queue_contains(cid) or add_workers.is_being_added(cid):
+        elif watchlist_refresh.refresh_is_queued(cid) or add_workers.is_being_added(cid):
             already_added.append({"comicid": cid, "comicname": chkdb["ComicName"]})
         else:
             watch.append(
@@ -865,13 +847,16 @@ def refresh_comic(ctx, comic_id):
     if notfound:
         return {"success": False, "error": "Unable to locate IDs for Refreshing: %s" % notfound}
 
+    asked_for = [series["comicid"] for series in already_added + watch]
     if not watch:
         if already_added:
+            add_workers.refresh_sooner(asked_for)
             return {"success": True, "message": "Already queued for refresh"}
         return {"success": False, "error": "No comics to refresh"}
 
     try:
         series_add.refresh_series(watch)
+        add_workers.refresh_sooner(asked_for)
     except Exception as e:
         logger.warn("[SERIES-REFRESH] Unable to refresh: %s" % e)
         return {"success": False, "error": "Unable to refresh: %s" % str(e)}
@@ -1491,7 +1476,12 @@ def delete_import(ctx, imp_ids):
 
 
 def refresh_import(ctx):
-    """Trigger an import inbox scan in the background."""
+    """Trigger an import inbox scan in the background.
+
+    ``arriving`` in the answer is the number of files the scan leaves alone
+    because they are still being copied; 0 also when a slow folder takes too
+    long to tell.
+    """
     from comicarr.app.imports import importinbox
 
     import_dir = getattr(runtime.current().config, "IMPORT_DIR", None) if runtime.current().config else None
@@ -1500,12 +1490,24 @@ def refresh_import(ctx):
 
     try:
         logger.info("[IMPORT-INBOX] Starting import inbox scan for: %s" % import_dir)
-        start_background_thread(
-            importinbox.inboxScan,
-            name="API-InboxScan",
-            registry=ctx.background_workers,
-        )
-        return {"success": True, "message": "Import inbox scan started for: %s" % import_dir}
+        arriving = queue.SimpleQueue()
+
+        def scan():
+            try:
+                importinbox.inboxScan(tell_arriving=arriving.put)
+            finally:
+                arriving.put(0)
+
+        start_background_thread(scan, name="API-InboxScan", registry=ctx.background_workers)
+        try:
+            still_arriving = arriving.get(timeout=_INBOX_LISTING_SECONDS)
+        except queue.Empty:
+            still_arriving = 0
+        return {
+            "success": True,
+            "message": "Import inbox scan started for: %s" % import_dir,
+            "arriving": still_arriving,
+        }
     except Exception as e:
         logger.error("[IMPORT-INBOX] Error: %s" % e)
         return {"success": False, "error": "Failed to start import scan: %s" % str(e)}
@@ -1582,7 +1584,7 @@ def comic_library_scan(ctx):
     )
 
 
-def comic_scan_confirm(ctx, selected_ids, scan_id):
+def comic_scan_confirm(ctx, selected_ids, scan_id, chosen_folders=None):
     """Confirm and import selected comic series from scan results."""
     from comicarr.app.series import comicsync
 
@@ -1592,7 +1594,7 @@ def comic_scan_confirm(ctx, selected_ids, scan_id):
     if not scan_id:
         return {"success": False, "error": "Missing scan_id"}
 
-    return comicsync.import_selected_series(selected_ids, scan_id)
+    return comicsync.import_selected_series(selected_ids, scan_id, chosen_folders)
 
 
 def ComicSort(comicorder=None, sequence=None, imported=None):

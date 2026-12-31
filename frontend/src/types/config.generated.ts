@@ -20,6 +20,7 @@ export interface ReadableConfig {
   zero_level?: boolean;
   zero_level_n?: string;
   lowercase_filenames?: boolean;
+  retry_failed_downloads?: boolean;
   preferred_quality?: number;
   use_minsize?: boolean;
   minsize?: string;
@@ -194,6 +195,7 @@ export interface WritableConfig {
   zero_level?: boolean;
   zero_level_n?: string;
   lowercase_filenames?: boolean;
+  retry_failed_downloads?: boolean;
   preferred_quality?: number;
   use_minsize?: boolean;
   minsize?: string;

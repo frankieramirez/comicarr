@@ -9,6 +9,7 @@
 
 """Wanted pacing: how far the RSS watchlist pass is, and when series come up."""
 
+import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -91,6 +92,29 @@ def test_pacing_waits_for_the_feed_once_everything_is_checked(pacing_db):
     assert summary["state"] == "waiting_for_feed"
     assert summary["finishes_in_hours"] is None
     assert eta == {}
+
+
+def test_pacing_says_how_often_older_issues_are_searched(pacing_db):
+    today = datetime.date.today()
+    rows = [
+        {"IssueID": str(n), "ComicID": "c", "DateAdded": str(today - datetime.timedelta(days=age))}
+        for n, age in enumerate([1] * 5 + [15] * 1400)
+    ]
+    config = SimpleNamespace(ENABLE_RSS=False)
+    # 1,400 older issues at 100 a day.
+    assert wanted_pacing.pacing(rows, config=config, now=NOW)[0]["older_search_days"] == 14
+    assert wanted_pacing.pacing(rows[:7], config=config, now=NOW)[0]["older_search_days"] == 2
+
+
+def test_pacing_does_not_count_an_issue_that_has_just_come_out_as_an_older_one(pacing_db):
+    today = datetime.date.today()
+    row = {"ComicID": "c", "DateAdded": str(today - datetime.timedelta(days=60)), "ReleaseDate": str(today)}
+    rows = [{**row, "IssueID": str(n)} for n in range(1400)]
+    summary = wanted_pacing.pacing(rows, config=SimpleNamespace(ENABLE_RSS=False), now=NOW)[0]
+    assert (
+        summary["older_search_days"]
+        == wanted_pacing.pacing([], config=SimpleNamespace(ENABLE_RSS=False), now=NOW)[0]["older_search_days"]
+    )
 
 
 def test_pacing_is_off_without_rss(pacing_db):

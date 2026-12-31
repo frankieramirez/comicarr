@@ -3,7 +3,9 @@ Global pytest fixtures and configuration for Comicarr tests.
 """
 
 import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -59,6 +61,16 @@ def frozen_time():
 # =============================================================================
 
 
+@pytest.fixture(autouse=True)
+def _no_folder_watch_left_over(monkeypatch):
+    """Start each test without the folder watch that an earlier test's startup left on the shared context.
+
+    The next grab would start its thread, which asks the fake download client
+    while the test counts how often the client is asked.
+    """
+    monkeypatch.setattr(runtime.current(), "folder_watch", None)
+
+
 @pytest.fixture
 def capture_logs(caplog):
     """
@@ -95,6 +107,24 @@ def capture_logs(caplog):
         comicarr_logger.propagate = prev_propagate
         comicarr_logger.setLevel(prev_level)
         runtime.current().log_level = prev_log_level
+
+
+@pytest.fixture
+def files_have_settled(monkeypatch):
+    """The import inbox scan takes the files a test has just written, as if they landed an hour ago."""
+    from comicarr.app.imports import arriving
+
+    monkeypatch.setattr(arriving, "time", SimpleNamespace(time=lambda: time.time() + 3600, monotonic=time.monotonic))
+    # The comics of these tests are a few bytes without an end.
+    monkeypatch.setattr(arriving, "UNFINISHED_SECONDS", 0)
+
+
+@pytest.fixture(autouse=True)
+def _no_inbox_watch(monkeypatch):
+    """A test that runs the startup must not leave a thread behind that looks at later tests' folders."""
+    from comicarr.app.imports import inbox_watch
+
+    monkeypatch.setattr(inbox_watch, "watch", lambda: None)
 
 
 def placement_result(destination="", *, outcome=None, effective_mode="move", purpose=None, already=False):

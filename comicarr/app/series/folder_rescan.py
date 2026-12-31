@@ -26,6 +26,7 @@ from comicarr.app.common import series_kind
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues
 from comicarr.app.library import directories, filechecker, filers
+from comicarr.app.series.bare_files import bare_files
 
 
 def _status(table):
@@ -243,6 +244,15 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
     if comiccnt and not fcb:
         logger.warn(module + " No files could be parsed. Skipping reconciliation.")
         return
+    if archive is None and booktype == "Print":
+        fcb += bare_files(
+            rescan,
+            roster,
+            annscan,
+            tval.failed_files,
+            fcb,
+            lambda location: has_verified_library_file(rescan["ComicLocation"], location, retained),
+        )
 
     havefiles = 0
     if runtime.current().config.ANNUALS_ON:
@@ -385,7 +395,7 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
                 int_iss = configured.issuedigits(reiss["Issue_Number"])
                 issyear = (reiss["IssueDate"] or "")[:4]
 
-                if int(fcdigit) == int_iss:
+                if int(fcdigit) == int_iss and configured.same_words(fcdigit, temploc, reiss["Issue_Number"]):
                     logger.fdebug(
                         module
                         + " ["
@@ -759,10 +769,12 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
     # Reconcile each table once. The series ID is independent of the number
     # of matches, and a file matched anywhere in this scan is never missing.
     retainedfiles = 0
+    # A file this scan gave to one issue is no longer that of another.
+    claimed = {row["Location"] for row in (*d_issues, *d_annuals)}
     if not pause_status:
         for table, matches in ((issues, d_issues), (annuals, d_annuals)):
             matched_ids = {row["IssueID"] for row in matches}
-            stmt = select(table.c.IssueID, table.c.Location).where(
+            stmt = select(table.c.IssueID, table.c.Location, table.c.Issue_Number).where(
                 table.c.ComicID == ComicID, _status(table) == "Downloaded"
             )
             if table is annuals:
@@ -771,7 +783,10 @@ def force_rescan(ComicID, archive=None, module=None, recheck=False):
             for row in db.select_all(stmt):
                 if row["IssueID"] in matched_ids:
                     continue
-                if retained and has_verified_library_file(None, row["Location"], retained):
+                # A file on record that is still there is not missing. An import may have placed it after
+                # the folder was read, or its name does not say its issue: a grab is filed as it came.
+                location = row["Location"]
+                if location not in claimed and has_verified_library_file(rescan["ComicLocation"], location, retained):
                     retainedfiles += 1
                     continue
                 missing.append({"IssueID": row["IssueID"], "Status": "Archived"})

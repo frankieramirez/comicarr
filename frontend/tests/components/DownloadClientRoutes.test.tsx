@@ -40,3 +40,25 @@ describe("category per library folder", () => {
     expect(saved).toBe("/library/comics and manga | comics");
   });
 });
+
+describe("failed downloads", () => {
+  it("lets a person switch the search for another release off", async () => {
+    const changes: unknown[] = [];
+    const user = userEvent.setup();
+    render(
+      <DownloadClientsTab
+        config={{} as never}
+        formData={{ retry_failed_downloads: true } as never}
+        onChange={(key, value) => changes.push([key, value])}
+      />,
+    );
+
+    const toggle = screen.getByRole("checkbox", {
+      name: /another release when a Usenet download fails/i,
+    });
+    expect((toggle as HTMLInputElement).checked).toBe(true);
+    await user.click(toggle);
+
+    expect(changes).toEqual([["retry_failed_downloads", false]]);
+  });
+});

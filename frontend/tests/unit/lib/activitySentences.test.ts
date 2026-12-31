@@ -59,9 +59,9 @@ describe("reasonPhrase", () => {
   it.each([
     ["submission_rejected", "the downloader rejected the submission", "extra"],
     [
-      "route_not_restart_safe:rtorrent",
-      "this route can't resume after a restart",
-      "rtorrent · extra",
+      "route_not_restart_safe:watchdir",
+      "sent to a watch folder, where Comicarr can't follow it",
+      "watchdir · extra",
     ],
     [
       "ddl-worker-rejected",

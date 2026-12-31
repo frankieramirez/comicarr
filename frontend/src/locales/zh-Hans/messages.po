@@ -154,11 +154,12 @@ msgstr "{0, plural, other {阅读顺序中 # 期}}"
 msgid "{0, plural, one {# issue is excluded from this run.} other {# issues are excluded from this run.}}"
 msgstr "{0, plural, other {本次运行排除了 # 期。}}"
 
+#. placeholder {0}: Number(choice.issues) || 0
 #. placeholder {0}: Number(result.count_of_issues)
 #. placeholder {0}: candidate.issues
-#. placeholder {0}: data.issues.length
 #: src/components/ai/ChatActionCard.tsx
 #: src/components/discover/RecommendationCard.tsx
+#: src/components/import/LibraryScanResults.tsx
 #: src/components/import/MatchModal.tsx
 #: src/components/storyarcs/ArcMissingSeries.tsx
 #: src/components/storyarcs/ArcSearchResultCard.tsx
@@ -301,6 +302,11 @@ msgstr "{0, plural, other {已导入 # 个文件}}"
 msgid "{0, plural, one {Issues added in the last {days} days also get a full search on your indexer {every}.} other {Issues added in the last {days} days also get a full search on your # indexers {every}.}}"
 msgstr "{0, plural, other {最近 {days} 天内添加的期刊还会{every}在你的 # 个索引器上进行完整搜索。}}"
 
+#. placeholder {0}: pacing.older_search_days
+#: src/components/queue/WantedPacingBanner.tsx
+msgid "{0, plural, one {Issues added in the last {days} days get a full search {every}. Older ones take turns, each about once a day. Turn on RSS in Search settings to also check all of them against new releases.} other {Issues added in the last {days} days get a full search {every}. Older ones take turns, each about every # days. Turn on RSS in Search settings to also check all of them against new releases.}}"
+msgstr "{0, plural, other {最近 {days} 天内添加的期刊会{every}进行完整搜索。较早的期刊轮流搜索，每本大约每 # 天一次。在搜索设置中开启 RSS，即可同时对照新发布内容检查所有期刊。}}"
+
 #. placeholder {0}: s.librarySeries
 #: src/lib/activityStatus.ts
 msgid "{0, plural, one {library: # series} other {library: # series}}"
@@ -387,6 +393,10 @@ msgstr "{added, plural, other {已添加故事线 {label} — # 期}}"
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "{age} oldest"
 msgstr "最久 {age}"
+
+#: src/lib/inboxScan.ts
+msgid "{arriving, plural, one {Import inbox scan started. # file is still being copied and waits for a later scan.} other {Import inbox scan started. # files are still being copied and wait for a later scan.}}"
+msgstr "{arriving, plural, other {导入收件箱扫描已开始。# 个文件仍在复制中，将等待下一次扫描。}}"
 
 #: src/lib/healthBand.ts
 msgid "{blocked, plural, one {# indexer unreachable} other {# indexers unreachable}}"
@@ -634,6 +644,18 @@ msgstr "{done}/{total} 个提供方已完成"
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "{done} of {total} providers complete · {provider}"
 msgstr "{done}/{total} 个提供方已完成 · {provider}"
+
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "{done} of {total} searches done"
+msgstr "已完成 {done}/{total} 次搜索"
+
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "{done} of {total} searches done · asking {provider}"
+msgstr "已完成 {done}/{total} 次搜索 · 正在查询 {provider}"
+
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "{done} searches done · {candidate_count} candidates"
+msgstr "已完成 {done} 次搜索 · {candidate_count} 个候选"
 
 #: src/lib/healthRows.ts
 #: src/lib/releaseState.ts
@@ -2115,10 +2137,6 @@ msgstr "后台任务和连接，以及各自是否正常工作"
 msgid "Backlog checked this round"
 msgstr "本轮已检查积压"
 
-#: src/components/queue/WantedPacingBanner.tsx
-msgid "Backlog checks are off"
-msgstr "积压检查已关闭"
-
 #: src/pages/SeriesDetailPage.tsx
 msgid "Bare numbers"
 msgstr "纯数字"
@@ -2461,6 +2479,10 @@ msgstr "检查中…"
 msgid "Checking…"
 msgstr "检查中…"
 
+#: src/components/queue/WantedPacingBanner.tsx
+msgid "Checks against new releases are off"
+msgstr "对照新发布内容的检查已关闭"
+
 #: src/components/settings/SearchTab.tsx
 msgid "Checks the Wanted backlog against your indexers’ new-release feeds, a batch at a time."
 msgstr "分批对照你的索引器的新发布订阅源，检查待获取的积压期刊。"
@@ -2774,6 +2796,14 @@ msgstr "Comicarr 在渲染此页面时遇到问题。重新加载即可重新开
 #: src/hooks/useInteractiveSearch.ts
 msgid "Comicarr returned the existing handoff outcome."
 msgstr "Comicarr 返回了现有的交接结果。"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Comicarr skips the failed release and searches again. It asks you under Needs you after three failed releases of one issue, or when no other release turns up within a day."
+msgstr "Comicarr 会跳过失败的发布并重新搜索。同一期有三个发布下载失败，或一天内没有出现其他发布时，会在“需要你处理”中询问你。"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr stopped several times during this direct download"
+msgstr "Comicarr 在此次直接下载期间多次停止"
 
 #: src/components/import/LibraryImportStatus.tsx
 msgid "Comicarr stopped several times while adding this series."
@@ -3567,10 +3597,6 @@ msgid "Download events will appear here."
 msgstr "下载事件会显示在这里。"
 
 #: src/components/activity/timeline/sentences.ts
-msgid "download failed and auto-handling is off"
-msgstr "下载失败，且自动处理已关闭"
-
-#: src/components/activity/timeline/sentences.ts
 msgid "download finished but was never imported into the library"
 msgstr "下载已完成，但从未导入书库"
 
@@ -3983,6 +4009,10 @@ msgstr "失败"
 msgid "Failed"
 msgstr "失败"
 
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Failed downloads"
+msgstr "失败的下载"
+
 #: src/components/search/SearchAddButton.tsx
 msgid "Failed to Add Comic"
 msgstr "添加漫画失败"
@@ -4370,6 +4400,10 @@ msgstr "找出缺口"
 #: src/components/dashboard/SetupChecklist.tsx
 msgid "Finish setting up"
 msgstr "完成设置"
+
+#: src/lib/healthBand.ts
+msgid "Finished torrents are not imported: no completed downloads folder is set"
+msgstr "已完成的种子不会被导入：尚未设置已完成下载文件夹"
 
 #: src/lib/healthRows.ts
 msgid "Finished, nothing to report"
@@ -4793,11 +4827,7 @@ msgstr "导入文件夹"
 msgid "Import inbox"
 msgstr "导入收件箱"
 
-#: src/pages/ImportPage.tsx
-msgid "Import inbox scan started"
-msgstr "导入收件箱扫描已开始"
-
-#: src/components/import/ImportInboxSection.tsx
+#: src/lib/inboxScan.ts
 msgid "Import inbox scan started."
 msgstr "导入收件箱扫描已开始。"
 
@@ -6475,6 +6505,10 @@ msgid "Not a match"
 msgstr "不匹配"
 
 #: src/components/import/LibraryScanResults.tsx
+msgid "Not certain. Select it if this is the right series."
+msgstr "不确定。如果这是正确的系列，请选择它。"
+
+#: src/components/import/LibraryScanResults.tsx
 msgid "Not checked"
 msgstr "未检查"
 
@@ -6751,10 +6785,6 @@ msgstr "在线"
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Only applies when auto-import is on. Minimum series match score (0–100) for the Import Inbox to import files without review. Files whose issue number is missing from the matched series always go to review. Set above 100 to review everything (default: 80)."
 msgstr "仅在开启自动导入时生效。导入收件箱无需审核即可导入文件的最低系列匹配分数（0–100）。期号在匹配系列中不存在的文件总是进入审核。设为高于 100 则全部审核（默认：80）。"
-
-#: src/components/queue/WantedPacingBanner.tsx
-msgid "Only issues added in the last {new_issue_days} days are searched automatically. Turn on RSS in Search settings to work through the rest."
-msgstr "只会自动搜索最近 {new_issue_days} 天内添加的期刊。在搜索设置中开启 RSS 即可处理其余的。"
 
 #: src/components/releases/ReleasesModeBar.tsx
 msgid "Only my library"
@@ -8738,6 +8768,10 @@ msgstr "将种子发布发送到 {client}"
 msgid "Send Usenet releases to {client}"
 msgstr "将 Usenet 发布发送到 {client}"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "sent to a watch folder, where Comicarr can't follow it"
+msgstr "已发送到监视文件夹，Comicarr 无法在那里跟踪它"
+
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "series"
 msgstr "系列"
@@ -8764,6 +8798,10 @@ msgstr "系列文件夹已恢复为自动"
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Series Folders"
 msgstr "系列文件夹"
+
+#: src/components/import/LibraryScanResults.tsx
+msgid "Series for {series_name}"
+msgstr "{series_name} 对应的系列"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Series ID"
@@ -9479,6 +9517,10 @@ msgid "the download failed"
 msgstr "下载失败"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the download failed and no other release has turned up yet"
+msgstr "下载失败，目前还没有出现其他发布"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the download failed, so Comicarr is searching for another copy"
 msgstr "下载失败，Comicarr 正在搜索其他副本"
 
@@ -9636,6 +9678,18 @@ msgid "the torrent client no longer has this torrent"
 msgstr "种子客户端中已没有此种子"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the torrent client no longer has this torrent, and it was never imported"
+msgstr "种子客户端中已没有此种子，且它从未被导入"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent client reports an error for this torrent"
+msgstr "种子客户端报告此种子出错"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent stopped moving, maybe because nobody shares it any more"
+msgstr "种子停止下载，可能是因为已无人做种"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
 msgstr "种子的哈希值无效"
 
@@ -9728,10 +9782,6 @@ msgstr "此发布来自 MangaUpdates，因此 Comicarr 会在你的日漫提供�
 msgid "This repair owns the fence; wait for durable progress before another action."
 msgstr "此修复持有写入锁；请等待持久进度后再执行其他操作。"
 
-#: src/components/activity/timeline/sentences.ts
-msgid "this route can't resume after a restart"
-msgstr "此路由在重启后无法恢复"
-
 #: src/components/ErrorBoundary.tsx
 msgid "This screen needs a fresh start."
 msgstr "此页面需要重新开始。"
@@ -9743,6 +9793,10 @@ msgstr "此搜索会话在完成前已过期。请开始新搜索，或改为搜
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "This search session expired. Start a new search to get fresh results."
 msgstr "此搜索会话已过期。开始新搜索以获取最新结果。"
+
+#: src/components/releases/ReleaseReviewSheet.tsx
+msgid "This search session expired. These are the results found until then, but they can no longer be grabbed. Start a new search to get fresh results."
+msgstr "此搜索会话已过期。以下是过期前找到的结果，但已无法再抓取。请开始新的搜索以获取最新结果。"
 
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "This search session has expired, so its results can no longer be grabbed. Close this dialog and start a new search."
@@ -9778,6 +9832,10 @@ msgstr "本周的拉取列表尚不可用"
 #: src/hooks/useShelf.ts
 msgid "Those are already on your shelf"
 msgstr "这些已在你的书架上"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "three releases of this issue failed to download"
+msgstr "这一期已有三个发布下载失败"
 
 #: src/components/activity/timeline/TimelineView.tsx
 msgid "Time"
@@ -9950,6 +10008,10 @@ msgstr "请稍后重试，或查看下方的提供方失败。"
 #: src/pages/ActivityPage.tsx
 msgid "Try again."
 msgstr "请重试。"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Try another release when a Usenet download fails"
+msgstr "Usenet 下载失败时尝试其他发布"
 
 #: src/components/releases/IndustryReleasesView.tsx
 msgid "Turn off Popular only to see every release MangaUpdates lists."

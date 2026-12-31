@@ -37,6 +37,7 @@ class JobSpec:
 _SPECS = (
     JobSpec("dbupdater", "DB Updater", interval_key="DBUPDATE_INTERVAL", runnable=True),
     JobSpec("search", "Auto-Search", interval_key="SEARCH_INTERVAL", runnable=True),
+    JobSpec("new_wanted", "New Issue Search"),
     JobSpec("weekly", "Weekly Pullist", runnable=True),
     JobSpec("rss", "RSS Feeds", interval_key="RSS_CHECKINTERVAL", runnable=True),
     JobSpec("version", "Check Version", interval_key="CHECK_GITHUB_INTERVAL"),

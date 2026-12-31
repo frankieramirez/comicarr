@@ -12,7 +12,7 @@
 import datetime
 import json
 
-from sqlalchemy import and_, bindparam, func, insert, or_, select, update
+from sqlalchemy import and_, bindparam, case, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from comicarr.app.acquisition.models import DispatchState, ItemOutcome, RunState
@@ -636,6 +636,17 @@ class RunLedger:
         with self.engine.connect() as conn:
             return {tuple(row) for row in conn.execute(stmt)}
 
+    def latest_item_ids(self, command_kind):
+        """The newest ``item_id`` of every ``(entity_type, entity_id)``; a higher one was accepted later."""
+        row = acquisition_run_items.c
+        stmt = (
+            select(row.entity_type, row.entity_id, func.max(row.item_id))
+            .where(row.command_kind == str(command_kind).strip().lower())
+            .group_by(row.entity_type, row.entity_id)
+        )
+        with self.engine.connect() as conn:
+            return {(entity_type, entity_id): item_id for entity_type, entity_id, item_id in conn.execute(stmt)}
+
     def claim_recovery(self, item):
         """Count one crash-recovery re-drive, or reap the item if it is spent.
 
@@ -687,8 +698,10 @@ class RunLedger:
             )
         return True
 
-    def hand_off_recoveries(self, items, queue_priority):
+    def hand_off_recoveries(self, items, queue_priority, *, unless=None):
         """Count one crash-recovery re-drive for a batch of accepted items and record their handoff.
+
+        An item keeps the priority *unless* instead of getting the new one.
 
         All or nothing: when an item is no longer accepted, or its run is
         missing or of another kind, it raises and leaves every row as it was.
@@ -702,7 +715,9 @@ class RunLedger:
                 .where(acquisition_run_items.c.state == ItemOutcome.ACCEPTED.value)
                 .values(
                     recovery_count=acquisition_run_items.c.recovery_count + 1,
-                    queue_priority=str(queue_priority),
+                    queue_priority=case(
+                        (acquisition_run_items.c.queue_priority == unless, unless), else_=str(queue_priority)
+                    ),
                     dispatch_state=DispatchState.ACCEPTED.value,
                     reason=None,
                     updated_at=now,

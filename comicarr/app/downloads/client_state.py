@@ -26,10 +26,16 @@ WORKING = "working"
 BUSY = "busy"
 # Finished, scripts included.
 DONE = "done"
-# Failed, unknown to the client, or finished without a way to tell if a script still runs.
+# The client gave up on the download itself.
+FAILED = "failed"
+# A torrent client reports an error, and does not go on by itself.
+STUCK = "stuck"
+# Unknown to the client, failed by a script, or finished without a way to tell if a script still runs.
 UNCLEAR = "unclear"
 
 _TIMEOUT = 10
+# A torrent that waits for its turn or for a person, so that no progress means nothing.
+_RESTING = ("queuedDL", "pausedDL", "stoppedDL", "Queued", "Paused", "stopped", "download pending")
 _NZBGET_WORKING = {"QUEUED", "PAUSED", "DOWNLOADING", "FETCHING"}
 # How a torrent client calls a torrent that has all its data.
 _COMPLETE = {
@@ -40,16 +46,20 @@ _COMPLETE = {
 }
 
 
-def ask(route, ids):
-    """The state of each of ``ids``. Raises when the client does not give a usable answer."""
+def ask(route, ids, progress=None):
+    """The state of each of ``ids``. Raises when the client does not give a usable answer.
+
+    ``progress``, a dict, receives how much there is of each torrent that is
+    downloading. One that waits for its turn or for a person is left out.
+    """
     states = dict.fromkeys(ids, UNCLEAR)
     known = [client_id for client_id in ids if client_id]
     if known and route in _CLIENTS:
-        states.update(_CLIENTS[route](known))
+        states.update(_CLIENTS[route](known, {} if progress is None else progress))
     return states
 
 
-def _sabnzbd(ids):
+def _sabnzbd(ids, _progress):
     config = runtime.current().config
     response = requests.get(
         config.SAB_HOST + "/api",
@@ -65,12 +75,21 @@ def _sabnzbd(ids):
         timeout=_TIMEOUT,
     )
     response.raise_for_status()
-    listed = {slot["nzo_id"]: slot["status"] for slot in response.json()["history"]["slots"]}
-    final = {None: WORKING, "Completed": DONE, "Failed": UNCLEAR}
-    return {nzo_id: final.get(listed.get(nzo_id), BUSY) for nzo_id in ids}
+    listed = {slot["nzo_id"]: sabnzbd_state(slot) for slot in response.json()["history"]["slots"]}
+    return {nzo_id: listed.get(nzo_id, WORKING) for nzo_id in ids}
 
 
-def _nzbget(ids):
+def sabnzbd_state(slot):
+    """The state of one entry of SABnzbd's history."""
+    # "loaded" is a job that is still in post-processing.
+    if slot["status"] == "Failed" and not slot.get("loaded"):
+        # When only the script failed the job, its last line is the message and the file may be good.
+        message = str(slot.get("fail_message") or "").strip()
+        return FAILED if message and message != str(slot.get("script_line") or "").strip() else UNCLEAR
+    return DONE if slot["status"] == "Completed" else BUSY
+
+
+def _nzbget(ids, _progress):
     from comicarr.app.downloads import nzbget
 
     server = nzbget.NZBGet(timeout=nzbget.STATUS_TIMEOUT).server
@@ -80,7 +99,8 @@ def _nzbget(ids):
         # A job moves here when its scripts have ended.
         ended = {str(job["NZBID"]): job["Status"] for job in server.history(True)}
         for i in ids:
-            states.setdefault(i, DONE if ended.get(i, "").startswith("SUCCESS") else UNCLEAR)
+            result = ended.get(i, "").split("/")[0]
+            states.setdefault(i, {"SUCCESS": DONE, "FAILURE": FAILED}.get(result, UNCLEAR))
     return states
 
 
@@ -99,7 +119,13 @@ def _torrents(hashes, state, script_when_done):
     return states
 
 
-def _qbittorrent(hashes):
+def _unfinished(torrent_hash, there, state, progress):
+    if state not in _RESTING:
+        progress[torrent_hash] = there
+    return WORKING
+
+
+def _qbittorrent(hashes, progress):
     from comicarr.app.downloads.torrent.clients import qbittorrent
 
     config = runtime.current().config
@@ -115,14 +141,16 @@ def _qbittorrent(hashes):
         torrent = listed.get(torrent_hash.lower())
         if torrent is None:
             return UNCLEAR
+        if torrent["state"] in ("error", "missingFiles"):
+            return STUCK
         if float(torrent["progress"]) < 1:
-            return WORKING
+            return _unfinished(torrent_hash, float(torrent["progress"]), torrent["state"], progress)
         return _COMPLETE.get(torrent["state"], UNCLEAR)
 
     return _torrents(hashes, state, lambda: client.client.app_preferences().get("autorun_enabled", True))
 
 
-def _transmission(hashes):
+def _transmission(hashes, progress):
     from comicarr.app.downloads.torrent.clients import transmission
 
     config = runtime.current().config
@@ -132,16 +160,23 @@ def _transmission(hashes):
         config.TRANSMISSION_USERNAME,
         config.TRANSMISSION_PASSWORD,
     )
-    listed = {torrent.hashString.lower(): torrent.progress for torrent in client.list_progress(list(hashes))}
+    listed = {torrent.hashString.lower(): torrent for torrent in client.list_progress(list(hashes))}
 
     def state(torrent_hash):
-        progress = listed.get(torrent_hash.lower())
-        return UNCLEAR if progress is None else DONE if progress == 100 else WORKING
+        torrent = listed.get(torrent_hash.lower())
+        if torrent is None:
+            return UNCLEAR
+        if torrent.error == 3:
+            # On this machine: the disk or the files. 1 and 2 come from a tracker, and another may still answer.
+            return STUCK
+        if torrent.progress == 100:
+            return DONE
+        return _unfinished(torrent_hash, torrent.progress, torrent.status, progress)
 
     return _torrents(hashes, state, lambda: client.conn.get_session().get("script-torrent-done-enabled", True))
 
 
-def _deluge(hashes):
+def _deluge(hashes, progress):
     from comicarr.app.downloads.torrent.clients import deluge
 
     config = runtime.current().config
@@ -150,11 +185,13 @@ def _deluge(hashes):
     ).client
 
     def state(torrent_hash):
-        torrent = client.call("core.get_torrent_status", torrent_hash, ["state", "is_finished"])
+        torrent = client.call("core.get_torrent_status", torrent_hash, ["state", "is_finished", "progress"])
         if not torrent:
             return UNCLEAR
+        if torrent["state"] == "Error":
+            return STUCK
         if not torrent["is_finished"]:
-            return WORKING
+            return _unfinished(torrent_hash, torrent["progress"], torrent["state"], progress)
         return _COMPLETE.get(torrent["state"], UNCLEAR)
 
     return _torrents(hashes, state, lambda: "Execute" in client.call("core.get_enabled_plugins"))

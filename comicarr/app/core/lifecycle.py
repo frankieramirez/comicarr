@@ -160,6 +160,20 @@ def _add_inflight_recheck():
     )
 
 
+def _add_new_wanted_search():
+    """Schedule the search for issues that were marked Wanted since the last Auto-Search.
+
+    The job does nothing while Auto-Search is off.
+    """
+    from comicarr.app.search.new_wanted import INTERVAL_MINUTES, JOB_ID, run
+
+    return _add_recurring_job(
+        func=run,
+        id=JOB_ID,
+        trigger=IntervalTrigger(minutes=INTERVAL_MINUTES, timezone="UTC"),
+    )
+
+
 def _ensure_api_key(config):
     """Generate an API key when none is usable, and save it so it survives a restart."""
     if config.API_KEY and len(config.API_KEY) == 32:
@@ -377,15 +391,6 @@ def initialize(config_file):
                     logger.fdebug("Metron search enabled but credentials not configured")
 
         initialize_metron_session()
-
-        todaydate = datetime.datetime.today()
-        runtime.current().current_weeknumber = todaydate.strftime("%U")
-        runtime.current().current_year = todaydate.strftime("%Y")
-
-        if runtime.current().search_tier_date is None:
-            STD = todaydate - timedelta(days=runtime.current().config.SEARCH_TIER_CUTOFF)
-            runtime.current().search_tier_date = STD.strftime("%Y-%m-%d")
-            logger.fdebug("Search tier date set to : %s" % runtime.current().search_tier_date)
 
         runtime.current().cv_url = "https://comicvine.gamespot.com/api/"
 
@@ -742,7 +747,7 @@ def start(ctx):
 
             set_runtime_field(ctx, "folder_watch", folder_watch.FolderWatch(fm))
 
-            from comicarr.app.imports import importinbox
+            from comicarr.app.imports import importinbox, inbox_watch
 
             importinbox_job = _add_recurring_job(
                 func=importinbox.run,
@@ -912,6 +917,7 @@ def start(ctx):
                         search_job.modify(next_run_time=search_diff)
 
             queue_schedule("search_queue", "start", ctx=ctx)
+            _add_new_wanted_search()
 
             if all(
                 [
@@ -1064,6 +1070,7 @@ def start(ctx):
                 logger.info("Background Schedulers successfully started...")
                 job_history.refresh_statuses()
                 folder_watch.grab_sent()
+                ctx.background_workers.start(inbox_watch.watch, name="INBOX-WATCH", daemon=True, drain=False)
             except Exception as e:
                 logger.info(e)
                 runtime.current().scheduler.print_jobs()

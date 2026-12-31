@@ -1,6 +1,6 @@
 import { ph, t } from "@lingui/core/macro";
 import { useEffect, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type Query } from "@tanstack/react-query";
 import { useToast } from "@/components/ui/toast";
 import type { ActivityStatusResponse } from "@/hooks/useActivityStatus";
 import {
@@ -36,6 +36,7 @@ import {
   type TroubleToast,
 } from "@/lib/activityLive";
 import { createPacedRefresh } from "@/lib/pacedRefresh";
+import { createRefetchChanged } from "@/lib/refetchChanged";
 import {
   checkSeriesAdds,
   getLastAttempt,
@@ -72,6 +73,19 @@ const AI_INVALIDATION_KEYS = [
   ["ai", "recommendations"],
   ["dashboard"],
 ];
+
+/** The series an arc is missing. Reading them asks Comic Vine. */
+const ARC_MISSING = "missing";
+
+/**
+ * What a change to an issue, a series or an arc can make out of date. The
+ * library list is left out because it is large.
+ */
+function isChangeable({ queryKey: [root, id, part] }: Query): boolean {
+  if (root === "series") return id !== undefined && id !== "names" && !part;
+  if (root === "storyArcs") return part !== ARC_MISSING;
+  return root === "wanted" || root === "issue-detail" || root === "upcoming";
+}
 
 async function readTimeline(limit: number): Promise<TimelineEvent[]> {
   const page = await apiRequest<TimelinePage>(
@@ -142,6 +156,9 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
     const pendingCollateral = new Map<string, string[]>();
     const pendingIssuePages = new Map<string, readonly unknown[]>();
     const paced = createPacedRefresh();
+    const refetch = createRefetchChanged(queryClient);
+    let sentToLogin = false;
+    let typedOn = "";
     let hiddenAt = Date.now();
     let troubleToasts = 0;
 
@@ -162,8 +179,8 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
     const refreshLibrary = () =>
       paced.request("library", LIBRARY_PACE, () =>
         Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["series"], exact: true }),
-          queryClient.invalidateQueries({ queryKey: ["series", "names"] }),
+          refetch({ queryKey: ["series"], exact: true }),
+          refetch({ queryKey: ["series", "names"] }),
         ]),
       );
 
@@ -171,9 +188,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       for (const [key, queryKey] of pendingCollateral) {
         if (key === "series") refreshLibrary();
         else {
-          paced.request(key, ACTIVITY_PACE, () =>
-            queryClient.invalidateQueries({ queryKey }),
-          );
+          paced.request(key, ACTIVITY_PACE, () => refetch({ queryKey }));
         }
       }
       pendingCollateral.clear();
@@ -184,7 +199,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
           );
         } else {
           paced.request(`issue:${hash}`, ISSUE_PACE, () =>
-            queryClient.invalidateQueries({ queryKey, exact: true }),
+            refetch({ queryKey, exact: true }),
           );
         }
       }
@@ -203,9 +218,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       }
       paced.request("activity", ACTIVITY_PACE, () =>
         Promise.all(
-          ACTIVITY_INVALIDATION_KEYS.map((queryKey) =>
-            queryClient.invalidateQueries({ queryKey }),
-          ),
+          ACTIVITY_INVALIDATION_KEYS.map((queryKey) => refetch({ queryKey })),
         ),
       );
       flushCollateral();
@@ -233,7 +246,12 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         for (const queryKey of ISSUE_LIST_KEYS) {
           for (const query of queryClient.getQueryCache().findAll({
             queryKey,
-            predicate: ({ state }) => listsIssue(state.data, event.subject_id),
+            // A list on its first load may still get the old row.
+            predicate: ({ state, queryKey }) =>
+              listsIssue(state.data, event.subject_id) ||
+              (state.data === undefined &&
+                state.fetchStatus === "fetching" &&
+                queryKey[2] !== ARC_MISSING),
           })) {
             pendingIssuePages.set(query.queryHash, query.queryKey);
           }
@@ -247,6 +265,22 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       if (failed) toastFailedAdd(failed);
       return isKnown;
     };
+
+    /**
+     * A change made on another device or in another tab writes no event, so
+     * read the page on screen again, and the others when they are next opened.
+     * A change that is being saved here refetches by itself.
+     */
+    const rereadPages = () =>
+      paced.request("missed", ISSUE_PACE, () =>
+        queryClient.invalidateQueries({
+          predicate: (query) =>
+            isChangeable(query) &&
+            query.state.status === "success" &&
+            query.state.fetchStatus === "idle",
+          refetchType: queryClient.isMutating() > 0 ? "none" : "active",
+        }),
+      );
 
     /**
      * Bring the tab level with the server after a time without a stream. The
@@ -275,6 +309,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       );
       if (complete) {
         flushCollateral();
+        rereadPages();
       } else {
         pendingCollateral.clear();
         pendingIssuePages.clear();
@@ -285,7 +320,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
           ["issue-detail"],
           ["upcoming"],
         ]) {
-          queryClient.invalidateQueries({ queryKey });
+          void refetch({ queryKey });
         }
       }
       // No missed event names a page that failed because the server was away.
@@ -342,6 +377,25 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       return delay;
     };
 
+    /** Without a session the page would stay as it was and say nothing. */
+    const leaveIfSignedOut = async (stream: EventSource) => {
+      try {
+        const response = await fetch("/api/auth/check-session");
+        if (!response.ok) return;
+        const { authenticated } = await response.json();
+        if (authenticated !== false || !isMounted) return;
+        // What the user typed on this page would be lost.
+        if (typedOn === window.location.pathname) return;
+        // Once: a page with unsaved settings makes the browser ask first.
+        if (sentToLogin) return;
+        sentToLogin = true;
+        stream.close();
+        window.location.href = "/login";
+      } catch {
+        // Not an answer from Comicarr.
+      }
+    };
+
     const setupEventSource = () => {
       if (!isMounted || document.hidden) return;
 
@@ -373,15 +427,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         if (needsCatchUpRef.current) {
           void catchUp();
 
-          fetch("/api/auth/check-session")
-            .then((r) => r.json())
-            .then((data) => {
-              if (!data.authenticated) {
-                evtSource.close();
-                window.location.href = "/login";
-              }
-            })
-            .catch(() => {});
+          void leaveIfSignedOut(evtSource);
         }
         // An add may have finished without a stream.
         checkSeriesAdds((add) => isMounted && toastFailedAdd(add));
@@ -405,6 +451,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
             delay * 2,
             REFUSED_RECONNECT_DELAY_MS,
           );
+          void leaveIfSignedOut(evtSource);
         });
       };
 
@@ -462,6 +509,10 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         evtSource.close();
         reconnectLater();
       });
+    };
+
+    const onInput = () => {
+      typedOn = window.location.pathname;
     };
 
     /**
@@ -524,6 +575,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
 
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("focus", retryIfDisconnected);
+    document.addEventListener("input", onInput);
 
     // A tab opened in the background loads its data now and connects later.
     if (document.hidden) needsCatchUpRef.current = true;
@@ -534,6 +586,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
 
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("focus", retryIfDisconnected);
+      document.removeEventListener("input", onInput);
 
       for (const timer of [
         reconnectTimeoutRef,

@@ -175,6 +175,17 @@ def _torrent_pickup_ready(config, client_save_path):
     return None
 
 
+def _imports_finished(config, route):
+    """False when nothing in Comicarr would import a finished torrent. None for the other routes."""
+    from comicarr.app.downloads.pp_commands import monitored_folders
+
+    if route != "torrent":
+        return None
+    asks_client = getattr(config, "LOCAL_TORRENT_PP", False) or getattr(config, "AUTO_SNATCH", False)
+    # Whoever turned post-processing off does not expect an import.
+    return bool(asks_client or not getattr(config, "POST_PROCESSING", False) or monitored_folders(config))
+
+
 def _setting_text(value):
     return isinstance(value, str) and value.strip() not in ("", "None")
 
@@ -341,6 +352,7 @@ def build_route_readiness(
             "downstream": client,
             "client_ready": client_ready,
             "path_ready": path_ready,
+            "imports_finished": _imports_finished(config, route),
             "downstream_ready": downstream_ready,
             "restart_safe": restart_safe,
             "ready": ready,

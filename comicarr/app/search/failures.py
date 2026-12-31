@@ -124,13 +124,20 @@ def describe(exc, url, *, timeout=None) -> str:
     return "The request to %s failed." % host
 
 
-def mark_unreachable(url, code: str, message: str) -> None:
-    """Remember that ``url``'s host refused or could not be reached."""
+def mark_unreachable(url, code: str, message: str) -> bool:
+    """Remember that ``url``'s host refused or could not be reached.
+
+    True for the first to notice. Requests to one host that were sent at the same
+    time all fail, and that says nothing about each indexer behind it.
+    """
     host = host_label(url)
     if not host:
-        return
+        return True
+    now = time.monotonic()
     with _lock:
-        _unreachable[host] = (time.monotonic() + UNREACHABLE_TTL_SECONDS, code, message)
+        first = host not in _unreachable or now >= _unreachable[host][0]
+        _unreachable[host] = (now + UNREACHABLE_TTL_SECONDS, code, message)
+    return first
 
 
 def unreachable(url) -> tuple[str, str] | None:

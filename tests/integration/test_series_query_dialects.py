@@ -156,6 +156,37 @@ def test_annuals_of_an_added_series_are_stored(library, deleted):
         assert conn.execute(select(annuals.c.Deleted).where(annuals.c.IssueID == "a3")).scalar_one() == int(deleted)
 
 
+def test_a_refresh_keeps_what_changed_after_it_read_the_issues(library):
+    issue = {"IssueID": "i1", "ComicID": "10", "ComicName": "Harbor Lights", "Issue_Number": "1"}
+    issue |= {"Int_IssueNumber": 1000, "IssueDate": "2004-01-01", "ReleaseDate": "2004-01-01"}
+    with library.engine.begin() as conn:
+        conn.execute(issues.insert(), issue | {"Status": "Skipped"})
+        read = [dict(row) for table in (issues, annuals) for row in conn.execute(select(table)).mappings()]
+        imported = {"Status": "Downloaded", "AcquisitionIntent": "wanted", "Location": "one.cbz", "ComicSize": "9"}
+        conn.execute(issues.update().values(imported))
+        conn.execute(annuals.update().where(annuals.c.IssueID == "a1").values(Status="Snatched"))
+    unread = ("IssueName", "DigitalDate", "AltIssueNumber", "ImageURL", "ImageURL_ALT", "ReleaseDate")
+    answer = {
+        "issuedata": [dict.fromkeys(unread) | issue],
+        "anndata": [
+            dict.fromkeys(unread) | row | {"ComicName": "Harbor Lights"} for row in read if row["IssueID"] != "i1"
+        ],
+    }
+
+    def replace(conn):
+        return watchlist_refresh._replace_issue_rows(conn, "10", answer, read, "2020-01-01", False)
+
+    db.run_transaction(replace)
+
+    with library.engine.connect() as conn:
+        row = conn.execute(select(*(issues.c[name] for name in imported))).mappings().one()
+        assert dict(row) == imported
+        assert dict(conn.execute(select(annuals.c.IssueID, annuals.c.Status)).all()) == {
+            "a1": "Snatched",
+            "a2": "Skipped",
+        }
+
+
 @pytest.mark.parametrize("annuals_on", [True, False])
 def test_update_check_queues_a_changed_series_once(library, monkeypatch, annuals_on):
     library.config.ANNUALS_ON = annuals_on

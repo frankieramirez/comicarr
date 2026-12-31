@@ -23,7 +23,7 @@ from sqlalchemy import select
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
 from comicarr.app.acquisition.models import ItemOutcome
 from comicarr.app.acquisition.runs import RunLedger
-from comicarr.app.attention import ResolutionRequest, resolve
+from comicarr.app.attention import ManualReview, ResolutionRequest, record, resolve
 from comicarr.app.core import db, runtime
 from comicarr.app.core.context import AppContext
 from comicarr.app.core.tables import (
@@ -36,7 +36,7 @@ from comicarr.app.core.tables import (
     pipeline_journal,
     snatched,
 )
-from comicarr.app.downloads import handoff, journal, nzbget, postprocessing, recovery, sabnzbd
+from comicarr.app.downloads import folder_watch, handoff, journal, nzbget, postprocessing, recovery, sabnzbd
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
 from comicarr.app.manga import add as manga_add
@@ -441,6 +441,21 @@ def test_sab_handoff_is_verified_from_sabs_own_response(sab):
     _assert_in_library(sab)
 
 
+@pytest.mark.parametrize("filename", ["6f2a9c0be71d4f35a8c1e90b7d264f13.cbz", "001.cbz"])
+def test_sab_file_that_does_not_name_its_issue_is_imported_as_the_release_it_was(sab, filename):
+    _response, item = pipeline.send_to_sab(sab.nzb)
+    [nzo_id] = sab.jobs
+    landed = sab.local_complete / sab.category / pipeline.RELEASE / filename
+    sab.complete(nzo_id, str(pipeline.write_download(landed)))
+    pipeline.monitor_sab(item)
+    assert pipeline.post_process_next().status == "processed"
+
+    issue, _summary = pipeline.library_issue()
+    assert issue["fulfillment"] == "downloaded"
+    assert _names(sab.series_root) == [filename]
+    assert journal.read_one(pipeline.release_key())["stage"] == journal.POST_PROCESSED
+
+
 def test_sab_rejected_upload_is_a_named_failure(sab, tmp_path):
     bad = tmp_path / "cache" / "broken.nzb"
     bad.write_bytes(b"not an nzb")
@@ -471,6 +486,28 @@ def test_sab_completed_path_with_remote_path_mapping(sab, monkeypatch):
     assert nzstat["location"] == str(local.parent)
     assert pipeline.post_process_next().status == "processed"
     _assert_in_library(sab)
+
+
+@pytest.mark.parametrize(
+    "beside", ["Sample/Absolute Batman 001 (2024)-sample.cbz", "Absolute Batman 001 (2024) (covers only).cbz"]
+)
+def test_sab_small_file_beside_the_comic_is_not_imported_in_its_place(sab, beside):
+    _response, item = pipeline.send_to_sab(sab.nzb)
+    [nzo_id] = sab.jobs
+    job = sab.local_complete / sab.category / pipeline.RELEASE
+    whole = pipeline.write_download(job / pipeline.FILENAME)
+    size = whole.stat().st_size
+    small = pipeline.write_download(job / beside)
+    with zipfile.ZipFile(small, "w") as archive:
+        archive.writestr("001.jpg", b"page")
+    os.utime(small, (time.time() - 60, time.time() - 60))
+    sab.complete(nzo_id, str(job))
+    pipeline.monitor_sab(item)
+
+    assert pipeline.post_process_next().status == "processed"
+
+    [placed] = sab.series_root.iterdir()
+    assert (placed.name, placed.stat().st_size) == (whole.name, size)
 
 
 def test_sab_completed_path_without_remote_path_mapping(sab):
@@ -641,6 +678,73 @@ def test_sab_failed_download_leads_to_a_retry(sab, monkeypatch):
     assert issue["fulfillment"] != "downloaded"
     retry = runtime.current().search_queue.get_nowait()
     assert retry["issueid"] == pipeline.ISSUE_ID
+
+
+def _watch_until_done(monkeypatch):
+    """Let the folder watch follow the grabs it finds, as it does while no monitor of Comicarr's own runs."""
+    ctx = runtime.current()
+    waits = iter(range(100))
+    with monkeypatch.context() as patch:
+        patch.setattr(ctx, "nzb_pool", None, raising=False)
+        patch.setattr(ctx, "stopping", SimpleNamespace(wait=lambda _seconds: next(waits, None) is None), raising=False)
+        patch.setattr(ctx, "scheduler", SimpleNamespace(get_job=lambda _id: None), raising=False)
+        folder_watch.FolderWatch(SimpleNamespace(running=False, rest_until=0.0))._run()
+
+
+def _scan_the_finished_folder(sab):
+    folder = str(sab.local_complete)
+    return postprocessing.run({"nzb_name": "Manual Run", "nzb_folder": folder, "source": "monitor"})
+
+
+def test_sab_failed_download_is_told_with_the_settings_as_shipped(sab, monkeypatch):
+    """Neither completed nor failed download handling is on. Nobody was told before a restart."""
+    monkeypatch.setattr(runtime.current().config, "SAB_CLIENT_POST_PROCESSING", False)
+    pipeline.send_to_sab(sab.nzb)
+    [nzo_id] = sab.jobs
+    sab.fail(nzo_id)
+
+    _watch_until_done(monkeypatch)
+
+    row = journal.read_one(pipeline.release_key())
+    assert (row["stage"], row["fail_reason"]) == (journal.FAILED, "download_failed_no_auto_handling")
+    assert _needs_you() == [("download_failed_no_auto_handling", pipeline.ISSUE_ID)]
+    assert runtime.current().search_queue.empty()
+    # The restart after that finds nothing left to do.
+    assert recovery.replay_pipeline()["open"] == 0
+    assert journal.read_one(pipeline.release_key()) == row
+
+
+def test_sab_failed_download_retried_in_sabnzbd_is_imported_and_leaves_needs_you(sab, monkeypatch):
+    monkeypatch.setattr(runtime.current().config, "SAB_CLIENT_POST_PROCESSING", False)
+    pipeline.send_to_sab(sab.nzb)
+    [nzo_id] = sab.jobs
+    sab.fail(nzo_id)
+    _watch_until_done(monkeypatch)
+    assert _needs_you()
+
+    # SABnzbd's own Retry: a new id, and the old one is gone from its history.
+    sab.jobs["retried"] = sab.jobs.pop(nzo_id)
+    sab.complete("retried", str(_download_lands(sab, "retried")))
+    _scan_the_finished_folder(sab)
+
+    assert (sab.series_root / pipeline.FILENAME).is_file()
+    issue, _summary = pipeline.library_issue()
+    assert issue["fulfillment"] == "downloaded"
+    assert _needs_you() == []
+    assert journal.read_one(pipeline.release_key())["status"] == journal.STATUS_IMPORTED
+
+
+def test_another_problem_of_an_issue_stays_when_its_file_arrives(sab, monkeypatch):
+    """Only a failed download is settled by the file. A file that waits for a person still waits."""
+    monkeypatch.setattr(runtime.current().config, "SAB_CLIENT_POST_PROCESSING", False)
+    pipeline.send_to_sab(sab.nzb)
+    record(ManualReview(release_key=pipeline.release_key(), reason="postprocess_error"))
+    _download_lands(sab, None)
+
+    _scan_the_finished_folder(sab)
+
+    assert (sab.series_root / pipeline.FILENAME).is_file()
+    assert _needs_you() == [("postprocess_error", pipeline.ISSUE_ID)]
 
 
 def test_sab_category_routing(sab, monkeypatch):
@@ -930,6 +1034,20 @@ def test_nzbget_destination_directory_mapping(nzb):
     _assert_in_library(nzb)
 
 
+def test_nzbget_comic_in_a_folder_of_the_release_is_imported(nzb):
+    _response, item = pipeline.send_to_nzbget(nzb.nzb)
+    [nzbid] = nzb.jobs
+    nzb.complete(nzbid)
+    job = nzb.local_completed / nzb.category / pipeline.RELEASE
+    pipeline.write_download(job / "Absolute Batman 001" / pipeline.FILENAME)
+
+    nzstat = pipeline.monitor_nzbget(item)
+
+    assert nzstat["failed"] is False
+    assert pipeline.post_process_next().status == "processed"
+    _assert_in_library(nzb)
+
+
 def _nzbget_failure_is_retried(nzb, monkeypatch, how):
     monkeypatch.setattr(runtime.current().config, "FAILED_DOWNLOAD_HANDLING", True)
     monkeypatch.setattr(runtime.current().config, "FAILED_AUTO", True)
@@ -1136,6 +1254,15 @@ def test_manga_bare_number_chapters_mode_reads_a_chapter(manga):
 
     assert result.status == "processed"
     assert _downloaded() == ["2"]
+
+
+def test_manga_volume_that_was_asked_for_is_not_filed_as_the_chapter_of_that_number(manga):
+    asked = {"kind": "volume", "number": "2"}
+    _term, _issueid, result = _grab_manga(manga, asked, "Sakamoto Days, Volume 2 (2021).cbz")
+
+    assert result.status == "processed"
+    assert _owned_volumes() == {"2": "Downloaded"}
+    assert _downloaded() == []
 
 
 def test_manga_v_prefixed_volume_is_a_volume_in_any_mode(manga):
