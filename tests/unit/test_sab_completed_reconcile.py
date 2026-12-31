@@ -599,7 +599,8 @@ def _issue_statuses():
 def test_a_failed_pack_job_marks_the_issue_it_was_grabbed_for(pack, pp_queue):
     _run_sweep(pack.key, pp_queue)
 
-    assert _issue_statuses() == ({"13": "Snatched", "14": "Failed"}, ["14"])
+    # The rest of the pack is searched for again (#1977).
+    assert _issue_statuses() == ({"13": "Wanted", "14": "Failed"}, ["14"])
     assert [retry["issueid"] for retry in pack.retries] == ["14"]
     assert journal.read_one(pack.key)["stage"] == journal.FAILED
 

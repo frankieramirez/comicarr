@@ -29,12 +29,16 @@ from comicarr.app.downloads.failed import (
 STOPPED = "Stopped"
 # It arrived, but it was not the issue or could not be read, and a person asked for another one.
 REFUSED = "Refused"
+# A pack that the download client gave up on, where no other row in ``failed`` says so.
+FAILED_PACK = "Failed pack"
 STOP_AUDIT_IDENTITY = "user:stopped-download"
 # Anything else was changed by somebody since the grab, or is already in the library.
 _REWANT_FROM_STATUSES = ("Snatched", "Reserved")
 _LONGEST_REST = datetime.timedelta(days=7)
 # Not a whole day, or a search at the same time every day would skip every other one.
 _PACK_REST = datetime.timedelta(hours=20)
+# It may have failed because the Usenet provider was down.
+_FAILED_PACK_REST = datetime.timedelta(days=30)
 
 
 def _same_source(one, other):
@@ -147,6 +151,60 @@ def pack_imported(release_id, provider, comicid):
         logger.info("[PACK] Pack %s did not hold %s of its issues. They are Wanted again." % (release_id, wanted))
 
 
+def pack_failed(issueid, provider):
+    """Search again for the other issues of a pack that SABnzbd or NZBGet gave up on (#1977).
+
+    ``issueid`` is the issue it was grabbed for. The caller decides about that
+    one. The pack is remembered, or it would be taken for the others again.
+    """
+    if issueid in (None, "") or journal.is_synthetic_oneoff(issueid) or _same_source(provider, "DDL"):
+        return
+    issueid = str(issueid)
+    logged = logged_grab(issueid, provider)
+    issue = db.select_one(select(issues.c.ComicID).where(issues.c.IssueID == issueid))
+    if not logged or not issue:
+        return
+    others = set(issues_of_release(logged["ID"], provider, issue["ComicID"])) - {issueid}
+    if not others:
+        return
+    if not _pack_is_dead(logged["ID"], provider, logged["NZBName"]):
+        db.upsert(
+            "failed",
+            {
+                "Status": FAILED_PACK,
+                "IssueID": issueid,
+                "ComicID": issue["ComicID"],
+                "DateFailed": common_dates.now(),
+            },
+            {"ID": str(logged["ID"]), "Provider": str(logged["PROVIDER"]), "NZBName": str(logged["NZBName"] or "")},
+        )
+    wanted = want_again(others)
+    if not wanted:
+        return
+    logger.info("[PACK] Pack %s failed. %s more of its issues are Wanted again." % (logged["NZBName"], wanted))
+    try:
+        from comicarr.app.activity.producers import emit_grab_cancelled_series
+
+        emit_grab_cancelled_series(issue["ComicID"], count=wanted)
+    except Exception as e:
+        logger.fdebug("[ACTIVITY] grab.cancelled @series emit skipped: %s" % type(e).__name__)
+
+
+def _pack_is_dead(release_id, provider, name, issueid=None):
+    """True when a download client gave up on this pack, unless it was grabbed for ``issueid``."""
+    from comicarr.app.downloads import next_release
+
+    dead = ("Failed", FAILED_PACK, next_release.DEAD, next_release.SUSPECT, next_release.DEAD_TWICE)
+    since = (datetime.datetime.now() - _FAILED_PACK_REST).strftime("%Y-%m-%d %H:%M:%S")
+    return any(
+        _same_source(row["Provider"], provider)
+        and row["NZBName"] == name
+        and row["IssueID"] != issueid
+        and (row["Status"] != FAILED_PACK or str(row["DateFailed"]) >= since)
+        for row in db.select_all(select(failed).where(failed.c.ID == str(release_id), failed.c.Status.in_(dead)))
+    )
+
+
 def release_stopped(row, payload):
     """Let the issues of a stopped download be searched for again (#1899).
 
@@ -247,10 +305,11 @@ def pack_rests(issueid, provider, release_id, name, numbers):
     """True when a pack should not be taken for any of its issues, because they are Wanted again after it.
 
     Not again when somebody stopped it or it did not hold all it names, unless
-    it is another pack now: a post can get more issues. A direct download that
-    failed rests for a day, and longer when it keeps failing. The day is not for
-    the issue it was grabbed for: that one is under Needs you, where Retry may
-    take the pack again.
+    it is another pack now: a post can get more issues. Not either when a
+    Usenet client gave up on it. A direct download that failed rests for a day,
+    and longer when it keeps failing. A failure does not count for the issue the
+    pack was grabbed for: that one is under Needs you, where Retry may take the
+    pack again.
     """
     if release_id in (None, "") or journal.is_synthetic_oneoff(issueid):
         return False
@@ -265,7 +324,7 @@ def pack_rests(issueid, provider, release_id, name, numbers):
         if _same_source(row["Provider"], provider) and (direct or row["NZBName"] == name):
             return True
     if not direct:
-        return False
+        return _pack_is_dead(release_id, provider, name, str(issueid))
     key = journal.release_key(issueid, "DDL", discriminant=release_id)
     of_any_issue = activity_events.c.release_key.endswith(key.removeprefix(str(issueid)), autoescape=True)
     first_time = _failed_first_and_last(activity_events.c.release_key == key) is None

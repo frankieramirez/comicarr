@@ -82,6 +82,11 @@ def close_failed_download(release_key, *, client_gave_up=False, **fields):
     if is_about_an_earlier_download(release_key, fields.get("payload") or {}):
         return None
     reason, issue = failed_mod.FAIL_REASON_NO_AUTO_HANDLING, None
+    try:
+        grab = _given_up(release_key, client_gave_up)
+    except Exception as e:
+        logger.error("[NEXT-RELEASE] Could not read %s: %s" % (release_key, type(e).__name__))
+        grab = None
     if is_on():
         try:
             reason, issue = _decide(release_key, client_gave_up)
@@ -100,7 +105,25 @@ def close_failed_download(release_key, *, client_gave_up=False, **fields):
     )
     if won and issue:
         _search_again(issue)
+    if won and grab:
+        try:
+            grabs.pack_failed(*grab)
+        except Exception as e:
+            logger.error("[NEXT-RELEASE] The pack of %s was not given back: %s" % (release_key, type(e).__name__))
     return reason
+
+
+def _given_up(release_key, client_gave_up):
+    """The issue and the indexer of a grab that the Usenet client itself gave up on, or None."""
+    row = journal.read_one(release_key)
+    if not row:
+        return None
+    payload = journal.load_payload(row["payload_json"]) or {}
+    route = str(payload.get("route") or row["downloader_type"] or "").lower()
+    # NZBGet names a cause only when it gave up itself. The journal keeps it for post-processing.
+    if route not in _USENET or not (client_gave_up or payload.get("fail_cause")):
+        return None
+    return payload.get("issueid") or row["issueid"], payload.get("provider") or row["provider"]
 
 
 def is_about_an_earlier_download(release_key, reported):
@@ -131,14 +154,8 @@ def _decide(release_key, client_gave_up):
     if not row or journal.is_terminal(row["stage"]):
         return ask
     payload = journal.load_payload(row["payload_json"]) or {}
-    route = str(payload.get("route") or row["downloader_type"] or "").lower()
-    issue_id = payload.get("issueid") or row["issueid"]
-    # NZBGet names a cause only when it gave up itself. The journal keeps it for post-processing.
-    if (
-        not (client_gave_up or payload.get("fail_cause"))
-        or route not in _USENET
-        or journal.is_synthetic_oneoff(issue_id)
-    ):
+    issue_id, provider = _given_up(release_key, client_gave_up) or (None, None)
+    if issue_id is None or journal.is_synthetic_oneoff(issue_id):
         return ask
     if nothing_arrives():
         logger.warn(
@@ -147,7 +164,6 @@ def _decide(release_key, client_gave_up):
         )
         return ask
     issue_id = str(issue_id)
-    provider = payload.get("provider") or row["provider"]
     logged = grabs.logged_grab(issue_id, provider) or {}
     name = row["nzbname"] or payload.get("nzbname") or logged.get("NZBName")
     if not name:
