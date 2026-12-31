@@ -60,6 +60,46 @@ _VIDEO = re.compile(
 # What is left of "&amp;" when an indexer drops the "&" or escapes it twice.
 _LOST_AMPERSAND = re.compile(r"(?<!\w)&?amp;", re.IGNORECASE)
 
+# The languages a release name states, with the short forms used in a tag, by the first half of their MangaDex code.
+_LANGUAGES = {
+    "ar": ("arabic",),
+    "cs": ("czech",),
+    "da": ("danish",),
+    "de": ("german", "deutsch", "de", "ger", "deu"),
+    "el": ("greek",),
+    "es": ("spanish", "espanol", "espa\u00f1ol", "castellano", "es", "esp", "spa"),
+    "fi": ("finnish",),
+    "fr": ("french", "francais", "fran\u00e7ais", "vf", "fr", "fra"),
+    "hu": ("hungarian",),
+    "id": ("indonesian",),
+    "it": ("italian", "italiano", "it", "ita"),
+    "ja": ("japanese", "raw", "raws", "jp", "jpn"),
+    "ko": ("korean", "kor"),
+    "nl": ("dutch", "nederlands", "nl"),
+    "no": ("norwegian",),
+    "pl": ("polish", "polski", "pl", "pol"),
+    "pt": ("portuguese", "portugues", "portugu\u00eas", "pt", "por", "ptbr"),
+    "ru": ("russian", "ru", "rus"),
+    "sv": ("swedish",),
+    "th": ("thai",),
+    "tr": ("turkish", "tr"),
+    "vi": ("vietnamese",),
+    "zh": ("chinese", "zh", "chi"),
+}
+_LANGUAGE_OF = {word: code for code, words in _LANGUAGES.items() for word in words}
+# Small words that tell the language of a series title, such as "La Espada Salvaje de Conan".
+_SMALL_WORDS = {
+    "de": ("der", "die", "das", "und", "von"),
+    "es": ("el", "la", "los", "las", "del"),
+    "fr": ("le", "la", "les", "des", "du", "une", "et", "aux"),
+    "it": ("il", "la", "gli", "della", "di", "del"),
+    "pt": ("os", "uma", "dos", "da"),
+}
+_TAG = re.compile(r"[(\[{]([^()\[\]{}]*)[)\]}]")
+# What stands beside the language in one tag, as in "(Digital-FR)" and "(Spanish Scan)".
+_BESIDE_LANGUAGE = {"digital", "retail", "webrip", "hd", "scan", "scans", "edition", "version", "br", "la"}
+_WITH_ENGLISH = re.compile(r"(?<![^\W_])(?:english|multi|multilingual)(?![^\W_])", re.IGNORECASE)
+
 _BRACKETED_YEAR = re.compile(r"\[((?:19|20)\d{2})\]")
 
 
@@ -111,3 +151,34 @@ def bracketed_year(title):
 def is_video_release(title, series_name):
     """Tell whether ``title`` carries a video tag the series name does not."""
     return bool(_VIDEO.search(title)) and not _VIDEO.search(series_name or "")
+
+
+def other_language(title, series_name, wanted=("en",)):
+    """The language that ``title`` says it is in, or None when that is English, unknown or one of ``wanted``.
+
+    Only what cannot be part of a story's name counts: a tag that holds nothing
+    but languages ("(French)", "[ES]", "(Digital-FR)"), or a word in capitals
+    after the number in a name that is not ("Series.008.GERMAN.2025.COMiC").
+    A language that the series name mentions or is written in does not count.
+    """
+    if _WITH_ENGLISH.search(title):
+        return None
+    stated = []
+    for tag in _TAG.findall(title):
+        words = [word for word in re.findall(r"[^\W_]+", tag.lower()) if word not in _BESIDE_LANGUAGE]
+        if "en" in words or "eng" in words:
+            return None
+        if words and all(word in _LANGUAGE_OF for word in words):
+            stated += words
+    number = re.search(r"\d", title)
+    if number and not title[: number.start()].isupper():
+        # Short forms are the names of groups as often as languages here.
+        capitals = re.findall(r"(?<![^\W_])[A-Z]{5,}(?![^\W_])", title[number.start() :])
+        stated += [word.lower() for word in capitals if word.lower() in _LANGUAGE_OF]
+    name = set(re.findall(r"[^\W_]+", (series_name or "").lower()))
+    fine = {str(code).strip().lower()[:2] for code in wanted}
+    fine |= {code for code, words in _SMALL_WORDS.items() if name.intersection(words)}
+    fine |= {_LANGUAGE_OF[word] for word in name.intersection(_LANGUAGE_OF)}
+    if any(_LANGUAGE_OF[word] in fine for word in stated):
+        return None
+    return _LANGUAGE_OF[stated[0]] if stated else None

@@ -1016,17 +1016,15 @@ def _search_init(
 
     unshared_from = None
     if findit["status"] is False:
-        # The seeders are the indexer's number and may be old, and many Usenet servers keep old posts. So last, not never.
+        # They come last instead of never: the number of seeders may be old, and many Usenet servers keep old posts.
         for matches, info in evaluator.take_unshared():
-            if info["provider_stat"]["type"] == "newznab" and next_release.only_usenet_failures():
+            if evaluator.may_be_too_old(matches, info) and next_release.only_usenet_failures():
                 # The server may not reach back this far. The issue stays Wanted.
                 logger.info(
                     "[%s] A post that may be old waits: the last Usenet downloads all failed." % info["nzbprov"]
                 )
                 continue
-            logger.info(
-                "[%s] Nothing else found. Trying a torrent without seeders or a post that may be old." % info["nzbprov"]
-            )
+            logger.info("[%s] Nothing else found. Trying a release that comes last." % info["nzbprov"])
             verification(matches, info)
             if info["foundc"]["status"] is True:
                 findit, unshared_from = info["foundc"], info["nzbprov"]
@@ -1548,6 +1546,8 @@ def NZB_SEARCH(
                 search_diagnostics.log_query(is_info, "rss", rss_query, len(bb["entries"]))
                 if len(bb["entries"]) > 0:
                     verified_matches = evaluator.evaluate(bb["entries"], is_info).selected
+                    if not (manual or evaluator.review):
+                        verified_matches = evaluator.without_unshared(verified_matches, is_info)
                 else:
                     verified_matches = "no results"
 

@@ -185,7 +185,7 @@ _NAME_KEYS = ("series_name", "series_name_decoded", "alt_series")
 # Many Usenet servers keep their posts longer than this, but not all of them do.
 _OLD_POST_DAYS = 3500
 # How much a release that comes last can be hoped for. The lowest comes first.
-_MAY_BE_OLD, _HARDLY = 1, 2
+_MAY_BE_OLD, _OTHER_LANGUAGE, _HARDLY = 2, 4, 8
 
 
 def _comes_last(match, info):
@@ -195,6 +195,8 @@ def _comes_last(match, info):
     date of a post does not settle that: a Usenet indexer may give the day it
     listed the post, years later. Only the issue tells how old it can be.
     """
+    if info.get("RSS") == "yes":
+        return 0
     provider_type = (info.get("provider_stat") or {}).get("type")
     if provider_type == "torznab":
         return _HARDLY if match.candidate["metrics"].get("seeders") == 0 else 0
@@ -206,6 +208,14 @@ def _comes_last(match, info):
     came_out = [str(info[key])[:10] for key in ("StoreDate", "IssueDate") if str(info.get(key) or "0")[0] != "0"]
     old = (datetime.date.today() - datetime.timedelta(days=_OLD_POST_DAYS)).isoformat()
     return _MAY_BE_OLD if came_out and min(came_out) < old else 0
+
+
+def _in_another_language(match, info):
+    """Whether the release says that it is in a language that nobody here is known to read."""
+    # The setting is made for names and chapters of manga. It is also the only one that says what somebody reads.
+    wanted = (getattr(runtime.current().config, "MANGADEX_LANGUAGES", None) or "en").split(",")
+    name = info.get("manga_match_name") or info.get("ComicName")
+    return _release_title.other_language(match.candidate["title"], name, wanted) is not None
 
 
 def _same_release(left, right):
@@ -269,18 +279,30 @@ class EvaluationSession:
         self._unshared = []
 
     def without_unshared(self, matches, is_info):
-        """``matches`` but for torrents without seeders and posts that may be very old, kept for ``take_unshared``."""
-        late = [(match, _comes_last(match, is_info or {})) for match in matches]
+        """``matches`` but for what comes last, kept for ``take_unshared``.
+
+        That is a torrent without seeders, a post that may be very old, and a release in another language.
+        """
+        info = is_info or {}
+        late = [
+            (match, _comes_last(match, info) + _OTHER_LANGUAGE * _in_another_language(match, info)) for match in matches
+        ]
         # The next spelling of the query finds the same releases again.
         known = [match for _late, answer, _info in self._unshared for match in answer]
-        for how_late in (_MAY_BE_OLD, _HARDLY):
+        for how_late in sorted({when for _match, when in late if when}):
             new = [m for m, when in late if when == how_late and not any(_same_release(m, other) for other in known)]
             if new:
                 self._unshared.append((how_late, new, is_info))
         return tuple(match for match, when in late if not when)
 
+    @staticmethod
+    def may_be_too_old(matches, info):
+        """Whether the person's Usenet server may not reach back to one of these posts."""
+        usenet = (info.get("provider_stat") or {}).get("type") == "newznab"
+        return usenet and any(_comes_last(match, info) for match in matches)
+
     def take_unshared(self):
-        """What ``without_unshared`` kept, the likelier ones first: the matches of each answer, with what was asked."""
+        """What ``without_unshared`` kept, the better ones first: the matches of each answer, with what was asked."""
         unshared, self._unshared = sorted(self._unshared, key=lambda kept: kept[0]), []
         return [(matches, info) for _late, matches, info in unshared]
 
