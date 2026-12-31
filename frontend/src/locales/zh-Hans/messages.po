@@ -5500,6 +5500,14 @@ msgstr "日志"
 msgid "Long box 1"
 msgstr "长箱 1"
 
+#: src/pages/SearchPage.tsx
+msgid "Look in more results"
+msgstr "在更多结果中查找"
+
+#: src/pages/SearchPage.tsx
+msgid "Looked for series called \"{name}\" in {read} of {total} results."
+msgstr "已在 {total} 个结果中的 {read} 个里查找名为“{name}”的系列。"
+
 #: src/components/import/ImportPickPanel.tsx
 msgid "Looking for series outside your library…"
 msgstr "正在查找书库之外的系列…"
@@ -5507,6 +5515,10 @@ msgstr "正在查找书库之外的系列…"
 #: src/pages/DiscoverPage.tsx
 msgid "Looking for series that fit your library."
 msgstr "正在查找适合你书库的系列。"
+
+#: src/pages/SearchPage.tsx
+msgid "Looking…"
+msgstr "正在查找…"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Lowercase filenames"
@@ -6423,14 +6435,6 @@ msgstr "没有可用的调度任务。"
 msgid "No Search providers are enabled yet. Add an indexer or turn on Prowlarr search to set an order."
 msgstr "尚未启用任何搜索提供方。添加索引器或开启 Prowlarr 搜索后即可设置顺序。"
 
-#: src/pages/SearchPage.tsx
-msgid "No series is called \"{urlQuery}\". Showing results for \"{name}\", closest to {year} first."
-msgstr "没有名为“{urlQuery}”的系列。正在显示“{name}”的结果，最接近 {year} 年的排在前面。"
-
-#: src/pages/SearchPage.tsx
-msgid "No series is called \"{urlQuery}\". Showing results for \"{name}\"."
-msgstr "没有名为“{urlQuery}”的系列。正在显示“{name}”的结果。"
-
 #: src/components/import/ImportPickPanel.tsx
 msgid "No series scored close enough to suggest."
 msgstr "没有系列的得分足以推荐。"
@@ -6640,6 +6644,10 @@ msgstr "添加下载客户端之前无法下载任何内容"
 #: src/components/releases/SearchBlockedBanner.tsx
 msgid "Nothing can be searched until you add an indexer"
 msgstr "添加索引器之前无法搜索任何内容"
+
+#: src/pages/SearchPage.tsx
+msgid "Nothing found for \"{urlQuery}\". Showing results for \"{name}\"."
+msgstr "未找到“{urlQuery}”。正在显示“{name}”的结果。"
 
 #: src/components/series/IssueStory.tsx
 msgid "Nothing has happened to this issue yet. Searches, downloads and imports show up here as they run."

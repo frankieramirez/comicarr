@@ -5499,6 +5499,14 @@ msgstr "Logs"
 msgid "Long box 1"
 msgstr "Long box 1"
 
+#: src/pages/SearchPage.tsx
+msgid "Look in more results"
+msgstr "Look in more results"
+
+#: src/pages/SearchPage.tsx
+msgid "Looked for series called \"{name}\" in {read} of {total} results."
+msgstr "Looked for series called \"{name}\" in {read} of {total} results."
+
 #: src/components/import/ImportPickPanel.tsx
 msgid "Looking for series outside your library…"
 msgstr "Looking for series outside your library…"
@@ -5506,6 +5514,10 @@ msgstr "Looking for series outside your library…"
 #: src/pages/DiscoverPage.tsx
 msgid "Looking for series that fit your library."
 msgstr "Looking for series that fit your library."
+
+#: src/pages/SearchPage.tsx
+msgid "Looking…"
+msgstr "Looking…"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Lowercase filenames"
@@ -6422,14 +6434,6 @@ msgstr "No scheduler jobs are available."
 msgid "No Search providers are enabled yet. Add an indexer or turn on Prowlarr search to set an order."
 msgstr "No Search providers are enabled yet. Add an indexer or turn on Prowlarr search to set an order."
 
-#: src/pages/SearchPage.tsx
-msgid "No series is called \"{urlQuery}\". Showing results for \"{name}\", closest to {year} first."
-msgstr "No series is called \"{urlQuery}\". Showing results for \"{name}\", closest to {year} first."
-
-#: src/pages/SearchPage.tsx
-msgid "No series is called \"{urlQuery}\". Showing results for \"{name}\"."
-msgstr "No series is called \"{urlQuery}\". Showing results for \"{name}\"."
-
 #: src/components/import/ImportPickPanel.tsx
 msgid "No series scored close enough to suggest."
 msgstr "No series scored close enough to suggest."
@@ -6639,6 +6643,10 @@ msgstr "Nothing can be downloaded until you add a download client"
 #: src/components/releases/SearchBlockedBanner.tsx
 msgid "Nothing can be searched until you add an indexer"
 msgstr "Nothing can be searched until you add an indexer"
+
+#: src/pages/SearchPage.tsx
+msgid "Nothing found for \"{urlQuery}\". Showing results for \"{name}\"."
+msgstr "Nothing found for \"{urlQuery}\". Showing results for \"{name}\"."
 
 #: src/components/series/IssueStory.tsx
 msgid "Nothing has happened to this issue yet. Searches, downloads and imports show up here as they run."

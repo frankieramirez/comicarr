@@ -20,10 +20,9 @@ interface SortingProgress {
   error?: string;
 }
 
-/** What was searched for when no series is called what was typed. */
+/** What was searched for when nothing was found for what was typed. */
 interface LoosenedSearch {
   name: string;
-  year: string | null;
 }
 
 type SearchProvider = "comicvine" | "metron" | "mangadex" | "myanimelist";
@@ -35,6 +34,8 @@ interface SearchResponse {
   pagination: PaginationMeta;
   sorting?: SortingProgress;
   loosened?: LoosenedSearch;
+  /** So many results were looked through for the title. Absent when all were. */
+  looked_through?: number;
 }
 
 interface RawSearchResult {
@@ -51,6 +52,9 @@ type RawSearchResponse =
       pagination?: PaginationMeta;
       sorting?: SortingProgress;
       loosened?: LoosenedSearch;
+      looked_through?: number;
+      /** Set here: a person asked for more than the first answer has. */
+      extended?: boolean;
     };
 
 function isReading(data: RawSearchResponse | undefined): boolean {
@@ -62,6 +66,15 @@ function isReading(data: RawSearchResponse | undefined): boolean {
 /** Page sizes the Search page offers. The server caps a page at 100. */
 export const SEARCH_PAGE_SIZES = [20, 50, 100] as const;
 export const DEFAULT_SEARCH_PAGE_SIZE = 20;
+
+const SEARCH_STALE_TIME = 10 * 60 * 1000;
+
+const comicSearchKey = (
+  query: string,
+  page: number,
+  sortBy: string | null,
+  limit: number,
+) => ["search", query, page, sortBy, limit];
 
 /**
  * Search for comics with server-side pagination
@@ -78,7 +91,7 @@ export function useSearchComics(
   const offset = (page - 1) * limit;
 
   return useQuery({
-    queryKey: ["search", query, page, sortBy, limit],
+    queryKey: comicSearchKey(query, page, sortBy, limit),
     queryFn: ({ signal }) =>
       apiRequest<RawSearchResponse>(
         "POST",
@@ -115,6 +128,7 @@ export function useSearchComics(
         searched: data.searched,
         sorting: data.sorting,
         loosened: data.loosened,
+        looked_through: data.looked_through,
       };
     },
     enabled: !!query && query.length > 2,
@@ -122,8 +136,35 @@ export function useSearchComics(
     refetchInterval: ({ state }) =>
       state.status !== "error" && isReading(state.data) ? 100 : false,
     refetchIntervalInBackground: true,
-    staleTime: 10 * 60 * 1000,
+    // A list that a person had extended must not shrink by itself.
+    staleTime: ({ state }) =>
+      state.data && !Array.isArray(state.data) && state.data.extended
+        ? Infinity
+        : SEARCH_STALE_TIME,
     ...options,
+  });
+}
+
+/** Looks through more results for the first page of a search by relevance. */
+export function useLookFurther(): UseMutationResult<
+  void,
+  Error,
+  { query: string; sortBy: string; limit: number; read: number }
+> {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ query, sortBy, limit, read }) => {
+      const data = await apiRequest<RawSearchResponse>(
+        "POST",
+        "/api/search/comics",
+        { name: query, limit, offset: 0, sort: sortBy, read },
+      );
+      queryClient.setQueryData(comicSearchKey(query, 1, sortBy, limit), {
+        ...data,
+        extended: true,
+      });
+    },
   });
 }
 
@@ -180,7 +221,7 @@ export function useSearchManga(
       };
     },
     enabled: !!query && query.length > 2,
-    staleTime: 10 * 60 * 1000,
+    staleTime: SEARCH_STALE_TIME,
     ...options,
   });
 }

@@ -5500,6 +5500,14 @@ msgstr "Registros"
 msgid "Long box 1"
 msgstr "Caja larga 1"
 
+#: src/pages/SearchPage.tsx
+msgid "Look in more results"
+msgstr "Buscar en más resultados"
+
+#: src/pages/SearchPage.tsx
+msgid "Looked for series called \"{name}\" in {read} of {total} results."
+msgstr "Se buscaron series llamadas \"{name}\" en {read} de {total} resultados."
+
 #: src/components/import/ImportPickPanel.tsx
 msgid "Looking for series outside your library…"
 msgstr "Buscando series fuera de tu biblioteca…"
@@ -5507,6 +5515,10 @@ msgstr "Buscando series fuera de tu biblioteca…"
 #: src/pages/DiscoverPage.tsx
 msgid "Looking for series that fit your library."
 msgstr "Buscando series que encajen con tu biblioteca."
+
+#: src/pages/SearchPage.tsx
+msgid "Looking…"
+msgstr "Buscando…"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Lowercase filenames"
@@ -6423,14 +6435,6 @@ msgstr "No hay tareas del planificador disponibles."
 msgid "No Search providers are enabled yet. Add an indexer or turn on Prowlarr search to set an order."
 msgstr "Aún no hay proveedores de búsqueda activados. Añade un indexador o activa la búsqueda de Prowlarr para definir un orden."
 
-#: src/pages/SearchPage.tsx
-msgid "No series is called \"{urlQuery}\". Showing results for \"{name}\", closest to {year} first."
-msgstr "Ninguna serie se llama \"{urlQuery}\". Se muestran resultados para \"{name}\", primero los más cercanos a {year}."
-
-#: src/pages/SearchPage.tsx
-msgid "No series is called \"{urlQuery}\". Showing results for \"{name}\"."
-msgstr "Ninguna serie se llama \"{urlQuery}\". Se muestran resultados para \"{name}\"."
-
 #: src/components/import/ImportPickPanel.tsx
 msgid "No series scored close enough to suggest."
 msgstr "Ninguna serie obtuvo una puntuación suficiente para sugerirla."
@@ -6640,6 +6644,10 @@ msgstr "No se puede descargar nada hasta que añadas un cliente de descarga"
 #: src/components/releases/SearchBlockedBanner.tsx
 msgid "Nothing can be searched until you add an indexer"
 msgstr "No se puede buscar nada hasta que añadas un indexador"
+
+#: src/pages/SearchPage.tsx
+msgid "Nothing found for \"{urlQuery}\". Showing results for \"{name}\"."
+msgstr "No se encontró nada para \"{urlQuery}\". Se muestran resultados para \"{name}\"."
 
 #: src/components/series/IssueStory.tsx
 msgid "Nothing has happened to this issue yet. Searches, downloads and imports show up here as they run."

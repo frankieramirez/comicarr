@@ -5500,6 +5500,14 @@ msgstr "السجلات"
 msgid "Long box 1"
 msgstr "الصندوق الطويل 1"
 
+#: src/pages/SearchPage.tsx
+msgid "Look in more results"
+msgstr "البحث في نتائج أكثر"
+
+#: src/pages/SearchPage.tsx
+msgid "Looked for series called \"{name}\" in {read} of {total} results."
+msgstr "تم البحث عن سلاسل باسم \"{name}\" في {read} من {total} نتيجة."
+
 #: src/components/import/ImportPickPanel.tsx
 msgid "Looking for series outside your library…"
 msgstr "جارٍ البحث عن سلاسل خارج مكتبتك…"
@@ -5507,6 +5515,10 @@ msgstr "جارٍ البحث عن سلاسل خارج مكتبتك…"
 #: src/pages/DiscoverPage.tsx
 msgid "Looking for series that fit your library."
 msgstr "جارٍ البحث عن سلاسل تناسب مكتبتك."
+
+#: src/pages/SearchPage.tsx
+msgid "Looking…"
+msgstr "جارٍ البحث…"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Lowercase filenames"
@@ -6423,14 +6435,6 @@ msgstr "لا توجد مهام مجدولة متاحة."
 msgid "No Search providers are enabled yet. Add an indexer or turn on Prowlarr search to set an order."
 msgstr "لم يُفعَّل أي مزوّد بحث بعد. أضف مفهرسًا أو فعّل بحث Prowlarr لضبط الترتيب."
 
-#: src/pages/SearchPage.tsx
-msgid "No series is called \"{urlQuery}\". Showing results for \"{name}\", closest to {year} first."
-msgstr "لا توجد سلسلة باسم \"{urlQuery}\". تُعرض نتائج \"{name}\"، والأقرب إلى {year} أولًا."
-
-#: src/pages/SearchPage.tsx
-msgid "No series is called \"{urlQuery}\". Showing results for \"{name}\"."
-msgstr "لا توجد سلسلة باسم \"{urlQuery}\". تُعرض نتائج \"{name}\"."
-
 #: src/components/import/ImportPickPanel.tsx
 msgid "No series scored close enough to suggest."
 msgstr "لم تحصل أي سلسلة على درجة قريبة بما يكفي لاقتراحها."
@@ -6640,6 +6644,10 @@ msgstr "لا يمكن تنزيل أي شيء حتى تضيف عميل تنزيل
 #: src/components/releases/SearchBlockedBanner.tsx
 msgid "Nothing can be searched until you add an indexer"
 msgstr "لا يمكن البحث عن أي شيء حتى تضيف مفهرسًا"
+
+#: src/pages/SearchPage.tsx
+msgid "Nothing found for \"{urlQuery}\". Showing results for \"{name}\"."
+msgstr "لم يُعثر على شيء لـ \"{urlQuery}\". تُعرض نتائج \"{name}\"."
 
 #: src/components/series/IssueStory.tsx
 msgid "Nothing has happened to this issue yet. Searches, downloads and imports show up here as they run."

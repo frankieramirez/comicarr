@@ -8,7 +8,10 @@
 #  (at your option) any later version.
 
 """ComicVine answers a search by ID, oldest entry first, and only with titles that contain every word.
-A search by relevance puts the series called what was typed first, with few requests."""
+
+A search by relevance must never be worse than that order, which a search without ``sort`` still gives:
+its first page has every series of ComicVine's first page, the others are the same, and nothing is asked
+more often. On top it puts the series called what was typed."""
 
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -16,6 +19,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 
 from comicarr.app.core import runtime
+from comicarr.app.metadata import rate_limiter
 from comicarr.app.search import mb
 from comicarr.app.search.service import find_comic
 
@@ -45,12 +49,15 @@ class FakeComicVine:
     def get(self, url, **_kwargs):
         query = parse_qs(urlparse(url).query)
         offset, limit = int(query["offset"][0]), int(query["limit"][0])
+        newest_first = query.get("sort") == ["id:desc"]
         words = [word.lower() for word in query["filter"][0].replace("name:", "").split(",")]
-        self.asked.append((" ".join(words), offset, limit))
+        self.asked.append((" ".join(words) + (" from the newest" if newest_first else ""), offset, limit))
         failure = self.fail(len(self.asked))
         if failure:
             return failure
         found = [row for row in self.series if all(word in row[1].lower() for word in words)]
+        if newest_first:
+            found.reverse()
         volumes = "".join(
             VOLUME % (n, name.replace("&", "&amp;"), year, issues, publisher, n)
             for n, name, year, issues, publisher in found[offset : offset + limit]
@@ -77,137 +84,137 @@ def comicvine(monkeypatch):
     monkeypatch.setattr(state, "config", config)
     monkeypatch.setattr(state, "cv_url", "https://cv.example/api/")
     monkeypatch.setattr(state, "cv_session", fake)
-    monkeypatch.setattr(state, "cv_rate_limiter", SimpleNamespace(acquire=lambda: None))
+    monkeypatch.setattr(state, "cv_rate_limiter", rate_limiter.ComicVineRateLimiter(calls_per_second=1e9))
     monkeypatch.setattr(mb, "listLibrary", lambda: {})
     mb._listings.clear()
+    mb._found.clear()
     yield fake
     mb._listings.clear()
+    mb._found.clear()
 
 
 def ask(name, limit=20, offset=0, sort="relevance", **kwargs):
     return find_comic(SimpleNamespace(config=None), name, limit=limit, offset=offset, sort=sort, **kwargs)
 
 
-def ask_until_settled(name, **kwargs):
-    for _ in range(10):
-        answer = ask(name, **kwargs)
-        if "sorting" not in answer:
-            return answer
-    raise AssertionError("the order never settled")
+def as_before(name, **kwargs):
+    """What ComicVine has there, in its own order."""
+    return ask(name, sort=None, **kwargs)
 
 
 def ids(answer):
     return [row["comicid"] for row in answer["results"]]
 
 
-def names(answer):
-    return [row["name"] for row in answer["results"]]
+def refused(_number):
+    return SimpleNamespace(status_code=420, content=b"slow down")
 
 
-def test_series_called_so_come_first_and_cost_one_request(comicvine):
+def test_series_called_so_come_on_top_and_cost_one_request(comicvine):
     comicvine.fill("Harbor", 60, 1960, 1999)
     comicvine.add("The Old Harbor", 1999)
     short = comicvine.add("Harbor", 2003, issues=6)
-    long = comicvine.add("HARBOR!", 2010, issues=50)
+    long = comicvine.add("THE HARBOR!", 2010, issues=50)
 
     answer = ask("harbor")
 
-    assert ids(answer)[:2] == [long, short]
-    # The others as before: titles that begin so, then the rest, oldest entry first.
-    assert ids(answer)[2:] == [str(n) for n in range(1, 19)]
-    assert names(ask("harbor", offset=60)) == ["Harbor Special 58", "Harbor Special 59", "The Old Harbor"]
-    assert "sorting" not in answer and "loosened" not in answer
-    assert answer["pagination"] == {"total": 63, "limit": 20, "offset": 0, "returned": 20}
+    assert ids(answer) == [long, short] + [str(n) for n in range(1, 21)]
+    assert answer["pagination"] == {"total": 63, "limit": 20, "offset": 0, "returned": 22}
+    assert not {"sorting", "loosened", "looked_through"} & set(answer)
+    ask("harbor", offset=20)
+    ask("harbor", offset=80)
     assert comicvine.asked == [("harbor", 0, 100)]
 
 
-def test_a_well_known_title_reads_three_pages_and_no_more(comicvine):
+@pytest.mark.parametrize("read", [None, 300, 1100])
+@pytest.mark.parametrize("limit", [20, 30, 50, 100])
+@pytest.mark.parametrize("total", [1, 20, 99, 100, 101, 203, 455])
+def test_no_page_has_fewer_right_series_than_comicvines_own(comicvine, total, limit, read):
+    for n in range(total):
+        # Every seventh is called so, every fifth is of an ignored publisher.
+        name = "Harbor" if n % 7 == 3 else "Harbor %d" % n
+        comicvine.add(name, 1940 + n // 6, issues=n % 40, publisher="Ignored Press" if n % 5 == 0 else "Example House")
+    for offset in range(0, total + limit, limit):
+        before = as_before("harbor", limit=limit, offset=offset)
+        comicvine.asked.clear()
+        now = ask("harbor", limit=limit, offset=offset, **({"read": read} if read and not offset else {}))
+        if offset:
+            assert now == before
+            assert len(comicvine.asked) <= 1
+        else:
+            by_id = {row["comicid"]: row for row in now["results"]}
+            assert len(by_id) == len(now["results"]) <= 2 * limit
+            assert [by_id.get(row["comicid"]) for row in before["results"]] == before["results"]
+            # The rows that are not called so keep their order.
+            assert [row for row in now["results"] if row["name"] != "Harbor"] == [
+                row for row in before["results"] if row["name"] != "Harbor"
+            ]
+            assert now["pagination"]["total"] == before["pagination"]["total"]
+            assert read or len(comicvine.asked) == 1
+
+
+def test_nothing_more_is_read_until_someone_asks(comicvine):
     first = comicvine.add("Harbor", 1940, issues=700)
     comicvine.fill("Harbor", 700, 1941, 2020)
     new = comicvine.add("Harbor", 2021, issues=12)
 
-    answer = ask("harbor")
-    assert ids(answer)[0] == first and new not in ids(answer)
-    assert answer["sorting"] == {"read": 100, "total": 702}
-    assert ids(ask("harbor"))[:2] == [first, new]
     for _ in range(3):
         answer = ask("harbor")
-        assert "sorting" not in answer
-    assert comicvine.asked == [("harbor", 0, 100), ("harbor", 602, 100), ("harbor", 502, 100)]
+        assert ids(answer)[0] == first and new not in ids(answer)
+        assert answer["looked_through"] == 100 and "sorting" not in answer
+    assert comicvine.asked == [("harbor", 0, 100)]
+
+    for _ in range(3):
+        answer = ask("harbor", read=300)
+        assert ids(answer)[:3] == [first, new, "2"]
+        assert answer["looked_through"] == 300
+    assert comicvine.asked[1:] == [("harbor from the newest", 0, 100), ("harbor from the newest", 100, 100)]
+
+    assert "looked_through" not in ask("harbor", read=10**9)
+    assert len(comicvine.asked) == 8
 
 
-@pytest.mark.parametrize("limit", [20, 30, 100])
-@pytest.mark.parametrize("asks_once", [False, True])
-@pytest.mark.parametrize("total", [100, 101, 203, 455, 1203])
-def test_the_pages_hold_every_series_once(comicvine, total, asks_once, limit):
-    comicvine.fill("Harbor", total, 1940, 2020)
-    ask_until_settled("harbor", limit=limit, asks_once=asks_once)
-    reads = len(comicvine.asked)
-    assert reads == min(-(-total // 100), 1 if asks_once else 3)
-
-    found = []
-    for offset in range(0, total, limit):
-        page = ask("harbor", limit=limit, offset=offset, asks_once=asks_once)
-        assert page["pagination"]["total"] == total
-        assert len(page["results"]) == min(limit, total - offset)
-        found += ids(page)
-
-    assert sorted(found, key=int) == [str(n) for n in range(1, total + 1)]
-    # No more requests than one for each page, as before; one more where a page lies across two of ComicVine's.
-    assert len(comicvine.asked) - reads <= -(-total // limit) + total // 100
+def test_no_more_than_eleven_requests_for_one_search(comicvine):
+    comicvine.fill("Harbor", 2000, 1941, 2020)
+    assert "looked_through" not in ask("harbor", read=10**9)
+    assert len(comicvine.asked) == 11
 
 
-def test_an_ignored_publisher_leaves_gaps_but_no_other_series_out(comicvine):
-    for n in range(455):
-        comicvine.add("Harbor %d" % n, 2000, publisher="Ignored Press" if n % 5 == 0 else "Example House")
-    wanted = comicvine.add("Harbor", 2020)
-    assert ids(ask_until_settled("harbor"))[0] == wanted
-    # No page is empty, or a caller that goes on from the rows it got would not get further.
-    assert len(ask("harbor", offset=240)["results"]) >= 15
-    found = [comicid for offset in range(0, 456, 20) for comicid in ids(ask("harbor", offset=offset))]
-    assert sorted(found, key=int) == [str(n + 1) for n in range(455) if n % 5] + [wanted]
+def test_a_year_that_finds_nothing_is_left_out(comicvine):
+    comicvine.fill("Harbor", 640, 1940, 2014)
+    wanted = comicvine.add("Harbor", 2016, issues=9)
+    near = comicvine.add("Harbor", 2018, issues=90)
+    comicvine.fill("Harbor", 60, 2018, 2020)
+    assert as_before("harbor 2016")["results"] == []
+    comicvine.asked.clear()
+
+    answer = ask("harbor 2016")
+
+    assert answer["loosened"] == {"name": "harbor"}
+    assert ids(answer)[:2] == [wanted, near]
+    assert comicvine.asked == [("harbor 2016", 0, 100), ("harbor from the newest", 0, 100)]
+    # The other pages are of the same list, from the same end.
+    found = [comicid for offset in range(0, 720, 20) for comicid in ids(ask("Harbor (2016)", offset=offset))]
+    assert sorted(set(found), key=int) == [str(n) for n in range(1, 703)]
 
 
-def test_a_year_finds_the_series_of_that_year(comicvine):
-    comicvine.fill("Harbor", 640, 1940, 2003)
-    wanted = comicvine.add("Harbor", 2004, issues=9)
-    comicvine.add("Harbor", 2005, issues=90)
-    comicvine.fill("Harbor", 900, 2005, 2020)
-
-    answer = ask("harbor 2004")
-    # Nothing is called "harbor 2004", so the first answer is already for "harbor".
-    assert answer["loosened"] == {"name": "harbor", "year": "2004"}
-    answer = ask_until_settled("harbor 2004")
-    assert ids(answer)[0] == wanted
-    assert comicvine.asked[0] == ("harbor 2004", 0, 100)
-    assert {asked[0] for asked in comicvine.asked[1:]} == {"harbor"}
-    assert len(comicvine.asked) <= 1 + 5
-    # The next page is one of the same search.
-    page = ask("Harbor (2004)", offset=20)  # a new spelling of it needs no new request
-    assert page["loosened"] == {"name": "Harbor", "year": "2004"}
-    assert len(page["results"]) == 20 and not set(ids(page)) & set(ids(answer))
-
-
-def test_a_year_stops_reading_once_its_series_is_there(comicvine):
+def test_an_older_year_is_read_from_the_oldest_and_further_when_asked(comicvine):
+    comicvine.fill("Harbor", 150, 1940, 1949)
     wanted = comicvine.add("Harbor", 1950)
     comicvine.fill("Harbor", 700, 1951, 2020)
-    answer = ask("harbor 1950")
-    assert ids(answer)[0] == wanted and "sorting" not in answer
-    assert len(comicvine.asked) == 2
+    assert ids(ask("harbor 1950"))[0] == "1"
+    assert ids(ask("harbor 1950", read=300))[0] == wanted
+    assert comicvine.asked == [("harbor 1950", 0, 100), ("harbor", 0, 100), ("harbor", 100, 100), ("harbor", 200, 100)]
 
 
-def test_the_nearest_year_comes_first(comicvine):
-    near, far = comicvine.add("Harbor", 2015, issues=1), comicvine.add("Harbor", 1990, issues=99)
-    assert ids(ask("harbor 2016")) == [near, far]
-
-
-def test_a_year_that_is_part_of_the_titles_stays(comicvine):
-    comicvine.add("Harbor", 1999)
-    day = comicvine.add("Harbor Day 2016: Boats", 2016)
-    called = comicvine.add("Harbor 2010", 1990)
-    assert ids(ask("harbor day 2016")) == [day]
-    assert ids(ask("harbor 2010")) == [called]
-    assert comicvine.asked == [("harbor day 2016", 0, 100), ("harbor 2010", 0, 100)]
+def test_a_search_with_an_older_year_reads_further_on_its_own(comicvine):
+    comicvine.fill("Harbor", 150, 1940, 1949)
+    old = comicvine.add("Harbor", 1950)
+    comicvine.fill("Harbor", 700, 1951, 2020)
+    new = comicvine.add("Harbor", 2021)
+    assert ids(ask("harbor", read=300))[0] == new
+    assert ids(ask("harbor 1950", read=300))[0] == old
+    assert ids(ask("harbor", read=300))[0] == new
 
 
 @pytest.mark.parametrize(
@@ -217,83 +224,129 @@ def test_a_year_that_is_part_of_the_titles_stays(comicvine):
         ("the salt road", "Salt Road", ["salt road"]),
         ("saltman", "Salt-Man", ["salt man"]),
         ("xmen", "X-Men", ["x men"]),
-        ("saltman 2012", "Saltman", ["saltman"]),
-        ("the saltwoman 2012", "Salt-Woman", ["saltwoman", "salt woman"]),
+        ("saltman 1999", "Saltman", ["saltman"]),
+        ("the saltwoman 1999", "Salt-Woman", ["saltwoman", "salt woman"]),
+        ("the salt+stone", "Salt+Stone", ["salt+stone"]),
     ],
 )
 def test_other_spellings_find_the_title(comicvine, typed, title, asked):
     comicvine.add("Unrelated", 2000)
-    wanted = comicvine.add(title, 2012)
+    wanted = comicvine.add(title, 1999)
     answer = ask(typed)
     assert ids(answer) == [wanted]
     assert answer["loosened"]["name"] == asked[-1]
     assert [words for words, _offset, _limit in comicvine.asked] == [typed, *asked]
 
 
-def test_titles_with_all_the_typed_words_stay_before_the_others(comicvine):
-    comicvine.add("Harbor Lights", 1990)
-    both = comicvine.add("The Harbor + The Sea", 2014)
-    assert ids(ask("the harbor")) == [both, "1"]
-
-
-def test_a_search_is_only_loosened_when_its_title_is_missing(comicvine):
-    comicvine.add("Up the Harbor", 1989)
-    called = comicvine.add("The Harbor", 1990)
+@pytest.mark.parametrize("typed", ["the harbor", "harbor day 2016", "harbor and sea"])
+def test_a_search_that_finds_something_is_not_repeated(comicvine, typed):
+    comicvine.add("The Harbor Sea Island", 1990)
+    comicvine.add("Harbor Day 2016: Boats", 2016)
     comicvine.add("Harbor", 1991)
-    assert ids(ask("the harbor")) == [called, "1"]
-    # Nor when there is nothing to leave out.
-    assert ask("hrbor")["results"] == []
-    assert comicvine.asked == [("the harbor", 0, 100), ("hrbor", 0, 100)]
+    before = as_before(typed)
+    assert before["results"]
+    comicvine.asked.clear()
+    assert ask(typed) == before
+    assert comicvine.asked == [(typed, 0, 100)]
 
 
-def refused(_number):
-    return SimpleNamespace(status_code=420, content=b"slow down")
+def test_with_half_of_the_hour_used_no_search_costs_more_than_before(comicvine):
+    comicvine.add("Harbor", 2016)
+    limiter = runtime.current().cv_rate_limiter
+    for _ in range(100):
+        limiter.acquire()
+    assert limiter.used_in_last_hour() == 100
+    before = as_before("harbor 2016")
+    comicvine.asked.clear()
+    assert ask("harbor 2016") == before
+    assert comicvine.asked == [("harbor 2016", 0, 100)]
 
 
-def test_a_refused_search_says_so_and_can_be_repeated(comicvine):
+def test_requests_older_than_an_hour_do_not_count(monkeypatch):
+    clock = [5000.0]
+    monkeypatch.setattr(rate_limiter.time, "monotonic", lambda: clock[0])
+    limiter = rate_limiter.ComicVineRateLimiter(calls_per_second=1e9)
+    for _ in range(3):
+        limiter.acquire()
+        clock[0] += 1800
+    assert limiter.used_in_last_hour() == 1
+
+
+def test_a_refused_repeat_is_as_before(comicvine):
+    comicvine.add("Harbor", 1990)
+    before = as_before("harbor 2016")
+    comicvine.fail = lambda number: refused(number) if number == 3 else None
+    assert ask("harbor 2016") == before
+    assert ids(ask("harbor 2016")) == ["1"]
+
+
+def test_a_refused_search_says_so_as_before_and_can_be_repeated(comicvine):
     comicvine.add("Old Harbor", 1980)
     comicvine.add("Harbor", 1990)
     comicvine.fail = refused
+    assert ask("harbor") == as_before("harbor")
     assert "request limit is used up" in ask("harbor")["error"]
+    assert len(comicvine.asked) == 3
     comicvine.fail = lambda _number: None
     assert ids(ask("harbor")) == ["2", "1"]
 
 
-def test_a_refused_second_page_leaves_the_pager(comicvine):
-    comicvine.fill("Harbor", 250, 1940, 2020)
-    comicvine.fail = lambda number: refused(number) if number == 2 else None
-    ask("harbor")
-    answer = ask("harbor")
-    assert "sorting" not in answer and "error" not in answer
-    assert answer["pagination"]["total"] == 250 and len(answer["results"]) == 20
-    assert ids(ask("harbor", offset=100))[0] == "250"
-
-
-def test_a_refused_looser_search_keeps_what_was_found(comicvine):
-    comicvine.add("The Harbor Sea", 1990)
-    comicvine.fail = lambda number: refused(number) if number == 2 else None
-    assert ids(ask("the harbor")) == ["1"]
-    comicvine.fail = lambda number: refused(number) if number == 4 else None
-    assert "request limit is used up" in ask("harbor 2016")["error"]
-
-
-def test_a_caller_that_asks_once_never_gets_half_an_answer(comicvine):
+def test_a_refusal_while_reading_further_loses_nothing(comicvine):
     comicvine.fill("Harbor", 700, 1941, 2020)
-    wanted = comicvine.add("Harbor", 2021)
-    assert "sorting" not in ask("harbor", asks_once=True)
-    assert len(comicvine.asked) == 1
-    answer = ask("harbor 2021", asks_once=True)
-    assert "sorting" not in answer and ids(answer)[0] == wanted
+    new = comicvine.add("Harbor", 2021)
+    first = ask("harbor")
+    comicvine.fail = lambda number: refused(number) if number in (2, 4) else None
+    assert "request limit is used up" in ask("harbor", read=300)["error"]
+    assert ask("harbor") == first
+    answer = ask("harbor", read=300)
+    assert ids(answer)[0] == new and answer["looked_through"] == 200
 
 
-def test_a_year_sort_reads_its_own_list(comicvine):
-    comicvine.fill("Harbor", 250, 1940, 2020)
-    assert ask("harbor")["sorting"] == {"read": 100, "total": 250}
-    assert ask("harbor", sort="start_year:desc")["sorting"] == {"read": 20, "total": 250}
+def test_an_answer_with_missing_rows_is_not_kept(comicvine):
+    comicvine.fill("Harbor", 50, 1941, 2020)
+    whole = comicvine.get
+
+    def cut(url, **kwargs):
+        answer = whole(url, **kwargs)
+        return SimpleNamespace(status_code=200, content=answer.content.replace(b">50</number", b">90</number"))
+
+    comicvine.get = cut
+    assert len(ask("harbor")["results"]) == 20
+    comicvine.get = whole
+    assert ask("harbor")["pagination"]["total"] == 50
 
 
-def test_a_plus_in_a_title(comicvine):
-    wanted = comicvine.add("Salt+Stone", 2012)
-    answer = ask("the salt+stone")
-    assert answer["loosened"]["name"] == "salt+stone"
-    assert ids(answer) == [wanted]
+def test_the_added_rows_cost_no_imprint_check(comicvine, monkeypatch):
+    comicvine.fill("Harbor", 30, 1941, 1980)
+    comicvine.add("Harbor", 1990)
+    monkeypatch.setattr(mb, "_checks_imprint", lambda _publisher: True)
+    checked = []
+    monkeypatch.setattr(mb, "_check_imprint", lambda row: checked.append(row["comicid"]) or dict(row, imprint="Dock"))
+    answer = ask("harbor")
+    assert checked == [str(n) for n in range(1, 21)]
+    assert [row["imprint"] for row in answer["results"]] == [None] + ["Dock"] * 20
+    # Nor do the rows of a repeated search, which ComicVine did not have for these words.
+    assert ask("harbor 2016")["loosened"]
+    assert len(checked) == 20
+
+
+def test_the_lists_of_the_year_sorts_stay(comicvine):
+    comicvine.fill("Harbor", 60, 1940, 2020)
+    ask("harbor", sort="start_year:desc")
+    while "sorting" in ask("harbor", sort="start_year:desc"):
+        pass
+    for n in range(8):
+        ask("harbor special %d" % n)
+    comicvine.asked.clear()
+    assert ids(ask("harbor", sort="start_year:desc"))[0] == "60"
+    assert comicvine.asked == []
+
+
+@pytest.mark.parametrize("sort", [None, "name:asc", "start_year:desc", "count_of_issues:asc"])
+def test_other_orders_do_not_change(comicvine, sort):
+    comicvine.fill("Harbor", 30, 1940, 2020)
+    comicvine.add("Harbor", 2021, issues=5)
+    assert len(ask("harbor", sort=sort)["results"]) == 20
+    assert comicvine.asked[0][2] == 20
+    assert ask("harbor 2021", sort=sort)["results"] == []
+    assert not mb._found

@@ -183,7 +183,7 @@ def findComic(
     page=None,
     strict=False,
     plain=False,
-    asks_once=False,
+    read=None,
 ):
     """Search the configured provider for a series, or ComicVine for a story arc.
 
@@ -195,8 +195,8 @@ def findComic(
 
     ``plain`` leaves out the imprint and the cover of the rows that take a request each.
 
-    ``asks_once`` is for a caller that does not ask again while a search by "relevance" answers with
-    ``sorting``. It gets the order of the first 100 results, or waits for the series of the year it names.
+    ``read`` is for the first page of a search by "relevance": how many of ComicVine's results to
+    look through for series that are called ``name``. Without it that is the first 100.
     """
     search_start_time = time.time()
     search_name = name
@@ -263,14 +263,8 @@ def findComic(
         return _sorted_search(search_name, mode, issue, limityear, comicapi, comicquery, limit, offset or 0, sort)
 
     if page is None and sort == "relevance" and search_type == "volume" and (limit or 0) > 0 and (offset or 0) >= 0:
-
-        def ask(title, words, year=None):
-            series = _Wanted(title, comicquery, words, year)
-            return _relevant_page(
-                series, asks_once, mode, issue, limityear, comicapi, min(limit, _CV_PAGE_SIZE), offset or 0
-            )
-
-        return _relevant_search(originalname, comicquery, ask)
+        search = _RelevantSearch(mode, issue, limityear, comicapi, min(limit, _CV_PAGE_SIZE), offset or 0, read or 0)
+        return dict(search.answer(originalname, comicquery))
 
     if limit is not None:
         page_offset = offset if offset is not None else 0
@@ -731,9 +725,6 @@ class _Listing:
         # while a page is being read.
         self.seen = ([], 0, None, {})
         self.imprint_locks = {}  # one for each checked row
-        # Only for a search by relevance, which need not read every page.
-        self.settled = False
-        self.years_read = {}
 
     def __enter__(self):
         self.lock.acquire()
@@ -753,7 +744,7 @@ class _Listing:
         return self.error if time.monotonic() - self.error_at < _LISTING_ERROR_HOLD else None
 
     def being_read(self, now):
-        return self.lock.locked() or (not (self.complete or self.settled) and now - self.used < _LISTING_IN_USE)
+        return self.lock.locked() or (not self.complete and now - self.used < _LISTING_IN_USE)
 
 
 def _listing_for(key, newest_first):
@@ -957,210 +948,198 @@ def _sorted_search(name, mode, issue, limityear, comicapi, comicquery, limit, of
     return answer
 
 
-# ComicVine answers a search in the order of its IDs, oldest entry first. Of a well-known title these
-# many pages are read to find the series called so: the oldest entries, the newest, and the next newest.
-_RELEVANT_READS = 3
-# With a year each further page is chosen by it, and reading stops at the series of that year.
-_RELEVANT_READS_WITH_YEAR = 5
+# A search by "relevance". ComicVine answers in the order of its IDs, oldest entry first, so of a
+# well-known title the series that is meant can be many pages away. Every page has the results
+# that ComicVine has there, in its order. The first page has the series called what was typed on top.
+_FOUND_KEPT = 5
+# As long as the browser keeps an answer.
+_FOUND_TTL = 10 * 60
+_MOST_READ = 1100
+# ComicVine allows 200 requests an hour. A search is repeated in other words only with half of them left.
+_REQUESTS_BEFORE_NO_REPEAT = 100
+# ComicVine got the series that started before about this year in no order; later ones as they came out.
+_ENTERED_AS_PUBLISHED = 2012
 _LEFT_OUT_WORDS = ("the", "and")
 
+_found = OrderedDict()
+_found_lock = threading.Lock()
 
-def _title_words(text):
-    """The words of a title without what people leave out or write otherwise."""
+
+class _Found:
+    """The first 100 results of one ComicVine search, and the further ones that a person asked to look through."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.started = time.monotonic()
+        self.total = None
+        self.read = 0
+        self.first = []  # by place, None for a series of an ignored publisher
+        self.further = []
+        self.imprints = {}
+        self.imprint_locks = {}
+
+
+def _found_for(key):
+    now = time.monotonic()
+    with _found_lock:
+        for old in [old for old, found in _found.items() if now - found.started > _FOUND_TTL]:
+            del _found[old]
+        found = _found.setdefault(key, _Found())
+        _found.move_to_end(key)
+        while len(_found) > _FOUND_KEPT:
+            _found.popitem(last=False)
+        return found
+
+
+def _joined_title(text):
+    """A title without what people leave out or write otherwise."""
     plain = unicodedata.normalize("NFKD", str(text or "").lower())
     plain = "".join(char for char in plain if char not in "'\u2019" and not unicodedata.combining(char))
     words = re.findall(r"[^\W_]+", plain)
-    return [word for word in words if word not in _LEFT_OUT_WORDS] or words
+    return "".join([word for word in words if word not in _LEFT_OUT_WORDS] or words)
 
 
-class _Wanted:
-    """The series a search is for: its title and year, the words that were typed, and those to ask ComicVine for."""
+class _RelevantSearch:
+    """One page of a search by relevance."""
 
-    def __init__(self, title, typed, words, year):
-        self.title = title
-        self.joined = "".join(_title_words(title))
-        self.typed = [word.replace("%2B", "+").lower() for word in typed]
-        self.words = words
-        self.year = year
+    def __init__(self, mode, issue, limityear, comicapi, limit, offset, read):
+        self.mode, self.issue, self.limityear, self.comicapi = mode, issue, limityear, comicapi
+        self.limit, self.offset = limit, offset
+        self.to_read = min(read, _MOST_READ) if offset == 0 else 0
 
-    def distance(self, row):
-        """0 for a series called so, 1 for a title that begins so, 2 for any other."""
-        name = "".join(_title_words(row["name"]))
-        return 0 if name == self.joined else 1 if name.startswith(self.joined) else 2
+    def answer(self, name, words):
+        """The page, or that of the same title in other words when ComicVine has no result at all.
 
-    def order(self, row):
-        """The series called so first, the longest first. The others as ComicVine has them."""
-        distance, comicid = self.distance(row), int(row["comicid"])
-        years_off = abs(_sort_number(row, "comicyear") - int(self.year)) if self.year else 0
-        if distance == 0:
-            return (distance, years_off, -_sort_number(row, "issues"), comicid)
-        is_missing_words = not all(word in row["name"].lower() for word in self.typed)
-        return (distance, years_off > 0, is_missing_words, comicid)
-
-    def is_found(self, rows):
-        return bool(self.year) and any(row["comicyear"] == self.year and not self.distance(row) for row in rows)
-
-
-def _pages_by_relevance(total):
-    """(offset, count) of the pages of a search: the oldest entries, the newest, then back from there."""
-    pages = [(0, min(total, _CV_PAGE_SIZE))]
-    end = total
-    while end > _CV_PAGE_SIZE:
-        start = max(_CV_PAGE_SIZE, end - _CV_PAGE_SIZE)
-        pages.append((start, end - start))
-        end = start
-    return pages
-
-
-def _next_page(count, years_read, year):
-    """Which of ``count`` pages to read next, or None.
-
-    ``years_read`` has the year in which ComicVine got the entries of each page that was read. The
-    pages after the first go back in time, so a year halves the ones that are left each time.
-    """
-    if not year or len(years_read) < 2:
-        return len(years_read) if len(years_read) < count else None
-    newest, oldest = 2, count - 1
-    while newest <= oldest:
-        page = (newest + oldest) // 2
-        if page not in years_read:
-            return page
-        if years_read[page] < int(year):
-            oldest = page - 1
-        else:
-            newest = page + 1
-    return None
-
-
-def _entry_year(rows):
-    """About the year in which ComicVine got these series. A few can have a later year by mistake."""
-    years = sorted((_sort_number(row, "comicyear") for row in rows), reverse=True)
-    return years[min(4, len(years) - 1)] if years else 0
-
-
-def _read_relevant(listing, series, reads, mode, issue, limityear, comicapi):
-    """Read one page into the listing. Raises ComicVineError when ComicVine does not answer."""
-    rows, read, total, imprints = listing.seen
-    index = _next_page(len(_pages_by_relevance(total)), listing.years_read, series.year) if read else 0
-    offset, size = _pages_by_relevance(total)[index] if read else (0, _CV_PAGE_SIZE)
-    dom = pullsearch(comicapi, series.words, offset, "volume", limit=size, strict=True)
-    _require_answer(dom)
-    if total is None:
-        number = _first_text(dom, "number_of_total_results")
-        total = int(number) if number.isdecimal() else 0
-        size = min(size, total)
-    found = findComic(series.title, mode, issue, limityear=limityear, limit=size, offset=offset, page=dom)["results"]
-    new = [row for row in found if row["comicid"] not in listing.ids]
-    listing.ids = listing.ids.union(row["comicid"] for row in new)
-    listing.years_read[index] = _entry_year(found)
-    listing.seen = (rows + new, read + size, total, imprints)
-    listing.settled = (
-        listing.complete
-        or len(listing.years_read) >= reads
-        or series.is_found(listing.seen[0])
-        or _next_page(len(_pages_by_relevance(total)), listing.years_read, series.year) is None
-    )
-
-
-def _relevant_page(series, asks_once, mode, issue, limityear, comicapi, limit, offset):
-    """One page of a ComicVine search, the most likely series first.
-
-    Reads at most one ComicVine page for the order, and says in ``sorting`` when the caller should ask
-    again for the next. The results that are not read follow in ComicVine's order, one request a page.
-    Returns the answer, and the least distance of a result, or None when some were not read.
-    """
-    key = (
-        "relevance",
-        asks_once,
-        series.year,
-        tuple(word.lower() for word in series.words),
-        str(issue),
-        str(limityear),
-        str(runtime.current().config.IGNORED_PUBLISHERS),
-        comicapi,
-    )
-    listing = _listing_for(key, False)
-    if not listing.settled:
-        reads = _RELEVANT_READS_WITH_YEAR if series.year else 1 if asks_once else _RELEVANT_READS
-        with listing:
-            while not listing.settled:
-                try:
-                    _read_relevant(listing, series, reads, mode, issue, limityear, comicapi)
-                except Exception as e:
-                    if not listing.seen[1]:
-                        raise
-                    # The rest is there page by page, as after the last read.
-                    logger.warn("[SEARCH] Could not read more results for %s: %s" % (series.title, e))
-                    listing.settled = True
-                if not asks_once:
-                    break
-    rows, read, total, imprints = listing.seen
-    if not listing.settled:
-        offset = 0
-    page = sorted(rows, key=series.order)[offset : offset + limit]
-    if listing.settled and offset + limit > len(rows):
-        place = len(rows)
-        for index, (start, count) in enumerate(_pages_by_relevance(total)):
-            if index in listing.years_read:
+        ComicVine looks for each word inside the title, so "batman 2016", or "and" for "&", finds nothing.
+        """
+        answer = self._page(name, words)
+        if answer["pagination"]["total"]:
+            return answer
+        title, year = words, None
+        if len(words) > 1 and re.fullmatch(r"(?:19[3-9]|20[0-3])\d", words[-1]):
+            title, year = words[:-1], words[-1]
+        looser = [word for word in title if word.lower() not in _LEFT_OUT_WORDS] or title
+        # "spiderman" for "Spider-Man".
+        halves = re.sub(r"(?i)\b(\w+?)(man|men|woman|girl|boy)\b", r"\1 \2", " ".join(looser)).split()
+        asked = [words]
+        for attempt in (looser, halves):
+            if attempt in asked:
                 continue
-            first, last = max(offset - place, 0), min(offset + limit - place, count)
-            if first < last:
-                # From the end of the page: the newest entry is the next.
-                size = last - first
-                dom = pullsearch(comicapi, series.words, start + count - last, "volume", limit=size, strict=True)
-                _require_answer(dom)
-                page += findComic(series.title, mode, issue, limityear=limityear, limit=size, page=dom)["results"][::-1]
-            place += count
-    library = listLibrary()
-    results = [
-        dict(_with_imprint(row, imprints, listing.imprint_locks), haveit=haveit_for_comicvine(row["comicid"], library))
-        for row in page
-    ]
-    answer = {
-        "results": results,
-        "pagination": {
-            "total": total - read + len(rows),  # without the ignored publishers, as far as they are known
-            "limit": limit,
-            "offset": offset,
-            "returned": len(results),
-        },
-    }
-    if not listing.settled:
-        answer["sorting"] = {"read": read, "total": total}
-    return answer, min(map(series.distance, rows), default=3) if listing.complete else None
-
-
-def _relevant_search(name, words, ask):
-    """Search by title, and without the year, "the" and "and" when no series is called ``name``.
-
-    ComicVine looks for each word inside the title, so "batman 2016", or "and" for "&", finds nothing.
-    """
-    answer, distance = ask(name, words)
-    if not distance:
+            asked.append(attempt)
+            try:
+                other = self._page(" ".join(title).replace("%2B", "+"), attempt, year, is_repeat=True)
+            except ComicVineError as e:
+                logger.warn("[SEARCH] Could not repeat the search for %s in other words: %s" % (name, e))
+                break
+            if other is None:
+                break
+            if other["pagination"]["total"]:
+                return dict(other, loosened={"name": " ".join(attempt).replace("%2B", "+")})
         return answer
-    year, title = None, words
-    if len(words) > 1 and re.fullmatch(r"(?:19[3-9]|20[0-3])\d", words[-1]):
-        if distance == 1:
-            # The year is a part of these titles.
-            return answer
-        year, title = words[-1], words[:-1]
-    looser = [word for word in title if word.lower() not in _LEFT_OUT_WORDS] or title
-    # "spiderman" for "Spider-Man", when nothing has it as one word.
-    halves = re.sub(r"(?i)\b(\w+?)(man|men|woman|girl|boy)\b", r"\1 \2", " ".join(looser)).split()
-    asked = [words]
-    for attempt in [looser, halves] if distance == 3 else [looser]:
-        if attempt in asked:
-            continue
-        asked.append(attempt)
-        try:
-            found, _distance = ask(" ".join(title).replace("%2B", "+"), attempt, year)
-        except ComicVineError:
-            if distance == 3:
-                raise
-            return answer
-        if found["pagination"]["total"]:
-            return dict(found, loosened={"name": " ".join(attempt).replace("%2B", "+"), "year": year})
-    return answer
+
+    def _ask(self, title, words, sort, offset, size):
+        """(rows by ComicVine's place, number of all results). Raises ComicVineError without an answer."""
+        dom = pullsearch(self.comicapi, words, offset, "volume", sort=sort, limit=size, strict=True)
+        _require_answer(dom)
+        rows = findComic(title, self.mode, self.issue, limityear=self.limityear, limit=size, page=dom)["results"]
+        kept = {row["comicid"]: row for row in rows}
+        ids = [
+            child.firstChild.wholeText
+            for volume in dom.getElementsByTagName("volume")
+            for child in volume.childNodes
+            if child.nodeName == "id" and child.firstChild
+        ]
+        total = _first_text(dom, "number_of_total_results")
+        return [kept.get(comicid) for comicid in ids], int(total) if total.isdecimal() else 0
+
+    def _page(self, title, words, year=None, is_repeat=False):
+        """Returns None for a repeat that would need a request when too few are left."""
+        # The end of the list where ComicVine has the series of that year.
+        sort = "id:desc" if year and int(year) >= _ENTERED_AS_PUBLISHED else None
+        ignored = str(runtime.current().config.IGNORED_PUBLISHERS)
+        found = _found_for(
+            (
+                tuple(word.lower() for word in words),
+                sort,
+                bool(year),  # which decides where reading goes on
+                str(self.mode),
+                str(self.issue),
+                str(self.limityear),
+                ignored,
+                self.comicapi,
+            )
+        )
+        if found.total is None:
+            if is_repeat and runtime.current().cv_rate_limiter.used_in_last_hour() > _REQUESTS_BEFORE_NO_REPEAT:
+                return None
+            if self.offset + self.limit <= _CV_PAGE_SIZE:
+                with found.lock:
+                    if found.total is None:
+                        found.first, total = self._ask(title, words, sort, 0, _CV_PAGE_SIZE)
+                        found.read = min(total, _CV_PAGE_SIZE)
+                        found.total = total
+                        if len(found.first) < found.read:
+                            # Not the whole answer: the next search asks again.
+                            found.started = float("-inf")
+        if found.read < min(self.to_read, found.total or 0):
+            self._read_further(found, title, words, sort, year)
+        if self.offset + self.limit <= _CV_PAGE_SIZE or found.total == 0:
+            rows, total = found.first[self.offset : self.offset + self.limit], found.total
+        else:
+            rows, total = self._ask(title, words, sort, self.offset, self.limit)
+        rows = [row for row in rows if row]
+        if not is_repeat:
+            # An imprint can cost a request, so only the rows that ComicVine has on this page get theirs.
+            rows = [_with_imprint(row, found.imprints, found.imprint_locks) for row in rows]
+        if self.offset == 0:
+            rows = self._called_so_first(rows, found, _joined_title(title), year)
+        library = listLibrary()
+        results = [dict(row, haveit=haveit_for_comicvine(row["comicid"], library)) for row in rows]
+        answer = {
+            "results": results,
+            "pagination": {
+                "total": total,
+                "limit": self.limit,
+                "offset": self.offset,
+                "returned": len(results),
+            },
+        }
+        if self.offset == 0 and found.read < min(found.total, _MOST_READ):
+            answer["looked_through"] = found.read
+        return answer
+
+    def _read_further(self, found, title, words, sort, year):
+        """Read more for the first page. What was read before an error stays."""
+        with found.lock:
+            before = found.read
+            while found.read < min(self.to_read, found.total):
+                size = min(_CV_PAGE_SIZE, found.total - found.read)
+                # On from a year's own end, otherwise back from the newest.
+                further = (sort, found.read) if year else ("id:desc", found.read - _CV_PAGE_SIZE)
+                try:
+                    rows, _total = self._ask(title, words, *further, size)
+                except ComicVineError as e:
+                    if found.read == before:
+                        raise
+                    logger.warn("[SEARCH] Could not look through more results for %s: %s" % (title, e))
+                    return
+                found.further += [row for row in rows if row]
+                found.read += size
+
+    def _called_so_first(self, rows, found, wanted, year):
+        """The rows of the page, those called so on top, with the others called so that were read."""
+
+        def order(row):
+            years_off = abs(_sort_number(row, "comicyear") - int(year)) if year else 0
+            return (years_off, -_sort_number(row, "issues"), int(row["comicid"]))
+
+        here = {row["comicid"] for row in rows}
+        others = {row["comicid"]: row for row in found.first + found.further if row and row["comicid"] not in here}
+        called_so = [row for row in rows if wanted and _joined_title(row["name"]) == wanted]
+        added = [row for row in others.values() if wanted and _joined_title(row["name"]) == wanted]
+        top = sorted(called_so + sorted(added, key=order)[: self.limit], key=order)
+        on_top = {row["comicid"] for row in top}
+        return top + [row for row in rows if row["comicid"] not in on_top]
 
 
 def storyarcinfo(xmlid):

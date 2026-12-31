@@ -158,10 +158,8 @@ def _comicvine_and_metron_results(*_args, **_kwargs):
 
 @pytest.mark.asyncio
 async def test_find_series_returns_ids_in_add_series_terms(monkeypatch):
-    asked = []
-    monkeypatch.setattr(mb, "findComic", lambda *_a, **how: asked.append(how) or _comicvine_and_metron_results())
+    monkeypatch.setattr(mb, "findComic", _comicvine_and_metron_results)
     page = (await _call("find_series", {"name": "Saga"})).structured_content
-    assert asked[0]["sort"] == "relevance" and asked[0]["asks_once"]
     assert [(r["provider"], r["provider_id"], r["kind"], r["in_library"]) for r in page["results"]] == [
         ("comicvine", "1001", "comic", True),
         ("metron", "2211", "comic", False),

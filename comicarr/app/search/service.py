@@ -47,13 +47,13 @@ def find_comic(
     offset=None,
     sort=None,
     content_type=None,
-    asks_once=False,
+    read=None,
 ):
     """Search for comics across configured providers.
 
     Delegates to MangaDex for manga, or mb.findComic for comics/story arcs.
-    Returns results with in_library boolean added. ``asks_once`` is for a caller
-    that sorts by "relevance" and does not ask again while the answer has ``sorting``.
+    Returns results with in_library boolean added. ``read`` is how many results a
+    ComicVine search by "relevance" looks through for its first page.
     """
     from comicarr.app.search import mb
 
@@ -63,6 +63,7 @@ def find_comic(
     try:
         parsed_limit = int(limit) if limit else None
         parsed_offset = int(offset) if offset else None
+        parsed_read = int(read) if read else None
     except (ValueError, TypeError):
         return {"error": "Invalid pagination parameters"}
 
@@ -107,7 +108,7 @@ def find_comic(
                 sort=sort,
                 content_type=None if story_arc else content_type,
                 strict=True,
-                asks_once=asks_once,
+                read=parsed_read,
             )
         except mb.ComicVineError as e:
             logger.warn("[SEARCH] ComicVine gave no results to show: %s" % (e,))

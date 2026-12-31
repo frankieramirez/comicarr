@@ -280,12 +280,7 @@ def remote_candidates(ctx, imp_ids, content_type=None):
         return {"candidates": [], "query": match_name}
     try:
         found = search_service.find_comic(
-            ctx,
-            name=match_name,
-            limit=10,
-            sort=None if content_type == "manga" else "relevance",
-            content_type="manga" if content_type == "manga" else None,
-            asks_once=True,
+            ctx, name=match_name, limit=10, content_type="manga" if content_type == "manga" else None
         )
     except Exception as e:
         logger.fdebug("[IMPORT-PICK] Provider search for '%s' failed: %s" % (match_name, e))

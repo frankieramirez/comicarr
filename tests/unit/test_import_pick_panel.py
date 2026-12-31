@@ -173,7 +173,6 @@ def test_remote_candidates_are_scored_and_trimmed(pick_db):
     with patch("comicarr.app.search.service.find_comic", return_value=found) as find:
         result = candidates.remote_candidates(pick_db.ctx, ids)
     assert find.call_args.kwargs["name"] == "Ashita no Joe"
-    assert find.call_args.kwargs["sort"] == "relevance" and find.call_args.kwargs["asks_once"]
     assert [c["comic_id"] for c in result["candidates"]] == ["4050-1"]
     assert result["candidates"][0]["issues"] == 20
     assert result["candidates"][0]["in_library"] is False
