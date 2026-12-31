@@ -1519,7 +1519,15 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
         logger.fdebug("%s New format: %s" % (module, chunk_file_format))
     else:
         logger.fdebug("%s Chunk_file_format is: %s" % (module, chunk_file_format))
-        if "$Annual" not in chunk_file_format:
+        once = re.sub(r"\s+", " ", chunk_file_format.replace("$Annual", ""))
+        named = once.replace("$Series", seriesfilename).replace("$series", series).lower()
+        # A file that it replaces may have the word twice. With another name that one would stay beside it.
+        held = issuenzb["Location"] or ""
+        twice = held.lower().count("annual") > 1 and os.path.lexists(os.path.join(comlocation, held))
+        if "annual" in named and not twice:
+            # "Batman Annual" says it already: with $Annual the file was "Batman Annual Annual 1".
+            chunk_file_format = once
+        elif "$Annual" not in chunk_file_format:
             prettycomiss = "Annual %s" % prettycomiss
             logger.fdebug("%s prettycomiss: %s" % (module, prettycomiss))
 

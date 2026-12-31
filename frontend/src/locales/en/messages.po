@@ -7943,8 +7943,8 @@ msgid "Rename files on import"
 msgstr "Rename files on import"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Rename imported files using the file format pattern"
-msgstr "Rename imported files using the file format pattern"
+msgid "Rename imported comics with the File Format pattern. Manga files keep their names."
+msgstr "Rename imported comics with the File Format pattern. Manga files keep their names."
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Repair {state}"
