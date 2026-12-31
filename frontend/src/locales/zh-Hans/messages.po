@@ -7948,8 +7948,8 @@ msgid "Rename files on import"
 msgstr "导入时重命名文件"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Rename imported files using the file format pattern"
-msgstr "使用文件格式模式重命名导入的文件"
+msgid "Rename imported comics with the File Format pattern. Manga files keep their names."
+msgstr "使用文件格式模式重命名导入的漫画。日漫文件保留原文件名。"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Repair {state}"
