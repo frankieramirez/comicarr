@@ -145,6 +145,28 @@ class LeftBehind:
             for grab in self._stopped.keys() & set(grabs):
                 _tell(journal.read_one(grab.release_key), self._stopped[grab])
         _close_arrived()
+        self._close_imported()
+
+    def _close_imported(self):
+        """Close the grabs whose comic is in the library, as a restart does.
+
+        A scan does not know the grab and closes a record of its own. An open
+        grab refuses every release of its indexer, so an issue that is wanted
+        again would get none. Only the client can say that the grab is over: the
+        comic may be another copy, with this one still on its way.
+        """
+        from comicarr.app.downloads._postprocess_completion import obligation_already_fulfilled
+
+        ctx = runtime.current()
+        if ctx.acquisition_workers_blocked:
+            return
+        rows = folder_watch.imported_but_open(ctx, within=_WITHIN)
+        for route in sorted({row["downloader_type"] for row in rows}):
+            own = [(folder_watch.client_id(row), row) for row in rows if row["downloader_type"] == route]
+            states = self._ask(route, sorted({client_id for client_id, _row in own}), {}) or {}
+            for client_id, row in own:
+                if states.get(client_id) == client_state.DONE and obligation_already_fulfilled(row):
+                    journal.close_imported(row)
 
 
 def _settle(row, overdue):
