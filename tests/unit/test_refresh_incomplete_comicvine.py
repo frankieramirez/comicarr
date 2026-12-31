@@ -625,7 +625,7 @@ def test_a_new_series_cut_short_can_be_added_again(library):
 
     result = comic_add.add_comic(SERIES)
 
-    assert result == {"status": "incomplete"}
+    assert result == {"status": "incomplete", "reported": True}
     assert library.statuses() == {}
     assert library.series_row()["Status"] == "Active", "Add missing series waits for Loading to clear"
     assert library.series_row()["ComicName"].startswith("Fetch failed"), "the marker that lets it be added again"
@@ -678,7 +678,7 @@ def test_an_announced_add_that_is_cut_short_still_says_it_failed(library):
     _forget_series(library)
     library.comicvine.fail = {"issues:%s:200" % SERIES: ConnectionError("dropped")}
 
-    assert comic_add.add_comic(SERIES, announce=True) == {"status": "incomplete"}
+    assert comic_add.add_comic(SERIES, announce=True) == {"status": "incomplete", "reported": True}
 
     assert _adds_narrated(library) == [("add", "started"), ("add", "failed")]
     assert library.series_row()["ComicName"].startswith("Fetch failed")
@@ -716,7 +716,7 @@ def test_what_is_changed_on_the_open_page_outlasts_the_add(library, monkeypatch,
 
     result = comic_add.add_comic(SERIES, announce=True)
 
-    assert result == {"status": "incomplete" if cut_short else "complete"}
+    assert result["status"] == ("incomplete" if cut_short else "complete")
     row = library.series_row()
     assert {column: row[column] for column in changed} == changed
 

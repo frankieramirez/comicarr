@@ -1,9 +1,6 @@
 import { ph, plural, t } from "@lingui/core/macro";
-import { Trans } from "@lingui/react/macro";
 import { Fragment, useState } from "react";
-import { Link } from "react-router-dom";
-import { ChevronRight, ExternalLink, ImageOff } from "lucide-react";
-import { StatusDot } from "@/components/ui/status-dot";
+import { ExternalLink, ImageOff } from "lucide-react";
 import SearchAddButton from "./SearchAddButton";
 import {
   SOURCE_LABELS,
@@ -72,9 +69,6 @@ export default function SearchResultsTable({
     <div data-testid="search-results-table" className="px-4 md:px-8">
       {results.map((comic) => {
         const id = comic.comicid ?? comic.id;
-        // A manga match is stored under its library ID, not the provider's.
-        const libraryId =
-          (typeof comic.haveit === "object" && comic.haveit?.comicid) || id;
         const source = comic.metadata_source ?? "";
         const sourceName =
           SOURCE_NAMES[source] ?? SOURCE_LABELS[source] ?? null;
@@ -135,28 +129,11 @@ export default function SearchResultsTable({
                 </div>
               )}
             </div>
-            <div className="flex items-center justify-end gap-3">
-              {comic.in_library && libraryId ? (
-                <>
-                  <span className="hidden items-center gap-1.5 text-[13px] text-foreground sm:inline-flex">
-                    <Trans>
-                      <StatusDot tone="active" />
-                      In library
-                    </Trans>
-                  </span>
-                  <Link
-                    to={`/library/${libraryId}`}
-                    aria-label={t`Open ${ph({ name: comic.name })}`}
-                    className="inline-flex items-center gap-0.5 text-[13px] font-medium text-foreground hover:text-foreground-2"
-                  >
-                    <Trans>Open</Trans>
-                    <ChevronRight className="size-3.5 text-muted-foreground" />
-                  </Link>
-                </>
-              ) : (
-                <SearchAddButton comic={comic} contentType={contentType} />
-              )}
-            </div>
+            <SearchAddButton
+              comic={comic}
+              contentType={contentType}
+              inLibraryClass="hidden sm:inline-flex"
+            />
           </div>
         );
       })}

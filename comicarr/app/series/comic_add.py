@@ -177,6 +177,7 @@ def _abandon_add(comicid, dbcomic, limit_since=None):
     # failed refresh of a series already in the library is not.
     if failed_add and (limit_since is None or not cv.limit_reached_since(limit_since)):
         emit_add_activity("failed", comicid, reason_detail="Metadata provider fetch failed")
+        return {"status": "incomplete", "reported": True}
     return {"status": "incomplete"}
 
 

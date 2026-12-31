@@ -69,6 +69,12 @@ async def get_series(comic_id: str, ctx: AppContext = Depends(get_context)):
     return await to_thread.run_sync(read, limiter=_series_folder_reads)
 
 
+@router.get("/series/{comic_id}/add-status", dependencies=[Depends(require_session)])
+def get_series_add_status(comic_id: str):
+    """Whether the last add of a series is waiting or running, or how it ended."""
+    return series_service.get_add_status(comic_id)
+
+
 @router.post("/series", dependencies=[Depends(require_session)])
 def add_series(
     request_body: dict = None,

@@ -91,7 +91,9 @@ describe("a series that is gone, paused or active again", () => {
     ["resume", () => useResumeSeries(), "1"],
   ])("%s stales Wanted, My releases and Home", async (_, useAction, input) => {
     server.use(
-      http.all("/api/series/*", () => HttpResponse.json({ success: true })),
+      http.all("/api/series/*", () =>
+        HttpResponse.json({ success: true, results: [] }),
+      ),
     );
     const queryClient = createTestQueryClient();
     const spy = vi.spyOn(queryClient, "invalidateQueries");
