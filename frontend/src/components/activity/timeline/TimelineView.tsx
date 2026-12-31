@@ -11,7 +11,7 @@ import { Trans } from "@lingui/react/macro";
 
 import { StatusDot } from "@/components/ui/status-dot";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Link } from "react-router-dom";
 import EmptyState from "@/components/ui/EmptyState";
@@ -190,6 +190,7 @@ export function TimelineView({
   const [query, setQuery] = useState("");
   const [activity, setActivity] = useState<FilterKey>("all");
   const [page, setPage] = useState(0);
+  const feedRef = useRef<HTMLDivElement>(null);
 
   const timeline = useActivityTimeline({ scope_type, scope_id });
   const band = useActivityBand({ scope_type, scope_id });
@@ -272,8 +273,15 @@ export function TimelineView({
     );
   }
 
+  // Below `split` the band and the filters leave no room for a list that scrolls
+  // inside itself, so the whole view scrolls, as on a series page. The page
+  // buttons are then at the end of the list, and a new page starts at its top.
+  const turnPage = (step: number) => {
+    setPage((p) => p + step);
+    feedRef.current?.scrollIntoView?.();
+  };
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col overflow-x-hidden overflow-y-auto split:overflow-visible">
       <AttentionBand
         groups={bandGroups}
         total={band.data?.total ?? bandGroups.length}
@@ -332,9 +340,10 @@ export function TimelineView({
       </div>
 
       <div
+        ref={feedRef}
         role="feed"
         aria-label={t`Activity timeline`}
-        className="flex-1 min-h-0 overflow-auto"
+        className="split:min-h-0 split:flex-1 split:overflow-auto"
       >
         {pageNodes.length > 0 && (
           <div
@@ -453,7 +462,7 @@ export function TimelineView({
               size="compact"
               type="button"
               disabled={page === 0}
-              onClick={() => setPage((p) => p - 1)}
+              onClick={() => turnPage(-1)}
             >
               <Trans>Previous</Trans>
             </Button>
@@ -467,7 +476,7 @@ export function TimelineView({
               }
               onClick={() => {
                 if (hasMoreStories) {
-                  setPage((p) => p + 1);
+                  turnPage(1);
                   return;
                 }
                 if (hasMoreEvents) {

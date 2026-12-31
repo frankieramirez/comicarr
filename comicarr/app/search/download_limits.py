@@ -14,6 +14,9 @@ grab limit, for one. A few seconds are waited out. For longer the downloads of
 that indexer rest, while the search goes on with the next release and the next
 issue. One thread does every search, so waiting there would stop them all.
 
+NZBHydra2 can answer a link with a redirect to the indexer that has the NZB.
+Then the host that refused rests, and the others behind that address do not.
+
 A restart forgets the rests, and the next download asks again.
 """
 
@@ -38,16 +41,28 @@ _told = {}
 _lock = threading.Lock()
 
 
-def _indexer_of(link):
+def _is_part_of(one, other):
+    """Whether *one* is a name below *other*, as www.indexer.example is below indexer.example."""
+    return (one.hostname or "").endswith(".%s" % other.hostname)
+
+
+def _indexer_of(link, answer=None):
     parts = urlsplit(str(link))
     # All indexers behind one Prowlarr share its address. The number in the path tells them apart.
-    return parts.netloc.lower(), parts.path if prowlarr.is_download_link(link) else ""
+    if prowlarr.is_download_link(link):
+        return parts.netloc.lower(), parts.path
+    if getattr(answer, "history", None):
+        # NZBHydra2 sends each link on to the indexer that has the NZB. Only that one rests, not all of them.
+        sent_on = urlsplit(answer.url)
+        if not _is_part_of(sent_on, parts) and not _is_part_of(parts, sent_on):
+            parts = sent_on
+    return parts.netloc.lower(), ""
 
 
-def resting(link):
-    """The seconds that the indexer behind *link* still wants no download, or 0."""
+def resting(link, answer=None):
+    """The seconds that the indexer behind *link*, or the one that gave *answer*, still wants no download, or 0."""
     with _lock:
-        return max(0, _rests.get(_indexer_of(link), 0) - time.monotonic())
+        return max(0, _rests.get(_indexer_of(link, answer), 0) - time.monotonic())
 
 
 def download(link, get, seconds_asked):
@@ -62,6 +77,10 @@ def download(link, get, seconds_asked):
         if answer.status_code != 429:
             with _lock:
                 _rests.pop(_indexer_of(link), None)
+                _rests.pop(_indexer_of(link, answer), None)
+            return answer
+        if not resting(link) and resting(link, answer):
+            # Where the link leads is only known now, and that one is resting. No need to wait for it again.
             return answer
         asked = seconds_asked(answer)
         wait = UNNAMED_WAIT_SECONDS if asked is None else asked
@@ -71,7 +90,7 @@ def download(link, get, seconds_asked):
         waited += wait
     rest = UNNAMED_REST_SECONDS if asked is None else min(asked, LONGEST_REST_SECONDS)
     with _lock:
-        _rests[_indexer_of(link)] = time.monotonic() + rest
+        _rests[_indexer_of(link, answer)] = time.monotonic() + rest
     return answer
 
 

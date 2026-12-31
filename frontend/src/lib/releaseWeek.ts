@@ -12,6 +12,14 @@ export function isoDay(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+/**
+ * The reader's own date, for the reads that pick a week. The server can be in
+ * another time zone, where it is already, or still, another week.
+ */
+export function todayParam(): string {
+  return `today=${isoDay(new Date())}`;
+}
+
 /** Local midnight for an ISO day, so day arithmetic never crosses a zone. */
 export function parseDay(iso: string): Date {
   const [y, m, d] = iso.slice(0, 10).split("-").map(Number);

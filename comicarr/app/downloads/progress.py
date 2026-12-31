@@ -11,10 +11,14 @@
 
 The pipeline journal knows which client each open release went to and the
 client's own id for it (SABnzbd ``nzo_id``, NZBGet ``NZBID``, a torrent
-hash). This asks those clients once per call for their queues and maps the
-answer back to issue ids. Clients without a cheap queue read (watch folders,
-blackhole, Deluge, Transmission, rTorrent, uTorrent, DDL) report no percent
-rather than a guess. A short cache keeps a busy page from hammering clients.
+hash). This maps what those clients last said back to issue ids. Clients
+without a cheap queue read (watch folders, blackhole, rTorrent, uTorrent, DDL)
+report no percent rather than a guess.
+
+No page waits for a client. A look at a page starts the next question in the
+background and shows the last answer, and the page asks again while something
+is downloading. However many pages are open, a client gets one question at a
+time, a few seconds apart, and is left alone for a while when it fails.
 """
 
 from __future__ import annotations
@@ -33,6 +37,28 @@ _TIMEOUT = 5
 _CACHE_SECONDS = 15
 _cache_lock = threading.Lock()
 _cache: dict = {"at": 0.0, "key": None, "value": None}
+
+_ASK_SECONDS = 10
+# After a failure the pause doubles, up to this: qBittorrent bans an address after a few failed logins.
+_FAILED_SECONDS = 30
+_LEAVE_ALONE_SECONDS = 300
+# An answer older than this is not shown.
+_OLD_SECONDS = 120
+
+
+class _Told:
+    """What one client said last, and when it may be asked again."""
+
+    def __init__(self):
+        self.asking = False
+        self.failures = 0
+        self.not_before = 0.0
+        self.at = 0.0
+        self.value: dict = {}
+
+
+_told_lock = threading.Lock()
+_told: dict[str, _Told] = {}
 
 # Journal stages after the client finished: Comicarr is importing the file.
 _IMPORTING = (journal.DOWNLOADED, journal.POST_PROCESSING, journal.MOVED)
@@ -122,17 +148,9 @@ def _nzbget_queue(config):
 
 
 def _qbittorrent(config, hashes):
-    if not hashes:
-        return {}
     from comicarr.app.downloads.torrent.clients.qbittorrent import TorrentClient
 
-    client = TorrentClient().connect(
-        _text(getattr(config, "QBITTORRENT_HOST", None)),
-        _text(getattr(config, "QBITTORRENT_USERNAME", None)),
-        _text(getattr(config, "QBITTORRENT_PASSWORD", None)),
-    )
-    if isinstance(client, dict):
-        return {}
+    client = _connected(TorrentClient(), config, "QBITTORRENT")
     found = {}
     for torrent in client.list_torrents("|".join(sorted(hashes))) or []:
         try:
@@ -147,12 +165,97 @@ def _qbittorrent(config, hashes):
     return found
 
 
-def _safely(label, read, *args):
+def _transmission(config, hashes):
+    from comicarr.app.downloads.torrent.clients.transmission import TorrentClient
+
+    client = TorrentClient()
+    _connected(client, config, "TRANSMISSION")
+    return {
+        torrent.hashString.lower(): {"percent": float(torrent.progress)}
+        for torrent in client.list_progress(sorted(hashes))
+    }
+
+
+def _deluge(config, hashes):
+    from comicarr.app.downloads.torrent.clients.deluge import TorrentClient
+
+    connection = _connected(TorrentClient(), config, "DELUGE")
     try:
-        return read(*args)
-    except Exception as e:
-        logger.fdebug("[DOWNLOAD-PROGRESS] %s queue unavailable: %s" % (label, e))
-        return {}
+        listed = connection.call("core.get_torrents_status", {"id": sorted(hashes)}, ["progress"])
+    finally:
+        connection.disconnect()
+    return {key.lower(): {"percent": float(torrent["progress"])} for key, torrent in listed.items() if torrent}
+
+
+def _connected(client, config, prefix):
+    """The adapter's connection; raises when it reports a failure."""
+    connection = client.connect(
+        *(_text(getattr(config, "%s_%s" % (prefix, name), None)) for name in ("HOST", "USERNAME", "PASSWORD"))
+    )
+    if isinstance(connection, dict):
+        raise ConnectionError(connection.get("error"))
+    return connection
+
+
+# The clients that can say how far a download is, by the name ``handoff.record_acceptance`` saves with a grab.
+# A row that a restart rebuilt holds the family alone.
+_USENET = {"sabnzbd": "nzo_id", "nzbget": "NZBID"}
+_TORRENTS = {"qbittorrent": "hash", "transmission": "hash", "deluge": "hash"}
+
+
+def _client_of(kind):
+    """The client in use that holds a grab of this ``downloader_type``, or None."""
+    ctx = runtime.current()
+    for family, names in (("nzb", _USENET), ("torrent", _TORRENTS)):
+        for name in names:
+            if kind in (name, family) and getattr(ctx, "use_%s" % name, False):
+                return name
+    return None
+
+
+def _read(client, refs, config):
+    if client == "sabnzbd":
+        return _sab_queue(config)
+    if client == "nzbget":
+        return _nzbget_queue(config)
+    return {"qbittorrent": _qbittorrent, "transmission": _transmission, "deluge": _deluge}[client](config, refs)
+
+
+def _last_answer(client, refs, config):
+    """What ``client`` said last, and a new question on its way when that is due."""
+
+    def ask():
+        value = None
+        try:
+            value = _read(client, refs, config)
+        except Exception as e:
+            logger.fdebug("[DOWNLOAD-PROGRESS] %s queue unavailable: %s" % (client, e))
+        with _told_lock:
+            now = time.monotonic()
+            told.asking = False
+            if value is None:
+                told.not_before = now + min(_FAILED_SECONDS * 2**told.failures, _LEAVE_ALONE_SECONDS)
+                told.failures = min(told.failures + 1, 10)
+            else:
+                told.not_before = now + _ASK_SECONDS
+                told.failures, told.at, told.value = 0, now, value
+
+    with _told_lock:
+        told = _told.setdefault(client, _Told())
+        now = time.monotonic()
+        value = told.value if now - told.at < _OLD_SECONDS else {}
+        due = not told.asking and now >= told.not_before
+        if due:
+            told.asking = True
+    if due:
+        try:
+            runtime.current().background_workers.start(ask, name="DOWNLOAD-PROGRESS", daemon=True, drain=False)
+        except RuntimeError as e:
+            # Shutting down, or no thread to be had: the page does without.
+            logger.fdebug("[DOWNLOAD-PROGRESS] %s not asked: %s" % (client, e))
+            with _told_lock:
+                told.asking = False
+    return value
 
 
 def _client_id(row, payload, *keys):
@@ -166,32 +269,32 @@ def _client_id(row, payload, *keys):
     return None
 
 
-def _compute(issue_ids, config):
+def _plans(issue_ids):
+    """Which client to ask for each issue, and the client's own id for it."""
     rows = _open_rows(issue_ids)
-    if not rows:
-        return {}
     plans = {}
     for issue_id, row in rows.items():
         payload = journal.load_payload(row.get("payload_json")) or {}
         kind = _text(row.get("downloader_type")).lower()
         if row.get("stage") in _IMPORTING:
             plans[issue_id] = ("importing", None)
-        elif kind == "nzb" and runtime.current().use_sabnzbd:
-            plans[issue_id] = ("sab", _client_id(row, payload, "nzo_id"))
-        elif kind == "nzb" and runtime.current().use_nzbget:
-            plans[issue_id] = ("nzbget", _client_id(row, payload, "NZBID"))
-        elif kind == "torrent" and runtime.current().use_qbittorrent:
-            torrent_hash = _text(row.get("hash")) or _client_id(row, payload, "hash")
-            plans[issue_id] = ("qbittorrent", torrent_hash.lower() if torrent_hash else None)
         else:
-            plans[issue_id] = ("unknown", None)
+            client = _client_of(kind)
+            ref = None
+            if client in _USENET:
+                ref = _client_id(row, payload, _USENET[client])
+            elif client:
+                ref = (_text(row.get("hash")) or _client_id(row, payload, _TORRENTS[client]) or "").lower() or None
+            plans[issue_id] = (client, ref)
+    return plans
 
-    needs = {kind for kind, ref in plans.values() if ref}
-    sab = _safely("SABnzbd", _sab_queue, config) if "sab" in needs else {}
-    nzbget = _safely("NZBGet", _nzbget_queue, config) if "nzbget" in needs else {}
-    hashes = {ref for kind, ref in plans.values() if kind == "qbittorrent" and ref}
-    qbit = _safely("qBittorrent", _qbittorrent, config, hashes) if hashes else {}
-    queues = {"sab": sab, "nzbget": nzbget, "qbittorrent": qbit}
+
+def _compute(plans, config):
+    refs = {}
+    for client, ref in plans.values():
+        if ref:
+            refs.setdefault(client, set()).add(ref)
+    queues = {client: _last_answer(client, wanted, config) for client, wanted in refs.items()}
 
     out = {}
     for issue_id, (kind, ref) in plans.items():
@@ -215,14 +318,16 @@ def progress_by_issue(issue_ids, *, config=None):
         return {}
     now = time.monotonic()
     with _cache_lock:
-        if _cache["key"] == key and now - _cache["at"] < _CACHE_SECONDS:
-            return dict(_cache["value"])
-    value = _compute(key, config)
-    with _cache_lock:
-        _cache.update(at=now, key=key, value=value)
-    return dict(value)
+        plans = _cache["value"] if _cache["key"] == key and now - _cache["at"] < _CACHE_SECONDS else None
+    if plans is None:
+        plans = _plans(key)
+        with _cache_lock:
+            _cache.update(at=now, key=key, value=plans)
+    return _compute(plans, config)
 
 
 def reset_cache():
     with _cache_lock:
         _cache.update(at=0.0, key=None, value=None)
+    with _told_lock:
+        _told.clear()

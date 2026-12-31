@@ -16,7 +16,7 @@ import re
 import time
 from dataclasses import replace
 
-from comicarr.app.core import db, runtime
+from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.db import get_engine
 from comicarr.app.search import prowlarr, queries
 from comicarr.app.search.provider_config import provider_enabled
@@ -372,6 +372,10 @@ def build_route_readiness(
             reason = "ready"
         attempts = [timestamp for row in route_stats if (timestamp := _timestamp(row.get("lastrun"))) is not None]
         latest_attempt = max(attempts) if attempts else None
+        last_error = history.get("last_error")
+        if _is_getcomics(last_error) and "DDL(GetComics)" not in {item["name"] for item in diagnostics}:
+            # Switched off since: nobody asks it again, so nothing would take this back.
+            last_error = None
         last_failure = _timestamp(history.get("last_failure_timestamp"))
         last_success = _timestamp(history.get("last_success_timestamp"))
         if latest_attempt is not None and (last_failure is None or latest_attempt >= last_failure):
@@ -399,7 +403,7 @@ def build_route_readiness(
             else _timestamp(history.get("prev_run_timestamp")),
             "last_success": last_success,
             "last_failure": last_failure,
-            "last_error": _sanitize(history.get("last_error")),
+            "last_error": _sanitize(last_error),
             "configured_provider_count": configured_provider_count,
             "executable_provider_count": sum(1 for item in diagnostics if enabled and not item["blocked"]),
             "attempted_provider_count": sum(1 for item in diagnostics if item["attempted"]),
@@ -496,6 +500,26 @@ def clear_route_block(route, *, engine=None):
         ROUTE_PREFIX + route,
         {"status": "Waiting", "next_run_timestamp": None, "last_error": None},
     )
+
+
+def note_getcomics_answer(reason):
+    """Show on the health page why GetComics gave no answer, or take that back when *reason* is None.
+
+    The route stays open: this only tells, and no search waits for it.
+    """
+    try:
+        rows = queries.get_health_history_rows(get_engine(), ROUTE_PREFIX + "ddl")
+        told = any(_is_getcomics(row.get("last_error")) for row in rows)
+        if reason:
+            record_route_outcome("ddl", success=False, error=reason)
+        elif told:
+            clear_route_block("ddl")
+    except Exception as e:
+        logger.fdebug("[SEARCH] Unable to note whether GetComics answered: %s" % e)
+
+
+def _is_getcomics(error):
+    return "getcomics" in str(error or "").lower()
 
 
 def record_worker_heartbeat(worker, *, state, error=None, timestamp=None, engine=None):

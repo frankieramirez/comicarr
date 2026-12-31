@@ -64,6 +64,11 @@ _IMPORT_ERROR = "Could not queue the import. See the server log for details."
 
 MANGA_EXTENSIONS = COMIC_EXTENSIONS
 
+# "Title (2019)" as Comicarr names a folder, and not a part of a series such as "Season 2 (2019)".
+_SERIES_FOLDER = re.compile(
+    r"(?!(?:volumes?|vol|v|chapters?|ch|books?|parts?|seasons?|specials?|extras?)\b).+ \(\d{4}\)", re.I
+)
+
 
 def mangaScan(scan_dir=None, queue=None):
     """Scan a manga directory for existing manga files.
@@ -142,7 +147,7 @@ def mangaScan(scan_dir=None, queue=None):
                     # Only the lookup is skipped: refreshing the series is what reads its files.
                     logger.info("[MANGA-SCAN] Folder '%s' already belongs to a series in the library" % series_name)
                 else:
-                    match_result = _match_series(series_name, files)
+                    match_result = _match_series(os.path.basename(series_name), files)
                     results["scan_results"].append(match_result)
                     if match_result.get("matched"):
                         paths = [path for path, _parsed in files]
@@ -195,13 +200,51 @@ def mangaScan(scan_dir=None, queue=None):
     return results
 
 
+def _library_folders(manga_dir):
+    """The library's manga folders below manga_dir, or None if the Folder Format puts them all directly there."""
+    folder_format = getattr(runtime.current().config, "FOLDER_FORMAT", None) or ""
+    if not re.search(r"[^\\/][\\/]+[^\\/]", folder_format):
+        return None
+    stmt = select(comics.c.ComicLocation).where(
+        comics.c.ComicLocation.is_not(None),
+        series_kind.manga_sql_clause(comics.c.ComicID, comics.c.ContentType, comics.c.ContentKindSetBy),
+    )
+    with db.get_engine().connect() as conn:
+        folders = [os.path.normpath(location) for location in conn.execute(stmt).scalars() if location]
+    root = os.path.normpath(manga_dir) + os.sep
+    return {folder[len(root) :] for folder in folders if folder.startswith(root)}
+
+
+def _series_folder(components, held):
+    """The folder of a series in a path: "Aki Mori/Moon Garden (2019)" when the Folder Format is "$Publisher/$Series ($Year)".
+
+    ``held`` are the folders of the library, or None for a format of one level.
+    """
+    if held is None or len(components) < 2:
+        return components[0]
+    for end in range(len(components), 0, -1):
+        if os.path.join(*components[:end]) in held:
+            return os.path.join(*components[:end])
+    above, folder = components[:2]
+    book = parse_manga_filename("%s.cbz" % folder)
+    if (
+        _SERIES_FOLDER.fullmatch(folder)
+        and not folder.lower().startswith(re.sub(r" \(\d{4}\)$", "", above).lower())
+        and (book is None or book["volume_number"] is None)
+    ):
+        return os.path.join(above, folder)
+    return above
+
+
 def _collect_series_files(manga_dir):
     """Walk manga_dir and group files by series directory.
 
-    Expects structure: manga_dir/Series Name/files.cbz
-    Returns dict: {series_name: [(filepath, parsed_info), ...]}
+    Expects structure: manga_dir/Series Name/files.cbz, or a folder of the
+    author above it when the Folder Format makes one.
+    Returns dict: {series directory relative to manga_dir: [(filepath, parsed_info), ...]}
     """
     series_map = {}
+    held = _library_folders(manga_dir)
 
     for root, dirs, files in os.walk(manga_dir):
         pacing.leave_if_stopping()
@@ -217,7 +260,7 @@ def _collect_series_files(manga_dir):
             if rel_path == ".":
                 series_name = parsed["series_name"] if parsed else _guess_series_from_filename(filename)
             else:
-                series_name = rel_path.split(os.sep)[0]
+                series_name = _series_folder(rel_path.split(os.sep), held)
 
             if not series_name:
                 logger.fdebug("[MANGA-SCAN] Could not determine series for: %s" % filepath)

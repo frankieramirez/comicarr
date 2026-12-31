@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiGetWithTimeout, apiRequest } from "@/lib/api";
+import { todayParam } from "@/lib/releaseWeek";
 import type { WeekRef, WeeklyPullWeek } from "@/pages/weeklyReleaseRowKey";
 
 export interface WeeklyRefreshResult {
@@ -59,8 +60,8 @@ export function useWeeklyPullList(week: WeekRef | null) {
     queryFn: ({ signal }) =>
       apiGetWithTimeout<WeeklyPullWeek>(
         week
-          ? `/api/weekly?week=${encodeURIComponent(week.week)}&year=${encodeURIComponent(week.year)}`
-          : "/api/weekly",
+          ? `/api/weekly?week=${encodeURIComponent(week.week)}&year=${encodeURIComponent(week.year)}&${todayParam()}`
+          : `/api/weekly?${todayParam()}`,
         RELEASES_TIMEOUT_MS,
         signal,
       ),

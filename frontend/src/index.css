@@ -368,6 +368,16 @@ body {
   }
 }
 
+/* iOS zooms into a field whose text is smaller than 16px and stays zoomed in.
+   Unlayered, so it wins over the text size utilities. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
 /* A heading focused by a route change is announced, not operated. */
 h1[tabindex="-1"]:focus {
   outline: none;

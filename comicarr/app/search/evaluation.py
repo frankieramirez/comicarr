@@ -680,6 +680,12 @@ class EvaluationSession:
             logger.fdebug("Video release detected. Ignoring this result: %s" % ComicTitle)
             self._reject("ignored.video_release")
 
+        if is_info.get("manga_names") or manga_chapter_target:
+            book_size = int(entry["size"]) if self._entry_value(entry, "only_a_book") else None
+            if manga_parser.may_be_prose(ComicTitle, match_name, book_size, is_volume=manga_volume_pass):
+                logger.fdebug("This may be the light novel. Ignoring this result: %s" % ComicTitle)
+                self._reject("rejected.book_type")
+
         ComicTitle = _release_title.normalize_title(ComicTitle, match_name, SeriesYear)
 
         comsize_m = 0

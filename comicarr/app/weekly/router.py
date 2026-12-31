@@ -11,6 +11,8 @@
 Weekly pull list router — serves week-by-week release data for Releases.
 """
 
+import datetime
+
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -40,15 +42,19 @@ class NewRunRequest(BaseModel):
 def get_weekly(
     week: int | None = Query(None),
     year: int | None = Query(None),
+    today: datetime.date | None = None,
     ctx: AppContext = Depends(get_context),
 ):
-    """Return one Sunday-based week of industry releases, the current week by default."""
+    """Return one Sunday-based week of industry releases, the current week by default.
+
+    ``today`` is the reader's own date, which decides what the current week is.
+    """
     from comicarr.app.core import logger
 
     if (week is None) != (year is None):
         return JSONResponse(status_code=400, content={"detail": "Pass both week and year, or neither."})
     try:
-        return weekly_service.get_week(week, year)
+        return weekly_service.get_week(week, year, reader_today=weekly_service.reader_day(today))
     except weekly_service.WeekError:
         # A fixed message, so no exception text reaches the response.
         return JSONResponse(status_code=400, content={"detail": weekly_service.WEEK_RANGE_MESSAGE})

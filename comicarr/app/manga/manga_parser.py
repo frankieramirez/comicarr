@@ -446,6 +446,38 @@ _OTHER_BOOK = re.compile(
 )
 
 
+# "v02 [LN] (2018)", "(Light Novel) v02". The short form counts only in capitals.
+_LIGHT_NOVEL = re.compile(r"(?<![^\W_])(?:(?i:light[\W_]*novels?)|LN)(?![^\W_])")
+# Formats, shops and publishers of prose. Some of them also stand in the name of a manga.
+_PROSE = re.compile(
+    r"(?<![^\W_])(?:(?i:k?epub|mobi|azw3?|pdf|e[\W_]?books?|kindle|kobo|audiobooks?|m4b|mp3|novels?"
+    r"|yen[\W_]*on|j[\W_]*novel)|WN)(?![^\W_])"
+)
+_SCANNED = re.compile(r"(?<![^\W_])(?:digital|c2c|cb[rz]|scans?)(?![^\W_])", re.IGNORECASE)
+# Nyaa also lists chapters here that nobody has translated yet.
+_RAW = re.compile(r"(?<![^\W_])raws?(?![^\W_])", re.IGNORECASE)
+_SMALLEST_VOLUME = 30 * 1024 * 1024
+
+
+def may_be_prose(title, series_name, book_size=None, *, is_volume=False):
+    """Whether a release may be the light novel, which often has the name and the volume numbers of its manga.
+
+    ``book_size`` is the size of a result that its site lists as a book and not as a comic, else None.
+    There more words count, the release must say "Digital" or a chapter, and a volume must be larger than text.
+    An untranslated ("raw") release is refused there too: it comes out before the translation and would end the search.
+    """
+    start = _series_at_start(title, series_name)
+    if start:
+        title = "%s %s" % (title[: start.start("name")], title[start.end() :])
+    if _LIGHT_NOVEL.search(title) and (start or not _LIGHT_NOVEL.search(series_name or "")):
+        return True
+    if book_size is None:
+        return False
+    looks_like_comic = _SCANNED.search(title) or _CHAPTER.search(title)
+    refused = _PROSE.search(title) or _RAW.search(title)
+    return bool(refused or not looks_like_comic or (is_volume and 0 < book_size < _SMALLEST_VOLUME))
+
+
 def volume_release(title, series_name, series_year=None):
     """Read a title that says which volume it is right after ``series_name``, or None when it does not say so.
 

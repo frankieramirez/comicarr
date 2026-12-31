@@ -103,7 +103,7 @@ from comicarr.app.search.backlog import (
 )
 from comicarr.app.search.evaluation import EvaluationSession, posts_may_be_old
 from comicarr.app.search.evaluation_handoff import handoff_matches
-from comicarr.app.search.health import search_providers_available
+from comicarr.app.search.health import note_getcomics_answer, search_providers_available
 from comicarr.app.search.provider_config import provider_enabled, split_newznab_category_field
 from comicarr.app.search.queue import LATER, NEW_ISSUE
 from comicarr.app.series import service as series_service
@@ -934,7 +934,7 @@ def _search_init(
                         if findit["status"] is True:
                             logger.fdebug("findit = found!")
                             break
-                        if findit.get("provider_failed"):
+                        if findit.get("provider_failed") and prov_label != "DDL(GetComics)":
                             # The provider could not be reached or errored. Every
                             # remaining name variant would hit the same wall, so
                             # stop here and report it once.
@@ -1510,6 +1510,11 @@ def NZB_SEARCH(
                 fline = {"comicname": findcomic, "issue": isssearch, "year": comyear}
                 b = getcomics.GC(query=fline, provider_stat=provider_stat)
                 verified_matches = b.search(is_info=is_info, evaluator=evaluator)
+                code, reason = b.failure or (None, None)
+                note_getcomics_answer(reason)
+                if reason:
+                    foundc["provider_failed"] = True
+                    progress.report_provider_failure(nzbprov, code, reason)
             elif nzbprov == "DDL(External)":
                 b = exs.MegaNZ(query="%s" % ComicName, provider_stat=provider_stat)
                 verified_matches = b.ddl_search(is_info=is_info)
@@ -1564,6 +1569,7 @@ def NZB_SEARCH(
             if nzbprov == "":
                 verified_matches = "no results"
             elif nzbprov != "experimental":
+                books_added = False
                 if provider_stat["type"] == "newznab" and prowlarr.is_search_endpoint(host_newznab):
                     host_newznab_fix = host_newznab.rstrip("/")
                     findurl = prowlarr.search_url(host_newznab_fix, comsearch, category_newznab, prowlarr.USENET)
@@ -1584,7 +1590,11 @@ def NZB_SEARCH(
                     else:
                         torznab_fix = host_torznab
                     if prowlarr.is_search_endpoint(torznab_fix):
-                        findurl = prowlarr.search_url(torznab_fix, comsearch, category_torznab, prowlarr.TORRENT)
+                        # Not for a title without a number: books could crowd the comics out of the answer.
+                        if (manga_volume_terms or manga_chapter_terms) and cmloopit in (1, 2, 3):
+                            books_added = category_torznab == prowlarr.DEFAULT_CATEGORIES
+                        asked = "%s,%s" % (category_torznab, prowlarr.BOOKS) if books_added else category_torznab
+                        findurl = prowlarr.search_url(torznab_fix, comsearch, asked, prowlarr.TORRENT)
                     else:
                         findurl = str(torznab_fix) + "?t=search&q=" + str(comsearch)
                         if category_torznab is not None:
@@ -1760,7 +1770,9 @@ def NZB_SEARCH(
 
                     if data and prowlarr_protocol is not None:
                         try:
-                            prowlarr_entries = prowlarr.entries_from_response(data, prowlarr_protocol)
+                            prowlarr_entries = prowlarr.entries_from_response(
+                                data, prowlarr_protocol, books_added=books_added
+                            )
                             if prowlarr_protocol == prowlarr.USENET:
                                 # Prowlarr's search takes no maxage, so apply
                                 # Usenet retention to its results here.
@@ -3651,7 +3663,7 @@ def searcher(
 
         logger.fdebug("Status code returned: %s" % r.status_code)
         if r.status_code == 429:
-            minutes = math.ceil(download_limits.resting(down_url) / 60)
+            minutes = math.ceil(download_limits.resting(down_url, r) / 60)
             logger.warn(
                 "[%s] The indexer refuses the download of %s: its download limit is reached. Not asking it for a"
                 " download for %s minutes." % (tmpprov, nzbname, minutes)
@@ -4023,7 +4035,7 @@ def searcher(
                         logger.warn("error: %s" % e)
 
         if runtime.current().use_watchdir is True:
-            if runtime.current().config.TORRENT_LOCAL is True:
+            if rsscheck.has_local_watch_folder(runtime.current().config):
                 sent_to = "has sent it to your local Watch folder"
             else:
                 sent_to = "has sent it to your seedbox Watch folder"

@@ -308,8 +308,9 @@ def _connect_torrent(client, config, host, username, password):
             test=True,
         )
     from comicarr.app.downloads.torrent.clients.utorrent import TorrentClient
+    from comicarr.app.downloads.torrent.monitor import utorrent_base_url
 
-    return TorrentClient().connect(host, username, password)
+    return TorrentClient().connect(utorrent_base_url(host), username, password)
 
 
 # ── indexers ────────────────────────────────────────────────────────────────
@@ -350,15 +351,15 @@ def _probe_one_indexer(config, name, url, api_key, verify):
         latency = round((time.monotonic() - started) * 1000, 1)
         return bool(result.get("success")), latency, result.get("error")
     try:
-        response, latency = _timed_get(
-            url, params={"t": "caps", "apikey": api_key}, verify=bool(verify), allow_redirects=False
-        )
+        # Follows a move to https as the search does, or an indexer that works would count as down.
+        response, latency = _timed_get(url, params={"t": "caps", "apikey": api_key}, verify=bool(verify))
     except requests.exceptions.RequestException as e:
         return False, None, _request_failure(name, e, api_key).result
     if response.status_code != 200:
         return False, latency, "%s answered with HTTP %s" % (name, response.status_code)
     body = response.text[:2000].lower()
-    if "<error" in body:
+    # A redirect may also end on the sign-in page of a proxy.
+    if "<error" in body or (response.history and "<caps" not in body):
         return False, latency, "%s returned an error" % name
     return True, latency, None
 

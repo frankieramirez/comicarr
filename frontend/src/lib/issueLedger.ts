@@ -105,8 +105,13 @@ export function issueFallbackLabel(
 // browser zoom both narrow it. All eight need 952px with their gutters. From
 // 640px the type and arc columns go, and below that only the phone columns stay.
 export const ISSUE_GRID_COLS =
-  "grid-cols-[42px_minmax(0,1fr)_auto_36px] @[640px]:grid-cols-[28px_42px_minmax(0,1fr)_80px_190px_36px] @[952px]:grid-cols-[28px_72px_42px_minmax(0,1fr)_130px_110px_190px_36px]";
+  "grid-cols-[42px_minmax(0,1fr)_auto_36px] @max-[640px]:group-data-selecting/issues:grid-cols-[28px_42px_minmax(0,1fr)_auto_0px] @[640px]:grid-cols-[28px_42px_minmax(0,1fr)_80px_190px_36px] @[952px]:grid-cols-[28px_72px_42px_minmax(0,1fr)_130px_110px_190px_36px]";
 export const MID_COL = "@max-[640px]:hidden";
+/** The tick boxes: a narrow list shows them once Select is pressed. */
+export const SELECT_COL =
+  "flex items-center @max-[640px]:not-group-data-selecting/issues:hidden";
+/** The release search makes room for them there, and keeps the row's height. */
+export const SEARCH_COL = "@max-[640px]:group-data-selecting/issues:invisible";
 export const WIDE_COL = "@max-[952px]:hidden";
 
 export function issueRowKey(

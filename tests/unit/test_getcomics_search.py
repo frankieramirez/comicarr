@@ -176,3 +176,58 @@ def test_a_size_range_does_not_end_the_search():
         ("https://getcomics.org/24/", None),
         ("https://getcomics.org/23/", "47M"),
     ]
+
+
+class _Unanswered(_Session):
+    """A site that ends each request with the next of ``answers``, where an exception is raised."""
+
+    def __init__(self, *answers):
+        super().__init__({})
+        self.answers = list(answers)
+
+    def get(self, url, params=None, **kwargs):
+        self.requests.append({"url": url, "params": dict(params)})
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+@pytest.mark.parametrize(
+    ("answer", "code", "told"),
+    [
+        (_Response({}, status=403), "request_error", "GetComics refused the search (HTTP 403)."),
+        (_Response({}, status=503), "request_error", "GetComics refused the search (HTTP 503)."),
+        (_Response({}, status=429), "rate_limited", "GetComics refused the search (HTTP 429)."),
+        (_Response({"code": "x"}), "request_error", "GetComics answered with a page instead of search results"),
+    ],
+)
+def test_a_refused_search_is_not_an_empty_one(answer, code, told):
+    source = _source(_Unanswered(answer))
+
+    assert list(source.perform_search_queries("Absolute Batman")) == []
+
+    assert source.failure[0] == code
+    assert source.failure[1].startswith(told)
+
+
+@pytest.mark.parametrize("answers", [(503, 200), (200, 503), (503, 200, 403)])
+def test_one_answer_is_enough(answers):
+    """Several searches are made for one issue."""
+    source = _source(_Unanswered(*(_Response([] if status == 200 else {}, status=status) for status in answers)))
+
+    for _ in answers:
+        list(source.perform_search_queries("Absolute Batman"))
+
+    assert source.failure is None
+
+
+def test_a_site_that_does_not_answer_in_time_is_told(monkeypatch):
+    monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(DDL_QUERY_DELAY=0, PACK_PRIORITY=False))
+    source = _source(_Unanswered(getcomics.requests.exceptions.ReadTimeout("30 seconds")))
+    source.search_format = ["%s #%s (%s)", "%s #%s"]
+    monkeypatch.setattr(source, "cookie_receipt", lambda: None)
+
+    source.search(is_info={"chktpb": 0})
+
+    assert source.failure == ("timeout", "GetComics did not answer in time.")

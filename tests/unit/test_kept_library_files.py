@@ -25,7 +25,7 @@ from sqlalchemy import select, update
 
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
 from comicarr.app.core import db, runtime
-from comicarr.app.core.tables import comics, issues, metadata
+from comicarr.app.core.tables import annuals, comics, issues, metadata
 from comicarr.app.downloads import postprocess_match, postprocessing
 from comicarr.app.series.rescan import rescan_series
 from tests.fakes import pipeline
@@ -300,3 +300,68 @@ def test_a_library_that_is_not_mounted_is_not_written_to(tmp_path, library):
 
     assert _files(tmp_path / "library") == {}
     assert _files(tmp_path / "downloads") == {"Absolute Batman 001 (2024).cbz": new}
+
+
+# Annuals, which had the word twice in their name
+
+
+def _annual(tmp_path, *, file_format="$Series $Annual $Issue ($Year)", series="Absolute Batman Annual", **values):
+    """The annual of the series, and a download of it that is imported."""
+    config = runtime.current().config
+    config.ANNUALS_ON, config.FILE_FORMAT = True, file_format
+    row = {**pipeline.comic_issue_row(), "IssueID": "annual", "ReleaseComicName": series, "Deleted": 0, **values}
+    with db.get_engine().begin() as conn:
+        conn.execute(annuals.insert().values(**row))
+    new = _arrives(tmp_path, "Absolute Batman Annual 001 (2024) (Digital).cbz", 500)
+    folder = str(tmp_path / "downloads")
+    postprocessing.run(
+        {"nzb_name": "Absolute Batman Annual 001", "nzb_folder": folder, "issueid": "annual", "apicall": True}
+    )
+    return new
+
+
+@pytest.mark.parametrize(
+    "file_format, series, name",
+    [
+        ("$Series $Annual $Issue ($Year)", "Absolute Batman Annual", "Absolute Batman Annual 1 (2024).cbz"),
+        ("$series ($Year) $Annual $Issue", "Absolute Batman Annual", "absolute batman annual (2024) 1.cbz"),
+        ("$Series $Issue ($Year)", "Absolute Batman Annual", "Absolute Batman Annual 1 (2024).cbz"),
+        # What was right stays: another name, and a format without the series.
+        ("$Series $Annual $Issue", "Absolute Batman Special", "Absolute Batman Special Annual 1.cbz"),
+        ("$Annual $Issue ($Year)", "Absolute Batman Annual", "Annual 1 (2024).cbz"),
+        ("$Issue ($Year)", "Absolute Batman Annual", "Annual 1 (2024).cbz"),
+    ],
+)
+def test_an_annual_is_called_annual_once(tmp_path, library, file_format, series, name):
+    new = _annual(tmp_path, file_format=file_format, series=series)
+
+    assert _files(library) == {name: new}
+    assert db.select_one(select(annuals))["Location"] == name
+
+
+def test_an_annual_with_the_old_name_is_replaced_under_that_name(tmp_path, library):
+    old = "Absolute Batman Annual Annual 1 (2024).cbz"
+    size = str(len(_comic(library / old, 100)))
+
+    new = _annual(tmp_path, Status="Downloaded", Location=old, ComicSize=size)
+
+    assert _files(library) == {old: new}
+
+
+def test_an_annual_with_the_old_name_is_still_found(tmp_path, library):
+    old = "Absolute Batman Annual Annual 1 (2024).cbz"
+    _comic(library / old, 100)
+    runtime.current().config.ANNUALS_ON = True
+    row = {
+        **pipeline.comic_issue_row(),
+        "IssueID": "annual",
+        "ReleaseComicName": "Absolute Batman Annual",
+        "ReleaseComicID": "7",
+    }
+    with db.get_engine().begin() as conn:
+        conn.execute(annuals.insert().values(**row, Deleted=0))
+
+    rescan_series(pipeline.COMIC_ID)
+
+    held = db.select_one(select(annuals))
+    assert (held["Status"], held["Location"], _issue()["Status"]) == ("Downloaded", old, "Wanted")

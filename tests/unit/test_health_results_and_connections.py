@@ -12,6 +12,7 @@
 import datetime
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
 
 import pytest
@@ -222,6 +223,8 @@ def test_unknown_jobs_and_unrun_jobs_have_no_summary(health_db):
 
 
 class FakeResponse:
+    history = ()
+
     def __init__(self, status_code=200, payload=None, text=""):
         self.status_code = status_code
         self._payload = payload
@@ -346,6 +349,39 @@ def test_check_indexer_asks_for_caps_and_hides_the_key(monkeypatch):
     assert seen == [("https://good.example/api", "caps"), ("https://bad.example/1/api", "caps")]
     assert failed["success"] is False
     assert "sekrit" not in str(failed)
+
+
+def test_an_indexer_that_moved_to_https_works_as_it_does_in_a_search(monkeypatch):
+    """A real answer that sends on. The page behind it may also be the sign-in page of a proxy."""
+    asked = []
+
+    class Site(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            moved = self.path.startswith("/api")
+            self.send_response(301 if moved else 200)
+            if moved:
+                self.send_header("Location", "/new")
+            self.end_headers()
+            self.wfile.write(b"" if moved else page.encode())
+
+        def log_message(self, *_args):
+            pass
+
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    server = HTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    works = {}
+    try:
+        for page in ("<caps></caps>", "<html>Sign in</html>", "<error code='100'/>"):
+            answer = connections.check_indexer("newznab", "http://127.0.0.1:%d" % server.server_port, "sekrit")
+            works[page] = answer["success"]
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert list(works.values()) == [True, False, False]
+    # The key goes on only when the indexer puts it into the new address, as in a search.
+    assert asked == ["/api?t=caps&apikey=sekrit", "/new"] * 3
 
 
 def test_snapshot_lists_unchecked_connections_without_answers():

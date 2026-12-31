@@ -24,6 +24,7 @@ import base64
 import re
 import urllib.parse
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -577,3 +578,75 @@ def test_cookies_set_on_the_way_are_sent_on_later_hops(torrent_client_configured
     assert result != "fail"
     assert seen == ["session=1"]
     assert Path(qc.load_torrent.call_args.args[0]).read_bytes() == TORRENT
+
+
+# --- the watch folder -------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def watch_folder(torrent_client_configured, monkeypatch):
+    """What Settings saves for "Watch folder": the folder. TORRENT_LOCAL is not in Settings and is off."""
+    watch = torrent_client_configured / "watch"
+    watch.mkdir()
+    config = runtime.current().config
+    config.TORRENT_LOCAL = config.TORRENT_SEEDBOX = False
+    config.LOCAL_WATCHDIR = str(watch)
+    monkeypatch.setattr(runtime.current(), "use_qbittorrent", False, raising=False)
+    monkeypatch.setattr(runtime.current(), "use_watchdir", True, raising=False)
+    return watch
+
+
+@responses.activate
+@pytest.mark.parametrize("url", [MANAGER_URL, "https://manager.example/dl/1.torrent"])
+def test_the_folder_from_settings_is_enough_for_a_watch_folder(watch_folder, monkeypatch, url):
+    torrent = b"d4:infod4:name1:aee"
+    responses.add(responses.GET, url, body=torrent)
+    read_hash = rsscheck.common_utilities.get_the_hash
+    offered = []
+
+    def hash_of(path):
+        offered.extend(watch_folder.glob("*.torrent"))
+        return read_hash(path)
+
+    monkeypatch.setattr(rsscheck.common_utilities, "get_the_hash", hash_of)
+
+    result = _send(_qbittorrent(), url)
+
+    assert result["clientmode"] == "watchdir"
+    # A client takes only files of this name from its folder, and may take one the moment it is there.
+    [saved] = watch_folder.iterdir()
+    assert saved.suffix == ".torrent" and saved.read_bytes() == torrent
+    assert result["filepath"] == str(saved)
+    assert offered == []
+
+
+@responses.activate
+def test_a_torrent_that_cannot_be_read_is_not_offered_to_the_client(watch_folder):
+    runtime.current().config.TORRENT_LOCAL = True
+    responses.add(responses.GET, MANAGER_URL, body=b"d8:announce3:url4:info")
+
+    assert _send(_qbittorrent()) == "fail"
+    assert list(watch_folder.glob("*.torrent")) == []
+
+
+@responses.activate
+def test_a_watch_folder_that_is_gone_is_a_clean_failure(watch_folder):
+    """Nothing was sent, so the grab is tried again and not kept as "submission result unknown"."""
+    runtime.current().config.TORRENT_LOCAL = True
+    watch_folder.rmdir()
+    responses.add(responses.GET, MANAGER_URL, body=TORRENT)
+
+    assert _send(_qbittorrent()) == "fail"
+
+
+@pytest.mark.parametrize(
+    "local, seedbox, seedbox_folder, expected",
+    [(False, False, None, True), (True, True, "/s", True), (False, True, None, True), (False, True, "/s", False)],
+)
+def test_a_seedbox_from_the_config_file_keeps_its_place(local, seedbox, seedbox_folder, expected):
+    config = SimpleNamespace(
+        LOCAL_WATCHDIR="/w", TORRENT_LOCAL=local, TORRENT_SEEDBOX=seedbox, SEEDBOX_WATCHDIR=seedbox_folder
+    )
+    assert rsscheck.has_local_watch_folder(config) is expected
+    config.LOCAL_WATCHDIR = ""
+    assert rsscheck.has_local_watch_folder(config) is False

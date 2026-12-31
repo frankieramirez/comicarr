@@ -124,6 +124,24 @@ class TorrentClient(object):
     def stop_torrent(self, torrent):
         return self.conn.stop_torrent(torrent.hashString)
 
+    def _monitored_folder(self, folder):
+        """The monitored folder to download into, or None for the folder Transmission itself uses.
+
+        On another machine, or in another container, the monitored folder can
+        have another path. Transmission then stops with an error, or makes a
+        folder of that name where Comicarr never sees it.
+        """
+        if not folder or not os.path.isdir(folder):
+            return folder
+        try:
+            self.conn.free_space(folder)
+        except transmission_rpc.TransmissionError as e:
+            # -1 is how Transmission says that it cannot use the folder. Any other error leaves things as they were.
+            if ((e.response or {}).get("arguments") or {}).get("size-bytes") == -1:
+                logger.info("Transmission can't use the folder %s, so its own download folder is used: %s", folder, e)
+                return None
+        return folder
+
     def load_torrent(self, filepath):
         if any(
             [
@@ -132,7 +150,7 @@ class TorrentClient(object):
                 runtime.current().config.TRANSMISSION_DIRECTORY == "None",
             ]
         ):
-            down_dir = runtime.current().config.CHECK_FOLDER
+            down_dir = self._monitored_folder(runtime.current().config.CHECK_FOLDER)
         else:
             down_dir = runtime.current().config.TRANSMISSION_DIRECTORY
         if filepath.startswith("magnet"):

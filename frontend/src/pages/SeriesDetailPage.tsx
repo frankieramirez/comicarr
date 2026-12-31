@@ -1,7 +1,7 @@
 import { ph, plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { StatusDot } from "@/components/ui/status-dot";
-import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
+import { FILTER_CHIP, SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
 import { useCallback, useMemo, useRef, useState, type UIEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
@@ -109,6 +109,8 @@ import {
   ISSUE_GRID_COLS,
   issueRowKey,
   MID_COL,
+  SEARCH_COL,
+  SELECT_COL,
   WIDE_COL,
 } from "@/lib/issueLedger";
 import { seriesCoverSrc, seriesSyncLabel } from "@/lib/series-utils";
@@ -292,6 +294,10 @@ export default function SeriesDetailPage() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchRunId, setSearchRunId] = useState<string | null>(null);
   const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
+  // Select mode, for a list too narrow to always show its tick boxes. It holds
+  // the series it was turned on for, so another series starts without it.
+  const [selectingIn, setSelectingIn] = useState<string | null>(null);
+  const selecting = selectingIn === comicId;
   const shelfEnabled = useShelfEnabled();
   const seriesShelf = useSeriesShelf(comicId);
   const markOnShelf = useMarkOnShelf();
@@ -1178,7 +1184,7 @@ export default function SeriesDetailPage() {
           />
         ) : tab === "issues" || tab === "volumes" ? (
           <>
-            <div className="flex shrink-0 flex-wrap items-center gap-3 px-8 py-3">
+            <div className="@container flex shrink-0 flex-wrap items-center gap-3 px-8 py-3">
               <div className="sr-only" data-testid="ledger-label">
                 {ledgerLabel}
               </div>
@@ -1214,6 +1220,21 @@ export default function SeriesDetailPage() {
                   </button>
                 ))}
               </div>
+              {/* 576px beside this padding is the 640px at which the list below
+                  shows its tick boxes by itself. Once on, the button stays, so
+                  that turning the phone leaves a way out. */}
+              <button
+                type="button"
+                className={`${FILTER_CHIP} ${selecting ? "" : "@[576px]:hidden"}`}
+                aria-pressed={selecting}
+                disabled={bulkPending}
+                onClick={() => {
+                  setSelectingIn(selecting ? null : (comicId ?? null));
+                  if (selecting) setSelectedRows(new Set());
+                }}
+              >
+                <Trans>Select</Trans>
+              </button>
               <div className="mono-meta ms-auto" data-testid="ledger-facets">
                 {ledgerFacets.length
                   ? `${total} · ${ledgerFacets.join(" · ")}`
@@ -1221,8 +1242,10 @@ export default function SeriesDetailPage() {
               </div>
             </div>
 
-            {selectedTargets.length > 0 && (
-              <div className="mx-8 mb-2 flex shrink-0 flex-wrap items-center gap-3 rounded-md border border-border-subtle bg-surface-1 px-3 py-1.5">
+            {(selecting || selectedTargets.length > 0) && (
+              <div
+                className={`mx-8 mb-2 flex shrink-0 flex-wrap items-center gap-3 rounded-md border border-border-subtle bg-surface-1 px-3 py-1.5 ${selecting ? "sticky top-15 z-11" : ""}`}
+              >
                 <span
                   className="mono-label"
                   data-testid="issue-selection-count"
@@ -1234,7 +1257,9 @@ export default function SeriesDetailPage() {
                 </span>
                 <IssueStatusMenu
                   disabled={
-                    bulkSetIssueStatus.isPending || savingStatuses.length > 0
+                    selectedTargets.length === 0 ||
+                    bulkSetIssueStatus.isPending ||
+                    savingStatuses.length > 0
                   }
                   trigger={
                     <Button
@@ -1254,7 +1279,9 @@ export default function SeriesDetailPage() {
                     type="button"
                     variant="outline"
                     size="toolbar"
-                    disabled={markOnShelf.isPending}
+                    disabled={
+                      selectedTargets.length === 0 || markOnShelf.isPending
+                    }
                     onClick={() =>
                       void markOnShelf
                         .mark(comicId, {
@@ -1282,7 +1309,8 @@ export default function SeriesDetailPage() {
 
             <div
               ref={keepListScroll}
-              className={`@container min-w-0 md:overflow-x-auto ${headerFits ? "split:min-h-0 split:flex-1 split:overflow-auto" : ""}`}
+              data-selecting={selecting || undefined}
+              className={`group/issues @container min-w-0 md:overflow-x-auto ${headerFits ? "split:min-h-0 split:flex-1 split:overflow-auto" : ""}`}
               data-testid="series-issue-list"
             >
               <div
@@ -1293,10 +1321,7 @@ export default function SeriesDetailPage() {
                   role="row"
                   className={`${GRID_LIST_HEADER} ${ISSUE_GRID_COLS} mx-8 gap-3`}
                 >
-                  <div
-                    role="columnheader"
-                    className={`${MID_COL} flex items-center`}
-                  >
+                  <div role="columnheader" className={SELECT_COL}>
                     <Checkbox
                       checked={
                         allFilteredSelected
@@ -1326,7 +1351,7 @@ export default function SeriesDetailPage() {
                   <div role="columnheader">
                     <Trans>state</Trans>
                   </div>
-                  <div role="columnheader" className="sr-only">
+                  <div role="columnheader" className={`sr-only ${SEARCH_COL}`}>
                     <Trans>search</Trans>
                   </div>
                 </div>

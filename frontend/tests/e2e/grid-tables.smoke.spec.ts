@@ -40,7 +40,7 @@ test("search list and weekly pull keep the title readable on a phone", async ({
       },
     });
   });
-  await page.route("**/api/weekly", async (route) => {
+  await page.route("**/api/weekly?**", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       json: {
@@ -202,4 +202,19 @@ test("series issue status stays in the phone viewport", async ({
   await expect(annualBadge).toBeVisible();
   await expect(annualBadge).toContainText("Annual");
   await assertNoHorizontalScroll(page.getByTestId("series-issue-list"));
+
+  // The tick boxes have no column here until Select asks for them.
+  const select = page.getByRole("button", { name: "Select", exact: true });
+  const tick = page.getByRole("checkbox", { name: "Select Annual 1" });
+  await expect(tick).toBeHidden();
+  await select.click();
+  await tick.click();
+  await expect(page.getByText("1 selected")).toBeInViewport();
+  await assertNoHorizontalScroll(page.getByTestId("series-issue-list"));
+  await select.click();
+  await expect(tick).toBeHidden();
+
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await expect(select).toBeHidden();
+  await expect(tick).toBeVisible();
 });

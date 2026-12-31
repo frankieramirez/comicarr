@@ -7944,8 +7944,8 @@ msgid "Rename files on import"
 msgstr "Renombrar archivos al importar"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Rename imported files using the file format pattern"
-msgstr "Renombrar los archivos importados con el patrón de formato de archivo"
+msgid "Rename imported comics with the File Format pattern. Manga files keep their names."
+msgstr "Renombra los cómics importados con el patrón de Formato de archivo. Los archivos de manga conservan su nombre."
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Repair {state}"
@@ -8942,6 +8942,10 @@ msgstr "Ver cada serie en Actividad"
 #: src/lib/updateGuidance.ts
 msgid "See the Release page for that version’s notes and packaging."
 msgstr "Consulta la página de la versión para ver sus notas y paquetes."
+
+#: src/pages/SeriesDetailPage.tsx
+msgid "Select"
+msgstr "Seleccionar"
 
 #: src/components/series/SeriesTable.tsx
 msgid "Select {ComicName}"
