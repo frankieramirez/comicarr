@@ -470,6 +470,11 @@ export default function AttentionPage() {
                             ? selectedMembers[0].group.series_label
                             : undefined,
                         );
+                      } else if (action === "import" && keys.length === 1) {
+                        setImporting({
+                          releaseKey: keys[0],
+                          label: selectedMembers[0].member.issue_label,
+                        });
                       } else {
                         void runAction(action, keys);
                       }

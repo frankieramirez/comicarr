@@ -210,5 +210,7 @@ def test_import_source_reads_the_waiting_download(story_db):
         "release_key": "rk-18",
         "nzb_name": "Absolute.Flash.018.2026.Digital",
         "nzb_folder": "/data/usenet/complete/comics",
+        "filed_as": None,
+        "files": [],
     }
     assert attention_router.get_import_source("missing").status_code == 404

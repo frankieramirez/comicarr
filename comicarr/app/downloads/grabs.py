@@ -20,9 +20,15 @@ from comicarr.app.common import dates as common_dates
 from comicarr.app.core import db, logger
 from comicarr.app.core.tables import activity_events, ddl_info, failed, issues, nzblog, pipeline_journal
 from comicarr.app.downloads import journal
-from comicarr.app.downloads.failed import FAIL_REASON_TORRENT_ERROR, FAIL_REASON_TORRENT_STILL
+from comicarr.app.downloads.failed import (
+    FAIL_REASON_TORRENT_ERROR,
+    FAIL_REASON_TORRENT_STILL,
+    _release_name_key,
+)
 
 STOPPED = "Stopped"
+# It arrived, but it was not the issue or could not be read, and a person asked for another one.
+REFUSED = "Refused"
 STOP_AUDIT_IDENTITY = "user:stopped-download"
 # Anything else was changed by somebody since the grab, or is already in the library.
 _REWANT_FROM_STATUSES = ("Snatched", "Reserved")
@@ -264,6 +270,49 @@ def pack_rests(issueid, provider, release_id, name, numbers):
     of_any_issue = activity_events.c.release_key.endswith(key.removeprefix(str(issueid)), autoescape=True)
     first_time = _failed_first_and_last(activity_events.c.release_key == key) is None
     return _rests(of_any_issue, at_least=_PACK_REST if first_time else datetime.timedelta(0))
+
+
+def refuse_release(row):
+    """Remember that the download of an entry under Needs you did not fit, for ``was_refused``."""
+    # An import that failed has an entry of its own. The release is on the grab's.
+    grab = journal.read_one(str(row["release_key"]).split("|import:", 1)[0]) or row
+    payload = journal.load_payload(grab["payload_json"]) or {}
+    issueid = str(row["issueid"] or payload.get("issueid") or "")
+    if not issueid:
+        return
+    provider = payload.get("provider") or grab["provider"]
+    logged = logged_grab(issueid, provider) or {}
+    release_id = (payload.get("download_info") or {}).get("id") or logged.get("ID")
+    name = grab["nzbname"] or payload.get("nzbname") or logged.get("NZBName")
+    if not (name or release_id):
+        return
+    db.upsert(
+        "failed",
+        {
+            "Status": REFUSED,
+            "ComicName": payload.get("comicname"),
+            "Issue_Number": payload.get("issuenumber"),
+            "IssueID": issueid,
+            "ComicID": payload.get("comicid"),
+            "DateFailed": common_dates.now(),
+        },
+        {"ID": str(release_id or ""), "Provider": str(provider or ""), "NZBName": str(name or "")},
+    )
+
+
+def was_refused(issueid, provider, release_id, name):
+    """True when a person asked for another release than this one, because its file did not fit the issue.
+
+    ``name`` is None when it says nothing about the release. Otherwise it counts at every indexer.
+    """
+    if issueid in (None, ""):
+        return False
+    key = _release_name_key(name)
+    return any(
+        (key and _release_name_key(row["NZBName"]) == key)
+        or (row["ID"] and row["ID"] == str(release_id) and _same_source(row["Provider"], provider))
+        for row in db.select_all(select(failed).where(failed.c.IssueID == str(issueid), failed.c.Status == REFUSED))
+    )
 
 
 def torrent_does_not_go_on(release_key, name):

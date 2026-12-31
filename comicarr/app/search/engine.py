@@ -3418,6 +3418,14 @@ def searcher(
         logger.info("[%s] Skipping %s: its download was stopped under Activity." % (tmpprov, nzbname))
         return "downloadchk-fail"
 
+    # A blackhole name says nothing about the release, and a repaired post at GetComics keeps its title.
+    named = not ("DDL" in nzbprov or runtime.current().use_blackhole)
+    if not comicinfo[0].get("manual_grab") and grabs.was_refused(
+        journal_issueid, tmpprov, nzbid, nzbname if named else None
+    ):
+        logger.info("[%s] Skipping %s: what it held did not fit the issue." % (tmpprov, nzbname))
+        return "downloadchk-fail"
+
     if (
         comicinfo[0]["pack"] is True
         and not comicinfo[0].get("manual_grab")
