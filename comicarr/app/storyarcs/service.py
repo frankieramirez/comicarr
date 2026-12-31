@@ -54,11 +54,9 @@ def arc_image(cv_arc_id):
 def _build_arc_summary(row):
     """Build a summary dict from an arc row with aggregated stats."""
     total = row["Total"] or 0
-    have = row["Have"] or 0
-    try:
-        percent = round((have * 100.0) / total, 1) if total > 0 else 0
-    except (ZeroDivisionError, TypeError):
-        percent = 0
+    # MySQL and MariaDB add up to a Decimal, which cannot be multiplied by a float.
+    have = int(row["Have"] or 0)
+    percent = round((have * 100.0) / total, 1) if total > 0 else 0
 
     min_year = row["min_year"]
     max_year = row["max_year"]

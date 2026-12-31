@@ -108,9 +108,16 @@ def log_that_exception(except_info, db=None, now_func=None, log_dir=None, tail_f
 
     from comicarr.app.core.tables import exceptions_log
 
-    fileline = db.select_one(
-        select(text("rowid"), exceptions_log.c.date).select_from(exceptions_log).where(exceptions_log.c.date == logdate)
-    )
-    with open(os.path.join(log_dir, "specific_" + str(fileline["rowid"]) + ".log"), "w") as f:
+    if db.get_dialect() == "sqlite":
+        fileline = db.select_one(
+            select(text("rowid"), exceptions_log.c.date)
+            .select_from(exceptions_log)
+            .where(exceptions_log.c.date == logdate)
+        )
+        number = str(fileline["rowid"])
+    else:
+        # Only SQLite numbers its rows. The time is the key of the row, so it names the file.
+        number = re.sub(r"\D", "", logdate)
+    with open(os.path.join(log_dir, "specific_" + number + ".log"), "w") as f:
         f.writelines(leadup)
         f.write(except_info.get("traceback", None))
