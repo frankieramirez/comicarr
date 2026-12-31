@@ -2731,6 +2731,10 @@ msgstr "Comicarr 可以从零开始，也可以从 Mylar3 安装中导入你现�
 msgid "Comicarr can suggest series you might enjoy based on the library you already track. Configure an AI provider in Settings to enable recommendations."
 msgstr "Comicarr 可以根据你已跟踪的书库推荐你可能喜欢的系列。在设置中配置 AI 提供方即可启用推荐。"
 
+#: src/lib/routeReasons.ts
+msgid "Comicarr cannot read the download folder, or none is set. Check it in Download client settings, along with any container mounts."
+msgstr "Comicarr 无法读取下载文件夹，或尚未设置。请在下载客户端设置中检查，并检查容器挂载。"
+
 #: src/components/series/SeriesFolder.tsx
 msgid "Comicarr could not change the folder. Try again."
 msgstr "Comicarr 无法更改文件夹。请重试。"
@@ -3938,7 +3942,7 @@ msgstr "本周 ComicVine 的所有新刊都来自你忽略的出版商。"
 msgid "every configured indexer is disabled"
 msgstr "所有已配置的索引器均已禁用"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Every download route is disabled. Enable one in Settings, along with at least one provider."
 msgstr "所有下载路由均已禁用。请在设置中启用一个，并至少启用一个提供方。"
 
@@ -3962,7 +3966,7 @@ msgstr "每一期都已到位"
 msgid "Every line Comicarr wrote about this issue is in the full log."
 msgstr "Comicarr 关于这一期写下的每一行都在完整日志中。"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Every provider is in a temporary backoff. This clears on its own — try again shortly."
 msgstr "所有提供方都在临时退避中。这会自行恢复 — 请稍后再试。"
 
@@ -4408,6 +4412,10 @@ msgstr "完成设置"
 #: src/lib/healthBand.ts
 msgid "Finished torrents are not imported: no completed downloads folder is set"
 msgstr "已完成的种子不会被导入：尚未设置已完成下载文件夹"
+
+#: src/lib/healthBand.ts
+msgid "Finished Usenet downloads are not imported: no completed downloads folder is set"
+msgstr "已完成的 Usenet 下载不会被导入：尚未设置已完成下载文件夹"
 
 #: src/lib/healthRows.ts
 msgid "Finished, nothing to report"
@@ -6203,7 +6211,7 @@ msgstr "没有记录下载文件夹。请使用“手动导入”选择文件。
 msgid "No download history"
 msgstr "没有下载历史"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "No download route is configured yet. Enable a DDL, Usenet, or torrent route in Settings."
 msgstr "尚未配置下载路由。请在设置中启用 DDL、Usenet 或种子路由。"
 
@@ -6407,7 +6415,7 @@ msgstr "尚未报告路由就绪状态。请配置受支持的提供方和下载
 msgid "no rows"
 msgstr "没有行"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "No safe acquisition route is currently ready."
 msgstr "当前没有安全的获取路由就绪。"
 
@@ -6460,7 +6468,7 @@ msgstr "没有可用的下载路由"
 msgid "No usable download route — {reason}"
 msgstr "没有可用的下载路由 — {reason}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "No Usenet indexer is configured. Add and enable one in Search settings."
 msgstr "未配置 Usenet 索引器。请在搜索设置中添加并启用一个。"
 
@@ -7966,7 +7974,7 @@ msgstr "已回滚"
 msgid "Room ID"
 msgstr "房间 ID"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Route health could not be read. Check the server logs, then refresh this preview."
 msgstr "无法读取路由健康状况。请检查服务器日志，然后刷新此预览。"
 
@@ -8409,7 +8417,7 @@ msgstr "搜索间隔不能少于 {minimum} 分钟。"
 msgid "Search is blocked until a complete acquisition route is ready."
 msgstr "在完整的获取路由就绪之前，搜索被阻止。"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Search is blocked: {reason}."
 msgstr "搜索被阻止：{reason}。"
 
@@ -9473,12 +9481,12 @@ msgid "The comics pull source hasn't published this week or can't be reached, an
 msgstr "漫画拉取来源本周尚未发布或无法访问，而且你的系列在其中都没有发布日期。请稍后尝试“刷新新刊”，或关闭“仅我的书库”以查看本周的日漫。"
 
 #: src/lib/healthBand.ts
+msgid "The completed downloads folder cannot be read, so finished Usenet downloads may not be imported"
+msgstr "无法读取已完成下载文件夹，因此已完成的 Usenet 下载可能不会被导入"
+
+#: src/lib/healthBand.ts
 msgid "the configured client cannot be verified after a restart"
 msgstr "重启后无法验证已配置的客户端"
-
-#: src/pages/SeriesDetailPage.tsx
-msgid "The configured download directory does not exist on the server. Check the path and any container mounts."
-msgstr "已配置的下载目录在服务器上不存在。请检查路径以及容器挂载。"
 
 #: src/lib/supportBundle.ts
 msgid "The connection was interrupted. No file was downloaded."
@@ -9504,7 +9512,7 @@ msgstr "直接下载已停滞"
 msgid "the download client is disabled"
 msgstr "下载客户端已禁用"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "The download client is missing its host or API key. Finish configuring it in Settings."
 msgstr "下载客户端缺少主机或 API 密钥。请在设置中完成配置。"
 
@@ -9640,7 +9648,7 @@ msgstr "搜索预览没有返回结果。"
 msgid "The search request was recorded."
 msgstr "搜索请求已记录。"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "The selected download client cannot correlate downloads across a restart. Choose a client that can."
 msgstr "所选下载客户端无法在重启后关联下载。请选择能做到的客户端。"
 
@@ -9697,7 +9705,7 @@ msgstr "种子停止下载，可能是因为已无人做种"
 msgid "the torrent's hash is invalid"
 msgstr "种子的哈希值无效"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "The Usenet download client is disabled. Choose one in Download client settings."
 msgstr "Usenet 下载客户端已禁用。请在下载客户端设置中选择一个。"
 
@@ -10385,7 +10393,7 @@ msgstr "Usenet 客户端"
 msgid "Usenet indexers"
 msgstr "Usenet 索引器"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Usenet indexers are configured but disabled. Enable one in Search settings."
 msgstr "已配置 Usenet 索引器但均已禁用。请在搜索设置中启用一个。"
 

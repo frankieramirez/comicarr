@@ -2731,6 +2731,10 @@ msgstr "Comicarr peut partir de zéro ou reprendre vos séries, numéros et hist
 msgid "Comicarr can suggest series you might enjoy based on the library you already track. Configure an AI provider in Settings to enable recommendations."
 msgstr "Comicarr peut vous suggérer des séries susceptibles de vous plaire d’après la bibliothèque que vous suivez déjà. Configurez un fournisseur d’IA dans les Paramètres pour activer les recommandations."
 
+#: src/lib/routeReasons.ts
+msgid "Comicarr cannot read the download folder, or none is set. Check it in Download client settings, along with any container mounts."
+msgstr "Comicarr ne peut pas lire le dossier de téléchargement, ou aucun n’est défini. Vérifiez-le dans les paramètres du client de téléchargement, ainsi que les montages du conteneur."
+
 #: src/components/series/SeriesFolder.tsx
 msgid "Comicarr could not change the folder. Try again."
 msgstr "Comicarr n’a pas pu changer le dossier. Réessayez."
@@ -3938,7 +3942,7 @@ msgstr "Toutes les sorties ComicVine de cette semaine viennent d’éditeurs que
 msgid "every configured indexer is disabled"
 msgstr "tous les indexeurs configurés sont désactivés"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Every download route is disabled. Enable one in Settings, along with at least one provider."
 msgstr "Toutes les routes de téléchargement sont désactivées. Activez-en une dans les Paramètres, avec au moins un fournisseur."
 
@@ -3962,7 +3966,7 @@ msgstr "Tous les numéros vérifiés dans"
 msgid "Every line Comicarr wrote about this issue is in the full log."
 msgstr "Chaque ligne écrite par Comicarr sur ce numéro se trouve dans le journal complet."
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Every provider is in a temporary backoff. This clears on its own — try again shortly."
 msgstr "Tous les fournisseurs sont en attente temporaire. Cela se résout tout seul ; réessayez bientôt."
 
@@ -4408,6 +4412,10 @@ msgstr "Terminer la configuration"
 #: src/lib/healthBand.ts
 msgid "Finished torrents are not imported: no completed downloads folder is set"
 msgstr "Les torrents terminés ne sont pas importés : aucun dossier des téléchargements terminés n’est défini"
+
+#: src/lib/healthBand.ts
+msgid "Finished Usenet downloads are not imported: no completed downloads folder is set"
+msgstr "Les téléchargements Usenet terminés ne sont pas importés : aucun dossier des téléchargements terminés n’est défini"
 
 #: src/lib/healthRows.ts
 msgid "Finished, nothing to report"
@@ -6203,7 +6211,7 @@ msgstr "Aucun dossier de téléchargement n’est enregistré. Utilisez « Impor
 msgid "No download history"
 msgstr "Aucun historique de téléchargement"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "No download route is configured yet. Enable a DDL, Usenet, or torrent route in Settings."
 msgstr "Aucune route de téléchargement n’est encore configurée. Activez une route DDL, Usenet ou torrent dans les Paramètres."
 
@@ -6407,7 +6415,7 @@ msgstr "Aucune disponibilité de route n’a encore été signalée. Configurez 
 msgid "no rows"
 msgstr "aucune ligne"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "No safe acquisition route is currently ready."
 msgstr "Aucune route d’acquisition sûre n’est prête pour le moment."
 
@@ -6460,7 +6468,7 @@ msgstr "Aucune route de téléchargement utilisable"
 msgid "No usable download route — {reason}"
 msgstr "Aucune route de téléchargement utilisable — {reason}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "No Usenet indexer is configured. Add and enable one in Search settings."
 msgstr "Aucun indexeur Usenet n’est configuré. Ajoutez-en un et activez-le dans les paramètres de recherche."
 
@@ -7966,7 +7974,7 @@ msgstr "annulé"
 msgid "Room ID"
 msgstr "ID du salon"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Route health could not be read. Check the server logs, then refresh this preview."
 msgstr "Impossible de lire l’état des routes. Consultez les journaux du serveur, puis actualisez cet aperçu."
 
@@ -8409,7 +8417,7 @@ msgstr "L’intervalle de recherche doit être d’au moins {minimum} minutes."
 msgid "Search is blocked until a complete acquisition route is ready."
 msgstr "La recherche est bloquée tant qu’aucune route d’acquisition complète n’est prête."
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Search is blocked: {reason}."
 msgstr "La recherche est bloquée : {reason}."
 
@@ -9473,12 +9481,12 @@ msgid "The comics pull source hasn't published this week or can't be reached, an
 msgstr "La source du planning des comics n’a pas publié cette semaine ou est injoignable, et aucune de vos séries n’y a de date de sortie. Essayez Actualiser les sorties plus tard, ou désactivez Ma bibliothèque uniquement pour voir les mangas de la semaine."
 
 #: src/lib/healthBand.ts
+msgid "The completed downloads folder cannot be read, so finished Usenet downloads may not be imported"
+msgstr "Le dossier des téléchargements terminés est illisible : les téléchargements Usenet terminés risquent de ne pas être importés"
+
+#: src/lib/healthBand.ts
 msgid "the configured client cannot be verified after a restart"
 msgstr "le client configuré ne peut pas être vérifié après un redémarrage"
-
-#: src/pages/SeriesDetailPage.tsx
-msgid "The configured download directory does not exist on the server. Check the path and any container mounts."
-msgstr "Le dossier de téléchargement configuré n’existe pas sur le serveur. Vérifiez le chemin et les montages du conteneur."
 
 #: src/lib/supportBundle.ts
 msgid "The connection was interrupted. No file was downloaded."
@@ -9504,7 +9512,7 @@ msgstr "le téléchargement direct s’est bloqué"
 msgid "the download client is disabled"
 msgstr "le client de téléchargement est désactivé"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "The download client is missing its host or API key. Finish configuring it in Settings."
 msgstr "Il manque l’hôte ou la clé d’API du client de téléchargement. Terminez sa configuration dans les Paramètres."
 
@@ -9640,7 +9648,7 @@ msgstr "L’aperçu de la recherche n’a renvoyé aucun résultat."
 msgid "The search request was recorded."
 msgstr "La demande de recherche a été enregistrée."
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "The selected download client cannot correlate downloads across a restart. Choose a client that can."
 msgstr "Le client de téléchargement sélectionné ne peut pas faire correspondre les téléchargements après un redémarrage. Choisissez un client qui le peut."
 
@@ -9697,7 +9705,7 @@ msgstr "le torrent n’avance plus, peut-être parce que plus personne ne le par
 msgid "the torrent's hash is invalid"
 msgstr "le hash du torrent n’est pas valide"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "The Usenet download client is disabled. Choose one in Download client settings."
 msgstr "Le client de téléchargement Usenet est désactivé. Choisissez-en un dans les paramètres du client de téléchargement."
 
@@ -10385,7 +10393,7 @@ msgstr "Client Usenet"
 msgid "Usenet indexers"
 msgstr "Indexeurs Usenet"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Usenet indexers are configured but disabled. Enable one in Search settings."
 msgstr "Des indexeurs Usenet sont configurés mais désactivés. Activez-en un dans les paramètres de recherche."
 

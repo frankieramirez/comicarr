@@ -2731,6 +2731,10 @@ msgstr "يمكن لـ Comicarr البدء من جديد أو جلب سلاسلك
 msgid "Comicarr can suggest series you might enjoy based on the library you already track. Configure an AI provider in Settings to enable recommendations."
 msgstr "يمكن لـ Comicarr اقتراح سلاسل قد تعجبك بناءً على المكتبة التي تتابعها. اضبط مزوّد ذكاء اصطناعي في الإعدادات لتفعيل التوصيات."
 
+#: src/lib/routeReasons.ts
+msgid "Comicarr cannot read the download folder, or none is set. Check it in Download client settings, along with any container mounts."
+msgstr "يتعذّر على Comicarr قراءة مجلد التنزيل، أو لم يُضبط أي مجلد. تحقق منه في إعدادات عميل التنزيل، ومن أي نقاط تركيب للحاوية."
+
 #: src/components/series/SeriesFolder.tsx
 msgid "Comicarr could not change the folder. Try again."
 msgstr "تعذّر على Comicarr تغيير المجلد. حاول مرة أخرى."
@@ -3938,7 +3942,7 @@ msgstr "كل إصدارات ComicVine هذا الأسبوع من ناشرين ت
 msgid "every configured indexer is disabled"
 msgstr "كل المفهرسات المُعدة معطّلة"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Every download route is disabled. Enable one in Settings, along with at least one provider."
 msgstr "كل مسارات التنزيل معطّلة. فعّل واحدًا في الإعدادات، مع مزوّد واحد على الأقل."
 
@@ -3962,7 +3966,7 @@ msgstr "كل الأعداد وصلت"
 msgid "Every line Comicarr wrote about this issue is in the full log."
 msgstr "كل سطر كتبه Comicarr عن هذا العدد موجود في السجل الكامل."
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Every provider is in a temporary backoff. This clears on its own — try again shortly."
 msgstr "كل المزوّدين في فترة تراجع مؤقتة. سيزول ذلك من تلقاء نفسه — حاول مرة أخرى قريبًا."
 
@@ -4408,6 +4412,10 @@ msgstr "أكمل الإعداد"
 #: src/lib/healthBand.ts
 msgid "Finished torrents are not imported: no completed downloads folder is set"
 msgstr "لا تُستورد التورنتات المكتملة: لم يُضبط مجلد التنزيلات المكتملة"
+
+#: src/lib/healthBand.ts
+msgid "Finished Usenet downloads are not imported: no completed downloads folder is set"
+msgstr "لا تُستورد تنزيلات Usenet المكتملة: لم يُضبط مجلد التنزيلات المكتملة"
 
 #: src/lib/healthRows.ts
 msgid "Finished, nothing to report"
@@ -6203,7 +6211,7 @@ msgstr "لا يوجد مجلد تنزيل مسجَّل. استخدم «استي�
 msgid "No download history"
 msgstr "لا يوجد سجل تنزيلات"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "No download route is configured yet. Enable a DDL, Usenet, or torrent route in Settings."
 msgstr "لم يُضبط أي مسار تنزيل بعد. فعّل مسار DDL أو Usenet أو التورنت في الإعدادات."
 
@@ -6407,7 +6415,7 @@ msgstr "لم يُبلَّغ عن جاهزية المسارات بعد. اضبط 
 msgid "no rows"
 msgstr "لا صفوف"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "No safe acquisition route is currently ready."
 msgstr "لا يوجد مسار اقتناء آمن جاهز حاليًا."
 
@@ -6460,7 +6468,7 @@ msgstr "لا يوجد مسار تنزيل قابل للاستخدام"
 msgid "No usable download route — {reason}"
 msgstr "لا يوجد مسار تنزيل قابل للاستخدام — {reason}"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "No Usenet indexer is configured. Add and enable one in Search settings."
 msgstr "لم يُضبط أي مفهرس Usenet. أضف واحدًا وفعّله في إعدادات البحث."
 
@@ -7966,7 +7974,7 @@ msgstr "تم التراجع"
 msgid "Room ID"
 msgstr "معرّف الغرفة"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Route health could not be read. Check the server logs, then refresh this preview."
 msgstr "تعذّرت قراءة سلامة المسارات. تحقق من سجلات الخادم، ثم حدّث هذه المعاينة."
 
@@ -8409,7 +8417,7 @@ msgstr "يجب أن يكون فاصل البحث {minimum} دقيقة أو أك�
 msgid "Search is blocked until a complete acquisition route is ready."
 msgstr "البحث محظور حتى يصبح مسار اقتناء كامل جاهزًا."
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Search is blocked: {reason}."
 msgstr "البحث محظور: {reason}."
 
@@ -9473,12 +9481,12 @@ msgid "The comics pull source hasn't published this week or can't be reached, an
 msgstr "لم ينشر مصدر سحب القصص المصورة هذا الأسبوع أو يتعذر الوصول إليه، ولا تملك أي من سلاسلك تاريخ إصدار فيه. جرّب «تحديث الإصدارات» لاحقًا، أو أوقف «مكتبتي فقط» لرؤية مانغا هذا الأسبوع."
 
 #: src/lib/healthBand.ts
+msgid "The completed downloads folder cannot be read, so finished Usenet downloads may not be imported"
+msgstr "تتعذّر قراءة مجلد التنزيلات المكتملة، لذا قد لا تُستورد تنزيلات Usenet المكتملة"
+
+#: src/lib/healthBand.ts
 msgid "the configured client cannot be verified after a restart"
 msgstr "لا يمكن التحقق من العميل المُعد بعد إعادة التشغيل"
-
-#: src/pages/SeriesDetailPage.tsx
-msgid "The configured download directory does not exist on the server. Check the path and any container mounts."
-msgstr "مجلد التنزيل المُعد غير موجود على الخادم. تحقق من المسار وأي نقاط تركيب للحاوية."
 
 #: src/lib/supportBundle.ts
 msgid "The connection was interrupted. No file was downloaded."
@@ -9504,7 +9512,7 @@ msgstr "توقف التنزيل المباشر عن التقدم"
 msgid "the download client is disabled"
 msgstr "عميل التنزيل معطّل"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "The download client is missing its host or API key. Finish configuring it in Settings."
 msgstr "ينقص عميل التنزيل المضيف أو مفتاح API. أكمل إعداده في الإعدادات."
 
@@ -9640,7 +9648,7 @@ msgstr "لم تُرجع معاينة البحث نتيجة."
 msgid "The search request was recorded."
 msgstr "تم تسجيل طلب البحث."
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "The selected download client cannot correlate downloads across a restart. Choose a client that can."
 msgstr "لا يستطيع عميل التنزيل المحدد ربط التنزيلات عبر إعادة التشغيل. اختر عميلًا يستطيع ذلك."
 
@@ -9697,7 +9705,7 @@ msgstr "توقف التورنت عن التقدم، ربما لأن لا أحد 
 msgid "the torrent's hash is invalid"
 msgstr "قيمة التجزئة (hash) للتورنت غير صالحة"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "The Usenet download client is disabled. Choose one in Download client settings."
 msgstr "عميل تنزيل Usenet معطّل. اختر واحدًا في إعدادات عميل التنزيل."
 
@@ -10385,7 +10393,7 @@ msgstr "عميل Usenet"
 msgid "Usenet indexers"
 msgstr "مفهرسات Usenet"
 
-#: src/pages/SeriesDetailPage.tsx
+#: src/lib/routeReasons.ts
 msgid "Usenet indexers are configured but disabled. Enable one in Search settings."
 msgstr "مفهرسات Usenet مُعدة لكنها معطّلة. فعّل واحدًا في إعدادات البحث."
 
