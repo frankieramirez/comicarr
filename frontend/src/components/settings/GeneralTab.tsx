@@ -1,6 +1,7 @@
 import { t } from "@lingui/core/macro";
 import { SettingGroup } from "./SettingGroup";
 import { SettingField } from "./SettingField";
+import { serverUrl } from "@/lib/serverUrl";
 import type {
   ReadableConfig,
   SettingsFormData,
@@ -39,6 +40,26 @@ export function GeneralTab({ config, formData, onChange }: GeneralTabProps) {
           checked={mangadexEnabled}
           onChange={(checked) => onChange("mangadex_enabled", checked)}
           helpText={t`Enable manga search and metadata from MangaDex`}
+        />
+      </SettingGroup>
+
+      <SettingGroup
+        title={t`Reading apps (OPDS)`}
+        description={t`Read your library in an app such as Panels, Chunky or KOReader. Changes apply as soon as you save.`}
+      >
+        <SettingField
+          label={t`Enable OPDS catalog`}
+          type="checkbox"
+          checked={formData.opds_enable ?? false}
+          onChange={(checked) => onChange("opds_enable", checked)}
+          helpText={t`Anyone who signs in to the catalog can browse and download everything in your library. While this is off, the catalog does not exist.`}
+        />
+        <SettingField
+          label={t`Catalog address`}
+          value={`${serverUrl(window.location.origin, config.http_root)}/opds/`}
+          type="text"
+          readOnly
+          helpText={t`Add this address in the app. Sign in with your Comicarr username and password, or with the ones set for OPDS in config.ini. If the address says localhost, use the server's name or IP address instead.`}
         />
       </SettingGroup>
 

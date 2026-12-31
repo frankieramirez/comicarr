@@ -67,6 +67,12 @@ def record_snatch(
     )
 
 
+def not_wanted(issue_ids: list[str]) -> set[str]:
+    """Those of ``issue_ids`` that nobody waits for: Skipped, Archived, or on their way already."""
+    rows = db.select_all(select(issues.c.IssueID, issues.c.Status).where(issues.c.IssueID.in_(issue_ids)))
+    return {str(row["IssueID"]) for row in rows if row["Status"] not in ("Wanted", "Failed")}
+
+
 def nzblog(IssueID, NZBName, ComicName, SARC=None, IssueArcID=None, id=None, prov=None, alt_nzbname=None, oneoff=False):
     newValue = {"NZBName": NZBName}
 
@@ -79,7 +85,8 @@ def nzblog(IssueID, NZBName, ComicName, SARC=None, IssueArcID=None, id=None, pro
         logger.fdebug(
             "One-Off download detected when updating - crossing the t's and dotting the i's so things work..."
         )
-        newValue["OneOff"] = True
+        # As text: PostgreSQL writes True as "true", and the readers look for "1".
+        newValue["OneOff"] = "1"
 
     if IssueID is None or IssueID == "None":
         if any([runtime.current().config.HIGHCOUNT == 0, runtime.current().config.HIGHCOUNT is None]):
@@ -87,7 +94,7 @@ def nzblog(IssueID, NZBName, ComicName, SARC=None, IssueArcID=None, id=None, pro
         else:
             runtime.current().config.HIGHCOUNT += 1
 
-        IssueID = runtime.current().config.HIGHCOUNT
+        IssueID = str(runtime.current().config.HIGHCOUNT)
 
     controlValue = {"IssueID": IssueID, "PROVIDER": prov}
 

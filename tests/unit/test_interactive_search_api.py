@@ -559,6 +559,41 @@ def test_grab_refinds_exact_candidate_handoffs_once_and_replays(engine, monkeypa
     assert handoffs[0][0][0]["downloadit"] is True
 
 
+def test_a_grab_refused_by_the_download_limit_says_so_and_can_be_repeated(engine, monkeypatch):
+    created = create_session(
+        engine,
+        actor="alice",
+        browser_session="browser-cookie",
+        entity_type="issue",
+        entity_id="tracked-1",
+        series_id="series-1",
+        evaluations=[_handoff_evaluation()],
+    )
+    entity = {"entity_type": "issue", "entity_id": "tracked-1", "series_id": "series-1"}
+    monkeypatch.setattr(interactive, "_resolve_entity", lambda *_args: (entity, None))
+    monkeypatch.setattr(interactive, "_candidate_eligibility", lambda _entity: {"status": True})
+    monkeypatch.setattr(
+        interactive.search,
+        "searchforissue",
+        lambda **kwargs: kwargs["evaluator"].evaluations.extend([_handoff_evaluation()]) or [],
+    )
+    answers = iter(({"status": False, "download_limited": True}, {"status": True, "info": {}}))
+    monkeypatch.setattr(interactive.search, "verification", lambda _matches, _info: {"foundc": next(answers)})
+    kwargs = {
+        "session_id": created["session_id"],
+        "candidate_id": created["candidates"][0]["candidate_id"],
+        "actor": "alice",
+        "browser_session": "browser-cookie",
+    }
+
+    refused = interactive.grab_candidate(AppContext(config=_config()), **kwargs)
+    again = interactive.grab_candidate(AppContext(config=_config()), **kwargs)
+
+    assert (refused["success"], refused["code"]) == (False, "download_limit_reached")
+    assert "download limit" in refused["error"]
+    assert again["success"] is True
+
+
 def test_grab_fails_closed_when_candidate_identity_changes(engine, monkeypatch):
     created = create_session(
         engine,

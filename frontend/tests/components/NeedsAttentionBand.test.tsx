@@ -132,6 +132,33 @@ describe("NeedsAttentionBand", () => {
     expect(screen.queryByText("Nothing needs you")).toBeNull();
   });
 
+  it("says that finished downloads wait for a folder", async () => {
+    server.use(
+      bandHandler([]),
+      http.get("/api/search/health", () =>
+        HttpResponse.json({
+          ...UNCONFIGURED_SEARCH_HEALTH,
+          viable_route: true,
+          waits_for_folder: true,
+        }),
+      ),
+    );
+
+    render(<NeedsAttentionBand />);
+
+    const row = await screen.findByTestId("needs-attention-blocker");
+    expect(row.textContent).toContain(
+      "Finished downloads do not reach your library",
+    );
+    expect(
+      screen
+        .getByRole("link", { name: "Choose the folder" })
+        .getAttribute("href"),
+    ).toBe("/settings?section=clients");
+    expect(screen.getByText("1 setup step")).toBeTruthy();
+    expect(screen.queryByText("Nothing needs you")).toBeNull();
+  });
+
   it("holds the setup checklist on a fresh install", async () => {
     server.use(
       bandHandler([]),
@@ -160,10 +187,11 @@ describe("NeedsAttentionBand", () => {
 
     const checklist = await screen.findByTestId("setup-checklist");
     expect(checklist.textContent).toContain("Finish setting up");
-    expect(screen.getByText("1 of 4 set up")).toBeTruthy();
+    expect(screen.getByText("1 of 5 set up")).toBeTruthy();
     const steps = screen.getAllByTestId("setup-step");
     expect(steps.map((step) => step.getAttribute("data-done"))).toEqual([
       "true",
+      "false",
       "false",
       "false",
       "false",
@@ -365,5 +393,42 @@ describe("NeedsAttentionBand", () => {
 
     expect(await screen.findByText("Stop wanting — 60 issues.")).toBeTruthy();
     expect(sent.map((keys) => keys.length)).toEqual([25, 25, 10]);
+  });
+});
+
+describe("NeedsAttentionBand after a Mylar3 import", () => {
+  function pausedImport(reason: string, series: number) {
+    server.use(
+      bandHandler([]),
+      http.get("/api/search/health", () =>
+        HttpResponse.json({
+          ...UNCONFIGURED_SEARCH_HEALTH,
+          maintenance: { blocked: true, reason, run_id: null },
+        }),
+      ),
+      http.get("/api/config", () => HttpResponse.json({})),
+      http.get("/api/dashboard/library", () =>
+        HttpResponse.json({ stats: { total_series: series } }),
+      ),
+    );
+  }
+
+  it("says that work is paused and links to the way out", async () => {
+    pausedImport("migration_reconciliation_pending_preview", 40);
+    render(<NeedsAttentionBand />);
+    await screen.findByText("Paused since the Mylar3 import");
+    expect(
+      screen
+        .getByRole("link", { name: "Review and resume" })
+        .getAttribute("href"),
+    ).toBe("/settings?section=acquisition");
+    expect(screen.getByText("2 setup steps")).toBeTruthy();
+  });
+
+  it("says it beside the setup steps when a failed import left no series", async () => {
+    pausedImport("migration_reconciliation_failed", 0);
+    render(<NeedsAttentionBand />);
+    await screen.findByTestId("setup-checklist");
+    expect(screen.getByText("Paused since the Mylar3 import")).toBeTruthy();
   });
 });

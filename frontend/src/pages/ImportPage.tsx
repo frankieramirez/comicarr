@@ -437,7 +437,9 @@ export default function ImportPage() {
             ? "loading…"
             : error
               ? pendingReviewMeta
-              : t`Files Comicarr found but couldn't place on its own. Confirm a series and they move into your library.`
+              : appConfig && !appConfig.imp_move
+                ? t`Files Comicarr found but couldn't match on its own. Confirm a series to import them. The files stay where they are.`
+                : t`Files Comicarr found but couldn't place on its own. Confirm a series and they move into your library.`
         }
         actions={
           <>

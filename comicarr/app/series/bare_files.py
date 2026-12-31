@@ -13,16 +13,23 @@ FileChecker matches a file by the series title in its name, so "001.cbz",
 "Issue 001.cbz" and Kapowarr's default "Series (2016) Volume 01 Issue 001.cbz"
 match nothing. In a folder that belongs to one series the number is enough,
 unless something says that the folder holds anything else. Then no file is
-taken, as before. Manga have rules of their own in ``app/manga/bare_numbers.py``.
+taken, as before. A book that collects issues, or an issue of another run, can
+have such a name too, so a file is looked into once before it is linked.
+Manga have rules of their own in ``app/manga/bare_numbers.py``.
 """
 
 import os
 import re
 import unicodedata
+import zipfile
+from functools import lru_cache
 from typing import NamedTuple
+
+import rarfile
 
 from comicarr.app.common.library_roots import configured_library_roots
 from comicarr.app.core import logger, runtime
+from comicarr.app.metadata import comicinfo
 from comicarr.app.series import queries
 from comicarr.app.series.location import retained_locations
 
@@ -41,6 +48,13 @@ _NOT_AN_ISSUE = re.compile(
 )
 
 
+# An issue has 20 to 40 pages, a book that collects issues more than 100.
+_PAGES_OF_A_BOOK = 80
+_ISSUES_PER_LONG_ONE = 5
+_LOWEST = 5
+_BOOK_FORMAT = re.compile(r"\b(?:tpb|trade|hard.?cover|omnibus|collect\w*|box.?set|annual)\b", re.I)
+_TAGS_USED = ("Series", "Number", "Volume", "Year", "Format", "Notes", "Web")
+
 # The rescan archives an issue whose file has a name that it cannot read, and keeps the file's name.
 _HELD = ("Downloaded", "Archived")
 
@@ -51,6 +65,14 @@ class _Reading(NamedTuple):
     years: frozenset
     total: int | None
     titled: bool
+
+
+class _Seen(NamedTuple):
+    file: tuple
+    state: tuple
+    pages: int | None
+    agrees: bool
+    has_id: bool
 
 
 def _plain(text):
@@ -107,6 +129,154 @@ def _year(text):
 
 def _folder(path):
     return os.path.normcase(os.path.normpath(path)).casefold()
+
+
+def _state(entry):
+    """What tells whether a file is still the one that was looked into. Raises OSError when it cannot be reached."""
+    path = os.path.join(entry["comiclocation"], entry["sub"] or "", entry["comicfilename"])
+    info = os.stat(path)
+    return path, info.st_size, info.st_mtime_ns
+
+
+# A file that is not linked comes back at every rescan. These remember what is in it until Comicarr stops.
+@lru_cache(maxsize=16384)
+def _look_into(path, size, mtime):
+    """(pages, tags) of a comic, (None, {}) when it is not a zip. Raises OSError when it cannot be read now."""
+    pages, tags = None, {}
+    if not path.lower().endswith((".cbz", ".cbr")):
+        return pages, tags
+    try:
+        with open(path, "rb") as file:
+            # Many a zip is called .cbr. Looking for the end of a zip in a real rar takes longer.
+            if path.lower().endswith(".cbr") and file.read(4) == b"Rar!":
+                return pages, tags
+            with zipfile.ZipFile(file) as archive:
+                pages = _count_pages(archive)
+                fields = comicinfo.zip_fields(archive)
+        tags = {name: fields[name] for name in _TAGS_USED if name in fields}
+    except OSError:
+        raise
+    except Exception as e:
+        logger.fdebug("[FILE-RESCAN] Could not look into %s: %s" % (path, type(e).__name__))
+    return pages, tags
+
+
+@lru_cache(maxsize=16384)
+def _pages_of_rar(path, size, mtime):
+    """The number of pages, None when it is no rar. Takes a read for each page. Raises OSError like ``_look_into``."""
+    try:
+        with rarfile.RarFile(path) as archive:
+            return _count_pages(archive)
+    except OSError:
+        raise
+    except Exception:
+        return None
+
+
+def _count_pages(archive):
+    names = (os.path.basename(member.filename).lower() for member in archive.infolist())
+    return sum(name.endswith(comicinfo.IMAGE_EXTENSIONS) and not name.startswith(".") for name in names)
+
+
+def _title_words(name):
+    """A title without what people add to it or leave out: "The", "&", "(2016)", "Vol. 3"."""
+    name = _BRACKETS.sub(" ", _plain(name)).casefold()
+    name = re.sub(r"\b(?:v|vol|volume)\b\.?\s*\d+\s*$", "", name.strip())
+    return "".join(word for word in re.findall(r"\w+", name) if word not in ("the", "a", "an", "and"))
+
+
+def _agrees(tags, series, number, row):
+    """Whether the tags of a file name issue ``number`` of ``series``: True, False, or None when they do not say."""
+    issue_id = comicinfo.comicvine_issue_id(tags)
+    if issue_id and str(row["IssueID"]).isdecimal():
+        return issue_id == str(row["IssueID"])
+    if _BOOK_FORMAT.search(tags.get("Format", "")):
+        return False
+    try:
+        if float(tags["Number"]) != number:
+            return False
+    except (KeyError, ValueError):
+        pass
+    title = _title_words(tags.get("Series", ""))
+    # An alternate name can be followed by "!!" and the id of its series.
+    alternates = [name.split("!!")[0] for name in (series["AlternateSearch"] or "").split("##")]
+    if title and title not in map(_title_words, [series["ComicName"], *alternates]):
+        return False
+    began, volume, year = (_year(text) for text in (series["ComicYear"], tags.get("Volume"), tags.get("Year")))
+    if began and volume and abs(began - volume) > 1:
+        return False
+    if year and volume != began:
+        # The year on the cover can be the one after the year of sale.
+        dates = [_year(row[field]) for field in ("IssueDate", "ReleaseDate") if _year(row[field])]
+        if dates and all(abs(year - date) > 1 for date in dates):
+            return False
+    return True if title else None
+
+
+def _tell(series, files, why):
+    names = [entry["comicfilename"] for entry, _, _ in files]
+    logger.info(
+        "[FILE-RESCAN] %s of the files in %s are named by a number only and were not linked: %s (%s%s)"
+        % (len(names), series["ComicLocation"], why, ", ".join(names[:5]), ", ..." if len(names) > 5 else "")
+    )
+
+
+def _is_long(seen):
+    """Whether a comic is as long as a book, or its pages cannot be counted."""
+    pages = seen.pages
+    if not pages and seen.state[0].lower().endswith((".cbz", ".cbr")):
+        try:
+            pages = _pages_of_rar(*seen.state)
+        except OSError:
+            pages = None
+    return not pages or pages > _PAGES_OF_A_BOOK
+
+
+def _without_others(series, files, linked, last):
+    """The (entry, reading, row) triples of ``files`` that are the issue as far as their content tells.
+
+    ``linked`` is how many such files the series has already, ``last`` its highest issue number.
+    """
+    kept, others, away = [], [], []
+    for file in files:
+        entry, reading, row = file
+        try:
+            state = _state(entry)
+            pages, tags = _look_into(*state)
+        except OSError:
+            away.append(file)
+            continue
+        agrees = _agrees(tags, series, reading.number, row)
+        if agrees is False:
+            others.append(file)
+        else:
+            has_id = comicinfo.comicvine_issue_id(tags) == str(row["IssueID"])
+            kept.append(_Seen(file, state, pages, bool(agrees), has_id))
+    if away:
+        _tell(series, away, "they cannot be read now")
+    if others:
+        _tell(series, others, "their tags name another comic")
+    silent = [seen.file for seen in kept if not seen.agrees]
+    if silent and len(others) > max(len(kept) - len(silent) + linked, len(silent) // 2):
+        # Often only some files of a run are tagged. One stray file says nothing about the rest.
+        _tell(series, silent, "they have no tags, and files beside them are of another comic")
+        kept = [seen for seen in kept if seen.agrees]
+
+    # A book collects several issues, so books have low numbers. Where most files with a low number are long,
+    # they are books, unless higher ones are long too: some series have issues of 100 pages.
+    unsure = [seen for seen in kept if not seen.has_id]
+    low = sorted((seen for seen in unsure if seen.file[1].number * 2 <= last), key=lambda seen: seen.file[1].number)
+    # Books have the lowest numbers of all. Counting the pages of a rar can take a second on a slow share.
+    long = [seen for seen in low if _is_long(seen)] if any(map(_is_long, low[:_LOWEST])) else []
+    if (
+        long
+        and len(kept) - len(long) + linked < _ISSUES_PER_LONG_ONE * len(long)
+        and not any(_is_long(seen) for seen in unsure if seen.file[1].number * 2 > last)
+    ):
+        _tell(series, [seen.file for seen in long], "they are as long as books, or their pages cannot be counted")
+        paths = {seen.state[0] for seen in long}
+        kept = [seen for seen in kept if seen.state[0] not in paths]
+    return [seen.file for seen in kept]
 
 
 def _is_shared(series):
@@ -192,6 +362,7 @@ def bare_files(series, roster, annual_rows, unread, recognized, holds_file):
                 % (len(new), series["ComicLocation"], doubt)
             )
             new = []
+    free = []
     for entry, reading, rows in new:
         if len(rows) != 1 or reading.number in taken:
             continue
@@ -200,7 +371,10 @@ def bare_files(series, roster, annual_rows, unread, recognized, holds_file):
         if rows[0]["Status"] == "Snatched":
             # The download on its way decides. If it fails, a later rescan links the file.
             continue
-        found.append((entry, reading))
+        free.append((entry, reading, rows[0]))
+    if free:
+        kept = _without_others(series, free, len(found), max(by_number))
+        found += [(entry, reading) for entry, reading, _ in kept]
 
     return [
         {

@@ -424,6 +424,8 @@ def test_direct_downloads(app, monkeypatch):
         "pack": False,
     }
 
+    app.config = {"ENABLE_DDL": True}
+
     def download(item):
         number = item["id"]
         app.outside["download %s" % number] += 1

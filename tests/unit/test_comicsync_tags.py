@@ -19,6 +19,7 @@ from xml.sax.saxutils import escape
 import pytest
 
 from comicarr.app.core import runtime
+from comicarr.app.metadata import comicinfo
 from comicarr.app.search import mb
 from comicarr.app.series import comicsync
 
@@ -322,6 +323,6 @@ def test_reading_a_tag_unpacks_at_most_the_limit(tmp_path):
     tracemalloc.start()
     try:
         comicsync._tagged_issue_id("Delta", [str(path)])
-        assert tracemalloc.get_traced_memory()[1] < 10 * comicsync._MAX_COMICINFO_BYTES
+        assert tracemalloc.get_traced_memory()[1] < 10 * comicinfo.MAX_COMICINFO_BYTES
     finally:
         tracemalloc.stop()

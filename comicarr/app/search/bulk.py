@@ -9,12 +9,14 @@
 
 """Durable preview/confirm boundary for series-scoped Search all missing."""
 
+import base64
 import datetime
 import hashlib
 import hmac
 import json
 import secrets
 import uuid
+import zlib
 
 from sqlalchemy import delete, insert, select, update
 
@@ -31,6 +33,8 @@ from comicarr.app.search.commands import SearchCommand, dispatch_pending_search_
 
 PREVIEW_TTL_SECONDS = 15 * 60
 MAX_SELECTION_BYTES = 256 * 1024
+MYSQL_TEXT_BYTES = 65535
+_PACKED = "zlib:"
 _SOURCE_TABLES = {"issue": issues, "annual": annuals}
 
 
@@ -64,10 +68,20 @@ def _encode(value):
     return encoded
 
 
+def _pack(encoded, dialect):
+    """The text to store. MySQL's TEXT is full at about 280 issues, so a longer selection is compressed there."""
+    raw = encoded.encode("utf-8")
+    if dialect != "mysql" or len(raw) <= MYSQL_TEXT_BYTES:
+        return encoded
+    return _PACKED + base64.b85encode(zlib.compress(raw)).decode("ascii")
+
+
 def _decode(value):
     try:
+        if value.startswith(_PACKED):
+            value = zlib.decompress(base64.b85decode(value.removeprefix(_PACKED)))
         result = json.loads(value)
-    except (TypeError, ValueError) as e:
+    except (AttributeError, TypeError, ValueError, zlib.error) as e:
         raise SearchMissingError("stored bulk search preview is malformed") from e
     if not isinstance(result, list):
         raise SearchMissingError("stored bulk search preview is malformed")
@@ -141,7 +155,7 @@ def create_preview(engine, *, series_id, actor, session_id, selection, now=None)
                 session_digest=_digest(session_id),
                 token_digest=_digest(token),
                 fingerprint=selection_fingerprint,
-                eligible_json=selected_json,
+                eligible_json=_pack(selected_json, engine.dialect.name),
                 state="previewed",
                 run_id=None,
                 created_at=created.isoformat(),

@@ -101,9 +101,9 @@ Decision: [ticket](https://github.com/frankieramirez/comicarr/issues/1247).
 
 | Tool | Answers | Calls |
 |---|---|---|
-| `list_series` | What is in my library, by name, kind and status | `series.service.list_comics` |
+| `list_series` | What is in my library, by name, kind, status and publisher; with `group_by`, how much of it | `series.service.list_comics`, `list_matching_comics` |
 | `get_series` | One series: status, location, counts, providers, next and last issue | `series.service.get_comic_detail` |
-| `list_issues` | Issues of one series, by status | `series.service.project_issue_collection` |
+| `list_issues` | Issues of one series, by state and by number | `series.service.list_series_issues` |
 | `list_wanted` | What is missing, by issue or by series | `series.service.get_wanted`, `get_wanted_by_series` |
 | `get_issue_story` | Why an issue is not here yet | `series.issue_story.story_details` |
 | `list_activity` | What happened, overall or for one series or issue | `activity.service.get_timeline` |
@@ -119,6 +119,18 @@ Decision: [ticket](https://github.com/frankieramirez/comicarr/issues/1247).
 - Tools only. No resources or prompts in 1.0.
 - Paging: `limit` (default 25, maximum 100) and `offset`. Every list result
   carries `total` and `next_offset`.
+- Issue state: an issue marked Wanted reads `Wanted`, whether the operator or
+  Comicarr marked it. The web's display state keeps the two apart and calls
+  the second Missing, or Skipped until it is out, so `get_series` said
+  "0 wanted" where `list_wanted` had 45. `list_issues` with the state
+  `Missing` gives the Wanted ones. An issue the operator skipped never reads
+  `Wanted` (`mcp/tools/issue_selection.py`).
+- Names: when no series has `name` as typed, `list_series` looks for its whole
+  words without marks, accents, "the" and "and", and reads a year behind it.
+  Comicarr does not store which series have ended, so `status` `Ended` is
+  refused unless a row has it.
+- `find_series` answers `provider_unavailable` when the search would ask Comic
+  Vine and there is no key, because nothing was asked then.
 - Left out: settings and config, logs and the support bundle, auth, OPDS,
   story arcs and reading lists, built-in AI, import inbox internals.
 
@@ -130,6 +142,7 @@ Decision: [ticket](https://github.com/frankieramirez/comicarr/issues/1248).
 |---|---|---|
 | `add_series` | Adds a series by provider id and kind, optionally Wanted | open-world |
 | `set_issue_status` | Marks one issue Wanted or Skipped | idempotent |
+| `set_issues_status` | Marks issues of one series Wanted or Skipped, by number or all | idempotent |
 | `search_issue` | Searches for one Wanted issue | open-world |
 | `search_missing` | Searches for every Wanted issue of one series | open-world |
 | `refresh_series` | Refreshes a series' metadata | idempotent |
@@ -140,6 +153,15 @@ Decision: [ticket](https://github.com/frankieramirez/comicarr/issues/1248).
 | `resolve_attention` | Resolves a needs-attention item | destructive |
 | `cancel_in_flight` | Cancels a queued or running download or search | destructive |
 
+- `set_issues_status` is a tool of its own and not an argument of
+  `set_issue_status`, because clients keep an approval per tool: one given for
+  single issues must not reach a whole series. `numbers` is required, and
+  `all` is said out loud. It changes only issues that are Wanted or Skipped
+  and not here, checks that again in the write itself, and never touches
+  annuals. More changes than `max_changes` (100, the web's bulk limit) are
+  refused with their number and nothing is written. The answer says how many
+  changed, which, and what was left alone and why. Each changed issue gets its
+  own Activity row, as with single calls.
 - Never exposed: deleting a series or files, clearing history, settings and
   provider writes, API key regeneration, shutdown and restart, migration,
   acquisition repair and canaries, post-processing an arbitrary folder,
@@ -189,8 +211,13 @@ Decision: [ticket](https://github.com/frankieramirez/comicarr/issues/1249).
   `add`, `set`, `search`, `refresh`, `retry`, `resolve`, `cancel`, `pause`,
   `resume`. A new verb changes this list first.
 - Shape: Pydantic input and output models, a published `outputSchema`,
-  `structuredContent` plus a one-line text summary, a `title`, and truthful
+  `structuredContent`, a one-line text summary, a `title`, and truthful
   annotations.
+- Text: a successful result has two text blocks, the summary and then the same
+  data as `structuredContent` as JSON. Clients differ in which part they give
+  the model, and the specification says a tool that returns structured content
+  "SHOULD also return the serialized JSON in a TextContent block". An error
+  has one text block, `code: message`.
 - Identifiers: strings, Comicarr's own (`series_id`, `issue_id`, `run_id`,
   `release_key`). Write tools never accept names in place of ids.
 - Errors: malformed calls are protocol errors. Everything else is
