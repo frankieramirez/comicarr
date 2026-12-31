@@ -9,18 +9,37 @@
 
 """A rescan links files that a series' own folder names by number only, and never a doubtful one."""
 
+import io
 import json
+import os
+import zipfile
 from types import SimpleNamespace
+from xml.sax.saxutils import escape
 
 import pytest
-from sqlalchemy import create_engine, delete, event, insert, select, update
+import rarfile
+from sqlalchemy import create_engine, delete, event, func, insert, select, update
 
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import annuals, comics, issues, metadata
 from comicarr.app.library import filechecker
-from comicarr.app.series import rescan
+from comicarr.app.series import bare_files, rescan
+from tests.fakes.rar import rar_archive
 
 BATMAN = "91273"
+
+
+def comic(comment="", pages=22, **tags):
+    """The bytes of a CBZ. ``comment`` makes files differ in size."""
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        for page in range(pages):
+            archive.writestr("%03d.jpg" % page, b"")
+        if tags:
+            xml = "".join("<%s>%s</%s>" % (name, escape(str(value)), name) for name, value in tags.items())
+            archive.writestr("ComicInfo.xml", "<ComicInfo>%s</ComicInfo>" % xml)
+        archive.comment = comment.encode()
+    return data.getvalue()
 
 
 @pytest.fixture
@@ -48,7 +67,7 @@ def library(monkeypatch, tmp_path):
 
 class _Library:
     def __init__(self, engine, root):
-        self.engine, self.root = engine, root
+        self.engine, self.root, self.config = engine, root, runtime.current().config
         self.folder = root / "Batman (2016)"
 
     def add(self, numbers=range(1, 21), *, name="Batman", **fields):
@@ -81,7 +100,7 @@ class _Library:
         for name in names:
             path = self.folder / name
             path.parent.mkdir(exist_ok=True)
-            path.write_bytes(name.encode())
+            path.write_bytes(comic(name))
 
     def linked(self):
         """{issue number: file} after a rescan."""
@@ -357,3 +376,189 @@ def test_a_year_alone_can_be_read_as_a_name(library):
     found = filechecker.FileChecker(dir=str(library.folder), watchcomic="2000 AD").listFiles()["comiclist"]
 
     assert sorted(entry["JusttheDigits"] for entry in found) == ["1234", "1235"]
+
+
+BY_COMICVINE = "Tagged with ComicTagger using info from Comic Vine on 2024-01-01.  [Issue ID %s]"
+RIGHT = {"Series": "Batman", "Number": 7, "Year": 2016}
+
+
+@pytest.fixture
+def opened(monkeypatch):
+    """The names of the files that the rescan opens, in order."""
+    names = []
+
+    def recorded(path, *args):
+        names.append(os.path.basename(path))
+        return open(path, *args)
+
+    monkeypatch.setattr(bare_files, "open", recorded, raising=False)
+    return names
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        {**RIGHT, "Series": "Superman"},
+        {**RIGHT, "Series": "Batwoman"},
+        {**RIGHT, "Series": "Batman: I Am Gotham"},
+        {**RIGHT, "Number": 8},
+        {**RIGHT, "Number": "7.5"},
+        {**RIGHT, "Year": 2012},
+        {**RIGHT, "Volume": 2011},
+        {**RIGHT, "Format": "TPB"},
+        {**RIGHT, "Format": "Trade Paper Back"},
+        {**RIGHT, "Notes": BY_COMICVINE % 999},
+    ],
+)
+def test_a_file_whose_tags_name_another_comic_is_left_alone(library, tags):
+    library.add()
+    library.write(update(issues).values(IssueID=func.replace(issues.c.IssueID, "i", "5300")))
+    library.files("003.cbz")
+    (library.folder / "003.cbz").write_bytes(comic(**{**RIGHT, "Number": 3}))
+    (library.folder / "007.cbz").write_bytes(comic(**tags))
+
+    assert library.linked() == {"3": "003.cbz"}
+
+
+@pytest.mark.parametrize(
+    ("name", "tags"),
+    [
+        ("Batman", {**RIGHT, "Series": "The Batman"}),
+        ("Batman", {**RIGHT, "Series": "BATMAN (2016)"}),
+        ("Batman", {**RIGHT, "Series": "Batman Vol. 3", "Volume": 3}),
+        ("Batman & Robin", {**RIGHT, "Series": "Batman and Robin"}),
+        ("Astérix", {**RIGHT, "Series": "Asterix"}),
+        ("Batman", {**RIGHT, "Series": "Der dunkle Ritter"}),  # An alternate name of the series.
+        ("Batman", {**RIGHT, "Number": "007", "Year": 2017}),
+        ("Batman", {**RIGHT, "Year": 2019, "Volume": 2016}),
+        ("Batman", {"Series": "Dark Knight", "Number": 1, "Year": 1999, "Notes": BY_COMICVINE % 53007}),
+        ("Batman", {**RIGHT, "Notes": "Tagged with ComicTagger using info from Metron.  [Issue ID 999]"}),
+        ("Batman", {"Summary": "Nothing that tells."}),
+    ],
+)
+def test_tags_that_say_the_same_in_another_way_do_not_matter(library, name, tags):
+    library.add(name=name, AlternateSearch="Der dunkle Ritter##Batman Rebirth!!77")
+    library.write(update(issues).values(IssueID="53007").where(issues.c.IssueID == "i7"))
+    library.files("001.cbz", "002.cbz")
+    (library.folder / "007.cbz").write_bytes(comic(**tags))
+    (library.folder / "008.cbz").write_bytes(comic(**{**RIGHT, "Series": "Superman", "Number": 8}))
+
+    # Two issues are linked first: files without tags are left alone beside one of another comic.
+    (library.folder / "008.cbz").rename(library.folder / "008.part")
+    assert library.linked() == {"1": "001.cbz", "2": "002.cbz", "7": "007.cbz"}
+    (library.folder / "008.part").rename(library.folder / "008.cbz")
+    assert library.linked() == {"1": "001.cbz", "2": "002.cbz", "7": "007.cbz"}
+
+
+def test_files_without_tags_are_left_alone_beside_more_of_another_run(library):
+    library.add()
+    for number in range(1, 5):
+        (library.folder / ("%03d.cbz" % number)).write_bytes(comic(Series="Batman", Number=number, Year=2011))
+    library.files("005.cbz", "006.cbz")
+
+    for _ in range(2):
+        assert library.linked() == {}
+
+
+def test_one_stray_file_does_not_hold_back_the_rest(library):
+    library.add()
+    names = ["001.cbz", "002.cbz", "003.cbz"]
+    library.files(*names)
+    (library.folder / "004.cbz").write_bytes(comic(Series="Superman", Number=4))
+
+    for _ in range(2):
+        assert sorted(library.linked().values()) == names
+
+
+def test_books_are_not_issues(library):
+    library.add()
+    names = ["%02d.cbz" % number for number in range(1, 6)]
+    for name in names:
+        (library.folder / name).write_bytes(comic(name, pages=140))
+    for _ in range(2):
+        assert library.linked() == {}
+
+    # With only five issues known, five books would be one for each issue. So these are long issues.
+    library.write(delete(issues).where(issues.c.Int_IssueNumber > 5000))
+    assert sorted(library.linked().values()) == names
+
+
+@pytest.mark.parametrize("linked_before", [True, False])
+def test_one_long_issue_among_others_is_linked(library, linked_before):
+    library.add()
+    (library.folder / "001.cbz").write_bytes(comic(pages=100))
+    assert library.linked() == {}
+
+    names = ["%03d.cbz" % number for number in range(2, 7)]
+    if linked_before:
+        (library.folder / "001.cbz").rename(library.folder / "001.part")
+        library.files(*names)
+        assert sorted(library.linked().values()) == names
+        (library.folder / "001.part").rename(library.folder / "001.cbz")
+    library.files(*names)
+    assert sorted(library.linked().values()) == ["001.cbz", *names]
+
+
+def test_the_pages_of_a_rar_are_counted_without_an_unrar_tool(library, monkeypatch):
+    monkeypatch.setattr(rarfile, "tool_setup", lambda *_args, **_options: pytest.fail("ran a tool"))
+    library.add()
+    path = library.folder / "001.cbr"
+    path.write_bytes(rar_archive({"%03d.jpg" % page: b"x" for page in range(140)}))
+    assert library.linked() == {}
+
+    path.write_bytes(rar_archive({"%03d.jpg" % page: b"x" for page in range(22)}))
+    assert library.linked() == {"1": "001.cbr"}
+
+
+@pytest.mark.parametrize("name", ["001.cbz", "001.cbr", "001.cb7", "001.pdf"])
+def test_a_file_whose_pages_cannot_be_counted_goes_with_the_others(library, name):
+    library.add()
+    (library.folder / name).write_bytes(b"cut off")
+    assert library.linked() == {}
+
+    others = ["%03d.cbz" % number for number in range(2, 7)]
+    library.files(*others)
+    assert sorted(library.linked().values()) == [name, *others]
+
+
+def test_a_file_that_cannot_be_read_now_is_linked_later(library, monkeypatch):
+    library.add()
+    library.files("001.cbz", "015.cbz")
+
+    def locked(path, *args):
+        if path.endswith("015.cbz"):
+            raise PermissionError(13, "in use", path)
+        return open(path, *args)
+
+    monkeypatch.setattr(bare_files, "open", locked, raising=False)
+    assert library.linked() == {"1": "001.cbz"}
+
+    monkeypatch.undo()
+    monkeypatch.setattr(db, "get_engine", lambda: library.engine)
+    monkeypatch.setattr(runtime.current(), "config", library.config, raising=False)
+    assert library.linked() == {"1": "001.cbz", "15": "015.cbz"}
+
+
+def test_a_file_is_opened_once(library, opened):
+    library.add()
+    (library.folder / "011.cbz").write_bytes(comic(Series="Batman", Number=11))
+    (library.folder / "012.cbz").write_bytes(comic(Series="Superman", Number=12))
+    assert library.linked() == {"11": "011.cbz"}
+    assert sorted(opened) == ["011.cbz", "012.cbz"]
+
+    library.linked()
+    assert len(opened) == 2
+
+    (library.folder / "012.cbz").write_bytes(comic(Series="Batman", Number=12))
+    assert library.linked() == {"11": "011.cbz", "12": "012.cbz"}
+    assert opened[2:] == ["012.cbz"]
+
+
+def test_a_file_in_a_folder_inside_is_looked_into(library):
+    library.add()
+    names = ["Batman (2016) Volume 01 Issue %03d.cbz" % number for number in (1, 2, 3)]
+    library.files(*("Volume 01 (2016)/" + name for name in names))
+    path = library.folder / "Volume 01 (2016)" / "Batman (2016) Volume 01 Issue 004.cbz"
+    path.write_bytes(comic(Series="Superman", Number=4))
+
+    assert sorted(library.linked().values()) == names

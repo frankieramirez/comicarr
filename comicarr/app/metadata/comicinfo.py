@@ -180,6 +180,34 @@ def parse_comicinfo(data):
     return tags
 
 
+MAX_COMICINFO_BYTES = 1024 * 1024
+
+
+def zip_fields(archive):
+    """The ComicInfo fields of an open zip, empty when it has none or they do not parse."""
+    member = next((m for m in archive.infolist() if m.filename.lower() == COMICINFO_MEMBER.lower()), None)
+    # zipfile unpacks the other methods without a limit on the size.
+    if member is None or member.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+        return {}
+    with archive.open(member) as source:
+        # A longer file is cut off here, so it does not parse and gives no tags.
+        return parse_comicinfo(source.read(MAX_COMICINFO_BYTES)).fields
+
+
+# How Comicarr, Mylar3, ComicTagger and ComicRack write the issue's ComicVine id in Notes and Web.
+_TAGGED_ISSUE_ID = re.compile(r"\[(?:Issue ID |CVDB)([0-9]{1,10})\]|/4000-([0-9]{1,10})")
+
+
+def comicvine_issue_id(fields):
+    """The ComicVine issue id in Notes and Web, None when they have none or name several."""
+    text = "%s %s" % (fields.get("Notes", ""), fields.get("Web", ""))
+    if "comicvine" not in text.lower().replace(" ", ""):
+        # "[Issue ID n]" is also how ComicTagger writes a Metron id.
+        return None
+    ids = {notes_id or web_id for notes_id, web_id in _TAGGED_ISSUE_ID.findall(text)}
+    return ids.pop() if len(ids) == 1 else None
+
+
 def _default_pages(page_count):
     pages = ET.Element("Pages")
     for index in range(page_count):

@@ -429,9 +429,6 @@ def _match_folder(series_key, files, existing_series, tagged=None, search=None):
 
 
 _COMICVINE_BATCH = 100
-_MAX_COMICINFO_BYTES = 1024 * 1024
-# How Comicarr, Mylar3, ComicTagger and ComicRack write the issue's ComicVine id in Notes and Web.
-_TAGGED_ISSUE_ID = re.compile(r"\[(?:Issue ID |CVDB)([0-9]{1,10})\]|/4000-([0-9]{1,10})")
 
 
 def _tagged_issue_id(title, files):
@@ -445,26 +442,13 @@ def _tagged_issue_id(title, files):
     try:
         # Annuals, specials and collected editions usually sort to an end.
         with zipfile.ZipFile(cbz[len(cbz) // 2]) as archive:
-            member = next(
-                (m for m in archive.infolist() if m.filename.lower() == comicinfo.COMICINFO_MEMBER.lower()), None
-            )
-            # zipfile unpacks the other methods without a limit on the size.
-            if member is None or member.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
-                return None
-            with archive.open(member) as source:
-                # A longer file is cut off here, so it does not parse and gives no tags.
-                tags = comicinfo.parse_comicinfo(source.read(_MAX_COMICINFO_BYTES)).fields
+            tags = comicinfo.zip_fields(archive)
     except Exception as e:
         logger.fdebug("[COMIC-SCAN] Could not read the tags of a file in '%s': %s" % (title, e))
         return None
     if normalize_title(tags.get("Series", "")) != normalize_title(title):
         return None
-    text = "%s %s" % (tags.get("Notes", ""), tags.get("Web", ""))
-    if "comicvine" not in text.lower().replace(" ", ""):
-        # "[Issue ID n]" is also how ComicTagger writes a Metron id.
-        return None
-    ids = {notes_id or web_id for notes_id, web_id in _TAGGED_ISSUE_ID.findall(text)}
-    return ids.pop() if len(ids) == 1 else None
+    return comicinfo.comicvine_issue_id(tags)
 
 
 def _is_tagged_series(title, year, files, row):
