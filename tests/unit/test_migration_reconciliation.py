@@ -265,3 +265,28 @@ def test_migration_start_refuses_to_mutate_while_an_acquisition_lease_is_active(
     assert result["status_code"] == 423
     assert controller.status().active is False
     controller.release_lease(lease.lease_id)
+
+
+def _config_with(apply_transaction):
+    return SimpleNamespace(ACQUISITION_MAINTENANCE=False, apply_transaction=apply_transaction)
+
+
+def test_resume_applies_the_imported_settings_before_work_starts(monkeypatch):
+    """An import leaves them as text in memory: encrypted keys, no SABnzbd, every release ignored."""
+    order = []
+    monkeypatch.setattr(lifecycle, "resume_acquisition_runtime", lambda _config: order.append("resumed") or {})
+    ctx = AppContext(config=_config_with(lambda values: order.append(values) or True))
+
+    set_reconciliation_state("pending_preview", "review required", db.get_engine())
+    assert system_service.mark_reconciliation_ready(ctx, actor="owner", reason="reviewed")["success"] is True
+    assert order == [{}, "resumed"]
+
+
+@pytest.mark.parametrize("failure", [lambda _values: False, lambda _values: {}["disk"]])
+def test_settings_that_cannot_be_saved_do_not_keep_the_pause(monkeypatch, failure):
+    monkeypatch.setattr(lifecycle, "resume_acquisition_runtime", lambda _config: {})
+    ctx = AppContext(config=_config_with(failure))
+
+    set_reconciliation_state("failed", "review required", db.get_engine())
+    assert system_service.mark_reconciliation_ready(ctx, actor="owner", reason="reviewed")["success"] is True
+    assert get_reconciliation_status(db.get_engine())["state"] == "ready"

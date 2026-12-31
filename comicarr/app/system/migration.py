@@ -596,6 +596,14 @@ def migrate_mylar3_config(source_path):
         logger.warn("[MIGRATION] Skipping %s — no config definition for it in this version" % key)
         del values[key]
 
+    # The write stops at the first value of the wrong type and would lose every setting after it.
+    for key in [key for key in values if _CONFIG_DEFINITIONS[key][0] is int]:
+        try:
+            int(values[key])
+        except ValueError:
+            logger.warn("[MIGRATION] Skipping %s: it is empty or not a whole number" % key)
+            del values[key]
+
     runtime.current().config.writeconfig(values)
     logger.info("[MIGRATION] Config migration completed — %d settings imported" % len(values))
 
