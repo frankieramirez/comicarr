@@ -191,7 +191,7 @@ def test_a_pack_that_fails_after_a_restart_releases_its_issues():
 
     service.reverse_the_pack_snatch("post", "comic-1")
 
-    assert _statuses() == {"1": "Skipped", "2": "Skipped", "3": "Snatched"}
+    assert _statuses() == {"1": "Wanted", "2": "Wanted", "3": "Snatched"}
 
 
 def test_a_failed_pack_leaves_an_issue_that_another_download_has():
@@ -201,7 +201,7 @@ def test_a_failed_pack_leaves_an_issue_that_another_download_has():
     service.reverse_the_pack_snatch("post", "comic-1")
 
     assert _statuses()["1"] == "Snatched"
-    assert _statuses()["2"] == "Skipped"
+    assert _statuses()["2"] == "Wanted"
 
 
 def _fail(**overrides):
@@ -280,7 +280,7 @@ def test_stopping_a_pack_releases_all_its_issues():
 
     cancel_in_flight("journal", release_key=KEY)
 
-    assert _statuses() == {"1": "Wanted", "2": "Skipped", "3": "Snatched"}
+    assert _statuses() == {"1": "Wanted", "2": "Wanted", "3": "Snatched"}
 
 
 def test_stopping_leaves_an_issue_that_another_download_has():

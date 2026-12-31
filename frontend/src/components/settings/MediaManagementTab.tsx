@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { t } from "@lingui/core/macro";
 import { SettingGroup } from "./SettingGroup";
 import { SettingField } from "./SettingField";
@@ -8,6 +9,7 @@ import type {
 } from "../../types/config.generated";
 import { CONFIG_MINIMUMS } from "../../types/config.generated";
 import { minimumHint } from "@/lib/settingValues";
+import { cn } from "@/lib/utils";
 
 const IMPORT_FILE_OPTS_INHERIT = "file_opts";
 const IMPORT_FILE_OPTS_OPTIONS = () => [
@@ -26,6 +28,86 @@ function importFileOptsSelectValue(value?: string): string {
   return normalized;
 }
 
+/** What happens to the files an import matched: IMP_MOVE, as a question. */
+function ImportedFilesChoice({
+  value,
+  onChange,
+  error,
+}: {
+  /** Undefined until the person has answered. */
+  value: boolean | undefined;
+  onChange: (place: boolean) => void;
+  error?: string;
+}) {
+  const id = useId();
+  const options = [
+    {
+      place: true,
+      label: t`File them into the library`,
+      help: t`Each file goes into its series folder. Import file operation, below, decides whether it is moved, copied or linked.`,
+    },
+    {
+      place: false,
+      label: t`Leave them in the import folder`,
+      help: t`The files stay there and nothing is added to the library folder. Comic issues are marked Archived.`,
+    },
+  ];
+  return (
+    <fieldset
+      className="min-w-0 py-2.5"
+      aria-describedby={error ? `${id}-error` : undefined}
+    >
+      <legend className="text-[13px] font-medium">
+        {t`When a file matches a series in your library`}
+      </legend>
+      <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
+        {options.map((option) => (
+          <label
+            key={String(option.place)}
+            className={cn(
+              "flex cursor-pointer items-start gap-3 rounded-lg border-[0.5px] bg-card px-3 py-2.5",
+              value === option.place ? "border-primary" : "border-border",
+            )}
+          >
+            <input
+              type="radio"
+              name={id}
+              checked={value === option.place}
+              onChange={() => onChange(option.place)}
+              aria-labelledby={`${id}-${option.place}-label`}
+              aria-describedby={`${id}-${option.place}`}
+              className="mt-0.5 size-4 shrink-0 accent-[var(--foreground)]"
+            />
+            <span className="min-w-0">
+              <span
+                id={`${id}-${option.place}-label`}
+                className="block text-[13px] font-medium"
+              >
+                {option.label}
+              </span>
+              <span
+                id={`${id}-${option.place}`}
+                className="mt-0.5 block text-xs text-muted-foreground"
+              >
+                {option.help}
+              </span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {error ? (
+        <p id={`${id}-error`} className="mt-1 text-[11px] text-destructive">
+          {error}
+        </p>
+      ) : (
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          {t`When you choose to file them, files left in the import folder earlier are filed too.`}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
 interface MediaManagementTabProps {
   config: ReadableConfig;
   formData: SettingsFormData;
@@ -35,12 +117,15 @@ interface MediaManagementTabProps {
   ) => void;
   /** Refusals keyed by field, shown under the field. */
   errors?: Record<string, string>;
+  /** The import folder is new and nobody has said yet what happens to its files. */
+  askImportedFiles?: boolean;
 }
 
 export function MediaManagementTab({
   formData,
   onChange,
   errors,
+  askImportedFiles = false,
 }: MediaManagementTabProps) {
   return (
     <div className="space-y-6">
@@ -86,9 +171,16 @@ export function MediaManagementTab({
           label={t`Import folder`}
           value={formData.import_dir || ""}
           onChange={(v) => onChange("import_dir", v)}
-          helpText={t`A drop folder. Files you put here are matched and filed into your library. It cannot be inside, or contain, a library or download folder.`}
+          helpText={t`A drop folder. Files you put here are matched to the series in your library. It cannot be inside, or contain, a library or download folder.`}
           placeholder="/imports"
         />
+        {formData.import_dir?.trim() && (
+          <ImportedFilesChoice
+            value={askImportedFiles ? undefined : (formData.imp_move ?? false)}
+            onChange={(place) => onChange("imp_move", place)}
+            error={errors?.imp_move}
+          />
+        )}
       </SettingGroup>
 
       <SettingGroup
@@ -113,7 +205,7 @@ export function MediaManagementTab({
           label={t`File Format`}
           value={formData.file_format || ""}
           onChange={(v) => onChange("file_format", v)}
-          helpText={t`Pattern for issue files. Variables: $Series, $Issue, $Year, $Title`}
+          helpText={t`Pattern for issue files. Variables: $Series, $Issue, $Year`}
           placeholder={t`$Series $Issue ($Year)`}
         />
         <SettingField
@@ -157,13 +249,6 @@ export function MediaManagementTab({
         description={t`How files are handled during import and post-processing`}
       >
         <SettingField
-          label={t`Place imported files in the library`}
-          type="checkbox"
-          checked={formData.imp_move ?? false}
-          onChange={(v) => onChange("imp_move", v)}
-          helpText={t`Put Import Inbox files into the series folder. When off, they stay in the import directory and are marked Archived. Import file operation decides whether they are moved, copied, or linked.`}
-        />
-        <SettingField
           label={t`Import file operation`}
           type="select"
           value={importFileOptsSelectValue(formData.imp_file_opts)}
@@ -171,7 +256,7 @@ export function MediaManagementTab({
           onChange={(v) =>
             onChange("imp_file_opts", v === IMPORT_FILE_OPTS_INHERIT ? "" : v)
           }
-          helpText={t`How Import Inbox files get into the library when Place imported files in the library is on. Same as downloads follows the post-processing file operation, so torrent users can keep downloads on copy and set imports to move. Softlink leaves the file in the import directory and links to it, so don't clear the import directory.`}
+          helpText={t`How files from the import folder get into the library when they are filed there. Same as downloads follows the post-processing file operation, so torrent users can keep downloads on copy and set imports to move. Softlink leaves the file in the import directory and links to it, so don't clear the import directory.`}
         />
         <SettingField
           label={t`Rename files on import`}
@@ -185,14 +270,7 @@ export function MediaManagementTab({
           type="checkbox"
           checked={formData.imp_metadata ?? false}
           onChange={(v) => onChange("imp_metadata", v)}
-          helpText={t`Tag imported files with ComicInfo.xml metadata`}
-        />
-        <SettingField
-          label={t`Create series folders`}
-          type="checkbox"
-          checked={formData.imp_seriesfolders ?? false}
-          onChange={(v) => onChange("imp_seriesfolders", v)}
-          helpText={t`Automatically create series folders for imported files`}
+          helpText={t`Tag imported files with ComicInfo.xml metadata. Works only while Enable metadata tagging is on.`}
         />
         <SettingField
           label={t`Auto-import`}
@@ -269,7 +347,7 @@ export function MediaManagementTab({
           type="checkbox"
           checked={formData.enable_meta ?? false}
           onChange={(v) => onChange("enable_meta", v)}
-          helpText={t`Write ComicInfo.xml metadata to downloaded files`}
+          helpText={t`Write ComicInfo.xml metadata to downloaded files. A file that can't be tagged, such as a PDF or CB7, is imported without tags, and Activity says why.`}
         />
       </SettingGroup>
     </div>

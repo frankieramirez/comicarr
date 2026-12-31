@@ -35,7 +35,7 @@ from comicarr.app.acquisition.policy import (
 from comicarr.app.common import series_kind
 from comicarr.app.common.filesystem import is_path_within_allowed_dirs
 from comicarr.app.common.library_roots import is_strict_library_descendant, library_scan_dir
-from comicarr.app.common.strings import filesafe
+from comicarr.app.common.strings import filesafe, foldersafe
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues, storyarcs, weekly
 from comicarr.app.core.workers import start_background_thread
@@ -83,14 +83,13 @@ def _optional_text(value):
     return value if value and value.lower() != "none" else None
 
 
-def _display_state(projection, *, eligibility_reason=None):
+def _display_state(projection):
     if projection.fulfillment in _DISPLAY_BY_FULFILLMENT:
         return _DISPLAY_BY_FULFILLMENT[projection.fulfillment]
     if projection.intent in _DISPLAY_BY_INTENT:
         return _DISPLAY_BY_INTENT[projection.intent]
     if projection.fulfillment is Fulfillment.MISSING:
-        if eligibility_reason == "future":
-            return "Skipped"
+        # Wanted, released or not: effective_intent has taken out what is not.
         return "Missing"
     return "Unknown"
 
@@ -146,10 +145,7 @@ def project_issue_state(
         ),
         today=today,
     )
-    display_state = _display_state(
-        projection.__class__(intent, fulfillment, projection.intent_is_explicit),
-        eligibility_reason=decision.reason,
-    )
+    display_state = _display_state(projection.__class__(intent, fulfillment, projection.intent_is_explicit))
     owned = fulfillment.is_owned
     in_flight = fulfillment.is_in_flight
     covered = fulfillment is Fulfillment.COVERED
@@ -275,13 +271,15 @@ def _remove_comic_location(comic_location):
     return "skipped"
 
 
-def list_comics(ctx, limit=None, offset=None, name=None, kind=None, status=None):
-    """List all comics, optionally paginated and filtered by name, kind and status.
+def list_comics(ctx, limit=None, offset=None, name=None, kind=None, status=None, publisher=None):
+    """List all comics, optionally paginated and filtered by name, kind, status and publisher.
 
     Filters apply only with a ``limit``; the unpaginated form lists everything.
     """
     if limit is not None:
-        paginated = series_queries.list_comics_paginated(limit, offset=offset or 0, name=name, kind=kind, status=status)
+        paginated = series_queries.list_comics_paginated(
+            limit, offset=offset or 0, name=name, kind=kind, status=status, publisher=publisher
+        )
         return {
             "comics": [series_queries.with_library_cover_src(row) for row in paginated["results"]],
             "pagination": {
@@ -292,6 +290,13 @@ def list_comics(ctx, limit=None, offset=None, name=None, kind=None, status=None)
             },
         }
     return [series_queries.with_library_cover_src(row) for row in series_queries.list_comics()]
+
+
+def list_matching_comics(ctx, name=None, kind=None, status=None, publisher=None):
+    """Every series that passes the filters of :func:`list_comics`."""
+    return series_queries.list_comics_paginated(None, name=name, kind=kind, status=status, publisher=publisher)[
+        "results"
+    ]
 
 
 def list_comic_names(ctx):
@@ -380,11 +385,11 @@ def issue_release_date(row):
     return None
 
 
-def list_series_issues(ctx, comic_id, status=None, limit=25, offset=0):
-    """One page of a series' projected issues and annuals, newest first, optionally one display state.
+def list_series_issues(ctx, comic_id, only=None, limit=25, offset=0):
+    """One page of a series' projected issues and annuals, newest first, optionally those that pass ``only``.
 
     Returns None when no series has ``comic_id``; otherwise ``{"issues", "total"}``
-    where ``total`` counts every row matching ``status``.
+    where ``total`` counts every row that passes. No ``limit`` gives every row.
     """
     detail = get_comic_detail(ctx, comic_id)
     if not detail["comic"]:
@@ -394,10 +399,10 @@ def list_series_issues(ctx, comic_id, status=None, limit=25, offset=0):
         key=lambda row: (issue_release_date(row) or "", str(row.get("id") or "")),
         reverse=True,
     )
-    if status:
-        rows = [row for row in rows if row["displayState"] == status]
+    if only:
+        rows = [row for row in rows if only(row)]
     offset = max(0, int(offset or 0))
-    return {"issues": rows[offset : offset + limit], "total": len(rows)}
+    return {"issues": rows[offset : offset + limit if limit is not None else None], "total": len(rows)}
 
 
 def get_issue_state(ctx, issue_id):
@@ -625,8 +630,8 @@ def _manga_destination():
 
 
 def manga_series_location(series_name, manga_dest):
-    """Return ``<manga_dest>/<filesafe(series_name)>``, or None if either is missing."""
-    folder = filesafe(series_name) if series_name else ""
+    """Return ``<manga_dest>/<foldersafe(series_name)>``, or None if either is missing."""
+    folder = foldersafe(series_name) if series_name else ""
     folder = str(folder).strip() if folder else ""
     dest = _series_text(manga_dest)
     if not dest or not folder:
@@ -913,13 +918,16 @@ def set_issue_status(ctx, issue_id, status, audit_identity, entity_type=None):
     }
 
 
-def bulk_set_issue_status(ctx, issue_ids, status, audit_identity, entity_type=None):
-    """Set one operator status on many issues/annuals; an unknown id fails alone."""
+def bulk_set_issue_status(ctx, issue_ids, status, audit_identity, entity_type=None, only_from_status=None):
+    """Set one operator status on many issues/annuals; an unknown id fails alone.
+
+    So does a row whose Status is not in ``only_from_status``, when that is given.
+    """
     canonical, normalized_type, error = _parse_issue_status(status, entity_type)
     if error:
         return {"success": False, "status_code": 400, "error": error}
     targets = series_queries.find_issue_status_targets(issue_ids, normalized_type)
-    updated = series_queries.set_issue_statuses(targets, canonical, audit_identity)
+    updated = series_queries.set_issue_statuses(targets, canonical, audit_identity, only_from_status)
     results = [
         {"id": issue_id, "success": True}
         if issue_id in updated
@@ -934,6 +942,13 @@ def _wanted_issue_selection(issue_id):
     row = db.select_one(sqlalchemy.select(issues).where(issues.c.IssueID == issue_id))
     if row is None or row.get("Status") != "Wanted":
         return None, {"success": False, "error": "Wanted issue not found", "status_code": 404}
+    if series_queries.get_comic_status(row["ComicID"]) == "Paused":
+        return None, {
+            "success": False,
+            "status": "series_paused",
+            "error": "This series is paused. Resume it to search for this issue.",
+            "status_code": 409,
+        }
     return [
         {
             "entity_type": "issue",

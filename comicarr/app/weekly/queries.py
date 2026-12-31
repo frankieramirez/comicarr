@@ -99,3 +99,49 @@ def get_library_comics():
         t_comics.c.ComicYear,
     ).where(or_(t_comics.c.ContentType.is_(None), t_comics.c.ContentType != "manga"))
     return db.select_all_at_once(stmt)
+
+
+def get_same_titles(since, comic_id=None):
+    """Pull-list rows from ``since`` on with the title of a comic in the library that is not that comic.
+
+    ``rows`` come oldest first and are of no series in the library. ``series`` are the library's
+    comics with those titles, books left out. A series that ComicVine did not answer for is not in
+    the library yet.
+    """
+    failed = or_(t_comics.c.ComicName.like("Fetch failed%"), t_comics.c.ComicName.like("Comic ID:%"))
+    comics = select(t_comics.c.DynamicComicName).where(
+        or_(t_comics.c.ContentType.is_(None), t_comics.c.ContentType != "manga"),
+        or_(t_comics.c.Type.is_(None), t_comics.c.Type.not_in(("TPB", "HC", "GN"))),
+        t_comics.c.DynamicComicName != "",
+        ~failed,
+    )
+    titles = comics.where(t_comics.c.ComicID == comic_id) if comic_id else comics
+    rows = db.select_all_at_once(
+        select(
+            t_weekly.c.COMIC,
+            t_weekly.c.ISSUE,
+            t_weekly.c.PUBLISHER,
+            t_weekly.c.SHIPDATE,
+            t_weekly.c.ComicID,
+            t_weekly.c.DynamicName,
+            t_weekly.c.seriesyear,
+            t_weekly.c.format,
+        )
+        .select_from(t_weekly.outerjoin(t_comics, t_comics.c.ComicID == t_weekly.c.ComicID))
+        .where(t_weekly.c.SHIPDATE >= since, t_weekly.c.DynamicName.in_(titles))
+        .where(or_(t_comics.c.ComicID.is_(None), failed))
+        .order_by(t_weekly.c.SHIPDATE, t_weekly.c.rowid)
+    )
+    names = sorted({row["DynamicName"] for row in rows})
+    if not names:
+        return {"rows": [], "series": []}
+    series = comics.where(t_comics.c.DynamicComicName.in_(names)).add_columns(
+        t_comics.c.ComicID,
+        t_comics.c.ComicName,
+        t_comics.c.ComicYear,
+        t_comics.c.ComicPublisher,
+        t_comics.c.LatestIssue,
+        t_comics.c.LatestDate,
+        t_comics.c.Status,
+    )
+    return {"rows": rows, "series": db.select_all_at_once(series)}

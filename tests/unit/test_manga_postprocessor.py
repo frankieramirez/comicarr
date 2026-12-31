@@ -44,6 +44,7 @@ from comicarr.app.downloads.postprocess_match import (
     volume_match_settles_year,
     volume_settles_year_for_match,
 )
+from comicarr.app.metadata import tagging
 from tests.conftest import placement_result
 from tests.fakes import folder_request
 from tests.fakes.pipeline import comic_archive
@@ -64,6 +65,12 @@ def _mock_db():
         patch("comicarr.app.manga.volumes.db", mock_db),
     ):
         yield mock_db
+
+
+@pytest.fixture(autouse=True)
+def _no_messages(monkeypatch):
+    """A mock config has every notifier on, and their thread would outlive the test."""
+    monkeypatch.setattr(postprocess_pipeline.PostProcessNotifyStage, "notify", lambda *_a, **_k: False)
 
 
 def test_scan_summary_emits_one_bounded_line_without_candidate_chatter():
@@ -993,6 +1000,12 @@ class TestMangaMetatagOnImport:
         )
         result = messages
         assert "Post Processing SUCCESSFUL" in result[0]["self.log"]
+
+    def test_the_activity_names_a_damaged_manga_file_that_stayed_untagged(self, tmp_path):
+        with patch("comicarr.app.activity.producers.emit_tag_activity") as emit:
+            self._run(tmp_path, tagging.NotTagged("corrupt", "bad_archive"), self._meta_config())
+
+        assert [call.kwargs["reason_code"] for call in emit.call_args_list] == ["bad_archive"]
 
     def test_an_unmatched_file_is_not_tagged(self, tmp_path):
         """No ledger row means no IssueID, and the tagger needs one."""

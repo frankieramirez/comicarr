@@ -42,6 +42,7 @@ from http.client import HTTPSConnection
 from urllib.parse import urlencode
 
 import requests
+from urllib3.exceptions import NewConnectionError
 
 from comicarr.app.core import logger, runtime
 
@@ -68,6 +69,10 @@ SEND_TIMEOUT = 30
 # Mail servers may greet late on purpose and scan a message before they accept it.
 EMAIL_TIMEOUT = 60
 
+# Seconds one message may wait for a service that is busy or away, all its pauses
+# together. The other services wait behind it.
+PATIENCE = 120
+
 # From this many waiting messages on, a message should not hold a full-size cover page.
 CROWDED = 20
 # From this many on, it should hold no picture at all.
@@ -87,6 +92,13 @@ _outbox: deque = deque()
 _lock = threading.Lock()
 _numbers = itertools.count()
 _sending = False
+# Set on the notification thread, the only one that may wait for a service.
+_here = threading.local()
+# Services that used up the patience for a message. The next message is tried once,
+# until one gets through, so that a dead service holds nothing up.
+_given_up: set = set()
+# A stop came during a pause: what waits stays on disk for the next start.
+_put_off = False
 
 
 def send_later(send, *args, keep=None) -> None:
@@ -110,7 +122,7 @@ def send_later(send, *args, keep=None) -> None:
         _sending = True
     try:
         # Not drained with the workers: the shutdown gives the outbox a limit of its own.
-        runtime.current().background_workers.start(_send_outbox, name="NOTIFICATIONS", daemon=True, drain=False)
+        runtime.current().background_workers.start(_send_patiently, name="NOTIFICATIONS", daemon=True, drain=False)
     except RuntimeError:
         # Stopping, or no thread to be had: send here and now.
         _send_outbox()
@@ -127,7 +139,7 @@ def attempt(name: str, send) -> None:
 def pending() -> int:
     """How many messages are not sent yet, the one being sent included."""
     with _lock:
-        return len(_outbox) + _sending
+        return 0 if _put_off else len(_outbox) + _sending
 
 
 def crowded() -> bool:
@@ -143,6 +155,29 @@ def full() -> bool:
 def _any_enabled() -> bool:
     config = runtime.current().config
     return any(getattr(config, "%s_ENABLED" % name, False) for name in SERVICES)
+
+
+def broadcast(event, body, module="[NOTIFICATION]", metadata=None) -> None:
+    """Send one plain text through every enabled notifier, whatever its snatch switch says."""
+    config = runtime.current().config
+    # Slack, Mattermost, Discord and Matrix show no title.
+    text = "%s\n%s" % (event, body)
+    senders = {
+        "PROWL": lambda: PROWL().notify(body, event, module=module),
+        "PUSHOVER": lambda: PUSHOVER().notify(event, message=body, module=module),
+        "BOXCAR": lambda: BOXCAR().notify(prline=event, prline2=body, module=module),
+        "PUSHBULLET": lambda: PUSHBULLET().notify(snline=event, prline2=body, module=module),
+        "TELEGRAM": lambda: TELEGRAM().notify("%s - %s" % (event, body)),
+        "SLACK": lambda: SLACK().notify(event, text, module=module),
+        "MATTERMOST": lambda: MATTERMOST().notify(event, text, metadata=metadata, module=module),
+        "DISCORD": lambda: DISCORD().notify(event, text, module=module),
+        "EMAIL": lambda: EMAIL().notify(body, "Comicarr notification - %s" % event, module=module),
+        "GOTIFY": lambda: GOTIFY().notify(event, body, module=module),
+        "MATRIX": lambda: MATRIX().notify(event, text, module=module),
+    }
+    for name in SERVICES:
+        if getattr(config, "%s_ENABLED" % name, False):
+            attempt(name.capitalize(), senders[name])
 
 
 def _keep(kind, values):
@@ -184,11 +219,15 @@ def _kept_sender(kind):
         from comicarr.app.metadata.tagging import _send_error
 
         return _send_error
+    if kind == "notice":
+        return broadcast
     raise ValueError("unknown kind of notification")
 
 
 def send_kept() -> None:
     """Send what the last run left, oldest first. Called once, at start."""
+    global _put_off
+    _put_off = False
     if not _any_enabled():
         return
     try:
@@ -220,11 +259,16 @@ def _send_kept(path) -> None:
     _kept_sender(kind)(*values)
 
 
+def _send_patiently() -> None:
+    _here.patient = True
+    _send_outbox()
+
+
 def _send_outbox() -> None:
     global _sending
     while True:
         with _lock:
-            if not _outbox:
+            if not _outbox or _put_off:
                 _sending = False
                 return
             send, args, path, since = _outbox.popleft()
@@ -239,6 +283,83 @@ def _send_outbox() -> None:
             logger.warn("[NOTIFICATION] Unable to send notification: %s" % e)
         if _outbox:
             time.sleep(SEND_GAP)
+
+
+def _persist(name, send):
+    """Return ``send()``, called again after a pause while the service is busy (429) or cannot be reached.
+
+    A message that may have arrived is never sent again.
+    """
+    give_up_at = time.monotonic() + PATIENCE
+    away_pause = 5
+    for attempt_number in itertools.count(1):
+        response = error = None
+        try:
+            response = send()
+        except requests.exceptions.ConnectionError as e:
+            if not _never_connected(e):
+                raise
+            error = e
+        if error is None and getattr(response, "status_code", None) not in (429, 502, 503):
+            _given_up.discard(name)
+            return response
+        asked = _asked_pause(response)
+        if asked is None:
+            pause = away_pause
+            away_pause *= 3
+        else:
+            pause = max(asked, attempt_number)
+        if not _pause(name, pause, give_up_at):
+            if error is not None:
+                raise error
+            return response
+
+
+def _never_connected(error) -> bool:
+    reason = getattr(error.args[0] if error.args else None, "reason", None)
+    return isinstance(error, requests.exceptions.ConnectTimeout) or isinstance(reason, NewConnectionError)
+
+
+def _asked_pause(response):
+    """The seconds a service asks to wait, or None when it does not say."""
+    asked = []
+    headers = getattr(response, "headers", None) or {}
+    # Old versions of the Discord API gave Retry-After in milliseconds, and this one always in seconds.
+    for header in ("Retry-After", "X-RateLimit-Reset-After"):
+        try:
+            asked.append(float(headers[header]))
+        except (KeyError, TypeError, ValueError):
+            pass
+    if not asked:
+        try:
+            answer = response.json()
+            if "retry_after_ms" in answer:  # Matrix
+                asked.append(float(answer["retry_after_ms"]) / 1000)
+            else:  # Telegram
+                asked.append(float(answer["parameters"]["retry_after"]))
+        except Exception:
+            return None
+    return min(asked)
+
+
+def _pause(name, seconds, give_up_at) -> bool:
+    """Wait, and say whether to try again."""
+    global _put_off
+    if not getattr(_here, "patient", False) or name in _given_up:
+        return False
+    if not time.monotonic() + seconds <= give_up_at:
+        _given_up.add(name)
+        logger.warn(
+            "[NOTIFICATION] %s is busy or cannot be reached. This message is lost, the next try would be in %.0f seconds"
+            % (name, seconds)
+        )
+        return False
+    logger.fdebug("[NOTIFICATION] %s is busy or cannot be reached, trying again in %.0f seconds" % (name, seconds))
+    if runtime.current().stopping.wait(seconds):
+        _put_off = True
+        logger.info("[NOTIFICATION] Stopping: %s notification(s) go out after the next start" % len(_outbox))
+        return False
+    return True
 
 
 class PROWL:
@@ -517,7 +638,7 @@ class PUSHBULLET:
                 event = snline
                 message = "Comicarr has snatched: " + snatched + " from " + prov + " and " + sent_to
             else:
-                event = prline + " complete!"
+                event = snline or prline + " complete!"
                 message = prline2
             data = {"type": "note", "title": event, "body": message}
 
@@ -587,16 +708,22 @@ class TELEGRAM:
 
         try:
             if files is None:
-                response = requests.post(
-                    self.TELEGRAM_API % (self.token, sendMethod), json=payload, verify=True, timeout=SEND_TIMEOUT
+                response = _persist(
+                    "Telegram",
+                    lambda: requests.post(
+                        self.TELEGRAM_API % (self.token, sendMethod), json=payload, verify=True, timeout=SEND_TIMEOUT
+                    ),
                 )
             else:
-                response = requests.post(
-                    self.TELEGRAM_API % (self.token, sendMethod),
-                    payload,
-                    files=files,
-                    verify=True,
-                    timeout=SEND_TIMEOUT,
+                response = _persist(
+                    "Telegram",
+                    lambda: requests.post(
+                        self.TELEGRAM_API % (self.token, sendMethod),
+                        payload,
+                        files=files,
+                        verify=True,
+                        timeout=SEND_TIMEOUT,
+                    ),
                 )
             sent_successfully = True
         except Exception as e:
@@ -713,7 +840,9 @@ class SLACK:
         payload = {"text": attachment_text}
 
         try:
-            response = requests.post(self.webhook_url, json=payload, verify=True, timeout=SEND_TIMEOUT)
+            response = _persist(
+                "Slack", lambda: requests.post(self.webhook_url, json=payload, verify=True, timeout=SEND_TIMEOUT)
+            )
         except Exception as e:
             logger.info(module + "Slack notify failed: " + str(e))
             return False
@@ -726,8 +855,8 @@ class SLACK:
                 % (self.webhook_url, response.text)
             )
             sent_successfuly = False
-
-        logger.info(module + "Slack notifications sent.")
+        else:
+            logger.info(module + "Slack notifications sent.")
         return sent_successfuly
 
     def test_notify(self):
@@ -788,9 +917,12 @@ class MATTERMOST:
             "attachments": attachments,
         }
         try:
-            response = requests.post(self.webhook_url, json=payload, verify=True, timeout=SEND_TIMEOUT)
+            response = _persist(
+                "Mattermost", lambda: requests.post(self.webhook_url, json=payload, verify=True, timeout=SEND_TIMEOUT)
+            )
         except Exception as e:
-            logger.info(module + "Mattermost notify failed: " + str(e))
+            # The text of the error holds the webhook's path, which is its secret.
+            logger.info(module + "Mattermost notify failed: " + type(e).__name__)
             return False
 
         sent_successfuly = True
@@ -801,8 +933,8 @@ class MATTERMOST:
                 % (self.webhook_url, response.text)
             )
             sent_successfuly = False
-
-        logger.info(module + "Mattermost notifications sent.")
+        else:
+            logger.info(module + "Mattermost notifications sent.")
         return sent_successfuly
 
     def test_notify(self):
@@ -930,17 +1062,22 @@ class DISCORD:
         if imageFile is not None:
             files = {"payload_json": (None, json.dumps(payload)), "file1": ("image.jpg", base64.b64decode(imageFile))}
             try:
-                response = requests.post(self.webhook_url, files=files, verify=True, timeout=SEND_TIMEOUT)
+                response = _persist(
+                    "Discord", lambda: requests.post(self.webhook_url, files=files, verify=True, timeout=SEND_TIMEOUT)
+                )
             except Exception as e:
                 logger.info(module + "Discord notify failed: " + str(e))
         else:
             try:
-                response = requests.post(
-                    self.webhook_url,
-                    data=json.dumps(payload),
-                    headers={"Content-Type": "application/json"},
-                    verify=True,
-                    timeout=SEND_TIMEOUT,
+                response = _persist(
+                    "Discord",
+                    lambda: requests.post(
+                        self.webhook_url,
+                        data=json.dumps(payload),
+                        headers={"Content-Type": "application/json"},
+                        verify=True,
+                        timeout=SEND_TIMEOUT,
+                    ),
                 )
             except Exception as e:
                 logger.info(module + "Discord notify failed: " + str(e))
@@ -1001,16 +1138,18 @@ class GOTIFY:
             payload = {
                 "title": text,
                 "message": markdown,
-                "extras": {
-                    "client::display": {"contentType": "text/markdown"},
-                    "client::notification": {
-                        "click": {"url": "https://comicvine.gamespot.com/issue/4000-" + metadata["issueid"] + "/"}
-                    },
-                },
+                "extras": {"client::display": {"contentType": "text/markdown"}},
             }
+            issue_id = str(metadata["issueid"])
+            if issue_id.isdecimal():
+                # A MangaDex chapter or a whole volume has no page at ComicVine.
+                url = "https://comicvine.gamespot.com/issue/4000-" + issue_id + "/"
+                payload["extras"]["client::notification"] = {"click": {"url": url}}
 
         try:
-            response = requests.post(self.webhook_url, json=payload, verify=True, timeout=SEND_TIMEOUT)
+            response = _persist(
+                "Gotify", lambda: requests.post(self.webhook_url, json=payload, verify=True, timeout=SEND_TIMEOUT)
+            )
         except Exception as e:
             logger.info(module + "Gotify notify failed: " + str(e))
             return False
@@ -1023,8 +1162,8 @@ class GOTIFY:
                 % (self.webhook_url, response.text)
             )
             sent_successfuly = False
-
-        logger.info(module + "Gotify notifications sent.")
+        else:
+            logger.info(module + "Gotify notifications sent.")
         return sent_successfuly
 
     def test_notify(self):
@@ -1074,7 +1213,9 @@ class MATRIX:
 
         sent_successfuly = True
         try:
-            response = requests.put(url, json=payload, headers=headers, verify=True, timeout=SEND_TIMEOUT)
+            response = _persist(
+                "Matrix", lambda: requests.put(url, json=payload, headers=headers, verify=True, timeout=SEND_TIMEOUT)
+            )
             if response.status_code not in [200, 201]:
                 logger.info(
                     module

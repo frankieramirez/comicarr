@@ -25,6 +25,7 @@ from comicarr.app.core.tables import comics as t_comics
 from comicarr.app.core.tables import ddl_info as t_ddl_info
 from comicarr.app.core.tables import failed as t_failed
 from comicarr.app.core.tables import issues as t_issues
+from comicarr.app.core.tables import nzblog as t_nzblog
 from comicarr.app.core.tables import snatched as t_snatched
 
 
@@ -192,6 +193,17 @@ def drop_queued_ddl(item_id):
             .where(t_ddl_info.c.status == "Queued")
             .values(status="Failed")
         )
+
+
+def delete_queued_ddl(item_id, release_id):
+    """Remove one waiting row and its release from the download history.
+
+    With the history left, the next start would take it for a download that got lost.
+    """
+
+    with db.get_engine().begin() as conn:
+        conn.execute(delete(t_ddl_info).where(t_ddl_info.c.ID == str(item_id), t_ddl_info.c.status == "Queued"))
+        conn.execute(delete(t_nzblog).where(t_nzblog.c.ID == str(release_id), t_nzblog.c.PROVIDER.like("DDL%")))
 
 
 def claim_failed_ddl_retry(item_id):

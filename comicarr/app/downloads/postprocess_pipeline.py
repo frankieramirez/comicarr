@@ -41,6 +41,7 @@ from comicarr.app.core.tables import annuals, comics, issues, snatched, storyarc
 from comicarr.app.downloads import journal, release_evidence
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.pp_commands import safe_walk
+from comicarr.app.library.presence import library_is_missing
 from comicarr.app.manga.acquisition import comicvine_volume_number
 from comicarr.app.manga.ledger import is_volume_target, normalize_volume_number, volume_id
 from comicarr.app.notifications.service import COMPLETION_PREFIX, attempt
@@ -423,6 +424,8 @@ class PostProcessCleanupStage:
     def __init__(self, *, narrate=lambda _message: None, log=logger):
         self._narrate = narrate
         self._log = log
+        # The imported download, when it could not be removed.
+        self.kept = None
 
     def tidy(self, context, odir=None, del_nzbdir=False, sub_path=None, cacheonly=False, filename=None):
         try:
@@ -516,6 +519,7 @@ class PostProcessCleanupStage:
             os.remove(target)
         except Exception as e:
             self._log.warn("%s [%s] Unable to remove file : %s" % (context.log_module, e, target))
+            self.kept = target
             return False
         return True
 
@@ -557,10 +561,36 @@ class PostProcessNotification:
     log_module: str = "[POST-PROCESSING]"
 
 
+def _shown_number(number):
+    if number is None or "#" in number or number.startswith("v"):
+        return number
+    return "#%s" % number
+
+
+def _shown_arrivals(chapters, volumes):
+    """``#21-80``, ``v3`` or ``#4,v1-2``. No spaces: Discord shows the last word as the issue."""
+    return ",".join(sign + _spans(numbers) for sign, numbers in (("#", chapters), ("v", volumes)) if numbers) or None
+
+
+def _spans(numbers):
+    def order(number):
+        try:
+            return (0, float(number), number)
+        except ValueError:
+            return (1, 0, number)
+
+    spans = []
+    for number in sorted(numbers, key=order):
+        if spans and number.isdecimal() and spans[-1][1].isdecimal() and int(number) == int(spans[-1][1]) + 1:
+            spans[-1][1] = number
+        else:
+            spans.append([number, number])
+    shown = [first if first == last else "%s-%s" % (first, last) for first, last in spans[:5]]
+    return ",".join(shown) + ("..." if len(spans) > 5 else "")
+
+
 def _completion_lines(item: PostProcessNotification) -> tuple[str, str]:
-    number = item.issue_number
-    if number is not None and "#" not in number:
-        number = "#%s" % number
+    number = _shown_number(item.issue_number)
     parts = [item.series]
     if item.issue_year is not None:
         parts.append("(%s)" % item.issue_year)
@@ -651,9 +681,7 @@ class PostProcessNotifyStage:
         n = self._notifiers
         module = item.log_module
         prline, prline2 = _completion_lines(item)
-        number = item.issue_number
-        if number is not None and "#" not in number:
-            number = "#%s" % number
+        number = _shown_number(item.issue_number)
         title = "Download and Postprocessing completed"
         if config.PROWL_ENABLED:
             attempt("Prowl", lambda: n.PROWL().notify(prline, title, module=module))
@@ -795,6 +823,7 @@ class PostProcessRun:
     closes_with: str | None = None
     # The download was scanned, and nothing in it fits an issue of the library.
     unmatched: bool = False
+    unreadable: bool = False
     # A file's name shows another comic than the one it was downloaded for.
     contradicted: bool = False
 
@@ -808,6 +837,12 @@ class PostProcessRun:
         if outcome is None:
             outcome = {"stop": STOPPED, "fail": RETRY}.get(mode, STOPPED)
         return PostProcessItemResult(outcome, True, issue_id=extra.get("issueid"))
+
+    def library_missing(self):
+        """Stop until the library's disk is back. ``postprocessing`` does not count this as an attempt."""
+        self.narrate("The library folder looks empty. Is its disk connected? Post-Processing ABORTED.")
+        self.failed_files += 1
+        return self.finish("stop", library_missing=True)
 
     def abort(self):
         return PostProcessItemResult(ABORTED, False)
@@ -826,7 +861,8 @@ class PostProcessRun:
     def tidy(self, odir=None, del_nzbdir=False, sub_path=None, cacheonly=False, filename=None, *, placed_path=None):
 
         config = runtime.current().config
-        PostProcessCleanupStage(narrate=self.narrate).tidy(
+        stage = PostProcessCleanupStage(narrate=self.narrate)
+        stage.tidy(
             PostProcessCleanupContext(
                 nzb_folder=self.nzb_folder,
                 nzb_name=self.nzb_name,
@@ -844,6 +880,7 @@ class PostProcessRun:
             cacheonly=cacheonly,
             filename=filename,
         )
+        return stage.kept
 
     def log_placement_failure(self, operation, src, dst, error, *, module=None):
         logger.error(
@@ -919,17 +956,19 @@ def run_script(kind, run, nzb_name, nzb_folder, filename, path, seriesmetadata):
 def _notify(run, deps, completion, *, series, issue_year, issue_number, placed_path, issue_id):
     # No completion attempt on this path means legacy behaviour: notify.
     completed = True if completion is None else bool(completion.recorded)
-    PostProcessNotifyStage(read_cover=deps.read_cover).notify(
-        PostProcessNotification(
-            series=series,
-            issue_year=issue_year,
-            issue_number=issue_number,
-            placed_path=placed_path,
-            issue_id=issue_id,
-            log_module=run.module,
-        ),
-        completed=completed,
+    item = PostProcessNotification(
+        series=series,
+        issue_year=issue_year,
+        issue_number=issue_number,
+        placed_path=placed_path,
+        issue_id=issue_id,
+        log_module=run.module,
     )
+    try:
+        PostProcessNotifyStage(read_cover=deps.read_cover).notify(item, completed=completed)
+    except Exception as e:
+        # The file is in the library. A message about it must not stop the import.
+        logger.warn("%s [NOTIFICATION] Unable to send notification: %s" % (run.module, e))
 
 
 _ISSUE_SUFFIXES = (
@@ -1430,6 +1469,8 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     comlocation = comicnzb["ComicLocation"]
     run.narrate("Comic Location: %s" % comlocation)
     logger.fdebug("%s Comic Location: %s" % (module, comlocation))
+    if library_is_missing(comlocation):
+        return run.library_missing()
     comversion = comicnzb["ComicVersion"]
     run.narrate("Comic Version: %s" % comversion)
     logger.fdebug("%s Comic Version: %s" % (module, comversion))
@@ -1661,7 +1702,9 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     run.narrate("Original Filename: %s [%s]" % (orig_filename, ext))
     logger.fdebug("%s Original Filename: %s [%s]" % (module, orig_filename, ext))
 
-    if config.FILE_FORMAT == "" or not config.RENAME_FILES:
+    # The next scan of the series would read it as the issue its own name says.
+    misnamed = ml is not None and ml.get("Misnamed")
+    if config.FILE_FORMAT == "" or not (config.RENAME_FILES or misnamed):
         run.narrate("Rename Files isn't enabled...keeping original filename.")
         logger.fdebug("%s Rename Files is not enabled - keeping original filename." % module)
         if ofilename.lower().endswith(run.extensions):
@@ -1712,6 +1755,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
 
     run.journal(journal.POST_PROCESSING, issue_id=issueid, placing=_placing(src, dst))
 
+    kept = None
     if ml is None:
         downtype = "True"
         logger.fdebug("%s self.nzb_folder: %s" % (module, run.nzb_folder))
@@ -1736,7 +1780,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
         run.journal(journal.MOVED, issue_id=issueid)
 
         if any([config.FILE_OPTS == "move", config.FILE_OPTS == "copy"]):
-            run.tidy(tag_folder, True, filename=os.path.basename(orig_filename), placed_path=dst)
+            kept = run.tidy(tag_folder, True, filename=os.path.basename(orig_filename), placed_path=dst)
     else:
         downtype = "PP"
         _log_rename(
@@ -1765,7 +1809,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
         run.journal(journal.MOVED, issue_id=issueid)
 
         if any([config.FILE_OPTS == "move", config.FILE_OPTS == "copy"]):
-            run.tidy(tag_folder, True, subpath, filename=os.path.basename(orig_filename), placed_path=dst)
+            kept = run.tidy(tag_folder, True, subpath, filename=os.path.basename(orig_filename), placed_path=dst)
 
     _enforce_permissions(module, config, deps, dst)
 
@@ -1794,7 +1838,12 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     )
 
     completion = complete(
-        run.context, issue_id=issueid, anchor_ids=(issueid,), database=db, close=not run.leaves_row_open(issueid)
+        run.context,
+        issue_id=issueid,
+        anchor_ids=(issueid,),
+        database=db,
+        close=not run.leaves_row_open(issueid),
+        download_kept=kept,
     )
 
     dispiss = "#%s" % issuenumOG
@@ -1977,6 +2026,11 @@ def metatag_manga_file(run, deps, filepath, issueid):
             "%s [MANGA] Unable to write metadata to %s [%s] - placing it untagged."
             % (module, os.path.basename(filepath), pcheck)
         )
+        if pcheck != "fail":
+            # These stop a comic, but manga goes on without tags. "fail" is in Activity already.
+            from comicarr.app.metadata import tagging
+
+            tagging.record_untagged(pcheck, issueid, filepath)
         return filepath
 
     if pcheck != filepath:
@@ -2322,7 +2376,7 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
 
     from comicarr.app.series.service import persist_manga_location_if_needed
 
-    series_folder, _repointed = persist_manga_location_if_needed(comicnzb, manga_dest)
+    series_folder, repointed = persist_manga_location_if_needed(comicnzb, manga_dest)
     if not series_folder:
         series_folder = comicnzb.get("ComicLocation") or os.path.join(manga_dest, common_strings.filesafe(series_name))
     if comicnzb.get("ComicLocation") != series_folder:
@@ -2343,6 +2397,9 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
         return run.finish("stop")
 
     if not os.path.isdir(series_folder):
+        # A folder that was just given a new place says nothing about the disk.
+        if not repointed and library_is_missing(series_folder):
+            return run.library_missing()
         try:
             os.makedirs(series_folder, exist_ok=True)
             logger.fdebug("%s Created manga series directory: %s" % (module, series_folder))
@@ -2356,7 +2413,12 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
     processed = 0
     skipped = 0
     last_matched_issueid = None
+    # The first download that could not be removed.
+    kept = None
     matched_issueids = []
+    # For the one message about this download.
+    first_placed = None
+    chapters, volumes = set(), set()
     from comicarr.app.manga.manga_parser import outside_series_name
     from comicarr.app.manga.parse import parse_in_series_context
 
@@ -2495,6 +2557,14 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
                     % (module, pre_tag_path, e)
                 )
 
+        if (
+            placed
+            and getattr(runtime.current().config, "FILE_OPTS", None) == "move"
+            and not _is_same_place(pre_tag_path, dst)
+            and os.path.isfile(pre_tag_path)
+        ):
+            kept = kept or pre_tag_path
+
         if filepath != pre_tag_path:
             # The tagged copy has its own folder in the cache.
             run.tidy(os.path.dirname(filepath), cacheonly=True, placed_path=dst)
@@ -2536,6 +2606,13 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
             processed += 1
         else:
             logger.warn("%s Unable to match %s to any chapter for %s" % (module, filename, series_name))
+            continue
+
+        first_placed = first_placed or dst
+        if volume_number is not None:
+            volumes.add(str(volume_number))
+        elif matching.get("Issue_Number"):
+            chapters.add(str(matching["Issue_Number"]))
 
     if processed > 0:
         reconcile.recount_series(comic_id)
@@ -2582,8 +2659,25 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
         from comicarr.app.downloads._postprocess_completion import complete
 
         run.journal(journal.MOVED, issue_id=closing_issueid)
-        complete(run.context, issue_id=closing_issueid, anchor_ids=tuple(matched_issueids), database=db)
+        completion = complete(
+            run.context,
+            issue_id=closing_issueid,
+            anchor_ids=tuple(matched_issueids),
+            database=db,
+            download_kept=kept,
+        )
         tidy_manga_folder(run)
+        if first_placed is not None:
+            _notify(
+                run,
+                deps,
+                completion,
+                series=series_name,
+                issue_year=comicnzb.get("ComicYear") or None,
+                issue_number=_shown_arrivals(chapters, volumes),
+                placed_path=first_placed,
+                issue_id=closing_issueid,
+            )
 
     extra = {"comicid": comic_id}
     if last_matched_issueid:
@@ -2605,7 +2699,8 @@ class PostProcessRequest:
 
     ``nzb_name`` is ``"Manual Run"`` for a folder scan. ``journal_release_key``
     is the journal row the caller claimed, so every marker advances it.
-    ``issue_chosen`` says that a person picked the issue for this file.
+    ``issue_chosen`` says that a person picked the issue for this file, and
+    ``file_chosen`` that they named the file as well.
     """
 
     nzb_name: str
@@ -2617,6 +2712,7 @@ class PostProcessRequest:
     module: str | None = None
     journal_release_key: str | None = None
     issue_chosen: bool = False
+    file_chosen: bool = False
 
 
 _INPUT = PostProcessInputStage()
@@ -2678,6 +2774,9 @@ def process_download(request: PostProcessRequest, *, match: Callable, deps: Post
             nzbget_category=(config.NZBGET_CATEGORY if use_nzbget else None),
         )
     )
+    if request.file_chosen and os.path.isfile(os.path.join(request.nzb_folder, request.nzb_name)):
+        # The operator said where it is. The settings of the client only know its jobs.
+        input_result = PostProcessInputResult(request.nzb_folder)
     nzb_folder = input_result.folder
     if input_result.error is not None:
         run = new_run(nzb_folder, request.issue_id, None, request.comic_id, log)
@@ -2707,6 +2806,7 @@ def process_download(request: PostProcessRequest, *, match: Callable, deps: Post
         request.nzb_name,
         nzb_folder,
         **({"release": grabbed} if grabbed else {}),
+        **({"file_chosen": True} if request.file_chosen else {}),
         issueid=request.issue_id,
         comicid=request.comic_id,
         apicall=api_call,
@@ -2782,6 +2882,7 @@ def process_folder_matches(run: PostProcessRun, deps: PostProcessItemDeps, match
     if run.nzb_name != "Manual Run" and not (library or arc_only or matches.snatched):
         logger.info("%s No matches for %s ... exiting." % (run.module, run.nzb_name))
         run.unmatched = True
+        run.unreadable = matches.unreadable
     dispatch_library_matches(run, deps, library, arc_only)
 
 
@@ -3146,7 +3247,7 @@ def dispatch_library_matches(run: PostProcessRun, deps: PostProcessItemDeps, man
         if len(manual_list) == 0 and len(manual_arclist) == 0:
             if run.nzb_name == "Manual Run":
                 logger.info("%s No matches for Manual Run ... exiting." % module)
-            return run.finish("stop", unmatched=run.unmatched, contradicted=run.contradicted)
+            return run.finish("stop", unmatched=run.unmatched, contradicted=run.contradicted, unreadable=run.unreadable)
         elif len(manual_arclist) > 0:
             if len(manual_arclist) > 1:
                 logger.info(
@@ -3283,7 +3384,7 @@ def dispatch_library_matches(run: PostProcessRun, deps: PostProcessItemDeps, man
 
         logger.fdebug("%s %s" % (module, global_line))
 
-        return run.finish("stop")
+        return run.finish("stop", failed_files=run.failed_files)
 
 
 def _grabbag_dir():

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { NuqsAdapter } from "nuqs/adapters/react-router/v7";
-import { act, render, screen } from "../test-utils";
+import { act, render, screen, within } from "../test-utils";
 import SeriesTable from "@/components/series/SeriesTable";
 import type { Comic } from "@/types";
 import { http, HttpResponse } from "msw";
@@ -335,6 +335,42 @@ describe("SeriesTable", () => {
         .getByRole("checkbox", { name: "Select Series 1" })
         .getAttribute("aria-checked"),
     ).toBe("true");
+  });
+
+  it("says how many series were deleted, not how many were selected", async () => {
+    const user = userEvent.setup();
+    window.history.pushState({}, "", "/library");
+    let deleted = 1;
+    server.use(
+      http.post("*/api/series/bulk-delete", () =>
+        HttpResponse.json({
+          success: deleted > 0,
+          deleted,
+          total: 2,
+          results: ["1", "2"].map((id, i) => ({ id, success: i < deleted })),
+        }),
+      ),
+    );
+    render(
+      <NuqsAdapter>
+        <SeriesTable data={series(2)} />
+      </NuqsAdapter>,
+    );
+    const deleteBoth = async () => {
+      for (const name of ["Select Series 1", "Select Series 2"]) {
+        await user.click(screen.getByRole("checkbox", { name }));
+      }
+      await user.click(screen.getByRole("button", { name: "Delete" }));
+      const dialog = await screen.findByRole("alertdialog");
+      await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    };
+
+    await deleteBoth();
+    expect(await screen.findByText(/^1 of 2 series deleted/)).toBeTruthy();
+
+    deleted = 0;
+    await deleteBoth();
+    expect(await screen.findByText("Failed to delete series")).toBeTruthy();
   });
 
   it("still resets to the first page when the row set changes later", async () => {

@@ -22,6 +22,7 @@ import {
 import {
   DEFAULT_SEARCH_PAGE_SIZE,
   SEARCH_PAGE_SIZES,
+  useLookFurther,
   useSearchComics,
   useSearchManga,
 } from "@/hooks/useSearch";
@@ -98,6 +99,9 @@ const mangaSortMapping: Record<string, string> = {
   follows: "follows",
   latest: "latest",
 };
+
+/** How many more results one press of the button looks through: two requests. */
+const FURTHER_RESULTS = 200;
 
 const rowIds = (data?: { results: SearchResult[] }) =>
   data?.results.map((row) => row.comicid).join();
@@ -192,16 +196,29 @@ export default function SearchPage() {
     urlSize,
     urlPage,
   ]);
+  const lookFurther = useLookFurther();
+  // Another search can start while the rest of this one is read.
+  const isThisSearch =
+    lookFurther.variables?.query === urlQuery &&
+    lookFurther.variables.sortBy === comicApiSort &&
+    lookFurther.variables.limit === urlSize;
+  const isLookingFurther = isThisSearch && lookFurther.isPending;
+  const furtherError = isThisSearch ? lookFurther.error?.message : undefined;
+  const lookedThrough = latest?.looked_through;
   const [kept, setKept] = useState<{ key: string; data: typeof latest }>();
   if (kept && kept.key !== listKey) setKept(undefined);
   const data = kept?.key === listKey && latest ? kept.data : latest;
   const hasNewerRows = rowIds(data) !== rowIds(latest);
   const keepRows = () => {
-    if (sorting && !kept && searchResults.length > 0)
+    if ((sorting || isLookingFurther) && !kept && searchResults.length > 0)
       setKept({ key: listKey, data: latest });
   };
   const searchResults = data?.results || [];
-  const pagination = sorting || hasNewerRows ? undefined : latest?.pagination;
+  // A look through more results changes no page number.
+  const pagination =
+    sorting || (hasNewerRows && urlSort !== "relevance")
+      ? undefined
+      : latest?.pagination;
   // Until then the header keeps the room for its counts free, so that they don't
   // move the rows when they appear.
   const headerCounts = latest?.pagination;
@@ -213,8 +230,19 @@ export default function SearchPage() {
       ? t`Sorted among the ${ph({ read })} of ${ph({ total: sorting.total })} results that were read. ${ph({ reason: sorting.error })}`
       : t`Sorted among the ${ph({ read })} of ${ph({ total: sorting.total })} results read so far.`
     : hasNewerRows
-      ? t`All results are read.`
+      ? urlSort === "relevance"
+        ? t`A better order is ready.`
+        : t`All results are read.`
       : null;
+  const furtherNote =
+    lookedThrough && latest && !sortingNote
+      ? (furtherError ??
+        t`Looked for series called "${ph({ name: latest.loosened?.name ?? urlQuery })}" in ${ph({ read: lookedThrough })} of ${ph({ total: latest.pagination.total })} results.`)
+      : null;
+  const loosened = latest?.loosened;
+  const loosenedNote = loosened
+    ? t`Nothing found for "${urlQuery}". Showing results for "${ph({ name: loosened.name })}".`
+    : null;
   const sortOptions = SORT_OPTIONS[searchMode];
 
   const handleSearch = (e: React.FormEvent<HTMLFormElement>) => {
@@ -287,7 +315,9 @@ export default function SearchPage() {
   const startIndex = headerCounts && hasRows ? headerCounts.offset + 1 : 0;
   const endIndex =
     headerCounts && hasRows
-      ? headerCounts.offset + (headerCounts.returned ?? 0)
+      ? headerCounts.offset +
+        // The first page can have more rows: series from later pages on top.
+        Math.min(headerCounts.returned ?? 0, headerCounts.limit)
       : 0;
 
   const showBothTabs = comicsEnabled && mangaEnabled;
@@ -324,6 +354,8 @@ export default function SearchPage() {
             ? isLoading || (sorting && !sorting.error)
               ? t`searching "${urlQuery}"…`
               : (sortingNote ??
+                (isLookingFurther ? t`Looking…` : furtherError) ??
+                loosenedNote ??
                 plural(resultCount, {
                   one: `# result for "${urlQuery}"`,
                   other: `# results for "${urlQuery}"`,
@@ -533,6 +565,12 @@ export default function SearchPage() {
             </div>
           )}
 
+        {!isLoading && !error && loosenedNote && (
+          <p className="px-8 pt-3 text-[13px] text-foreground-2">
+            {loosenedNote}
+          </p>
+        )}
+
         {!isLoading && !error && searchResults.length > 0 && isGridView && (
           <SearchResultsGrid results={searchResults} contentType={searchMode} />
         )}
@@ -595,6 +633,7 @@ export default function SearchPage() {
                 // The button goes away: leave the keyboard at the list.
                 const list = resultsRef.current;
                 if (list) {
+                  if (urlSort === "relevance") list.scrollTop = 0;
                   list.tabIndex = -1;
                   list.focus({ preventScroll: true });
                 }
@@ -603,6 +642,36 @@ export default function SearchPage() {
               {sorting ? t`Update list` : t`Show them in order`}
             </Button>
           )}
+        </div>
+      )}
+
+      {/* Below the rows, so that it never moves them. */}
+      {furtherNote && !error && lookedThrough && (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-subtle bg-background px-8 py-1.5 text-[13px] text-foreground-2">
+          <span>{furtherNote}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            aria-disabled={isLookingFurther}
+            onClick={() => {
+              if (isLookingFurther) return;
+              // Whoever has scrolled down would not see what comes on top.
+              setKept(
+                resultsRef.current?.scrollTop
+                  ? { key: listKey, data: latest }
+                  : undefined,
+              );
+              lookFurther.mutate({
+                query: urlQuery,
+                sortBy: comicApiSort,
+                limit: urlSize,
+                read: lookedThrough + FURTHER_RESULTS,
+              });
+            }}
+          >
+            {isLookingFurther ? t`Looking…` : t`Look in more results`}
+          </Button>
         </div>
       )}
 

@@ -439,8 +439,14 @@ export function useDeleteSeries(): UseMutationResult<unknown, Error, string> {
   });
 }
 
+interface BulkDeleteResult {
+  deleted: number;
+  total: number;
+  results: { id: string; success: boolean }[];
+}
+
 export function useBulkDeleteSeries(): UseMutationResult<
-  unknown,
+  BulkDeleteResult,
   Error,
   string[]
 > {
@@ -448,11 +454,7 @@ export function useBulkDeleteSeries(): UseMutationResult<
 
   return useMutation({
     mutationFn: (ids: string[]) =>
-      apiRequest<{ results: { id: string; success: boolean }[] }>(
-        "POST",
-        "/api/series/bulk-delete",
-        { ids },
-      ),
+      apiRequest<BulkDeleteResult>("POST", "/api/series/bulk-delete", { ids }),
     onMutate: getLastAttempt,
     onSuccess: ({ results }, _, lastAttempt) => {
       forgetSeriesAdds(

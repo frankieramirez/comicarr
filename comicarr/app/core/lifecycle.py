@@ -92,6 +92,12 @@ def _arm_release_check(job, last_run):
     job.modify(next_run_time=due)
 
 
+def _folder_monitor_is_on(config):
+    """Whether the Folder Monitor has a folder and an interval. An import from Mylar3 may have brought them."""
+    minutes = str(getattr(config, "DOWNLOAD_SCAN_INTERVAL", None))
+    return bool(getattr(config, "CHECK_FOLDER", None)) and minutes.isdigit() and int(minutes) > 0
+
+
 def _arm_ledger_sweep(job):
     """Clean the ledgers up once the start has settled, if the last sweep is a day old.
 
@@ -283,7 +289,10 @@ def initialize(config_file):
 
         try:
             from comicarr.app.acquisition.maintenance import refresh_runtime_state
+            from comicarr.app.system.migration import recover_interrupted_migration
 
+            if runtime.current().acquisition_schema_ready:
+                recover_interrupted_migration()
             refresh_runtime_state(runtime.current().config)
         except Exception as e:
             runtime.current().acquisition_workers_blocked = True
@@ -634,7 +643,7 @@ def resume_acquisition_runtime(config=None):
             "search": runtime.current().search_status,
             "weekly": runtime.current().weekly_status,
             "rss": runtime.current().rss_status,
-            "monitor": runtime.current().monitor_status,
+            "monitor": "Waiting" if _folder_monitor_is_on(config) else runtime.current().monitor_status,
             "importinbox": runtime.current().importinbox_status,
             "manga_sync": runtime.current().manga_sync_status,
         }
@@ -959,6 +968,8 @@ def start(ctx):
                     "[DDL-HEALTH] DDL health check enabled, running every %s minutes"
                     % runtime.current().config.DDL_STUCK_CHECK_INTERVAL
                 )
+            else:
+                downloads_service.put_away_waiting_ddl()
 
             series_service.latestdate_fix()
 
@@ -1241,9 +1252,8 @@ def queue_schedule(queuetype, mode, ctx=None):
                 return
             shutdown(get_pool("pp_pool"), queues.pp_queue, "post-processing queue")
 
-        if (queuetype == "ddl_queue") or mode == "shutdown":
-            if all([runtime.current().config.ENABLE_DDL is True, mode != "shutdown"]):
-                return
+        # Not when direct downloads are switched off: the worker looks at the switch between two files.
+        if mode == "shutdown":
             shutdown(get_pool("ddl_pool"), queues.ddl_queue, "DDL download queue")
 
 

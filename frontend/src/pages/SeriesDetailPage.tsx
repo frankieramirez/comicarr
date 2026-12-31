@@ -60,6 +60,7 @@ import {
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
+import NewRunBanner from "@/components/releases/NewRunBanner";
 import { ReleaseReviewSheet } from "@/components/releases/ReleaseReviewSheet";
 import { ShelfChip } from "@/components/shelf/ShelfChip";
 import {
@@ -98,6 +99,7 @@ import type {
   SettableIssueStatus,
 } from "@/types";
 import { isNotFoundError } from "@/lib/api";
+import { formatRouteReason } from "@/lib/routeReasons";
 import {
   getLedgerKind,
   isIssueInFlight,
@@ -114,19 +116,6 @@ import { GRID_LIST_HEADER } from "@/components/data-table/gridColumns";
 
 type IssueFilter =
   "all" | "have" | "in_volume" | "wanted" | "not_wanted" | "not_on_shelf";
-
-const ROUTE_REASON_COPY = (): Record<string, string> => ({
-  no_viable_acquisition_route: t`No download route is configured yet. Enable a DDL, Usenet, or torrent route in Settings.`,
-  route_health_unavailable: t`Route health could not be read. Check the server logs, then refresh this preview.`,
-  disabled: t`Every download route is disabled. Enable one in Settings, along with at least one provider.`,
-  provider_not_configured: t`No Usenet indexer is configured. Add and enable one in Search settings.`,
-  provider_disabled: t`Usenet indexers are configured but disabled. Enable one in Search settings.`,
-  downloader_disabled: t`The Usenet download client is disabled. Choose one in Download client settings.`,
-  client_not_ready: t`The download client is missing its host or API key. Finish configuring it in Settings.`,
-  path_not_ready: t`The configured download directory does not exist on the server. Check the path and any container mounts.`,
-  providers_temporarily_blocked: t`Every provider is in a temporary backoff. This clears on its own — try again shortly.`,
-  unsupported_restart_correlation: t`The selected download client cannot correlate downloads across a restart. Choose a client that can.`,
-});
 
 const ROUTE_REASON_FIX = (): Record<string, { label: string; to: string }> => ({
   provider_not_configured: {
@@ -193,14 +182,6 @@ function SearchMissingButton({
       <Search />
       {missing > 0 ? t`Search ${missing} wanted` : t`Search wanted`}
     </Button>
-  );
-}
-
-function formatRouteReason(reason?: string | null): string {
-  if (!reason) return t`No safe acquisition route is currently ready.`;
-  return (
-    ROUTE_REASON_COPY()[reason] ??
-    t`Search is blocked: ${ph({ reason: reason.replace(/_/g, " ") })}.`
   );
 }
 
@@ -1111,6 +1092,10 @@ export default function SeriesDetailPage() {
                 </DropdownMenu>
               </div>
             </div>
+
+            {!mangaView && comicId && (
+              <NewRunBanner seriesId={comicId} className="mt-4" />
+            )}
 
             {/* Owned, in progress, the rest: one bar, no percentage score. */}
             {mangaView ? (

@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { focusManager } from "@tanstack/react-query";
+import { focusManager, QueryClient } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "../test-utils";
 import { Link } from "react-router-dom";
 import {
@@ -661,5 +661,180 @@ describe("SearchPage sorting by year or issue count", () => {
     } finally {
       focusManager.setFocused(undefined);
     }
+  });
+});
+
+describe("SearchPage sorting by relevance", () => {
+  const rows = (names: string[]) =>
+    names.map((name) => ({
+      comicid: name,
+      name,
+      comicyear: "2024",
+      publisher: "Example House",
+      issues: "4",
+    }));
+  const first = {
+    results: rows(["Beta", "Alpha"]),
+    pagination: { total: 702, limit: 20, offset: 0, returned: 22 },
+    looked_through: 100,
+  };
+  const further = {
+    ...first,
+    results: rows(["Gamma", "Beta", "Alpha"]),
+    looked_through: 300,
+  };
+  const shown = () =>
+    screen.queryAllByText(/^(Alpha|Beta|Gamma)$/).map((e) => e.textContent);
+  const button = () =>
+    screen.findByRole("button", { name: "Look in more results" });
+
+  /** The first answer at once, that to the button when the test gives it. */
+  function openSearch(firstAnswer: object = first, queryClient?: QueryClient) {
+    const asked: { read?: number; offset?: number }[] = [];
+    let give: (body: object, status?: number) => void = () => {};
+    server.use(
+      http.post("/api/search/comics", async ({ request }) => {
+        const body = (await request.json()) as { read?: number };
+        asked.push(body);
+        if (!body.read) return HttpResponse.json(firstAnswer as typeof first);
+        return new Promise<HttpResponse<Record<string, unknown>>>((resolve) => {
+          give = (answer, status = 200) =>
+            resolve(
+              HttpResponse.json(answer as Record<string, unknown>, { status }),
+            );
+        });
+      }),
+    );
+    const { unmount } = render(<SearchPage />, {
+      queryClient,
+      useMemoryRouter: true,
+      route: "/search?q=example&type=comic",
+    });
+    return {
+      asked,
+      unmount,
+      give: (body: object, status?: number) => give(body, status),
+    };
+  }
+
+  it("neither asks for more nor moves a row until the button is pressed", async () => {
+    const { asked, give } = openSearch();
+    await button();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(asked).toHaveLength(1);
+    expect(
+      screen.getByText(
+        'Looked for series called "example" in 100 of 702 results.',
+      ),
+    ).toBeTruthy();
+    // The pages are numbered as ComicVine has them, whatever comes on top.
+    expect(screen.getAllByText("1–20 of 702").length).toBeGreaterThan(0);
+    const pager = screen.getByRole("navigation", { name: "Pagination" });
+
+    await userEvent.click(await button());
+    await userEvent.click(screen.getByRole("button", { name: "Looking…" }));
+    await waitFor(() => expect(asked).toHaveLength(2));
+    expect(asked[1]).toMatchObject({ read: 300, offset: 0, sort: "relevance" });
+    expect(shown()).toEqual(["Beta", "Alpha"]);
+    expect(pager.isConnected).toBe(true);
+
+    give(further);
+    await waitFor(() => expect(shown()).toEqual(["Gamma", "Beta", "Alpha"]));
+    expect(screen.getByText(/in 300 of 702 results/)).toBeTruthy();
+    expect(pager.isConnected).toBe(true);
+    await userEvent.click(await button());
+    await waitFor(() => expect(asked[2]).toMatchObject({ read: 500 }));
+  });
+
+  it.each([
+    ["pointed at", (list: Element) => fireEvent.pointerMove(list)],
+    ["tapped", (list: Element) => fireEvent.pointerDown(list)],
+    ["scrolled", (list: Element) => fireEvent.scroll(list)],
+    ["tabbed into", (list: Element) => fireEvent.focus(list)],
+  ])(
+    "keeps the rows of a list that is %s while it looks",
+    async (_how, touch) => {
+      const { asked, give } = openSearch();
+      await userEvent.click(await button());
+      await waitFor(() => expect(asked).toHaveLength(2));
+      touch(screen.getByText("Alpha").closest(".overflow-auto")!);
+      give(further);
+      const show = await screen.findByRole("button", {
+        name: "Show them in order",
+      });
+      expect(screen.getAllByText("A better order is ready.").length).toBe(2);
+      expect(shown()).toEqual(["Beta", "Alpha"]);
+      expect(
+        screen.getByRole("navigation", { name: "Pagination" }),
+      ).toBeTruthy();
+      await userEvent.click(show);
+      expect(shown()).toEqual(["Gamma", "Beta", "Alpha"]);
+    },
+  );
+
+  it("keeps the rows of a list that was scrolled before", async () => {
+    const { asked, give } = openSearch();
+    const list = (await screen.findByText("Alpha")).closest(".overflow-auto")!;
+    list.scrollTop = 80;
+    await userEvent.click(await button());
+    await waitFor(() => expect(asked).toHaveLength(2));
+    give(further);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Show them in order" }),
+    );
+    expect(shown()).toEqual(["Gamma", "Beta", "Alpha"]);
+    expect(list.scrollTop).toBe(0);
+  });
+
+  it("is as long as it was after a look at another page", async () => {
+    const queryClient = new QueryClient();
+    const { asked, give, unmount } = openSearch(first, queryClient);
+    await userEvent.click(await button());
+    await waitFor(() => expect(asked).toHaveLength(2));
+    give(further);
+    await screen.findByText("Gamma");
+    unmount();
+    const later = Date.now() + 60 * 60 * 1000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+    try {
+      const again = openSearch(first, queryClient);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(again.asked).toHaveLength(0);
+      expect(shown()).toEqual(["Gamma", "Beta", "Alpha"]);
+    } finally {
+      clock.mockRestore();
+      queryClient.clear();
+    }
+  });
+
+  it("keeps rows, pager and button when looking further fails", async () => {
+    const { asked, give } = openSearch();
+    await userEvent.click(await button());
+    await waitFor(() => expect(asked).toHaveLength(2));
+    give({ detail: "The limit is used up." }, 400);
+    expect((await screen.findAllByText("The limit is used up.")).length).toBe(
+      2,
+    );
+    expect(shown()).toEqual(["Beta", "Alpha"]);
+    expect(screen.getByRole("navigation", { name: "Pagination" })).toBeTruthy();
+    expect(await button()).toBeTruthy();
+    expect(asked).toHaveLength(2);
+  });
+
+  it("has no button when every result was looked through", async () => {
+    openSearch({ ...first, looked_through: undefined });
+    await screen.findByText("Alpha");
+    expect(
+      screen.queryByRole("button", { name: "Look in more results" }),
+    ).toBeNull();
+    expect(screen.getAllByText("1–20 of 702").length).toBeGreaterThan(0);
+  });
+
+  it("says what it searched for instead", async () => {
+    openSearch({ ...first, loosened: { name: "sample" } });
+    const note = 'Nothing found for "example". Showing results for "sample".';
+    expect((await screen.findAllByText(note)).length).toBe(2);
+    expect(screen.getByText(/Looked for series called "sample"/)).toBeTruthy();
+    expect(shown()).toEqual(["Beta", "Alpha"]);
   });
 });

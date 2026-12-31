@@ -30,10 +30,39 @@ export interface MigrationProgressResponse {
   tables_complete: number;
   tables_total: number;
   error?: string;
+  /** Kept in the database, unlike `status`, which a restart forgets. */
+  reconciliation?: { state?: string };
 }
 
 export type MigrationStatus =
-  "idle" | "validating" | "migrating" | "complete" | "error";
+  | "idle"
+  | "validating"
+  | "waiting_for_quiescence"
+  | "migrating"
+  | "blocked"
+  | "complete"
+  | "error";
+
+/** How an import ended, or null while it runs. */
+export function migrationOutcome(
+  progress: MigrationProgressResponse | undefined,
+): "complete" | "failed" | null {
+  switch (progress?.status) {
+    case "complete":
+      return "complete";
+    case "error":
+    case "blocked":
+      return "failed";
+    case "idle":
+      // Comicarr restarted after the import ended and before this page heard.
+      if (progress.reconciliation?.state === "pending_preview")
+        return "complete";
+      if (progress.reconciliation?.state === "failed") return "failed";
+      return null;
+    default:
+      return null;
+  }
+}
 
 /** Validates a Mylar3 source path and returns preview data. */
 export function usePreviewMigration(): UseMutationResult<
@@ -65,7 +94,7 @@ export function useStartMigration(): UseMutationResult<
   });
 }
 
-/** Polls migration progress. Stops polling when status is complete or error. */
+/** Polls migration progress. Stops polling when the import has ended. */
 export function useMigrationProgress(
   enabled = true,
 ): UseQueryResult<MigrationProgressResponse> {
@@ -76,10 +105,8 @@ export function useMigrationProgress(
         "GET",
         "/api/system/migration/progress",
       ),
-    refetchInterval: (query) => {
-      const status = query.state.data?.status;
-      return status === "complete" || status === "error" ? false : 1000;
-    },
+    refetchInterval: (query) =>
+      migrationOutcome(query.state.data) ? false : 1000,
     staleTime: 0,
     gcTime: 30 * 1000,
     enabled,

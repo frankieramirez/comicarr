@@ -427,6 +427,51 @@ def test_a_series_paused_or_resumed_during_a_refresh_stays_so(
         assert library.statuses() == {"Archived": 250, new: 1}, "the issue that came with the refresh"
 
 
+@pytest.mark.parametrize("asked", ["volume:%s" % SERIES, "issues:%s:100" % SERIES])
+def test_a_paused_series_stays_so_when_comicarr_is_killed_during_its_refresh(library, monkeypatch, asked):
+    library.set_series(Status="Paused")
+    monkeypatch.setattr(series_queries, "_before_loading", {})
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 251)
+    library.config.AUTOWANT_ALL = True
+
+    def killed():
+        raise _Killed
+
+    _while_comicvine_answers(library, monkeypatch, asked, killed)
+    with pytest.raises(_Killed):
+        library.refresh()
+    series_queries._before_loading.clear()
+    assert library.series_row()["Status"] == "Paused"
+
+    library.refresh()
+
+    assert library.series_row()["Status"] == "Paused"
+    assert library.statuses() == {"Archived": 250, "Skipped": 1}
+
+
+@pytest.mark.parametrize("status", ["Active", "Paused"])
+@pytest.mark.parametrize("ending", ["done", "cut short", "taken off ComicVine"])
+def test_the_folder_of_a_series_can_be_changed_when_its_refresh_is_over(library, monkeypatch, status, ending):
+    library.set_series(Status=status)
+    during = []
+
+    def refreshing():
+        stored = library.series_row()["Status"]
+        during.append((stored, series_queries.is_refreshing(SERIES, stored)))
+
+    _while_comicvine_answers(library, monkeypatch, "volume:%s" % SERIES, refreshing)
+    if ending == "cut short":
+        library.comicvine.fail = {"issues:%s:200" % SERIES: ConnectionError("dropped")}
+    elif ending == "taken off ComicVine":
+        library.set_series(DetailURL="https://cv.example/another")
+        monkeypatch.setattr(comic_add.cv, "check_that_biatch", lambda *_args: True)
+
+    library.refresh()
+
+    assert during == [("Loading" if status == "Active" else "Paused", True)]
+    assert not series_queries.is_refreshing(SERIES, library.series_row()["Status"])
+
+
 def test_the_folder_and_names_changed_during_a_refresh_stay(library, monkeypatch, tmp_path):
     library.set_series(AlternateSearch="Harbour Lights")
     changed = {"ComicLocation": str(tmp_path / "elsewhere"), "dirlocked": 1, "AlternateSearch": "Harbor Light"}

@@ -43,3 +43,23 @@ describe("NotificationsTab duplicate labels", () => {
     expect(onChange).not.toHaveBeenCalledWith("telegram_onsnatch", true);
   });
 });
+
+describe("NotificationsTab when something goes wrong", () => {
+  it.each([true, false])("shows and flips the switch (%s)", async (on) => {
+    const onChange = vi.fn();
+    render(
+      <NotificationsTab
+        config={{} as ReadableConfig}
+        formData={{ notify_needs_you: on } as SettingsFormData}
+        onChange={onChange}
+      />,
+    );
+
+    const box = screen.getByRole("checkbox", {
+      name: /Tell me when something needs me/,
+    });
+    expect((box as HTMLInputElement).checked).toBe(on);
+    await userEvent.setup().click(box);
+    expect(onChange).toHaveBeenCalledWith("notify_needs_you", !on);
+  });
+});

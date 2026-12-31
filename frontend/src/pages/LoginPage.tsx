@@ -3,7 +3,7 @@ import { Trans } from "@lingui/react/macro";
 import { useId, useState } from "react";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Button } from "@/components/ui/button";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Loader2, AlertCircle, User, Lock, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { checkHealth, checkSetup, setupCredentials } from "@/lib/api";
@@ -300,6 +300,8 @@ function LoginForm() {
   const [error, setError] = useState("");
   const { login, isVerifying } = useAuth();
   const navigate = useNavigate();
+  // The page that was open or asked for when the sign-in was needed.
+  const from = useLocation().state?.from;
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -310,7 +312,7 @@ function LoginForm() {
     }
     const result = await login(username, password, remember);
     if (result.success) {
-      navigate("/");
+      navigate(from ?? "/");
     } else {
       setError(result.error || t`Login failed`);
     }
