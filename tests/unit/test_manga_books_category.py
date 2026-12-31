@@ -170,6 +170,14 @@ def test_a_light_novel_listed_under_books_is_not_the_manga(ask, title):
     assert "accepted.issue" not in ask(title)[1]
 
 
+@pytest.mark.parametrize("title", ["Example c005 (RAW)", "[Raw] Example c005", "Example 005 (2026) (Digital) (Raw)"])
+def test_an_untranslated_chapter_listed_under_books_is_not_taken(ask, title):
+    """It comes out first, and the issue would be Downloaded before there is a translation."""
+    assert "accepted.issue" not in ask(title, chapter="5", size=20 * MB)[1]
+    assert "accepted.issue" in ask(title, chapter="5", size=20 * MB, listed=(7000, 7030))[1]
+    assert "accepted.issue" in ask("Raw Hero c005 (2026)", series="Raw Hero", chapter="5", size=20 * MB)[1]
+
+
 def test_a_volume_under_books_has_to_look_like_a_comic(ask):
     assert "accepted.issue" not in ask("Example v02 (2026) (Digital) (Group)", size=12 * MB)[1]
     assert "accepted.issue" not in ask("Example v02 [Yen Press]")[1]

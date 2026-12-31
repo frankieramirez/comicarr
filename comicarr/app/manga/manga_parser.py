@@ -454,6 +454,8 @@ _PROSE = re.compile(
     r"|yen[\W_]*on|j[\W_]*novel)|WN)(?![^\W_])"
 )
 _SCANNED = re.compile(r"(?<![^\W_])(?:digital|c2c|cb[rz]|scans?)(?![^\W_])", re.IGNORECASE)
+# Nyaa also lists chapters here that nobody has translated yet.
+_RAW = re.compile(r"(?<![^\W_])raws?(?![^\W_])", re.IGNORECASE)
 _SMALLEST_VOLUME = 30 * 1024 * 1024
 
 
@@ -462,6 +464,7 @@ def may_be_prose(title, series_name, book_size=None, *, is_volume=False):
 
     ``book_size`` is the size of a result that its site lists as a book and not as a comic, else None.
     There more words count, the release must say "Digital" or a chapter, and a volume must be larger than text.
+    An untranslated ("raw") release is refused there too: it comes out before the translation and would end the search.
     """
     start = _series_at_start(title, series_name)
     if start:
@@ -471,7 +474,8 @@ def may_be_prose(title, series_name, book_size=None, *, is_volume=False):
     if book_size is None:
         return False
     looks_like_comic = _SCANNED.search(title) or _CHAPTER.search(title)
-    return bool(_PROSE.search(title) or not looks_like_comic or (is_volume and 0 < book_size < _SMALLEST_VOLUME))
+    refused = _PROSE.search(title) or _RAW.search(title)
+    return bool(refused or not looks_like_comic or (is_volume and 0 < book_size < _SMALLEST_VOLUME))
 
 
 def volume_release(title, series_name, series_year=None):
