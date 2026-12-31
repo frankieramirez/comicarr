@@ -22,7 +22,9 @@ Two kinds of row used to wait for the next restart:
   probes it again with the replay's own rules, so a download that is still
   running goes back on its monitor queue and a finished one is imported.
 
-It also looks after the issues whose download failed (``next_release.follow_up``).
+It also looks after the issues whose download failed (``next_release.follow_up``),
+and takes a download out of Needs you when its comic is in the library after all.
+Without a completed downloads folder nothing else does that before a restart.
 """
 
 import datetime
@@ -48,7 +50,7 @@ def _redrive_due(row, attempts, now):
 
 def sweep(now=None):
     """Run one pass. Returns counts for logging and tests; never raises."""
-    from comicarr.app.downloads import next_release, postprocessing, recovery
+    from comicarr.app.downloads import left_behind, next_release, postprocessing, recovery
 
     summary = {"stopped": 0, "redriven": 0, "rechecked": 0}
     ctx = runtime.current()
@@ -56,6 +58,10 @@ def sweep(now=None):
     if getattr(ctx, "acquisition_workers_blocked", False):
         return summary
     next_release.follow_up()
+    try:
+        left_behind.close_arrived()
+    except Exception as e:
+        logger.warn("[INFLIGHT-SWEEP] could not close what arrived: %s" % type(e).__name__)
     if getattr(ctx.config, "POST_PROCESSING", False) is not True:
         return summary
     now = now or datetime.datetime.now()

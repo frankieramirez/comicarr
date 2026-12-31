@@ -17,7 +17,7 @@ from sqlalchemy import and_, delete, or_, select
 
 from comicarr.app.acquisition.evidence import has_verified_library_file
 from comicarr.app.core import db, logger
-from comicarr.app.core.tables import comics, issues, nzblog, pipeline_journal, storyarcs
+from comicarr.app.core.tables import annuals, comics, issues, nzblog, pipeline_journal, storyarcs
 from comicarr.app.downloads import journal
 from comicarr.app.downloads.failed import (
     FAIL_REASON_NO_AUTO_HANDLING,
@@ -185,9 +185,12 @@ def obligation_already_fulfilled(row, *, include_retained=False):
     if not issue_id:
         return False
     try:
-        issue = db.select_one(
-            select(issues.c.Status, issues.c.Location, issues.c.ComicID).where(issues.c.IssueID == str(issue_id))
-        )
+        issue = None
+        # An annual has its row in a table of its own.
+        for table in (issues, annuals):
+            issue = issue or db.select_one(
+                select(table.c.Status, table.c.Location, table.c.ComicID).where(table.c.IssueID == str(issue_id))
+            )
     except Exception as e:
         logger.warn("[POSTPROCESS] fulfillment lookup failed for issue %s: %s" % (issue_id, e))
         return False
