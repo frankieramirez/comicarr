@@ -759,6 +759,10 @@ msgstr "{groupCount} · {fileCount} seleccionados"
 msgid "{groups, plural, one {# group} other {# groups}}"
 msgstr "{groups, plural, one {# grupo} other {# grupos}}"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "{guesses, plural, one {# of them is a guess. Check its year first.} other {# of them are guesses. Check their years first.}}"
+msgstr "{guesses, plural, one {# de ellas es una suposición. Comprueba antes el año.} other {# de ellas son suposiciones. Comprueba antes los años.}}"
+
 #: src/components/dashboard/NeedsAttentionBand.tsx
 #: src/pages/AttentionPage.tsx
 msgid "{head} {skipped_for_cap} left for another go (max {cap} at a time)."
@@ -2702,6 +2706,10 @@ msgstr "La clave de API de Comic Vine debe tener 40 caracteres"
 msgid "Comic Vine API key required"
 msgstr "Se necesita una clave de API de Comic Vine"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine gave no details for this issue"
+msgstr "Comic Vine no dio datos de este número"
+
 #: src/components/settings/ApiTab.tsx
 msgid "Comic Vine Only"
 msgstr "Solo Comic Vine"
@@ -2774,6 +2782,10 @@ msgstr "Comicarr deja aquí cada archivo .nzb. Apunta la carpeta vigilada de tu 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "Comicarr drops each .torrent file here. Point your torrent client's watch folder at the same place, as Comicarr sees it."
 msgstr "Comicarr deja aquí cada archivo .torrent. Apunta la carpeta vigilada de tu cliente de torrent al mismo lugar, tal como lo ve Comicarr."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr found no working program to unpack RAR files"
+msgstr "Comicarr no encontró ningún programa que funcione para descomprimir archivos RAR"
 
 #: src/components/layout/AppSidebar.tsx
 msgid "Comicarr home"
@@ -5948,6 +5960,10 @@ msgstr "Más opciones en Te necesita"
 msgid "More series actions"
 msgstr "Más acciones de la serie"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "More than one folder is set to this series. Only one of them will be used."
+msgstr "Más de una carpeta está asignada a esta serie. Solo se usará una de ellas."
+
 #: src/components/activity/timeline/sentences.ts
 msgid "more than one issue matches this file"
 msgstr "más de un número coincide con este archivo"
@@ -6335,6 +6351,10 @@ msgstr "No hay notas registradas para esta versión."
 #: src/components/layout/AppStatusBar.tsx
 msgid "No open work → Activity"
 msgstr "No hay trabajo abierto → Actividad"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "no pages were found in the file"
+msgstr "no se encontraron páginas en el archivo"
 
 #: src/components/import/ImportTable.tsx
 #: src/pages/ImportPage.tsx
@@ -7059,6 +7079,10 @@ msgstr "En pausa por mantenimiento"
 #: src/lib/healthBand.ts
 msgid "Paused for maintenance: {reason}"
 msgstr "En pausa por mantenimiento: {reason}"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "PDF and 7-Zip files can't hold tags"
+msgstr "los archivos PDF y 7-Zip no pueden contener etiquetas"
 
 #: src/lib/statusTone.ts
 msgid "Pending"
@@ -9367,8 +9391,8 @@ msgid "tables"
 msgstr "tablas"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Tag imported files with ComicInfo.xml metadata"
-msgstr "Etiquetar los archivos importados con metadatos ComicInfo.xml"
+msgid "Tag imported files with ComicInfo.xml metadata. Works only while Enable metadata tagging is on."
+msgstr "Etiquetar los archivos importados con metadatos ComicInfo.xml. Solo funciona mientras «Activar el etiquetado de metadatos» está activado."
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Tagged {label}"
@@ -10782,8 +10806,8 @@ msgid "Workers, schedules, and backlog"
 msgstr "Procesos de trabajo, programaciones y atraso"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Write ComicInfo.xml metadata to downloaded files"
-msgstr "Escribir metadatos ComicInfo.xml en los archivos descargados"
+msgid "Write ComicInfo.xml metadata to downloaded files. A file that can't be tagged, such as a PDF or CB7, is imported without tags, and Activity says why."
+msgstr "Escribir metadatos ComicInfo.xml en los archivos descargados. Un archivo que no se puede etiquetar, como un PDF o un CB7, se importa sin etiquetas, y Actividad indica el motivo."
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Write metadata on import"

@@ -219,7 +219,7 @@ def _manga_metadata(series_id, deadline):
     if not destination:
         raise ValueError("Manga library destination must be configured")
     folder_format = runtime.current().config.FOLDER_FORMAT or "$Series ($Year)"
-    folder = common_strings.filesafe(folder_format.replace("$Series", name).replace("$Year", year))
+    folder = common_strings.foldersafe(name, folder_format.replace("$Year", year))
     values = {
         "ComicName": name,
         "ComicYear": year,

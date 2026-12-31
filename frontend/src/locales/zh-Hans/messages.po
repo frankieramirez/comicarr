@@ -759,6 +759,10 @@ msgstr "{groupCount} · 已选 {fileCount}"
 msgid "{groups, plural, one {# group} other {# groups}}"
 msgstr "{groups, plural, other {# 个分组}}"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "{guesses, plural, one {# of them is a guess. Check its year first.} other {# of them are guesses. Check their years first.}}"
+msgstr "{guesses, plural, other {其中 # 个是猜测。请先核对年份。}}"
+
 #: src/components/dashboard/NeedsAttentionBand.tsx
 #: src/pages/AttentionPage.tsx
 msgid "{head} {skipped_for_cap} left for another go (max {cap} at a time)."
@@ -2702,6 +2706,10 @@ msgstr "Comic Vine API 密钥必须为 40 个字符"
 msgid "Comic Vine API key required"
 msgstr "需要 Comic Vine API 密钥"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine gave no details for this issue"
+msgstr "Comic Vine 未提供此刊的详细信息"
+
 #: src/components/settings/ApiTab.tsx
 msgid "Comic Vine Only"
 msgstr "仅 Comic Vine"
@@ -2774,6 +2782,10 @@ msgstr "Comicarr 会把每个 .nzb 文件放到这里。请把 Usenet 客户端�
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "Comicarr drops each .torrent file here. Point your torrent client's watch folder at the same place, as Comicarr sees it."
 msgstr "Comicarr 会把每个 .torrent 文件放到这里。请把种子客户端的监视文件夹指向同一位置（按 Comicarr 看到的路径）。"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr found no working program to unpack RAR files"
+msgstr "Comicarr 未找到可用的 RAR 解压程序"
 
 #: src/components/layout/AppSidebar.tsx
 msgid "Comicarr home"
@@ -5948,6 +5960,10 @@ msgstr "“需要你处理”中的更多选项"
 msgid "More series actions"
 msgstr "更多系列操作"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "More than one folder is set to this series. Only one of them will be used."
+msgstr "有多个文件夹设为此系列。只会使用其中一个。"
+
 #: src/components/activity/timeline/sentences.ts
 msgid "more than one issue matches this file"
 msgstr "此文件匹配到不止一期"
@@ -6335,6 +6351,10 @@ msgstr "此版本没有记录说明。"
 #: src/components/layout/AppStatusBar.tsx
 msgid "No open work → Activity"
 msgstr "没有未完成的工作 → 活动"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "no pages were found in the file"
+msgstr "文件中未找到任何页面"
 
 #: src/components/import/ImportTable.tsx
 #: src/pages/ImportPage.tsx
@@ -7059,6 +7079,10 @@ msgstr "因维护而暂停"
 #: src/lib/healthBand.ts
 msgid "Paused for maintenance: {reason}"
 msgstr "因维护而暂停：{reason}"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "PDF and 7-Zip files can't hold tags"
+msgstr "PDF 和 7-Zip 文件无法保存标记"
 
 #: src/lib/statusTone.ts
 msgid "Pending"
@@ -9367,8 +9391,8 @@ msgid "tables"
 msgstr "表"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Tag imported files with ComicInfo.xml metadata"
-msgstr "用 ComicInfo.xml 元数据标记导入的文件"
+msgid "Tag imported files with ComicInfo.xml metadata. Works only while Enable metadata tagging is on."
+msgstr "用 ComicInfo.xml 元数据标记导入的文件。仅在“启用元数据标记”开启时有效。"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Tagged {label}"
@@ -10782,8 +10806,8 @@ msgid "Workers, schedules, and backlog"
 msgstr "工作进程、计划和积压"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Write ComicInfo.xml metadata to downloaded files"
-msgstr "将 ComicInfo.xml 元数据写入下载的文件"
+msgid "Write ComicInfo.xml metadata to downloaded files. A file that can't be tagged, such as a PDF or CB7, is imported without tags, and Activity says why."
+msgstr "将 ComicInfo.xml 元数据写入下载的文件。无法标记的文件（例如 PDF 或 CB7）会不带标记导入，“活动”中会显示原因。"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Write metadata on import"

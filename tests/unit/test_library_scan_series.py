@@ -373,3 +373,208 @@ def test_the_choices_go_when_reading_on_settles_the_folder(comicvine, tmp_path):
 
     assert row["match"]["year"] == "2016"
     assert "choices" not in row
+
+
+def test_a_series_with_more_editions_elsewhere_is_not_certain():
+    ours, translated = series(1, 2015, 30), series(2, 2016, 30, description="Words.")
+    translated["publisher"] = "Example Verlag"
+    rows = [ours, series(3, 2015, 5, description=BOOKS), translated]
+    assert certain("Batman (2016)", ["Batman 001 (2016)"], rows) is None
+    assert certain("Batman (2015)", ["Batman 001 (2015)"], rows) == "1"
+    # As many from each is no sign.
+    assert certain("Batman (2016)", ["Batman 001 (2016)"], [ours, translated]) == "2"
+
+
+def put(root, folder, *names):
+    (root / folder).mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (root / folder / (name + ".cbz")).write_bytes(b"x")
+
+
+@pytest.fixture
+def owned(comicvine, monkeypatch):
+    """Adds series to the library. ``owned.moves`` and ``owned.rescans`` say what the scan did with them."""
+    comicvine.names["Batman"] = [(1, "Batman", 1940, 715, "Words."), (2, "Batman", 2016, 170, "Words.")]
+    rows, moves, rescans = [], [], []
+
+    def add(comicid, year, location):
+        rows.append({"ComicID": comicid, "ComicYear": year, "ComicLocation": str(location)})
+
+    def upsert(_table, values, keys):
+        moves.append((keys["ComicID"], values["ComicLocation"]))
+        next(row for row in rows if row["ComicID"] == keys["ComicID"]).update(values)
+
+    monkeypatch.setattr(comicsync, "_load_existing_series", lambda: {"batman": [dict(row) for row in rows]})
+    monkeypatch.setattr(comicsync.db, "upsert", upsert)
+    monkeypatch.setattr(comicsync, "rescan_series", lambda comicid, archive=None: rescans.append((comicid, archive)))
+    return SimpleNamespace(add=add, moves=moves, rescans=rescans)
+
+
+@pytest.mark.parametrize("last", ["Batman", "Batman (2016)"])
+@pytest.mark.parametrize(
+    "files, is_certain", [(["Batman 001 (1940)", "Batman 002 (1940)"], True), (["001", "002"], False)]
+)
+def test_a_series_stays_out_of_the_folder_of_another_run(
+    comicvine, owned, tmp_path, monkeypatch, last, files, is_certain
+):
+    put(tmp_path, "Batman (2016)", "Batman 001 (2016)")
+    put(tmp_path, "Batman", *files)
+    owned.add("2", "2016", tmp_path / "Batman (2016)")
+    monkeypatch.setattr(comicsync, "_SEARCHED_BEFORE", {last: 1})
+
+    for _ in range(2):
+        row = scan(tmp_path)["Batman"]
+        assert (row["match"]["comicid"], "unsure" in row["match"]) == ("1", not is_certain)
+        assert "choices" not in row and not row["already_in_library"]
+    assert owned.moves == []
+    assert owned.rescans == [("2", None)] * 2
+    assert len(comicvine.requests) == 2
+
+
+@pytest.mark.parametrize("last", ["Batman", "Batman (2016)"])
+def test_a_second_folder_of_the_same_run_does_not_take_the_series(owned, tmp_path, monkeypatch, last):
+    put(tmp_path, "Batman (2016)", "Batman 001 (2016)")
+    put(tmp_path, "Batman", "Batman 001 (2016)", "Batman 002 (2016)")
+    owned.add("2", "2016", tmp_path / "Batman (2016)")
+    monkeypatch.setattr(comicsync, "_SEARCHED_BEFORE", {last: 1})
+
+    assert all(row["reconciled"] for row in scan(tmp_path).values())
+    assert owned.moves == []
+    # The issues that are only in the second folder count, and its own folder has the last word.
+    second = str(tmp_path / "Batman")
+    assert owned.rescans[owned.rescans.index(("2", second)) + 1] == ("2", None)
+    assert owned.rescans.count(("2", second)) == 1
+
+
+def test_two_folders_of_one_name_and_year(owned, tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime.current().config, "FOLDER_FORMAT", "$Publisher/$Series ($Year)")
+    for publisher in ("Old", "New"):
+        put(tmp_path, publisher + "/Batman (2016)", "Batman 001 (2016)")
+    owned.add("2", "2016", tmp_path / "Old" / "Batman (2016)")
+
+    for _ in range(3):
+        scan(tmp_path)
+    assert owned.moves == []
+
+
+@pytest.mark.parametrize("name", ["Batman", "Batman (2016)"])
+@pytest.mark.parametrize("old", ["gone", "empty"])
+def test_a_folder_that_moved_on_disk_is_found(comicvine, owned, tmp_path, name, old):
+    put(tmp_path, name, "001", "002")
+    if old == "empty":
+        put(tmp_path, "Batman 2016 old")
+        (tmp_path / "Batman 2016 old" / "folder.jpg").write_bytes(b"x")
+    owned.add("2", "2016", tmp_path / "Batman 2016 old")
+
+    assert scan(tmp_path)[name]["reconciled"]
+    assert owned.moves == [("2", str(tmp_path / name))]
+    assert comicvine.requests == []
+
+
+@pytest.mark.parametrize("last", ["Batman", "Batman (2016)"])
+def test_of_two_new_places_the_one_with_the_year_is_taken(owned, tmp_path, monkeypatch, last):
+    put(tmp_path, "Batman (2016)", "001")
+    put(tmp_path, "Batman", "001")
+    owned.add("2", "2016", tmp_path / "Gone")
+    monkeypatch.setattr(comicsync, "_SEARCHED_BEFORE", {last: 1})
+
+    for _ in range(3):
+        scan(tmp_path)
+    assert owned.moves[-1] == ("2", str(tmp_path / "Batman (2016)"))
+    assert len(owned.moves) == (1 if last == "Batman" else 2)
+
+
+@pytest.mark.parametrize("name", ["Batman", "Batman (2016)"])
+def test_a_series_in_a_part_of_its_folder_gets_the_whole(owned, tmp_path, name):
+    put(tmp_path, name + "/Part 1", "Batman 001 (2016)")
+    put(tmp_path, name + "/Part 2", "Batman 013 (2017)")
+    owned.add("2", "2016", tmp_path / name / "Part 1")
+
+    scan(tmp_path)
+    assert owned.moves == [("2", str(tmp_path / name))]
+
+
+def test_reading_on_does_not_offer_a_series_of_the_library(comicvine, owned, tmp_path):
+    comicvine.names["Batman"] = well_known("Batman", 2016)
+    ours = next(row for row in comicvine.names["Batman"] if row[1:3] == ("Batman", 2016))
+    put(tmp_path, "Batman (2016)", "Batman 001 (2016)")
+    put(tmp_path, "Batman", "Batman 001 (2016)")
+    owned.add(str(ours[0]), "2016", tmp_path / "Batman (2016)")
+
+    for _ in range(2):
+        match = scan(tmp_path)["Batman"]["match"]
+        assert match["unsure"] and match["comicid"] != str(ours[0])
+    assert owned.moves == []
+
+
+@pytest.mark.parametrize("last", ["Batman", "Batman (2016)"])
+def test_a_series_in_the_folder_of_another_run_comes_back(owned, tmp_path, monkeypatch, last):
+    put(tmp_path, "Batman (2016)", "Batman 001 (2016)")
+    put(tmp_path, "Batman", "Batman 001 (1940)")
+    owned.add("2", "2016", tmp_path / "Batman")
+    monkeypatch.setattr(comicsync, "_SEARCHED_BEFORE", {last: 1})
+
+    for _ in range(3):
+        scan(tmp_path)
+    assert owned.moves == [("2", str(tmp_path / "Batman (2016)"))]
+
+
+@pytest.mark.parametrize("name, files", [("Batman (2016)", ["001"]), ("Batman", ["Batman 001 (2016)"])])
+def test_a_copied_library_is_followed(owned, tmp_path, name, files):
+    for disk in ("old", "new"):
+        put(tmp_path / disk, name, *files)
+    owned.add("2", "2016", tmp_path / "old" / name)
+
+    scan(tmp_path / "new")
+    assert owned.moves == [("2", str(tmp_path / "new" / name))]
+
+
+def test_a_new_series_without_files_does_not_take_an_older_run(owned, tmp_path):
+    put(tmp_path, "Batman", "Batman 001 (1940)", "Batman 002 (1940)")
+    owned.add("2", "2016", tmp_path / "Batman (2016)")
+
+    assert scan(tmp_path)["Batman"]["match"]["comicid"] == "1"
+    assert owned.moves == owned.rescans == []
+
+
+def test_both_runs_in_the_library_are_not_offered_again(comicvine, owned, tmp_path):
+    put(tmp_path, "Batman (2016)", "Batman 001 (2016)")
+    put(tmp_path, "Batman", "Batman 001 (1940)")
+    owned.add("2", "2016", tmp_path / "Batman (2016)")
+    owned.add("1", "1940", tmp_path / "Batman")
+
+    assert not any(row["matched"] for row in scan(tmp_path).values())
+    assert sorted(owned.rescans) == [("1", None), ("2", None)]
+    assert owned.moves == comicvine.requests == []
+
+
+def test_a_refused_search_moves_nothing(comicvine, owned, tmp_path):
+    put(tmp_path, "Batman (2016)", "Batman 001 (2016)")
+    put(tmp_path, "Batman", "Batman 001 (1940)")
+    owned.add("2", "2016", tmp_path / "Batman (2016)")
+    comicvine.allowed = 0
+
+    rows = scan(tmp_path)
+    assert rows["Batman"]["error_code"] == "comicvine_refused"
+    assert rows["Batman (2016)"]["reconciled"]
+    assert owned.moves == []
+
+
+def test_the_folder_of_a_series_has_two_paths(comicvine, owned, tmp_path):
+    put(tmp_path / "disk", "Batman", "001", "002")
+    (tmp_path / "comics").symlink_to(tmp_path / "disk")
+    owned.add("2", "2016", tmp_path / "disk" / "Batman")
+
+    assert scan(tmp_path / "comics")["Batman"]["reconciled"]
+    assert comicvine.requests == []
+
+
+def test_a_series_of_the_library_is_known_among_the_results_of_metron(owned, tmp_path, monkeypatch):
+    put(tmp_path, "Batman (2016)", "Batman 001 (2016)")
+    put(tmp_path, "Batman", "Batman 002 (2016)", "Batman 001 (2016)")
+    owned.add("2", "2016", tmp_path / "Batman (2016)")
+    rows = [dict(series("metron-7", 1940, 715)), dict(series("metron-8", 2016, 170))]
+    monkeypatch.setattr(mb, "findComic", lambda *_args, **_kwargs: {"results": rows})
+
+    assert scan(tmp_path)["Batman"]["reconciled"]
+    assert owned.moves == []

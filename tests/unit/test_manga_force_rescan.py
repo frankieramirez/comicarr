@@ -14,6 +14,7 @@ from unittest.mock import MagicMock
 
 from sqlalchemy import create_engine, select
 
+from comicarr.app.core import db as comicarr_db
 from comicarr.app.core import runtime
 from comicarr.app.core.tables import comics, issues, manga_volumes, metadata
 from comicarr.app.manga.rescan import mark_parsed_files_downloaded
@@ -346,3 +347,79 @@ def test_force_rescan_reads_names_with_a_title_after_the_number(monkeypatch, tmp
         "14": "Downloaded",
     }
     assert comic["Have"] == 1
+
+
+def _seed_shared_folder(monkeypatch, tmp_path, folder_name):
+    """Two manga in one folder; chapter 2 of the second was imported there."""
+    engine = create_engine("sqlite:///:memory:")
+    metadata.create_all(engine)
+    monkeypatch.setattr("comicarr.app.core.db.get_engine", lambda: engine)
+    monkeypatch.setattr(runtime.current(), "config", _config(), raising=False)
+    folder = tmp_path / folder_name
+    folder.mkdir()
+    for number in (1, 2, 3):
+        (folder / ("Never Land c%03d.cbz" % number)).write_bytes(b"x")
+    series = [("md-a", "鬼滅の刃", "Kimetsu no Yaiba##Demon Slayer"), ("md-b", "約束", "Never Land")]
+    with engine.begin() as conn:
+        for comic_id, name, others in series:
+            conn.execute(
+                comics.insert().values(
+                    ComicID=comic_id,
+                    ComicName=name,
+                    ComicYear="2016",
+                    ComicLocation=str(folder),
+                    AlternateSearch=others,
+                    ContentType="manga",
+                    Status="Active",
+                )
+            )
+            for number in ("1", "2", "3"):
+                have = comic_id == "md-b" and number == "2"
+                conn.execute(
+                    issues.insert().values(
+                        IssueID="%s-ch%s" % (comic_id, number),
+                        ComicID=comic_id,
+                        Issue_Number=number,
+                        ChapterNumber=number,
+                        Status="Downloaded" if have else "Wanted",
+                        Location="Never Land c002.cbz" if have else None,
+                    )
+                )
+
+    def downloaded(comic_id):
+        stmt = select(issues.c.ChapterNumber).where(issues.c.ComicID == comic_id, issues.c.Status == "Downloaded")
+        with engine.connect() as conn:
+            return sorted(conn.execute(stmt).scalars())
+
+    return folder, downloaded
+
+
+def test_a_file_of_another_series_in_a_shared_nameless_folder_is_not_counted(monkeypatch, tmp_path):
+    folder, downloaded = _seed_shared_folder(monkeypatch, tmp_path, "(2016)")
+    (folder / "Never Land c001.cbz").rename(folder / "Demon Slayer c001.cbz")
+
+    folder_rescan.force_rescan("md-a")
+    folder_rescan.force_rescan("md-b")
+
+    assert downloaded("md-a") == ["1"]
+    assert downloaded("md-b") == ["2", "3"], "a series keeps finding its own files in the old folder"
+
+
+def test_a_nameless_file_belongs_to_the_series_that_imported_it(monkeypatch, tmp_path):
+    folder, downloaded = _seed_shared_folder(monkeypatch, tmp_path, "(2016)")
+    for path in folder.iterdir():
+        path.rename(folder / path.name.replace("Never Land", "Other"))
+    with comicarr_db.get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.Location.isnot(None)).values(Location="Other c002.cbz"))
+
+    folder_rescan.force_rescan("md-a")
+
+    assert downloaded("md-a") == ["1", "3"], "nobody has chapters 1 and 3 on record"
+
+
+def test_series_that_share_a_folder_with_a_name_are_read_as_before(monkeypatch, tmp_path):
+    _folder, downloaded = _seed_shared_folder(monkeypatch, tmp_path, "Shared")
+
+    folder_rescan.force_rescan("md-a")
+
+    assert downloaded("md-a") == ["1", "2", "3"]

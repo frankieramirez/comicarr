@@ -758,6 +758,10 @@ msgstr "{groupCount} · {fileCount} selected"
 msgid "{groups, plural, one {# group} other {# groups}}"
 msgstr "{groups, plural, one {# group} other {# groups}}"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "{guesses, plural, one {# of them is a guess. Check its year first.} other {# of them are guesses. Check their years first.}}"
+msgstr "{guesses, plural, one {# of them is a guess. Check its year first.} other {# of them are guesses. Check their years first.}}"
+
 #: src/components/dashboard/NeedsAttentionBand.tsx
 #: src/pages/AttentionPage.tsx
 msgid "{head} {skipped_for_cap} left for another go (max {cap} at a time)."
@@ -2701,6 +2705,10 @@ msgstr "Comic Vine API key must be 40 characters"
 msgid "Comic Vine API key required"
 msgstr "Comic Vine API key required"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine gave no details for this issue"
+msgstr "Comic Vine gave no details for this issue"
+
 #: src/components/settings/ApiTab.tsx
 msgid "Comic Vine Only"
 msgstr "Comic Vine Only"
@@ -2773,6 +2781,10 @@ msgstr "Comicarr drops each .nzb file here. Point your usenet client's watch fol
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "Comicarr drops each .torrent file here. Point your torrent client's watch folder at the same place, as Comicarr sees it."
 msgstr "Comicarr drops each .torrent file here. Point your torrent client's watch folder at the same place, as Comicarr sees it."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr found no working program to unpack RAR files"
+msgstr "Comicarr found no working program to unpack RAR files"
 
 #: src/components/layout/AppSidebar.tsx
 msgid "Comicarr home"
@@ -5947,6 +5959,10 @@ msgstr "More options in Needs you"
 msgid "More series actions"
 msgstr "More series actions"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "More than one folder is set to this series. Only one of them will be used."
+msgstr "More than one folder is set to this series. Only one of them will be used."
+
 #: src/components/activity/timeline/sentences.ts
 msgid "more than one issue matches this file"
 msgstr "more than one issue matches this file"
@@ -6334,6 +6350,10 @@ msgstr "No notes recorded for this release."
 #: src/components/layout/AppStatusBar.tsx
 msgid "No open work → Activity"
 msgstr "No open work → Activity"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "no pages were found in the file"
+msgstr "no pages were found in the file"
 
 #: src/components/import/ImportTable.tsx
 #: src/pages/ImportPage.tsx
@@ -7058,6 +7078,10 @@ msgstr "Paused for maintenance"
 #: src/lib/healthBand.ts
 msgid "Paused for maintenance: {reason}"
 msgstr "Paused for maintenance: {reason}"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "PDF and 7-Zip files can't hold tags"
+msgstr "PDF and 7-Zip files can't hold tags"
 
 #: src/lib/statusTone.ts
 msgid "Pending"
@@ -9366,8 +9390,8 @@ msgid "tables"
 msgstr "tables"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Tag imported files with ComicInfo.xml metadata"
-msgstr "Tag imported files with ComicInfo.xml metadata"
+msgid "Tag imported files with ComicInfo.xml metadata. Works only while Enable metadata tagging is on."
+msgstr "Tag imported files with ComicInfo.xml metadata. Works only while Enable metadata tagging is on."
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Tagged {label}"
@@ -10781,8 +10805,8 @@ msgid "Workers, schedules, and backlog"
 msgstr "Workers, schedules, and backlog"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Write ComicInfo.xml metadata to downloaded files"
-msgstr "Write ComicInfo.xml metadata to downloaded files"
+msgid "Write ComicInfo.xml metadata to downloaded files. A file that can't be tagged, such as a PDF or CB7, is imported without tags, and Activity says why."
+msgstr "Write ComicInfo.xml metadata to downloaded files. A file that can't be tagged, such as a PDF or CB7, is imported without tags, and Activity says why."
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Write metadata on import"

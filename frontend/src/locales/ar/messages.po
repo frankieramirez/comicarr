@@ -759,6 +759,10 @@ msgstr "{groupCount} · {fileCount} محددة"
 msgid "{groups, plural, one {# group} other {# groups}}"
 msgstr "{groups, plural, one {مجموعة واحدة} two {مجموعتان} few {# مجموعات} many {# مجموعة} other {# مجموعة}}"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "{guesses, plural, one {# of them is a guess. Check its year first.} other {# of them are guesses. Check their years first.}}"
+msgstr "{guesses, plural, zero {لا شيء منها تخمين.} one {واحدة منها تخمين. تحقق من سنتها أولًا.} two {اثنتان منها تخمين. تحقق من سنتيهما أولًا.} few {# منها تخمينات. تحقق من سنواتها أولًا.} many {# منها تخمينات. تحقق من سنواتها أولًا.} other {# منها تخمينات. تحقق من سنواتها أولًا.}}"
+
 #: src/components/dashboard/NeedsAttentionBand.tsx
 #: src/pages/AttentionPage.tsx
 msgid "{head} {skipped_for_cap} left for another go (max {cap} at a time)."
@@ -2702,6 +2706,10 @@ msgstr "يجب أن يتكون مفتاح Comic Vine API من 40 حرفًا"
 msgid "Comic Vine API key required"
 msgstr "مفتاح Comic Vine API مطلوب"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine gave no details for this issue"
+msgstr "لم يقدّم Comic Vine أي تفاصيل لهذا العدد"
+
 #: src/components/settings/ApiTab.tsx
 msgid "Comic Vine Only"
 msgstr "Comic Vine فقط"
@@ -2774,6 +2782,10 @@ msgstr "يضع Comicarr كل ملف ‎.nzb هنا. وجّه مجلد المرا
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "Comicarr drops each .torrent file here. Point your torrent client's watch folder at the same place, as Comicarr sees it."
 msgstr "يضع Comicarr كل ملف ‎.torrent هنا. وجّه مجلد المراقبة في عميل التورنت إلى المكان نفسه، كما يراه Comicarr."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr found no working program to unpack RAR files"
+msgstr "لم يجد Comicarr برنامجًا يعمل لفك ملفات RAR"
 
 #: src/components/layout/AppSidebar.tsx
 msgid "Comicarr home"
@@ -5948,6 +5960,10 @@ msgstr "المزيد من الخيارات في «بانتظارك»"
 msgid "More series actions"
 msgstr "المزيد من إجراءات السلسلة"
 
+#: src/components/import/LibraryScanResults.tsx
+msgid "More than one folder is set to this series. Only one of them will be used."
+msgstr "أكثر من مجلد محدد لهذه السلسلة. سيُستخدم واحد منها فقط."
+
 #: src/components/activity/timeline/sentences.ts
 msgid "more than one issue matches this file"
 msgstr "أكثر من عدد يطابق هذا الملف"
@@ -6335,6 +6351,10 @@ msgstr "لم تُسجَّل ملاحظات لهذا الإصدار."
 #: src/components/layout/AppStatusBar.tsx
 msgid "No open work → Activity"
 msgstr "لا عمل مفتوح ← النشاط"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "no pages were found in the file"
+msgstr "لم يُعثر على صفحات في الملف"
 
 #: src/components/import/ImportTable.tsx
 #: src/pages/ImportPage.tsx
@@ -7059,6 +7079,10 @@ msgstr "متوقف مؤقتًا للصيانة"
 #: src/lib/healthBand.ts
 msgid "Paused for maintenance: {reason}"
 msgstr "متوقف مؤقتًا للصيانة: {reason}"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "PDF and 7-Zip files can't hold tags"
+msgstr "لا يمكن لملفات PDF و7-Zip أن تحمل وسومًا"
 
 #: src/lib/statusTone.ts
 msgid "Pending"
@@ -9367,8 +9391,8 @@ msgid "tables"
 msgstr "الجداول"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Tag imported files with ComicInfo.xml metadata"
-msgstr "وسم الملفات المستوردة ببيانات ComicInfo.xml الوصفية"
+msgid "Tag imported files with ComicInfo.xml metadata. Works only while Enable metadata tagging is on."
+msgstr "وسم الملفات المستوردة ببيانات ComicInfo.xml الوصفية. لا يعمل إلا عندما يكون خيار «تفعيل وسم البيانات الوصفية» مفعّلًا."
 
 #: src/components/activity/timeline/sentences.ts
 msgid "Tagged {label}"
@@ -10782,8 +10806,8 @@ msgid "Workers, schedules, and backlog"
 msgstr "العمّال والجداول والمتأخرات"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Write ComicInfo.xml metadata to downloaded files"
-msgstr "كتابة بيانات ComicInfo.xml الوصفية في الملفات المُنزَّلة"
+msgid "Write ComicInfo.xml metadata to downloaded files. A file that can't be tagged, such as a PDF or CB7, is imported without tags, and Activity says why."
+msgstr "كتابة بيانات ComicInfo.xml الوصفية في الملفات المُنزَّلة. الملف الذي لا يمكن وسمه، مثل PDF أو CB7، يُستورد دون وسوم، ويوضّح قسم «النشاط» السبب."
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Write metadata on import"

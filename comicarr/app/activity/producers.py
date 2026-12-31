@@ -374,8 +374,12 @@ def emit_tag_activity(
     reason_code=None,
     reason_detail=None,
     subject_level="issue",
+    label=None,
 ):
-    """Metatagger narrative — always ``tag.*``, never ``refresh`` (#430 §3.1)."""
+    """Metatagger narrative — always ``tag.*``, never ``refresh`` (#430 §3.1).
+
+    ``label`` names an issue the library does not know, such as a one-off.
+    """
     if subject_level == "series":
         if comicid in (None, ""):
             return None
@@ -401,7 +405,7 @@ def emit_tag_activity(
                 status,
                 "issue",
                 str(issueid),
-                str(issueid),
+                label or str(issueid),
                 reason_code=reason_code,
                 reason_detail=reason_detail,
                 parent_series_id=str(comicid) if comicid not in (None, "") else None,

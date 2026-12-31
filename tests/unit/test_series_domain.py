@@ -833,6 +833,7 @@ def test_update_content_kind_leaves_location_when_manga_dest_missing(monkeypatch
         ("Berserk", "Berserk"),
         ("Batman: The Dark Knight", "Batman The Dark Knight"),
         ("Solo Leveling", "Solo Leveling"),
+        ("鬼滅の刃", "鬼滅の刃"),
     ],
 )
 def test_manga_series_location_uses_filesafe_name(name, expected_folder):

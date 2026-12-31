@@ -481,6 +481,8 @@ def resume_comic(comic_id, *, conn=None):
 
 # What each series was before an add or refresh made it Loading. Two of them can run at once.
 _before_loading = {}
+# The paused series that are being refreshed.
+_paused_refreshes = set()
 
 
 def status_before_loading(comic_id, stored):
@@ -493,6 +495,22 @@ def status_before_loading(comic_id, stored):
     elif stored is None:
         _before_loading.pop(str(comic_id), None)
     return _before_loading.get(str(comic_id), "Loading")
+
+
+def begin_loading(comic_id, stored, values=None):
+    """Show a series as Loading, with ``values`` for a new one. ``stored`` is its status now.
+
+    A paused series stays Paused: if Comicarr was killed now, nothing would know that it was.
+    """
+    if stored == "Paused":
+        _paused_refreshes.add(str(comic_id))
+    else:
+        db.upsert("comics", {"Status": "Loading", **(values or {})}, {"ComicID": comic_id})
+
+
+def is_refreshing(comic_id, stored):
+    """Whether an add or refresh of the series runs. ``stored`` is its status now."""
+    return stored == "Loading" or str(comic_id) in _paused_refreshes
 
 
 def end_loading(comic_id):
@@ -509,6 +527,7 @@ def end_loading(comic_id):
         )
         status = conn.execute(select(t_comics.c.Status).where(t_comics.c.ComicID == comic_id)).scalar()
     _before_loading.pop(str(comic_id), None)
+    _paused_refreshes.discard(str(comic_id))
     return status
 
 

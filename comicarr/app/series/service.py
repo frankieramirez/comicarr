@@ -35,7 +35,7 @@ from comicarr.app.acquisition.policy import (
 from comicarr.app.common import series_kind
 from comicarr.app.common.filesystem import is_path_within_allowed_dirs
 from comicarr.app.common.library_roots import is_strict_library_descendant, library_scan_dir
-from comicarr.app.common.strings import filesafe
+from comicarr.app.common.strings import filesafe, foldersafe
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues, storyarcs, weekly
 from comicarr.app.core.workers import start_background_thread
@@ -594,8 +594,8 @@ def _manga_destination():
 
 
 def manga_series_location(series_name, manga_dest):
-    """Return ``<manga_dest>/<filesafe(series_name)>``, or None if either is missing."""
-    folder = filesafe(series_name) if series_name else ""
+    """Return ``<manga_dest>/<foldersafe(series_name)>``, or None if either is missing."""
+    folder = foldersafe(series_name) if series_name else ""
     folder = str(folder).strip() if folder else ""
     dest = _series_text(manga_dest)
     if not dest or not folder:
