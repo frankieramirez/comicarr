@@ -1940,6 +1940,10 @@ def verification(verified_matches, is_info):
                 except NameError:
                     logger.fdebug("Did not find issueid_info")
 
+                pack_ids = [str(isid["issueid"]) for isid in issinfo["issues"]]
+                unasked = set()
+                if is_info["smode"] == "want" and str(is_info["IssueID"]) in pack_ids:
+                    unasked = snatch_record.not_wanted(pack_ids) - {str(is_info["IssueID"])}
                 for isid in issinfo["issues"]:
                     snatch_record.nzblog(
                         isid["issueid"],
@@ -1951,6 +1955,9 @@ def verification(verified_matches, is_info):
                         prov=is_info["nzbprov"],
                         oneoff=is_info["oneoff"],
                     )
+                    if str(isid["issueid"]) in unasked:
+                        # It comes along. If it does not, it is not Wanted either.
+                        continue
                     snatch_record.foundsearch(
                         is_info["ComicID"],
                         isid["issueid"],
@@ -3401,6 +3408,14 @@ def searcher(
     # Interactive Search may still take it: that is somebody's own choice.
     if not comicinfo[0].get("manual_grab") and grabs.was_stopped(journal_issueid, tmpprov, nzbid, nzbname):
         logger.info("[%s] Skipping %s: its download was stopped under Activity." % (tmpprov, nzbname))
+        return "downloadchk-fail"
+
+    if (
+        comicinfo[0]["pack"] is True
+        and not comicinfo[0].get("manual_grab")
+        and grabs.pack_rests(journal_issueid, tmpprov, nzbid, nzbname, comicinfo[0].get("pack_numbers"))
+    ):
+        logger.info("[%s] Skipping %s: this pack failed, was stopped or lacks issues." % (tmpprov, nzbname))
         return "downloadchk-fail"
 
     if (

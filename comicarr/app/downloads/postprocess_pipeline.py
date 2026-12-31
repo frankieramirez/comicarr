@@ -3288,7 +3288,7 @@ def dispatch_library_matches(run: PostProcessRun, deps: PostProcessItemDeps, man
 
         logger.fdebug("%s %s" % (module, global_line))
 
-        return run.finish("stop")
+        return run.finish("stop", failed_files=run.failed_files)
 
 
 def _grabbag_dir():

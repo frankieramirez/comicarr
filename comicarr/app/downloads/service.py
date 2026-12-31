@@ -969,22 +969,16 @@ def duplicate_filecheck(filename, ComicID=None, IssueID=None, StoryArcID=None, r
 
 
 def reverse_the_pack_snatch(pack_id, comicid, provider="DDL"):
-    from sqlalchemy import update
-
     from comicarr.app.downloads import grabs
 
     logger.info(
         "[REVERSE UNO] Reversal of issues marked as Snatched via pack download reversing due to invalid link retrieval.."
     )
-    reverselist = {
+    claimed = {
         issueid for issueid, packid in dict(runtime.current().pack_issueids_dont_queue).items() if pack_id == packid
     }
     # The claims are only in memory. The download history still has the pack's issues after a restart (#1895).
-    reverselist.update(grabs.issues_of_release(pack_id, provider, comicid))
-    # Only what is still Snatched: the issue that was searched for is Wanted again, others may be Downloaded by now.
-    still_snatched = issues.c.IssueID.in_(reverselist) & (issues.c.Status == "Snatched")
-    with db.get_engine().begin() as conn:
-        reversed_count = conn.execute(update(issues).where(still_snatched).values(Status="Skipped")).rowcount
+    reversed_count = grabs.want_again(grabs.issues_of_release(pack_id, provider, comicid, claimed))
     if reversed_count:
         logger.info("[REVERSE UNO] Reversal completed for %s issues" % reversed_count)
         try:
