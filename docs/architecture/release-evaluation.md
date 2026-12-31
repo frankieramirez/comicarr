@@ -104,6 +104,13 @@ of a pack that is already queued for download. Moving claims to
 handoff, changing duplicate scope, freezing a configuration snapshot, or changing
 matching rules would be separate behavior changes.
 
+The eBook of a comic ("...HYBRID.COMIC.eBook-GRP", `_release_title.is_comic_ebook`)
+waits like a torrent without seeders, because it is mostly a PDF. While
+`IGNORE_SEARCH_WORDS` is the default list, its "ebook" refuses neither that nor words
+like "Sourcebook": it is there for novels. In a list that somebody changed, it refuses
+every title with these letters. A feed entry is still refused, so that the search can
+first look for another copy.
+
 A pack of single issues whose years belong to another run is rejected as
 `rejected.year_mismatch` and registers no claims. A pack that also lacks the wanted
 issue is rejected as `rejected.pack_issue_absent`, as before.

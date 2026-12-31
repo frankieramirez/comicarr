@@ -57,6 +57,13 @@ _VIDEO = re.compile(
     re.IGNORECASE,
 )
 
+# How groups on Usenet close the name of a comic: "HYBRID.COMIC.eBook-GRP". A novel says neither
+# "comic" nor "manga" there, or names a format that holds text.
+_COMIC_EBOOK = re.compile(
+    r"(?<![^\W_])(?:comics?|manga)[\s._-]+(?:(?:digital|retail|hybrid)[\s._-]+)*ebook(?![^\W_])", re.IGNORECASE
+)
+_NOVEL = re.compile(r"(?<![^\W_])(?:epub|mobi|azw3?|novels?)(?![^\W_])", re.IGNORECASE)
+
 # What is left of "&amp;" when an indexer drops the "&" or escapes it twice.
 _LOST_AMPERSAND = re.compile(r"(?<!\w)&?amp;", re.IGNORECASE)
 
@@ -140,6 +147,16 @@ def normalize_title(title, series_name, series_year=None):
     series, number, year = numbered.groups()
     plain = "%s %s" % (series, number) + (" (%s)" % year if year else "")
     return plain + title[numbered.end() :]
+
+
+def is_comic_ebook(title):
+    """Tell whether ``title`` calls itself the eBook of a comic, not of a novel."""
+    return bool(_COMIC_EBOOK.search(title)) and not _NOVEL.search(title)
+
+
+def says_ebook(title):
+    """Tell whether ``title`` has the word "eBook". The "ebook" of "Sourcebook" and "The Notebook" is not it."""
+    return re.search(r"(?<![^\W_])ebook", title, re.IGNORECASE) is not None
 
 
 def bracketed_year(title):

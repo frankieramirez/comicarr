@@ -658,7 +658,8 @@ def match_folder(
     if matches.library or matches.arc_only or matches.volumes or matches.contradicted:
         return matches
     try:
-        comic = release_evidence.only_comic(nzb_name, nzb_folder, release, request["extensions"])
+        job = release_evidence.name_of_job(nzb_folder, release)
+        comic = release_evidence.only_comic(nzb_name, nzb_folder, job, request["extensions"])
         series = db.select_one(select(comics).where(comics.c.ComicID == matches.comic_id))
         if comic is None or series is None or not release_evidence.nothing_against(comic, release, series):
             return matches

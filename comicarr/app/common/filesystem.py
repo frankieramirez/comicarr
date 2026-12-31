@@ -26,13 +26,18 @@ def torrent_copy_folder(torrent_hash):
     return "%s.copy" % os.fsdecode(torrent_hash).lower()
 
 
+def is_torrent_copy(name):
+    """Whether ``name`` is that of the folder with the copy of one torrent."""
+    return _TORRENT_COPY_FOLDER.fullmatch(name) is not None
+
+
 def without_torrent_copies(dirnames):
     """Leave out the copy folders of one-file torrents from a walk's subfolders.
 
     Each copy belongs to its own torrent's import, which gets that folder as
     the one to walk. A walk of the folder above it must not pick up the copy.
     """
-    return [name for name in dirnames if not _TORRENT_COPY_FOLDER.fullmatch(name)]
+    return [name for name in dirnames if not is_torrent_copy(name)]
 
 
 def is_path_within_allowed_dirs(path, allowed_dirs, *, strict=False):

@@ -28,6 +28,7 @@ from wsgiref.handlers import format_date_time
 from comicarr.app.common import configured as configured
 from comicarr.app.common import numbers as common_numbers
 from comicarr.app.common import series_kind
+from comicarr.app.config.registry import DEFAULT_IGNORED_SEARCH_WORDS
 from comicarr.app.core import logger, runtime
 from comicarr.app.library import filechecker
 from comicarr.app.manga import manga_parser
@@ -185,7 +186,7 @@ _NAME_KEYS = ("series_name", "series_name_decoded", "alt_series")
 # Many Usenet servers keep their posts longer than this, but not all of them do.
 _OLD_POST_DAYS = 3500
 # How much a release that comes last can be hoped for. The lowest comes first.
-_MAY_BE_OLD, _OTHER_LANGUAGE, _HARDLY = 2, 4, 8
+_COMIC_EBOOK, _MAY_BE_OLD, _OTHER_LANGUAGE, _HARDLY = 1, 2, 4, 8
 
 
 def _comes_last(match, info):
@@ -225,6 +226,17 @@ def _same_release(left, right):
         and left.candidate["title"] == right.candidate["title"]
         and left.reconstruction_hint.get(identity) == right.reconstruction_hint.get(identity)
     )
+
+
+def _means_a_novel(title, from_feed):
+    """Whether the ignored word "ebook" refuses ``title``. It does wherever somebody chose the words.
+
+    Nobody chose the default list, and it keeps novels out. A comic in a feed is
+    left to the search, which first looks for a copy that is not an eBook.
+    """
+    if list(runtime.current().config.IGNORE_SEARCH_WORDS) != list(DEFAULT_IGNORED_SEARCH_WORDS):
+        return True
+    return _release_title.says_ebook(title) and (from_feed or not _release_title.is_comic_ebook(title))
 
 
 def _add_once(listed, outcomes):
@@ -281,11 +293,18 @@ class EvaluationSession:
     def without_unshared(self, matches, is_info):
         """``matches`` but for what comes last, kept for ``take_unshared``.
 
-        That is a torrent without seeders, a post that may be very old, and a release in another language.
+        That is a torrent without seeders, a post that may be very old, a release in
+        another language, and the eBook of a comic, mostly a PDF.
         """
         info = is_info or {}
         late = [
-            (match, _comes_last(match, info) + _OTHER_LANGUAGE * _in_another_language(match, info)) for match in matches
+            (
+                match,
+                _comes_last(match, info)
+                + _OTHER_LANGUAGE * _in_another_language(match, info)
+                + _COMIC_EBOOK * _release_title.is_comic_ebook(match.candidate["title"]),
+            )
+            for match in matches
         ]
         # The next spelling of the query finds the same releases again.
         known = [match for _late, answer, _info in self._unshared for match in answer]
@@ -611,6 +630,8 @@ class EvaluationSession:
         for x in runtime.current().config.IGNORE_SEARCH_WORDS:
             if x.lower() in ComicTitle.lower():
                 ignored.append(x)
+        if ignored == ["ebook"] and not _means_a_novel(ComicTitle, from_feed=RSS == "yes"):
+            ignored = []
 
         if ignored:
             logger.fdebug(
