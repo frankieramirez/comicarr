@@ -4449,6 +4449,10 @@ msgstr "Forcer la recherche"
 msgid "Format"
 msgstr "Format"
 
+#: src/lib/wantedAnnotation.ts
+msgid "found · download limit reached"
+msgstr "trouvé · limite de téléchargement atteinte"
+
 #: src/components/import/LibraryScanSection.tsx
 msgid "found <0>{found}</0> · matched <1>{matched}</1>"
 msgstr "trouvées <0>{found}</0> · associées <1>{matched}</1>"
@@ -9531,6 +9535,10 @@ msgstr "le téléchargement a échoué, Comicarr cherche donc une autre copie"
 #: src/components/activity/timeline/attentionStage.ts
 msgid "The download folder is gone or outside your download folders. Search again, or use Import manually to choose another folder."
 msgstr "Le dossier de téléchargement n’existe plus ou se trouve hors de vos dossiers de téléchargement. Relancez la recherche ou utilisez « Importer manuellement » pour choisir un autre dossier."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the download limit of this indexer is reached, so Comicarr tries again later"
+msgstr "la limite de téléchargement de l’indexeur est atteinte, Comicarr réessaiera donc plus tard"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "the downloaded file failed its integrity check"

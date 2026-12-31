@@ -447,6 +447,25 @@ def emit_search_cancelled(entity_type, entity_id, *, label=None, reason_code="ca
     )
 
 
+def emit_grab_failed(issueid, provider, *, reason_code, reason_detail=None):
+    """Narrate a release that a search found but could not take: ``grab.failed`` @ issue|annual."""
+    subject = _issue_subject(issueid)
+    if subject is None:
+        return None
+    subject_type, subject_id, subject_label, parent_series_id = subject
+    return record_activity(
+        "grab",
+        "failed",
+        subject_type,
+        subject_id,
+        subject_label,
+        reason_code=reason_code,
+        reason_detail=reason_detail,
+        provider=provider,
+        parent_series_id=parent_series_id,
+    )
+
+
 def emit_grab_cancelled_series(comicid, *, reason_code="pack_reversed", count=None):
     """Pack-reversal producer — ``grab.cancelled`` @ series (#430)."""
     if comicid in (None, ""):
@@ -471,6 +490,7 @@ __all__ = [
     "emit_arc_activity",
     "emit_for_journal_stage",
     "emit_grab_cancelled_series",
+    "emit_grab_failed",
     "emit_search_cancelled",
     "emit_run_completion",
     "emit_run_started",

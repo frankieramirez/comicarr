@@ -83,8 +83,8 @@ from comicarr.app.manga import manga_parser
 from comicarr.app.manga import volumes as manga_volumes
 from comicarr.app.notifications import service as notifiers
 from comicarr.app.search import diagnostics as search_diagnostics
+from comicarr.app.search import download_limits, fast_start, progress, prowlarr
 from comicarr.app.search import failures as search_failures
-from comicarr.app.search import fast_start, progress, prowlarr
 from comicarr.app.search import rss_feeds as rsscheck
 from comicarr.app.search import service as search_service
 from comicarr.app.search.backlog import (
@@ -150,8 +150,8 @@ def _indexer_cooling_down(key, provider):
     return True
 
 
-def _cool_down_indexer(key, provider, retry_after, cause="HTTP 429"):
-    seconds = 60
+def _retry_after_seconds(retry_after):
+    """The seconds that a Retry-After header asks for, or None when there is no usable one."""
     value = str(retry_after or "").strip()
     try:
         if value.isdigit():
@@ -161,9 +161,17 @@ def _cool_down_indexer(key, provider, retry_after, cause="HTTP 429"):
             if retry_at.tzinfo is None:
                 retry_at = retry_at.replace(tzinfo=datetime.timezone.utc)
             seconds = max(0, retry_at.timestamp() - time.time())
-        if not math.isfinite(seconds):
-            seconds = 60
+        else:
+            return None
     except (ValueError, TypeError, OverflowError):
+        return None
+    return seconds if math.isfinite(seconds) else None
+
+
+def _cool_down_indexer(key, provider, retry_after, cause="HTTP 429"):
+    value = str(retry_after or "").strip()
+    seconds = _retry_after_seconds(value)
+    if seconds is None:
         seconds = 60
     with _indexer_cooldown_lock:
         _indexer_cooldowns[key] = max(_indexer_cooldowns.get(key, 0), time.monotonic() + seconds)
@@ -610,6 +618,7 @@ def _search_init(
     providers_tried = []
     provider_answered = provider_failed = False
     rate_limited = False
+    download_limited = False
     search_modes_used = []
     names_tried = []
 
@@ -894,6 +903,7 @@ def _search_init(
                         scarios["unaltered_ComicName"] = xx["unaltered_ComicName"]
                         findit = search_the_matrix(scarios)
                         logger.fdebug("findit: %s" % (findit,))
+                        download_limited |= findit.pop("download_limited", False)
                         if searchmode == "api":
                             # The rss pass reads stored entries, so it asks no provider.
                             if findit.pop("rate_limited", False):
@@ -1003,6 +1013,7 @@ def _search_init(
             if info["foundc"]["status"] is True:
                 findit, unshared_from = info["foundc"], info["nzbprov"]
                 break
+            download_limited |= info["foundc"].get("download_limited", False)
 
     if findit["status"] is True:
         if runtime.current().config.SNATCHED_HAVETOTAL and any([oneoff is False, IssueID is not None]):
@@ -1025,6 +1036,8 @@ def _search_init(
     else:
         if provider_failed and not provider_answered:
             findit["reason"] = NO_ANSWER_REASON
+        if download_limited:
+            findit["download_limited"] = True
         logger.fdebug("findit: %s" % findit)
         not_searched = rate_limited and not provider_answered
         if not_searched:
@@ -1905,6 +1918,11 @@ def verification(verified_matches, is_info):
                     dead_links += 1
                     if dead_links == _DEAD_LINKS:
                         return is_info
+                    continue
+                elif searchresult == "limit-fail":
+                    # The next release can come from another indexer behind the same Prowlarr.
+                    is_info["foundc"]["status"] = False
+                    is_info["foundc"]["download_limited"] = True
                     continue
                 elif any(
                     [
@@ -3543,8 +3561,23 @@ def searcher(
             except Exception:
                 logger.warn("Unable to disable https warnings. Expect some spam if using https nzb providers.")
 
+        by_hand = bool(comicinfo[0].get("manual_grab"))
+        rest = download_limits.resting(down_url)
+        if rest and not by_hand:
+            logger.info(
+                "[%s] Skipping %s for now: the indexer accepts no download for %s more minutes."
+                % (tmpprov, nzbname, math.ceil(rest / 60))
+            )
+            return "limit-fail"
+
         try:
-            r = get_http_session().get(down_url, params=payload, verify=verify, headers=headers, timeout=30)
+            r = download_limits.download(
+                down_url,
+                lambda: get_http_session(indexer=True).get(
+                    down_url, params=payload, verify=verify, headers=headers, timeout=30
+                ),
+                lambda answer: _retry_after_seconds(answer.headers.get("Retry-After")),
+            )
 
         except requests.exceptions.Timeout:
             logger.warn("Timeout fetching data from %s" % tmpprov)
@@ -3554,6 +3587,19 @@ def searcher(
             return "sab-fail"
 
         logger.fdebug("Status code returned: %s" % r.status_code)
+        if r.status_code == 429:
+            minutes = math.ceil(download_limits.resting(down_url) / 60)
+            logger.warn(
+                "[%s] The indexer refuses the download of %s: its download limit is reached. Not asking it for a"
+                " download for %s minutes." % (tmpprov, nzbname, minutes)
+            )
+            if not by_hand and download_limits.tell_once_a_day(down_url):
+                from comicarr.app.activity import producers
+
+                producers.emit_grab_failed(
+                    IssueID, tmpprov, reason_code="download_limit_reached", reason_detail="HTTP 429"
+                )
+            return "limit-fail"
         try:
             filen = r.headers["x-dnzb-name"]
         except KeyError:

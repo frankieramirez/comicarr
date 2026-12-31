@@ -282,7 +282,7 @@ def test_the_journal_knows_which_grab_a_person_picked(sab, tmp_path, monkeypatch
     answer = SimpleNamespace(
         status_code=200, headers={"x-dnzb-name": pipeline.RELEASE}, iter_content=lambda chunk_size: [body]
     )
-    monkeypatch.setattr(engine, "get_http_session", lambda: SimpleNamespace(get=lambda *_args, **_kwargs: answer))
+    monkeypatch.setattr(engine, "get_http_session", lambda **_: SimpleNamespace(get=lambda *_args, **_kwargs: answer))
     for name, value in {"CACHE_DIR": str(tmp_path / "cache"), "ENABLE_DDL": False, "ENFORCE_PERMS": False}.items():
         monkeypatch.setattr(runtime.current().config, name, value)
     monkeypatch.setattr(runtime.current(), "user_agent", "test", raising=False)

@@ -4449,6 +4449,10 @@ msgstr "强制搜索"
 msgid "Format"
 msgstr "格式"
 
+#: src/lib/wantedAnnotation.ts
+msgid "found · download limit reached"
+msgstr "已找到 · 已达下载上限"
+
 #: src/components/import/LibraryScanSection.tsx
 msgid "found <0>{found}</0> · matched <1>{matched}</1>"
 msgstr "找到 <0>{found}</0> · 匹配 <1>{matched}</1>"
@@ -9531,6 +9535,10 @@ msgstr "下载失败，Comicarr 正在搜索其他副本"
 #: src/components/activity/timeline/attentionStage.ts
 msgid "The download folder is gone or outside your download folders. Search again, or use Import manually to choose another folder."
 msgstr "下载文件夹已不存在，或不在你的下载文件夹范围内。请再次搜索，或使用“手动导入”选择其他文件夹。"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the download limit of this indexer is reached, so Comicarr tries again later"
+msgstr "索引器的下载次数已达上限，Comicarr 稍后会重试"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "the downloaded file failed its integrity check"

@@ -62,6 +62,10 @@ export function formatWantedAcquisitionAnnotation(
     });
   }
   if (state === "blocked") {
+    // REASON in comicarr/app/search/download_limits.py: found, but not sent yet.
+    if (acquisition.reason === "download_limit_reached") {
+      return t`found · download limit reached`;
+    }
     return t`blocked`;
   }
   if (state === "cancelled") {
