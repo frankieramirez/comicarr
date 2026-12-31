@@ -200,3 +200,43 @@ for (const viewport of [
     });
   }
 }
+
+for (const viewport of [
+  { width: 375, height: 553 },
+  { width: 844, height: 340 },
+]) {
+  test(`Activity timeline can be read at ${viewport.width}x${viewport.height} while something needs you`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await mockTallPages(page);
+    await page.route("**/api/activity/timeline?*", (route) =>
+      route.fulfill({
+        json: {
+          results: Array.from({ length: 30 }, (_, index) => ({
+            event_id: 30 - index,
+            created_at: `2026-07-10 12:${59 - index}:00`,
+            activity: "import",
+            status: "succeeded",
+            subject_type: "issue",
+            subject_id: `iss-${index}`,
+            subject_label: `Saga #${index}`,
+          })),
+          total: 30,
+          limit: 100,
+          offset: 0,
+          has_more: false,
+        },
+      }),
+    );
+    await page.goto("/activity");
+    await expect(
+      page.getByRole("region", { name: "Needs attention" }),
+    ).toBeVisible();
+
+    // The wheel, not scrollIntoView: that also scrolls what a person cannot.
+    await page.mouse.move(viewport.width / 2, viewport.height / 2);
+    await page.mouse.wheel(0, 700);
+    await expect(page.getByText("Imported Saga #12")).toBeInViewport();
+  });
+}
