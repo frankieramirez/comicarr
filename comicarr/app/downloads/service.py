@@ -405,6 +405,12 @@ def put_away_waiting_ddl():
         logger.info("[DOWNLOADS-DDL] Direct downloads are off. %d waiting download(s) put away." % count)
 
 
+DIRECT_DOWNLOADS_OFF = {
+    "error": "Direct downloads are off. Turn them on in Settings to try this download again.",
+    "code": "direct_downloads_off",
+}
+
+
 def requeue_ddl_item(item_id):
     """Requeue a failed DDL download."""
     try:
@@ -433,11 +439,7 @@ def requeue_ddl_item(item_id):
         }
     if getattr(runtime.current().config, "ENABLE_DDL", None) is False:
         # The worker would put it away and want its issues again instead.
-        return {
-            "success": False,
-            "error": "Direct downloads are off. Turn them on in Settings to try this download again.",
-            "code": "direct_downloads_off",
-        }
+        return {"success": False, **DIRECT_DOWNLOADS_OFF}
 
     try:
         command = DDLCommand.from_mapping(item)
