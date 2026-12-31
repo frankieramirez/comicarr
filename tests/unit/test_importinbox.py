@@ -30,6 +30,7 @@ def _mock_globals():
         patch("comicarr.app.imports.importinbox.db") as mock_db,
         patch("comicarr.app.imports.queries.get_issue_id", return_value="issue-1") as get_issue_id,
         patch("comicarr.app.imports.queries.get_import_rows", return_value=[]),
+        patch("comicarr.app.imports.queries.issue_years", return_value=set()),
     ):
         yield {"config": mock_config, "logger": mock_log, "db": mock_db, "get_issue_id": get_issue_id}
 
@@ -1010,3 +1011,112 @@ def test_a_word_more_is_told_from_a_spelling(first, second, expected):
 
     assert differs_by_a_word(first, second) is expected
     assert differs_by_a_word(second, first) is expected
+
+
+class TestIssueYears:
+    """A file name usually carries the year of the issue, not the year the series started."""
+
+    RUNS = [
+        {"ComicID": "old", "ComicName": "Batman", "ComicYear": "2011"},
+        {"ComicID": "new", "ComicName": "Batman", "ComicYear": "2016"},
+    ]
+    YEARS = {
+        ("old", "1"): {"2011"},
+        ("old", "50"): {"2016"},
+        ("new", "1"): {"2016"},
+        ("new", "2"): {"2016", "2017"},
+        ("new", "50"): {"2018"},
+        ("new", "51"): {"2018"},
+        ("new", "90"): None,
+    }
+
+    def _match(self, importinbox, group, names, series=None, key="file:1"):
+        """The files that were imported, by series."""
+        files = ["/import/%s.cbz" % name for name in names]
+        with (
+            patch("comicarr.app.imports.queries.issue_years", lambda cid, n: self.YEARS.get((cid, n), set())),
+            patch("comicarr.app.imports.folder_memory.recall", return_value=None),
+            patch("comicarr.app.imports.finalization.finalize_manual_match") as finalize,
+        ):
+            result = importinbox._match_group(key, {"group_name": group, "files": files}, series or self.RUNS)
+        assert sum(result.values()) == len(files)
+        if not finalize.called:
+            return None
+        by_id = {importinbox._filepath_to_impid(path): name for path, name in zip(files, names)}
+        return finalize.call_args.args[2], [by_id[imp_id] for imp_id in finalize.call_args.args[1]]
+
+    @pytest.mark.parametrize(
+        "name, series",
+        [
+            ("Batman 050 (2018)", "new"),
+            ("Batman #51 (2018) (Digital) (Group)", "new"),
+            # The new run started that year, but its issue 50 came two years later.
+            ("Batman 050 (2016)", "old"),
+        ],
+    )
+    def test_a_file_goes_to_the_series_with_that_issue_in_that_year(self, importinbox, name, series):
+        assert self._match(importinbox, "Batman", [name]) == (series, [name])
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "Batman 050 (2023)",  # a run the library does not have
+            "Batman 052 (2018)",  # no such issue
+            "Batman 090 (2018)",  # an issue without a date
+            "Batman 050 (2018) (2023)",
+            "Batman v50 (2018)",
+            "Batman 050 (2018) (TPB)",
+            "Batman 050 (2018) (Trade Paperback)",
+            "Batman 050 (2018) (Annual)",
+        ],
+    )
+    def test_any_other_file_waits_for_a_pick(self, importinbox, name):
+        assert self._match(importinbox, "Batman", [name]) is None
+
+    def test_an_annual_does_not_go_to_the_main_series(self, importinbox):
+        assert self._match(importinbox, "Batman Annual", ["Batman Annual 050 (2018)"]) is None
+
+    def test_two_runs_with_the_issue_in_one_year_wait_for_a_pick(self, importinbox):
+        twin = {"ComicID": "twin", "ComicName": "Batman", "ComicYear": "2017"}
+        with patch.dict(self.YEARS, {("twin", "50"): {"2018"}}):
+            assert self._match(importinbox, "Batman", ["Batman 050 (2018)"], [*self.RUNS, twin]) is None
+
+    def test_a_run_whose_issue_has_no_date_could_be_the_one(self, importinbox):
+        twin = {"ComicID": "twin", "ComicName": "Batman", "ComicYear": "2017"}
+        with patch.dict(self.YEARS, {("twin", "50"): None}):
+            assert self._match(importinbox, "Batman", ["Batman 050 (2018)"], [*self.RUNS, twin]) is None
+
+    @pytest.mark.parametrize("kind", [{"ComicID": "md-1"}, {"ComicID": "9", "ContentType": "manga"}])
+    def test_a_manga_of_that_title_leaves_it_to_the_person(self, importinbox, kind):
+        manga = {"ComicName": "Batman", "ComicYear": "1966", **kind}
+        assert self._match(importinbox, "Batman", ["Batman 050 (2018)"], [*self.RUNS, manga]) is None
+
+    def test_a_folder_with_the_start_year_keeps_back_only_what_does_not_fit(self, importinbox, _mock_globals):
+        fits = ["Batman 001", "Batman 002 (2017)", "Batman 050 (2018)"]
+        others = ["Batman 090 (2018)", "Batman 099 (2025)", "Batman Annual 001 (2017)", "Batman v01 (2016)"]
+        assert self._match(importinbox, "Batman (2016)", fits + others, key="folder:1") == ("new", fits)
+        waiting = [
+            call.args[1]
+            for call in _mock_globals["db"].upsert.call_args_list
+            if call.args[1].get("MatchSource") == "inbox"
+        ]
+        assert [(row["SuggestedComicID"], row["MatchConfidence"]) for row in waiting] == [("new", 0)] * 4
+
+    @pytest.mark.parametrize(
+        "folder, names",
+        [
+            ("Batman (2018)", ["Batman 050 (2018)"]),
+            ("Batman (2011)", ["Batman 050 (2018)"]),
+            ("Batman (2016)", ["Batman 050 (2018)", "Batman 051 (2023)"]),
+            ("Batman", ["Batman 050 (2018)", "Batman 051 (2023)"]),
+            ("Batman", ["Batman 050 (2016)", "Batman 050 (2018)"]),
+            ("Batman", ["Batman 001", "Batman 050 (2018)"]),
+        ],
+    )
+    def test_a_folder_that_could_be_another_run_waits_for_a_pick(self, importinbox, folder, names):
+        assert self._match(importinbox, folder, names, key="folder:1") is None
+
+    def test_with_automatic_import_off_nothing_changes(self, importinbox, _mock_globals):
+        _mock_globals["config"].AUTO_IMPORT_ENABLED = False
+        assert self._match(importinbox, "Batman", ["Batman 050 (2018)"]) is None
+        assert _mock_globals["db"].upsert.call_args.args[1]["SuggestedComicID"] is None

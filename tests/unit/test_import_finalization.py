@@ -1696,3 +1696,41 @@ def test_an_ignored_file_is_not_imported_by_a_later_scan(drop_folder):
     drop_folder.scan()
 
     assert drop_folder.owned() == {"1-1": ("Archived", ignored.name)}
+
+
+def test_issue_years_reads_cover_and_release(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine, event, insert
+
+    from comicarr.app.core import db
+    from comicarr.app.core.tables import issues, metadata
+
+    engine = create_engine("sqlite:///%s" % (tmp_path / "library.db"))
+    metadata.create_all(engine)
+    monkeypatch.setattr(db, "get_engine", lambda: engine)
+    dates = {
+        "1": ("2017-01-01", "2016-11-16"),
+        "2": ("0000-00-00", "2016-12-21"),
+        "3": (None, None),
+        "4": ("0000-00-00", ""),
+    }
+    with engine.begin() as conn:
+        for number, (cover, release) in dates.items():
+            conn.execute(
+                insert(issues).values(
+                    IssueID=number, ComicID="c", Issue_Number=number, IssueDate=cover, ReleaseDate=release
+                )
+            )
+
+    reads = []
+    event.listen(engine, "before_cursor_execute", lambda _c, _cur, statement, *_: reads.append(statement))
+    assert [import_queries.issue_years("c", number) for number in ("1", "2", "3", "4", "5", None)] == [
+        {"2016", "2017"},
+        {"2016"},
+        None,
+        None,
+        set(),
+        set(),
+    ]
+    # Every file that waits in the import folder asks this at every scan, once for each run of its title.
+    assert len(reads) == 5
+    engine.dispose()
