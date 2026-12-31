@@ -65,6 +65,7 @@ from comicarr.app.downloads import release_evidence, snatch_record
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.postprocess_pipeline import PostProcessItemDeps
 from comicarr.app.library import filechecker, getimage
+from comicarr.app.library.title_spelling import LibrarySpelling
 from comicarr.app.manga.ledger import normalize_volume_number
 from comicarr.app.series import folder_rescan, watchlist_refresh
 from comicarr.app.weekly import pull_list as weeklypull
@@ -757,6 +758,7 @@ def _match_files(
                     }
                 )
 
+        library_spelling = LibrarySpelling()
         for fl in filelist["comiclist"]:
             fl = _without_chapter_word(fl, alt_list)
             if fl["issueid"] is not None and not trust_tag:
@@ -768,6 +770,8 @@ def _match_files(
                     )
                     fl = {**fl, "issueid": None}
                     scan.contradicted = True
+            as_named = fl
+            fl = library_spelling.of(fl)
             manual_list_start = len(manual_list)
             manual_arclist_start = len(manual_arclist)
             if (
@@ -1914,6 +1918,9 @@ def _match_files(
                     )
                     break
 
+            if fl is not as_named:
+                # A reading list may write the title like the file does.
+                loopchk.append(filechecker.dynamic_series_key(as_named["series_name"] or ""))
             if scan.issuearcid is None:
                 arc_series = db.select_all(
                     select(storyarcs).where(func.lower(storyarcs.c.DynamicComicName).in_([x.lower() for x in loopchk]))
@@ -1994,6 +2001,8 @@ def _match_files(
                             watchcomic=k, Publisher=v[i]["ArcValues"]["ComicPublisher"], manual=v[i]["WatchValues"]
                         )
                         arcmatch = arcm.matchIT(fl)
+                        if arcmatch["process_status"] == "fail" and fl is not as_named:
+                            arcmatch = arcm.matchIT(as_named)
                         if arcmatch["process_status"] == "fail":
                             nm += 1
                         else:
@@ -2505,7 +2514,7 @@ def _match_files(
                                 AlternateSearch=None,
                                 manual=ofv["WatchValues"],
                             )
-                            watchmatch = wm.matchIT(fl)
+                            watchmatch = wm.matchIT(as_named)
                             if watchmatch["process_status"] == "fail":
                                 continue
                             else:

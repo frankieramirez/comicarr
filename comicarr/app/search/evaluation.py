@@ -30,6 +30,7 @@ from comicarr.app.common import numbers as common_numbers
 from comicarr.app.common import series_kind
 from comicarr.app.core import logger, runtime
 from comicarr.app.library import filechecker
+from comicarr.app.library.title_spelling import LibrarySpelling
 from comicarr.app.manga import manga_parser
 from comicarr.app.search import _pack_membership, _release_title
 from comicarr.app.search._release_identity import generate_id
@@ -309,9 +310,10 @@ class EvaluationSession:
             elif not selected and fallback is not None:
                 selected = [fallback]
         if self.review and error is None:
-            if (is_info or {}).get("manga_match_name") or (is_info or {}).get("manga_chapter_target"):
+            query = is_info or {}
+            if query.get("manga_match_name") or query.get("manga_chapter_target") or query.get("plain_spelling"):
                 # The "vNN" and "vol NN" (or "cNNN" and "chapter NNN") queries can return the same release,
-                # and a grab needs exactly one match.
+                # and so can both spellings of a title. A grab needs exactly one match.
                 _add_once(self.evaluations, outcomes)
             else:
                 self.evaluations.extend(outcomes)
@@ -928,6 +930,9 @@ class EvaluationSession:
                         key: manga_parser.plain_letters(value) if key in _NAME_KEYS and value else value
                         for key, value in parsed_comic.items()
                     }
+                else:
+                    # The import goes by the library as well, so what is accepted here also arrives.
+                    parsed_comic = LibrarySpelling().of(parsed_comic, [match_name])
                 fcomic = filechecker.FileChecker(watchcomic=match_name)
                 filecomic = fcomic.matchIT(parsed_comic)
                 if manga_volume_pass and filecomic["process_status"] == "fail":

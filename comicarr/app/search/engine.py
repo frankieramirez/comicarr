@@ -79,6 +79,7 @@ from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.ddl import external_server as exs
 from comicarr.app.downloads.torrent import monitor as torrent_monitor
 from comicarr.app.library import filechecker
+from comicarr.app.library.title_spelling import LibrarySpelling, plain_letters
 from comicarr.app.manga import manga_parser
 from comicarr.app.manga import volumes as manga_volumes
 from comicarr.app.notifications import service as notifiers
@@ -694,6 +695,8 @@ def _search_init(
             ]
         else:
             altnames = gen_altnames(ComicName, AlternateSearch, filesafe, smode)
+            if content_type != "manga" and smode != "want_ann":
+                altnames += _without_accents(ComicName, altnames)
         if manga_volume_target and unfiltered_pass_active():
             # The query stays the bare title; its results are matched as volumes.
             names = [ComicName, *(x["ComicName"] for x in gen_altnames(ComicName, AlternateSearch, filesafe, smode))]
@@ -881,6 +884,12 @@ def _search_init(
                     ):
                         # A volume or chapter query is the same on every
                         # padding pass; it already ran on this provider's first.
+                        continue
+                    if xx.get("plain_spelling") and (
+                        tmp_cmloopit != (1 if chktpb else cmloopit) or "DDL" in str(prov_label)
+                    ):
+                        # Asked once for each indexer: with the "001" of an issue, without a number
+                        # for a collected edition. GetComics writes titles in full.
                         continue
                     of_title = {**manga_volume_terms, **manga_chapter_terms}.get(xx["ComicName"], xx["ComicName"])
                     if content_type == "manga" and _skip_on_usenet(of_title, ComicName, current_prov):
@@ -1370,7 +1379,9 @@ def NZB_SEARCH(
 
     is_info = {
         # A chapter query ("<series> c023") is judged like a query for the plain name.
-        "ComicName": (manga_chapter_terms or {}).get(ComicName, ComicName),
+        # The plain spelling of a title is only a query too.
+        "ComicName": (manga_chapter_terms or {}).get(ComicName, unaltered_ComicName or ComicName),
+        "plain_spelling": bool(unaltered_ComicName) and unaltered_ComicName != ComicName,
         "manga_match_name": manga_match_name,
         "manga_chapter_target": bool(manga_chapter_terms),
         "manga_names": tuple((manga_volume_terms or {}).values()),
@@ -4467,6 +4478,19 @@ def gen_altnames(ComicName, AlternateSearch, filesafe, smode):
 
     logger.fdebug("searchlist: %s" % (searchlist,))
     return searchlist
+
+
+def _without_accents(title, altnames):
+    """One more query for "Ast\u00e9rix": "Asterix". Many indexers look for the letters as they are asked.
+
+    Not when the library has a series of each spelling, as the release would be the other one's.
+    """
+    plain = " ".join(plain_letters(title).split())
+    if plain == title or plain.lower() in [entry["ComicName"].lower() for entry in altnames]:
+        return []
+    if LibrarySpelling().of({"series_name": plain}, [title])["series_name"] != title:
+        return []
+    return [{"ComicName": plain, "unaltered_ComicName": title, "plain_spelling": True}]
 
 
 def searchforissue_checker(issueid, storedate, issuedate, digitaldate, info):
