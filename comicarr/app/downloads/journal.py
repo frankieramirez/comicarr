@@ -281,9 +281,17 @@ _PAYLOAD_KEYS = frozenset(
         "picked",
         # The last import run found no issue for the file.
         "unmatched",
+        # And that was because no comic in it can be read.
+        "unreadable",
+        # A person named the file that is the issue.
+        "file_chosen",
         # What happened on the way to a successful handoff, such as a failed mirror.
         "handoff_detail",
+        # Where an imported download still is, because it could not be removed.
+        "download_kept",
         "recovery_count",
+        # The last import run found the library folder empty: its disk is probably gone.
+        "library_missing",
         # How often a stop cut this direct download off (recovery.MAX_DDL_RESTARTS).
         "ddl_restarts",
         # Set when startup recovery could not reach the downloader; the

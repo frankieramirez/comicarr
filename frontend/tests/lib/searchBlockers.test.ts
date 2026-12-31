@@ -77,4 +77,27 @@ describe("searchBlockers", () => {
       }),
     ).toEqual([]);
   });
+
+  const paused = (reason: string, run_id: string | null = null) => ({
+    ...UNCONFIGURED_SEARCH_HEALTH,
+    maintenance: { blocked: true, reason, run_id },
+  });
+
+  it.each([
+    "migration_reconciliation_pending_preview",
+    "migration_reconciliation_failed",
+  ])("puts the pause after an import first: %s", (reason) => {
+    const blockers = searchBlockers(paused(reason));
+    expect(blockers.map((b) => b.key)).toEqual(["paused", "indexer", "client"]);
+    expect(blockers[0].fix).toEqual({
+      label: "Review and resume",
+      to: "/settings?section=acquisition",
+    });
+  });
+
+  it("leaves a pause that ends by itself to the health band", () => {
+    expect(keys(paused("series repair", "repair-1"))).not.toContain("paused");
+    expect(keys(paused("migration_in_progress"))).not.toContain("paused");
+    expect(keys(paused("operator_maintenance"))).not.toContain("paused");
+  });
 });

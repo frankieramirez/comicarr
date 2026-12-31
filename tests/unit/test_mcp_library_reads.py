@@ -83,7 +83,7 @@ async def test_get_series_reports_counts_providers_and_the_last_and_next_issue()
     assert (out["name"], out["kind"], out["status"], out["have"], out["total"]) == ("Saga", "comic", "Active", 60, 66)
     assert out["counts"]["issues"] == 4
     assert out["counts"]["wanted"] == 1, out["counts"]
-    assert out["counts"]["skipped"] == 1
+    assert out["counts"]["skipped"] == 2  # 5001 and 5004, the ones list_issues calls Skipped
     assert out["last_issue"] == {"issue_id": "5002", "number": "65", "release_date": "2023-02-08"}
     assert out["next_issue"] == {"issue_id": "5004", "number": "67", "release_date": "2999-06-01"}
     assert [link["provider"] for link in out["providers"]] == ["comicvine"]
@@ -101,6 +101,78 @@ async def test_list_issues_pages_and_filters_by_state():
     wanted = (await _call("list_issues", {"series_id": "1001", "state": "Wanted"})).structured_content
     assert [(i["issue_id"], i["state"], i["eligible"]) for i in wanted["issues"]] == [("5003", "Wanted", True)]
     assert wanted["total"] == 1
+
+
+def _mark_wanted_by_comicarr(issue_id, **values):
+    """Wanted without AcquisitionIntent, as an add, a refresh or the pull list writes it."""
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == issue_id).values(Status="Wanted", **values))
+
+
+@pytest.mark.asyncio
+async def test_an_issue_comicarr_marked_wanted_counts_and_reads_as_wanted():
+    _mark_wanted_by_comicarr("5001", ReleaseDate="2023-03-08")
+    with get_engine().begin() as conn:
+        conn.execute(
+            issues.insert().values(
+                IssueID="5005", ComicID="1001", Issue_Number="68", Status="Wanted", ReleaseDate="2999-07-01"
+            )
+        )
+    async with mcp_client(make_app(), Authorization=AUTH["Authorization"]) as mcp:
+
+        async def ask(name, **arguments):
+            return (await mcp.call_tool(name, arguments)).structured_content
+
+        counts = (await ask("get_series", series_id="1001"))["counts"]
+        listed = await ask("list_wanted", series_id="1001")
+        by_state = {
+            state: [i["issue_id"] for i in (await ask("list_issues", series_id="1001", state=state))["issues"]]
+            for state in ("Wanted", "Missing", "Skipped")
+        }
+        story = await ask("get_issue_story", issue_id="5001")
+        upcoming = await ask("get_issue_story", issue_id="5005")
+    assert counts["wanted"] == listed["total"] == 3
+    assert by_state == {"Wanted": ["5005", "5001", "5003"], "Missing": ["5005", "5001", "5003"], "Skipped": ["5004"]}
+    assert counts["skipped"] == 1
+    assert (story["state"], story["eligible"]) == ("Wanted", True)
+    assert (upcoming["state"], upcoming["eligibility_reason"]) == ("Wanted", "future")
+
+
+@pytest.mark.asyncio
+async def test_an_issue_the_operator_skipped_never_reads_as_wanted():
+    _mark_wanted_by_comicarr("5004")  # AcquisitionIntent stays skipped, so nothing searches for it
+    out = (await _call("get_series", {"series_id": "1001"})).structured_content
+    assert (out["counts"]["wanted"], out["counts"]["skipped"]) == (1, 2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "numbers, found",
+    [
+        ("66", ["66"]),
+        ("#66.0", ["66"]),
+        ("64-65", ["65", "64"]),
+        ("64 to 65, 67", ["67", "65", "64"]),
+        ("64\u201366, 1.mu", ["65", "64", "1.MU", "66"]),
+        ("999", []),
+    ],
+)
+async def test_list_issues_finds_issues_by_number(numbers, found):
+    with get_engine().begin() as conn:
+        conn.execute(
+            issues.insert().values(
+                IssueID="5006", ComicID="1001", Issue_Number="1.MU", Status="Skipped", ReleaseDate="2000-01-01"
+            )
+        )
+    page = (await _call("list_issues", {"series_id": "1001", "numbers": numbers})).structured_content
+    assert ([i["number"] for i in page["issues"]], page["total"]) == (found, len(found))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("numbers", ["20-1", ",", " # "])
+async def test_list_issues_refuses_numbers_it_cannot_read(numbers):
+    result = await _call("list_issues", {"series_id": "1001", "numbers": numbers})
+    assert result.is_error and result.structured_content["code"] == "invalid_argument"
 
 
 @pytest.mark.asyncio

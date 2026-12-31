@@ -145,15 +145,6 @@ export default function SettingsPage() {
     null,
   );
   useEffect(() => {
-    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!providerDirty) return;
-      event.preventDefault();
-    };
-    window.addEventListener("beforeunload", warnBeforeUnload);
-    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [providerDirty]);
-
-  useEffect(() => {
     if (!providerDirty) return;
     const confirmNavigation = (event: MouseEvent) => {
       if (
@@ -206,6 +197,15 @@ export default function SettingsPage() {
     () => JSON.stringify(formData) !== JSON.stringify(originalData),
     [formData, originalData],
   );
+
+  useEffect(() => {
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!providerDirty && !isDirty) return;
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
+  }, [providerDirty, isDirty]);
 
   const handleChange = <K extends keyof WritableConfig>(
     key: K,

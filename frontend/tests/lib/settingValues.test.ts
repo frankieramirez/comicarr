@@ -28,17 +28,27 @@ describe("settingValueErrors", () => {
 
   it("skips a minimum the user didn't change, but not one they did", () => {
     expect(
-      settingValueErrors({ usenet_retention: 0 }, false, {
-        usenet_retention: 0,
+      settingValueErrors({ ai_rpm_limit: 0 }, false, {
+        ai_rpm_limit: 0,
       }),
     ).toEqual({});
     expect(
       Object.keys(
-        settingValueErrors({ usenet_retention: 0 }, false, {
-          usenet_retention: 3500,
+        settingValueErrors({ ai_rpm_limit: 0 }, false, {
+          ai_rpm_limit: 20,
         }),
       ),
-    ).toEqual(["usenet_retention"]);
+    ).toEqual(["ai_rpm_limit"]);
+  });
+
+  it("takes 0 for no Usenet retention limit, but nothing below it", () => {
+    const stored = { usenet_retention: 4000 };
+    expect(settingValueErrors({ usenet_retention: 0 }, false, stored)).toEqual(
+      {},
+    );
+    expect(settingValueErrors({ usenet_retention: -1 }, false, stored)).toEqual(
+      { usenet_retention: "Usenet retention must be 0 days or more." },
+    );
   });
 
   it("refuses an empty number instead of inventing a default", () => {

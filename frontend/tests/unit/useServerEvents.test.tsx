@@ -23,15 +23,19 @@ import { SETTLE_MS } from "@/lib/pacedRefresh";
 import { ApiError } from "@/lib/api";
 import type { TimelineEvent } from "@/components/activity/timeline/types";
 
-const { addToast } = vi.hoisted(() => ({ addToast: vi.fn() }));
+const { addToast, removeToast } = vi.hoisted(() => ({
+  addToast: vi.fn(() => "toast-1"),
+  removeToast: vi.fn(),
+}));
 vi.mock("@/components/ui/toast", () => ({
-  useToast: () => ({ addToast }),
+  useToast: () => ({ addToast, removeToast }),
 }));
 
 const {
   HIDDEN_RELEASE_MS,
   MAX_RECONNECT_DELAY_MS,
   PROLONGED_LOSS_MS,
+  PROXY_RELOAD_MS,
   REFUSED_RECONNECT_DELAY_MS,
   useServerEvents,
 } = await import("@/hooks/useServerEvents");
@@ -138,6 +142,7 @@ beforeEach(() => {
   vi.stubGlobal("EventSource", MockEventSource);
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
   addToast.mockClear();
+  removeToast.mockClear();
   queryClient = createClient();
   invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 });
@@ -442,62 +447,150 @@ describe("reconnect", () => {
   });
 
   describe("a tab whose session is over", () => {
-    /** Refuse the stream; `session` answers the sign-in check. */
-    async function refused(session: () => Response, times = 1) {
-      const location = {
-        href: "/library/42",
-        pathname: "/library/42",
+    const PAGE = "/library/42";
+    let location: { pathname: string; origin: string; reload: () => void };
+
+    /** `session` answers the sign-in check, `page` a load of this page. */
+    async function open(
+      session: () => Response | Promise<Response>,
+      page: () => Response = () => new Response("<html>"),
+    ) {
+      location = {
+        pathname: PAGE,
         origin: window.location.origin,
+        reload: vi.fn(),
       };
       vi.stubGlobal("location", location);
       vi.stubGlobal(
         "fetch",
-        vi.fn((input: URL | string) =>
-          Promise.resolve(
-            String(input).includes("check-session")
-              ? session()
-              : Response.json({ status: "ok" }),
-          ),
-        ),
+        vi.fn(async (input: URL | string) => {
+          if (String(input).includes("check-session")) return session();
+          return input === location.pathname
+            ? page()
+            : Response.json({ status: "ok" });
+        }),
       );
       mount();
+      act(() => MockEventSource.latest.open());
+      await act(() => vi.advanceTimersByTimeAsync(PROXY_RELOAD_MS));
+    }
+
+    async function failPoll(error: Error = new ApiError(401)) {
+      await act(async () => {
+        await queryClient
+          .fetchQuery({
+            queryKey: ["poll"],
+            queryFn: () => Promise.reject(error),
+          })
+          .catch(() => {});
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+    }
+
+    async function refuseStream(times = 1) {
       for (let i = 0; i < times; i += 1) {
         act(refuse);
         await act(() => vi.advanceTimersByTimeAsync(2 ** i * 1_000));
       }
-      return location;
     }
-    const signedOut = () =>
-      Response.json({ success: true, authenticated: false });
 
-    it("goes to the sign-in page", async () => {
-      expect((await refused(signedOut)).href).toBe("/login");
-    });
-
-    it("keeps what the user typed until they open another page", async () => {
-      const location = await refused(signedOut, 0);
+    function type() {
       const field = document.body.appendChild(document.createElement("input"));
       field.dispatchEvent(new Event("input", { bubbles: true }));
       field.remove();
-      act(refuse);
-      await act(() => vi.advanceTimersByTimeAsync(1_000));
-      expect(location.href).toBe("/library/42");
+    }
 
-      location.pathname = "/library/43";
-      act(refuse);
+    const signedOut = () =>
+      Response.json({ success: true, authenticated: false });
+    const status = (code: number) => () => new Response("", { status: code });
+    const redirect = () => ({ type: "opaqueredirect", status: 0 }) as Response;
+
+    it("is loaded again when the stream is refused", async () => {
+      await open(signedOut);
+      await refuseStream(3);
+      expect(location.reload).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["is refused", new ApiError(401)],
+      ["is sent to a sign-in page elsewhere", new TypeError("Failed to fetch")],
+      ["gets a sign-in page", new SyntaxError("Unexpected token <")],
+    ])(
+      "is loaded again when a request %s and the stream is open",
+      async (_, error) => {
+        await open(signedOut);
+        await failPoll(error);
+        await failPoll(error);
+        expect(location.reload).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it.each([
+      ["a redirect", redirect],
+      ["401", status(401)],
+      ["403", status(403)],
+    ])("is loaded again when a proxy answers %s", async (_, proxy) => {
+      await open(proxy, proxy);
+      await failPoll();
+      expect(location.reload).toHaveBeenCalledTimes(1);
+    });
+
+    it("is not loaded again for a proxy that lets the page through", async () => {
+      await open(status(403));
+      await failPoll();
+      await refuseStream(3);
+      expect(location.reload).not.toHaveBeenCalled();
+    });
+
+    it("is not loaded again right after it was loaded", async () => {
+      await open(status(403), status(403));
+      act(() => cleanup());
+      mount();
+      await failPoll();
+      expect(location.reload).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(PROXY_RELOAD_MS));
+      await failPoll();
+      expect(location.reload).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps what the user typed, and says so until they sign in", async () => {
+      let session = signedOut;
+      await open(() => session());
+      type();
+      await failPoll();
+      await failPoll();
+      expect(location.reload).not.toHaveBeenCalled();
+      expect(addToast).toHaveBeenCalledTimes(1);
+      expect(addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "You are signed out" }),
+      );
+
+      session = () => Response.json({ authenticated: true });
+      window.dispatchEvent(new Event("focus"));
       await act(() => vi.advanceTimersByTimeAsync(0));
-      expect(location.href).toBe("/login");
+      expect(removeToast).toHaveBeenCalledExactlyOnceWith("toast-1");
+
+      session = signedOut;
+      location.pathname = "/library/43";
+      await failPoll();
+      expect(location.reload).toHaveBeenCalledTimes(1);
     });
 
     it.each([
       ["is not over", () => Response.json({ authenticated: true })],
-      [
-        "could not be checked",
-        () => Response.json({ detail: "Busy" }, { status: 500 }),
-      ],
+      ["could not be checked", status(500)],
+      ["could not be checked, Comicarr is away", status(502)],
       ["was checked by a proxy", () => new Response("<html>")],
+      [
+        "could not be asked for",
+        () => Promise.reject(new TypeError("Failed to fetch")),
+      ],
     ])("stays when the session %s", async (_, session) => {
-      expect((await refused(session, 3)).href).toBe("/library/42");
+      await open(session);
+      await failPoll(new TypeError("Failed to fetch"));
+      await refuseStream(3);
+      expect(location.reload).not.toHaveBeenCalled();
+      expect(addToast).not.toHaveBeenCalled();
     });
   });
 

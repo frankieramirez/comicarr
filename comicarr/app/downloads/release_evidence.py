@@ -23,9 +23,9 @@ import zipfile
 
 from sqlalchemy import select
 
-from comicarr.app.common import configured
+from comicarr.app.common import configured, series_kind
 from comicarr.app.core import db
-from comicarr.app.core.tables import pipeline_journal
+from comicarr.app.core.tables import annuals, comics, issues, pipeline_journal
 from comicarr.app.downloads import journal
 from comicarr.app.library import filechecker
 
@@ -51,8 +51,52 @@ def grabbed_release(release_key, issue_id):
     return None if db.select_one(shared) else grab["nzbname"]
 
 
+def is_comic_name(name):
+    """Whether ``name`` is that of a comic file, and not of a release or a folder."""
+    from comicarr.app.downloads.postprocess_pipeline import DEFAULT_EXTENSIONS
+
+    return str(name or "").strip().lower().endswith(DEFAULT_EXTENSIONS)
+
+
+def missing_issue(issue_id):
+    """The library's row of an issue or annual that has no file yet, or None.
+
+    A person can say which file it is. Manga goes by its own rules, and a comic
+    that the library has is not replaced that way.
+    """
+    kind = [comics.c[name] for name in ("ContentType", "ContentKindSetBy")]
+    for table in (issues, annuals):
+        row = db.select_one(
+            select(table.c.ComicID, table.c.Issue_Number, table.c.Status, comics.c.ComicName, *kind)
+            .select_from(table.join(comics, comics.c.ComicID == table.c.ComicID))
+            .where(table.c.IssueID == str(issue_id), *([table.c.Deleted != 1] if table is annuals else []))
+        )
+        if row:
+            return None if row["Status"] in ("Downloaded", "Archived") or series_kind.is_manga(row) else row
+    return None
+
+
+def waiting_comics(row, name, folder):
+    """The comics of a download under Needs you, whose journal row is ``row``."""
+    from comicarr.app.downloads.postprocess_pipeline import DEFAULT_EXTENSIONS
+
+    # An import that failed has a row of its own. The name of the release is on the grab's.
+    grab = journal.read_one(str(row["release_key"]).split("|import:", 1)[0]) or row
+    release = grab["nzbname"] or name
+    if not (name and folder and release):
+        return []
+    # The name may be that of the job, or somebody renamed the file since.
+    return comics_of(name, folder, release, DEFAULT_EXTENSIONS) or comics_of("", folder, release, DEFAULT_EXTENSIONS)
+
+
 def only_comic(name, folder, release, extensions):
-    """The one comic that the download of ``release`` left in ``folder``, or None.
+    """The one comic that the download of ``release`` left in ``folder``, or None."""
+    found = comics_of(name, folder, release, extensions)
+    return found[0] if len(found) == 1 else None
+
+
+def comics_of(name, folder, release, extensions):
+    """The comics that the download of ``release`` left in ``folder``.
 
     ``name`` is the file itself when the client said which one it is. Otherwise
     the folder has to be the job's own, named after the release.
@@ -61,21 +105,20 @@ def only_comic(name, folder, release, extensions):
 
     if name.lower().endswith(extensions):
         path = os.path.join(folder, name)
-        return path if os.path.isfile(path) and not _NOT_THE_COMIC.search(name) else None
+        return [path] if os.path.isfile(path) and not _NOT_THE_COMIC.search(name) else []
     # SABnzbd appends ".1", ".2" when the folder already exists.
     job = os.path.basename(os.path.normpath(folder))
     if normalize_release_name(release) not in {
         normalize_release_name(job),
         normalize_release_name(re.sub(r"\.\d{1,3}$", "", job)),
     }:
-        return None
-    found = [
+        return []
+    return [
         os.path.join(root, file)
         for root, _dirs, files in os.walk(folder)
         for file in files
         if file.lower().endswith(extensions) and not _NOT_THE_COMIC.search(file)
     ]
-    return found[0] if len(found) == 1 else None
 
 
 def nothing_against(path, release, series):

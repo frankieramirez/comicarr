@@ -49,6 +49,7 @@ import {
 } from "@/components/activity/ActivityTabs";
 import StatusBadge from "@/components/StatusBadge";
 import { useToast } from "@/components/ui/toast";
+import { ApiError } from "@/lib/api";
 import type { PaginationMeta } from "@/types";
 
 // Column ids (data keys), not visible text.
@@ -656,9 +657,11 @@ function QueueView() {
         addToast({
           type: "error",
           message:
-            err instanceof Error
-              ? t`Unable to requeue direct download: ${ph({ error: err.message })}`
-              : t`Unable to requeue direct download: Unknown error`,
+            err instanceof ApiError && err.body?.code === "direct_downloads_off"
+              ? t`Direct downloads are off. Turn them on in Settings to try this download again.`
+              : err instanceof Error
+                ? t`Unable to requeue direct download: ${ph({ error: err.message })}`
+                : t`Unable to requeue direct download: Unknown error`,
         });
       }
     },

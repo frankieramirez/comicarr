@@ -60,6 +60,18 @@ export const PROLONGED_LOSS_MS = 60_000;
  */
 export const HIDDEN_RELEASE_MS = 5_000;
 
+/** At most one sign-in check in this time, however many requests fail. */
+export const SIGN_IN_CHECK_MS = 5_000;
+
+/**
+ * How long a page must be open before it is loaded again for a proxy. Until
+ * then a rate limit may still refuse the many requests of a page load.
+ */
+export const PROXY_RELOAD_MS = 30_000;
+
+/** Until the user closes it. */
+const SIGNED_OUT_TOAST_MS = 24 * 60 * 60 * 1000;
+
 const AI_INVALIDATION_KEYS = [
   ["ai", "activity"],
   ["ai", "status"],
@@ -79,6 +91,16 @@ function isChangeable({ queryKey: [root, id, part] }: Query): boolean {
   if (root === "storyArcs") return part !== ARC_MISSING;
   return root === "wanted" || root === "issue-detail" || root === "upcoming";
 }
+
+/** Asks without following a redirect to a sign-in page. */
+const ask = (path: string) => fetch(path, { redirect: "manual" });
+
+/**
+ * True for a sign-in proxy that stands in front of Comicarr and wants a new
+ * sign-in. Comicarr itself never answers a page or the session check like this.
+ */
+const isTurnedAway = ({ type, status }: Response) =>
+  type === "opaqueredirect" || status === 401 || status === 403;
 
 async function readTimeline(limit: number): Promise<TimelineEvent[]> {
   const page = await apiRequest<TimelinePage>(
@@ -107,7 +129,7 @@ type UseServerEventsReturn = {
  */
 export function useServerEvents(enabled = true): UseServerEventsReturn {
   const queryClient = useQueryClient();
-  const { addToast } = useToast();
+  const { addToast, removeToast } = useToast();
   const [isConnected, setIsConnected] = useState(false);
   const [isReconnecting, setIsReconnecting] = useState(false);
   const [connectionLost, setConnectionLost] = useState(false);
@@ -150,7 +172,10 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
     const pendingIssuePages = new Map<string, readonly unknown[]>();
     const paced = createPacedRefresh();
     const refetch = createRefetchChanged(queryClient);
+    const startedAt = Date.now();
+    let checkedAt = 0;
     let sentToLogin = false;
+    let signedOutToast: string | null = null;
     let typedOn = "";
     let hiddenAt = Date.now();
     let troubleToasts = 0;
@@ -342,20 +367,42 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       return delay;
     };
 
-    /** Without a session the page would stay as it was and say nothing. */
-    const leaveIfSignedOut = async (stream: EventSource) => {
+    /**
+     * Without a session the page would stay as it was and say nothing. Loading
+     * it again leads to the sign-in page, and from there back to this page.
+     */
+    const leaveIfSignedOut = async () => {
       try {
-        const response = await fetch("/api/auth/check-session");
-        if (!response.ok) return;
-        const { authenticated } = await response.json();
-        if (authenticated !== false || !isMounted) return;
+        const response = await ask("/api/auth/check-session");
+        if (isTurnedAway(response)) {
+          if (Date.now() - startedAt < PROXY_RELOAD_MS) return;
+          // A proxy that lets the page through would only show it again.
+          if (!isTurnedAway(await ask(window.location.pathname))) return;
+        } else {
+          if (!response.ok) return;
+          const { authenticated } = await response.json();
+          if (authenticated === true && signedOutToast !== null) {
+            removeToast(signedOutToast);
+            signedOutToast = null;
+          }
+          if (authenticated !== false) return;
+        }
+        if (!isMounted) return;
         // What the user typed on this page would be lost.
-        if (typedOn === window.location.pathname) return;
+        if (typedOn === window.location.pathname) {
+          signedOutToast ??= addToast({
+            type: "error",
+            title: t`You are signed out`,
+            description: t`This page stays open so that you do not lose what you entered. Sign in to Comicarr in another tab, then go on here.`,
+            duration: SIGNED_OUT_TOAST_MS,
+          });
+          return;
+        }
         // Once: a page with unsaved settings makes the browser ask first.
         if (sentToLogin) return;
         sentToLogin = true;
-        stream.close();
-        window.location.href = "/login";
+        eventSourceRef.current?.close();
+        window.location.reload();
       } catch {
         // Not an answer from Comicarr.
       }
@@ -392,7 +439,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         if (needsCatchUpRef.current) {
           void catchUp();
 
-          void leaveIfSignedOut(evtSource);
+          void leaveIfSignedOut();
         }
 
         needsCatchUpRef.current = true;
@@ -408,13 +455,13 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         if (!isMounted) return;
         const delay = reconnectLater();
         if (!refused) return;
+        void leaveIfSignedOut();
         void checkHealth().then((up) => {
           if (!up || eventSourceRef.current !== evtSource) return;
           reconnectDelayRef.current = Math.min(
             delay * 2,
             REFUSED_RECONNECT_DELAY_MS,
           );
-          void leaveIfSignedOut(evtSource);
         });
       };
 
@@ -471,6 +518,15 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       });
     };
 
+    // An open stream stays open when the session ends. What shows it then is a
+    // request that fails, and every page asks for something each half minute.
+    const stopWatching = queryClient.getQueryCache().subscribe((event) => {
+      if (event.type !== "updated" || event.action.type !== "error") return;
+      if (Date.now() - checkedAt < SIGN_IN_CHECK_MS) return;
+      checkedAt = Date.now();
+      void leaveIfSignedOut();
+    });
+
     const onInput = () => {
       typedOn = window.location.pathname;
     };
@@ -482,6 +538,8 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
      */
     const retryIfDisconnected = () => {
       if (!isMounted || document.hidden) return;
+      // The user may come from the tab where they signed in.
+      if (signedOutToast !== null) void leaveIfSignedOut();
       const current = eventSourceRef.current;
       if (current && current.readyState !== EventSource.CLOSED) return;
       reconnectDelayRef.current = 1000;
@@ -543,6 +601,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
 
     return () => {
       isMounted = false;
+      stopWatching();
 
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("focus", retryIfDisconnected);
@@ -568,7 +627,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         eventSourceRef.current = null;
       }
     };
-  }, [enabled, queryClient, addToast]);
+  }, [enabled, queryClient, addToast, removeToast]);
 
   const live: LiveConnectionState = connectionLost
     ? "lost"

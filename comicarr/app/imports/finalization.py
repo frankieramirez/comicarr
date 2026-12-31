@@ -138,12 +138,19 @@ def _ensure_target_directory(target_directory: str | None) -> None:
         raise _fail("Import target path is not a directory: %s" % target_directory, phase="preflight")
 
     from comicarr.app.library import filechecker
+    from comicarr.app.library.presence import library_is_missing
 
     try:
         created = filechecker.validateAndCreateDirectory(target_directory, True)
     except Exception as e:
         raise _fail("Error creating import target directory %s: %s" % (target_directory, e), phase="preflight") from e
     if not created:
+        if library_is_missing(target_directory):
+            raise _fail(
+                "The library folder looks empty. Is its disk connected? "
+                "If it is empty on purpose, put any file or folder in it and import again.",
+                phase="preflight",
+            )
         raise _fail("Could not create import target directory: %s" % target_directory, phase="preflight")
 
 
@@ -395,6 +402,9 @@ def _tag_imported_files(pending: _PendingTagging) -> None:
     if not _import_tagging_enabled(pending.config):
         return
 
+    from comicarr.app.metadata import service as metadata_service
+    from comicarr.app.metadata import tagging
+
     series_id = pending.series_id
     placed_by_source = {source_path: result.destination for source_path, result in pending.placed}
     renamed = False
@@ -407,9 +417,6 @@ def _tag_imported_files(pending: _PendingTagging) -> None:
             continue
         filepath = placed_by_source.get(source_path, source_path)
         try:
-            from comicarr.app.metadata import service as metadata_service
-            from comicarr.app.metadata import tagging
-
             series_arguments = metadata_service.cmtag_series_arguments(
                 issue_id,
                 series_id,
@@ -426,17 +433,20 @@ def _tag_imported_files(pending: _PendingTagging) -> None:
             )
         except Exception as e:
             logger.warn("[IMPORT-MATCH] Metatagging raised for %s: %s" % (filepath, e))
+            tagging.record_untagged("fail", issue_id, filepath)
             continue
         if not isinstance(metaresponse, str) or not os.path.isfile(metaresponse):
             logger.warn(
                 "[IMPORT-MATCH] Unable to write metadata to %s [%s] - leaving the imported file untagged"
                 % (os.path.basename(filepath), metaresponse)
             )
+            tagging.record_untagged(metaresponse, issue_id, filepath)
             continue
         try:
             installed = _install_tagged_file(filepath, metaresponse)
         except Exception as e:
             logger.warn("[IMPORT-MATCH] Could not install tagged file for %s: %s" % (filepath, e))
+            tagging.record_untagged(tagging.NotTagged("fail", "metatag_copy_failed", e), issue_id, filepath)
             continue
         if os.path.abspath(installed) != os.path.abspath(filepath):
             renamed = True

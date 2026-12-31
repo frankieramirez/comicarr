@@ -12,9 +12,10 @@
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import event
 
 from comicarr.app.core import db, runtime
-from comicarr.app.core.tables import rssdb
+from comicarr.app.core.tables import comics, rssdb
 from comicarr.app.search.rss_feeds import nzbdbsearch
 from tests.query_count import count_statements
 
@@ -123,3 +124,47 @@ def test_a_zero_padded_release_matches_its_issue(feed, title, wanted, found):
     entries = nzbdbsearch(None, None, rsslist=[row[:2] + (wanted,) + row[3:]])["entries"]
 
     assert [entry["info"]["Issue_Number"] for entry in entries] == ([wanted] if found else [])
+
+
+def _store(feed, *titles):
+    from comicarr.app.search.rss_feeds import rssdbupdate
+
+    vars(runtime.current().config).update(
+        RSS_CHECKINTERVAL=20, IGNORE_SEARCH_WORDS=[], ANNUALS_ON=False, READ2FILENAME=False, ENABLE_TORRENTS=False
+    )
+    with feed.begin() as conn:
+        conn.execute(rssdb.delete())
+    rssdbupdate([{"Title": t, "Link": "l", "Pubdate": "p", "Site": "test", "Size": "1"} for t in titles], 1, "usenet")
+
+
+def test_an_alternate_name_matches_a_release_with_dots(feed):
+    """The manga RSS job looks the series up by its alternate names too."""
+    with feed.begin() as conn:
+        comics.create(conn)
+        conn.execute(
+            comics.insert().values(ComicID="c1", ComicName="Kurofune Port", AlternateSearch="Black Ship##Old Port")
+        )
+    _store(feed, "Old.Port.c012.2024.Digital", "Port.Old.c012.2024.Digital")
+
+    found = nzbdbsearch("Kurofune Port", "12", "c1", "test")
+
+    assert [entry["title"] for entry in found["entries"]] == ["Old.Port.c012.2024.Digital"]
+
+
+def test_staging_does_nothing_that_postgresql_refuses(feed):
+    """There a failed statement ends the transaction, and a boolean does not go into an integer column."""
+    failed, booleans = [], []
+
+    def note_error(context):
+        failed.append(context.statement)
+
+    def note_booleans(_conn, _cursor, statement, parameters, _context, _executemany):
+        rows = parameters if isinstance(parameters, list) else [parameters]
+        booleans.extend(statement for row in rows for value in row if isinstance(value, bool))
+
+    event.listen(feed, "handle_error", note_error)
+    event.listen(feed, "before_cursor_execute", note_booleans)
+    for _pass in range(2):
+        assert len(nzbdbsearch(None, None, rsslist=[_candidate("1")])["entries"]) == 1
+
+    assert (failed, booleans) == ([], [])

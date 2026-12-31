@@ -247,6 +247,44 @@ describe("ActivityPage", () => {
     expect(await screen.findByText("Direct download requeued.")).toBeTruthy();
   });
 
+  it("says that direct downloads are off when a requeue is refused for that", async () => {
+    server.use(
+      http.get("/api/downloads/queue", () =>
+        HttpResponse.json({
+          queue: [
+            {
+              ...queueItem,
+              ID: "failed-ddl",
+              series: "Failed Series",
+              status: "Failed",
+            },
+          ],
+          pagination: { total: 1, limit: 25, offset: 0, has_more: false },
+        }),
+      ),
+      http.post("/api/downloads/failed-ddl/requeue", () =>
+        HttpResponse.json(
+          { detail: "server text", code: "direct_downloads_off" },
+          { status: 409 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    render(<ActivityPage />, {
+      route: "/activity?view=queue",
+      useMemoryRouter: true,
+    });
+
+    await user.click(
+      await screen.findByRole("button", { name: /requeue failed series/i }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Requeue" }));
+
+    expect(
+      await screen.findByText(/^Direct downloads are off\. Turn them on/),
+    ).toBeTruthy();
+  });
+
   it("paints Wanted queue rows with --status-wanted", async () => {
     server.use(
       http.get("/api/downloads/queue", () =>

@@ -1,6 +1,6 @@
 import { ph, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { ArrowRight, ChevronDown, Loader2, Plug, Plus, X } from "lucide-react";
 import type { Tone } from "@/lib/tone";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -720,6 +720,21 @@ function ClientRow({
           />
         </Button>
       </div>
+      {client.kind === "torrent" && card.enabled && (
+        <div className="px-4 pb-3">
+          <SettingField
+            label={t`Enable torrent search`}
+            type="checkbox"
+            checked={Boolean(formData.enable_torrent_search)}
+            onChange={(value) => onChange("enable_torrent_search", value)}
+            helpText={
+              formData.enable_torrent_search
+                ? t`Comicarr asks your torrent indexers for wanted issues and sends what it finds to this client.`
+                : t`Torrent search is off, so your torrent indexers are not searched.`
+            }
+          />
+        </div>
+      )}
       {open && (
         <div id={bodyId} className="space-y-4 px-4 pb-4">
           {siblings.length > 1 && (
@@ -795,6 +810,17 @@ export function DownloadClientsTab({
   const shownKinds = new Set(cards.map((card) => card.client.kind));
   const addable = CLIENTS.filter((client) => !shownKinds.has(client.kind));
 
+  // Turning the client off turns torrent search off too: a torrent that is
+  // found is sent whatever the client switch says. Turning it on again brings
+  // back a search that this page turned off, never one that was off before.
+  const searchBefore = useRef(false);
+
+  function add(client: ClientInfo) {
+    choose(client);
+    // A new torrent client is there to be used, and its own row shows the switch.
+    if (client.kind === "torrent") onChange("enable_torrent_search", true);
+  }
+
   function choose(client: ClientInfo, enable = true) {
     if (client.kind === "usenet") {
       onChange("nzb_downloader", client.code as number);
@@ -814,6 +840,12 @@ export function DownloadClientsTab({
       onChange("nzb_downloader", on ? (client.code as number) : 3);
     } else if (client.kind === "torrent") {
       onChange("enable_torrents", on);
+      if (!on) {
+        searchBefore.current = Boolean(formData.enable_torrent_search);
+        onChange("enable_torrent_search", false);
+      } else if (searchBefore.current) {
+        onChange("enable_torrent_search", true);
+      }
     } else {
       onChange("enable_ddl", on);
     }
@@ -856,7 +888,7 @@ export function DownloadClientsTab({
                         {options.map((client) => (
                           <DropdownMenuItem
                             key={client.id}
-                            onClick={() => choose(client)}
+                            onClick={() => add(client)}
                           >
                             {client.label}
                           </DropdownMenuItem>

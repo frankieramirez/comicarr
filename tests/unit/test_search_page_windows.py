@@ -75,15 +75,15 @@ def _metron_with_covers(monkeypatch):
     return asked
 
 
-def test_metron_search_looks_up_at_most_20_new_covers(monkeypatch):
+def test_metron_search_looks_up_at_most_14_new_covers(monkeypatch):
     asked = _metron_with_covers(monkeypatch)
 
     first = metron.search_series("Example", limit=50, offset=0)["results"]
     second = metron.search_series("Example", limit=50, offset=0)["results"]
 
-    assert [bool(row["comicimage"]) for row in first] == [True] * 20 + [False] * 30
-    assert [bool(row["comicimage"]) for row in second] == [True] * 40 + [False] * 10
-    assert sorted(asked, key=int) == [str(n) for n in range(40)]
+    assert [bool(row["comicimage"]) for row in first] == [True] * 14 + [False] * 36
+    assert [bool(row["comicimage"]) for row in second] == [True] * 28 + [False] * 22
+    assert sorted(asked, key=int) == [str(n) for n in range(28)]
 
 
 def test_metron_covers_go_to_the_first_rows_of_a_sorted_page(monkeypatch):
@@ -91,7 +91,7 @@ def test_metron_covers_go_to_the_first_rows_of_a_sorted_page(monkeypatch):
 
     found = metron.search_series("Example", limit=50, offset=0, sort="name_desc")["results"]
 
-    assert [bool(row["comicimage"]) for row in found] == [True] * 20 + [False] * 30
+    assert [bool(row["comicimage"]) for row in found] == [True] * 14 + [False] * 36
 
 
 def test_metron_covers_known_to_be_missing_leave_room_for_others(monkeypatch):
@@ -101,4 +101,4 @@ def test_metron_covers_known_to_be_missing_leave_room_for_others(monkeypatch):
 
     found = metron.search_series("Example", limit=50, offset=0)["results"]
 
-    assert [bool(row["comicimage"]) for row in found] == [False] * 20 + [True] * 20 + [False] * 10
+    assert [bool(row["comicimage"]) for row in found] == [False] * 20 + [True] * 14 + [False] * 16
