@@ -2082,10 +2082,6 @@ msgid "Automatic release checks and outbound announcements."
 msgstr "فحوصات الإصدارات التلقائية والإعلانات الصادرة."
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Automatically create series folders for imported files"
-msgstr "إنشاء مجلدات السلاسل تلقائيًا للملفات المستوردة"
-
-#: src/components/settings/MediaManagementTab.tsx
 msgid "Automatically import matching files from the Import Inbox. Turn off to review every file; suggested matches are kept."
 msgstr "استيراد الملفات المطابقة تلقائيًا من صندوق وارد الاستيراد. أوقفه لمراجعة كل ملف؛ تُحفظ التطابقات المقترحة."
 
@@ -2698,10 +2694,6 @@ msgstr "يجب أن يتكون مفتاح Comic Vine API من 40 حرفًا"
 msgid "Comic Vine API key required"
 msgstr "مفتاح Comic Vine API مطلوب"
 
-#: src/components/settings/ApiTab.tsx
-msgid "Comic Vine Only"
-msgstr "Comic Vine فقط"
-
 #: src/pages/LoginPage.tsx
 msgid "COMICARR · READY"
 msgstr "COMICARR · جاهز"
@@ -3305,10 +3297,6 @@ msgstr "إنشاء مسؤول"
 #: src/components/settings/SupportBundleSection.tsx
 msgid "Create and download"
 msgstr "إنشاء وتنزيل"
-
-#: src/components/settings/MediaManagementTab.tsx
-msgid "Create series folders"
-msgstr "إنشاء مجلدات السلاسل"
 
 #: src/components/settings/SupportBundleSection.tsx
 msgid "Create support bundle"
@@ -6997,8 +6985,8 @@ msgid "Paths here are inside the container. Mount your Mylar3 data folder as a v
 msgstr "المسارات هنا هي مسارات داخل الحاوية. اربط مجلد بيانات Mylar3 كوحدة تخزين، ثم أدخل مساره داخل الحاوية، مثل ‎/mylar3. <0>اطّلع على مثال وحدة التخزين</0>"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Pattern for issue files. Variables: $Series, $Issue, $Year, $Title"
-msgstr "نمط ملفات الأعداد. المتغيرات: $Series، $Issue، $Year، $Title"
+msgid "Pattern for issue files. Variables: $Series, $Issue, $Year"
+msgstr "نمط ملفات الأعداد. المتغيرات: $Series، $Issue، $Year"
 
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Pattern for series folders. Variables: $Series, $Year, $Publisher"
@@ -10352,10 +10340,6 @@ msgstr "استخدام Metron للبحث"
 #: src/components/settings/ApiTab.tsx
 msgid "Use MyAnimeList for manga search and metadata (MangaDex still provides chapter data)"
 msgstr "استخدام MyAnimeList للبحث عن المانغا وبياناتها الوصفية (ما زال MangaDex يوفّر بيانات الفصول)"
-
-#: src/components/settings/ApiTab.tsx
-msgid "Use only Comic Vine for metadata (ignore local cache)"
-msgstr "استخدام Comic Vine فقط للبيانات الوصفية (تجاهل التخزين المؤقت المحلي)"
 
 #: src/components/search/SearchAddButton.tsx
 #: src/components/series/SeriesFolder.tsx

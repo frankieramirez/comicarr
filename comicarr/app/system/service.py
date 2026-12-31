@@ -593,6 +593,8 @@ def update_config(ctx, key_values):
 
     with config_transaction_lock():
         rss_was_on = bool(getattr(ctx.config, "ENABLE_RSS", False))
+        ai_before = _setting_values(ctx.config, _AI_KEYS)
+        metron_before = _setting_values(ctx.config, _METRON_KEYS)
         try:
             persisted = ctx.config.apply_transaction(filtered)
         except Exception as e:
@@ -608,6 +610,12 @@ def update_config(ctx, key_values):
         if "LOG_LEVEL" in filtered:
             _apply_log_level_now(filtered["LOG_LEVEL"])
 
+        # Under the lock, so that a client is never made from half of another save.
+        if _setting_values(ctx.config, _AI_KEYS) != ai_before:
+            _apply_ai_settings(ctx)
+        if _setting_values(ctx.config, _METRON_KEYS) != metron_before:
+            _apply_metron_settings(ctx)
+
     if interval_changed:
         _reconfigure_schedulers(ctx)
 
@@ -621,6 +629,36 @@ def update_config(ctx, key_values):
         logger.warn("[CONFIG] %s" % notice)
 
     return {"success": True}
+
+
+_AI_KEYS = tuple(sorted(key for key in WRITABLE_CONFIG_KEYS if key.startswith("AI_")))
+_METRON_KEYS = ("USE_METRON_SEARCH", "METRON_USERNAME", "METRON_PASSWORD")
+
+
+def _setting_values(config, keys):
+    return [getattr(config, key, None) for key in keys]
+
+
+def _apply_ai_settings(ctx):
+    """Use the saved AI settings from the next request on. Never raises: the save is already done."""
+    try:
+        runtime.refresh_ai_clients(ctx)
+    except Exception as e:
+        logger.error("[CONFIG] Saved the AI settings but could not apply them until restart: %s" % type(e).__name__)
+
+
+def _apply_metron_settings(ctx):
+    """Use the saved Metron login and switch from the next request on. Never raises, for the same reason."""
+    from comicarr.app.metadata import metron
+    from comicarr.app.weekly import metron_source
+
+    try:
+        metron_source.forget_client()
+        # Switched off, the client stays for results that are still on screen. Searches read the switch.
+        if ctx.config.USE_METRON_SEARCH or ctx.metron_api is not None:
+            ctx.metron_api = metron.initialize_metron_api()
+    except Exception as e:
+        logger.error("[CONFIG] Saved the Metron settings but could not apply them until restart: %s" % type(e).__name__)
 
 
 def _apply_log_level_now(level):

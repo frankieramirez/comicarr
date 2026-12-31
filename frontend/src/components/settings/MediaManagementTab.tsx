@@ -113,7 +113,7 @@ export function MediaManagementTab({
           label={t`File Format`}
           value={formData.file_format || ""}
           onChange={(v) => onChange("file_format", v)}
-          helpText={t`Pattern for issue files. Variables: $Series, $Issue, $Year, $Title`}
+          helpText={t`Pattern for issue files. Variables: $Series, $Issue, $Year`}
           placeholder={t`$Series $Issue ($Year)`}
         />
         <SettingField
@@ -186,13 +186,6 @@ export function MediaManagementTab({
           checked={formData.imp_metadata ?? false}
           onChange={(v) => onChange("imp_metadata", v)}
           helpText={t`Tag imported files with ComicInfo.xml metadata`}
-        />
-        <SettingField
-          label={t`Create series folders`}
-          type="checkbox"
-          checked={formData.imp_seriesfolders ?? false}
-          onChange={(v) => onChange("imp_seriesfolders", v)}
-          helpText={t`Automatically create series folders for imported files`}
         />
         <SettingField
           label={t`Auto-import`}

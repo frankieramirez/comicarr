@@ -1707,6 +1707,9 @@ class Config(object):
 
         self.ENABLE_PUBLIC = False
 
+        # Off, ComicVine is asked for a list without dates, and no series can be added or refreshed.
+        self.CV_ONLY = True
+
         if self.ENABLE_DDL is True and not (self.ENABLE_GETCOMICS or self.ENABLE_EXTERNAL_SERVER):
             # Settings has one switch for direct downloads. Without a source that switch does nothing.
             self.ENABLE_GETCOMICS = True
