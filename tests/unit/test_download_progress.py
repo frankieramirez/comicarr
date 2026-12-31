@@ -10,6 +10,8 @@
 """Download progress for Releases: journal rows mapped to the client's queue."""
 
 import json
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -59,6 +61,15 @@ class _Response:
         return self._body
 
 
+def _seen(issue_ids):
+    """What a page shows once the client has answered: the first look only asks."""
+    progress.progress_by_issue(issue_ids)
+    deadline = time.monotonic() + 5
+    while any(told.asking for told in progress._told.values()) and time.monotonic() < deadline:
+        time.sleep(0.005)
+    return progress.progress_by_issue(issue_ids)
+
+
 def test_sabnzbd_queue_percent_is_mapped_back_to_the_issue(progress_db, monkeypatch):
     with progress_db.begin() as conn:
         _journal(conn, "rk-1", "iss-1", "snatched", {"nzo_id": "SABnzbd_nzo_1"})
@@ -72,14 +83,14 @@ def test_sabnzbd_queue_percent_is_mapped_back_to_the_issue(progress_db, monkeypa
 
     monkeypatch.setattr(progress.requests, "get", fake_get)
 
-    found = progress.progress_by_issue(["iss-1", "iss-2", "iss-3", "iss-none"])
+    found = _seen(["iss-1", "iss-2", "iss-3", "iss-none"])
 
     assert found["iss-1"] == {"phase": "downloading", "percent": 64, "time_left": "0:03:10"}
     assert found["iss-2"] == {"phase": "importing", "percent": None, "time_left": None}
     # DDL has no cheap queue read: downloading, percent unknown.
     assert found["iss-3"]["percent"] is None
     assert "iss-none" not in found
-    # One queue read, then the cache answers.
+    # One queue read, then its answer serves every page.
     progress.progress_by_issue(["iss-1", "iss-2", "iss-3", "iss-none"])
     assert calls == ["queue"]
 
@@ -92,9 +103,156 @@ def test_an_unreachable_client_reports_no_percent(progress_db, monkeypatch):
         raise progress.requests.exceptions.ConnectionError("refused")
 
     monkeypatch.setattr(progress.requests, "get", boom)
-    assert progress.progress_by_issue(["iss-1"]) == {
-        "iss-1": {"phase": "downloading", "percent": None, "time_left": None}
-    }
+    assert _seen(["iss-1"]) == {"iss-1": {"phase": "downloading", "percent": None, "time_left": None}}
+
+
+NONE_USED = dict.fromkeys(("use_sabnzbd", "use_nzbget", "use_qbittorrent", "use_transmission", "use_deluge"), False)
+
+
+def _use(monkeypatch, client):
+    for flag, off in NONE_USED.items():
+        monkeypatch.setattr(runtime.current(), flag, off, raising=False)
+    monkeypatch.setattr(runtime.current(), "use_" + client, True, raising=False)
+
+
+@pytest.mark.parametrize(
+    "client, family, sent, key",
+    [
+        ("sabnzbd", "nzb", {"nzo_id": "A1"}, "A1"),
+        ("nzbget", "nzb", {"NZBID": "A1"}, "A1"),
+        ("qbittorrent", "torrent", {"hash": "A1"}, "a1"),
+        ("transmission", "torrent", {"hash": "A1"}, "a1"),
+        ("deluge", "torrent", {"hash": "A1"}, "a1"),
+    ],
+)
+@pytest.mark.parametrize("rebuilt", [False, True])
+def test_a_grab_is_found_by_the_name_the_handoff_saves(progress_db, monkeypatch, client, family, sent, key, rebuilt):
+    """``record_acceptance`` saves the client's own name; a row that a restart rebuilt has the family alone."""
+    _use(monkeypatch, client)
+    with progress_db.begin() as conn:
+        _journal(conn, "rk-1", "iss-1", "snatched", sent, downloader=family if rebuilt else client)
+    asked = []
+
+    def read(name, refs, config):
+        asked.append((name, refs))
+        return {key: {"percent": 63.7}}
+
+    monkeypatch.setattr(progress, "_read", read)
+
+    assert _seen(["iss-1"])["iss-1"]["percent"] == 64
+    assert asked == [(client, {key})]
+
+
+@pytest.mark.parametrize("kind", ["ddl", "blackhole", "watchdir", "rtorrent", "nzbget", "", None])
+def test_a_client_that_cannot_say_or_is_no_longer_used_is_not_asked(progress_db, monkeypatch, kind):
+    _use(monkeypatch, "sabnzbd")
+    monkeypatch.setattr(progress, "_read", lambda *args: pytest.fail("asked"))
+    with progress_db.begin() as conn:
+        _journal(conn, "rk-1", "iss-1", "snatched", {"nzo_id": "A1", "hash": "a1"}, downloader=kind)
+
+    assert _seen(["iss-1"])["iss-1"] == {"phase": "downloading", "percent": None, "time_left": None}
+    assert not progress._told
+
+
+def test_a_silent_client_holds_no_page_and_gets_one_question(progress_db, monkeypatch):
+    with progress_db.begin() as conn:
+        _journal(conn, "rk-1", "iss-1", "snatched", {"nzo_id": "A1"}, downloader="sabnzbd")
+    answers, asked = threading.Event(), []
+
+    def silent(*args):
+        asked.append(threading.current_thread())
+        answers.wait(10)
+        return {"A1": {"percent": 64}}
+
+    monkeypatch.setattr(progress, "_read", silent)
+    start = time.monotonic()
+    looks = [progress.progress_by_issue(["iss-1"])["iss-1"]["percent"] for _ in range(20)]
+    assert time.monotonic() - start < 5
+    assert looks == [None] * 20
+    answers.set()
+    assert _seen(["iss-1"])["iss-1"]["percent"] == 64
+    assert len(asked) == 1 and asked[0] is not threading.current_thread()
+
+
+def test_a_client_is_asked_again_after_a_pause_and_a_failing_one_ever_later(progress_db, monkeypatch):
+    with progress_db.begin() as conn:
+        _journal(conn, "rk-1", "iss-1", "snatched", {"nzo_id": "A1"}, downloader="sabnzbd")
+    now, asked, works = [1000.0], [], [True]
+
+    def read(*args):
+        asked.append(now[0])
+        if not works[0]:
+            raise ConnectionError("refused")
+        return {"A1": {"percent": now[0] / 100}}
+
+    monkeypatch.setattr(progress, "_read", read)
+
+    def look_for(seconds):
+        """A page that looks every five seconds."""
+        asked.clear()
+        for _ in range(0, seconds, 5):
+            now[0] += 5
+            monkeypatch.setattr(progress, "time", SimpleNamespace(monotonic=lambda: now[0]))
+            percent = _seen(["iss-1"])["iss-1"]["percent"]
+        return percent
+
+    assert look_for(60) == 11
+    assert len(asked) == 6
+    works[0] = False
+    # One failure does not take the number away.
+    assert look_for(20) == 11
+    assert look_for(1780) is None
+    assert len(asked) == 8
+    works[0] = True
+    assert look_for(300) == round(now[0] / 100)
+
+
+def test_an_old_answer_is_not_shown(progress_db, monkeypatch):
+    with progress_db.begin() as conn:
+        _journal(conn, "rk-1", "iss-1", "snatched", {"nzo_id": "A1"}, downloader="sabnzbd")
+    monkeypatch.setattr(progress, "_read", lambda *args: {"A1": {"percent": 10}})
+    assert _seen(["iss-1"])["iss-1"]["percent"] == 10
+    clock = time.monotonic
+    monkeypatch.setattr(progress, "time", SimpleNamespace(monotonic=lambda: clock() + 121))
+    assert progress.progress_by_issue(["iss-1"])["iss-1"]["percent"] is None
+
+
+def test_a_page_during_shutdown_does_without(progress_db, monkeypatch):
+    with progress_db.begin() as conn:
+        _journal(conn, "rk-1", "iss-1", "snatched", {"nzo_id": "A1"}, downloader="sabnzbd")
+
+    def closed(*args, **kwargs):
+        raise RuntimeError("background worker registry is closed for shutdown")
+
+    monkeypatch.setattr(runtime.current(), "background_workers", SimpleNamespace(start=closed))
+    assert _seen(["iss-1"])["iss-1"]["percent"] is None
+    assert progress._told["sabnzbd"].asking is False
+
+
+def test_transmission_and_deluge_say_how_far_each_torrent_is(monkeypatch):
+    from comicarr.app.downloads.torrent.clients import deluge, transmission
+
+    config = SimpleNamespace(TRANSMISSION_HOST="http://tr:9091", DELUGE_HOST="de:58846", DELUGE_USERNAME="u")
+    monkeypatch.setattr(transmission.TorrentClient, "connect", lambda *args: object())
+    monkeypatch.setattr(
+        transmission.TorrentClient, "list_progress", lambda _self, ids: [SimpleNamespace(hashString=ids[0], progress=5)]
+    )
+    assert progress._read("transmission", {"a1"}, config) == {"a1": {"percent": 5.0}}
+
+    closed = []
+    connection = SimpleNamespace(
+        call=lambda method, which, fields: {which["id"][0]: {"progress": 41.5}, "gone": {}},
+        disconnect=lambda: closed.append(1),
+    )
+    monkeypatch.setattr(deluge.TorrentClient, "connect", lambda *args: connection)
+    assert progress._read("deluge", {"a1"}, config) == {"a1": {"percent": 41.5}}
+    assert closed == [1]
+
+
+@pytest.mark.parametrize("client", ["transmission", "deluge", "qbittorrent"])
+def test_a_torrent_client_without_a_connection_counts_as_failed(client):
+    with pytest.raises(ConnectionError):
+        progress._read(client, {"a1"}, SimpleNamespace())
 
 
 def test_upcoming_rows_carry_progress_downloaded_time_and_the_attention_reason(progress_db, monkeypatch):
