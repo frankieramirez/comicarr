@@ -417,7 +417,7 @@ export default function SeriesTable({
 
       {/* Bulk action bar */}
       {!isGridView && selectedSeriesIds.length > 0 && (
-        <div className="shrink-0 mx-8 mb-2 px-3 py-1.5 rounded-md border border-border-subtle bg-surface-1 flex items-center gap-3">
+        <div className="shrink-0 mx-8 mb-2 px-3 py-1.5 rounded-md border border-border-subtle bg-surface-1 flex flex-wrap items-center gap-3">
           <span className="text-xs font-medium">
             {plural(selectedSeriesIds.length, {
               one: "# selected",
