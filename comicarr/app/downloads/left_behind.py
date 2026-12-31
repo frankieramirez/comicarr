@@ -61,6 +61,8 @@ _NOT_IMPORTED = (
     "no_matching_issue",
     "download_unreadable",
     "done_signal_without_library_placement",
+    # A restart found that the client had forgotten the download.
+    "invalid_recovered_postprocess_command",
     "route_not_restart_safe",
     # A disk that was full, or a share that was gone, for too long.
     "recovery_attempts_exhausted",

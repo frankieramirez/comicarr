@@ -41,6 +41,7 @@ from comicarr.app.attention import Failure, record
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, ddl_info, issues, nzblog, storyarcs
 from comicarr.app.downloads import journal
+from comicarr.app.downloads.torrent import monitor as torrent_monitor
 
 STILL = "still"
 COMPLETE = "complete"
@@ -138,6 +139,31 @@ def _nzblog_present(issueid, provider, story_arc=None):
     except Exception as e:
         logger.warn("[RECOVERY-CLASSIFY] nzblog lookup failed for %s: %s" % (issueid, e))
         return None
+
+
+def waits_for_its_client(row):
+    """True when a grab only looks done because its indexer has two spellings.
+
+    The journal stores ``Name (newznab)`` and ``nzblog`` stores ``Name``, so
+    ``_nzblog_present`` misses the row of a grab that is still on its way. Only
+    asked when the client did not answer, and only for the client in use: with
+    another one, nobody would ever answer.
+    """
+    ctx = runtime.current()
+    usenet = "sabnzbd" if ctx.use_sabnzbd else "nzbget" if ctx.use_nzbget else None
+    client = row.get("downloader_type")
+    if not (row.get("issueid") and client and client in (usenet, torrent_monitor.configured_route())):
+        return False
+    names = [str(row["issueid"])]
+    if _row_story_arc(row) is not False:
+        names.append("S" + names[0])
+    try:
+        logged = db.select_all(select(nzblog.c.PROVIDER).where(nzblog.c.IssueID.in_(names)))
+    except Exception as e:
+        logger.warn("[RECOVERY-CLASSIFY] nzblog lookup failed for %s: %s" % (row["issueid"], e))
+        return False
+    provider = journal.normalize_provider(row.get("provider"))
+    return bool(provider) and any(journal.normalize_provider(link["PROVIDER"]) == provider for link in logged)
 
 
 _PLACED_STATUSES = ("Downloaded", "Post-Processed")
