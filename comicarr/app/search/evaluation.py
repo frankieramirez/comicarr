@@ -30,7 +30,7 @@ from comicarr.app.common import numbers as common_numbers
 from comicarr.app.common import series_kind
 from comicarr.app.config.registry import DEFAULT_IGNORED_SEARCH_WORDS
 from comicarr.app.core import logger, runtime
-from comicarr.app.library import filechecker
+from comicarr.app.library import book_names, filechecker
 from comicarr.app.library.title_spelling import LibrarySpelling
 from comicarr.app.manga import manga_parser
 from comicarr.app.search import _pack_membership, _release_title, prowlarr
@@ -950,7 +950,10 @@ class EvaluationSession:
                     "parse_status": "success",
                 }
             else:
-                p_comic = filechecker.FileChecker(file=ComicTitle, watchcomic=match_name)
+                name_read = ComicTitle
+                if booktype in book_names.BOOK_TYPES:
+                    name_read = book_names.without_volume(ComicTitle, match_name, ComicID)
+                p_comic = filechecker.FileChecker(file=name_read, watchcomic=match_name)
                 parsed_comic = p_comic.listFiles()
                 # A GetComics post names its year in the Year field even when the title has none.
                 post_year = str(entry.get("year") or "")

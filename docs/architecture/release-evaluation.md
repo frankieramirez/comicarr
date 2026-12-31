@@ -132,6 +132,13 @@ and a volume number counts as a book. With a number above 1 that is not so in it
 start year and up to March of the next: "Volume 8" also names a new run whose
 second issue is not listed yet. There the text or the name of the first issue has to say that it is a book.
 
+ComicVine lists many books as a series of their own, "Series: Name" with one issue,
+while their releases are called "Series v02 - Name". For a TPB, HC or GN with
+exactly one issue the volume number is left out of such a name before it is read.
+`library/book_names.py` decides this for the search, the import of a known download
+and the rescan. The words around the number must be the whole series name, and a
+volume number on record must be the same. The year still has to fit.
+
 A search for annual 1 or a one-shot also asks for the name alone. It accepts only
 number 1 or a name without a number ("Annual 1998" and "Annual 98 (1998)" count as
 that), and a stated v1 doesn't excuse the year of an older annual or one-shot.
