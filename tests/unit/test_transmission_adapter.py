@@ -32,6 +32,7 @@ class FakeDaemon:
         self.added = None
         self.started = []
         self.torrents = {}
+        self.folders = {}  # what "free-space" answers when it is not a success: (result, arguments)
 
 
 def _torrent(download_dir):
@@ -87,6 +88,10 @@ def _handler(state):
                 result["arguments"] = {"torrent-added": {"id": 1, "hashString": HASH, "name": "Saga 001"}}
             elif method == "torrent-get":
                 result["arguments"] = {"torrents": [t for h, t in state.torrents.items() if h in args.get("ids", [])]}
+            elif method == "free-space":
+                result["arguments"] = {"path": args["path"], "size-bytes": 10, "total_size": 20}
+                if args["path"] in state.folders:
+                    result["result"], result["arguments"] = state.folders[args["path"]]
             elif method == "torrent-start":
                 state.started.append(args.get("ids"))
             return self._reply(200, result)
@@ -175,6 +180,52 @@ def test_load_torrent_sends_the_file_and_reports_its_files(daemon, monkeypatch, 
     assert info["folder"] == "/downloads/comics"
     assert info["files"] == ["/downloads/comics/Saga 001/Saga 001.cbz"]
     assert info["total_filesize"] == 20
+
+
+def _download_dir_sent(daemon, monkeypatch, tmp_path, monitored, answer=None):
+    state, port = daemon()
+    if answer:
+        state.folders[monitored] = answer
+    config = SimpleNamespace(TRANSMISSION_DIRECTORY=None, CHECK_FOLDER=monitored)
+    monkeypatch.setattr(runtime.current(), "config", config)
+    torrent_file = tmp_path / "saga.torrent"
+    torrent_file.write_bytes(b"d4:infod4:name4:sagaee")
+    adapter = transmission.TorrentClient()
+    adapter.connect("http://127.0.0.1:%d" % port, None, None)
+    monkeypatch.setattr(adapter, "get_torrent", lambda _torrent: {})
+
+    adapter.load_torrent(str(torrent_file))
+
+    return state.added.get("download-dir")
+
+
+def _no_such_folder(path):
+    """What Transmission 4.0.5 answers for a folder it does not have."""
+    return "No such file or directory", {"path": path, "size-bytes": -1, "total_size": -1}
+
+
+def test_a_monitored_folder_transmission_does_not_have_is_not_sent(daemon, monkeypatch, tmp_path):
+    """Transmission runs on another machine: it uses its own download folder."""
+    here = str(tmp_path)
+
+    assert _download_dir_sent(daemon, monkeypatch, tmp_path, here, _no_such_folder(here)) is None
+
+
+def test_a_monitored_folder_transmission_has_is_still_sent(daemon, monkeypatch, tmp_path):
+    assert _download_dir_sent(daemon, monkeypatch, tmp_path, str(tmp_path)) == str(tmp_path)
+
+
+def test_a_monitored_folder_nobody_made_yet_is_still_sent(daemon, monkeypatch, tmp_path):
+    """Transmission makes it."""
+    folder = str(tmp_path / "new")
+
+    assert _download_dir_sent(daemon, monkeypatch, tmp_path, folder, _no_such_folder(folder)) == folder
+
+
+def test_an_error_that_says_nothing_about_the_folder_changes_nothing(daemon, monkeypatch, tmp_path):
+    folder = str(tmp_path)
+
+    assert _download_dir_sent(daemon, monkeypatch, tmp_path, folder, ("method name not recognized", {})) == folder
 
 
 def test_missing_torrent_is_not_found(daemon):
