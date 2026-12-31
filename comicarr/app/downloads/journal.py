@@ -290,6 +290,8 @@ _PAYLOAD_KEYS = frozenset(
         # Where an imported download still is, because it could not be removed.
         "download_kept",
         "recovery_count",
+        # The last import run found the library folder empty: its disk is probably gone.
+        "library_missing",
         # How often a stop cut this direct download off (recovery.MAX_DDL_RESTARTS).
         "ddl_restarts",
         # Set when startup recovery could not reach the downloader; the

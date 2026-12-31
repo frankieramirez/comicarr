@@ -627,6 +627,7 @@ def get_search_health(config, *, engine=None, provider_blocklist=None, routes_on
         "acquisition": acquisition,
         "workers": workers,
         "maintenance": maintenance,
+        "missing_libraries": sorted(runtime.current().missing_libraries),
         "blocked_producer_count": sum(
             item.get("deferred", 0) for item in acquisition.values() if isinstance(item, dict)
         ),

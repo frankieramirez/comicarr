@@ -41,6 +41,7 @@ from comicarr.app.core.tables import annuals, comics, issues, snatched, storyarc
 from comicarr.app.downloads import journal, release_evidence
 from comicarr.app.downloads import service as downloads_service
 from comicarr.app.downloads.pp_commands import safe_walk
+from comicarr.app.library.presence import library_is_missing
 from comicarr.app.manga.acquisition import comicvine_volume_number
 from comicarr.app.manga.ledger import is_volume_target, normalize_volume_number, volume_id
 from comicarr.app.notifications.service import COMPLETION_PREFIX, attempt
@@ -813,6 +814,12 @@ class PostProcessRun:
             outcome = {"stop": STOPPED, "fail": RETRY}.get(mode, STOPPED)
         return PostProcessItemResult(outcome, True, issue_id=extra.get("issueid"))
 
+    def library_missing(self):
+        """Stop until the library's disk is back. ``postprocessing`` does not count this as an attempt."""
+        self.narrate("The library folder looks empty. Is its disk connected? Post-Processing ABORTED.")
+        self.failed_files += 1
+        return self.finish("stop", library_missing=True)
+
     def abort(self):
         return PostProcessItemResult(ABORTED, False)
 
@@ -1436,6 +1443,8 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     comlocation = comicnzb["ComicLocation"]
     run.narrate("Comic Location: %s" % comlocation)
     logger.fdebug("%s Comic Location: %s" % (module, comlocation))
+    if library_is_missing(comlocation):
+        return run.library_missing()
     comversion = comicnzb["ComicVersion"]
     run.narrate("Comic Version: %s" % comversion)
     logger.fdebug("%s Comic Version: %s" % (module, comversion))
@@ -2341,7 +2350,7 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
 
     from comicarr.app.series.service import persist_manga_location_if_needed
 
-    series_folder, _repointed = persist_manga_location_if_needed(comicnzb, manga_dest)
+    series_folder, repointed = persist_manga_location_if_needed(comicnzb, manga_dest)
     if not series_folder:
         series_folder = comicnzb.get("ComicLocation") or os.path.join(manga_dest, common_strings.filesafe(series_name))
     if comicnzb.get("ComicLocation") != series_folder:
@@ -2362,6 +2371,9 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
         return run.finish("stop")
 
     if not os.path.isdir(series_folder):
+        # A folder that was just given a new place says nothing about the disk.
+        if not repointed and library_is_missing(series_folder):
+            return run.library_missing()
         try:
             os.makedirs(series_folder, exist_ok=True)
             logger.fdebug("%s Created manga series directory: %s" % (module, series_folder))

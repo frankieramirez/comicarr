@@ -482,6 +482,11 @@ def is_stalled_stop(row, payload=None):
     return isinstance(payload, dict) and payload.get("fail_detail") == STOPPED_DETAIL
 
 
+def _library_was_missing(value):
+    entries = value if isinstance(value, (list, tuple)) else [value]
+    return any(isinstance(entry, dict) and entry.get("library_missing") is True for entry in entries)
+
+
 def _note_unfinished_claim(release_key, value):
     """Rotate an expected stop (or other unfinished claim) out of oldest-first order."""
     if not release_key:
@@ -496,6 +501,10 @@ def _note_unfinished_claim(release_key, value):
         payload["unreadable"] = _found_no_issue(value, "unreadable")
     else:
         payload.setdefault("fail_detail", "postprocess_unfinished")
+    payload["library_missing"] = _library_was_missing(value)
+    if payload["library_missing"]:
+        # Waiting for a disk is not an attempt that failed.
+        payload["recovery_count"] = 0
     journal.record_transition(release_key, journal.POST_PROCESSING, payload=payload)
 
 

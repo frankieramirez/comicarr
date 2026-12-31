@@ -9761,6 +9761,10 @@ msgstr "العدد غير موجود في المكتبة"
 msgid "The last search found nothing for this issue."
 msgstr "لم يجد البحث الأخير شيئًا لهذا العدد."
 
+#: src/lib/healthBand.ts
+msgid "The library folder looks empty. Is the disk connected? Imports wait until it is: {folders}. If it is empty on purpose, put any file or folder in it."
+msgstr "يبدو مجلد المكتبة فارغًا. هل القرص متصل؟ تنتظر عمليات الاستيراد حتى يتصل: {folders}. إذا كان فارغًا عن قصد، فضع فيه أي ملف أو مجلد."
+
 #: src/components/activity/timeline/sentences.ts
 msgid "the metadata couldn't be written to the file"
 msgstr "تعذّرت كتابة البيانات الوصفية في الملف"

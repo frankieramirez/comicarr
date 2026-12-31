@@ -75,6 +75,7 @@ quiet when everything is fine and unmissable when it is not.
 | Viable download route | `GET /api/search/health` → `viable_route`, `routes[]` | "SABnzbd + qBittorrent reachable" / "**No usable download route**" |
 | Provider reachability | `GET /api/search/health` → `providers[]`, route `blocklist` state | "4 of 4 indexers responding" / "**2 indexers unreachable**" |
 | Worker liveness | `GET /api/search/health` → `workers{}` (`alive`/`live`/`healthy`, heartbeats) | "Search, download, and post-processing running" / "**Post-processing worker not running**" |
+| Library folder there | `GET /api/search/health` → `missing_libraries[]` | "**The library folder looks empty. Is the disk connected?**" when it holds nothing and the library lists comics in it |
 | Acquisition gate | `GET /api/search/health` → `maintenance`, `blocked_producer_count` | "Paused for maintenance" when the runtime gate is closed |
 | Last successful search | `GET /api/search/health` → `providers[].lastrun` | **"Last successful search: 3 days ago"** — see below |
 
