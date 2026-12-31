@@ -7,7 +7,7 @@ import { ph, plural, t } from "@lingui/core/macro";
  * line (#427).
  */
 
-import type { RunCounts, Story, TimelineEvent } from "./types";
+import type { AttentionGroup, RunCounts, Story, TimelineEvent } from "./types";
 
 const REASON_LEXICON = (): Record<string, string> => ({
   downloader_unreachable: t`downloader unreachable`,
@@ -36,7 +36,7 @@ const REASON_LEXICON = (): Record<string, string> => ({
   no_results: t`no results for any issue`,
   cancelled_by_operator: t`it was stopped on request`,
   pack_reversed: t`the pack had no usable download link`,
-  // Download failures. Same words as REASON_PHRASES in
+  // Download failures. Same words as REASON_PHRASES and DISPLAY_REASON_PHRASES in
   // comicarr/app/attention/_policy.py; check_fail_reason_registry.py compares them.
   downloaded_invalid_artifact_command: t`downloaded file failed post-process checks`,
   invalid_recovered_postprocess_command: t`recovered download has a bad post-process command`,
@@ -68,6 +68,8 @@ const REASON_LEXICON = (): Record<string, string> => ({
   torrent_no_progress: t`the torrent stopped moving, maybe because nobody shares it any more`,
   torrent_removed: t`the torrent client no longer has this torrent, and it was never imported`,
   torrent_copy_failed: t`Comicarr couldn't copy the finished torrent, so it left its files alone`,
+  // Only Needs you shows this one: a rejection on a row with no release name.
+  untraceable_record: t`no release name was saved for this download, so there is nothing to import`,
   // Download failures Comicarr handles itself, so they never reach Needs you.
   download_gone: t`the downloader no longer has this download`,
   download_failed_researching: t`the download failed, so Comicarr is searching for another copy`,
@@ -84,6 +86,9 @@ const REASON_LEXICON = (): Record<string, string> => ({
 
 const unmappedReasonPhrase = () => t`something went wrong`;
 
+/** `UNMAPPED_REASON_PHRASE` in comicarr/app/attention/_policy.py. */
+const SERVER_UNMAPPED_PHRASE = "something went wrong";
+
 /** A stored code can carry a cause after a colon: `postprocess_error:OSError`. */
 function mappedReason(code: string): string | undefined {
   return new Map(Object.entries(REASON_LEXICON())).get(code.split(":", 1)[0]);
@@ -95,6 +100,20 @@ function mappedReason(code: string): string | undefined {
 export function reasonPhrase(code?: string | null): string | null {
   if (!code) return null;
   return mappedReason(code) ?? unmappedReasonPhrase();
+}
+
+/**
+ * Why a Needs you group stopped, in the reader's language. The server's own
+ * phrase is English; it only stands in for a code this build has no words for.
+ */
+export function attentionReason(
+  group: Pick<AttentionGroup, "base_reason" | "reason_phrase">,
+): string {
+  const known = mappedReason(group.base_reason ?? "");
+  if (known) return known;
+  return group.reason_phrase === SERVER_UNMAPPED_PHRASE
+    ? unmappedReasonPhrase()
+    : group.reason_phrase;
 }
 
 /**

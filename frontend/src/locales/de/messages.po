@@ -6349,6 +6349,10 @@ msgstr "Keine Erscheinungskandidaten gefunden"
 msgid "No release date"
 msgstr "Kein Erscheinungsdatum"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "no release name was saved for this download, so there is nothing to import"
+msgstr "für diesen Download wurde kein Release-Name gespeichert, daher gibt es nichts zu importieren"
+
 #: src/components/whats-new/WhatsNewModal.tsx
 msgid "No release notes recorded for this upgrade."
 msgstr "Für dieses Update sind keine Versionshinweise hinterlegt."

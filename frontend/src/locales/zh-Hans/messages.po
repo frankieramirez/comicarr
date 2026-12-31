@@ -6349,6 +6349,10 @@ msgstr "未找到发布候选"
 msgid "No release date"
 msgstr "无发布日期"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "no release name was saved for this download, so there is nothing to import"
+msgstr "此下载没有保存发布名称，因此没有可导入的内容"
+
 #: src/components/whats-new/WhatsNewModal.tsx
 msgid "No release notes recorded for this upgrade."
 msgstr "此次升级没有记录版本说明。"
