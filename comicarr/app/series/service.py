@@ -275,13 +275,15 @@ def _remove_comic_location(comic_location):
     return "skipped"
 
 
-def list_comics(ctx, limit=None, offset=None, name=None, kind=None, status=None):
-    """List all comics, optionally paginated and filtered by name, kind and status.
+def list_comics(ctx, limit=None, offset=None, name=None, kind=None, status=None, publisher=None):
+    """List all comics, optionally paginated and filtered by name, kind, status and publisher.
 
     Filters apply only with a ``limit``; the unpaginated form lists everything.
     """
     if limit is not None:
-        paginated = series_queries.list_comics_paginated(limit, offset=offset or 0, name=name, kind=kind, status=status)
+        paginated = series_queries.list_comics_paginated(
+            limit, offset=offset or 0, name=name, kind=kind, status=status, publisher=publisher
+        )
         return {
             "comics": [series_queries.with_library_cover_src(row) for row in paginated["results"]],
             "pagination": {
@@ -292,6 +294,13 @@ def list_comics(ctx, limit=None, offset=None, name=None, kind=None, status=None)
             },
         }
     return [series_queries.with_library_cover_src(row) for row in series_queries.list_comics()]
+
+
+def list_matching_comics(ctx, name=None, kind=None, status=None, publisher=None):
+    """Every series that passes the filters of :func:`list_comics`."""
+    return series_queries.list_comics_paginated(None, name=name, kind=kind, status=status, publisher=publisher)[
+        "results"
+    ]
 
 
 def list_comic_names(ctx):
@@ -380,11 +389,11 @@ def issue_release_date(row):
     return None
 
 
-def list_series_issues(ctx, comic_id, status=None, limit=25, offset=0):
-    """One page of a series' projected issues and annuals, newest first, optionally one display state.
+def list_series_issues(ctx, comic_id, only=None, limit=25, offset=0):
+    """One page of a series' projected issues and annuals, newest first, optionally those that pass ``only``.
 
     Returns None when no series has ``comic_id``; otherwise ``{"issues", "total"}``
-    where ``total`` counts every row matching ``status``.
+    where ``total`` counts every row that passes. No ``limit`` gives every row.
     """
     detail = get_comic_detail(ctx, comic_id)
     if not detail["comic"]:
@@ -394,10 +403,10 @@ def list_series_issues(ctx, comic_id, status=None, limit=25, offset=0):
         key=lambda row: (issue_release_date(row) or "", str(row.get("id") or "")),
         reverse=True,
     )
-    if status:
-        rows = [row for row in rows if row["displayState"] == status]
+    if only:
+        rows = [row for row in rows if only(row)]
     offset = max(0, int(offset or 0))
-    return {"issues": rows[offset : offset + limit], "total": len(rows)}
+    return {"issues": rows[offset : offset + limit if limit is not None else None], "total": len(rows)}
 
 
 def get_issue_state(ctx, issue_id):
@@ -882,13 +891,16 @@ def set_issue_status(ctx, issue_id, status, audit_identity, entity_type=None):
     }
 
 
-def bulk_set_issue_status(ctx, issue_ids, status, audit_identity, entity_type=None):
-    """Set one operator status on many issues/annuals; an unknown id fails alone."""
+def bulk_set_issue_status(ctx, issue_ids, status, audit_identity, entity_type=None, only_from_status=None):
+    """Set one operator status on many issues/annuals; an unknown id fails alone.
+
+    So does a row whose Status is not in ``only_from_status``, when that is given.
+    """
     canonical, normalized_type, error = _parse_issue_status(status, entity_type)
     if error:
         return {"success": False, "status_code": 400, "error": error}
     targets = series_queries.find_issue_status_targets(issue_ids, normalized_type)
-    updated = series_queries.set_issue_statuses(targets, canonical, audit_identity)
+    updated = series_queries.set_issue_statuses(targets, canonical, audit_identity, only_from_status)
     results = [
         {"id": issue_id, "success": True}
         if issue_id in updated

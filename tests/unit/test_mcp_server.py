@@ -24,6 +24,8 @@ import uvicorn
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
+from comicarr.app.core.db import get_engine
+from comicarr.app.core.tables import comics, issues
 from comicarr.app.mcp import server as mcp_server
 from comicarr.app.mcp.contracts import ContractError
 from comicarr.app.system.service import login_rate_limiter
@@ -89,6 +91,82 @@ async def test_list_series_filters_and_pages(app):
         assert [s["name"] for s in paused["series"]] == ["Paper Girls"]
         named = (await mcp.call_tool("list_series", {"name": "GIRL"})).structured_content
         assert [s["name"] for s in named["series"]] == ["Paper Girls"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name, found",
+    [
+        ("Paper Girls (2015)", ["1002"]),
+        ("the paper-girls", ["1002"]),
+        ("PaperGirls", ["1002"]),
+        ("Saga 2012", ["1001"]),
+        ("Saga (2013)", []),
+        ("P.A.", []),  # "Paper" begins so, but it is another word
+        ("The", []),
+        ("100%", []),
+    ],
+)
+async def test_list_series_finds_a_name_typed_in_another_way(app, name, found):
+    async with mcp_client(app, Authorization="Bearer " + KEY) as mcp:
+        page = (await mcp.call_tool("list_series", {"name": name})).structured_content
+        assert ([s["series_id"] for s in page["series"]], page["total"]) == (found, len(found))
+        paused = (await mcp.call_tool("list_series", {"name": name, "kind": "manga"})).structured_content
+        assert paused["total"] == 0
+
+
+@pytest.mark.asyncio
+async def test_list_series_pages_through_names_typed_in_another_way(app):
+    with get_engine().begin() as conn:
+        for number in range(3):
+            conn.execute(comics.insert().values(ComicID="200%d" % number, ComicName="X-Men %d" % number))
+    async with mcp_client(app, Authorization="Bearer " + KEY) as mcp:
+        first = (await mcp.call_tool("list_series", {"name": "X Men", "limit": 2})).structured_content
+        last = (await mcp.call_tool("list_series", {"name": "X Men", "limit": 2, "offset": 2})).structured_content
+        past = (await mcp.call_tool("list_series", {"name": "X Men", "limit": 2, "offset": 4})).structured_content
+    assert (len(first["series"]), first["total"], first["next_offset"]) == (2, 3, 2)
+    assert (len(last["series"]), last["total"], last["next_offset"]) == (1, 3, None)
+    assert (past["series"], past["total"], past["next_offset"]) == ([], 3, None)
+
+
+@pytest.mark.asyncio
+async def test_list_series_filters_by_publisher_and_counts_by_group(app):
+    with get_engine().begin() as conn:
+        conn.execute(comics.update().where(comics.c.ComicID == "1002").values(ComicPublisher="Image"))
+        conn.execute(issues.update().where(issues.c.IssueID == "5001").values(Status="Wanted"))
+    async with mcp_client(app, Authorization="Bearer " + KEY) as mcp:
+        image = (await mcp.call_tool("list_series", {"publisher": "image"})).structured_content
+        assert [s["name"] for s in image["series"]] == ["Paper Girls", "Saga"]
+        assert (image["groups"], image["totals"]) == ([], None)
+
+        by_publisher = (await mcp.call_tool("list_series", {"group_by": "publisher"})).structured_content
+        by_kind = (await mcp.call_tool("list_series", {"group_by": "kind", "limit": 1})).structured_content
+        active = (await mcp.call_tool("list_series", {"group_by": "status", "status": "Active"})).structured_content
+    assert by_publisher["series"] == []
+    assert by_publisher["groups"] == [
+        {"name": "Image", "series": 2, "have": 90, "total": 96, "wanted": 1, "complete": 1},
+        {"name": "Unknown", "series": 2, "have": 11, "total": 155, "wanted": 0, "complete": 0},
+    ]
+    assert by_publisher["totals"] == {
+        "name": "all",
+        "series": 4,
+        "have": 101,
+        "total": 251,
+        "wanted": 1,
+        "complete": 1,
+    }
+    assert ([g["name"] for g in by_kind["groups"]], by_kind["total"], by_kind["next_offset"]) == (["comic"], 3, 1)
+    assert by_kind["totals"]["series"] == 4
+    assert [(g["name"], g["series"]) for g in active["groups"]] == [("Active", 3)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("more", [{}, {"group_by": "publisher"}])
+async def test_list_series_does_not_claim_that_no_series_has_ended(app, more):
+    async with mcp_client(app, Authorization="Bearer " + KEY) as mcp:
+        result = await mcp.call_tool("list_series", {"status": "Ended", **more})
+    assert result.is_error and result.structured_content["code"] == "invalid_argument"
+    assert "does not store which series have ended" in result.structured_content["message"]
 
 
 @pytest.mark.asyncio

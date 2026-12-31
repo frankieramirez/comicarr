@@ -210,6 +210,13 @@ def register(server, get_ctx):
             if "not enabled" in error or "not configured" in error:
                 raise ContractError("provider_unavailable", "%s. Turn it on in Settings." % error)
             raise ContractError("provider_unavailable", error, retryable=True)
+        if error and kind == "comic" and search_service.series_search_needs_key(ctx):
+            # Without a key nothing was asked, which is not the same as no match.
+            raise ContractError(
+                "provider_unavailable",
+                "Comic Vine needs an API key, and none is set, so nothing was searched. "
+                "Add one in Settings → Sources and keys.",
+            )
         found = [item for item in (_found(row, kind) for row in result.get("results") or []) if item]
         total = (result.get("pagination") or {}).get("total")
         if not isinstance(total, int):

@@ -63,6 +63,10 @@ EXPECTED_READ_ERRORS = {"get_search_run"}
 
 WRITE_CALLS = {
     "set_issue_status": ({"issue_id": "5001", "status": "wanted"}, lambda out: out["status"] == "Wanted"),
+    "set_issues_status": (
+        {"series_id": "1001", "numbers": "60-66", "status": "wanted"},
+        lambda out: (out["matched"], out["changed"], out["already"]) == (2, 0, 1),
+    ),
     "pause_series": ({"series_id": "1001"}, lambda out: out["status"] == "Paused"),
     "resume_series": ({"series_id": "1001"}, lambda out: out["status"] == "Active"),
     # Runs after set_issue_status made 5001 Wanted.
