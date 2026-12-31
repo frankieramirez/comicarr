@@ -13,6 +13,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from comicarr.app.common import configured
 from comicarr.app.core import runtime
 from comicarr.app.search import evaluation as evaluation_module
 from comicarr.app.search import prowlarr
@@ -458,6 +459,17 @@ def test_matcher_rejection_reasons_are_stable(
 
     assert _reason(evaluation) == reason_code
     assert evaluation.verdict["status"] == ("error" if reason_code.startswith("error.") else "rejected")
+
+
+def test_a_wanted_issue_without_a_number_only_takes_its_own_name(monkeypatch):
+    accepted = []
+    for named in ("fcbd", "HC", "Ashcan"):
+        _install_parser(monkeypatch, parsed=_parsed(issue_number=named), matched=_matched(justthedigits=named))
+        info = _info(IssueNumber="FCBD", findcomiciss="FCBD", intIss=configured.issuedigits("FCBD"))
+        if _evaluate(_entry(title="Example Series #%s (2024)" % named), info).verdict["accepted"]:
+            accepted.append(named)
+
+    assert accepted == ["fcbd"]
 
 
 def test_manga_booktype_does_not_trip_tpb_format_gate(monkeypatch):

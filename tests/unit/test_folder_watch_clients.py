@@ -518,7 +518,7 @@ class _Transmission:
         return self.conn
 
     def list_progress(self, _hashes):
-        return [SimpleNamespace(hashString=HASH, progress=self.progress)]
+        return [SimpleNamespace(hashString=HASH, progress=self.progress, status="downloading", error=0)]
 
     def finish(self):
         self.progress = 100.0
@@ -535,7 +535,7 @@ class _Deluge:
     def call(self, method, *_args):
         if method == "core.get_enabled_plugins":
             return ["Label", "Execute"] if self.script else ["Label"]
-        return {"state": self.state, "is_finished": self.finished}
+        return {"state": self.state, "is_finished": self.finished, "progress": 100.0 if self.finished else 40.0}
 
     def move(self):
         self.finished, self.state = True, "Moving"

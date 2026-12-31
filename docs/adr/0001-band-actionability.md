@@ -81,6 +81,12 @@ which was read as "the operator asked to be asked".
 - `download_failed_several_releases` is admitted. It is recorded for the third
   release. The count starts again when a person searches for the issue, and
   after 30 days.
+- `download_failed_no_other_release` is admitted. A `next_release` row becomes
+  this one when a day has passed and the issue is still Wanted with no other
+  grab on its way: a person can pick a release that Comicarr passes over, or
+  stop wanting the issue. It is asked once for a failure, and one issue has one
+  such entry. The daily search goes on. The entry settles itself when the issue
+  is grabbed again, imported or no longer Wanted.
 - `download_failed_no_auto_handling` stays admitted, for every failure where
   another release is not the answer or a person has a say: a damaged file, a
   failed script, a release that a person picked, a pack, a paused series, an

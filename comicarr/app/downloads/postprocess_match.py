@@ -1327,7 +1327,8 @@ def _match_files(
                     else:
                         annchk = "no"
                         if temploc is not None:
-                            fcdigit = configured.issuedigits(temploc)
+                            fcdigit = configured.stored_issue_number(temploc)
+                            stored_as = {fcdigit, configured.issuedigits(temploc)}
                             issuechk = None
                             # A manga VOLUME resolves on VolumeNumber. On
                             # MangaDex/MAL Int_IssueNumber holds the
@@ -1343,12 +1344,13 @@ def _match_files(
                                     select(issues).where(
                                         and_(
                                             issues.c.ComicID == cs["ComicID"],
-                                            issues.c.Int_IssueNumber == fcdigit,
+                                            issues.c.Int_IssueNumber.in_(stored_as),
                                         )
                                     )
                                 )
                         else:
                             fcdigit = None
+                            stored_as = ()
                             issuechk = db.select_all(select(issues).where(issues.c.ComicID == cs["ComicID"]))
 
                     if not issuechk:
@@ -1409,7 +1411,10 @@ def _match_files(
                             if issuechk is None:
                                 issuechk = db.select_all(
                                     select(issues).where(
-                                        and_(issues.c.ComicID == cs["ComicID"], issues.c.Int_IssueNumber == fcdigit)
+                                        and_(
+                                            issues.c.ComicID == cs["ComicID"],
+                                            issues.c.Int_IssueNumber.in_(stored_as),
+                                        )
                                     )
                                 )
                         if not issuechk:
@@ -1425,7 +1430,7 @@ def _match_files(
                             and all(
                                 [
                                     annchk == "no",
-                                    configured.issuedigits(temploc) != configured.issuedigits(isc["Issue_Number"]),
+                                    not configured.same_issue_number(temploc, isc["Issue_Number"]),
                                 ]
                             )
                             or all(

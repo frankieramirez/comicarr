@@ -106,12 +106,13 @@ The two registered legacy machines carry the most history:
 
 - `issue_status` is written from about 60 sites. The Wanted-or-Skipped
   decision for a new issue is copied about seven times across the modules split out of
-  the old `importer.py` and `updater.py`. In the weekly upcoming update, any status outside five
-  named ones is rewritten to Skipped, which includes Ignored
+  the old `importer.py` and `updater.py`. The weekly upcoming update leaves Ignored and any
+  issue that a person skipped alone
   (`watchlist_match.upcoming_update`, *read*).
-- `series_status`: Error is written by `snatch_record.no_searchresults` and read back as
-  Loading. The Continuing-or-Ended rule is derived in three places. The
-  series header shows Continuing for a series in Loading or Error
+- `series_status`: no code writes Error any more. Older versions did for a series with an
+  issue number they could not read, and the state is read back as Loading. The
+  Continuing-or-Ended rule is derived in three places. The series header shows
+  Continuing for a series in Loading or Error
   (`frontend/src/pages/SeriesDetailPage.tsx:837-846`, *read*).
 
 ### 5.2 Persisted, modern tables

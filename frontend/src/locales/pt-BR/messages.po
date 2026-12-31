@@ -154,11 +154,12 @@ msgstr "{0, plural, one {# edição na ordem de leitura} other {# edições na o
 msgid "{0, plural, one {# issue is excluded from this run.} other {# issues are excluded from this run.}}"
 msgstr "{0, plural, one {# edição foi excluída desta execução.} other {# edições foram excluídas desta execução.}}"
 
+#. placeholder {0}: Number(choice.issues) || 0
 #. placeholder {0}: Number(result.count_of_issues)
 #. placeholder {0}: candidate.issues
-#. placeholder {0}: data.issues.length
 #: src/components/ai/ChatActionCard.tsx
 #: src/components/discover/RecommendationCard.tsx
+#: src/components/import/LibraryScanResults.tsx
 #: src/components/import/MatchModal.tsx
 #: src/components/storyarcs/ArcMissingSeries.tsx
 #: src/components/storyarcs/ArcSearchResultCard.tsx
@@ -2803,8 +2804,12 @@ msgid "Comicarr returned the existing handoff outcome."
 msgstr "O Comicarr retornou o resultado de entrega existente."
 
 #: src/components/settings/DownloadClientsTab.tsx
-msgid "Comicarr skips the failed release and searches again. After three failed releases of one issue it asks you under Needs you."
-msgstr "O Comicarr pula o lançamento que falhou e busca de novo. Depois de três lançamentos com falha de uma edição, ele pergunta a você em “Precisa de você”."
+msgid "Comicarr skips the failed release and searches again. It asks you under Needs you after three failed releases of one issue, or when no other release turns up within a day."
+msgstr "O Comicarr pula o lançamento que falhou e busca de novo. Ele pergunta a você em “Precisa de você” depois de três lançamentos com falha de uma edição, ou quando nenhum outro aparece em um dia."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr stopped several times during this direct download"
+msgstr "O Comicarr parou várias vezes durante este download direto"
 
 #: src/components/import/LibraryImportStatus.tsx
 msgid "Comicarr stopped several times while adding this series."
@@ -4399,6 +4404,10 @@ msgstr "Encontrar as lacunas"
 #: src/components/dashboard/SetupChecklist.tsx
 msgid "Finish setting up"
 msgstr "Concluir a configuração"
+
+#: src/lib/healthBand.ts
+msgid "Finished torrents are not imported: no completed downloads folder is set"
+msgstr "Os torrents concluídos não são importados: nenhuma pasta de downloads concluídos está definida"
 
 #: src/lib/healthRows.ts
 msgid "Finished, nothing to report"
@@ -6502,6 +6511,10 @@ msgstr "atividade normal, avisos, erros"
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Not a match"
 msgstr "Não corresponde"
+
+#: src/components/import/LibraryScanResults.tsx
+msgid "Not certain. Select it if this is the right series."
+msgstr "Não há certeza. Selecione se for a série certa."
 
 #: src/components/import/LibraryScanResults.tsx
 msgid "Not checked"
@@ -8763,6 +8776,10 @@ msgstr "Enviar lançamentos de torrent para {client}"
 msgid "Send Usenet releases to {client}"
 msgstr "Enviar lançamentos da Usenet para {client}"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "sent to a watch folder, where Comicarr can't follow it"
+msgstr "enviado para uma pasta monitorada, onde o Comicarr não consegue acompanhá-lo"
+
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "series"
 msgstr "série"
@@ -8789,6 +8806,10 @@ msgstr "A pasta da série voltou a ser automática"
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Series Folders"
 msgstr "Pastas de série"
+
+#: src/components/import/LibraryScanResults.tsx
+msgid "Series for {series_name}"
+msgstr "Série para {series_name}"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Series ID"
@@ -9504,6 +9525,10 @@ msgid "the download failed"
 msgstr "o download falhou"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the download failed and no other release has turned up yet"
+msgstr "o download falhou e nenhum outro lançamento apareceu ainda"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the download failed, so Comicarr is searching for another copy"
 msgstr "o download falhou, então o Comicarr está buscando outra cópia"
 
@@ -9661,6 +9686,18 @@ msgid "the torrent client no longer has this torrent"
 msgstr "o cliente de torrent não tem mais este torrent"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the torrent client no longer has this torrent, and it was never imported"
+msgstr "o cliente de torrent não tem mais este torrent, e ele nunca foi importado"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent client reports an error for this torrent"
+msgstr "o cliente de torrent informa um erro neste torrent"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent stopped moving, maybe because nobody shares it any more"
+msgstr "o torrent parou de avançar, talvez porque ninguém mais o compartilhe"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
 msgstr "o hash do torrent é inválido"
 
@@ -9752,10 +9789,6 @@ msgstr "Este lançamento vem do MangaUpdates, então o Comicarr procura a mesma 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "This repair owns the fence; wait for durable progress before another action."
 msgstr "Este reparo detém o bloqueio; espere progresso persistente antes de outra ação."
-
-#: src/components/activity/timeline/sentences.ts
-msgid "this route can't resume after a restart"
-msgstr "esta rota não pode ser retomada após uma reinicialização"
 
 #: src/components/ErrorBoundary.tsx
 msgid "This screen needs a fresh start."

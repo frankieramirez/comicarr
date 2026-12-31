@@ -1553,7 +1553,7 @@ def comic_library_scan(ctx):
     )
 
 
-def comic_scan_confirm(ctx, selected_ids, scan_id):
+def comic_scan_confirm(ctx, selected_ids, scan_id, chosen_folders=None):
     """Confirm and import selected comic series from scan results."""
     from comicarr.app.series import comicsync
 
@@ -1563,7 +1563,7 @@ def comic_scan_confirm(ctx, selected_ids, scan_id):
     if not scan_id:
         return {"success": False, "error": "Missing scan_id"}
 
-    return comicsync.import_selected_series(selected_ids, scan_id)
+    return comicsync.import_selected_series(selected_ids, scan_id, chosen_folders)
 
 
 def ComicSort(comicorder=None, sequence=None, imported=None):

@@ -75,11 +75,16 @@ export default function LibraryScanSection() {
     }
   };
 
-  const handleComicConfirm = async (scanId: string, selectedIds: string[]) => {
+  const handleComicConfirm = async (
+    scanId: string,
+    selectedIds: string[],
+    chosenFolders: Record<string, string>,
+  ) => {
     try {
       const result = await comicConfirmMutation.mutateAsync({
         scanId,
         selectedIds,
+        chosenFolders,
       });
       addToast({
         type: "success",

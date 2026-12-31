@@ -29,11 +29,13 @@ import pytest
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.exc import OperationalError
 
+from comicarr.app.common import configured
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import annuals, comics, issues, metadata
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.metadata.cv_cache import CVCache
 from comicarr.app.series import comic_add, folder_rescan, watchlist_refresh
+from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
 from tests.query_count import count_statements
 
@@ -63,6 +65,7 @@ class _ComicVine:
     def __init__(self):
         self.volumes = {SERIES: ("Harbor Lights", 250), ANNUAL: ("Harbor Lights Special", 2)}
         self.fail = {}
+        self.dates = {}  # issue number: (cover date, store date), when they are not the usual ones
         self.requests = []
 
     def get(self, url, **_kwargs):
@@ -108,8 +111,9 @@ class _ComicVine:
     def _issues(self, volume_id, offset):
         count = self.volumes[volume_id][1]
         page = "".join(
-            "<issue><cover_date>2004-01-01</cover_date><store_date>2004-01-01</store_date><id>%s%03d</id>"
-            "<issue_number>%d</issue_number><name>N</name></issue>" % (volume_id, n, n)
+            "<issue><cover_date>%s</cover_date><store_date>%s</store_date><id>%s%03d</id>"
+            "<issue_number>%d</issue_number><name>N</name></issue>"
+            % (*self.dates.get(n, ("2004-01-01", "2004-01-01")), volume_id, n, n)
             for n in range(offset + 1, min(offset + 100, count) + 1)
         )
         return self._answer(count, page)
@@ -386,6 +390,71 @@ def test_a_refresh_comicvine_cuts_short_changes_no_issue(library, request_name, 
     assert library.series_row()["Status"] == status
 
 
+def _while_comicvine_answers(library, monkeypatch, asked, change):
+    ask = library.comicvine.get
+
+    def get(url, **kwargs):
+        answer = ask(url, **kwargs)
+        if library.comicvine.requests[-1] == asked:
+            monkeypatch.setattr(library.comicvine, "get", ask)
+            change()
+        return answer
+
+    monkeypatch.setattr(library.comicvine, "get", get)
+
+
+PRESSED = [("Active", "pause_comic", "Paused"), ("Paused", "resume_comic", "Active")]
+
+
+@pytest.mark.parametrize("cut_short", [False, True])
+@pytest.mark.parametrize("before, press, after", PRESSED)
+@pytest.mark.parametrize("asked", ["volume:%s" % SERIES, "issues:%s:0" % SERIES, "issues:%s:100" % SERIES])
+def test_a_series_paused_or_resumed_during_a_refresh_stays_so(
+    library, monkeypatch, asked, before, press, after, cut_short
+):
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 251)
+    library.config.AUTOWANT_ALL = True
+    library.set_series(Status=before)
+    _while_comicvine_answers(library, monkeypatch, asked, lambda: getattr(series_queries, press)(SERIES))
+    if cut_short:
+        library.comicvine.fail = {"issues:%s:200" % SERIES: ConnectionError("dropped")}
+
+    library.refresh()
+
+    assert library.series_row()["Status"] == after
+    if not cut_short:
+        new = {"Active": "Wanted", "Paused": "Skipped"}[after]
+        assert library.statuses() == {"Archived": 250, new: 1}, "the issue that came with the refresh"
+
+
+def test_the_folder_and_names_changed_during_a_refresh_stay(library, monkeypatch, tmp_path):
+    library.set_series(AlternateSearch="Harbour Lights")
+    changed = {"ComicLocation": str(tmp_path / "elsewhere"), "dirlocked": 1, "AlternateSearch": "Harbor Light"}
+    _while_comicvine_answers(library, monkeypatch, "volume:%s" % SERIES, lambda: library.set_series(**changed))
+
+    library.refresh()
+
+    row = library.series_row()
+    assert {column: row[column] for column in changed} == changed
+
+
+@pytest.mark.parametrize("before, press, after", PRESSED)
+@pytest.mark.parametrize("asked", ["volume:%s" % SERIES, "issues:%s:100" % SERIES])
+def test_two_refreshes_at_once_keep_the_series_as_it_was(library, monkeypatch, asked, before, press, after):
+    library.set_series(Status=before)
+
+    def again():
+        watchlist_refresh.refresh_series_list([SERIES], calledfrom="refresh")
+
+    _while_comicvine_answers(library, monkeypatch, asked, again)
+    library.refresh()
+    assert library.series_row()["Status"] == before
+
+    _while_comicvine_answers(library, monkeypatch, asked, lambda: (getattr(series_queries, press)(SERIES), again()))
+    library.refresh()
+    assert library.series_row()["Status"] == after
+
+
 def test_a_failed_annual_search_keeps_the_known_annuals(library):
     library.add_annuals()
     library.comicvine.fail = {"search": ConnectionError("dropped")}
@@ -476,8 +545,7 @@ def test_nothing_changes_an_issue_between_the_last_look_and_the_write(library):
 def test_a_refresh_cut_short_after_the_annual_search_leaves_the_annuals(library, monkeypatch):
     library.add_annuals()
     _found_by_the_annual_search(monkeypatch)
-    page = library.comicvine._issues(SERIES, 200).replace("<issue_number>250<", "<issue_number>no number<")
-    library.comicvine.fail = {"issues:%s:200" % SERIES: page}
+    monkeypatch.setattr(comic_add.configured, "stored_issue_number", MagicMock(side_effect=ValueError("250")))
 
     library.refresh()
 
@@ -722,6 +790,76 @@ def test_a_refresh_finds_new_issues_while_old_answers_are_cached(library, monkey
     assert len(set(library.comicvine.requests)) == len(library.comicvine.requests), "nothing is asked twice"
 
 
+def _days_ago(days):
+    return (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
+
+
+def _issue(library, number):
+    with library.engine.connect() as conn:
+        stmt = select(issues).where(issues.c.IssueID == "%s%03d" % (SERIES, number))
+        return dict(conn.execute(stmt).mappings().one())
+
+
+@pytest.mark.parametrize("by", ["refresh", "pull list"])
+@pytest.mark.parametrize(
+    "released, added, series, autowant, status",
+    [
+        (25, 400, "Active", True, "Wanted"),
+        (25, 26, "Active", True, "Wanted"),
+        (25, 20, "Active", True, "Skipped"),
+        (25, None, "Active", True, "Skipped"),
+        (90, 400, "Active", True, "Skipped"),
+        (25, 400, "Paused", True, "Skipped"),
+        (25, 400, "Active", False, "Skipped"),
+    ],
+)
+def test_an_issue_comicvine_lists_late_is_new_when_it_came_out_since_the_add(
+    library, by, released, added, series, autowant, status
+):
+    """The series was refreshed after the release, so the issue is older than the last refresh."""
+    library.config.AUTOWANT_UPCOMING = autowant
+    last_refresh = _days_ago(10) + " 00:00:00"
+    library.set_series(LastUpdated=last_refresh, DateAdded=added and _days_ago(added), Status=series)
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 251)
+    library.comicvine.dates[251] = (_days_ago(released), _days_ago(released))
+
+    if by == "refresh":
+        library.refresh()
+    else:
+        comic_add.update_issue_data(
+            SERIES, "Harbor Lights", calledfrom="weeklycheck", serieslast_updated=last_refresh, find_annuals=False
+        )
+
+    assert _issue(library, 251)["Status"] == status
+    assert library.statuses()["Archived"] == 250
+
+
+@pytest.mark.parametrize("released, status", [(25, "Wanted"), (90, "Skipped")])
+@pytest.mark.parametrize("intent", [None, "skipped"])
+def test_an_issue_that_had_no_date_is_judged_when_it_gets_one(library, released, status, intent):
+    library.config.AUTOWANT_UPCOMING = True
+    library.set_series(LastUpdated=_days_ago(10) + " 00:00:00", DateAdded=_days_ago(400))
+    undated = {"Status": "Skipped", "IssueDate": "0000-00-00", "ReleaseDate": "0000-00-00", "AcquisitionIntent": intent}
+    skipped = {"Status": "Skipped", "IssueDate": _days_ago(25), "ReleaseDate": _days_ago(25)}
+    with library.engine.begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == "%s250" % SERIES).values(undated))
+        conn.execute(issues.update().where(issues.c.IssueID == "%s249" % SERIES).values(skipped))
+    library.comicvine.dates = {n: (_days_ago(day), _days_ago(day)) for n, day in ((249, 25), (250, released))}
+
+    library.refresh()
+
+    assert _issue(library, 250)["Status"] == ("Skipped" if intent else status)
+    assert _issue(library, 249)["Status"] == "Skipped", "it had its date when it was judged"
+
+
+def test_a_refresh_keeps_the_day_the_series_was_added(library):
+    library.set_series(DateAdded="2020-02-03")
+
+    library.refresh()
+
+    assert library.series_row()["DateAdded"] == "2020-02-03"
+
+
 def test_a_reread_by_the_pull_list_uses_recent_answers_only(library, monkeypatch, tmp_path):
     monkeypatch.setattr(runtime.current(), "cv_cache", CVCache(str(tmp_path / "cv_cache.db")))
     watchlist_refresh.refresh_series_list([SERIES])
@@ -797,3 +935,73 @@ def test_a_new_run_stored_as_a_book_is_corrected_by_its_refresh(library):
     row = library.series_row()
     assert (row["Type"], row["ComicVersion"], row["Total"]) == ("Print", "v8", 1)
     assert library.statuses() == {"Archived": 1}
+
+
+def _with_numbers(library, monkeypatch, numbers):
+    """ComicVine lists these issues, a month apart, and the first ones are stored already."""
+    listed = library.comicvine._issues
+
+    def page(volume_id, offset):
+        text = listed(volume_id, offset)
+        for n, number in enumerate(numbers, 1):
+            text = text.replace("<issue_number>%d<" % n, "<issue_number>%s<" % number)
+            text = text.replace(
+                "2004-01-01</cover_date><store_date>2004-01-01</store_date><id>%s%03d<" % (volume_id, n),
+                "2004-%02d-01</cover_date><store_date>2004-%02d-01</store_date><id>%s%03d<" % (n, n, volume_id, n),
+            )
+        return text
+
+    monkeypatch.setattr(library.comicvine, "_issues", page)
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", len(numbers))
+
+
+def _numbers(library):
+    with library.engine.connect() as conn:
+        return dict(conn.execute(select(issues.c.Issue_Number, issues.c.Int_IssueNumber)).all())
+
+
+@pytest.mark.parametrize("odd", ["FCBD", "One-Shot", "Free Comic Book Day", "Special 2", "9.X", "?", "Director's Cut"])
+@pytest.mark.parametrize("known", [False, True])
+def test_an_issue_without_a_number_does_not_stop_the_others(library, monkeypatch, odd, known):
+    with library.engine.begin() as conn:
+        conn.execute(issues.delete())
+    if not known:
+        library.set_series(ComicName=None, Status="Loading", LatestIssue=None)
+    _with_numbers(library, monkeypatch, ["1", odd, "2", "3"])
+
+    library.refresh() if known else comic_add.add_comic(SERIES)
+
+    assert _numbers(library) == {"1": 1000, odd: configured.NOT_A_NUMBER, "2": 2000, "3": 3000}
+    series = library.series_row()
+    assert (series["Status"], series["LatestIssue"], series["intLatestIssue"]) == ("Active", "3", 3000)
+
+
+def test_the_newest_numbered_issue_is_the_latest_one(library, monkeypatch):
+    _with_numbers(library, monkeypatch, ["1", "2", "FCBD"])
+
+    library.refresh()
+
+    series = library.series_row()
+    assert (series["LatestIssue"], series["LatestIssueID"]) == ("2", SERIES + "002")
+    assert series["LatestDate"] == "2004-03-01"
+
+
+def test_a_series_with_only_odd_issues_is_stored(library, monkeypatch):
+    _with_numbers(library, monkeypatch, ["Ashcan", "FCBD"])
+
+    library.refresh()
+
+    assert set(_numbers(library)) == {"Ashcan", "FCBD"}
+    assert library.series_row()["LatestIssue"] == "FCBD"
+
+
+@pytest.mark.parametrize("number", ["12INH", "9NOW"])
+def test_an_issue_is_stored_under_the_number_every_reader_works_out(library, monkeypatch, number):
+    _with_numbers(library, monkeypatch, ["1", number])
+
+    library.refresh()
+
+    stored = _numbers(library)
+    assert stored.pop("1") == 1000
+    ((text, value),) = stored.items()
+    assert value == configured.issuedigits(text)

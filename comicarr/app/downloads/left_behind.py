@@ -14,6 +14,11 @@ called after its issue stays in the folder, and its issue stays Snatched, until
 a restart asks the client about it. This asks after every scan instead. What
 the client calls finished and the scans did not take is imported as the issue
 it was grabbed for, or shown under Needs you.
+
+A torrent can also stop for good without an end: the client reports an error,
+nobody shares it any more, or somebody removed it. That is shown under Needs
+you too. Nothing is changed in the client, and the entry goes away if the comic
+arrives after all.
 """
 
 import datetime
@@ -25,11 +30,22 @@ from sqlalchemy import or_, select
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import issues, pipeline_journal
 from comicarr.app.downloads import client_state, folder_watch, journal
+from comicarr.app.downloads.failed import (
+    FAIL_REASON_TORRENT_ERROR,
+    FAIL_REASON_TORRENT_REMOVED,
+    FAIL_REASON_TORRENT_STILL,
+    FAIL_REASONS_TORRENT,
+)
 
 # The client was done this long before a scan that still took nothing.
 _SURE_SECONDS = 120
 # How long a finished download may take to get to a monitored folder, by a script or a sync.
 _ARRIVAL_SECONDS = 6 * 3600
+# An error in a torrent client may be cleared by a person before it is told.
+_ERROR_SECONDS = 3600
+# A torrent that was sent this long ago, and that did not move for this long while Comicarr was running.
+_SENT_SECONDS = 24 * 3600
+_STILL_SECONDS = 12 * 3600
 # A client that does not answer is left alone this long.
 _CLIENT_REST = 3600
 # A restart looks at what is older.
@@ -37,7 +53,12 @@ _WITHIN = datetime.timedelta(days=7)
 
 _USENET = ("sabnzbd", "nzbget", "nzb")
 # Needs you entries that are settled when the issue arrives after all.
-_NOT_IMPORTED = ("no_matching_issue", "done_signal_without_library_placement")
+_NOT_IMPORTED = (
+    "no_matching_issue",
+    "done_signal_without_library_placement",
+    "route_not_restart_safe",
+    *FAIL_REASONS_TORRENT,
+)
 
 
 class LeftBehind:
@@ -47,35 +68,56 @@ class LeftBehind:
         # Release keys, and when a client was first seen to be done with them.
         self._done = {}
         self._rest = {}
+        # How much there was of a torrent that is not finished, and since when.
+        self._there = {}
+        # The torrents that do not go on, and what a person is told about them.
+        self._stopped = {}
 
     def before_scan(self):
         """The grabs a client is no longer at work on: since when that is known, and if it was a success."""
         ctx = runtime.current()
+        self._stopped = {}
         if ctx.config.POST_PROCESSING is not True or ctx.acquisition_workers_blocked:
             return {}
         grabs, _hands_off = folder_watch.outstanding(ctx, within=_WITHIN)
         known, self._done = self._done, {}
+        there, self._there = self._there, {}
         finished = {}
         for route in sorted({grab.route for grab in grabs}):
             own = [grab for grab in grabs if grab.route == route]
-            states = self._ask(route, sorted({grab.client_id for grab in own}))
+            progress = {}
+            states = self._ask(route, sorted({grab.client_id for grab in own}), progress)
             for grab in own:
                 key = grab.release_key
                 if states is None:
                     if key in known:
                         self._done[key] = known[key]
+                    if key in there:
+                        self._there[key] = there[key]
+                elif states[grab.client_id] == client_state.STUCK or grab.client_id in progress:
+                    # A torrent without a figure is one with an error.
+                    self._note_progress(grab, progress.get(grab.client_id), there.get(key))
                 elif states[grab.client_id] not in (client_state.WORKING, client_state.BUSY):
                     self._done[key] = known.get(key, time.monotonic())
                     # What a script failed, or a torrent client leaves open, gets the longer wait.
-                    sure = states[grab.client_id] == client_state.DONE and route in _USENET
+                    sure = states[grab.client_id] == client_state.DONE
                     finished[key] = self._done[key], sure
         return finished
 
-    def _ask(self, route, client_ids):
+    def _note_progress(self, grab, amount, before):
+        now = time.monotonic()
+        since = before[1] if before and before[0] == amount else now
+        self._there[grab.release_key] = amount, since
+        if amount is None and now - since >= _ERROR_SECONDS:
+            self._stopped[grab] = FAIL_REASON_TORRENT_ERROR
+        elif now - since >= _STILL_SECONDS and time.time() - grab.sent >= _SENT_SECONDS:
+            self._stopped[grab] = FAIL_REASON_TORRENT_STILL
+
+    def _ask(self, route, client_ids, progress):
         if time.monotonic() < self._rest.get(route, 0):
             return None
         try:
-            return client_state.ask(route, client_ids)
+            return client_state.ask(route, client_ids, progress)
         except Exception as e:
             logger.fdebug("[LEFT-BEHIND] %s did not say how far it is: %s" % (route, type(e).__name__))
             self._rest[route] = time.monotonic() + _CLIENT_REST
@@ -98,16 +140,23 @@ class LeftBehind:
                     _settle(journal.read_one(key), overdue)
                 except Exception as e:
                     logger.warn("[LEFT-BEHIND] Could not settle %s: %s" % (key, type(e).__name__))
+        if self._stopped:
+            grabs, _hands_off = folder_watch.outstanding(ctx, within=_WITHIN)
+            for grab in self._stopped.keys() & set(grabs):
+                _tell(journal.read_one(grab.release_key), self._stopped[grab])
         _close_arrived()
 
 
 def _settle(row, overdue):
     """Import a finished download from the monitored folder, or say that it never came."""
-    from comicarr.app.downloads import postprocessing, recovery, recovery_classify
+    from comicarr.app.downloads import recovery, recovery_classify
     from comicarr.app.downloads._postprocess_completion import obligation_already_fulfilled
 
     if obligation_already_fulfilled(row):
         # Another grab brought the issue.
+        return
+    if row["downloader_type"] not in _USENET:
+        _settle_torrent(row, overdue)
         return
     payload = journal.load_payload(row["payload_json"]) or {}
     # The same question a restart asks. It changes nothing in the client.
@@ -117,7 +166,7 @@ def _settle(row, overdue):
         return
     folder, name = details["location"], details["name"]
     is_comic = _is_comic(folder, name)
-    if row["downloader_type"] in _USENET and not _is_monitored(folder, is_comic):
+    if not _is_monitored(folder, is_comic):
         # The client may know the folder by another path. Its name is that of the job.
         folder, is_comic = _find_job(row["nzbname"]), False
     latest = journal.read_one(row["release_key"])
@@ -125,27 +174,110 @@ def _settle(row, overdue):
         # Stopped or sent again while the client was asked.
         return
     if _is_monitored(folder, is_comic):
-        logger.info("[LEFT-BEHIND] Importing %s as the issue it was grabbed for." % row["nzbname"])
-        postprocessing.run(
-            {
-                "nzb_name": name if is_comic else row["nzbname"],
-                "nzb_folder": folder,
-                "failed": False,
-                "issueid": row["issueid"],
-                "comicid": payload.get("comicid"),
-                "provider": row["provider"],
-                "apicall": True,
-                "ddl": False,
-                "download_info": payload.get("download_info"),
-                "journal_release_key": row["release_key"],
-            }
-        )
+        _import(row, payload, folder, name if is_comic else row["nzbname"])
     elif overdue:
         logger.warn("[LEFT-BEHIND] %s finished but was never imported. It is under Needs you." % row["nzbname"])
         recovery.quarantine_unplaced_completion(row, payload, details)
 
 
-def _find_job(name):
+def _import(row, payload, folder, name):
+    from comicarr.app.downloads import postprocessing
+
+    logger.info("[LEFT-BEHIND] Importing %s as the issue it was grabbed for." % row["nzbname"])
+    postprocessing.run(
+        {
+            "nzb_name": name,
+            "nzb_folder": folder,
+            "failed": False,
+            "issueid": row["issueid"],
+            "comicid": payload.get("comicid"),
+            "provider": row["provider"],
+            "apicall": True,
+            "ddl": False,
+            "download_info": payload.get("download_info"),
+            "journal_release_key": row["release_key"],
+        }
+    )
+
+
+def _settle_torrent(row, overdue):
+    """The same for a torrent. Its client names every file, and a restart does not ask about it."""
+    from comicarr.app.common.torrent_hash import hex_info_hash
+    from comicarr.app.downloads import recovery
+    from comicarr.app.downloads.torrent import monitor
+
+    torrent_hash = str(row["hash"] or "")
+    if monitor.configured_route() != row["downloader_type"] or not torrent_hash:
+        return
+    torrent = monitor.probe(hex_info_hash(torrent_hash) if len(torrent_hash) == 32 else torrent_hash)
+    if not torrent["reachable"] or (torrent["found"] and not torrent["completed"]):
+        return
+    latest = journal.read_one(row["release_key"])
+    if (latest["stage"], latest["payload_json"]) != (row["stage"], row["payload_json"]):
+        # Stopped or sent again while the client was asked.
+        return
+    if not torrent["found"]:
+        if overdue:
+            _tell(row, FAIL_REASON_TORRENT_REMOVED)
+        return
+    payload = journal.load_payload(row["payload_json"]) or {}
+    # What a torrent with a folder of its own puts there.
+    files = [path for path in torrent["files"] or [] if path]
+    inside = [os.path.relpath(path, torrent["folder"]) for path in files if torrent["folder"]]
+    tops = {path.split(os.sep)[0] if os.sep in path else None for path in inside}
+    own = tops.pop() if len(tops) == 1 else None
+    comic = _only_comic(files, inside if own not in (None, os.pardir) else [])
+    if comic:
+        _import(row, payload, *os.path.split(comic))
+    elif overdue:
+        logger.warn("[LEFT-BEHIND] %s finished but was never imported. It is under Needs you." % row["nzbname"])
+        folder = os.path.join(torrent["folder"], own) if own not in (None, os.pardir) else None
+        # Without a folder of its own, Import would look at everybody's files.
+        details = {"location": folder if folder and os.path.isdir(folder) else None}
+        recovery.quarantine_unplaced_completion(row, payload, details)
+
+
+def _only_comic(files, inside):
+    """The one comic of a finished torrent, where a monitored folder has it, or None.
+
+    The client may know the folder by another path. Then it is looked for by
+    ``inside``, the path that starts with the torrent's own folder.
+    """
+    from comicarr.app.downloads.postprocess_pipeline import DEFAULT_EXTENSIONS
+    from comicarr.app.downloads.release_evidence import _NOT_THE_COMIC
+
+    def comics(paths):
+        return [p for p in paths if p.lower().endswith(DEFAULT_EXTENSIONS) and not _NOT_THE_COMIC.search(p)]
+
+    found = comics(files)
+    if len(found) != 1:
+        return None
+    if os.path.isfile(found[0]):
+        return found[0] if _is_monitored(os.path.dirname(found[0]), True) else None
+    return _find_job(comics(inside)[0], os.path.isfile) if inside else None
+
+
+def _tell(row, reason):
+    """Show a torrent that will not arrive under Needs you."""
+    from comicarr.app.downloads._postprocess_completion import obligation_already_fulfilled
+    from comicarr.app.downloads.failed import terminalize_failed_download
+
+    if obligation_already_fulfilled(row):
+        return
+    logger.warn("[LEFT-BEHIND] %s: %s. It is under Needs you." % (row["nzbname"], reason))
+    terminalize_failed_download(
+        row["release_key"],
+        reason,
+        issueid=row["issueid"],
+        provider=row["provider"],
+        nzbname=row["nzbname"],
+        hash=row["hash"],
+        payload=journal.load_payload(row["payload_json"]),
+        downloader_type=row["downloader_type"],
+    )
+
+
+def _find_job(name, there=os.path.isdir):
     """The only folder called ``name`` in a monitored folder or in one of its categories."""
     from comicarr.app.downloads.pp_commands import monitored_folders
 
@@ -156,7 +288,7 @@ def _find_job(name):
                 places = [root, *(entry.path for entry in entries if entry.is_dir())]
         except OSError:
             continue
-        found.update(os.path.realpath(path) for place in places if os.path.isdir(path := os.path.join(place, name)))
+        found.update(os.path.realpath(path) for place in places if there(path := os.path.join(place, name)))
     return found.pop() if len(found) == 1 else None
 
 
@@ -189,8 +321,8 @@ def _close_arrived():
     row = pipeline_journal.c
     told = db.select_all(
         select(pipeline_journal).where(
-            row.stage == journal.MANUAL_REVIEW,
-            row.fail_reason.in_(_NOT_IMPORTED),
+            row.stage.in_(journal.BAND_STAGES),
+            or_(*map(row.fail_reason.startswith, _NOT_IMPORTED)),
             or_(row.status.is_(None), row.status.notin_(journal.RESOLVED_STATUSES)),
         )
     )

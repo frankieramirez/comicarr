@@ -27,7 +27,7 @@ from sqlalchemy import create_engine, select
 import comicarr
 from comicarr.app.common import configured
 from comicarr.app.core import runtime
-from comicarr.app.core.tables import comics, issues, metadata, upcoming
+from comicarr.app.core.tables import annuals, comics, issues, metadata, upcoming
 from comicarr.app.series import add, refresh
 from comicarr.app.weekly import watchlist_match
 
@@ -78,7 +78,7 @@ def series_refresh(monkeypatch):
     return fake
 
 
-def _insert_issue(eng, status, release_date):
+def _insert_issue(eng, status, release_date, **values):
     with eng.begin() as conn:
         conn.execute(
             issues.insert(),
@@ -91,6 +91,7 @@ def _insert_issue(eng, status, release_date):
                 "IssueDate": release_date,
                 "ReleaseDate": release_date,
                 "Status": status,
+                **values,
             },
         )
 
@@ -125,8 +126,69 @@ def test_wanted_issue_dated_outside_the_week_is_an_incorrect_match(engine, serie
     result = watchlist_match.upcoming_update("100", "Absolute Batman", "5", "2024-03-06", weekinfo=WEEK)
 
     assert result == {"Status": "incorrect_match", "ComicID": "100", "IssueID": "i5"}
-    assert _status(engine) == "Skipped"
+    assert _status(engine) == "Wanted", "another date does not mean that nobody wants the issue"
     series_refresh.assert_not_called()
+
+
+@pytest.mark.parametrize("release_date", ["2024-03-06", "0000-00-00"])
+@pytest.mark.parametrize(
+    "status, intent, autowant",
+    [("Skipped", "skipped", True), ("Ignored", "ignored", True), ("Ignored", None, True), ("Ignored", None, False)],
+)
+def test_what_a_person_skipped_or_ignored_stays(engine, series_refresh, status, intent, autowant, release_date):
+    runtime.current().config.AUTOWANT_UPCOMING = autowant
+    _insert_issue(engine, status, release_date, IssueDate="2024-03-06", AcquisitionIntent=intent)
+
+    result = watchlist_match.upcoming_update("100", "Absolute Batman", "5", "2024-03-06", weekinfo=WEEK)
+
+    assert result == {"Status": status, "ComicID": "100", "IssueID": "i5"}, "the pull list shows it too"
+    assert _status(engine) == status
+
+
+@pytest.mark.parametrize(
+    "status, cover_date, digital_date, stored",
+    [
+        ("Wanted", "2024-05-01", None, "2024-03-06"),
+        ("Wanted", "2024-02-01", "0000-00-00", "2024-03-06"),
+        ("Wanted", "2024-05-01", "2024-05-02", "0000-00-00"),
+        ("Wanted", "2019-05-01", None, "0000-00-00"),
+        ("Skipped", "2024-05-01", None, "0000-00-00"),
+    ],
+)
+def test_a_wanted_issue_without_a_store_date_gets_the_day_of_the_pull_list(
+    engine, series_refresh, status, cover_date, digital_date, stored
+):
+    """Auto-Search goes by the cover date otherwise, which is up to some months late."""
+    _insert_issue(engine, status, "0000-00-00", IssueDate=cover_date, DigitalDate=digital_date)
+
+    watchlist_match.upcoming_update("100", "Absolute Batman", "5", "2024-03-06", weekinfo=WEEK)
+
+    with engine.connect() as conn:
+        row = conn.execute(select(issues.c.Status, issues.c.ReleaseDate)).one()
+    assert row == (status, stored)
+
+
+def test_a_wanted_annual_without_a_store_date_stays_wanted(engine, series_refresh):
+    runtime.current().config.ANNUALS_ON = True
+    with engine.begin() as conn:
+        conn.execute(
+            annuals.insert(),
+            {
+                "IssueID": "a1",
+                "ComicID": "100",
+                "ReleaseComicID": "200",
+                "Issue_Number": "1",
+                "IssueDate": "2024-05-01",
+                "ReleaseDate": "0000-00-00",
+                "Status": "Wanted",
+            },
+        )
+
+    watchlist_match.upcoming_update("200", "Absolute Batman Annual", "1", "2024-03-06", weekinfo=WEEK)
+
+    with engine.connect() as conn:
+        assert conn.execute(select(annuals.c.Status, annuals.c.ReleaseDate)).one() == ("Wanted", "2024-03-06")
+        assert conn.execute(select(issues)).first() is None
 
 
 def test_issue_the_series_does_not_list_yet_links_the_pull_entry(engine, series_refresh, monkeypatch):
@@ -157,3 +219,24 @@ def test_latest_update_records_the_newest_issue_on_the_series(engine):
     with engine.connect() as conn:
         row = conn.execute(select(comics).where(comics.c.ComicID == "100")).mappings().one()
     assert (row["LatestIssue"], row["intLatestIssue"], row["LatestDate"]) == ("6", 6000, "2024-03-06")
+
+
+def test_an_odd_issue_on_the_pull_list_does_not_become_the_latest_one(engine):
+    watchlist_match.latest_update(ComicID="100", LatestIssue="6", LatestDate="2024-03-06")
+
+    watchlist_match.latest_update(ComicID="100", LatestIssue="FCBD", LatestDate="2024-05-04")
+
+    with engine.connect() as conn:
+        row = conn.execute(select(comics).where(comics.c.ComicID == "100")).mappings().one()
+    assert (row["LatestIssue"], row["intLatestIssue"], row["LatestDate"]) == ("6", 6000, "2024-05-04")
+
+
+def test_an_odd_issue_becomes_wanted_when_its_series_was_out_of_step(engine, series_refresh):
+    _insert_issue(engine, "Skipped", "2024-03-06")
+    with engine.begin() as conn:
+        conn.execute(issues.update().values(Issue_Number="FCBD", Int_IssueNumber=configured.NOT_A_NUMBER))
+    series_refresh.return_value = True
+
+    result = watchlist_match.upcoming_update("100", "Absolute Batman", "FCBD", "2024-03-06", weekinfo=WEEK)
+
+    assert result == {"Status": "Wanted", "ComicID": "100", "IssueID": "i5"}

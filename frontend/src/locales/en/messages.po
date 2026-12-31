@@ -153,11 +153,12 @@ msgstr "{0, plural, one {# issue in reading order} other {# issues in reading or
 msgid "{0, plural, one {# issue is excluded from this run.} other {# issues are excluded from this run.}}"
 msgstr "{0, plural, one {# issue is excluded from this run.} other {# issues are excluded from this run.}}"
 
+#. placeholder {0}: Number(choice.issues) || 0
 #. placeholder {0}: Number(result.count_of_issues)
 #. placeholder {0}: candidate.issues
-#. placeholder {0}: data.issues.length
 #: src/components/ai/ChatActionCard.tsx
 #: src/components/discover/RecommendationCard.tsx
+#: src/components/import/LibraryScanResults.tsx
 #: src/components/import/MatchModal.tsx
 #: src/components/storyarcs/ArcMissingSeries.tsx
 #: src/components/storyarcs/ArcSearchResultCard.tsx
@@ -2802,8 +2803,12 @@ msgid "Comicarr returned the existing handoff outcome."
 msgstr "Comicarr returned the existing handoff outcome."
 
 #: src/components/settings/DownloadClientsTab.tsx
-msgid "Comicarr skips the failed release and searches again. After three failed releases of one issue it asks you under Needs you."
-msgstr "Comicarr skips the failed release and searches again. After three failed releases of one issue it asks you under Needs you."
+msgid "Comicarr skips the failed release and searches again. It asks you under Needs you after three failed releases of one issue, or when no other release turns up within a day."
+msgstr "Comicarr skips the failed release and searches again. It asks you under Needs you after three failed releases of one issue, or when no other release turns up within a day."
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr stopped several times during this direct download"
+msgstr "Comicarr stopped several times during this direct download"
 
 #: src/components/import/LibraryImportStatus.tsx
 msgid "Comicarr stopped several times while adding this series."
@@ -4398,6 +4403,10 @@ msgstr "Find the gaps"
 #: src/components/dashboard/SetupChecklist.tsx
 msgid "Finish setting up"
 msgstr "Finish setting up"
+
+#: src/lib/healthBand.ts
+msgid "Finished torrents are not imported: no completed downloads folder is set"
+msgstr "Finished torrents are not imported: no completed downloads folder is set"
 
 #: src/lib/healthRows.ts
 msgid "Finished, nothing to report"
@@ -6501,6 +6510,10 @@ msgstr "normal activity, warnings, errors"
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Not a match"
 msgstr "Not a match"
+
+#: src/components/import/LibraryScanResults.tsx
+msgid "Not certain. Select it if this is the right series."
+msgstr "Not certain. Select it if this is the right series."
 
 #: src/components/import/LibraryScanResults.tsx
 msgid "Not checked"
@@ -8762,6 +8775,10 @@ msgstr "Send torrent releases to {client}"
 msgid "Send Usenet releases to {client}"
 msgstr "Send Usenet releases to {client}"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "sent to a watch folder, where Comicarr can't follow it"
+msgstr "sent to a watch folder, where Comicarr can't follow it"
+
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "series"
 msgstr "series"
@@ -8788,6 +8805,10 @@ msgstr "Series folder is automatic again"
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Series Folders"
 msgstr "Series Folders"
+
+#: src/components/import/LibraryScanResults.tsx
+msgid "Series for {series_name}"
+msgstr "Series for {series_name}"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Series ID"
@@ -9503,6 +9524,10 @@ msgid "the download failed"
 msgstr "the download failed"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the download failed and no other release has turned up yet"
+msgstr "the download failed and no other release has turned up yet"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the download failed, so Comicarr is searching for another copy"
 msgstr "the download failed, so Comicarr is searching for another copy"
 
@@ -9660,6 +9685,18 @@ msgid "the torrent client no longer has this torrent"
 msgstr "the torrent client no longer has this torrent"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the torrent client no longer has this torrent, and it was never imported"
+msgstr "the torrent client no longer has this torrent, and it was never imported"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent client reports an error for this torrent"
+msgstr "the torrent client reports an error for this torrent"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent stopped moving, maybe because nobody shares it any more"
+msgstr "the torrent stopped moving, maybe because nobody shares it any more"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
 msgstr "the torrent's hash is invalid"
 
@@ -9751,10 +9788,6 @@ msgstr "This release comes from MangaUpdates, so Comicarr looks for the same ser
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "This repair owns the fence; wait for durable progress before another action."
 msgstr "This repair owns the fence; wait for durable progress before another action."
-
-#: src/components/activity/timeline/sentences.ts
-msgid "this route can't resume after a restart"
-msgstr "this route can't resume after a restart"
 
 #: src/components/ErrorBoundary.tsx
 msgid "This screen needs a fresh start."

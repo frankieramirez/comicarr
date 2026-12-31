@@ -40,16 +40,21 @@ REASON_PHRASES = {
     "done_signal_without_library_placement": "download finished but was never imported into the library",
     "route_acceptance_missing_identity": "the downloader accepted it without identifying it",
     "submission_outcome_unknown": "submission result unknown — check the downloader",
-    "route_not_restart_safe": "this route can't resume after a restart",
+    "route_not_restart_safe": "sent to a watch folder, where Comicarr can't follow it",
     "download_failed_no_auto_handling": "the download failed",
     "download_failed_several_releases": "three releases of this issue failed to download",
+    "download_failed_no_other_release": "the download failed and no other release has turned up yet",
     "submission_rejected": "the downloader rejected the submission",
     "recovery_attempts_exhausted": "post-processing could not finish after several tries",
+    "ddl_interrupted_repeatedly": "Comicarr stopped several times during this direct download",
     "no_matching_issue": "no issue in the library matches the downloaded file",
     "torrent_monitor_item_rejected": "torrent monitor hit an unexpected error on this download",
     "nzb_monitor_item_rejected": "NZB monitor hit an unexpected error on this download",
     "torrent_monitor_unreachable": "torrent client was unreachable while the download was still in progress",
     "torrent_autosnatch_script_error": "the auto-snatch script failed while retrieving a completed torrent",
+    "torrent_error": "the torrent client reports an error for this torrent",
+    "torrent_no_progress": "the torrent stopped moving, maybe because nobody shares it any more",
+    "torrent_removed": "the torrent client no longer has this torrent, and it was never imported",
     "torrent_copy_failed": "Comicarr couldn't copy the finished torrent, so it left its files alone",
 }
 
@@ -90,6 +95,11 @@ CAUSE_COPY = {
         "hint": "The series, number or year in the file name doesn't fit an issue in the library.",
         "icon": "file",
     },
+    "download_failed_no_other_release": {
+        "headline": "The download failed and no other release has turned up yet",
+        "hint": "Comicarr keeps searching. You can also pick a release in Interactive Search, or stop wanting the issue.",
+        "icon": "failed",
+    },
     "submission_rejected": {"headline": "The downloader rejected these submissions", "icon": "failed"},
     UNTRACEABLE_RECORD: {
         "headline": "Old downloads with no release name",
@@ -114,6 +124,26 @@ CAUSE_COPY = {
         "headline": "The torrent client was unreachable",
         "hint": "Check that the client is running and reachable from Comicarr.",
         "icon": "failed",
+    },
+    "torrent_error": {
+        "headline": "The torrent client reports an error",
+        "hint": "Often a full disk or missing files. If a torrent finishes after all, Comicarr imports it.",
+        "icon": "failed",
+    },
+    "torrent_no_progress": {
+        "headline": "Torrents that stopped moving",
+        "hint": "Nothing arrived for 12 hours. If one finishes after all, Comicarr imports it.",
+        "icon": "failed",
+    },
+    "torrent_removed": {
+        "headline": "The torrent client no longer has these torrents",
+        "hint": "They were removed there before Comicarr could import them.",
+        "icon": "file",
+    },
+    "route_not_restart_safe": {
+        "headline": "Nothing came back from the watch folder yet",
+        "hint": "Look at these in your download client. They go away when the comic is imported.",
+        "icon": "file",
     },
 }
 

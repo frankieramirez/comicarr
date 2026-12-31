@@ -457,10 +457,7 @@ class FileHandlers(object):
                 else:
                     continue
 
-            int_iss = configured.issuedigits(issuenumber)
-            fcdigit = configured.issuedigits(temploc)
-
-            if int(fcdigit) == int_iss:
+            if configured.same_issue_number(temploc, issuenumber):
                 logger.fdebug("[%s] Issue match - #%s" % (self.issueid or self.arcid, issuenumber))
                 local_status = True
                 if watchmatch["sub"] is None:

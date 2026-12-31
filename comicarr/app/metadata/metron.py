@@ -118,7 +118,7 @@ def initialize_metron_api():
         return None
 
 
-def search_series(name, mode="series", issue=None, limityear=None, limit=None, offset=None, sort=None):
+def search_series(name, mode="series", issue=None, limityear=None, limit=None, offset=None, sort=None, covers=True):
     """
     Search for comic series using Metron API.
 
@@ -129,6 +129,7 @@ def search_series(name, mode="series", issue=None, limityear=None, limit=None, o
         limit: Number of results per page
         offset: Offset for pagination
         sort: Sort order (year_desc, year_asc, issues_desc, issues_asc, name_asc, name_desc)
+        covers: Whether to look up covers, which takes a request each
 
     Returns:
         dict with 'results' list and 'pagination' metadata, or list for legacy mode
@@ -234,7 +235,8 @@ def search_series(name, mode="series", issue=None, limityear=None, limit=None, o
                 comiclist.sort(key=lambda x: x["name"].lower() if x["name"] else "", reverse=True)
 
         # After sorting, so that the covers go to the first rows of the page.
-        _backfill_images(comiclist)
+        if covers:
+            _backfill_images(comiclist)
 
         search_duration = time.time() - search_start_time
         logger.info("[METRON] Search completed in %.2f seconds (%d results)" % (search_duration, len(comiclist)))

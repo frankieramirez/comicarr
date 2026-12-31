@@ -27,6 +27,7 @@ from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import comics, issues
 from comicarr.app.library import directories
 from comicarr.app.metadata import service as metadata_service
+from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
 from comicarr.app.series.add_activity import emit_add_activity
 
@@ -383,16 +384,10 @@ def add_mangadex(mangaid, imported=None, calledfrom=None, location=None, announc
         stmt = select(comics).where(comics.c.ComicID == mangaid)
         dbmanga = next((dict(row._mapping) for row in conn.execute(stmt)), None)
 
+    series_queries.status_before_loading(mangaid, dbmanga and dbmanga["Status"])
     if dbmanga is not None:
-        if dbmanga["Status"] == "Active":
-            series_status = "Active"
-        elif dbmanga["Status"] == "Paused":
-            series_status = "Paused"
-        else:
-            series_status = "Loading"
         comlocation = dbmanga["ComicLocation"]
     else:
-        series_status = "Loading"
         comlocation = location
 
     if dbmanga is None:
@@ -420,8 +415,7 @@ def add_mangadex(mangaid, imported=None, calledfrom=None, location=None, announc
         manga = mangadex.get_manga_details(mangaid)
         if not manga:
             logger.error("[MANGADEX] Error fetching manga details for: %s" % mangaid)
-            restore_status = series_status if series_status != "Loading" else "Active"
-            db.upsert("comics", {"Status": restore_status}, controlValueDict)
+            series_queries.end_loading(mangaid)
             emit_add_activity("failed", mangaid, reason_detail="MangaDex details fetch failed")
             return {"status": "incomplete"}
 
@@ -456,7 +450,6 @@ def add_mangadex(mangaid, imported=None, calledfrom=None, location=None, announc
         "ComicName": manga_name,
         "ComicSortName": sortname,
         "ComicYear": str(manga_year),
-        "Status": series_status if series_status != "Loading" else "Active",
         "ComicPublished": comic_published,
         "ComicPublisher": manga.get("author", "Unknown"),
         "Description": description[:4000] if description else None,
@@ -488,7 +481,8 @@ def add_mangadex(mangaid, imported=None, calledfrom=None, location=None, announc
     # Stored once the cover is here: from ComicImageURL on, an open page would
     # download the same cover a second time.
     cover_values = {column: comic_values.pop(column) for column in ("ComicImage", "ComicImageURL")}
-    db.upsert("comics", comic_values, controlValueDict)
+    db.upsert("comics", series_queries.without_unchanged(comic_values, dbmanga), controlValueDict)
+    series_queries.end_loading(mangaid)
     if announce and dbmanga is None:
         emit_add_activity("started", mangaid, comicname=manga_name)
 
@@ -547,16 +541,10 @@ def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None, anno
         stmt = select(comics).where(comics.c.ComicID == mangaid)
         dbmanga = next((dict(row._mapping) for row in conn.execute(stmt)), None)
 
+    series_queries.status_before_loading(mangaid, dbmanga and dbmanga["Status"])
     if dbmanga is not None:
-        if dbmanga["Status"] == "Active":
-            series_status = "Active"
-        elif dbmanga["Status"] == "Paused":
-            series_status = "Paused"
-        else:
-            series_status = "Loading"
         comlocation = dbmanga["ComicLocation"]
     else:
-        series_status = "Loading"
         comlocation = location
 
     mangadex_uuid = None
@@ -593,8 +581,7 @@ def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None, anno
         manga = myanimelist.get_manga_details(mangaid)
         if not manga:
             logger.error("[MAL] Error fetching manga details for: %s" % mangaid)
-            restore_status = series_status if series_status != "Loading" else "Active"
-            db.upsert("comics", {"Status": restore_status}, controlValueDict)
+            series_queries.end_loading(mangaid)
             emit_add_activity("failed", mangaid, reason_detail="MyAnimeList details fetch failed")
             return {"status": "incomplete"}
 
@@ -636,7 +623,6 @@ def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None, anno
         "ComicName": manga_name,
         "ComicSortName": sortname,
         "ComicYear": str(manga_year),
-        "Status": series_status if series_status != "Loading" else "Active",
         "ComicPublished": comic_published,
         "ComicPublisher": manga.get("author", "Unknown"),
         "Description": description[:4000] if description else None,
@@ -668,7 +654,8 @@ def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None, anno
     # Stored once the cover is here: from ComicImageURL on, an open page would
     # download the same cover a second time.
     cover_values = {column: comic_values.pop(column) for column in ("ComicImage", "ComicImageURL")}
-    db.upsert("comics", comic_values, controlValueDict)
+    db.upsert("comics", series_queries.without_unchanged(comic_values, dbmanga), controlValueDict)
+    series_queries.end_loading(mangaid)
     if announce and dbmanga is None:
         emit_add_activity("started", mangaid, comicname=manga_name)
 

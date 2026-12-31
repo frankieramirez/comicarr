@@ -420,6 +420,44 @@ class TestMangaRefreshPreservesLibraryState:
         assert row["ComicName"] == "One Piece"
         assert row["Status"] == "Paused"
 
+    @pytest.mark.parametrize("answered", [True, False])
+    @pytest.mark.parametrize("provider", ["mangadex", "myanimelist"])
+    def test_what_is_changed_during_a_refresh_stays(self, monkeypatch, tmp_path, provider, answered):
+        engine = create_engine("sqlite://")
+        metadata.create_all(engine)
+        self._seed_existing_mal(engine)
+        comic_id = "md-uuid-1" if provider == "mangadex" else "mal-13"
+        changed = {
+            "Status": "Paused",
+            "ContentType": "comic",
+            "ComicLocation": str(tmp_path / "elsewhere"),
+            "dirlocked": 1,
+        }
+        with engine.begin() as conn:
+            conn.execute(comics.update().values(ComicID=comic_id, ContentType="manga"))
+
+        def details(_id):
+            with engine.begin() as conn:
+                conn.execute(comics.update().values(**changed))
+            return _mal_details() if answered else None
+
+        monkeypatch.setattr(comic_add.db, "get_engine", lambda: engine)
+        monkeypatch.setattr(runtime.current(), "comic_sort", None, raising=False)
+        config = SimpleNamespace(CREATE_FOLDERS=False, FOLDER_FORMAT="$Series ($Year)")
+        monkeypatch.setattr(runtime.current(), "config", config, raising=False)
+        monkeypatch.setattr("comicarr.app.manga.%s.get_manga_details" % provider, details)
+        monkeypatch.setattr("comicarr.app.manga.mangadex.find_by_mal_id", lambda *a, **k: "uuid-1")
+        monkeypatch.setattr("comicarr.app.config.ini.get_manga_destination", lambda: None)
+        monkeypatch.setattr(metadata_service, "getImage", lambda *a, **k: {"status": "failed"})
+        monkeypatch.setattr(manga_add, "_populate_manga_chapters", lambda *a, **k: None)
+        monkeypatch.setattr(series_service, "ComicSort", lambda **k: None)
+
+        getattr(manga_add, "add_%s" % provider)(comic_id)
+
+        with engine.connect() as conn:
+            row = conn.execute(select(comics)).mappings().one()
+        assert {column: row[column] for column in changed} == changed
+
     def test_fetch_failure_placeholder_only_for_new_series(self, monkeypatch):
         engine = create_engine("sqlite://")
         metadata.create_all(engine)

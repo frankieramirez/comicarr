@@ -25,6 +25,7 @@ from typing import Any
 
 from sqlalchemy import and_, or_, select, update
 
+from comicarr.app.acquisition.evidence import has_verified_library_file
 from comicarr.app.ai import metatag as ai_metatag
 from comicarr.app.common import configured as configured
 from comicarr.app.common import dates as common_dates
@@ -214,6 +215,7 @@ class PostProcessJournalStage:
         issue_id: str | None = None,
         issue_arc_id: str | None = None,
         payload: dict[str, Any] | None = None,
+        placing: dict[str, Any] | None = None,
         conn=None,
         activity_sink: list | None = None,
     ) -> PostProcessTransitionResult:
@@ -229,6 +231,7 @@ class PostProcessJournalStage:
                     "nzb_folder": context.nzb_folder,
                     "apicall": context.api_call,
                     "ddl": context.ddl,
+                    **(placing or {}),
                 }
             recorded = self._journal.record_transition(
                 release_key,
@@ -809,10 +812,12 @@ class PostProcessRun:
     def abort(self):
         return PostProcessItemResult(ABORTED, False)
 
-    def journal(self, stage, *, issue_id=None, issue_arc_id=None, payload=None):
+    def journal(self, stage, *, issue_id=None, issue_arc_id=None, payload=None, placing=None):
         if issue_arc_id is None and self.leaves_row_open(issue_id):
             return PostProcessTransitionResult(self.context.canonical_release_key, stage, False)
-        return _JOURNAL.transition(self.context, stage, issue_id=issue_id, issue_arc_id=issue_arc_id, payload=payload)
+        return _JOURNAL.transition(
+            self.context, stage, issue_id=issue_id, issue_arc_id=issue_arc_id, payload=payload, placing=placing
+        )
 
     def leaves_row_open(self, issue_id):
         """The journal row stands for the grabbed issue, so another one of the download must not move or close it."""
@@ -1229,6 +1234,41 @@ def recover_arc_copy(release_key, row, payload, *, config=None):
     return finish_arc_copy(context, membership, payload.get("library_file"), config=config, destination=destination)
 
 
+def _placing(source, destination):
+    """What a restart needs to know the file again that a run was moving into the library."""
+    try:
+        return {"library_file": destination, "library_size": os.path.getsize(source)}
+    except OSError:
+        return None
+
+
+def record_placed_file(row, payload, deps):
+    """Record the file that a run moved into the library just before it was cut off.
+
+    The download is gone by then, and the name of the file need not say which
+    issue it is. Returns True when the issue has its file.
+    """
+    issue_id, name = row.get("issueid"), os.path.basename((payload or {}).get("library_file") or "")
+    if not issue_id or not name:
+        return False
+    series = db.select_one(
+        select(comics.c.ComicID, comics.c.ComicLocation)
+        .select_from(comics.join(issues, comics.c.ComicID == issues.c.ComicID))
+        .where(issues.c.IssueID == str(issue_id))
+    )
+    if not series or not has_verified_library_file(series["ComicLocation"], name):
+        return False
+    path = os.path.join(series["ComicLocation"], name)
+    if os.path.getsize(path) != payload.get("library_size"):
+        return False
+    if _holds_another_issue(series["ComicID"], issue_id, series["ComicLocation"], path):
+        return False
+    result = PostProcessReconcileStage(totals=deps.totals, foundsearch=deps.foundsearch).reconcile(
+        PostProcessPlacedItem(series["ComicID"], str(issue_id), ISSUE, path, download_type="PP")
+    )
+    return result.marked_downloaded
+
+
 def _copy_to_arcs(run, deps, ml, claims, dst):
     """The legacy arc branch, now through ``copy_issue_to_arc``.
 
@@ -1342,9 +1382,11 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     )
     logger.fdebug("%s issueid: %s" % (module, issueid))
     logger.fdebug("%s issuenumOG: %s" % (module, issuenumOG))
-    issuenum, issue_except = _split_issue_suffix(issuenzb["Issue_Number"])
-
-    prettycomiss, _issueno = _pretty_issue_number(run, issuenum, issue_except)
+    issuenum = issuenzb["Issue_Number"]
+    prettycomiss = configured.issue_words(issuenum)
+    if prettycomiss is None:
+        issuenum, issue_except = _split_issue_suffix(issuenum)
+        prettycomiss, _issueno = _pretty_issue_number(run, issuenum, issue_except)
     if prettycomiss is False:
         return run.abort()
 
@@ -1668,7 +1710,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     logger.fdebug("%s Source: %s" % (module, src))
     logger.fdebug("%s Destination: %s" % (module, dst))
 
-    run.journal(journal.POST_PROCESSING, issue_id=issueid)
+    run.journal(journal.POST_PROCESSING, issue_id=issueid, placing=_placing(src, dst))
 
     if ml is None:
         downtype = "True"

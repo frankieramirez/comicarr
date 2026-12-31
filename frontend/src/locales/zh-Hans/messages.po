@@ -154,11 +154,12 @@ msgstr "{0, plural, other {阅读顺序中 # 期}}"
 msgid "{0, plural, one {# issue is excluded from this run.} other {# issues are excluded from this run.}}"
 msgstr "{0, plural, other {本次运行排除了 # 期。}}"
 
+#. placeholder {0}: Number(choice.issues) || 0
 #. placeholder {0}: Number(result.count_of_issues)
 #. placeholder {0}: candidate.issues
-#. placeholder {0}: data.issues.length
 #: src/components/ai/ChatActionCard.tsx
 #: src/components/discover/RecommendationCard.tsx
+#: src/components/import/LibraryScanResults.tsx
 #: src/components/import/MatchModal.tsx
 #: src/components/storyarcs/ArcMissingSeries.tsx
 #: src/components/storyarcs/ArcSearchResultCard.tsx
@@ -2803,8 +2804,12 @@ msgid "Comicarr returned the existing handoff outcome."
 msgstr "Comicarr 返回了现有的交接结果。"
 
 #: src/components/settings/DownloadClientsTab.tsx
-msgid "Comicarr skips the failed release and searches again. After three failed releases of one issue it asks you under Needs you."
-msgstr "Comicarr 会跳过失败的发布并重新搜索。同一期有三个发布下载失败后，会在“需要你处理”中询问你。"
+msgid "Comicarr skips the failed release and searches again. It asks you under Needs you after three failed releases of one issue, or when no other release turns up within a day."
+msgstr "Comicarr 会跳过失败的发布并重新搜索。同一期有三个发布下载失败，或一天内没有出现其他发布时，会在“需要你处理”中询问你。"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comicarr stopped several times during this direct download"
+msgstr "Comicarr 在此次直接下载期间多次停止"
 
 #: src/components/import/LibraryImportStatus.tsx
 msgid "Comicarr stopped several times while adding this series."
@@ -4399,6 +4404,10 @@ msgstr "找出缺口"
 #: src/components/dashboard/SetupChecklist.tsx
 msgid "Finish setting up"
 msgstr "完成设置"
+
+#: src/lib/healthBand.ts
+msgid "Finished torrents are not imported: no completed downloads folder is set"
+msgstr "已完成的种子不会被导入：尚未设置已完成下载文件夹"
 
 #: src/lib/healthRows.ts
 msgid "Finished, nothing to report"
@@ -6502,6 +6511,10 @@ msgstr "常规活动、警告、错误"
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Not a match"
 msgstr "不匹配"
+
+#: src/components/import/LibraryScanResults.tsx
+msgid "Not certain. Select it if this is the right series."
+msgstr "不确定。如果这是正确的系列，请选择它。"
 
 #: src/components/import/LibraryScanResults.tsx
 msgid "Not checked"
@@ -8763,6 +8776,10 @@ msgstr "将种子发布发送到 {client}"
 msgid "Send Usenet releases to {client}"
 msgstr "将 Usenet 发布发送到 {client}"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "sent to a watch folder, where Comicarr can't follow it"
+msgstr "已发送到监视文件夹，Comicarr 无法在那里跟踪它"
+
 #: src/components/onboarding/OnboardingDialog.tsx
 msgid "series"
 msgstr "系列"
@@ -8789,6 +8806,10 @@ msgstr "系列文件夹已恢复为自动"
 #: src/components/settings/MediaManagementTab.tsx
 msgid "Series Folders"
 msgstr "系列文件夹"
+
+#: src/components/import/LibraryScanResults.tsx
+msgid "Series for {series_name}"
+msgstr "{series_name} 对应的系列"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Series ID"
@@ -9504,6 +9525,10 @@ msgid "the download failed"
 msgstr "下载失败"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the download failed and no other release has turned up yet"
+msgstr "下载失败，目前还没有出现其他发布"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the download failed, so Comicarr is searching for another copy"
 msgstr "下载失败，Comicarr 正在搜索其他副本"
 
@@ -9661,6 +9686,18 @@ msgid "the torrent client no longer has this torrent"
 msgstr "种子客户端中已没有此种子"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the torrent client no longer has this torrent, and it was never imported"
+msgstr "种子客户端中已没有此种子，且它从未被导入"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent client reports an error for this torrent"
+msgstr "种子客户端报告此种子出错"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent stopped moving, maybe because nobody shares it any more"
+msgstr "种子停止下载，可能是因为已无人做种"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
 msgstr "种子的哈希值无效"
 
@@ -9752,10 +9789,6 @@ msgstr "此发布来自 MangaUpdates，因此 Comicarr 会在你的日漫提供�
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "This repair owns the fence; wait for durable progress before another action."
 msgstr "此修复持有写入锁；请等待持久进度后再执行其他操作。"
-
-#: src/components/activity/timeline/sentences.ts
-msgid "this route can't resume after a restart"
-msgstr "此路由在重启后无法恢复"
 
 #: src/components/ErrorBoundary.tsx
 msgid "This screen needs a fresh start."

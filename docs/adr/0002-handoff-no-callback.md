@@ -47,7 +47,9 @@ it is a hope.
 directory* and are exempt from the corollary: there is no response to inspect.
 They pay for it — neither is in `_RESTART_SAFE_ROUTES`, so every acceptance
 lands in manual review rather than claiming an identity it cannot produce
-(`handoff.py`). The exemption is from *verifiability*, never from the rule
+(`handoff.py`). The entry is shown under Needs you only a day after the grab,
+because until then nothing is known to be wrong. It goes away when the issue
+is imported. The exemption is from *verifiability*, never from the rule
 itself: they still hand out no Comicarr address.
 
 SAB therefore switches to `mode=addfile`, multipart-POSTing the `.nzb` already
