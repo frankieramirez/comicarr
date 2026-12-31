@@ -6,6 +6,8 @@ import { http, HttpResponse } from "msw";
 import { render, screen } from "../test-utils";
 import { formatAppVersion } from "@/lib/version";
 import LoginPage from "@/pages/LoginPage";
+import ProtectedRoute from "@/components/ProtectedRoute";
+import { Route, Routes, useLocation } from "react-router-dom";
 
 describe("LoginPage", () => {
   beforeEach(() => {
@@ -134,6 +136,41 @@ describe("LoginPage", () => {
     await waitFor(() => expect(bodies).toHaveLength(2));
     expect(bodies[0]).toMatchObject({ username: "admin", remember: true });
     expect(bodies[1]).toMatchObject({ remember: false });
+  });
+
+  it("goes back to the page that asked for the sign-in", async () => {
+    server.use(
+      http.get("/api/auth/check-session", () =>
+        HttpResponse.json({ success: true, authenticated: false }),
+      ),
+      http.post("/api/auth/login", () =>
+        HttpResponse.json({ success: true, username: "admin" }),
+      ),
+    );
+    const Page = () => {
+      const { pathname, search } = useLocation();
+      return <p>on {pathname + search}</p>;
+    };
+    render(
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route
+          path="/*"
+          element={
+            <ProtectedRoute>
+              <Page />
+            </ProtectedRoute>
+          }
+        />
+      </Routes>,
+      { route: "/wanted?sort=name", useMemoryRouter: true },
+    );
+
+    await userEvent.type(await screen.findByLabelText("Username"), "admin");
+    await userEvent.type(screen.getByLabelText("Password"), "pw");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByText("on /wanted?sort=name")).toBeTruthy();
   });
 
   it("labels the login form fields", async () => {

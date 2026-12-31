@@ -9959,6 +9959,10 @@ msgstr "Ce modèle ne peut pas lire les images"
 msgid "This page doesn't exist"
 msgstr "Cette page n'existe pas"
 
+#: src/hooks/useServerEvents.ts
+msgid "This page stays open so that you do not lose what you entered. Sign in to Comicarr in another tab, then go on here."
+msgstr "Cette page reste ouverte pour que vous ne perdiez pas votre saisie. Connectez-vous à Comicarr dans un autre onglet, puis continuez ici."
+
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "This preview is already frozen into the manifest below."
 msgstr "Cet aperçu est déjà figé dans le manifeste ci-dessous."
@@ -10999,6 +11003,10 @@ msgstr "Hier"
 #: src/pages/SettingsPage.tsx
 msgid "You"
 msgstr "Vous"
+
+#: src/hooks/useServerEvents.ts
+msgid "You are signed out"
+msgstr "Vous êtes déconnecté"
 
 #: src/components/activity/attention/StopWantingDialog.tsx
 msgid "You can leave this page while it runs, but keep this tab open until it is done."
