@@ -218,7 +218,7 @@ def test_no_issue_of_a_waiting_pack_stays_snatched(world):
     with get_engine().begin() as conn:
         conn.execute(ddl_info.delete().where(ddl_info.c.ID != "d1"))
         # The post is split into two downloads, and its issues are in the history under the post's ID.
-        conn.execute(update(ddl_info).values(ID="d1-1", pack=True, packinfo=pack))
+        conn.execute(update(ddl_info).values(ID="d1-1", pack=1, packinfo=pack))
         row = dict(conn.execute(select(ddl_info)).mappings().one())
         conn.execute(ddl_info.insert().values({**row, "ID": "d1-2"}))
         conn.execute(update(nzblog).values(ID="d1"))
