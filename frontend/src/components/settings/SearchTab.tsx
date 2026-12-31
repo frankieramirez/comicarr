@@ -237,7 +237,7 @@ export function SearchTab({
           min={CONFIG_MINIMUMS.usenet_retention}
           value={formData.usenet_retention}
           onChange={(value) => onChange("usenet_retention", value)}
-          helpText={`${t`Usenet results posted longer ago than this are skipped. Set it to your Usenet provider’s retention. Default 3500.`} ${minimumHint("usenet_retention")}`}
+          helpText={t`Usenet results posted longer ago than this are skipped. 0 means no limit, the default. If older comics keep failing to download, enter how many days your Usenet server keeps posts.`}
           error={errors?.usenet_retention}
         />
       </SettingGroup>

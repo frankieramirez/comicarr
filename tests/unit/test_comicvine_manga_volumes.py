@@ -541,6 +541,8 @@ def test_a_mangadex_volume_accepts_any_edition(indexer):
 
 
 def test_an_automatic_search_is_snatched_and_imported_as_the_issue(indexer, client, tmp_path):
+    # A post of 2004 is taken last unless the server is known to reach back that far.
+    runtime.current().config.USENET_RETENTION = 20000
     indexer.titles = ["Example v06 (2004)", VOLUME_FIVE]
 
     found = search.searchforissue("i5")

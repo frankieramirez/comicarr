@@ -158,6 +158,28 @@ def test_runtime_resume_replays_obligations_starts_queues_and_resumes_jobs(monke
     assert all(job.resumed for job in scheduler.jobs.values())
 
 
+def test_runtime_resume_starts_the_folder_monitor_an_import_brought(monkeypatch):
+    """The start had no folder, so the job was paused then. An import writes the interval as text."""
+    config = SimpleNamespace(ACQUISITION_MAINTENANCE=False, CHECK_FOLDER="/downloads", DOWNLOAD_SCAN_INTERVAL="5")
+    job = SimpleNamespace(resume=lambda: None)
+    current = runtime.current()
+    monkeypatch.setattr(current, "acquisition_schema_ready", True)
+    monkeypatch.setattr(current, "scheduler", SimpleNamespace(get_job=lambda job_id: job))
+    monkeypatch.setattr(lifecycle, "replay_acquisition_obligations", lambda: {"search": 0, "refresh": 0})
+    monkeypatch.setattr(lifecycle, "queue_schedule", lambda queue_name, mode: None)
+    for name in ("updater", "search", "weekly", "rss", "monitor", "importinbox", "manga_sync"):
+        monkeypatch.setattr(current, name + "_status", "Paused")
+
+    assert lifecycle.resume_acquisition_runtime(config)["scheduler_jobs_resumed"] == ["monitor"]
+
+    for interval in ("0", "", "often", None):
+        config.DOWNLOAD_SCAN_INTERVAL = interval
+        assert lifecycle.resume_acquisition_runtime(config)["scheduler_jobs_resumed"] == []
+
+    config.CHECK_FOLDER, config.DOWNLOAD_SCAN_INTERVAL = None, "5"
+    assert lifecycle.resume_acquisition_runtime(config)["scheduler_jobs_resumed"] == []
+
+
 @pytest.mark.parametrize(
     ("downloader", "expected"),
     [
@@ -265,3 +287,28 @@ def test_migration_start_refuses_to_mutate_while_an_acquisition_lease_is_active(
     assert result["status_code"] == 423
     assert controller.status().active is False
     controller.release_lease(lease.lease_id)
+
+
+def _config_with(apply_transaction):
+    return SimpleNamespace(ACQUISITION_MAINTENANCE=False, apply_transaction=apply_transaction)
+
+
+def test_resume_applies_the_imported_settings_before_work_starts(monkeypatch):
+    """An import leaves them as text in memory: encrypted keys, no SABnzbd, every release ignored."""
+    order = []
+    monkeypatch.setattr(lifecycle, "resume_acquisition_runtime", lambda _config: order.append("resumed") or {})
+    ctx = AppContext(config=_config_with(lambda values: order.append(values) or True))
+
+    set_reconciliation_state("pending_preview", "review required", db.get_engine())
+    assert system_service.mark_reconciliation_ready(ctx, actor="owner", reason="reviewed")["success"] is True
+    assert order == [{}, "resumed"]
+
+
+@pytest.mark.parametrize("failure", [lambda _values: False, lambda _values: {}["disk"]])
+def test_settings_that_cannot_be_saved_do_not_keep_the_pause(monkeypatch, failure):
+    monkeypatch.setattr(lifecycle, "resume_acquisition_runtime", lambda _config: {})
+    ctx = AppContext(config=_config_with(failure))
+
+    set_reconciliation_state("failed", "review required", db.get_engine())
+    assert system_service.mark_reconciliation_ready(ctx, actor="owner", reason="reviewed")["success"] is True
+    assert get_reconciliation_status(db.get_engine())["state"] == "ready"

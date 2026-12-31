@@ -207,8 +207,27 @@ async def test_find_series_says_when_manga_is_turned_off():
 @pytest.mark.asyncio
 async def test_find_series_with_no_match_is_an_empty_page(monkeypatch):
     monkeypatch.setattr(mb, "findComic", lambda *_a, **_k: [])
-    page = (await _call("find_series", {"name": "Nothing Like This"})).structured_content
+    app = make_app()
+    app.state.ctx.config.COMICVINE_API = "a-key"
+    page = (await _call("find_series", {"name": "Nothing Like This"}, app=app)).structured_content
     assert (page["results"], page["total"]) == ([], 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", [None, "None"])
+async def test_find_series_without_a_comic_vine_key_says_so(monkeypatch, key):
+    config = types.SimpleNamespace(COMICVINE_API=key, MANGADEX_ENABLED=False, ANNUALS_ON=False)
+    monkeypatch.setattr(runtime.current(), "config", config)
+    monkeypatch.setattr(runtime.current(), "metron_api", None)
+    app = make_app()
+    app.state.ctx.config.COMICVINE_API = key
+    result = await _call("find_series", {"name": "Batman"}, app=app)
+    assert result.is_error
+    assert (result.structured_content["code"], result.structured_content["retryable"]) == (
+        "provider_unavailable",
+        False,
+    )
+    assert "Comic Vine needs an API key" in result.structured_content["message"]
 
 
 @pytest.mark.asyncio

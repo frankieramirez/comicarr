@@ -423,6 +423,8 @@ class PostProcessCleanupStage:
     def __init__(self, *, narrate=lambda _message: None, log=logger):
         self._narrate = narrate
         self._log = log
+        # The imported download, when it could not be removed.
+        self.kept = None
 
     def tidy(self, context, odir=None, del_nzbdir=False, sub_path=None, cacheonly=False, filename=None):
         try:
@@ -516,6 +518,7 @@ class PostProcessCleanupStage:
             os.remove(target)
         except Exception as e:
             self._log.warn("%s [%s] Unable to remove file : %s" % (context.log_module, e, target))
+            self.kept = target
             return False
         return True
 
@@ -795,6 +798,7 @@ class PostProcessRun:
     closes_with: str | None = None
     # The download was scanned, and nothing in it fits an issue of the library.
     unmatched: bool = False
+    unreadable: bool = False
     # A file's name shows another comic than the one it was downloaded for.
     contradicted: bool = False
 
@@ -826,7 +830,8 @@ class PostProcessRun:
     def tidy(self, odir=None, del_nzbdir=False, sub_path=None, cacheonly=False, filename=None, *, placed_path=None):
 
         config = runtime.current().config
-        PostProcessCleanupStage(narrate=self.narrate).tidy(
+        stage = PostProcessCleanupStage(narrate=self.narrate)
+        stage.tidy(
             PostProcessCleanupContext(
                 nzb_folder=self.nzb_folder,
                 nzb_name=self.nzb_name,
@@ -844,6 +849,7 @@ class PostProcessRun:
             cacheonly=cacheonly,
             filename=filename,
         )
+        return stage.kept
 
     def log_placement_failure(self, operation, src, dst, error, *, module=None):
         logger.error(
@@ -1661,7 +1667,9 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     run.narrate("Original Filename: %s [%s]" % (orig_filename, ext))
     logger.fdebug("%s Original Filename: %s [%s]" % (module, orig_filename, ext))
 
-    if config.FILE_FORMAT == "" or not config.RENAME_FILES:
+    # The next scan of the series would read it as the issue its own name says.
+    misnamed = ml is not None and ml.get("Misnamed")
+    if config.FILE_FORMAT == "" or not (config.RENAME_FILES or misnamed):
         run.narrate("Rename Files isn't enabled...keeping original filename.")
         logger.fdebug("%s Rename Files is not enabled - keeping original filename." % module)
         if ofilename.lower().endswith(run.extensions):
@@ -1712,6 +1720,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
 
     run.journal(journal.POST_PROCESSING, issue_id=issueid, placing=_placing(src, dst))
 
+    kept = None
     if ml is None:
         downtype = "True"
         logger.fdebug("%s self.nzb_folder: %s" % (module, run.nzb_folder))
@@ -1736,7 +1745,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
         run.journal(journal.MOVED, issue_id=issueid)
 
         if any([config.FILE_OPTS == "move", config.FILE_OPTS == "copy"]):
-            run.tidy(tag_folder, True, filename=os.path.basename(orig_filename), placed_path=dst)
+            kept = run.tidy(tag_folder, True, filename=os.path.basename(orig_filename), placed_path=dst)
     else:
         downtype = "PP"
         _log_rename(
@@ -1765,7 +1774,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
         run.journal(journal.MOVED, issue_id=issueid)
 
         if any([config.FILE_OPTS == "move", config.FILE_OPTS == "copy"]):
-            run.tidy(tag_folder, True, subpath, filename=os.path.basename(orig_filename), placed_path=dst)
+            kept = run.tidy(tag_folder, True, subpath, filename=os.path.basename(orig_filename), placed_path=dst)
 
     _enforce_permissions(module, config, deps, dst)
 
@@ -1794,7 +1803,12 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     )
 
     completion = complete(
-        run.context, issue_id=issueid, anchor_ids=(issueid,), database=db, close=not run.leaves_row_open(issueid)
+        run.context,
+        issue_id=issueid,
+        anchor_ids=(issueid,),
+        database=db,
+        close=not run.leaves_row_open(issueid),
+        download_kept=kept,
     )
 
     dispiss = "#%s" % issuenumOG
@@ -1977,6 +1991,11 @@ def metatag_manga_file(run, deps, filepath, issueid):
             "%s [MANGA] Unable to write metadata to %s [%s] - placing it untagged."
             % (module, os.path.basename(filepath), pcheck)
         )
+        if pcheck != "fail":
+            # These stop a comic, but manga goes on without tags. "fail" is in Activity already.
+            from comicarr.app.metadata import tagging
+
+            tagging.record_untagged(pcheck, issueid, filepath)
         return filepath
 
     if pcheck != filepath:
@@ -2356,6 +2375,8 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
     processed = 0
     skipped = 0
     last_matched_issueid = None
+    # The first download that could not be removed.
+    kept = None
     matched_issueids = []
     from comicarr.app.manga.manga_parser import outside_series_name
     from comicarr.app.manga.parse import parse_in_series_context
@@ -2495,6 +2516,14 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
                     % (module, pre_tag_path, e)
                 )
 
+        if (
+            placed
+            and getattr(runtime.current().config, "FILE_OPTS", None) == "move"
+            and not _is_same_place(pre_tag_path, dst)
+            and os.path.isfile(pre_tag_path)
+        ):
+            kept = kept or pre_tag_path
+
         if filepath != pre_tag_path:
             # The tagged copy has its own folder in the cache.
             run.tidy(os.path.dirname(filepath), cacheonly=True, placed_path=dst)
@@ -2582,7 +2611,13 @@ def process_manga_download(run: PostProcessRun, deps: PostProcessItemDeps, only:
         from comicarr.app.downloads._postprocess_completion import complete
 
         run.journal(journal.MOVED, issue_id=closing_issueid)
-        complete(run.context, issue_id=closing_issueid, anchor_ids=tuple(matched_issueids), database=db)
+        complete(
+            run.context,
+            issue_id=closing_issueid,
+            anchor_ids=tuple(matched_issueids),
+            database=db,
+            download_kept=kept,
+        )
         tidy_manga_folder(run)
 
     extra = {"comicid": comic_id}
@@ -2605,7 +2640,8 @@ class PostProcessRequest:
 
     ``nzb_name`` is ``"Manual Run"`` for a folder scan. ``journal_release_key``
     is the journal row the caller claimed, so every marker advances it.
-    ``issue_chosen`` says that a person picked the issue for this file.
+    ``issue_chosen`` says that a person picked the issue for this file, and
+    ``file_chosen`` that they named the file as well.
     """
 
     nzb_name: str
@@ -2617,6 +2653,7 @@ class PostProcessRequest:
     module: str | None = None
     journal_release_key: str | None = None
     issue_chosen: bool = False
+    file_chosen: bool = False
 
 
 _INPUT = PostProcessInputStage()
@@ -2678,6 +2715,9 @@ def process_download(request: PostProcessRequest, *, match: Callable, deps: Post
             nzbget_category=(config.NZBGET_CATEGORY if use_nzbget else None),
         )
     )
+    if request.file_chosen and os.path.isfile(os.path.join(request.nzb_folder, request.nzb_name)):
+        # The operator said where it is. The settings of the client only know its jobs.
+        input_result = PostProcessInputResult(request.nzb_folder)
     nzb_folder = input_result.folder
     if input_result.error is not None:
         run = new_run(nzb_folder, request.issue_id, None, request.comic_id, log)
@@ -2707,6 +2747,7 @@ def process_download(request: PostProcessRequest, *, match: Callable, deps: Post
         request.nzb_name,
         nzb_folder,
         **({"release": grabbed} if grabbed else {}),
+        **({"file_chosen": True} if request.file_chosen else {}),
         issueid=request.issue_id,
         comicid=request.comic_id,
         apicall=api_call,
@@ -2782,6 +2823,7 @@ def process_folder_matches(run: PostProcessRun, deps: PostProcessItemDeps, match
     if run.nzb_name != "Manual Run" and not (library or arc_only or matches.snatched):
         logger.info("%s No matches for %s ... exiting." % (run.module, run.nzb_name))
         run.unmatched = True
+        run.unreadable = matches.unreadable
     dispatch_library_matches(run, deps, library, arc_only)
 
 
@@ -3146,7 +3188,7 @@ def dispatch_library_matches(run: PostProcessRun, deps: PostProcessItemDeps, man
         if len(manual_list) == 0 and len(manual_arclist) == 0:
             if run.nzb_name == "Manual Run":
                 logger.info("%s No matches for Manual Run ... exiting." % module)
-            return run.finish("stop", unmatched=run.unmatched, contradicted=run.contradicted)
+            return run.finish("stop", unmatched=run.unmatched, contradicted=run.contradicted, unreadable=run.unreadable)
         elif len(manual_arclist) > 0:
             if len(manual_arclist) > 1:
                 logger.info(
@@ -3283,7 +3325,7 @@ def dispatch_library_matches(run: PostProcessRun, deps: PostProcessItemDeps, man
 
         logger.fdebug("%s %s" % (module, global_line))
 
-        return run.finish("stop")
+        return run.finish("stop", failed_files=run.failed_files)
 
 
 def _grabbag_dir():

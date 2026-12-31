@@ -70,6 +70,10 @@ def force_process(
         return JSONResponse(status_code=400, content={"detail": "Missing nzb_name"})
     if not nzb_folder:
         return JSONResponse(status_code=400, content={"detail": "Missing nzb_folder"})
+    named = request_body.get("issueid") or request_body.get("comicid") or request_body.get("failed")
+    if not named and nzb_name != "Manual Run" and not str(nzb_name).startswith("0-Day"):
+        # Only a scan of a whole folder goes without them.
+        return JSONResponse(status_code=400, content={"detail": "Missing issueid or comicid"})
 
     result = dl_service.force_process(
         nzb_name=nzb_name,
@@ -150,6 +154,10 @@ def requeue_ddl_item(item_id: str):
     """Requeue a failed DDL download."""
     result = dl_service.requeue_ddl_item(item_id)
     if not result["success"]:
+        if result.get("code") == dl_service.DIRECT_DOWNLOADS_OFF["code"]:
+            # The fixed text, not the one of the result: that one may hold the words of an exception.
+            off = dl_service.DIRECT_DOWNLOADS_OFF
+            return JSONResponse(status_code=409, content={"detail": off["error"], "code": off["code"]})
         if result.get("not_found"):
             status_code = 404
         elif result.get("validation_error"):

@@ -27,6 +27,7 @@ from comicarr.app.mcp.contracts import (
     IssueSummary,
     LastSearch,
     Limit,
+    Numbers,
     Offset,
     ProviderLink,
     SearchAttempts,
@@ -41,6 +42,7 @@ from comicarr.app.mcp.contracts import (
     paging,
     tool_result,
 )
+from comicarr.app.mcp.tools.issue_selection import NumberSelection, issue_state
 from comicarr.app.mcp.tools.series import _kind
 from comicarr.app.series import issue_story
 from comicarr.app.series import service as series_service
@@ -87,7 +89,7 @@ def _issue_summary(row) -> IssueSummary:
         entity_type="annual" if row.get("annual") else "issue",
         number=_text(row.get("number")),
         name=_text(row.get("name")),
-        state=row["displayState"],
+        state=issue_state(row),
         release_date=series_service.issue_release_date(row),
         owned=bool(row.get("owned")),
         in_flight=bool(row.get("inFlight")),
@@ -183,6 +185,7 @@ def register(server, get_ctx):
             raise ContractError("not_found", "No series has id %s." % series_id)
         row = detail["comic"][0]
         summary = detail["summary"]
+        states = [issue_state(issue) for issue in detail["issues"] + detail["annuals"]]
         last_issue, next_issue = _last_and_next(detail["issues"])
         year = row.get("ComicYear")
         series = SeriesDetail(
@@ -200,10 +203,10 @@ def register(server, get_ctx):
                 issues=summary["issues"],
                 annuals=summary["annuals"],
                 owned=summary["owned"],
-                wanted=summary["wanted"],
+                wanted=states.count("Wanted"),
                 missing=summary["missing"],
                 in_flight=summary["inFlight"],
-                skipped=summary["skipped"],
+                skipped=states.count("Skipped"),
                 failed=summary["failed"],
                 future=summary["future"],
             ),
@@ -228,16 +231,28 @@ def register(server, get_ctx):
     @server.tool(
         name="list_issues",
         title="List issues",
-        description="List the issues and annuals of one series, newest first, optionally only those in one state.",
+        description=(
+            "List the issues and annuals of one series, newest first, optionally only those in one state "
+            "or with the given numbers."
+        ),
         annotations=READ,
     )
     def list_issues(
         series_id: SeriesId,
-        state: Annotated[IssueState | None, Field(description="Only issues in this state.")] = None,
+        state: Annotated[
+            IssueState | None, Field(description="Only issues in this state. Missing gives the Wanted ones.")
+        ] = None,
+        numbers: Numbers | None = None,
         limit: Limit = 25,
         offset: Offset = 0,
     ) -> Annotated[CallToolResult, IssuePage]:
-        result = series_service.list_series_issues(get_ctx(), series_id, status=state, limit=limit, offset=offset)
+        selection = NumberSelection(numbers) if numbers else None
+        wanted_state = "Wanted" if state == "Missing" else state
+
+        def is_asked_for(row):
+            return (not state or issue_state(row) == wanted_state) and (not selection or selection.matches(row))
+
+        result = series_service.list_series_issues(get_ctx(), series_id, only=is_asked_for, limit=limit, offset=offset)
         if result is None:
             raise ContractError("not_found", "No series has id %s." % series_id)
         rows = result["issues"]
@@ -313,7 +328,7 @@ def register(server, get_ctx):
             series_id=_text(issue.get("comicId")),
             series_name=series.get("ComicName") or issue.get("comicName"),
             number=_text(issue.get("number")),
-            state=issue["displayState"],
+            state=issue_state(issue),
             eligible=bool(issue.get("eligible")),
             eligibility_reason=issue.get("eligibilityReason"),
             release_date=series_service.issue_release_date(issue),

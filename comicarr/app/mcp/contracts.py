@@ -12,9 +12,9 @@
 
 Section 6 of docs/architecture/mcp-server.md. Every tool is named
 ``verb_noun`` with a verb from :data:`VERBS`, returns :func:`tool_result`
-(a published ``outputSchema``, ``structuredContent`` and a one-line text
-summary) or :func:`tool_error`, and takes :data:`Limit` and :data:`Offset`
-when it lists. Identifiers are Comicarr's own, always strings.
+(a published ``outputSchema``, ``structuredContent``, a one-line text summary
+and the same data as JSON text) or :func:`tool_error`, and takes
+:data:`Limit` and :data:`Offset` when it lists. Identifiers are Comicarr's own, always strings.
 """
 
 from typing import Annotated, Literal
@@ -84,9 +84,14 @@ def paging(offset: int, returned: int, total: int) -> dict:
 
 
 def tool_result(output: BaseModel, summary: str) -> CallToolResult:
-    """A successful result: ``output`` as ``structuredContent``, ``summary`` as its one line of text."""
+    """A successful result: ``output`` as ``structuredContent``, and as text its one-line ``summary`` and its JSON.
+
+    Many clients give the model the text only, so data that is not in the text never reaches it.
+    The MCP specification asks for the copy: "a tool that returns structured content SHOULD also
+    return the serialized JSON in a TextContent block".
+    """
     return CallToolResult(
-        content=[TextContent(type="text", text=summary)],
+        content=[TextContent(type="text", text=summary), TextContent(type="text", text=output.model_dump_json())],
         structured_content=output.model_dump(mode="json"),
     )
 
@@ -110,6 +115,23 @@ class IssueStatusChange(BaseModel):
     entity_type: Literal["issue", "annual"]
     status: Literal["Wanted", "Skipped"]
     changed: bool = Field(description="False when the issue already had this status.")
+
+
+Numbers = Annotated[
+    str,
+    Field(min_length=1, max_length=2000, description="Issue numbers and ranges, such as 12 or 1-20, 25."),
+]
+
+
+class IssuesStatusChange(BaseModel):
+    series_id: str
+    status: Literal["Wanted", "Skipped"]
+    matched: int = Field(description="Issues that numbers names.")
+    changed: int
+    changed_numbers: list[str]
+    already: int = Field(description="Issues that had this status before.")
+    left_alone: dict[str, int] = Field(description="Issues in any other state, by state; this tool never changes them.")
+    unknown_numbers: list[str] = Field(description="Numbers this series has no issue for.")
 
 
 class SeriesStatusChange(BaseModel):
@@ -194,8 +216,19 @@ class SeriesSummary(BaseModel):
     latest_issue: str | None
 
 
+class SeriesGroup(BaseModel):
+    name: str
+    series: int
+    have: int = Field(description="Issues on disk.")
+    total: int = Field(description="Issues the series have.")
+    wanted: int = Field(description="Wanted issues.")
+    complete: int = Field(description="Series with every issue on disk.")
+
+
 class SeriesPage(Paged):
-    series: list[SeriesSummary]
+    series: list[SeriesSummary] = Field(description="Empty when group_by is given.")
+    groups: list[SeriesGroup] = Field(default=[], description="Filled when group_by is given, most series first.")
+    totals: SeriesGroup | None = Field(default=None, description="All groups together; null without group_by.")
 
 
 IssueState = Literal[
@@ -223,7 +256,7 @@ class IssueCounts(BaseModel):
     issues: int
     annuals: int
     owned: int = Field(description="On disk or archived.")
-    wanted: int
+    wanted: int = Field(description="Marked Wanted and not here yet, by the operator or by Comicarr.")
     missing: int = Field(description="Not owned, not in flight and not covered by a pack.")
     in_flight: int = Field(description="Snatched or reserved, on its way.")
     skipped: int

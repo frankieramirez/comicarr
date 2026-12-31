@@ -249,6 +249,45 @@ def test_restart_safe_client_still_requires_a_mapped_postprocessing_path(tmp_pat
     assert routes["nzb"]["reason"] == "path_not_ready"
 
 
+def _usenet(tmp_path, client, **values):
+    names = {"sabnzbd": "SAB", "nzbget": "NZBGET"}
+    config = {
+        "POST_PROCESSING": True,
+        "NZB_DOWNLOADER": list(names).index(client),
+        "NZBGET_HOST": "https://nzbget.test",
+    }
+    config.update({key.replace("CLIENT_", names[client] + "_", 1): value for key, value in values.items()})
+    config.setdefault(names[client] + "_DIRECTORY", None)
+    return health.build_route_readiness(_config(tmp_path, **config))["nzb"]
+
+
+@pytest.mark.parametrize("client", ["sabnzbd", "nzbget"])
+@pytest.mark.parametrize(
+    ("values", "path_ready", "reason"),
+    [
+        # The folder that Comicarr scans decides, whatever the client calls its own.
+        ({"CHECK_FOLDER": "{here}"}, True, "ready"),
+        ({"CHECK_FOLDER": "{here}", "CLIENT_DIRECTORY": "/config/Downloads/complete"}, True, "ready"),
+        ({"CLIENT_DIRECTORY": "{here}"}, True, "ready"),
+        # A share that is away for a while is shown, and does not stop a search.
+        ({"CHECK_FOLDER": "{here}/gone"}, False, "ready"),
+        # Comicarr asks the client where the file is, so it cannot tell yet.
+        ({"CLIENT_CLIENT_POST_PROCESSING": True}, None, "ready"),
+        # Nothing would ever import the download, and nothing would say so.
+        ({}, False, "path_not_ready"),
+        ({"CHECK_FOLDER": "None", "CLIENT_DIRECTORY": "/config/Downloads/complete"}, False, "path_not_ready"),
+        ({"CHECK_FOLDER": "{here}", "DOWNLOAD_SCAN_INTERVAL": 0}, False, "path_not_ready"),
+    ],
+)
+def test_a_usenet_route_is_judged_by_the_folder_comicarr_reads(tmp_path, client, values, path_ready, reason):
+    values = {key: value.format(here=tmp_path) if isinstance(value, str) else value for key, value in values.items()}
+
+    route = _usenet(tmp_path, client, **values)
+
+    assert (route["path_ready"], route["reason"]) == (path_ready, reason)
+    assert route["ready"] is (reason == "ready")
+
+
 def _qbit(tmp_path, **overrides):
     tmp_path.mkdir(exist_ok=True)
     values = {

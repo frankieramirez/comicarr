@@ -434,4 +434,21 @@ def test_a_grab_in_a_watch_folder_is_shown_only_when_it_did_not_come_back(tmp_pa
 def test_the_health_answer_says_when_nothing_imports_a_finished_torrent(values, imported):
     routes = health.build_route_readiness(pipeline.default_config(**values))
     assert routes["torrent"]["imports_finished"] is imported
-    assert routes["nzb"]["imports_finished"] is None
+    assert routes["ddl"]["imports_finished"] is None
+
+
+@pytest.mark.parametrize(
+    "values, imported",
+    [
+        ({}, False),
+        ({"CHECK_FOLDER": "/downloads"}, True),
+        ({"SAB_CLIENT_POST_PROCESSING": True}, True),
+        ({"NZBGET_CLIENT_POST_PROCESSING": True}, False),
+        ({"NZB_DOWNLOADER": 1, "NZBGET_CLIENT_POST_PROCESSING": True}, True),
+        ({"NZB_DOWNLOADER": 2, "SAB_CLIENT_POST_PROCESSING": True}, False),
+        ({"POST_PROCESSING": False}, True),
+    ],
+)
+def test_the_health_answer_says_when_nothing_imports_a_finished_usenet_download(values, imported):
+    config = pipeline.default_config(**{"NZB_DOWNLOADER": 0, **values})
+    assert health.build_route_readiness(config)["nzb"]["imports_finished"] is imported

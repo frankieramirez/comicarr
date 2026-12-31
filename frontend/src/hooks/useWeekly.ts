@@ -65,9 +65,13 @@ export function useWeeklyPullList(week: WeekRef | null) {
         signal,
       ),
     staleTime: 5 * 60 * 1000,
-    // MangaUpdates fills in on a background thread; poll until it is done.
+    // MangaUpdates fills in, and a future week is read again, on a background
+    // thread; poll until it is done.
     refetchInterval: (query) =>
-      query.state.data?.manga?.status === "refreshing" ? 5_000 : false,
+      query.state.data?.refreshing ||
+      query.state.data?.manga?.status === "refreshing"
+        ? 5_000
+        : false,
   });
 }
 

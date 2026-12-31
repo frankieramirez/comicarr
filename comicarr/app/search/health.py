@@ -116,14 +116,14 @@ def _downstream_readiness(config, route):
             return (
                 "sabnzbd",
                 bool(getattr(config, "SAB_HOST", None) and getattr(config, "SAB_APIKEY", None)),
-                not post_processing or _path_ready(getattr(config, "SAB_DIRECTORY", None)),
+                not post_processing or _usenet_pickup_ready(config, getattr(config, "SAB_DIRECTORY", None)),
                 True,
             )
         if downloader == 1:
             return (
                 "nzbget",
                 bool(getattr(config, "NZBGET_HOST", None)),
-                not post_processing or _path_ready(getattr(config, "NZBGET_DIRECTORY", None)),
+                not post_processing or _usenet_pickup_ready(config, getattr(config, "NZBGET_DIRECTORY", None)),
                 True,
             )
         if downloader == 2:
@@ -175,15 +175,37 @@ def _torrent_pickup_ready(config, client_save_path):
     return None
 
 
+def _usenet_pickup_ready(config, client_folder):
+    """The same for SABnzbd and NZBGet, whose folder settings are optional or a path on the client's side.
+
+    Without a client folder that exists here, nothing would ever import the
+    download when Comicarr neither scans a folder nor asks the client.
+    """
+    if _path_ready(client_folder):
+        return True
+    if not _imports_finished(config, "nzb"):
+        return False
+    return _torrent_pickup_ready(config, None)
+
+
 def _imports_finished(config, route):
-    """False when nothing in Comicarr would import a finished torrent. None for the other routes."""
+    """False when nothing in Comicarr would import a finished download. None for direct downloads."""
+    if route == "ddl":
+        return None
+    if route == "torrent":
+        asks_client = getattr(config, "LOCAL_TORRENT_PP", False) or getattr(config, "AUTO_SNATCH", False)
+    else:
+        downloader = int(getattr(config, "NZB_DOWNLOADER", 3) or 0)
+        keys = {0: "SAB_CLIENT_POST_PROCESSING", 1: "NZBGET_CLIENT_POST_PROCESSING"}
+        asks_client = downloader in keys and getattr(config, keys[downloader], False)
+    # Whoever turned post-processing off does not expect an import.
+    return bool(asks_client or not getattr(config, "POST_PROCESSING", False) or _scans_folder(config))
+
+
+def _scans_folder(config):
     from comicarr.app.downloads.pp_commands import monitored_folders
 
-    if route != "torrent":
-        return None
-    asks_client = getattr(config, "LOCAL_TORRENT_PP", False) or getattr(config, "AUTO_SNATCH", False)
-    # Whoever turned post-processing off does not expect an import.
-    return bool(asks_client or not getattr(config, "POST_PROCESSING", False) or monitored_folders(config))
+    return bool(monitored_folders(config)) and int(getattr(config, "DOWNLOAD_SCAN_INTERVAL", 5) or 0) > 0
 
 
 def _setting_text(value):
@@ -298,8 +320,11 @@ def build_route_readiness(
             )
         enabled = _route_enabled(config, route)
         client, client_ready, path_ready, restart_safe = _downstream_readiness(config, route)
-        # None means Comicarr cannot tell, which does not block the route.
-        downstream_ready = client_ready and path_ready is not False
+        # None means Comicarr cannot tell, which does not block the route. Nor does a Folder Monitor folder
+        # that is missing for now: a finished Usenet download waits in the client's own folder, is imported
+        # when the folder is back, and is under Needs you after some hours if it never comes.
+        path_blocked = path_ready is False and not (client in ("sabnzbd", "nzbget") and _scans_folder(config))
+        downstream_ready = client_ready and not path_blocked
         route_blocks = []
         route_names = {name.lower() for name in names[route]}
         for site_key, site in active_blocks.items():
@@ -339,7 +364,7 @@ def build_route_readiness(
             reason = "unsupported_restart_correlation"
         elif not client_ready:
             reason = "client_not_ready"
-        elif path_ready is False:
+        elif path_blocked:
             reason = "path_not_ready"
         elif all_blocked:
             reason = "providers_temporarily_blocked"

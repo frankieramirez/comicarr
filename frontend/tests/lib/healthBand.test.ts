@@ -200,6 +200,24 @@ describe("healthBandView", () => {
       );
     });
 
+    it("names the pause after an import once, with the way out", () => {
+      const result = view({
+        ...healthy(),
+        viable_route: false,
+        maintenance: {
+          blocked: true,
+          reason: "migration_reconciliation_pending_preview",
+        },
+      });
+      expect(signal(result, "gate")).toBeUndefined();
+      // Its routes read "not ready" whatever the download client says.
+      expect(signal(result, "route")).toBeUndefined();
+      expect(signal(result, "workers")).toMatchObject({
+        text: "Search paused: Mylar3 import not reviewed",
+        fix: { to: "/settings?section=acquisition" },
+      });
+    });
+
     it("reports deferred producers even while the gate is open", () => {
       const result = view(healthy({ blocked_producer_count: 2 }));
 
