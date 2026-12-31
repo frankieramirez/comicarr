@@ -286,11 +286,11 @@ def _manga_series_folder(manga_dest, manga_name, manga_year):
     Comicarr watching the empty one.
     """
     folder_format = runtime.current().config.FOLDER_FORMAT or "$Series ($Year)"
-    formatted = common_strings.filesafe(folder_format.replace("$Series", manga_name).replace("$Year", str(manga_year)))
+    formatted = common_strings.foldersafe(manga_name, folder_format.replace("$Year", str(manga_year)))
     root = os.path.normpath(os.path.abspath(manga_dest))
     formatted_path = os.path.join(manga_dest, formatted)
     checked_formatted = os.path.normpath(os.path.join(root, formatted))
-    plain_path = os.path.normpath(os.path.join(root, common_strings.filesafe(manga_name)))
+    plain_path = os.path.normpath(os.path.join(root, common_strings.foldersafe(manga_name)))
     if not checked_formatted.startswith(root + os.sep) or not plain_path.startswith(root + os.sep):
         return formatted_path
     if plain_path != checked_formatted and not os.path.isdir(checked_formatted) and os.path.isdir(plain_path):
