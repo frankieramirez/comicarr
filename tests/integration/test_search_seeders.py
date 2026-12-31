@@ -464,6 +464,22 @@ def test_of_two_posts_that_may_be_old_the_newer_one_goes_first(usenet, monkeypat
     assert usenet.fetched == [OLD_TWO]
 
 
+def test_the_first_old_post_ends_the_search_when_only_usenet_is_left(usenet, monkeypatch):
+    """Every post of the issue may be old, so no other answer can come before the first one."""
+    usenet.offers = {"usenet.test": [(OLD_ONE, None, IN_2024)], "usenet2.test": [(OLD_TWO, None, IN_2024)]}
+
+    assert _search(usenet, monkeypatch, date=RELEASED)[0] is True
+    assert (usenet.fetched, len(usenet.asked)) == ([OLD_ONE], 1)
+
+
+def test_an_old_post_whose_link_is_dead_is_followed_by_the_next_indexer(usenet, monkeypatch):
+    usenet.offers = {"usenet.test": [(OLD_ONE, None, IN_2024)], "usenet2.test": [(OLD_TWO, None, IN_2024)]}
+    usenet.links[OLD_ONE] = (200, NO_SUCH_ITEM)
+
+    assert _search(usenet, monkeypatch, date=RELEASED) == (True, "usenet2.test")
+    assert usenet.fetched[-1] == OLD_TWO
+
+
 def test_review_shows_an_old_post(usenet, monkeypatch):
     usenet.offers["usenet.test"] = [(OLD_ONE, None, IN_2012)]
 
