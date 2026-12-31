@@ -118,18 +118,34 @@ def older_searches_due(commands, already_waiting: int = 0, *, ledger=None) -> li
 
     *already_waiting* others are still in the queue and count as part of this turn.
     The ledger keeps every search for 90 days, so a restart does not lose the order.
+    A seventh of the issues whose last turn asked no indexer get another one on top of the share,
+    and an issue that was not really searched for longest goes first. Otherwise the same issues
+    would come up at the request limit each time, or on the same busy day of every week.
     """
     from comicarr.app.acquisition.runs import RunLedger
+    from comicarr.app.search.engine import PROVIDERS_BLOCKED_REASON, RATE_LIMITED_REASON
 
     share = older_searches_a_scan(len(commands) + already_waiting) - already_waiting
     if share <= 0:
         return []
     try:
-        latest = (ledger or RunLedger()).latest_item_ids("search")
+        latest = (ledger or RunLedger()).latest_item_ids(
+            "search", leave_out=(RATE_LIMITED_REASON, PROVIDERS_BLOCKED_REASON)
+        )
     except Exception as e:
         logger.warn("[SEARCH-BACKLOG] Unable to tell when older issues were last searched: %s" % e)
         latest = {}
-    return sorted(commands, key=lambda command: latest.get((command.entity_type, command.issueid), 0))[:share]
+
+    def last(command):
+        return latest.get((command.entity_type, command.issueid), (0, 0))
+
+    by_turn = sorted(commands, key=lambda command: last(command)[0])
+    skipped = [command for command in by_turn if last(command)[0] != last(command)[1]]
+    room = older_searches_a_scan(OLDER_SEARCH_DAYS * OLDER_SEARCHES_A_DAY) - share - already_waiting
+    again = skipped[: min(older_searches_a_scan(len(skipped)), max(0, room))]
+    taken = {id(command) for command in again}
+    turn = again + [command for command in by_turn if id(command) not in taken][:share]
+    return sorted(turn, key=lambda command: last(command)[1])
 
 
 def _now_iso() -> str:
