@@ -795,6 +795,7 @@ class PostProcessRun:
     closes_with: str | None = None
     # The download was scanned, and nothing in it fits an issue of the library.
     unmatched: bool = False
+    unreadable: bool = False
     # A file's name shows another comic than the one it was downloaded for.
     contradicted: bool = False
 
@@ -1661,7 +1662,9 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
     run.narrate("Original Filename: %s [%s]" % (orig_filename, ext))
     logger.fdebug("%s Original Filename: %s [%s]" % (module, orig_filename, ext))
 
-    if config.FILE_FORMAT == "" or not config.RENAME_FILES:
+    # The next scan of the series would read it as the issue its own name says.
+    misnamed = ml is not None and ml.get("Misnamed")
+    if config.FILE_FORMAT == "" or not (config.RENAME_FILES or misnamed):
         run.narrate("Rename Files isn't enabled...keeping original filename.")
         logger.fdebug("%s Rename Files is not enabled - keeping original filename." % module)
         if ofilename.lower().endswith(run.extensions):
@@ -2605,7 +2608,8 @@ class PostProcessRequest:
 
     ``nzb_name`` is ``"Manual Run"`` for a folder scan. ``journal_release_key``
     is the journal row the caller claimed, so every marker advances it.
-    ``issue_chosen`` says that a person picked the issue for this file.
+    ``issue_chosen`` says that a person picked the issue for this file, and
+    ``file_chosen`` that they named the file as well.
     """
 
     nzb_name: str
@@ -2617,6 +2621,7 @@ class PostProcessRequest:
     module: str | None = None
     journal_release_key: str | None = None
     issue_chosen: bool = False
+    file_chosen: bool = False
 
 
 _INPUT = PostProcessInputStage()
@@ -2678,6 +2683,9 @@ def process_download(request: PostProcessRequest, *, match: Callable, deps: Post
             nzbget_category=(config.NZBGET_CATEGORY if use_nzbget else None),
         )
     )
+    if request.file_chosen and os.path.isfile(os.path.join(request.nzb_folder, request.nzb_name)):
+        # The operator said where it is. The settings of the client only know its jobs.
+        input_result = PostProcessInputResult(request.nzb_folder)
     nzb_folder = input_result.folder
     if input_result.error is not None:
         run = new_run(nzb_folder, request.issue_id, None, request.comic_id, log)
@@ -2707,6 +2715,7 @@ def process_download(request: PostProcessRequest, *, match: Callable, deps: Post
         request.nzb_name,
         nzb_folder,
         **({"release": grabbed} if grabbed else {}),
+        **({"file_chosen": True} if request.file_chosen else {}),
         issueid=request.issue_id,
         comicid=request.comic_id,
         apicall=api_call,
@@ -2782,6 +2791,7 @@ def process_folder_matches(run: PostProcessRun, deps: PostProcessItemDeps, match
     if run.nzb_name != "Manual Run" and not (library or arc_only or matches.snatched):
         logger.info("%s No matches for %s ... exiting." % (run.module, run.nzb_name))
         run.unmatched = True
+        run.unreadable = matches.unreadable
     dispatch_library_matches(run, deps, library, arc_only)
 
 
@@ -3146,7 +3156,7 @@ def dispatch_library_matches(run: PostProcessRun, deps: PostProcessItemDeps, man
         if len(manual_list) == 0 and len(manual_arclist) == 0:
             if run.nzb_name == "Manual Run":
                 logger.info("%s No matches for Manual Run ... exiting." % module)
-            return run.finish("stop", unmatched=run.unmatched, contradicted=run.contradicted)
+            return run.finish("stop", unmatched=run.unmatched, contradicted=run.contradicted, unreadable=run.unreadable)
         elif len(manual_arclist) > 0:
             if len(manual_arclist) > 1:
                 logger.info(

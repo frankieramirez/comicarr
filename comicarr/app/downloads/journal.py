@@ -281,6 +281,10 @@ _PAYLOAD_KEYS = frozenset(
         "picked",
         # The last import run found no issue for the file.
         "unmatched",
+        # And that was because no comic in it can be read.
+        "unreadable",
+        # A person named the file that is the issue.
+        "file_chosen",
         # What happened on the way to a successful handoff, such as a failed mirror.
         "handoff_detail",
         "recovery_count",

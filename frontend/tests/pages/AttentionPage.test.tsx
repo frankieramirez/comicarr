@@ -203,6 +203,37 @@ describe("AttentionPage", () => {
     expect(screen.getByText("S8")).toBeTruthy();
   });
 
+  it("asks which file it is when one issue is selected for import", async () => {
+    const asked: (string | null)[] = [];
+    const [first, second] = ["#1", "#2"].map((number, i) => ({
+      release_key: `rk-${i + 1}`,
+      issue_label: `Saga ${number}`,
+      issueid: `iss-${i + 1}`,
+      stage: "manual_review",
+      available_actions: ["import", "search_again", "stop_wanting"],
+      updated_date: "2026-08-03 12:00:00",
+    }));
+    server.use(
+      bandHandler([group({ member_count: 2, members: [first, second] })]),
+      http.get("/api/attention/import-source", ({ request }) => {
+        asked.push(new URL(request.url).searchParams.get("release_key"));
+        return HttpResponse.json({ nzb_name: "x.cbz", nzb_folder: "/done" });
+      }),
+    );
+    openPage();
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: "show 2 issues" }),
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Select Saga #2" }));
+    const bar = screen.getByRole("group", { name: "Selected issues" });
+    await user.click(within(bar).getByRole("button", { name: "Import" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Import Saga #2")).toBeTruthy();
+    await waitFor(() => expect(asked).toEqual(["rk-2"]));
+  });
+
   it("fans a group action out over every member and reports partials", async () => {
     const requests: BatchRequest[] = [];
     server.use(

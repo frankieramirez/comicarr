@@ -2831,6 +2831,10 @@ msgstr "Comicarr 已更新"
 msgid "Comicarr will create and download a ZIP of allowlisted diagnostic facts. It does not change your library or settings."
 msgstr "Comicarr 将创建并下载一个包含白名单诊断信息的 ZIP。它不会更改你的书库或设置。"
 
+#: src/components/activity/attention/ImportManuallyDialog.tsx
+msgid "Comicarr will file <0>{file}</0> as <1>{filedAs}</1>, whatever the file name says."
+msgstr "无论文件名写的是什么，Comicarr 都会将 <0>{file}</0> 归档为 <1>{filedAs}</1>。"
+
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Comicarr will re-check the item, provider, duplicate state, and download route before handoff."
 msgstr "Comicarr 会在交接前重新检查条目、提供方、重复状态和下载路由。"
@@ -9537,6 +9541,10 @@ msgid "the downloaded file failed its integrity check"
 msgstr "下载的文件未通过完整性检查"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the downloaded file is damaged or not a comic archive"
+msgstr "下载的文件已损坏，或者不是漫画压缩包"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the downloader accepted it without identifying it"
 msgstr "下载器已接受，但未提供标识"
 
@@ -9753,6 +9761,10 @@ msgstr "无法抓取此候选。请选择就绪或可覆盖的结果。"
 #: src/lib/shelf.ts
 msgid "This copy was already removed."
 msgstr "这一本已被移除。"
+
+#: src/components/activity/attention/ImportManuallyDialog.tsx
+msgid "This download holds more than one comic, and Comicarr goes by their names. To file one of them as {filedAs}, enter its file name."
+msgstr "此下载包含多本漫画，Comicarr 会按它们的文件名来匹配。要将其中一本归档为 {filedAs}，请输入它的文件名。"
 
 #: src/lib/shelf.ts
 msgid "This issue is no longer in the library."

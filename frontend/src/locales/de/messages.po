@@ -2831,6 +2831,10 @@ msgstr "Comicarr aktualisiert"
 msgid "Comicarr will create and download a ZIP of allowlisted diagnostic facts. It does not change your library or settings."
 msgstr "Comicarr erstellt und lädt ein ZIP mit freigegebenen Diagnosedaten herunter. Deine Bibliothek und Einstellungen werden nicht verändert."
 
+#: src/components/activity/attention/ImportManuallyDialog.tsx
+msgid "Comicarr will file <0>{file}</0> as <1>{filedAs}</1>, whatever the file name says."
+msgstr "Comicarr legt <0>{file}</0> als <1>{filedAs}</1> ab, egal was der Dateiname sagt."
+
 #: src/components/releases/ReleaseReviewSheet.tsx
 msgid "Comicarr will re-check the item, provider, duplicate state, and download route before handoff."
 msgstr "Comicarr prüft vor der Übergabe erneut das Element, den Anbieter, den Duplikatstatus und die Download-Route."
@@ -9537,6 +9541,10 @@ msgid "the downloaded file failed its integrity check"
 msgstr "die heruntergeladene Datei hat die Integritätsprüfung nicht bestanden"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the downloaded file is damaged or not a comic archive"
+msgstr "die heruntergeladene Datei ist beschädigt oder kein Comic-Archiv"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the downloader accepted it without identifying it"
 msgstr "der Downloader hat es angenommen, ohne es zu identifizieren"
 
@@ -9753,6 +9761,10 @@ msgstr "Dieser Kandidat kann nicht abgerufen werden. Wähle ein bereites oder ü
 #: src/lib/shelf.ts
 msgid "This copy was already removed."
 msgstr "Dieses Exemplar wurde bereits entfernt."
+
+#: src/components/activity/attention/ImportManuallyDialog.tsx
+msgid "This download holds more than one comic, and Comicarr goes by their names. To file one of them as {filedAs}, enter its file name."
+msgstr "Dieser Download enthält mehr als einen Comic, und Comicarr richtet sich nach ihren Namen. Um einen davon als {filedAs} abzulegen, gib seinen Dateinamen ein."
 
 #: src/lib/shelf.ts
 msgid "This issue is no longer in the library."
