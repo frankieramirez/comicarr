@@ -8943,6 +8943,10 @@ msgstr "Jede Serie unter Aktivität ansehen"
 msgid "See the Release page for that version’s notes and packaging."
 msgstr "Auf der Versionsseite findest du die Hinweise und Pakete dieser Version."
 
+#: src/pages/SeriesDetailPage.tsx
+msgid "Select"
+msgstr "Auswählen"
+
 #: src/components/series/SeriesTable.tsx
 msgid "Select {ComicName}"
 msgstr "{ComicName} auswählen"
