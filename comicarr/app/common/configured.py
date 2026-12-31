@@ -41,7 +41,11 @@ def is_numbered(issnum):
 
 def stored_issue_number(issnum):
     """The ``Int_IssueNumber`` of an issue. Those without a number share one, so compare the texts too."""
-    return issuedigits(issnum) if is_numbered(issnum) else NOT_A_NUMBER
+    number = issuedigits(issnum) if is_numbered(issnum) else NOT_A_NUMBER
+    # The column takes any number on SQLite and four bytes on the other databases.
+    if abs(number) > 2**31 - 1 and db.get_dialect() != "sqlite":
+        return NOT_A_NUMBER
+    return number
 
 
 def same_issue_number(one, other):

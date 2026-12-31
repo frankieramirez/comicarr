@@ -19,7 +19,7 @@ from comicarr.app.acquisition.maintenance import MaintenanceController, ensure_a
 from comicarr.app.acquisition.runs import RunLedger
 from comicarr.app.core import runtime
 from comicarr.app.core.db import get_engine
-from comicarr.app.core.tables import acquisition_run_items, acquisition_runs, activity_events, annuals, issues
+from comicarr.app.core.tables import acquisition_run_items, acquisition_runs, activity_events, annuals, comics, issues
 from comicarr.app.search import bulk
 from tests.mcp_harness import KEY, make_app, mcp_client, seed_library, teardown_library
 
@@ -105,6 +105,16 @@ async def test_search_issue_refuses_an_issue_that_is_not_wanted(issue_id, code):
     async with mcp_client(_app(), **AUTH) as mcp:
         result = await mcp.call_tool("search_issue", {"issue_id": issue_id})
     assert result.is_error and result.structured_content["code"] == code
+    assert _runs() == []
+
+
+@pytest.mark.asyncio
+async def test_search_issue_says_that_the_series_is_paused():
+    with get_engine().begin() as conn:
+        conn.execute(update(comics).values(Status="Paused"))
+    async with mcp_client(_app(), **AUTH) as mcp:
+        result = await mcp.call_tool("search_issue", {"issue_id": "5001"})
+    assert result.is_error and "paused" in result.structured_content["message"]
     assert _runs() == []
 
 

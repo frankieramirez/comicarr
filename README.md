@@ -65,7 +65,8 @@ services:
 ```
 
 Replace the host paths with your folders. Set `PUID` and `PGID` to the user and
-group that can write to them, and choose your timezone. The
+group that can write to them, and choose your timezone. If you change them later,
+Comicarr takes over its own files under `/config` at the next start. The
 [repository compose file](docker-compose.yml) includes migration and logging options.
 
 Comicarr stores its database, settings, logs, and encryption keys under
@@ -106,7 +107,8 @@ Install Python dependencies with `uv sync` (recommended) or `pip install .`.
    **Settings → Acquisition** shows which routes work and what is missing.
 
 To migrate from Mylar3, back up the old installation, mount its entire config
-directory read-only at `/mylar3`, and use the onboarding wizard. See the
+directory read-only at `/mylar3`, and use the onboarding wizard. Comicarr keeps
+its own login, port and address, and takes over the other settings. See the
 [migration guide](https://comicarr.com/docs/migration) before starting.
 
 ### Images and updates

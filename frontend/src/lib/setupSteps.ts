@@ -1,6 +1,6 @@
 import { t } from "@lingui/core/macro";
 /**
- * The four steps between a fresh install and a first download, pure. The
+ * The five steps between a fresh install and a first download, pure. The
  * dashboard shows them as "Finish setting up" until the library has a series
  * and every step is done.
  */
@@ -18,11 +18,13 @@ import {
 import type { ConnectionCheck } from "@/hooks/useAcquisitionHealth";
 
 export interface SetupStep {
-  key: "library" | "comicvine" | "indexer" | "client";
+  key: "library" | "comicvine" | "indexer" | "client" | "folder";
   title: string;
   /** What the step is for, or what was set, once it is done. */
   detail: string;
   done: boolean;
+  /** `detail` is a folder. */
+  path?: boolean;
   fix: { label: string; to: string };
 }
 
@@ -66,13 +68,17 @@ export function setupSteps({
   config,
   blockers,
   connections,
+  needsFolder = true,
 }: {
   config: Config | undefined;
   blockers: SearchBlocker[];
   /** The last connection checks; leave out to judge by configuration alone. */
   connections?: ConnectionCheck[];
+  /** Whether finished downloads arrive only through the completed downloads folder. */
+  needsFolder?: boolean;
 }): SetupStep[] {
   const library = config?.destination_dir;
+  const downloads = config?.check_folder;
   // A manga-only install never asks ComicVine anything.
   const comicvineNeeded = config?.comicvine_enabled !== false;
   const comicvineDone = !comicvineNeeded || Boolean(config?.comicvine_api_set);
@@ -96,6 +102,7 @@ export function setupSteps({
         ? library
         : t`Where Comicarr keeps your comics. New series folders go here.`,
       done: isSet(library),
+      path: isSet(library),
       fix: { label: t`Choose a folder`, to: "/settings?section=media" },
     },
     {
@@ -134,6 +141,18 @@ export function setupSteps({
           : t`Check the download client`,
         to: SETTINGS_CLIENTS,
       },
+    },
+    {
+      key: "folder",
+      title: t`Completed downloads folder`,
+      detail: isSet(downloads)
+        ? downloads
+        : needsFolder
+          ? t`Where your client puts finished downloads. Without it they never reach your library.`
+          : t`Not needed with your settings`,
+      done: isSet(downloads) || !needsFolder,
+      path: isSet(downloads),
+      fix: { label: t`Choose the folder`, to: SETTINGS_CLIENTS },
     },
   ];
 }

@@ -162,7 +162,7 @@ async def stream_chat_response(messages, ctx, current_turn_images=None):
     """
     ai_client = getattr(ctx, "ai_async_client", None)
     config = getattr(ctx, "config", None)
-    model = getattr(config, "AI_MODEL", None) if config else None
+    model = getattr(ctx, "ai_model", None) or (getattr(config, "AI_MODEL", None) if config else None)
     circuit_breaker = getattr(ctx, "ai_circuit_breaker", None)
     rate_limiter = getattr(ctx, "ai_rate_limiter", None)
 

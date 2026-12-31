@@ -56,6 +56,12 @@ def _client():
         return _api[0]
 
 
+def forget_client():
+    """Make the pull list's own client again, from the saved name and password, when it is next needed."""
+    with _API_LOCK:
+        _api[0] = None
+
+
 def _failure(reason: str, cause: str) -> dict:
     return {"status": "failure", "source": SOURCE, "reason": reason, "cause": cause}
 

@@ -139,3 +139,38 @@ def test_only_the_jobs_own_folder_with_one_comic_counts(tmp_path, folder, files,
         path.touch()
     comic = release_evidence.only_comic(RELEASE, str(tmp_path / folder), RELEASE, (".cbz", ".cbr"))
     assert comic == (str(tmp_path / folder / found) if found else None)
+
+
+# A scene name and the name under which the search reads and records it.
+SCENE = "DC-Batman.2016.No.125.2022.HYBRID.COMIC.eBook-GRP"
+RECORDED = "Batman.125.2022.HYBRID.COMIC.eBook-GRP"
+
+
+@pytest.mark.parametrize(
+    ("stem", "agrees"),
+    [
+        (SCENE, True),
+        ("DC-Batman.2016.No.125.2022.HYBRID.COMIC-GRP", True),
+        ("Batman.No.125.2022.Retail.Comic", True),
+        (SCENE.replace("125", "126"), False),
+        (SCENE.replace("2016", "2011").replace("2022", "2012"), False),
+        ("DC-Superman.2016.No.125.2022.HYBRID.COMIC-GRP", False),
+    ],
+)
+def test_a_scene_name_is_read_as_the_search_read_it(stem, agrees):
+    series = {**BATMAN, "ComicName": "Batman"}
+    assert release_evidence.nothing_against("/job/%s.pdf" % stem, RECORDED, series) is agrees
+
+
+def test_the_copy_of_a_torrent_is_the_folder_of_its_job(tmp_path):
+    copy = "0123456789abcdef0123456789abcdef01234567.copy"
+    for folder in (copy, "another"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "a.pdf").touch()
+
+    def found(folder):
+        job = release_evidence.name_of_job(str(tmp_path / folder), RECORDED)
+        return release_evidence.only_comic(folder, str(tmp_path / folder), job, (".pdf",))
+
+    assert found(copy) == str(tmp_path / copy / "a.pdf")
+    assert found("another") is None

@@ -30,7 +30,7 @@ from sqlalchemy import or_, select
 
 from comicarr.app.common.filesystem import without_torrent_copies
 from comicarr.app.core import db, logger, runtime
-from comicarr.app.core.tables import nzblog, pipeline_journal
+from comicarr.app.core.tables import issues, nzblog, pipeline_journal
 from comicarr.app.downloads import client_state, journal
 from comicarr.app.downloads.failed import FAIL_REASON_NEXT_RELEASE
 
@@ -221,7 +221,7 @@ def _record_failure(grab):
 
     try:
         row = journal.read_one(grab.release_key)
-        if not row or row["stage"] != journal.SNATCHED or _client_id(row) != grab.client_id:
+        if not row or row["stage"] != journal.SNATCHED or client_id(row) != grab.client_id:
             return
         payload = journal.load_payload(row["payload_json"])
         reason = recovery.terminalize_failed_completion(row, payload, {"client_gave_up": True})
@@ -363,16 +363,44 @@ def outstanding(ctx, now=None, within=WAIT_LIMIT):
         if not {issue_id, "S" + issue_id} & linked and grab["updated_date"] < grace:
             # Imported by the Folder Monitor, which removes the link but does not close the row.
             continue
-        pool = ctx.nzb_pool if grab["downloader_type"] in _USENET else ctx.sn_pool
-        if pool is not None and pool.is_alive():
+        if _followed(ctx, grab):
             hands_off = True
         elif grab["stage"] == journal.SNATCHED:
             sent_at = datetime.datetime.strptime(grab["updated_date"], _DATE_FORMAT) - _LINK_GRACE
-            waiting.append(Grab(grab["release_key"], grab["downloader_type"], _client_id(grab), sent_at.timestamp()))
+            waiting.append(Grab(grab["release_key"], grab["downloader_type"], client_id(grab), sent_at.timestamp()))
     return waiting, hands_off
 
 
-def _client_id(grab):
+def imported_but_open(ctx, within):
+    """The grabs that only the Folder Monitor could pick up, still open though their issue is Downloaded."""
+    row = pipeline_journal.c
+    since = (datetime.datetime.now() - within).strftime(_DATE_FORMAT)
+    grabs = db.select_all(
+        select(pipeline_journal).where(
+            row.stage == journal.SNATCHED,
+            row.downloader_type != "ddl",
+            row.issueid != "",
+            row.updated_date >= since,
+        )
+    )
+    grabs = [grab for grab in grabs if client_id(grab) and not _followed(ctx, grab)]
+    if not grabs:
+        return []
+    ids = [str(grab["issueid"]) for grab in grabs]
+    downloaded = db.select_all(
+        select(issues.c.IssueID).where(issues.c.IssueID.in_(ids), issues.c.Status == "Downloaded")
+    )
+    downloaded = {str(issue["IssueID"]) for issue in downloaded}
+    return [grab for grab, issue_id in zip(grabs, ids, strict=True) if issue_id in downloaded]
+
+
+def _followed(ctx, grab):
+    """True while Comicarr itself waits for this download and imports it."""
+    pool = ctx.nzb_pool if grab["downloader_type"] in _USENET else ctx.sn_pool
+    return pool is not None and pool.is_alive()
+
+
+def client_id(grab):
     """What the client calls this grab: ``handoff.record_acceptance`` saved it."""
     payload = journal.load_payload(grab["payload_json"]) or {}
     return str(payload.get("nzo_id") or payload.get("NZBID") or payload.get("hash") or grab["hash"] or "")

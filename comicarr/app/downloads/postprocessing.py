@@ -109,6 +109,7 @@ def _run_processor(item, *, outside=False):
             ddl=item.get("ddl", False),
             journal_release_key=item.get("journal_release_key"),
             issue_chosen=bool(item.get("attention_release_key")),
+            file_chosen=item.get("file_chosen") is True,
         )
         if _downloaded_here(item):
             # Nothing is still writing the file, and stripping its issue tag
@@ -242,7 +243,8 @@ def _settle_attention_import(item, key):
         row = journal.read_one(key)
         if row and row.get("stage") == journal.POST_PROCESSING:
             logger.warn("[POST-PROCESSING] Import of %s placed no file; it stays under Needs you" % band_key)
-            _quarantine(item, "done_signal_without_library_placement", key)
+            if not _quarantine_unmatched(item, journal.load_payload(row.get("payload_json")), key):
+                _quarantine(item, "done_signal_without_library_placement", key)
             _stamp_attention_import(item)
             return
     _stamp_attention_import(item, succeeded=True)
@@ -274,6 +276,7 @@ def _claim_payload(item):
             "ddl",
             "download_info",
             "attention_release_key",
+            "file_chosen",
         )
     }
 
@@ -294,6 +297,35 @@ def _reopen_import(item, key):
         )
     journal.publish_committed(narrated)
     return won
+
+
+def _want_what_a_pack_lacked(execution, key, source=None):
+    """Search again for the issues that a pack of direct downloads names and did not hold.
+
+    Only once the release is closed and every file of it that fits an issue was
+    imported. ``source`` is the Needs you entry that the import came from.
+    """
+    entries = execution.value if execution else None
+    entries = entries if isinstance(entries, (list, tuple)) else [entries]
+    if [entry["failed_files"] for entry in entries if isinstance(entry, dict) and "failed_files" in entry][-1:] != [0]:
+        return
+    from comicarr.app.downloads import grabs
+    from comicarr.app.downloads import queries as dl_queries
+
+    try:
+        if (journal.read_one(key) or {}).get("stage") != journal.POST_PROCESSED:
+            return
+        row = journal.read_one(source or key) or {}
+        payload = journal.load_payload(row.get("payload_json")) or {}
+        release_id = payload.get("ddl_id") or payload.get("id")
+        if (
+            row.get("downloader_type") == "ddl"
+            and release_id
+            and (dl_queries.get_ddl_item(release_id) or {}).get("pack")
+        ):
+            grabs.pack_imported(release_id, "DDL", payload.get("comicid"))
+    except Exception as e:
+        logger.warn("[POST-PROCESSING] Could not look for what %s lacked: %s", key, type(e).__name__)
 
 
 def _quarantine(item, reason, release_key=None):
@@ -341,6 +373,7 @@ def _command(row, payload):
         "ddl": payload.get("ddl", False),
         "download_info": payload.get("download_info"),
         "attention_release_key": payload.get("attention_release_key"),
+        "file_chosen": payload.get("file_chosen"),
         "journal_release_key": row["release_key"],
     }
 
@@ -363,9 +396,25 @@ def _legacy_stop_result(value):
     return isinstance(first, dict) and first.get("mode") == "stop"
 
 
-def _found_no_issue(value):
+def _found_no_issue(value, how="unmatched"):
     first = value[0] if isinstance(value, (list, tuple)) and value else value
-    return isinstance(first, dict) and first.get("unmatched") is True
+    return isinstance(first, dict) and first.get(how) is True
+
+
+def _unmatched_reason(payload):
+    """Why the last run found no issue for the download, or None when it did not end that way."""
+    if not (payload or {}).get("unmatched"):
+        return None
+    return "download_unreadable" if payload.get("unreadable") else "no_matching_issue"
+
+
+def _quarantine_unmatched(item, payload, release_key):
+    reason = _unmatched_reason(payload)
+    if reason == "download_unreadable":
+        _quarantine(item, "download_unreadable", release_key)
+    elif reason:
+        _quarantine(item, "no_matching_issue", release_key)
+    return bool(reason)
 
 
 def _direct_download_refused(item, execution, release_key):
@@ -386,8 +435,8 @@ def _direct_download_refused(item, execution, release_key):
 
 def _spent_result(payload):
     """The result of a re-drive that ``_claim_recovery`` refused."""
-    unmatched = (payload or {}).get("unmatched")
-    reason = "no_matching_issue" if unmatched else "recovery_attempts_exhausted"
+    unmatched = _unmatched_reason(payload)
+    reason = unmatched or "recovery_attempts_exhausted"
     return PostProcessResult(
         "failed",
         detail=reason if unmatched else "%s:post_processing" % reason,
@@ -405,9 +454,7 @@ def _claim_recovery(release_key, item, payload):
 
     recovered = recovery_attempts(payload)
     if recovered >= MAX_RECOVERY_ATTEMPTS:
-        if (payload or {}).get("unmatched"):
-            _quarantine(item, "no_matching_issue", release_key)
-        else:
+        if not _quarantine_unmatched(item, payload, release_key):
             _quarantine(item, "recovery_attempts_exhausted:post_processing", release_key)
         return False
     next_payload = dict(payload or {})
@@ -435,6 +482,11 @@ def is_stalled_stop(row, payload=None):
     return isinstance(payload, dict) and payload.get("fail_detail") == STOPPED_DETAIL
 
 
+def _library_was_missing(value):
+    entries = value if isinstance(value, (list, tuple)) else [value]
+    return any(isinstance(entry, dict) and entry.get("library_missing") is True for entry in entries)
+
+
 def _note_unfinished_claim(release_key, value):
     """Rotate an expected stop (or other unfinished claim) out of oldest-first order."""
     if not release_key:
@@ -446,8 +498,13 @@ def _note_unfinished_claim(release_key, value):
     if _legacy_stop_result(value):
         payload["fail_detail"] = STOPPED_DETAIL
         payload["unmatched"] = _found_no_issue(value)
+        payload["unreadable"] = _found_no_issue(value, "unreadable")
     else:
         payload.setdefault("fail_detail", "postprocess_unfinished")
+    payload["library_missing"] = _library_was_missing(value)
+    if payload["library_missing"]:
+        # Waiting for a disk is not an attempt that failed.
+        payload["recovery_count"] = 0
     journal.record_transition(release_key, journal.POST_PROCESSING, payload=payload)
 
 
@@ -542,6 +599,7 @@ def run(request):
             return refused
         _try_note_unfinished_claim(key, execution.value if execution else None)
         _settle_attention_import(item, key)
+        _want_what_a_pack_lacked(execution, key, item.get("attention_release_key"))
         return _processed(execution)
     except MaintenanceBlocked:
         return PostProcessResult(
@@ -692,6 +750,7 @@ def recover(release_key):
         if refused := _direct_download_refused(item, execution, release_key):
             return replace(refused, action="post_processing-manual-review")
         _try_note_unfinished_claim(release_key, execution.value if execution else None)
+        _want_what_a_pack_lacked(execution, release_key, item.get("attention_release_key"))
         return _processed(execution, action="post_processing-redrive")
     except MaintenanceBlocked:
         return PostProcessResult(

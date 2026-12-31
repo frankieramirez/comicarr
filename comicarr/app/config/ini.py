@@ -37,7 +37,7 @@ from pathlib import Path
 from comicarr.app.common import numbers as common_numbers
 from comicarr.app.common.library_roots import import_folder_overlap, protected_folders
 from comicarr.app.config.log_level import record_startup_argument, resolve_startup_log_level
-from comicarr.app.config.registry import REGISTRY, as_legacy_definitions
+from comicarr.app.config.registry import DEFAULT_IGNORED_SEARCH_WORDS, REGISTRY, as_legacy_definitions
 from comicarr.app.core import db, encrypted, lifecycle, logger, runtime
 from comicarr.app.library import directories
 from comicarr.app.search import provider_config, prowlarr
@@ -222,6 +222,11 @@ def minutes_to_search_delay_seconds(raw):
     return minutes * 60
 
 
+def without_old_default_retention(days):
+    """No limit in place of 1500 or 3500 days, the defaults of Mylar3 and Comicarr. They hid every older post."""
+    return 0 if str(days).strip() in ("1500", "3500") else days
+
+
 def clamp_search_delay(cfg):
     """Raise a provider search pause that sits below the floor.
 
@@ -282,7 +287,7 @@ class Config(object):
             else:
                 count = 0
 
-            self.newconfig = 19
+            self.newconfig = 20
 
             if count == 0:
                 CONFIG_VERSION = 0
@@ -501,6 +506,16 @@ class Config(object):
                 logger.info(
                     "[CONFIG] Search delay is now seconds: %s minute(s) is now %s seconds." % (stored_minutes, seconds)
                 )
+            if (
+                self.CONFIG_VERSION < 20
+                and without_old_default_retention(self.USENET_RETENTION) != self.USENET_RETENTION
+            ):
+                logger.info(
+                    "[CONFIG] Usenet retention was the default of %s days and is now 0, no limit."
+                    % self.USENET_RETENTION
+                )
+                self.USENET_RETENTION = 0
+                config.set("Providers", "usenet_retention", "0")
             self.CONFIG_VERSION = self.newconfig
             config.set("General", "CONFIG_VERSION", str(self.newconfig))
             self.writeconfig(startup=startup)
@@ -1707,6 +1722,9 @@ class Config(object):
 
         self.ENABLE_PUBLIC = False
 
+        # Off, ComicVine is asked for a list without dates, and no series can be added or refreshed.
+        self.CV_ONLY = True
+
         if self.ENABLE_DDL is True and not (self.ENABLE_GETCOMICS or self.ENABLE_EXTERNAL_SERVER):
             # Settings has one switch for direct downloads. Without a source that switch does nothing.
             self.ENABLE_GETCOMICS = True
@@ -1978,7 +1996,7 @@ class Config(object):
                 except Exception:
                     logger.warn("unable to load ignored search words")
         else:
-            self.IGNORE_SEARCH_WORDS = [".exe", ".iso", "pdf-xpost", "pdf", "ebook"]
+            self.IGNORE_SEARCH_WORDS = list(DEFAULT_IGNORED_SEARCH_WORDS)
             config.set("General", "ignore_search_words", json.dumps(self.IGNORE_SEARCH_WORDS))
 
         logger.fdebug("[IGNORE_SEARCH_WORDS] Words to flag search result as invalid: %s" % (self.IGNORE_SEARCH_WORDS,))
@@ -2027,8 +2045,6 @@ class Config(object):
 
             if self.ENABLE_DDL is True:
                 lifecycle.queue_schedule("ddl_queue", "start")
-            elif self.ENABLE_DDL is False:
-                lifecycle.queue_schedule("ddl_queue", "stop")
 
         if self.FOLDER_FORMAT is None:
             self.FOLDER_FORMAT = "$Series ($Year)"
@@ -2324,6 +2340,8 @@ class Config(object):
 
         else:
             logger.fdebug("creating provider sequence order now...")
+            # Nobody chose an order. GetComics has no download client behind it, so it is asked last.
+            PR.sort(key=lambda name: name == "DDL(GetComics)")
             TMPPR_NUM = 0
             PROV_ORDER = []
             while TMPPR_NUM < PR_NUM:

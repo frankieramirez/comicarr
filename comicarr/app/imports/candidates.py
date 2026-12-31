@@ -158,7 +158,9 @@ def _library_candidate(series, score):
     }
 
 
-def _reason(*, remembered, best, tied, years, bar, candidates):
+def _reason(*, duplicate, remembered, best, tied, years, bar, candidates):
+    if duplicate:
+        return "duplicate"
     if remembered:
         return "remembered"
     if not candidates or best <= 0:
@@ -235,7 +237,13 @@ def group_candidates(ctx, imp_ids):
         "files": files,
         "confidence_bar": bar,
         "reason": _reason(
-            remembered=remembered, best=best * 100, tied=tied, years=years, bar=bar, candidates=candidates
+            duplicate=any(row.get("Status") == "Possible Duplicate" for row in rows),
+            remembered=remembered,
+            best=best * 100,
+            tied=tied,
+            years=years,
+            bar=bar,
+            candidates=candidates,
         ),
         "tied": tied,
         "remembers": folder_memory.is_folder_key(group_key),

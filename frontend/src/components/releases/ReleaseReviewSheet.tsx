@@ -38,6 +38,7 @@ import {
   useInteractiveSearch,
 } from "@/hooks/useInteractiveSearch";
 import { getErrorMessage } from "@/lib/api";
+import { explainSearchError } from "@/lib/routeReasons";
 import type {
   InteractiveGrabResult,
   InteractiveProviderFailure,
@@ -371,7 +372,7 @@ function ConfirmationDialog({
           <div role="alert" className="text-sm text-status-error">
             {isInteractiveSessionExpired(grab.error)
               ? t`This search session has expired, so its results can no longer be grabbed. Close this dialog and start a new search.`
-              : getErrorMessage(grab.error)}
+              : explainSearchError(getErrorMessage(grab.error))}
           </div>
         ) : null}
         <DialogFooter>
@@ -626,7 +627,7 @@ export function ReleaseReviewSheet({
                     role="alert"
                     className="mt-1 text-sm text-muted-foreground"
                   >
-                    {getErrorMessage(displayError)}
+                    {explainSearchError(getErrorMessage(displayError))}
                   </p>
                   <Button className="mt-4" variant="outline" onClick={onRetry}>
                     <RefreshCw /> <Trans>Retry search</Trans>

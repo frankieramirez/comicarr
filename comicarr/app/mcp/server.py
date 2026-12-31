@@ -53,7 +53,10 @@ from comicarr.app.mcp.usage import ToolCallRecorder
 from comicarr.app.system.deprecations import REGISTRY as DEPRECATIONS
 from comicarr.app.system.service import login_rate_limiter
 
-INSTRUCTIONS = "Comicarr manages a comic and manga library. Use list_series to see what the library holds."
+INSTRUCTIONS = (
+    "Comicarr manages a comic and manga library. Use list_series to see what the library holds, and with group_by "
+    "to count it. list_issues with numbers finds one issue, and get_issue_story says why it is not here yet."
+)
 
 
 class ApiKeyVerifier:

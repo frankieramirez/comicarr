@@ -435,7 +435,7 @@ export function useDeleteSeries(): UseMutationResult<unknown, Error, string> {
 }
 
 export function useBulkDeleteSeries(): UseMutationResult<
-  unknown,
+  { deleted: number; total: number },
   Error,
   string[]
 > {

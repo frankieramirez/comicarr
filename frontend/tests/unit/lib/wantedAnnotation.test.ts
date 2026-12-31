@@ -84,6 +84,13 @@ describe("formatWantedAcquisitionAnnotation", () => {
     ).toBe("blocked");
     expect(
       formatWantedAcquisitionAnnotation({
+        state: "blocked",
+        attempt_count: 1,
+        reason: "download_limit_reached",
+      }),
+    ).toBe("found · download limit reached");
+    expect(
+      formatWantedAcquisitionAnnotation({
         state: "cancelled",
         attempt_count: 1,
       }),

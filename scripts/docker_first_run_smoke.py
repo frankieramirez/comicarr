@@ -29,7 +29,9 @@ through the HTTP API alone:
    the app starts from the bytecode in the image;
 5. stops the container (it must exit cleanly, not by the stop timeout's kill),
    starts it on the same volume, and checks setup is not asked for again and
-   the same user still signs in.
+   the same user still signs in;
+6. removes the container and starts a new one on the same volume with another
+   ``PUID``/``PGID``, and checks the user still signs in and owns every file.
 
 Standard library only, so it runs on a bare CI runner::
 
@@ -52,6 +54,8 @@ import urllib.request
 
 PUID = "1234"
 PGID = "1234"
+NEXT_PUID = "2345"
+NEXT_PGID = "100"  # a group the image already has
 USERNAME = "smoke"
 PASSWORD = "smoke-test-password"
 STOP_TIMEOUT = 30  # docker-compose.yml stop_grace_period
@@ -133,14 +137,14 @@ def sign_in_and_call_api(client):
     expect(status == 200 and isinstance(body, list), "an authenticated API call succeeds (GET /api/series %s)" % status)
 
 
-def check_ownership(container):
+def check_ownership(container, puid=PUID, pgid=PGID):
     listing = docker("exec", container, "find", "/config", "-printf", "%U:%G %p\\n").stdout.splitlines()
     expect(any(line.endswith("/config/comicarr/config.ini") for line in listing), "config.ini was written to /config")
     expect(any(line.endswith("/config/comicarr/comicarr.db") for line in listing), "comicarr.db was written to /config")
-    wrong = [line for line in listing if not line.startswith("%s:%s " % (PUID, PGID))]
+    wrong = [line for line in listing if not line.startswith("%s:%s " % (puid, pgid))]
     expect(
         not wrong,
-        "every path under /config is owned by %s:%s%s" % (PUID, PGID, "".join("\n      " + w for w in wrong[:20])),
+        "every path under /config is owned by %s:%s%s" % (puid, pgid, "".join("\n      " + w for w in wrong[:20])),
     )
 
 
@@ -166,15 +170,19 @@ def run(image, port):
     config_dir = tempfile.mkdtemp(prefix="comicarr-config-")
     docker("rm", "-f", container, check=False)
     client = Client("http://127.0.0.1:%d" % port)
-    try:
-        print("Starting %s with an empty /config (PUID=%s PGID=%s)" % (image, PUID, PGID), flush=True)
+
+    def start(puid, pgid):
         docker(
             "run", "-d", "--name", container,
             "-p", "127.0.0.1:%d:8090" % port,
-            "-e", "PUID=" + PUID, "-e", "PGID=" + PGID, "-e", "TZ=Etc/UTC",
+            "-e", "PUID=" + puid, "-e", "PGID=" + pgid, "-e", "TZ=Etc/UTC",
             "-v", "%s:/config" % config_dir,
             image,
         )  # fmt: skip
+
+    try:
+        print("Starting %s with an empty /config (PUID=%s PGID=%s)" % (image, PUID, PGID), flush=True)
+        start(PUID, PGID)
 
         print("First boot", flush=True)
         wait_healthy(client)
@@ -218,6 +226,15 @@ def run(image, port):
         client = Client(client.base)  # a new browser: no cookie from before the restart
         sign_in_and_call_api(client)
         check_ownership(container)
+
+        print("New container on the same volume (PUID=%s PGID=%s)" % (NEXT_PUID, NEXT_PGID), flush=True)
+        docker("stop", "-t", str(STOP_TIMEOUT), container)
+        docker("rm", container)
+        start(NEXT_PUID, NEXT_PGID)
+        wait_healthy(client)
+        client = Client(client.base)
+        sign_in_and_call_api(client)
+        check_ownership(container, NEXT_PUID, NEXT_PGID)
         print("Docker first-run smoke test passed.", flush=True)
         return 0
     except SmokeFailure as e:

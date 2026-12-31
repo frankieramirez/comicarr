@@ -23,6 +23,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import insert
 
+from comicarr.app.common.dates import with_utc_offset
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import (
     acquisition_run_items,
@@ -507,8 +508,8 @@ def test_groups_rank_newest_first(activity_db):
 
     groups = _attention_groups()
     assert [group["series_label"] for group in groups] == ["New", "Old"]
-    assert groups[1]["oldest_updated_at"] == "2026-07-01 10:00:00"
-    assert groups[1]["newest_updated_at"] == "2026-07-01 11:00:00"
+    assert groups[1]["oldest_updated_at"] == with_utc_offset("2026-07-01 10:00:00")
+    assert groups[1]["newest_updated_at"] == with_utc_offset("2026-07-01 11:00:00")
 
 
 def test_scoped_band_filters_members_then_groups(activity_db):
