@@ -45,3 +45,25 @@ export function prepareConfigSaveData(
 
   return saveData;
 }
+
+/**
+ * The form after the settings were read again. Another device or tab can save
+ * too, so a field that was not edited here takes the server's value. Otherwise
+ * the next save would send the old one back.
+ */
+export function withServerValues(
+  form: SettingsFormData,
+  original: SettingsFormData,
+  config: ReadableConfig,
+): SettingsFormData {
+  const edited = form as Record<string, unknown>;
+  const before = original as Record<string, unknown>;
+  const edits = Object.keys(edited).filter(
+    (field) => edited[field] !== before[field],
+  );
+  return {
+    ...form,
+    ...config,
+    ...Object.fromEntries(edits.map((field) => [field, edited[field]])),
+  };
+}

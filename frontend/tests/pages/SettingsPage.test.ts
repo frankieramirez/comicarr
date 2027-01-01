@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
 import { render, screen, waitFor } from "../test-utils";
-import { prepareConfigSaveData } from "@/lib/configSave";
+import { prepareConfigSaveData, withServerValues } from "@/lib/configSave";
+import type { ReadableConfig } from "@/types/config.generated";
 import SettingsPage from "@/pages/SettingsPage";
 import { settingsPanelClassName } from "@/lib/settingsPanel";
 
@@ -51,6 +52,58 @@ describe("settings configuration", () => {
       destination_dir: "/data/comics",
       import_dir: "/data/imports",
       imp_move: true,
+    });
+  });
+
+  it("keeps what another device saved while the page was open", async () => {
+    let stored: Record<string, unknown> = {
+      file_format: "$Series $Issue",
+      folder_format: "$Series ($Year)",
+      destination_dir: "/comics",
+    };
+    const sent: unknown[] = [];
+    server.use(
+      http.get("/api/config", () => HttpResponse.json(stored)),
+      http.put("/api/config", async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        sent.push(body);
+        stored = { ...stored, ...body };
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    const user = userEvent.setup();
+    render(createElement(SettingsPage), {
+      route: "/settings?section=media",
+      useMemoryRouter: true,
+    });
+    const library = await screen.findByLabelText("Library folder");
+    const save = () =>
+      user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    // The other device saves after this page was opened.
+    stored = { ...stored, file_format: "$Series #$Issue", minsize: "25" };
+    await user.type(library, "/a");
+    await save();
+    await screen.findByDisplayValue("$Series #$Issue");
+    await user.type(library, "/b");
+    await save();
+
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent).toEqual([
+      { destination_dir: "/comics/a" },
+      { destination_dir: "/comics/a/b" },
+    ]);
+  });
+
+  it("keeps an edit when the settings are read again", () => {
+    const original = { file_format: "a", minsize: "10", use_minsize: false };
+    const form = { ...original, minsize: "15", sab_apikey: "new-key" };
+    const config = { file_format: "b", minsize: "25", use_minsize: true };
+    expect(withServerValues(form, original, config as ReadableConfig)).toEqual({
+      file_format: "b",
+      minsize: "15",
+      use_minsize: true,
+      sab_apikey: "new-key",
     });
   });
 

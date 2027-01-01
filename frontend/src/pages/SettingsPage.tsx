@@ -24,7 +24,7 @@ import PageHeader from "@/components/layout/PageHeader";
 import { RouteError, RouteLoading } from "@/components/layout/RouteState";
 import PageShell from "@/components/layout/PageShell";
 import { FILTER_CHIP } from "@/lib/segmented";
-import { prepareConfigSaveData } from "@/lib/configSave";
+import { prepareConfigSaveData, withServerValues } from "@/lib/configSave";
 import {
   refusalFromBody,
   settingRefusalMessage,
@@ -186,13 +186,12 @@ export default function SettingsPage() {
     return () => document.removeEventListener("click", confirmNavigation, true);
   }, [confirmDiscard, location, navigate, providerDirty]);
 
-  useEffect(() => {
-    if (config && Object.keys(formData).length === 0) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- Sync external data to local form state
-      setFormData(config);
-      setOriginalData(config);
-    }
-  }, [config, formData]);
+  const [shownConfig, setShownConfig] = useState<typeof config>();
+  if (config && config !== shownConfig) {
+    setShownConfig(config);
+    setFormData(withServerValues(formData, originalData, config));
+    setOriginalData({ ...originalData, ...config });
+  }
 
   const isDirty = useMemo(
     () => JSON.stringify(formData) !== JSON.stringify(originalData),
