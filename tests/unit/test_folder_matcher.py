@@ -588,6 +588,18 @@ def _direct(path, caplog):
         )
 
 
+@pytest.mark.parametrize(("name", "level"), [("Manual Run", "INFO"), ("Absolute Batman Pack", "WARNING")])
+def test_an_empty_folder_is_a_warning_only_for_a_named_download(tmp_path, library, caplog, name, level):
+    from comicarr.app.downloads import postprocess_match
+
+    with caplog.at_level(logging.INFO, logger="comicarr"):
+        postprocess_match.match_folder(
+            name, str(tmp_path), comicid=pipeline.COMIC_ID, apicall=True, refresh_series=None, rename=None
+        )
+
+    assert [r.levelname for r in caplog.records if "no files located" in r.getMessage()] == [level]
+
+
 def test_a_direct_run_that_matches_nothing_says_so(tmp_path, library, caplog):
     path = _download(tmp_path, "Detective Comics 027 (1939).cbz")
 

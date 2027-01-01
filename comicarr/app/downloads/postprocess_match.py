@@ -754,7 +754,9 @@ def _match_files(
             flc = filechecker.FileChecker(scan.nzb_folder, justparse=True, pp_mode=True)
             filelist = flc.listFiles()
             if filelist["comiccount"] == 0:
-                logger.warn("There were no files located - check the debugging logs if you think this is in error.")
+                # An empty folder is what a scan finds on most runs; for a named download it is a fault.
+                log = logger.info if scan.nzb_name == "Manual Run" else logger.warn
+                log("There were no files located - check the debugging logs if you think this is in error.")
                 return scan.result("stop")
             logger.info(
                 "I have located %s files that I should be able to post-process. Continuing..." % filelist["comiccount"]

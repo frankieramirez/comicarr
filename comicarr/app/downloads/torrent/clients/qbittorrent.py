@@ -100,6 +100,10 @@ class TorrentClient(object):
         logger.debug("Getting Torrent info hash: %s" % hash)
         try:
             torrent_info = dict(self.client.torrents_properties(torrent_hash=hash.lower()))
+        except qbittorrentapi.NotFound404Error:
+            # The answer for every new torrent: it is asked about before it is added.
+            logger.fdebug("qBittorrent does not have torrent %s" % hash)
+            return False
         except Exception as e:
             logger.error("Could not get torrent info for %s: %s", hash, e)
             return False
