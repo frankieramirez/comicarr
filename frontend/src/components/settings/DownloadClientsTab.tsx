@@ -576,6 +576,16 @@ function ClientFields({
             value={formData.ddl_priority_order}
             onChange={(v) => onChange("ddl_priority_order", v)}
           />
+          <SettingField
+            dense
+            mono
+            label={t`Pixeldrain API key`}
+            type="password"
+            value={str("pixeldrain_api_key")}
+            placeholder={saved(config.pixeldrain_api_key_set) ?? t`Optional`}
+            onChange={(v) => onChange("pixeldrain_api_key", v)}
+            helpText={t`With a paid Pixeldrain account, downloads are not held to the free daily limit. Create a key at https://pixeldrain.com/user/api_keys`}
+          />
         </div>
       );
     case "blackhole":
