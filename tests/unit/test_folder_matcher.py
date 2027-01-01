@@ -28,8 +28,9 @@ from sqlalchemy import select
 
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
 from comicarr.app.core import db, runtime
-from comicarr.app.core.tables import annuals, comics, issues, metadata, nzblog, storyarcs
+from comicarr.app.core.tables import annuals, comics, issues, metadata, nzblog, storyarcs, weekly
 from comicarr.app.downloads import service as downloads_service
+from comicarr.app.library import filechecker
 from tests.fakes import folder_request, pipeline
 
 
@@ -996,6 +997,125 @@ def test_a_series_with_no_latest_date_still_matches_a_dated_issue(tmp_path, libr
     found = _scan(path.parent)
 
     assert found["library"] == [(pipeline.COMIC_ID, pipeline.ISSUE_ID, "1", str(path))]
+
+
+def _annual_row(issue_id, name, year, **values):
+    return {
+        "IssueID": issue_id,
+        "ComicID": pipeline.COMIC_ID,
+        "ReleaseComicID": "series-%s" % issue_id,
+        "ReleaseComicName": name,
+        "ComicName": name,
+        "Issue_Number": "1",
+        "Int_IssueNumber": 1000,
+        "IssueDate": "%s-06-01" % year,
+        "ReleaseDate": "%s-06-01" % year,
+        "Deleted": 0,
+        **values,
+    }
+
+
+@pytest.fixture
+def yearly_annuals(library):
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            annuals.insert(),
+            [
+                _annual_row("annual-plain", "Absolute Batman Annual", 2024),
+                _annual_row("annual-2025", "Absolute Batman 2025 Annual", 2025),
+                _annual_row("annual-2026", "Absolute Batman Annual 2026", 2026),
+                _annual_row("annual-2027", "Absolute Batman 2027 Annual", 2027, Deleted=1),
+            ],
+        )
+
+
+@pytest.mark.parametrize(
+    ("name", "issue_id"),
+    [
+        ("Absolute Batman Annual 001 (2024).cbz", "annual-plain"),
+        ("Absolute Batman 2025 Annual 001 (2025).cbz", "annual-2025"),
+        ("Absolute Batman Annual 2026 001 (2026).cbz", "annual-2026"),
+        ("Absolute Batman 2025 Annual 001.cbz", "annual-2025"),
+    ],
+)
+def test_an_annual_with_its_year_in_the_title_is_filed_under_its_series(tmp_path, yearly_annuals, name, issue_id):
+    path = _download(tmp_path, name)
+
+    assert _scan(path.parent)["library"] == [(pipeline.COMIC_ID, issue_id, "1", str(path))]
+
+
+@pytest.mark.parametrize("on_the_pull_list", ["Absolute Batman 2025 Annual", "Absolute Batman Annual 2025"])
+def test_a_yearly_annual_is_filed_while_it_is_the_last_of_its_series_on_the_pull_list(
+    tmp_path, yearly_annuals, on_the_pull_list
+):
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            weekly.insert().values(
+                COMIC=on_the_pull_list,
+                DynamicName=filechecker.dynamic_series_key(on_the_pull_list),
+                ISSUE="1",
+                ComicID=pipeline.COMIC_ID,
+                IssueID="annual-2025",
+                weeknumber="23",
+                year="2025",
+            )
+        )
+    path = _download(tmp_path, "Absolute Batman 2025 Annual 001 (2025).cbz")
+
+    assert [m[1] for m in _scan(path.parent)["library"]] == ["annual-2025"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Absolute Batman 2023 Annual 001 (2024).cbz",
+        "Absolute Batman 2027 Annual 001 (2027).cbz",
+        "Superman 2025 Annual 001 (2025).cbz",
+        "Absolute Batman 2025 001 (2025).cbz",
+        # The plain annual is from 2024 and another yearly one from 2026.
+        "Absolute Batman 2025 Annual 001 (2024).cbz",
+        "Absolute Batman 2025 Annual 001 (2026).cbz",
+    ],
+)
+def test_only_a_yearly_annual_the_library_holds_loses_its_year(tmp_path, yearly_annuals, name):
+    path = _download(tmp_path, name)
+
+    assert _scan(path.parent)["library"] == []
+
+
+def test_a_yearly_annual_stays_unmatched_while_annuals_are_off(tmp_path, yearly_annuals):
+    runtime.current().config.ANNUALS_ON = False
+    path = _download(tmp_path, "Absolute Batman 2025 Annual 001 (2025).cbz")
+
+    assert _scan(path.parent)["library"] == []
+
+
+def test_a_yearly_annual_that_is_a_series_of_its_own_keeps_its_file(tmp_path, yearly_annuals):
+    own = {
+        **pipeline.comic_series_row(tmp_path / "library" / "own"),
+        "ComicID": "own",
+        "ComicName": "Absolute Batman 2025 Annual",
+        "ComicSortName": "Absolute Batman 2025 Annual",
+        "DynamicComicName": "absolutebatman2025annual",
+        "ComicYear": "2025",
+    }
+    with db.get_engine().begin() as conn:
+        conn.execute(comics.insert().values(**own))
+        conn.execute(
+            issues.insert().values(
+                **{
+                    **pipeline.comic_issue_row(),
+                    "IssueID": "own-1",
+                    "ComicID": "own",
+                    "ComicName": "Absolute Batman 2025 Annual",
+                    "IssueDate": "2025-06-01",
+                    "ReleaseDate": "2025-06-01",
+                }
+            )
+        )
+    path = _download(tmp_path, "Absolute Batman 2025 Annual 001 (2025).cbz")
+
+    assert [(m[0], m[1]) for m in _scan(path.parent)["library"]] == [("own", "own-1")]
 
 
 def test_a_dated_annual_beside_an_undated_issue_does_not_stop_the_scan(tmp_path, library):
