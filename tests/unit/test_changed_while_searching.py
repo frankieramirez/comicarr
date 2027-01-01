@@ -129,10 +129,17 @@ def test_a_release_picked_by_hand_is_sent(sent, monkeypatch):
     assert sent == ["release"]
 
 
-def test_a_pass_over_the_feeds_can_send_a_second_release(sent):
-    write(update(issues).values(Status="Snatched"))
-    grab(RSS="yes")
-    assert sent == ["release"]
-    write(update(issues).values(**SKIPPED))
-    grab(RSS="yes")
+@pytest.mark.parametrize(
+    "item, change",
+    [
+        (("want", "11"), update(issues).values(Status="Snatched")),
+        (("want", "11"), update(issues).values(**SKIPPED)),
+        (("want", "1-v9"), update(comics).values(Status="Active")),
+    ],
+    ids=["second-release", "skipped-chapter", "volume-without-a-row"],
+)
+def test_a_pass_over_the_feeds_sends_what_it_chose(sent, item, change):
+    """It does not ask for a Wanted row: manga series are followed by their monitor mode."""
+    write(change)
+    grab(*item, RSS="yes")
     assert sent == ["release"]

@@ -1916,8 +1916,10 @@ def _no_longer_wanted(is_info):
 
     Asking the indexers can take more than a minute. In that time somebody can skip the issue, pause
     the series or grab another release. The start of the search read the same row with the same rules.
+    A pass over the feeds did not: it takes Skipped chapters and volumes without a row of a manga series,
+    and can send a second release of an issue on purpose.
     """
-    if is_info.get("manual"):
+    if is_info.get("manual") or is_info.get("RSS") == "yes":
         return None
     smode = is_info.get("smode")
     entity_type = {"want": "issue", "want_ann": "annual", "story_arc": "story_arc"}.get(smode)
@@ -1936,11 +1938,7 @@ def _no_longer_wanted(is_info):
         return "volume is not wanted" if volume["Status"] or volume["SeriesStatus"] == "Paused" else None
     # Its dates passed at the start.
     today = datetime.date.today()
-    reason = evaluate_search_candidate(candidate, release_date=today, digital_date=None, issue_date=None)["reason"]
-    if reason == "in_flight" and is_info.get("RSS") == "yes":
-        # One pass over the feeds can send a second release of an issue on purpose.
-        return None
-    return reason
+    return evaluate_search_candidate(candidate, release_date=today, digital_date=None, issue_date=None)["reason"]
 
 
 def verification(verified_matches, is_info):
