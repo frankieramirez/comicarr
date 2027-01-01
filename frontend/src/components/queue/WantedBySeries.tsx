@@ -380,7 +380,7 @@ export default function WantedBySeries({
           on a tablet the menu takes 224px of it. */}
       <div
         ref={keepScroll}
-        className="@container min-h-0 flex-1 overflow-y-auto px-4 md:px-8"
+        className="@container min-h-0 flex-1 overflow-y-auto px-4 sideways:min-h-56 md:px-8"
       >
         <div className="grid grid-cols-[20px_24px_minmax(0,1fr)_70px_200px_150px_110px] gap-x-3 border-b border-border-subtle pb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground @max-3xl:hidden">
           <span className="col-span-3">

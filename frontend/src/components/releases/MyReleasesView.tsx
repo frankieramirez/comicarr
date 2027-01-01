@@ -420,7 +420,7 @@ export default function MyReleasesView({
 
       {/* Only the release rows scroll; the filter bar above and the bulk bar
           below stay put. */}
-      <div className="flex-1 min-h-0 overflow-auto">
+      <div className="flex-1 min-h-0 overflow-auto sideways:min-h-56">
         {isLoading && (
           <div className="px-8 py-4 space-y-2">
             <Skeleton className="h-14" />
