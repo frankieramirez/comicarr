@@ -875,6 +875,8 @@ def rename_param(comicid, comicname, issue, ofilename, comicyear=None, issueid=N
     publisher = re.sub("!", "", publisher)
 
     file_values = {
+        # Before "$Series" so replace_all does not turn "$SeriesYear" into "<series>Year".
+        "$SeriesYear": str(seriesyear) if str(seriesyear)[:4].isdigit() else "",
         "$Series": seriesfilename,
         "$Issue": prettycomiss,
         "$Year": issueyear,

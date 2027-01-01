@@ -1691,6 +1691,8 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
             ai_metatag.after_tagging(pcheck, issueid, pre_cmtag_info)
 
     file_values = {
+        # Before "$Series" so replace_all does not turn "$SeriesYear" into "<series>Year".
+        "$SeriesYear": str(seriesyear) if str(seriesyear)[:4].isdigit() else "",
         "$Series": seriesfilename,
         "$Issue": prettycomiss,
         "$Year": issueyear,
