@@ -190,7 +190,7 @@ const IssueCells = memo(function IssueCells({
         {isIssueNotWanted(issue) && !pendingStatus && issueId && (
           <button
             type="button"
-            className="rounded-control px-1.5 text-[12px] text-foreground-2 underline-offset-2 opacity-0 transition-opacity hover:text-foreground hover:underline focus-visible:opacity-100 group-hover/row:opacity-100 max-md:opacity-100 @max-[640px]:group-data-selecting/issues:hidden"
+            className="rounded-control px-1.5 text-[12px] text-foreground-2 underline-offset-2 opacity-0 transition-opacity hover:text-foreground hover:underline focus-visible:opacity-100 group-hover/row:opacity-100 max-md:opacity-100 pointer-coarse:opacity-100 @max-[640px]:group-data-selecting/issues:hidden"
             aria-label={t`Want ${rowLabel}`}
             disabled={bulkPending}
             onClick={(event) => {

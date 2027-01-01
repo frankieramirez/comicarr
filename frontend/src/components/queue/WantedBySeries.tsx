@@ -131,7 +131,7 @@ function SeriesIssues({ series }: { series: WantedSeries }) {
       {rows.map((issue) => (
         <li
           key={issue.IssueID}
-          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border-subtle bg-surface-1 py-2 pe-2 ps-12 text-[13px] md:grid-cols-[minmax(0,1fr)_120px_160px_auto]"
+          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border-subtle bg-surface-1 py-2 pe-2 ps-12 text-[13px] @3xl:grid-cols-[minmax(0,1fr)_120px_160px_auto]"
         >
           <span className="min-w-0 truncate">
             <span className="me-2 font-mono text-xs text-muted-foreground">
@@ -139,10 +139,10 @@ function SeriesIssues({ series }: { series: WantedSeries }) {
             </span>
             {issue.IssueName || `${issue.ComicName} #${issue.Issue_Number}`}
           </span>
-          <span className="font-mono text-xs text-foreground-2 max-md:hidden">
+          <span className="font-mono text-xs text-foreground-2 @max-3xl:hidden">
             {issue.ReleaseDate || issue.IssueDate || "—"}
           </span>
-          <span className="text-foreground-2 max-md:hidden">
+          <span className="text-foreground-2 @max-3xl:hidden">
             {formatWantedAcquisitionAnnotation(issue.acquisition)}
           </span>
           <span className="flex items-center gap-1">
@@ -203,7 +203,7 @@ function SeriesRow({
   const [open, setOpen] = useHistoryState(`open ${series.comicid}`, false);
   return (
     <li data-testid="wanted-series-row">
-      <div className="grid grid-cols-[20px_32px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-b border-border-subtle py-2 pe-2 md:py-1.5 md:grid-cols-[20px_24px_minmax(0,1fr)_70px_200px_150px_110px]">
+      <div className="grid grid-cols-[20px_32px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-b border-border-subtle py-2 pe-2 @3xl:py-1.5 @3xl:grid-cols-[20px_24px_minmax(0,1fr)_70px_200px_150px_110px]">
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
@@ -222,7 +222,7 @@ function SeriesRow({
             )}
           />
         </button>
-        <div className="row-span-3 [&>div]:h-11 [&>div]:w-8 [&>div]:rounded-[3px] md:row-span-1 md:[&>div]:h-8 md:[&>div]:w-[22px]">
+        <div className="row-span-3 [&>div]:h-11 [&>div]:w-8 [&>div]:rounded-[3px] @3xl:row-span-1 @3xl:[&>div]:h-8 @3xl:[&>div]:w-[22px]">
           <CoverCell comicId={series.comicid} />
         </div>
         <div className="flex min-w-0 items-center gap-2">
@@ -232,19 +232,19 @@ function SeriesRow({
           >
             {series.comic_name}
           </Link>
-          <KindBadge kind={series.kind} className="shrink-0 max-md:hidden" />
+          <KindBadge kind={series.kind} className="shrink-0 @max-3xl:hidden" />
         </div>
         <span className="text-end font-mono text-sm text-foreground">
           {formatNumber(series.missing)}
         </span>
-        {/* Phones put which and why on their own lines under the name. */}
-        <span className="col-start-3 truncate font-mono text-xs text-foreground-2 md:col-start-auto">
+        {/* Narrow lists put which and why on their own lines under the name. */}
+        <span className="col-start-3 truncate font-mono text-xs text-foreground-2 @3xl:col-start-auto">
           {series.which}
         </span>
-        <span className="col-start-3 md:col-start-auto">
+        <span className="col-start-3 @3xl:col-start-auto">
           <WhyCell series={series} searchPaused={searchPaused} />
         </span>
-        <span className="max-md:hidden">
+        <span className="@max-3xl:hidden">
           <RelativeTime value={series.last_searched_at} compact />
         </span>
       </div>
@@ -376,11 +376,13 @@ export default function WantedBySeries({
         </div>
       </div>
 
+      {/* The rows pick their columns by the width in here, not by the window:
+          on a tablet the menu takes 224px of it. */}
       <div
         ref={keepScroll}
-        className="min-h-0 flex-1 overflow-y-auto px-4 sideways:min-h-56 md:px-8"
+        className="@container min-h-0 flex-1 overflow-y-auto px-4 sideways:min-h-56 md:px-8"
       >
-        <div className="grid grid-cols-[20px_24px_minmax(0,1fr)_70px_200px_150px_110px] gap-x-3 border-b border-border-subtle pb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground max-md:hidden">
+        <div className="grid grid-cols-[20px_24px_minmax(0,1fr)_70px_200px_150px_110px] gap-x-3 border-b border-border-subtle pb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground @max-3xl:hidden">
           <span className="col-span-3">
             <Trans>Series</Trans>
           </span>
@@ -446,7 +448,10 @@ export default function WantedBySeries({
               size="compact"
               variant="outline"
               disabled={offset === 0}
-              onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+              onClick={() => {
+                keepScroll.toTop();
+                setOffset(Math.max(0, offset - PAGE_SIZE));
+              }}
             >
               <Trans>Previous</Trans>
             </Button>
@@ -455,7 +460,10 @@ export default function WantedBySeries({
               size="compact"
               variant="outline"
               disabled={!pagination.has_more}
-              onClick={() => setOffset(offset + PAGE_SIZE)}
+              onClick={() => {
+                keepScroll.toTop();
+                setOffset(offset + PAGE_SIZE);
+              }}
             >
               <Trans>Next</Trans>
             </Button>

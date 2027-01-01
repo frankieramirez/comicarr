@@ -28,7 +28,7 @@ export function ShelfChip({ count, label, onClick }: ShelfChipProps) {
       className={
         count > 0
           ? "inline-flex h-5 items-center gap-1 rounded-control border border-border-strong px-1.5 font-mono text-[11px] text-foreground-2 transition-colors hover:text-foreground"
-          : "inline-flex size-5 items-center justify-center rounded-control text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100 max-md:opacity-60"
+          : "inline-flex size-5 items-center justify-center rounded-control text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100 max-md:opacity-60 pointer-coarse:opacity-60"
       }
     >
       <LibraryBig aria-hidden="true" className="size-3" />

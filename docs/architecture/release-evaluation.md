@@ -89,7 +89,9 @@ days come last in the same way, because not every server still has them. An
 indexer may give the day it listed a post as its date. So the posts of an issue
 that came out more than 3500 days ago all come last, the newer dates first. The
 exception is a post whose own day is known (`usenetdate`, asked for with `extended=1`,
-or the date Prowlarr gives) and less than 3500 days ago: it is taken at once. The others
+or the date Prowlarr gives) and less than 3500 days ago: it is taken at once. An indexer
+that Prowlarr added here is known by the `prowlarrindexer` element of its results, not by
+its address. The others
 wait while the last five Usenet downloads failed (`next_release.only_usenet_failures`). Once
 only Usenet indexers are left to ask and nothing better was found, the first such
 post is taken at once: no other answer could come before it.
@@ -100,7 +102,9 @@ Only a tag that holds nothing but languages counts, or a word in capitals after 
 number of a scene name. The languages in `MANGADEX_LANGUAGES`, and those of the
 series title, are not other languages. An issue that only has such a release costs
 the requests of a search that finds nothing, once, because it is taken then. The
-RSS job takes such releases as they come.
+RSS job takes such releases as they come. It sends one release of an issue in a run,
+in the order of the titles. A grab that failed, a pack, a direct download, and a
+release in another language do not count as that one.
 
 Pack membership currently registers queue-suppression claims during evaluation,
 before handoff. The private adapter preserves that timing, but leaves the claims

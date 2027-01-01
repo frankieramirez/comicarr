@@ -215,3 +215,47 @@ def test_wrong_api_key_upload_is_not_an_acceptance(sab, monkeypatch):
 
     assert _send(sab) == {"status": False}
     assert sab.jobs == {}
+
+
+@pytest.fixture
+def watched(sab, monkeypatch):
+    """What the monitor says of a job whose state is another at each question; None is a deleted one."""
+    monkeypatch.setattr(sabnzbd.pacing, "stopped_within", lambda _seconds: False)
+    handle = sab.handle
+
+    def watch(*states, beside="Downloading"):
+        states = list(states)
+        if beside:
+            sab.jobs["beside"] = {"name": "Another", "category": sab.category, "state": beside, "storage": ""}
+
+        def answer(*args, **kwargs):
+            state = states.pop(0) if len(states) > 1 else states[0]
+            sab.forget("job")
+            if state:
+                sab.jobs["job"] = {"name": "Ours", "category": sab.category, "state": state, "storage": ""}
+            return handle(*args, **kwargs)
+
+        monkeypatch.setattr(sab, "handle", answer)
+        item = {**_monitor_item("job"), "queue": {"mode": "queue", "output": "json", "apikey": sab.apikey}}
+        return sabnzbd.SABnzbd(item).processor()["status"]
+
+    return watch
+
+
+# SABnzbd counts no paused or checked job in the size that its queue has left.
+@pytest.mark.parametrize("beside", [None, "Downloading"])
+@pytest.mark.parametrize("state", ["Paused", "Checking", "Propagating", "Fetching", "Grabbing", "A later state"])
+def test_a_job_in_the_queue_is_not_called_removed(watched, monkeypatch, state, beside):
+    monkeypatch.setattr(sab_fake, "IN_QUEUE", (*sab_fake.IN_QUEUE, "A later state"))
+
+    assert watched(state, beside=beside) == "unhandled status of: " + state
+
+
+def test_a_job_that_a_repair_sends_back_to_the_queue_is_not_called_removed(watched):
+    assert watched("Verifying", "Verifying", "Verifying", "Fetching") == "unhandled status of: Fetching"
+
+
+@pytest.mark.parametrize("before", ["Downloading", "Paused", "Fetching", "Verifying"])
+def test_a_job_that_was_deleted_in_sabnzbd_is_called_removed(watched, before):
+    assert watched(before, None) == "nzb removed"
+    assert watched(None, beside=None) == "nzb removed"

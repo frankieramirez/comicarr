@@ -582,8 +582,15 @@ class EvaluationSession:
             self._verdict(reason_code, match_kind=accepted.match_kind),
             _handoff=accepted._handoff,
             reconstruction_hint=reconstruction_hint,
-            posted_to_usenet=(self._entry_value(entry, "newznab") or {}).get("usenetdate"),
+            posted_to_usenet=self._day_of_the_post(entry, candidate),
         )
+
+    def _day_of_the_post(self, entry, candidate):
+        posted = (self._entry_value(entry, "newznab") or {}).get("usenetdate")
+        # Only Prowlarr writes this element, whatever its address is. It leaves the day out, and gives it as the date.
+        if not posted and self._entry_value(entry, "prowlarrindexer"):
+            posted = candidate["published_at"]
+        return posted
 
     def _match_entry(self, entry, is_info):
         if is_info:

@@ -45,8 +45,14 @@ export default function WantedTable({
       {pagination && onNextPage && onPrevPage && (
         <DataTableServerPagination
           pagination={pagination}
-          onNextPage={onNextPage}
-          onPrevPage={onPrevPage}
+          onNextPage={() => {
+            keepScroll.toTop();
+            onNextPage();
+          }}
+          onPrevPage={() => {
+            keepScroll.toTop();
+            onPrevPage();
+          }}
         />
       )}
     </div>
