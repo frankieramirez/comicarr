@@ -10030,6 +10030,10 @@ msgid "the torrent stopped moving, maybe because nobody shares it any more"
 msgstr "种子停止下载，可能是因为已无人做种"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the torrent waits in the client's queue, and nothing before it moves"
+msgstr "该种子在客户端队列中等待，且排在它前面的种子都没有进展"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
 msgstr "种子的哈希值无效"
 

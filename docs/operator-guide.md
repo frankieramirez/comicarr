@@ -67,9 +67,20 @@ Comicarr asks you under **Needs you** when a torrent:
 - has an error in the client for an hour
 - got no further for twelve hours, a day or more after it was sent; a queued or
   paused torrent does not count
+- has waited in the client's queue for two days, and no torrent before it moved
+  for twelve hours
 
-The last two need qBittorrent, Transmission or Deluge. rTorrent and uTorrent do
-not say it.
+The third and fourth need qBittorrent, Transmission or Deluge. rTorrent and
+uTorrent do not say it. The last one is for Deluge and qBittorrent.
+
+Deluge downloads three torrents at a time. qBittorrent limits them too when its
+torrent queueing is on. Both count torrents that nobody shares, so a few of those
+can hold up all later ones for good. Remove them in the client, or turn on
+**Ignore slow torrents** in Deluge (Preferences, Queue) or **Do not count slow
+torrents in these limits** in qBittorrent (Options, BitTorrent). The entries go
+away when the queue moves on. Your notifiers get one message for all of them.
+Comicarr says nothing when the client is off, paused or offline, when no tracker
+answers it, or while anything in the queue still moves.
 
 Comicarr changes nothing in the client and does not search again by itself. If
 the comic arrives after all, the entry goes away. **Retry** looks for another

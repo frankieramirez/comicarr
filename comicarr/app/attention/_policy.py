@@ -55,6 +55,7 @@ REASON_PHRASES = {
     "torrent_autosnatch_script_error": "the auto-snatch script failed while retrieving a completed torrent",
     "torrent_error": "the torrent client reports an error for this torrent",
     "torrent_no_progress": "the torrent stopped moving, maybe because nobody shares it any more",
+    "torrent_queue_stands_still": "the torrent waits in the client's queue, and nothing before it moves",
     "torrent_removed": "the torrent client no longer has this torrent, and it was never imported",
     "torrent_copy_failed": "Comicarr couldn't copy the finished torrent, so it left its files alone",
 }
@@ -152,6 +153,12 @@ CAUSE_COPY = {
     "torrent_no_progress": {
         "headline": "Torrents that stopped moving",
         "hint": "Nothing arrived for 12 hours. If one finishes after all, Comicarr imports it.",
+        "icon": "failed",
+    },
+    "torrent_queue_stands_still": {
+        "headline": "Torrents that wait behind others in the client",
+        "hint": "The torrents before them did not move for 12 hours. Remove those in the client, or set it not to count "
+        "them: Ignore slow torrents in Deluge, Do not count slow torrents in these limits in qBittorrent.",
         "icon": "failed",
     },
     "torrent_removed": {

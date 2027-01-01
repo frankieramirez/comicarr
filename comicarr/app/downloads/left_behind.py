@@ -18,7 +18,8 @@ it was grabbed for, or shown under Needs you.
 A torrent can also stop for good without an end: the client reports an error,
 nobody shares it any more, or somebody removed it. That is shown under Needs
 you too. Nothing is changed in the client, and the entry goes away if the comic
-arrives after all.
+arrives after all. So is one that waits in a queue which such torrents fill:
+qBittorrent and Deluge start a few at a time and may count the dead ones.
 """
 
 import datetime
@@ -32,6 +33,7 @@ from comicarr.app.core.tables import annuals, issues, pipeline_journal
 from comicarr.app.downloads import client_state, folder_watch, journal
 from comicarr.app.downloads.failed import (
     FAIL_REASON_TORRENT_ERROR,
+    FAIL_REASON_TORRENT_QUEUED,
     FAIL_REASON_TORRENT_REMOVED,
     FAIL_REASON_TORRENT_STILL,
     FAIL_REASONS_TORRENT,
@@ -46,6 +48,8 @@ _ERROR_SECONDS = 3600
 # A torrent that was sent this long ago, and that did not move for this long while Comicarr was running.
 _SENT_SECONDS = 24 * 3600
 _STILL_SECONDS = 12 * 3600
+# One in the client's queue was sent this long ago, and nothing before it moved for ``_STILL_SECONDS``.
+_QUEUED_SECONDS = 48 * 3600
 # A client that does not answer is left alone this long.
 _CLIENT_REST = 3600
 # A restart looks at what is older.
@@ -81,6 +85,9 @@ class LeftBehind:
         self._there = {}
         # The torrents that do not go on, and what a person is told about them.
         self._stopped = {}
+        self._looked = time.monotonic()
+        # How far the torrents before the told ones were in each client's queue.
+        self._ahead = {}
 
     def before_scan(self):
         """The grabs a client is no longer at work on: since when that is known, and if it was a success."""
@@ -88,7 +95,9 @@ class LeftBehind:
         self._stopped = {}
         if ctx.config.POST_PROCESSING is not True or ctx.acquisition_workers_blocked:
             return {}
+        self._reopen_started()
         grabs, _hands_off = folder_watch.outstanding(ctx, within=_WITHIN)
+        passed, self._looked = time.monotonic() - self._looked, time.monotonic()
         known, self._done = self._done, {}
         there, self._there = self._there, {}
         finished = {}
@@ -102,7 +111,10 @@ class LeftBehind:
                     if key in known:
                         self._done[key] = known[key]
                     if key in there:
-                        self._there[key] = there[key]
+                        self._there[key] = _wait_on(there[key], passed)
+                elif progress.get(grab.client_id) == client_state.Queued(None):
+                    if key in there:
+                        self._there[key] = _wait_on(there[key], passed)
                 elif states[grab.client_id] == client_state.STUCK or grab.client_id in progress:
                     # A torrent without a figure is one with an error.
                     self._note_progress(grab, progress.get(grab.client_id), there.get(key))
@@ -119,8 +131,37 @@ class LeftBehind:
         self._there[grab.release_key] = amount, since
         if amount is None and now - since >= _ERROR_SECONDS:
             self._stopped[grab] = FAIL_REASON_TORRENT_ERROR
-        elif now - since >= _STILL_SECONDS and time.time() - grab.sent >= _SENT_SECONDS:
-            self._stopped[grab] = FAIL_REASON_TORRENT_STILL
+        elif now - since >= _STILL_SECONDS:
+            queued = isinstance(amount, client_state.Queued)
+            if time.time() - grab.sent >= (_QUEUED_SECONDS if queued else _SENT_SECONDS):
+                self._stopped[grab] = FAIL_REASON_TORRENT_QUEUED if queued else FAIL_REASON_TORRENT_STILL
+
+    def _reopen_started(self):
+        """Take the torrents that waited in a client's queue out of Needs you when they start, or the queue moves on."""
+        row = pipeline_journal.c
+        told = db.select_all(
+            select(pipeline_journal).where(
+                row.stage == journal.FAILED, row.fail_reason == FAIL_REASON_TORRENT_QUEUED, row.status.is_(None)
+            )
+        )
+        for route in sorted({entry["downloader_type"] for entry in told}):
+            own = [(folder_watch.client_id(entry), entry) for entry in told if entry["downloader_type"] == route]
+            progress = {}
+            states = self._ask(route, sorted({client_id for client_id, _entry in own}), progress) or {}
+            queued = {client_id for client_id, amount in progress.items() if isinstance(amount, client_state.Queued)}
+            ahead = next((progress[client_id].ahead for client_id in queued), None)
+            goes_on = ahead is not None and ahead != self._ahead.get(route, ahead)
+            if ahead is not None:
+                self._ahead[route] = ahead
+            for client_id, entry in own:
+                # One that a person paused, and one the client does not know, is not in ``progress``.
+                started = client_id in progress and client_id not in queued
+                if (
+                    started
+                    or (goes_on and client_id in queued)
+                    or states.get(client_id) in (client_state.DONE, client_state.BUSY, client_state.STUCK)
+                ):
+                    journal.reopen_queued(entry["release_key"], FAIL_REASON_TORRENT_QUEUED)
 
     def _ask(self, route, client_ids, progress):
         if time.monotonic() < self._rest.get(route, 0):
@@ -172,10 +213,16 @@ class LeftBehind:
         rows = folder_watch.imported_but_open(ctx, within=_WITHIN)
         for route in sorted({row["downloader_type"] for row in rows}):
             own = [(folder_watch.client_id(row), row) for row in rows if row["downloader_type"] == route]
-            states = self._ask(route, sorted({client_id for client_id, _row in own}), {}) or {}
+            states = self._ask(route, sorted({client_id for client_id, _row in own}), None) or {}
             for client_id, row in own:
                 if states.get(client_id) == client_state.DONE and obligation_already_fulfilled(row):
                     journal.close_imported(row)
+
+
+def _wait_on(noted, passed):
+    """``noted`` of a torrent in a queue, without the time in which its client was away or offline."""
+    amount, since = noted
+    return amount, since + passed if isinstance(amount, client_state.Queued) else since
 
 
 def _settle(row, overdue):

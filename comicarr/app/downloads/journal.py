@@ -1230,3 +1230,19 @@ def reopen_failed(release_key, reason, new_reason):
         )
     publish_committed([narrated] if narrated else [])
     return True
+
+
+def reopen_queued(release_key, reason):
+    """Return a torrent that was told as waiting in its client's queue to ``snatched``. True when this call did it.
+
+    It was never over, and has started. Only while the row is still that entry
+    and nobody resolved it. The wait for a torrent that stops counts from now.
+    """
+    row = pipeline_journal.c
+    with db.get_engine().begin() as conn:
+        changed = conn.execute(
+            update(pipeline_journal)
+            .where(row.release_key == release_key, row.stage == FAILED, row.fail_reason == reason, row.status.is_(None))
+            .values(stage=SNATCHED, stage_rank=STAGE_RANK[SNATCHED], fail_reason=None, updated_date=_now())
+        )
+    return bool(changed.rowcount)

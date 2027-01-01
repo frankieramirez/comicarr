@@ -58,6 +58,8 @@ class FakeTorrentClient:
         self.torrents = {}
         self.reachable = True
         self.script = False
+        # False when the client runs and has no way to the internet.
+        self.online = True
         self.asked = 0
 
     def install(self, monkeypatch):
@@ -75,14 +77,19 @@ class FakeTorrentClient:
             "progress": 0.0,
         }
 
+    def _tracker_answers(self, torrent):
+        """Only an active torrent asks its tracker."""
+        return self.online and torrent["state"] in (DOWNLOADING, STALLED)
+
     def _answer(self):
         self.asked += 1
         if not self.reachable:
             raise ConnectionError("refused")
 
     def _qbittorrent(self, _host):
-        def info(torrent_hashes):
+        def info(torrent_hashes=None, status_filter=None):
             self._answer()
+            assert torrent_hashes or status_filter == "downloading"
             return [
                 {
                     "hash": key,
@@ -90,12 +97,20 @@ class FakeTorrentClient:
                     "progress": torrent["progress"],
                     "state": _QBITTORRENT[torrent["state"]],
                     "save_path": torrent["folder"],
+                    # The last one that answered, whatever it does now.
+                    "tracker": "http://tracker/a",
                 }
                 for key, torrent in self.torrents.items()
-                if key in torrent_hashes.split("|")
+                if (key in torrent_hashes.split("|") if torrent_hashes else torrent["progress"] < 1)
             ]
 
+        def trackers(torrent_hash):
+            self._answer()
+            status = 2 if self._tracker_answers(self.torrents[torrent_hash]) else 4
+            return [{"url": "** [DHT] **", "status": 2}, {"url": "http://tracker/a", "status": status}]
+
         return SimpleNamespace(
+            torrents_trackers=trackers,
             auth_log_in=lambda **_login: self._answer(),
             torrents_info=info,
             torrents_files=lambda torrent_hash: [{"name": file} for file in self.torrents[torrent_hash]["files"]],
@@ -149,6 +164,16 @@ class FakeTorrentClient:
                 return ["Label", "Execute"] if self.script else ["Label"]
             if method == "daemon.info":
                 return "2.1.1"
+            if method == "core.get_torrents_status":
+                wanted, fields = args
+                return {
+                    key: {
+                        "progress": torrent["progress"] * 100,
+                        "tracker_status": "Announce OK" if self._tracker_answers(torrent) else "Error: timed out",
+                    }
+                    for key, torrent in self.torrents.items()
+                    if _DELUGE[torrent["state"]] == wanted["state"] and fields == ["progress", "tracker_status"]
+                }
             assert method == "core.get_torrent_status"
             torrent = self.torrents.get(args[0])
             if torrent is None:

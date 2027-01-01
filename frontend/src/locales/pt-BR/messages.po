@@ -10030,6 +10030,10 @@ msgid "the torrent stopped moving, maybe because nobody shares it any more"
 msgstr "o torrent parou de avançar, talvez porque ninguém mais o compartilhe"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the torrent waits in the client's queue, and nothing before it moves"
+msgstr "o torrent espera na fila do cliente, e nada à frente dele avança"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
 msgstr "o hash do torrent é inválido"
 
