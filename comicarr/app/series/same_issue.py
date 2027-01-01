@@ -70,7 +70,8 @@ def _turned_down(row):
 
 def _taken_over(gone, known):
     """What the issue ``gone`` leaves to its new entry, or None. ``known`` is that entry if it was stored before."""
-    status = "Wanted" if gone["Status"] in ON_ITS_WAY else gone["Status"]
+    waited = ON_ITS_WAY if known is None else (*ON_ITS_WAY, "Failed")
+    status = "Wanted" if gone["Status"] in waited else gone["Status"]
     if status not in (*OWNED, "Wanted") and not _turned_down(gone):
         return None
     if known is not None:
@@ -94,7 +95,7 @@ def under_new_ids(stored, listed):
         new_id = entries[0]["IssueID"]
         gone = [row for row in before.get(key, ()) if row["IssueID"] not in ids]
         known = [row for row in before.get(key, ()) if row["IssueID"] == new_id]
-        if len(entries) != 1 or len(gone) != 1 or not _same(gone[0], entries[0]):
+        if len(entries) != 1 or len(gone) != 1 or not _same(gone[0], (known or entries)[0]):
             continue
         if len(before[key]) != 1 + len(known) or bool(known) != (new_id in known_ids):
             continue  # An entry that is still listed had this number, or this one had another.

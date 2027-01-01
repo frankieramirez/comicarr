@@ -1134,6 +1134,10 @@ def test_an_issue_comicvine_made_again_keeps_what_it_was(library, state, stored)
         ({"Status": "Archived"}, {"Status": "Wanted"}, ("Archived", None)),
         # A release that failed for the old id is a new chance for the new one.
         ({"Status": "Failed", "AcquisitionIntent": "wanted"}, None, ("Wanted", None)),
+        # Also when the new one was skipped as its double.
+        ({"Status": "Failed"}, {"Status": "Skipped"}, ("Wanted", None)),
+        ({"Status": "Failed", "AcquisitionIntent": "wanted"}, {"Status": "Skipped"}, ("Wanted", "wanted")),
+        ({"Status": "Failed"}, {"Status": "Skipped", "AcquisitionIntent": "skipped"}, ("Skipped", "skipped")),
     ],
 )
 def test_what_the_new_entry_already_is_counts_more(library, state, stored, left):
@@ -1144,6 +1148,35 @@ def test_what_the_new_entry_already_is_counts_more(library, state, stored, left)
     rows = _by_id(library)
     assert list(rows) == [AGAIN]
     assert (rows[AGAIN]["Status"], rows[AGAIN]["AcquisitionIntent"]) == left
+
+
+@pytest.mark.parametrize("status", ["Wanted", "Failed", "Archived"])
+def test_a_double_that_is_corrected_while_the_first_entry_goes_takes_over(library, status):
+    """It was skipped because of the first entry, so what it looked like then counts."""
+    day = (_days_ago(2), _days_ago(1))
+    _made_again(library, "The End", day, stored={"Status": "Skipped"}, Status=status)
+
+    library.refresh()
+    library.refresh()
+
+    rows = _by_id(library)
+    assert list(rows) == [AGAIN]
+    row = rows[AGAIN]
+    assert (row["Status"], row["IssueName"], row["ReleaseDate"]) == (
+        "Archived" if status == "Archived" else "Wanted",
+        "The End",
+        _days_ago(1),
+    )
+
+
+def test_another_stored_issue_that_now_looks_like_the_removed_one_takes_nothing_over(library):
+    stored = {"Status": "Skipped", "IssueName": "Another Story"}
+    _made_again(library, stored=stored, Status="Ignored", AcquisitionIntent="ignored")
+
+    library.refresh()
+
+    row = _by_id(library)[AGAIN]
+    assert (row["Status"], row["AcquisitionIntent"]) == ("Wanted", None), "it is a recent issue now"
 
 
 def test_a_date_someone_gave_the_new_entry_stays(library):
