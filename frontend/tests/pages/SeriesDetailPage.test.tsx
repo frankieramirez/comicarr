@@ -1747,13 +1747,16 @@ describe("SeriesDetailPage", () => {
       await user.click(await screen.findByRole("menuitem", { name: "Wanted" }));
       await waitFor(() => expect(calls).toEqual(["skipped"]));
 
-      expect(
-        screen
-          .getByRole("button", {
-            name: /Change status for Annual event$/,
-          })
-          .hasAttribute("disabled"),
-      ).toBe(true);
+      // The page answers first; the rows follow.
+      await waitFor(() =>
+        expect(
+          screen
+            .getByRole("button", {
+              name: /Change status for Annual event$/,
+            })
+            .hasAttribute("disabled"),
+        ).toBe(true),
+      );
       await user.click(
         screen.getByRole("checkbox", { name: "Select Annual event" }),
       );
