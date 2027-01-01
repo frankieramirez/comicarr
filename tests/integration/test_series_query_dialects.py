@@ -53,7 +53,7 @@ from comicarr.app.series import refresh as series_refresh
 from comicarr.app.series import service as series_service
 from comicarr.app.storyarcs import queries as storyarc_queries
 from comicarr.app.storyarcs import service as storyarc_service
-from comicarr.app.weekly import pull_list
+from comicarr.app.weekly import pull_list, watchlist_match
 from comicarr.app.weekly import queries as weekly_queries
 
 AGGREGATES = {"avg", "count", "max", "min", "sum"}
@@ -171,6 +171,47 @@ def test_annuals_of_an_added_series_are_stored(library, deleted):
 
     with library.engine.connect() as conn:
         assert conn.execute(select(annuals.c.Deleted).where(annuals.c.IssueID == "a3")).scalar_one() == int(deleted)
+
+
+def test_an_annual_read_again_keeps_its_status(library):
+    fields = ("Issue_Number", "IssueDate", "ReleaseDate", "DigitalDate", "IssueName", "ComicName", "ReleaseComicName")
+    found = dict.fromkeys(fields, "1") | {"ComicID": "10", "ReleaseComicID": "901", "Status": "Wanted", "Deleted": 0}
+    with library.engine.begin() as conn:
+        conn.execute(annuals.update().where(annuals.c.IssueID == "a1").values(Status="Snatched"))
+
+    comic_add.add_manual_annual(annchk=[found | {"IssueID": issue_id} for issue_id in ("a1", "a3")])
+
+    with library.engine.connect() as conn:
+        rows = conn.execute(select(annuals.c.IssueID, annuals.c.Status).where(annuals.c.ReleaseComicID == "901"))
+        assert sorted(map(tuple, rows)) == [("a1", "Snatched"), ("a3", "Wanted")]
+
+
+@pytest.mark.parametrize("pressed, stored", [({}, "Wanted"), ({"AcquisitionIntent": "skipped"}, "Skipped")])
+def test_the_pull_check_writes_only_over_what_it_read(library, monkeypatch, pressed, stored):
+    library.config.WEEKFOLDER_LOC = None
+    library.config.WEEKFOLDER_FORMAT = 0
+    library.config.DESTINATION_DIR = str(library.folder.parent)
+    library.config.ALT_PULL = 2
+    library.config.AUTOWANT_UPCOMING = True
+    library.config.PULL_REFRESH = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    monkeypatch.setattr(series_refresh, "refresh_series_metadata", Mock(return_value=None))
+    in_week = configured.weekly_info(9, 2026)["midweek"]
+    issue = {"IssueID": "i3", "ComicID": "10", "ComicName": "Harbor Lights", "Issue_Number": "3"}
+    with library.engine.begin() as conn:
+        conn.execute(issues.insert(), issue | {"IssueDate": in_week, "ReleaseDate": in_week, "Status": "Skipped"})
+    write = db.run_transaction
+
+    def press_first(work):
+        with library.engine.begin() as conn:
+            conn.execute(issues.update().where(issues.c.IssueID == "i3").values(Status="Skipped", **pressed))
+        return write(work)
+
+    monkeypatch.setattr(db, "run_transaction", press_first)
+
+    watchlist_match.upcoming_update("10", "Harbor Lights", "3", in_week, weekinfo={"weeknumber": "9", "year": "2026"})
+
+    with library.engine.connect() as conn:
+        assert conn.execute(select(issues.c.Status).where(issues.c.IssueID == "i3")).scalar_one() == stored
 
 
 def test_a_refresh_keeps_what_changed_after_it_read_the_issues(library):
