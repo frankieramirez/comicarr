@@ -68,6 +68,11 @@ REFRESH_GAP = 3
 KEEP_THROUGH_OUTAGES = 5
 
 
+# How often a series whose refresh fails is refreshed: once for the change, and
+# then by the next daily updates.
+REFRESH_TRIES = 4
+
+
 def _explicit_intent(row):
     """The user's explicit acquisition intent on a pre-refresh row, or None for policy."""
     value = (row or {}).get("AcquisitionIntent")
@@ -1032,6 +1037,20 @@ def _updater_failed(message):
     return job_history.FAILED
 
 
+def _failed_refreshes():
+    """The series whose last refresh failed. Their change was read once, and a run only asks for later ones.
+
+    A reason that starts with "comicvine_" is what ComicVine answered, and it would answer the same again.
+    """
+    from comicarr.app.acquisition.runs import RunLedger
+
+    try:
+        return RunLedger(db.get_engine()).failing_entities("refresh", REFRESH_TRIES, apart_from="comicvine_")
+    except Exception as e:
+        logger.warn("[BACKFILL-UPDATE] Could not read which refreshes failed: %s" % e)
+        return set()
+
+
 def run_scheduled_refresh(calledfrom=None, sched=False):
 
     started = time.time()
@@ -1138,6 +1157,7 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
             ).order_by(comics.c.ComicID)
         )
 
+    failed_before = _failed_refreshes()
     prev_failed_updates = []
     popthecheck = []
     for row in list_rows:
@@ -1177,6 +1197,11 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
                     "lastupdated": time.mktime(tm.timetuple()),  # stored in local time
                     "total": row["Total"],
                 }
+                left = series_queries.is_left_on_loading(row["ComicID"], row["Status"])
+                if left or str(row["ComicID"]) in failed_before:
+                    prev_failed_updates.append(
+                        {"comicid": comicvine_id, "comicname": row["ComicName"], "seriesyear": row["ComicYear"]}
+                    )
 
     if len(popthecheck) > 0:
         logger.fdebug("doing the popcheck")

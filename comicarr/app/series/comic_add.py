@@ -170,7 +170,7 @@ def _abandon_add(comicid, dbcomic, limit_since=None):
     if failed_add:
         # A retry of a failed add fails the same way: keep the marker so
         # the next add retries instead of finding the series "in the library".
-        db.upsert("comics", {"ComicName": "Fetch failed, try refreshing. (%s)" % (comicid)}, {"ComicID": comicid})
+        db.upsert("comics", {"ComicName": series_queries.FAILED_ADD_NAME % comicid}, {"ComicID": comicid})
     # Restore the status the series had before this run set it to
     # Loading, so a failed refresh does not un-pause it (#1346).
     series_queries.end_loading(comicid)
@@ -246,6 +246,7 @@ def _link_manga_files(comicid, added, mismatch):
     return added
 
 
+@series_queries.loading_ends()
 def add_comic(
     comicid,
     mismatch=None,

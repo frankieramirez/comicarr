@@ -20,6 +20,7 @@ import pytest
 from sqlalchemy import create_engine, select
 
 from comicarr.app.acquisition.maintenance import MaintenanceBlocked, MaintenanceController, ensure_acquisition_schema
+from comicarr.app.acquisition.models import ItemOutcome
 from comicarr.app.acquisition.runs import RunLedger
 from comicarr.app.common import dates as common_dates
 from comicarr.app.core import job_history, runtime
@@ -27,6 +28,7 @@ from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import annuals, comics, issues, jobhistory, metadata
 from comicarr.app.metadata import cv
 from comicarr.app.series import add, add_workers, folder_rescan, watchlist_refresh
+from comicarr.app.series import queries as series_queries
 
 
 class _LeaseContext:
@@ -547,7 +549,7 @@ def updater(monkeypatch):
         with engine.connect() as conn:
             return dict(conn.execute(select(jobhistory)).mappings().one())
 
-    return SimpleNamespace(run=run, row=row)
+    return SimpleNamespace(run=run, row=row, engine=engine)
 
 
 NOW = 1790000000  # 2026-09-21 14:13:20 UTC, 07:13:20 in ComicVine's time
@@ -588,3 +590,71 @@ def test_db_updater_names_its_own_error(updater, monkeypatch):
     monkeypatch.setattr(watchlist_refresh.cv, "getComic", MagicMock(side_effect=KeyError("x")))
     updater.run(NOW)
     assert "KeyError" in updater.row()["last_error"]
+
+
+def _ended(ledger, run_id, series, *reasons):
+    """Refresh ``series`` once for each reason: None is a success."""
+    for number, reason in enumerate(reasons):
+        run = "%s-%s-%d" % (run_id, series, number)
+        ledger.create_run(run, command_kind="refresh", trigger="test")
+        ledger.accept_item(run, "series", series, payload={"comicid": series})
+        assert ledger.claim_item(run, "series", series)
+        ledger.record_outcome(run, "series", series, ItemOutcome.FAILED if reason else ItemOutcome.SUCCEEDED, reason)
+
+
+@pytest.mark.parametrize(
+    "ended, again",
+    [
+        ([], False),
+        ([None], False),
+        (["refresh_failed"], True),
+        ([None, "refresh_failed"], True),
+        (["refresh_failed", None], False),
+        (["refresh_failed"] * 3, True),
+        (["refresh_failed"] * 4, False),
+        (["refresh_failed"] * 4 + [None, "refresh_failed"], True),
+        (["('Connection broken: IncompleteRead')"], True),
+        (["comicvine_series_gone"], False),
+    ],
+)
+def test_db_updater_refreshes_a_series_again_whose_refresh_failed(updater, ended, again):
+    """Its change was in an earlier answer, and each run only asks for what changed since."""
+    assert ensure_acquisition_schema(updater.engine).ready
+    ledger = RunLedger(updater.engine)
+    _ended(ledger, "one", "7001", *ended)
+    _ended(ledger, "other", "7002", None)
+
+    _, queued = updater.run(NOW, (1, [(5, "2026-09-21 07:00:00")]))
+
+    assert queued == ([7001] if again else [])
+
+
+def test_db_updater_refreshes_a_changed_series_once_when_its_last_refresh_failed(updater):
+    assert ensure_acquisition_schema(updater.engine).ready
+    _ended(RunLedger(updater.engine), "one", "7001", "refresh_failed")
+
+    _, queued = updater.run(NOW, (1, [(7001, "2026-09-21 07:00:00")]))
+
+    assert queued == [7001]
+
+
+def test_db_updater_refreshes_a_series_that_an_earlier_version_left_on_loading(updater):
+    with updater.engine.begin() as conn:
+        conn.execute(comics.update().where(comics.c.ComicID == "7002").values(Status="Loading"))
+
+    _, queued = updater.run(NOW, (1, [(5, "2026-09-21 07:00:00")]))
+
+    assert queued == [7002]
+
+
+def test_db_updater_does_not_start_a_running_refresh_a_second_time(updater):
+    with updater.engine.begin() as conn:
+        conn.execute(comics.update().where(comics.c.ComicID == "7002").values(Status="Loading"))
+
+    series_queries.status_before_loading("7002", "Active")
+    try:
+        _, queued = updater.run(NOW, (1, [(5, "2026-09-21 07:00:00")]))
+    finally:
+        series_queries.end_loading("7002")
+
+    assert queued == []

@@ -651,6 +651,27 @@ class RunLedger:
         with self.engine.connect() as conn:
             return {(kind, entity_id): (newest, last) for kind, entity_id, newest, last in conn.execute(stmt)}
 
+    def failing_entities(self, command_kind, tries, *, apart_from):
+        """The ``entity_id`` of everything whose newest item failed, if fewer than *tries* in a row did.
+
+        A failure whose reason starts with *apart_from* is no such failure.
+        """
+        row = acquisition_run_items.c
+        of_kind = row.command_kind == str(command_kind).strip().lower()
+        counts = ~func.coalesce(row.reason, "").startswith(apart_from, autoescape=True)
+        failed = and_(row.state == ItemOutcome.FAILED.value, counts)
+        other = func.max(case((failed, 0), else_=row.item_id))
+        last_other = select(row.entity_id, other.label("item_id")).where(of_kind).group_by(row.entity_id).subquery()
+        stmt = (
+            select(row.entity_id)
+            .join(last_other, last_other.c.entity_id == row.entity_id)
+            .where(of_kind, failed, row.item_id > last_other.c.item_id)
+            .group_by(row.entity_id)
+            .having(func.count() < tries)
+        )
+        with self.engine.connect() as conn:
+            return set(conn.execute(stmt).scalars())
+
     def claim_recovery(self, item):
         """Count one crash-recovery re-drive, or reap the item if it is spent.
 
