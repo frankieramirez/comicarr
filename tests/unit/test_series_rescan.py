@@ -536,6 +536,32 @@ def test_rescan_never_uses_a_matched_id_as_the_series_id(engine, tmp_path, monke
     assert _have(engine) == 2 * (count + 1)
 
 
+@pytest.mark.parametrize("name", ["Wizard Annual", "Wizard 2015 Annual", "Wizard Annual 2015"])
+def test_an_annual_is_recognised_with_its_year_in_the_title(engine, tmp_path, name):
+    runtime.current().config.ANNUALS_ON = True
+    _seed_comic(engine, tmp_path, issue_rows=[("wiz-1", "1", "Wanted", None)])
+    with engine.begin() as conn:
+        conn.execute(
+            annuals.insert().values(
+                ComicID="4050",
+                IssueID="annual-1",
+                Issue_Number="1",
+                Int_IssueNumber=1000,
+                IssueDate="2015-06-01",
+                Status="Wanted",
+                ReleaseComicName=name,
+                ReleaseComicID="annual",
+                Deleted=0,
+            )
+        )
+    (tmp_path / f"{name} 001 (2015).cbz").write_bytes(b"annual one")
+
+    rescan.rescan_series("4050")
+
+    assert _issue_rows(engine, annuals)["annual-1"]["Status"] == "Downloaded"
+    assert _issue_rows(engine)["wiz-1"]["Status"] == "Wanted"
+
+
 def test_rejecting_an_annual_duplicate_does_not_redirect_the_next_issue_update(engine, tmp_path, monkeypatch):
     runtime.current().config.ANNUALS_ON = True
     _seed_comic(engine, tmp_path, issue_rows=[("wiz-1", "1", "Wanted", None)])

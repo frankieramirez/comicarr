@@ -1520,8 +1520,9 @@ class FileChecker(object):
                     logger.fdebug("ann_line: %s" % ann_line)
                     if any([issue_number is None, issue_number == "Annual"]):
                         issue_number = ann_line
-                    series_name = re.sub(ann_line, "", series_name, flags=re.I).strip()
-                    series_name_decoded = re.sub(ann_line, "", series_name_decoded, flags=re.I).strip()
+                    dated = r"%s|annual\s+%s$" % (ann_line, year_check[0])
+                    series_name = re.sub(dated, "", series_name, flags=re.I).strip()
+                    series_name_decoded = re.sub(dated, "", series_name_decoded, flags=re.I).strip()
                 series_name = re.sub("annual", "", series_name, flags=re.I).strip()
                 series_name_decoded = re.sub("annual", "", series_name_decoded, flags=re.I).strip()
             elif "special" in series_name.lower():

@@ -471,6 +471,8 @@ def _manga_series_by_rebuilt_key(loopchk):
     return [row for row in rows if row.get("ComicName") and filechecker.dynamic_series_key(row["ComicName"]) in wanted]
 
 
+_ANNUAL_YEAR = re.compile(r"\b(?:19|20)\d\d\s+annual\b|\bannual\s+(?:19|20)\d\d\b", re.I)
+
 _CHAPTER_WORD = re.compile(r"[\s\-]+ch(?:apter)?\.?\s*$", re.I)
 
 
@@ -501,6 +503,34 @@ def _without_chapter_word(fl, alt_list):
         return fl
     decoded = fl["series_name_decoded"]
     return {**fl, "series_name": name, "series_name_decoded": decoded and _CHAPTER_WORD.sub("", decoded)}
+
+
+def _as_the_series_annual(fl, alt_list):
+    """``fl`` as an annual of its series, when it is named like a yearly annual the library holds.
+
+    "Night Garden 2024 Annual" is kept under Night Garden, so the year must not be read as part of
+    the series name. A series that is really called that keeps its files.
+    """
+    name = fl["series_name"]
+    if not runtime.current().config.ANNUALS_ON or fl["issueid"] is not None or not name:
+        return fl
+    if not _ANNUAL_YEAR.search(name):
+        return fl
+    full_key = filechecker.dynamic_series_key(name)
+    if db.select_one(select(comics.c.ComicID).where(func.lower(comics.c.DynamicComicName) == full_key)) or any(
+        full_key == filechecker.dynamic_series_key(x) for alt in alt_list for x in alt["AS_Alt"] if x
+    ):
+        return fl
+    held = db.select_all(
+        select(annuals.c.ReleaseComicName, comics.c.ComicName)
+        .join(comics, comics.c.ComicID == annuals.c.ComicID)
+        .where(and_(annuals.c.ReleaseComicName.ilike("%annual%"), annuals.c.Deleted != 1))
+    )
+    series = {row["ComicName"] for row in held if filechecker.dynamic_series_key(row["ReleaseComicName"]) == full_key}
+    if len(series) != 1:
+        return fl
+    name = "%s Annual" % series.pop()
+    return {**fl, "series_name": name, "series_name_decoded": name}
 
 
 def _as_the_book(fl, comicid):
@@ -840,7 +870,7 @@ def _match_files(
                     fl = {**fl, "issueid": None}
                     scan.contradicted = True
             as_named = fl
-            fl = library_spelling.of(fl)
+            fl = library_spelling.of(_as_the_series_annual(fl, alt_list))
             manual_list_start = len(manual_list)
             manual_arclist_start = len(manual_arclist)
             if (
@@ -1624,9 +1654,13 @@ def _match_files(
                                         ) or all(
                                             [runtime.current().config.ANNUALS_ON, "special" in week_dynamicname.lower()]
                                         ):
-                                            week_dynamicname = re.sub(
-                                                "2021annual", "", week_dynamicname, flags=re.I
-                                            ).strip()
+                                            if re.fullmatch(
+                                                re.escape(dynamic_seriesname)
+                                                + r"(?:(?:19|20)\d\dannual|annual(?:19|20)\d\d)",
+                                                week_dynamicname,
+                                                flags=re.I,
+                                            ):
+                                                week_dynamicname = dynamic_seriesname
                                             week_dynamicname = re.sub(
                                                 "annual", "", week_dynamicname, flags=re.I
                                             ).strip()
