@@ -11,7 +11,7 @@
 SQLAlchemy Core table definitions for Comicarr.
 
 Purely declarative — table definitions, indexes, and constraints only.
-No functions, no logic, no imports beyond SQLAlchemy.
+No imports beyond SQLAlchemy, and no logic but how one type is read.
 
 Column types mapped from SQLite:
   TEXT        -> Text
@@ -39,6 +39,7 @@ from sqlalchemy import (
     String,
     Table,
     Text,
+    TypeDecorator,
     UniqueConstraint,
     literal_column,
 )
@@ -46,6 +47,23 @@ from sqlalchemy import (
 metadata = MetaData()
 
 MYSQL_KEY_TEXT = Text().with_variant(String(255), "mysql")
+
+
+class _WholeFloat(TypeDecorator):
+    """A MySQL FLOAT, read as it is stored.
+
+    MySQL shows six digits of a FLOAT, which moves a time of today by up to 83
+    minutes. In a sum it gives the stored number, which is at most 64 seconds off.
+    """
+
+    impl = Float
+    cache_ok = True
+
+    def column_expression(self, column):
+        return column + literal_column("0E0")
+
+
+EPOCH_SECONDS = Float().with_variant(_WholeFloat(), "mysql")
 
 comics = Table(
     "comics",
@@ -407,15 +425,15 @@ jobhistory = Table(
     metadata,
     Column("JobName", MYSQL_KEY_TEXT),
     Column("prev_run_datetime", Text),
-    Column("prev_run_timestamp", Float),
+    Column("prev_run_timestamp", EPOCH_SECONDS),
     Column("next_run_datetime", Text),
-    Column("next_run_timestamp", Float),
+    Column("next_run_timestamp", EPOCH_SECONDS),
     Column("last_run_completed", Text),
     Column("successful_completions", Text),
     Column("failed_completions", Text),
     Column("status", Text),
-    Column("last_success_timestamp", Float),
-    Column("last_failure_timestamp", Float),
+    Column("last_success_timestamp", EPOCH_SECONDS),
+    Column("last_failure_timestamp", EPOCH_SECONDS),
     Column("last_error", Text),
     Column("last_date", Text),
     UniqueConstraint("JobName", name="uq_jobhistory_jobname"),
