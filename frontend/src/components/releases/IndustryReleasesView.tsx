@@ -28,8 +28,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/components/ui/toast";
 import {
-  DESKTOP_COL,
   GRID_LIST_HEADER,
+  WIDE_COL,
 } from "@/components/data-table/gridColumns";
 import MangaAddDialog from "@/components/releases/MangaAddDialog";
 import { describePullAttempts } from "@/components/releases/pullAttempts";
@@ -51,6 +51,7 @@ import { useQueueIssue } from "@/hooks/useSeries";
 import { useAddFromWeek, useWeeklyPullList } from "@/hooks/useWeekly";
 import { FILTER_CHIP } from "@/lib/segmented";
 import { getErrorMessage } from "@/lib/api";
+import { nameSearch } from "@/lib/nameSearch";
 import { dayHeading, isoDay, parseDay, weekDays } from "@/lib/releaseWeek";
 import { COVER_WIDTH, seriesCoverSrc } from "@/lib/series-utils";
 import { statusTone } from "@/lib/statusTone";
@@ -65,7 +66,7 @@ import {
 import { formatDate } from "@/lib/intl";
 
 const WEEKLY_ROW_COLS =
-  "grid-cols-[minmax(0,1fr)_auto_auto] md:grid-cols-[minmax(0,1fr)_110px_160px_110px_120px]";
+  "grid-cols-[minmax(0,1fr)_auto_auto] @3xl:grid-cols-[minmax(0,1fr)_110px_160px_110px_120px]";
 
 type SortKey = "group" | "title" | "issue";
 
@@ -211,16 +212,14 @@ export default function IndustryReleasesView({
   );
 
   const beforeDay = useMemo(() => {
-    const needle = filter.trim().toLowerCase();
+    const matchesName = nameSearch(filter);
     return listed.filter(
       (row) =>
         matchesFormat(row, format) &&
         (mangaFormat ||
           publisher === ALL_PUBLISHERS ||
           row.PUBLISHER === publisher) &&
-        (!needle ||
-          row.COMIC.toLowerCase().includes(needle) ||
-          (row.PUBLISHER || "").toLowerCase().includes(needle)),
+        (matchesName(row.COMIC) || matchesName(row.PUBLISHER)),
     );
   }, [listed, format, mangaFormat, publisher, filter]);
 
@@ -341,7 +340,7 @@ export default function IndustryReleasesView({
         </div>
       )}
 
-      <div className="flex-1 min-h-0 overflow-auto">
+      <div className="flex-1 min-h-0 overflow-auto sideways:min-h-56">
         {aiStatus?.configured && data?.offset === 0 && !mangaFormat && (
           <div className="px-8 py-4">
             <AiSuggestions />
@@ -561,7 +560,7 @@ function Cover({ issue }: { issue: WeeklyIssue }) {
   const [failed, setFailed] = useState(0);
   const src = sources[failed] ?? null;
   return (
-    <span className="h-10 w-7 shrink-0 overflow-hidden rounded-sm bg-muted max-md:hidden">
+    <span className="h-10 w-7 shrink-0 overflow-hidden rounded-sm bg-muted @max-3xl:hidden">
       {src ? (
         <img
           key={src}
@@ -643,25 +642,26 @@ const WeeklyTable = memo(function WeeklyTable({
       role="table"
       aria-label={t`Releases`}
       data-testid="weekly-releases-table"
+      className="@container"
     >
       <div
         role="row"
-        className={`${GRID_LIST_HEADER} ${WEEKLY_ROW_COLS} mx-4 gap-x-2 md:mx-8 md:gap-x-3`}
+        className={`${GRID_LIST_HEADER} ${WEEKLY_ROW_COLS} mx-4 gap-x-2 md:mx-8 @3xl:gap-x-3`}
       >
-        <div role="columnheader" className="md:ps-10">
+        <div role="columnheader" className="@3xl:ps-10">
           <Trans>title</Trans>
         </div>
-        <div role="columnheader" className={DESKTOP_COL}>
+        <div role="columnheader" className={WIDE_COL}>
           <Trans>release</Trans>
         </div>
-        <div role="columnheader" className={DESKTOP_COL}>
+        <div role="columnheader" className={WIDE_COL}>
           <Trans>publisher / type</Trans>
         </div>
         <div role="columnheader">
-          <span className="max-md:hidden">
+          <span className="@max-3xl:hidden">
             <Trans>in your library</Trans>
           </span>
-          <span className="md:hidden">
+          <span className="@3xl:hidden">
             <Trans>status</Trans>
           </span>
         </div>
@@ -700,7 +700,7 @@ const WeeklyTable = memo(function WeeklyTable({
               role="row"
               data-testid="weekly-release-row"
               data-kind={issue.kind ?? "comic"}
-              className={`group/row grid ${WEEKLY_ROW_COLS} gap-x-2 md:gap-x-3 items-center mx-4 md:mx-8 px-2 py-1.5 min-h-9 text-[13px] border-b border-border-subtle hover:bg-surface-1`}
+              className={`group/row grid ${WEEKLY_ROW_COLS} gap-x-2 @3xl:gap-x-3 items-center mx-4 md:mx-8 px-2 py-1.5 min-h-9 text-[13px] border-b border-border-subtle hover:bg-surface-1`}
             >
               <div
                 role="cell"
@@ -713,7 +713,7 @@ const WeeklyTable = memo(function WeeklyTable({
                   {label ? (
                     <span
                       data-testid="phone-row-id"
-                      className="hidden max-md:inline mono-meta"
+                      className="hidden @max-3xl:inline mono-meta"
                     >
                       {" "}
                       {label}
@@ -723,26 +723,26 @@ const WeeklyTable = memo(function WeeklyTable({
               </div>
               <div
                 role="cell"
-                className={`${DESKTOP_COL} font-mono text-[13px] text-foreground-2 truncate`}
+                className={`${WIDE_COL} font-mono text-[13px] text-foreground-2 truncate`}
               >
                 {label}
               </div>
               <div
                 role="cell"
-                className={`${DESKTOP_COL} text-foreground-2 truncate`}
+                className={`${WIDE_COL} text-foreground-2 truncate`}
               >
                 {issue.kind === "manga"
                   ? issue.mangaType || t`Manga`
                   : issue.PUBLISHER}
               </div>
               <div role="cell">
-                {/* Phones keep only the dot so the title holds half the row. */}
+                {/* Narrow lists keep only the dot so the title holds half the row. */}
                 <StatusDot
                   tone={statusTone(badge.status)?.dot ?? "muted"}
                   label={badge.label}
-                  className="md:hidden"
+                  className="@3xl:hidden"
                 />
-                <span className={DESKTOP_COL}>
+                <span className={WIDE_COL}>
                   {state === "not_in_library" ? (
                     <span
                       className="text-muted-foreground"

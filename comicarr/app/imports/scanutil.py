@@ -24,6 +24,7 @@ used across all scan modules.
 
 import os
 import re
+import unicodedata
 from difflib import SequenceMatcher
 
 COMIC_EXTENSIONS = (".cbr", ".cbz", ".cb7", ".pdf")
@@ -31,7 +32,7 @@ COMIC_EXTENSIONS = (".cbr", ".cbz", ".cb7", ".pdf")
 
 def normalize_title(name):
     """Normalize a title for comparison: lowercase, strip punctuation and common particles."""
-    name = name.lower().strip()
+    name = unicodedata.normalize("NFC", name).lower().strip()
     name = re.sub(r"[^\w\s]", "", name)
     name = re.sub(r"\s+", " ", name).strip()
     return name

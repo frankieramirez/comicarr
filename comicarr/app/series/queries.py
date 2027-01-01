@@ -845,9 +845,13 @@ def _id_batches(ids):
 
 
 def find_issue_status_targets(issue_ids, entity_type=None):
-    """Resolve many issue ids as ``find_issue_status_target`` does, as ``{id: table}``."""
+    """Resolve many issue ids to ``{id: table}``, in the order of ``resolve_obligation_target``.
+
+    An issue of a series goes before an annual with the same id, and that before
+    a leftover issues row without a series.
+    """
     normalized = str(entity_type or "").strip().lower()
-    annual_ids, regular_ids = set(), set()
+    annual_ids, regular_ids, leftover_ids = set(), set(), set()
     for ids in _id_batches([str(issue_id) for issue_id in issue_ids]):
         if normalized in ("", "annual"):
             rows = db.select_all(
@@ -858,9 +862,14 @@ def find_issue_status_targets(issue_ids, entity_type=None):
             )
             annual_ids.update(row["IssueID"] for row in rows)
         if normalized in ("", "issue"):
-            rows = db.select_all(select(t_issues.c.IssueID).where(t_issues.c.IssueID.in_(ids)))
-            regular_ids.update(row["IssueID"] for row in rows)
-    return {**dict.fromkeys(annual_ids, "annuals"), **dict.fromkeys(regular_ids, "issues")}
+            rows = db.select_all(select(t_issues.c.IssueID, t_issues.c.ComicID).where(t_issues.c.IssueID.in_(ids)))
+            for row in rows:
+                (leftover_ids if row["ComicID"] is None else regular_ids).add(row["IssueID"])
+    return {
+        **dict.fromkeys(leftover_ids, "issues"),
+        **dict.fromkeys(annual_ids, "annuals"),
+        **dict.fromkeys(regular_ids, "issues"),
+    }
 
 
 def set_issue_statuses(targets, status, audit_identity, only_from_status=None):

@@ -16,6 +16,7 @@ the pipeline, so they pin the inherited rules rather than describe new ones.
 """
 
 import logging
+import os
 import pathlib
 import time
 import zipfile
@@ -586,6 +587,56 @@ def _direct(path, caplog):
         return folder_request.process(
             path.name, path.parent, pipeline.ISSUE_ID, comicid=pipeline.COMIC_ID, apicall=True
         )
+
+
+def _level_of_no_files(name, folder, caplog):
+    from comicarr.app.downloads import postprocess_match
+
+    with caplog.at_level(logging.INFO, logger="comicarr"):
+        postprocess_match.match_folder(
+            name, str(folder), comicid=pipeline.COMIC_ID, apicall=True, refresh_series=None, rename=None
+        )
+    return [r.levelname for r in caplog.records if "no files located" in r.getMessage()]
+
+
+@pytest.mark.parametrize(("name", "level"), [("Manual Run", "INFO"), ("Absolute Batman Pack", "WARNING")])
+def test_an_empty_folder_is_a_warning_only_for_a_named_download(tmp_path, library, caplog, name, level):
+    folder = tmp_path / "done"
+    folder.mkdir()
+
+    assert _level_of_no_files(name, folder, caplog) == [level]
+
+
+@pytest.mark.parametrize(
+    "left",
+    ["Saga 060 (2022)/saga.part01.rar", "Saga 060 (2022).zip", "One Piece v100.epub", "Saga 060 (2022).cbz"],
+)
+def test_a_scan_that_finds_files_but_no_comic_warns(tmp_path, library, caplog, left):
+    path = tmp_path / "done" / left
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"" if left.endswith(".cbz") else b"x" * 100)
+
+    assert _level_of_no_files("Manual Run", tmp_path / "done", caplog) == ["WARNING"]
+
+
+def test_a_scan_that_may_not_read_a_folder_warns(tmp_path, library, caplog, monkeypatch):
+    """The folders are refused here and not by their rights, which root does not have to keep."""
+    (tmp_path / "done" / "Saga 060 (2022)").mkdir(parents=True)
+    (tmp_path / "done" / "Saga 060 (2022)" / "Saga 060 (2022).cbz").write_bytes(b"x" * 100)
+    real = os.scandir
+    refused = "Saga 060 (2022)"
+
+    def scandir(path="."):
+        if str(path).endswith(refused):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    assert _level_of_no_files("Manual Run", tmp_path / "done", caplog) == ["WARNING"]
+
+
+def test_a_scan_of_a_folder_that_is_not_there_warns(tmp_path, library, caplog):
+    assert _level_of_no_files("Manual Run", tmp_path / "gone", caplog) == ["WARNING"]
 
 
 def test_a_direct_run_that_matches_nothing_says_so(tmp_path, library, caplog):

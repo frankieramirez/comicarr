@@ -27,8 +27,8 @@ interface IssueRowsProps {
 /**
  * The body rows of the series table. A long series shows its first rows at once
  * and adds the rest in the background, so every row ends up in the page. A new
- * selection is applied the same way: the page answers the click and the ticks
- * follow.
+ * selection, and the lock while a bulk change is saved, are applied the same
+ * way: the page answers the click and the rows follow.
  *
  * Back to a place far down shows the rows of that place first. An empty box as
  * tall as the rows above holds their room until they are added.
@@ -41,6 +41,7 @@ export default function IssueRows({
   row,
 }: IssueRowsProps) {
   const shownSelection = useDeferredValue(selectedRows);
+  const bulkPending = useDeferredValue(row.bulkPending);
   const count = issues.length;
   // How far down each step of rows began, up to the first row on screen.
   const note = useHistoryNote<number[]>("rows");
@@ -97,6 +98,7 @@ export default function IssueRows({
       <IssueRow
         key={key}
         {...row}
+        bulkPending={bulkPending}
         issue={issue}
         selected={shownSelection.has(key)}
         pendingStatus={pendingStatuses.get(key)}

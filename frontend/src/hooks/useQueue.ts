@@ -368,23 +368,3 @@ export function useBulkQueueIssues(): UseMutationResult<
     },
   });
 }
-
-export function useBulkUnqueueIssues(): UseMutationResult<
-  BulkIssueResult,
-  Error,
-  string[]
-> {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (issueIds: string[]) =>
-      applySequentially(issueIds, (id) =>
-        apiRequest("PUT", `/api/series/issues/${id}/unqueue`),
-      ),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["wanted"] });
-      queryClient.invalidateQueries({ queryKey: ["upcoming"] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard", "upcoming"] });
-      queryClient.invalidateQueries({ queryKey: ["series"] });
-    },
-  });
-}

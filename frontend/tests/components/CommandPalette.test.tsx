@@ -58,6 +58,63 @@ describe("CommandPalette", () => {
     expect(screen.getByTestId("where").textContent).toBe("/library/1");
   });
 
+  it("finds a name typed without its marks, the ones that start with it first", async () => {
+    const names = ["Amazing", "Marvel", "Superior", "Ultimate", "Web of"];
+    server.use(
+      http.get("/api/series/names", () =>
+        HttpResponse.json(
+          [...names.map((name) => `${name} Spider-Man`), "Spider-Man"].map(
+            (ComicName, id) => ({ ComicID: String(id), ComicName }),
+          ),
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPalette();
+
+    act(() => openCommandPalette());
+    await user.type(
+      await screen.findByRole("combobox", { name: "Command palette search" }),
+      "spiderman",
+    );
+
+    await screen.findByRole("option", { name: /Amazing Spider-Man/ });
+    expect(screen.getAllByRole("option")[0].textContent).toBe("Spider-Man");
+  });
+
+  it.each([
+    [
+      "What If?",
+      ["Aunt", "Civil War?", "Dark?", "Ghost", "Hulk", "Iron"]
+        .map((rest) => `What If ${rest}`)
+        .concat("What If?"),
+    ],
+    ["Hawk and Dove", ["Hawk & Dove", "Hawk and Dove"]],
+    ["Batman:", ["Batman", "Batman & Robin", "The Batman: Year One"]],
+  ])("puts the names that have %j as typed first", async (typed, names) => {
+    server.use(
+      http.get("/api/series/names", () =>
+        HttpResponse.json(
+          names.map((ComicName, id) => ({ ComicID: String(id), ComicName })),
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPalette();
+
+    act(() => openCommandPalette());
+    await user.type(
+      await screen.findByRole("combobox", { name: "Command palette search" }),
+      typed,
+    );
+    await screen.findByRole("option", { name: names[0] });
+    await user.keyboard("{Enter}");
+
+    expect(screen.getByTestId("where").textContent).toBe(
+      `/library/${names.length - 1}`,
+    );
+  });
+
   it("offers to add a series and jumps to pages by name", async () => {
     const user = userEvent.setup();
     renderPalette();

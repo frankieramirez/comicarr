@@ -15,7 +15,7 @@ import {
   useSetIssueStatus,
   useUnqueueIssue,
 } from "@/hooks/useSeries";
-import { useBulkQueueIssues, useBulkUnqueueIssues } from "@/hooks/useQueue";
+import { useBulkQueueIssues } from "@/hooks/useQueue";
 
 function invalidatedKeys(spy: ReturnType<typeof vi.spyOn>): string[] {
   return spy.mock.calls.map((call) => {
@@ -61,18 +61,6 @@ describe("issue intent mutations stale every status view", () => {
     const queryClient = createTestQueryClient();
     const spy = vi.spyOn(queryClient, "invalidateQueries");
     const { result } = renderHook(() => useBulkQueueIssues(), {
-      wrapper: wrapperFor(queryClient),
-    });
-    await result.current.mutateAsync(["iss-1"]);
-    await waitFor(() => {
-      expect(invalidatedKeys(spy)).toContain("dashboard/upcoming");
-    });
-  });
-
-  it("bulk unqueue invalidates dashboard upcoming", async () => {
-    const queryClient = createTestQueryClient();
-    const spy = vi.spyOn(queryClient, "invalidateQueries");
-    const { result } = renderHook(() => useBulkUnqueueIssues(), {
       wrapper: wrapperFor(queryClient),
     });
     await result.current.mutateAsync(["iss-1"]);

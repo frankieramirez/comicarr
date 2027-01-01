@@ -94,6 +94,41 @@ def _upsert_placeholder_manga_chapters(mangaid, manga_name, last_chapter):
     return created, len(rows or ()) + created
 
 
+_KEPT_FIELDS = ("IssueName", "ReleaseDate", "IssueDate", "VolumeNumber")
+
+
+def _is_known(value):
+    return value not in (None, "", "0000-00-00")
+
+
+def _stored_last_chapter(stored):
+    """The highest whole chapter that MangaDex listed before, going by the dates in ``stored``, or 0.
+
+    A number without a listed neighbour does not count: it is more likely a
+    typing error at MangaDex that was corrected since.
+    """
+    from comicarr.app.manga import mangadex
+
+    listed = {mangadex.whole_chapter_number(row["ChapterNumber"]) for row in stored if _is_known(row["ReleaseDate"])}
+    return max((number for number in listed if number - 1 in listed or number + 1 in listed), default=0)
+
+
+def _without_their_volume(listed, stored):
+    """Whether most chapters in ``listed`` lost the volume in ``stored``. With fewer, MangaDex corrected a mistake."""
+    lost = [
+        issue_id
+        for issue_id, chapter in listed.items()
+        if not chapter.get("volume") and issue_id in stored and _is_known(stored[issue_id]["VolumeNumber"])
+    ]
+    return 2 * len(lost) > len(listed)
+
+
+def _mostly_taken_down(listed, stored):
+    """Whether ``listed`` holds fewer than half of the chapters that MangaDex gave a date before."""
+    dated = {issue_id for issue_id, row in stored.items() if _is_known(row["ReleaseDate"])}
+    return 2 * len(dated & listed.keys()) < len(dated)
+
+
 def _prune_placeholders_beyond(mangaid, last_chapter, fetched_issue_ids):
     """Delete untouched placeholder chapters numbered past the series' last chapter.
 
@@ -102,13 +137,14 @@ def _prune_placeholders_beyond(mangaid, last_chapter, fetched_issue_ids):
     parts got placeholders for chapters that do not exist (#1607). A refresh
     removes them. Only a whole-numbered placeholder that MangaDex did not
     return, that has no file, and that is Skipped or Wanted goes; anything
-    snatched, downloaded or archived stays.
+    snatched, downloaded or archived stays, and so does a chapter with a date
+    that a person marked.
     """
     if last_chapter <= 0:
         return 0
     prefix = "%s-ch" % mangaid
     rows = db.select_all(
-        select(issues.c.IssueID, issues.c.Location).where(
+        select(issues.c.IssueID, issues.c.Location, issues.c.ReleaseDate, issues.c.AcquisitionIntent).where(
             issues.c.ComicID == mangaid, issues.c.Status.in_(("Skipped", "Wanted"))
         )
     )
@@ -116,6 +152,8 @@ def _prune_placeholders_beyond(mangaid, last_chapter, fetched_issue_ids):
     for row in rows:
         issue_id = row.get("IssueID") or ""
         if issue_id in fetched_issue_ids or row.get("Location") or not issue_id.startswith(prefix):
+            continue
+        if row.get("AcquisitionIntent") and _is_known(row["ReleaseDate"]):
             continue
         number = issue_id[len(prefix) :]
         if number.isdigit() and int(number) > last_chapter:
@@ -145,6 +183,13 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
     chapters get the default Status. Have is recounted here from chapter
     files and owned volumes, so a refresh never zeroes it.
 
+    MangaDex takes chapters down, and a request can fail. A name, date or
+    volume that it does not give any more therefore stays as stored: owned
+    volumes are matched by the volume, and a search needs the date. Corrections
+    still count: a volume that goes from a few listed chapters goes here too,
+    and so do the last chapters while most of the others are still listed. The
+    result says ``unanswered`` when a request for the chapter list failed.
+
     Args:
         mangaid: The comic ID used in the database (e.g. 'md-xxx' or 'mal-xxx')
         manga_name: Display name for logging
@@ -158,10 +203,12 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
     fetched_issue_ids = set()
     latest_chapter = None
     latest_date = None
+    unanswered = False
 
-    existing_issue_ids = {
-        row["IssueID"]
-        for row in db.select_all(select(issues.c.IssueID).where(issues.c.ComicID == mangaid))
+    columns = (issues.c[name] for name in ("IssueID", "ChapterNumber", *_KEPT_FIELDS))
+    stored = {
+        row["IssueID"]: row
+        for row in db.select_all(select(*columns).where(issues.c.ComicID == mangaid))
         if row.get("IssueID")
     }
 
@@ -169,7 +216,19 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
         mdex_id = series_kind.strip_prefix(mangadex_uuid)
 
         logger.info("[MANGA-IMPORT] Fetching chapters for: %s" % manga_name)
-        chapters = mangadex.get_all_chapters(mdex_id)
+        try:
+            chapters = mangadex.get_all_chapters(mdex_id)
+        except mangadex.ChaptersUnanswered as e:
+            logger.warn("[MANGA-IMPORT] %s for %s. What is stored stays." % (e, manga_name))
+            chapters = e.chapters
+            unanswered = True
+
+        listed = {
+            "%s-ch%s" % (mangaid, chapter["chapter"]): chapter
+            for chapter in chapters
+            if chapter.get("chapter") is not None and chapter.get("publish_at")
+        }
+        volumes_lost = _without_their_volume(listed, stored)
 
         if chapters:
             with db.UpsertBatch("issues") as batch:
@@ -198,7 +257,15 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
                         "ChapterNumber": str(chapter_num),
                         "VolumeNumber": str(chapter.get("volume")) if chapter.get("volume") else None,
                     }
-                    if issue_id not in existing_issue_ids:
+                    if issue_id in stored:
+                        given = {**issue_values, "IssueName": chapter.get("title")}
+                        for field in _KEPT_FIELDS:
+                            if field == "VolumeNumber" and issue_id in listed and not volumes_lost:
+                                continue
+                            if not given[field] and _is_known(stored[issue_id][field]):
+                                issue_values[field] = stored[issue_id][field]
+                        release_date = issue_values["ReleaseDate"]
+                    else:
                         issue_status = "Skipped"
                         if runtime.current().config.AUTOWANT_ALL:
                             issue_status = "Wanted"
@@ -232,11 +299,14 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
         highest_from_aggregate = mangadex.get_highest_chapter_number(mdex_id)
         last_chapter = max(highest_from_aggregate, mangadex.whole_chapter_number(latest_chapter))
         if highest_from_aggregate > 0:
-            pruned = _prune_placeholders_beyond(mangaid, last_chapter, fetched_issue_ids)
+            kept_up_to = last_chapter
+            if unanswered or _mostly_taken_down(listed, stored):
+                kept_up_to = max(last_chapter, _stored_last_chapter(stored.values()))
+            pruned = _prune_placeholders_beyond(mangaid, kept_up_to, fetched_issue_ids)
             if pruned:
                 logger.info(
                     "[MANGA-IMPORT] Removed %d placeholder chapters past chapter %d for %s"
-                    % (pruned, last_chapter, manga_name)
+                    % (pruned, kept_up_to, manga_name)
                 )
     else:
         logger.warn("[MANGA-IMPORT] No MangaDex UUID for %s — cannot fetch chapters" % manga_name)
@@ -274,7 +344,20 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
             % (manga_name, runtime.current().config.MANGADEX_LANGUAGES or "en")
         )
 
-    return {"total": total, "issue_count": issue_count, "latest_chapter": latest_chapter}
+    return {
+        "total": total,
+        "issue_count": issue_count,
+        "latest_chapter": latest_chapter,
+        "unanswered": unanswered,
+    }
+
+
+def _added(mangaid, manga_name, populated):
+    """The result of an add that stored the series, with ``unanswered`` when its chapter list did not all arrive."""
+    result = {"status": "complete", "comicid": mangaid, "comicname": manga_name, "content_type": "manga"}
+    if populated and populated.get("unanswered"):
+        result["unanswered"] = "MangaDex did not send the whole chapter list"
+    return result
 
 
 def _formatted_folder(folder_format, manga_name, manga_year, author):
@@ -487,14 +570,14 @@ def add_mangadex(mangaid, imported=None, calledfrom=None, location=None, announc
             logger.warn("[MANGADEX] Failed to cache cover for %s: %s" % (manga_name, e))
     db.upsert("comics", cover_values, controlValueDict)
 
-    _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, None, controlValueDict)
+    populated = _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, None, controlValueDict)
 
     series_service.ComicSort(comicorder=runtime.current().comic_sort, imported=mangaid)
 
     logger.info("[MANGADEX] Successfully added manga: %s" % manga_name)
     emit_add_activity("succeeded", mangaid, comicname=manga_name)
 
-    return {"status": "complete", "comicid": mangaid, "comicname": manga_name, "content_type": "manga"}
+    return _added(mangaid, manga_name, populated)
 
 
 def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None, announce=False):
@@ -604,6 +687,8 @@ def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None, anno
             title_hint=manga_name,
             alternate_titles=manga.get("alt_titles", []),
         )
+        # None as well when MangaDex did not answer, and without the id the daily check passes the series over.
+        mangadex_uuid = mangadex_uuid or dbmanga.get("MangaDexID")
 
     comic_values = {
         "ComicID": mangaid,
@@ -661,11 +746,11 @@ def add_myanimelist(mangaid, imported=None, calledfrom=None, location=None, anno
     db.upsert("comics", cover_values, controlValueDict)
 
     mal_num_chapters = manga.get("last_chapter")
-    _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapters, controlValueDict)
+    populated = _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapters, controlValueDict)
 
     series_service.ComicSort(comicorder=runtime.current().comic_sort, imported=mangaid)
 
     logger.info("[MAL] Successfully added manga: %s" % manga_name)
     emit_add_activity("succeeded", mangaid, comicname=manga_name)
 
-    return {"status": "complete", "comicid": mangaid, "comicname": manga_name, "content_type": "manga"}
+    return _added(mangaid, manga_name, populated)

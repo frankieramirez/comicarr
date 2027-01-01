@@ -15,6 +15,7 @@ Runs after cmtag.run() completes during post-processing. Stores originals
 in ai_metadata_history for per-field revert.
 """
 
+import contextlib
 import os
 import shutil
 import tempfile
@@ -205,7 +206,8 @@ def _write_comicinfo(cbz_path, enriched_fields):
                     for item in zf_in.infolist():
                         zf_out.writestr(item, updated_xml if item is metadata else zf_in.read(item))
 
-            shutil.copymode(cbz_path, tmp_path)
+            with contextlib.suppress(PermissionError):  # A share of another user refuses that.
+                shutil.copymode(cbz_path, tmp_path)
             os.replace(tmp_path, cbz_path)
         except Exception:
             if os.path.exists(tmp_path):

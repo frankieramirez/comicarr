@@ -38,7 +38,10 @@ export default function WantedTable({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div ref={keepScroll} className="flex-1 min-h-0 overflow-auto">
+      <div
+        ref={keepScroll}
+        className="flex-1 min-h-0 overflow-auto sideways:min-h-56"
+      >
         <DataTable
           table={table}
           // A tick, a key or a Skip then renders only the rows it changes.
@@ -49,8 +52,14 @@ export default function WantedTable({
       {pagination && onNextPage && onPrevPage && (
         <DataTableServerPagination
           pagination={pagination}
-          onNextPage={onNextPage}
-          onPrevPage={onPrevPage}
+          onNextPage={() => {
+            keepScroll.toTop();
+            onNextPage();
+          }}
+          onPrevPage={() => {
+            keepScroll.toTop();
+            onPrevPage();
+          }}
         />
       )}
     </div>

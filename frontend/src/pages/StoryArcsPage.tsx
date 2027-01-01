@@ -72,7 +72,7 @@ export default function StoryArcsPage() {
             isRetrying={isFetching}
           />
         ) : arcs && arcs.length > 0 ? (
-          <div className="border-t border-border-subtle">
+          <div className="@container border-t border-border-subtle">
             {arcs.map((arc) => (
               <StoryArcCard key={arc.StoryArcID} arc={arc} />
             ))}
