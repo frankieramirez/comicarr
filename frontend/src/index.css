@@ -5,6 +5,9 @@
 @custom-variant dark (&:is(.dark *));
 /* Wide and tall enough for a locked header region above an inner scroller. */
 @custom-variant split (@media (width >= 48rem) and (height >= 720px));
+/* A phone held sideways. Not an upright one, whose keyboard can make the window
+   as low: nothing may move while someone types. */
+@custom-variant sideways (@media (width >= 35rem) and (height < 480px));
 
 :root {
   color-scheme: light;

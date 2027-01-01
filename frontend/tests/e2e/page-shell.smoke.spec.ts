@@ -240,3 +240,94 @@ for (const viewport of [
     await expect(page.getByText("Imported Saga #12")).toBeInViewport();
   });
 }
+
+// A phone held sideways: the header and filters once left these lists 0 to
+// 107px. The page scrolls down to the list, which keeps its own scrolling.
+for (const { path, last } of [
+  { path: "/library", last: 20 },
+  { path: "/wanted", last: TALL },
+  { path: "/wanted?view=issue", last: TALL },
+]) {
+  test(`the list of ${path} can be read on a phone held sideways`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 750, height: 342 });
+    await mockTallPages(page);
+    await page.route("**/api/series", (route) =>
+      route.fulfill({
+        json: Array.from({ length: TALL }, (_, index) => ({
+          ComicID: `comic-${index + 1}`,
+          ComicName: `Wanted series ${index + 1}`,
+          ComicYear: "2026",
+          ComicPublisher: "Image",
+          Status: "Active",
+          Have: 0,
+          Total: 1,
+        })),
+      }),
+    );
+    await page.goto(path);
+    const name = (row: number) =>
+      page.getByText(`Wanted series ${row}`, { exact: true });
+    await expect(name(1)).toBeAttached();
+
+    // The wheel, not scrollIntoView: that also scrolls what a person cannot.
+    await page.mouse.move(300, 20);
+    await page.mouse.wheel(0, 700);
+    await page.mouse.move(300, 200);
+    await expect(name(1)).toBeInViewport({ ratio: 1 });
+    await expect(name(3)).toBeInViewport({ ratio: 1 });
+    await page.mouse.wheel(0, 5_000);
+    await expect(name(last)).toBeInViewport({ ratio: 1 });
+  });
+}
+
+test("the keyboard of an upright phone does not let the page scroll", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 412, height: 400 });
+  await mockTallPages(page);
+  await page.goto("/wanted");
+  await expect(page.getByTestId("wanted-series-row").first()).toBeAttached();
+  await expect(page.getByTestId("page-shell")).not.toHaveCSS(
+    "overflow-y",
+    "auto",
+  );
+});
+
+test("the Library folder of a series can be saved on a phone held sideways", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 750, height: 342 });
+  await page.route("**/api/series/991", async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.fallback();
+      return;
+    }
+    await route.fulfill({
+      json: {
+        comic: {
+          ComicID: "991",
+          ComicName: "Ultimate Wolverine",
+          ComicYear: "2025",
+          Status: "Active",
+          ComicLocation: "/comics/Ultimate Wolverine (2025)",
+        },
+        issues: [],
+        annuals: [],
+      },
+    });
+  });
+  await page.goto("/series/991");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Change folder" }).click();
+  const dialog = page.getByRole("dialog", { name: "Library folder" });
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeInViewport({
+    ratio: 1,
+  });
+  await dialog.hover();
+  await page.mouse.wheel(0, 400);
+  await expect(
+    dialog.getByRole("button", { name: "Save folder" }),
+  ).toBeInViewport({ ratio: 1 });
+});

@@ -472,7 +472,7 @@ export default function SeriesTable({
       {isGridView ? (
         <div
           ref={keepScroll}
-          className="flex-1 min-h-0 overflow-auto px-8 pb-6 pt-1"
+          className="flex-1 min-h-0 overflow-auto px-8 pb-6 pt-1 sideways:min-h-56"
         >
           <SeriesGrid
             rows={pageRows}
@@ -480,7 +480,10 @@ export default function SeriesTable({
           />
         </div>
       ) : (
-        <div ref={keepScroll} className="flex-1 min-h-0 overflow-auto">
+        <div
+          ref={keepScroll}
+          className="flex-1 min-h-0 overflow-auto sideways:min-h-56"
+        >
           {/* min-width only on md+: phone list is a 3-col adaptive row, not a
               squeezed desktop table that collapses the title track (#414). */}
           <div

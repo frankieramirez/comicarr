@@ -341,7 +341,7 @@ export default function IndustryReleasesView({
         </div>
       )}
 
-      <div className="flex-1 min-h-0 overflow-auto">
+      <div className="flex-1 min-h-0 overflow-auto sideways:min-h-56">
         {aiStatus?.configured && data?.offset === 0 && !mangaFormat && (
           <div className="px-8 py-4">
             <AiSuggestions />
