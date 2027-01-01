@@ -1120,3 +1120,115 @@ class TestIssueYears:
         _mock_globals["config"].AUTO_IMPORT_ENABLED = False
         assert self._match(importinbox, "Batman", ["Batman 050 (2018)"]) is None
         assert _mock_globals["db"].upsert.call_args.args[1]["SuggestedComicID"] is None
+
+
+class TestFoldersThatAreNotASeries:
+    """#1657 has "$Publisher/$Series ($Year)": such a folder, a week or a pack is read file by file."""
+
+    RUNS = TestIssueYears.RUNS
+    YEARS = TestIssueYears.YEARS
+
+    def _scan(self, importinbox, paths, *, remembered=None, series=None, fail=()):
+        """``{path: ComicID}`` of what was imported from the folder the paths share, and the counts."""
+        files = ["/import/%s.cbz" % path for path in paths]
+        by_id = {importinbox._filepath_to_impid(file): path for file, path in zip(files, paths)}
+        imported = {}
+
+        def finalize(ctx, imp_ids, comic_id, **kwargs):
+            if comic_id in fail:
+                raise RuntimeError("the share is gone")
+            imported.update({by_id[imp_id]: comic_id for imp_id in imp_ids})
+
+        with (
+            patch("comicarr.app.imports.queries.issue_years", lambda cid, n: self.YEARS.get((cid, n), set())),
+            patch("comicarr.app.imports.folder_memory.recall", return_value=remembered),
+            patch("comicarr.app.imports.finalization.finalize_manual_match", side_effect=finalize),
+        ):
+            group = {"group_name": paths[0].split("/")[0], "files": files}
+            result = importinbox._match_group("folder:1", group, series or self.RUNS)
+        assert sum(result.values()) == len(files)
+        assert result["auto_imported"] == len(imported)
+        return imported
+
+    @pytest.mark.parametrize(
+        "folder",
+        [
+            "DC Comics",
+            "DC Comics/Batman",
+            "DC Comics/Batman (2016)",
+            "2024.10.09 Week",
+            "Batman 050 (2018) (Digital) (Group)",
+            "Batman 041-052 (2018) (Digital)",
+            "Batman (2016-2019)",
+            "Batman v2016",
+        ],
+    )
+    def test_a_file_is_imported_by_its_own_name(self, importinbox, folder):
+        path = folder + "/Batman 050 (2018) (Digital) (Group)"
+        assert self._scan(importinbox, [path]) == {path: "new"}
+
+    def test_each_file_goes_to_its_own_run_and_the_rest_waits(self, importinbox, _mock_globals):
+        paths = [
+            "DC/Batman 050 (2018)",
+            "DC/Batman 050 (2016)",
+            "DC/Batman 052 (2018)",
+            "DC/Batman 001",
+            "DC/Flash 001 (2016)",
+        ]
+        assert self._scan(importinbox, paths) == {paths[0]: "new", paths[1]: "old"}
+        waiting = [
+            call.args[1]["ComicFilename"]
+            for call in _mock_globals["db"].upsert.call_args_list
+            if call.args[1].get("DynamicName") == "folder:1"
+        ]
+        assert waiting == ["Batman 052 (2018).cbz", "Batman 001.cbz", "Flash 001 (2016).cbz"]
+
+    @pytest.mark.parametrize(
+        "folder",
+        [
+            "Batman Annual (2018)",
+            "Batman Beyond",
+            "Batman.Beyond.001-012",
+            "DC Comics/Batman (2011)",
+            "DC Comics/Batman v2011",
+            "Batman (2011-2013)",
+            "DC Comics/Trades",
+            "DC Comics (TPB)",
+            "Manga",
+        ],
+    )
+    def test_a_folder_that_says_something_else_leaves_it_to_the_person(self, importinbox, folder):
+        assert self._scan(importinbox, [folder + "/Batman 050 (2018)"]) == {}
+
+    def test_a_title_with_dots_is_found_in_the_folder_name(self, importinbox):
+        joe = [{"ComicID": "new", "ComicName": "G.I. Joe", "ComicYear": "2016"}]
+        assert self._scan(importinbox, ["G.I. Joe 041-052/G.I. Joe 050 (2018)"], series=joe)
+        assert not self._scan(importinbox, ["G.I. Joe Special Missions/G.I. Joe 050 (2018)"], series=joe)
+        assert not self._scan(importinbox, ["G.I. Joe Origins/G.I. Joe 050 (2018)"], series=joe)
+
+    def test_a_series_folder_is_still_matched_as_one(self, importinbox):
+        paths = ["Batman (2011)/Batman 050 (2018)", "Batman (2011)/Batman 050 (2016)"]
+        assert self._scan(importinbox, paths[:1]) == {}
+        assert self._scan(importinbox, paths) == {}
+
+    def test_a_folder_a_person_picked_a_series_for_keeps_that_pick(self, importinbox):
+        pick = {"comic_id": "gone", "comic_name": "Batman", "folder_name": "DC", "chosen_at": None}
+        assert self._scan(importinbox, ["DC/Batman 050 (2018)"], remembered=pick) == {}
+
+    def test_one_series_that_fails_does_not_stop_the_others(self, importinbox, _mock_globals):
+        paths = ["DC/Batman 050 (2018)", "DC/Batman 050 (2016)"]
+        assert self._scan(importinbox, paths, fail=("new",)) == {paths[1]: "old"}
+        row = next(
+            call.args[1]
+            for call in _mock_globals["db"].upsert.call_args_list
+            if call.args[1]["ComicFilename"] == "Batman 050 (2018).cbz"
+        )
+        assert (row["SuggestedComicID"], row["Status"]) == ("new", "Not Imported")
+
+    def test_a_file_that_may_still_grow_waits(self, importinbox):
+        with patch.object(importinbox, "may_still_grow", return_value=True):
+            assert self._scan(importinbox, ["DC/Batman 050 (2018)"]) == {}
+
+    def test_with_automatic_import_off_every_file_waits(self, importinbox, _mock_globals):
+        _mock_globals["config"].AUTO_IMPORT_ENABLED = False
+        assert self._scan(importinbox, ["DC/Batman 050 (2018)"]) == {}

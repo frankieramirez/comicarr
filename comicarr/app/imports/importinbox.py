@@ -353,6 +353,20 @@ def _match_group(group_key, group_info, series_list, matcher=None):
     context = folder_context(best_match, files)
 
     if (
+        group_key.startswith("folder:")
+        and not remembered
+        and getattr(runtime.current().config, "AUTO_IMPORT_ENABLED", True)
+        and confidence < runtime.current().config.AUTO_IMPORT_CONFIDENCE
+        and not matcher.titled(match_name)
+    ):
+        filed, tried = _file_by_own_names(group_name, pending_files, matcher)
+        result["auto_imported"] += filed
+        result["queued_for_review"] += len(tried) - filed
+        pending_files = [filepath for filepath in pending_files if filepath not in tried]
+        if not pending_files:
+            return result
+
+    if (
         getattr(runtime.current().config, "AUTO_IMPORT_ENABLED", True)
         and best_match
         and len(tied_ids) == 1
@@ -513,6 +527,77 @@ def _series_by_issue_dates(titled, group_name, files):
         if fitting and (started or len(fitting) == len(files)):
             found.append((series, fitting))
     return found[0] if len(found) == 1 else (None, set())
+
+
+def _file_by_own_names(group_name, filepaths, matcher):
+    """Import what can be told by its own name from a folder that is not a series, such as a publisher or a week.
+
+    Returns how many files were imported, and every file that was tried. One
+    that fails waits with its series, like a loose file.
+    """
+    own = {}
+    for filepath in filepaths:
+        series = _series_of_file(group_name, filepath, matcher)
+        if series is not None and not may_still_grow(filepath):
+            own.setdefault(series["ComicID"], (series, []))[1].append(filepath)
+
+    filed = 0
+    tried = set()
+    for series, files in own.values():
+        logger.info(
+            "[IMPORT-INBOX] Matching %d file(s) in '%s' to '%s' by their own names"
+            % (len(files), group_name, series.get("ComicName", ""))
+        )
+        for filepath in files:
+            _pending_auto_import_record(filepath, series, 100, _series_issue_number(filepath, series, {}))
+        if _finalize_auto_import_group(files, series, 100):
+            filed += len(files)
+        tried.update(files)
+    return filed, tried
+
+
+def _series_of_file(group_name, filepath, matcher):
+    """The one library series a file names: its exact title, and an issue of that number from the year in the name.
+
+    ``None`` when a folder above the file says something else.
+    """
+    filename = os.path.basename(filepath)
+    title = (manga_parser.parse_manga_filename(filename) or {}).get("series_name")
+    titled = matcher.titled(title) if title else []
+    named = set(re.findall(_YEAR_PATTERN, filename))
+    if not titled or not named:
+        return None
+    series, fitting = _series_by_issue_dates(titled, title, [filepath])
+    if not fitting:
+        return None
+    folders = os.path.dirname(filepath).split(os.sep)
+    folders = folders[folders.index(group_name) :] if group_name in folders else folders
+    years = named | {_series_year(series)}
+    return series if all(_folder_allows(folder, title, years) for folder in folders) else None
+
+
+def _folder_allows(folder, title, years):
+    """Whether files of this title and of these years (of the series and of the issue) can be in a folder of this name.
+
+    Not in one for books or annuals, one with another year, or one with the
+    title and another word: "Batman Beyond" is not "Batman".
+    """
+    plain = re.sub(r"[()\[\]_]", " ", folder)
+    if _BOOK.search("(" + plain) or re.search(r"\bmanga\b", plain, re.I):
+        return False
+    for first, last in re.findall(r"[(\[][^)\]]*?((?:19|20)\d{2})(?:\s*[-\u2013]\s*((?:19|20)\d{2}))?\b", folder):
+        if not any(first <= year <= (last or first) for year in years):
+            return False
+    for year in re.findall(r"\bv((?:19|20)\d{2})\b", folder, re.I):
+        if year not in years:
+            return False
+    title = r"(?<!\w)%s(?!\w)" % re.escape(normalize_title(title))
+    bare = re.sub(r"[(\[][^)\]]*[)\]]", " ", folder.replace("_", " "))
+    for words in (normalize_title(bare), normalize_title(bare.replace(".", " "))):
+        rest = re.sub(title, " ", words, count=1)
+        if rest != words and re.search(r"[^\W\d]{2}", re.sub(r"\bv(?:ol(?:ume)?)?\s*\d+\b", " ", rest)):
+            return False
+    return True
 
 
 def score_series(match_name, years, series):
