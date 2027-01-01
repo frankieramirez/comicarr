@@ -4,7 +4,11 @@ import { statusTone } from "@/lib/statusTone";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
 import { useState, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { createColumnHelper, type SortingState } from "@tanstack/react-table";
+import {
+  createColumnHelper,
+  type FilterFn,
+  type SortingState,
+} from "@tanstack/react-table";
 import { useQueryStates, parseAsStringLiteral } from "nuqs";
 import {
   Trash2,
@@ -59,6 +63,7 @@ import {
   useBulkResumeSeries,
 } from "@/hooks/useSeries";
 import { useHistoryScroll } from "@/hooks/useHistoryPlace";
+import { nameSearch } from "@/lib/nameSearch";
 import { useToast } from "@/components/ui/toast";
 import type { Comic } from "@/types";
 
@@ -66,6 +71,15 @@ import type { Comic } from "@/types";
 const STATUS_COLUMN = "Status";
 
 const columnHelper = createColumnHelper<ComicarrTableFeatures, Comic>();
+
+const matchesSearch: FilterFn<ComicarrTableFeatures, Comic> = Object.assign(
+  (
+    row: ComicarrRow<Comic>,
+    columnId: string,
+    matches: ReturnType<typeof nameSearch>,
+  ) => matches(row.getValue(columnId)),
+  { resolveFilterValue: nameSearch },
+);
 
 const LIBRARY_VIEW_KEY = "comicarr-library-view";
 
@@ -166,15 +180,15 @@ export default function SeriesTable({
   const search = urlStore.state.globalFilter;
 
   const searchedCount = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return filteredData.length;
+    if (!search.trim()) return filteredData.length;
+    const matches = nameSearch(search);
     return filteredData.filter((comic) =>
       [
         comic.ComicName,
         comic.ComicPublisher,
         comic.Status,
         comic.ComicYear,
-      ].some((value) => value?.toString().toLowerCase().includes(query)),
+      ].some(matches),
     ).length;
   }, [filteredData, search]);
 
@@ -198,6 +212,7 @@ export default function SeriesTable({
     data: filteredData,
     columns,
     getRowId: (row) => row.ComicID,
+    globalFilterFn: matchesSearch,
     pagination,
     selection: { scope: "page" },
     store,

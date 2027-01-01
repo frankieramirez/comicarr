@@ -291,6 +291,24 @@ describe("SeriesTable", () => {
     );
   });
 
+  it("finds a series typed without its marks, on every page of the count", () => {
+    window.history.pushState({}, "", "/library?search=spiderman");
+    const data = series(30);
+    data[25].ComicName = "Ultimate Spider-Man";
+    data[26].ComicName = "Spider-Woman";
+    render(
+      <NuqsAdapter>
+        <SeriesTable data={data} />
+      </NuqsAdapter>,
+    );
+
+    expect(screen.getAllByText("Ultimate Spider-Man").length).toBeGreaterThan(
+      0,
+    );
+    expect(screen.queryByText("Spider-Woman")).toBeNull();
+    expect(screen.getByText("1–1 of 1")).toBeTruthy();
+  });
+
   // Regression: `selectedSeriesIds` used to read the raw rowSelection keys, so
   // a row filtered out of view stayed selected, stayed counted in the bulk
   // bar, and stayed a target of bulk delete/pause/resume — the #307 class.

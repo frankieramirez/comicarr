@@ -1,6 +1,7 @@
 import { ph, t } from "@lingui/core/macro";
 import { FILTER_CHIP } from "@/lib/segmented";
 import { errorText } from "@/lib/api";
+import { nameSearch } from "@/lib/nameSearch";
 import { Trans } from "@lingui/react/macro";
 import {
   startTransition,
@@ -64,13 +65,10 @@ const byDayThenName = (a: UpcomingIssue, b: UpcomingIssue) =>
     sensitivity: "base",
   });
 
-const matchesText = (issue: UpcomingIssue, text: string) => {
-  const needle = text.trim().toLowerCase();
-  return (
-    !needle ||
-    (issue.ComicName || "").toLowerCase().includes(needle) ||
-    (issue.Publisher || "").toLowerCase().includes(needle)
-  );
+const textMatcher = (text: string) => {
+  const matchesName = nameSearch(text);
+  return (issue: UpcomingIssue) =>
+    matchesName(issue.ComicName) || matchesName(issue.Publisher);
 };
 
 /**
@@ -154,16 +152,15 @@ export default function MyReleasesView({
     [startReview],
   );
 
-  const kindAndText = useMemo(
-    () =>
-      issues.filter(
-        (issue) =>
-          (format === "all" ||
-            (format === "manga") === (issue.ContentType === "manga")) &&
-          matchesText(issue, filter),
-      ),
-    [issues, format, filter],
-  );
+  const kindAndText = useMemo(() => {
+    const matchesText = textMatcher(filter);
+    return issues.filter(
+      (issue) =>
+        (format === "all" ||
+          (format === "manga") === (issue.ContentType === "manga")) &&
+        matchesText(issue),
+    );
+  }, [issues, format, filter]);
 
   const counts = useMemo(() => {
     const tally: Record<StateTab, number> = {
@@ -242,7 +239,7 @@ export default function MyReleasesView({
     action: "queue" | "skip",
   ) => {
     const ids = selectedRows
-      .filter((issue) => matchesText(issue, boxText.current))
+      .filter(textMatcher(boxText.current))
       .map((issue) => issue.IssueID);
     if (ids.length > 0)
       reportBulkResult(await mutation.mutateAsync(ids), action);
