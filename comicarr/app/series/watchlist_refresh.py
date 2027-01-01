@@ -45,7 +45,15 @@ from comicarr.app.series import add, rescan
 from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
 from comicarr.app.series.new_issues import listed_late
-from comicarr.app.series.same_issue import doubled_ids, has_or_chose, taken_out, under_new_ids
+from comicarr.app.series.same_issue import (
+    MOST_TAKEN_OUT,
+    STAYS,
+    doubled_ids,
+    has_or_chose,
+    taken_out,
+    turned_down,
+    under_new_ids,
+)
 
 # How often, and for how many seconds, a refresh waits when ComicVine's hourly
 # limit is reached. Together a little over that hour.
@@ -55,10 +63,6 @@ LIMIT_TRIES = 7
 # Seconds between the end of one queued refresh and the start of the next, so a
 # batch does not press on ComicVine or MangaDex.
 REFRESH_GAP = 3
-
-# ``comics.cv_removed`` of a series that ComicVine took most issues out of. 1 is a series that gave way to another
-# one, and 2 comes from Mylar3.
-ISSUES_TAKEN_OUT = 3
 
 # A refresh that began this often is not kept again when the database fails.
 KEEP_THROUGH_OUTAGES = 5
@@ -247,7 +251,8 @@ def run_refresh_queue(queue, ledger=None, maintenance=None):
                 queue.put(item)
                 time.sleep(maintenance_retry_delay(begun + 1))
                 continue
-            if isinstance(e, RefreshFailed) and cv.limit_reached_since(started):
+            unanswered = isinstance(e, RefreshFailed) and e.reason_code == "refresh_failed"
+            if unanswered and cv.limit_reached_since(started):
                 tries = values.get("limit_tries", 0) + 1
                 if tries < LIMIT_TRIES:
                     logger.info(
@@ -314,6 +319,15 @@ def _report_refresh_failed(comicid, comicname, seriesyear, reason_code="refresh_
         logger.fdebug("[ACTIVITY] refresh.failed emit skipped: %s" % emit_err)
 
 
+def _report_refreshed(comicid, comicname, seriesyear):
+    try:
+        from comicarr.app.activity.producers import emit_series_activity
+
+        emit_series_activity("refresh", "succeeded", comicid, comicname=comicname, seriesyear=seriesyear)
+    except Exception as emit_err:
+        logger.fdebug("[ACTIVITY] refresh.succeeded emit skipped: %s" % emit_err)
+
+
 def _with_current_state(conn, ComicID, iss_list):
     """``iss_list`` with the status and file each issue has now, locked until ``conn`` commits.
 
@@ -353,15 +367,17 @@ def _keep_taken_out(conn, ComicID, stored, listed):
     """
     of_series = comics.c.ComicID == ComicID
     flag = conn.execute(select(comics.c.cv_removed).where(of_series)).scalar()
+    known = flag in (STAYS, MOST_TAKEN_OUT)
     kept = []
-    for row in taken_out(stored, listed, again=flag == ISSUES_TAKEN_OUT):
+    for row in taken_out(stored, listed, again=known):
         if not _stored_elsewhere(conn, row):
             conn.execute((annuals if "ReleaseComicID" in row else issues).insert(), dict(row))
-            kept.append(str(row["Issue_Number"]))
-    now = ISSUES_TAKEN_OUT if kept else 0
-    if flag != 2 and now != (flag or 0):
+            if not turned_down(row):
+                kept.append(str(row["Issue_Number"]))
+    now = MOST_TAKEN_OUT if kept else 0
+    if flag != STAYS and now != (flag or 0):
         conn.execute(comics.update().where(of_series).values(cv_removed=now))
-    return [] if flag == ISSUES_TAKEN_OUT else kept
+    return [] if known else kept
 
 
 def _replace_issue_rows(conn, ComicID, chkstatus, iss_list, lastupdated, pause_status):
@@ -770,6 +786,13 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                     chkstatus = add.reload_series(
                         ComicID, mismatch, calledfrom="dbupdate", annload=annload, csyear=csyear, fixed_type=fixed_type
                     )
+                    if chkstatus.get("reason_code") == "comicvine_lists_none":
+                        # Its issues stay, so their files are looked for as ever.
+                        rescan.rescan_series(ComicID)
+                        if chkstatus["known"]:
+                            if calledfrom == "refresh":
+                                _report_refreshed(ComicID, ComicName, dspyear)
+                            continue
                     if chkstatus["status"] != "complete":
                         why = chkstatus.get("reason_code", "refresh_failed")
                         return _give_up(calledfrom, ComicID, ComicName, dspyear, why, chkstatus.get("detail"))

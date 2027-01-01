@@ -34,7 +34,7 @@ from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import annuals, comics, issues, metadata
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.metadata.cv_cache import CVCache
-from comicarr.app.series import comic_add, folder_rescan, watchlist_refresh
+from comicarr.app.series import comic_add, folder_rescan, same_issue, watchlist_refresh
 from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
 from tests.query_count import count_statements
@@ -1426,8 +1426,14 @@ def test_a_series_comicvine_emptied_stays_as_it_was(library, status, renamed):
     library.refresh()
 
     assert _what_a_person_has(library) == before
-    assert library.series_row() == series
+    assert library.series_row() == {**series, "cv_removed": same_issue.ALL_TAKEN_OUT}
     assert _told(library) == ("refresh", "failed", "comicvine_lists_none", None)
+
+    # Said once.
+    library.refresh()
+
+    assert _what_a_person_has(library) == before
+    assert _told(library) == ("refresh", "succeeded", None, None)
 
     library.comicvine.edited.clear()
     library.comicvine.volumes[SERIES] = ("Harbor Lights", 7)
@@ -1435,6 +1441,93 @@ def test_a_series_comicvine_emptied_stays_as_it_was(library, status, renamed):
 
     assert _told(library)[:2] == ("refresh", "succeeded")
     assert {name: _what_a_person_has(library)[name] for name in before} == before
+    healed = library.series_row()
+    assert (healed["Status"], healed["ComicName"], healed["Total"]) == (status, "Harbor Lights", 7)
+    assert not healed["cv_removed"]
+
+    # Emptied again, which is another change.
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 0)
+    library.refresh()
+
+    assert _told(library)[2] == "comicvine_lists_none"
+
+
+@pytest.mark.parametrize("listed, told", [(5, None), (1, "#2, #3, #6")])
+def test_an_emptied_series_that_is_filled_in_part_is_refreshed_as_if_it_was_never_empty(library, listed, told):
+    before = _with_six(library, 0)
+    library.refresh()
+
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", listed)
+    library.refresh()
+
+    assert _what_a_person_has(library) == (before if told else {name: before[name] for name in list(before)[:listed]})
+    assert _told(library)[3] == told
+
+
+@pytest.mark.parametrize("status", ["Skipped", "Ignored"])
+@pytest.mark.parametrize("refreshed_before", [True, False])
+def test_a_person_can_let_go_of_an_emptied_series(library, status, refreshed_before):
+    before = _with_six(library, 0)
+    if refreshed_before:
+        library.refresh()
+    for issue_id in before:
+        assert series_service.set_issue_status(None, issue_id, status, "owner")["success"]
+
+    library.refresh()
+
+    assert not _rows(library, issues)
+    assert _told(library)[:2] == ("refresh", "succeeded")
+    assert not library.series_row()["cv_removed"]
+
+
+def test_an_emptied_series_still_finds_its_files(library):
+    _with_six(library, 0)
+    library.refresh()
+    scanned = []
+    library.monkeypatch.setattr(watchlist_refresh.rescan, "rescan_series", scanned.append)
+
+    library.refresh()
+
+    assert scanned == [SERIES]
+
+
+def test_a_series_that_lost_most_and_then_all_issues_keeps_what_it_kept(library):
+    """Also when it is filled again and has grown, so that they are no longer most."""
+    before = _without_turned_down(_with_six(library, 1))
+    library.refresh()
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 0)
+    library.refresh()
+    assert _told(library)[:2] == ("refresh", "succeeded")
+
+    library.comicvine.entries.update({n: ("99%04d" % n, 100 + n, "New") for n in range(2, 30)})
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 29)
+    library.refresh()
+
+    after = _what_a_person_has(library)
+    assert {name: after.get(name) for name in before} == before
+
+
+def test_a_series_that_mylar_kept_is_not_reported_and_keeps_its_mark(library):
+    """Post-processing reads the 2 of a paused series."""
+    before = _with_six(library, 0)
+    library.set_series(cv_removed=2, Status="Paused")
+    for listed in (0, 1, 1):
+        library.comicvine.volumes[SERIES] = ("Harbor Lights", listed)
+        library.refresh()
+
+        assert _told(library) == ("refresh", "succeeded", None, None)
+        assert library.series_row()["cv_removed"] == 2
+        assert set(_without_turned_down(before)) <= set(_what_a_person_has(library))
+
+
+def test_what_comicvine_answered_is_said_when_its_limit_is_reached_meanwhile(library):
+    """Another request can reach the limit. A second try would find the series as known and say nothing."""
+    _with_six(library, 0)
+    library.monkeypatch.setattr(watchlist_refresh.cv, "limit_reached_since", lambda _started: True)
+
+    library.refresh()
+
+    assert _told(library)[2] == "comicvine_lists_none"
 
 
 def test_a_series_comicvine_emptied_can_be_removed_by_hand(library):
@@ -1500,7 +1593,8 @@ def _without_turned_down(before):
 
 
 def test_most_issues_gone_at_once_stay_and_new_ones_come(library):
-    before = _without_turned_down(_with_six(library, 1))
+    had = _with_six(library, 1)
+    before = _without_turned_down(had)
     with library.engine.begin() as conn:
         # Nobody has or chose this one.
         row = {"IssueID": SERIES + "099", "Issue_Number": "99", "ComicID": SERIES, "Status": "Skipped"}
@@ -1508,7 +1602,8 @@ def test_most_issues_gone_at_once_stay_and_new_ones_come(library):
 
     library.refresh()
 
-    assert _what_a_person_has(library) == before
+    # What was turned down stays until the next refresh, for the volume it moved to.
+    assert _what_a_person_has(library) == had
     assert _told(library) == ("refresh", "failed", "comicvine_lists_few", "#2, #3, #6")
     assert library.series_row()["LastUpdated"] > "2024-01-01 00:00:00"
 
@@ -1567,7 +1662,7 @@ def test_issues_that_move_into_a_series_of_the_library_keep_their_state(library,
     rows = _rows(library, issues)
     assert sorted(rows) == sorted([*before, "8000050"])
     assert {name for name, row in rows.items() if row["ComicID"] == SERIES} == {SERIES + "001"}
-    for number in (2, 3, 6) if old_series_first else (2, 3, 4, 5, 6):
+    for number in range(2, 7):
         name = "%s%03d" % (SERIES, number)
         assert {**before[name], "ComicID": "8000"} == {field: rows[name][field] for field in KEPT}
 

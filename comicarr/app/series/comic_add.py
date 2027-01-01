@@ -49,7 +49,7 @@ from comicarr.app.series import service as series_service
 from comicarr.app.series.add_activity import emit_add_activity
 from comicarr.app.series.new_issues import listed_late
 from comicarr.app.series.queries import is_failed_add_placeholder
-from comicarr.app.series.same_issue import has_or_chose
+from comicarr.app.series.same_issue import ALL_TAKEN_OUT, MOST_TAKEN_OUT, STAYS, TURNED_DOWN, has_or_chose
 from comicarr.app.weekly import pull
 
 
@@ -395,9 +395,13 @@ def add_comic(
         if not issued:
             logger.warn("[REFRESH] ComicVine did not return the full issue list for %s" % comic["ComicName"])
             return _abandon_add(comicid, dbcomic, limit_since)
-        if not issued["issuechoice"] and _stored_issue_ids(comicid):
+        if not issued["issuechoice"] and _stored_issue_ids(comicid, issues.c.Status.not_in(TURNED_DOWN)):
             logger.warn("[REFRESH] ComicVine lists no issue for %s. Keeping the stored ones" % comic["ComicName"])
-            return {**_abandon_add(comicid, dbcomic, limit_since), "reason_code": "comicvine_lists_none"}
+            known = dbcomic["cv_removed"] in (STAYS, MOST_TAKEN_OUT, ALL_TAKEN_OUT)
+            if not known:
+                db.upsert("comics", {"cv_removed": ALL_TAKEN_OUT}, {"ComicID": comicid})
+            abandoned = _abandon_add(comicid, dbcomic, limit_since)
+            return {**abandoned, "reason_code": "comicvine_lists_none", "known": known}
 
     if comic["ComicName"].startswith("The "):
         sortname = comic["ComicName"][4:]
@@ -1034,9 +1038,9 @@ def add_comic(
         return {"status": "complete"}
 
 
-def _stored_issue_ids(comicid):
+def _stored_issue_ids(comicid, *conditions):
     with db.get_engine().connect() as conn:
-        return set(conn.execute(select(issues.c.IssueID).where(issues.c.ComicID == comicid)).scalars())
+        return set(conn.execute(select(issues.c.IssueID).where(issues.c.ComicID == comicid, *conditions)).scalars())
 
 
 def _holds_most(listed, stored_ids):
