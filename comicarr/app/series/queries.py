@@ -15,7 +15,9 @@ Uses SQLAlchemy Core via the existing db module.
 
 import json
 import re
+import threading
 import unicodedata
+from contextlib import contextmanager
 
 from sqlalchemy import Integer, and_, case, delete, func, literal, or_, select, update
 
@@ -530,10 +532,33 @@ def resume_comic(comic_id, *, conn=None):
     return _update_one(stmt, conn=conn)
 
 
+# The name of a series whose add failed. ``is_failed_add_placeholder`` goes by its start.
+FAILED_ADD_NAME = "Fetch failed, try refreshing. (%s)"
+
 # What each series was before an add or refresh made it Loading. Two of them can run at once.
 _before_loading = {}
 # The paused series that are being refreshed.
 _paused_refreshes = set()
+# ``series``: what the add or refresh of this thread has on Loading, and whether that is a new one.
+_here = threading.local()
+
+
+@contextmanager
+def loading_ends():
+    """Give a series that an add or refresh in here leaves on Loading its status back, however it ends.
+
+    The release list leaves out a series on Loading. A new series also gets the
+    name of a failed add, or the next try would find it "in the library".
+    """
+    outer, _here.series = getattr(_here, "series", None), {}
+    try:
+        yield
+    finally:
+        left, _here.series = _here.series, outer
+        for comic_id, new in left.items():
+            if new:
+                db.upsert("comics", {"ComicName": FAILED_ADD_NAME % comic_id}, {"ComicID": comic_id})
+            end_loading(comic_id)
 
 
 def status_before_loading(comic_id, stored):
@@ -553,6 +578,9 @@ def begin_loading(comic_id, stored, values=None):
 
     A paused series stays Paused: if Comicarr was killed now, nothing would know that it was.
     """
+    here = getattr(_here, "series", None)
+    if here is not None:
+        here[str(comic_id)] = stored is None
     if stored == "Paused":
         _paused_refreshes.add(str(comic_id))
     else:
@@ -569,6 +597,7 @@ def end_loading(comic_id):
 
     Its page is open meanwhile, so a series that was paused or resumed since stays so.
     """
+    (getattr(_here, "series", None) or {}).pop(str(comic_id), None)
     with db.get_engine().begin() as conn:
         conn.execute(
             update(t_comics)

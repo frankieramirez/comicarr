@@ -46,6 +46,9 @@ RATE_LIMITED = (
     "<status_code>107</status_code><results></results></response>"
 )
 
+# What a load balancer sends when the site behind it is down. Unlike most error pages it is good XML.
+GATEWAY = (502, "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502</h1></center></body></html>")
+
 
 class _Config(SimpleNamespace):
     """Settings the test does not name read as switched off."""
@@ -59,7 +62,7 @@ class _Config(SimpleNamespace):
 class _ComicVine:
     """Serves volumes by id; ``fail`` maps a request to the answer it gets instead.
 
-    A request is named ``volume:<id>``, ``issues:<id>:<offset>`` or ``search``.
+    A request is named ``volume:<id>``, ``issues:<id>:<offset>`` or ``search``. An answer can be ``(status, body)``.
     """
 
     def __init__(self):
@@ -82,7 +85,8 @@ class _ComicVine:
         body = self.fail.get(name, body)
         if isinstance(body, Exception):
             raise body
-        return SimpleNamespace(status_code=200, content=body.encode(), text=body)
+        status, body = body if isinstance(body, tuple) else (200, body)
+        return SimpleNamespace(status_code=status, content=body.encode(), text=body)
 
     @staticmethod
     def _answer(total, results):
@@ -347,6 +351,8 @@ def test_a_refresh_the_database_undoes_is_stored_again_from_the_start(library, m
         ("issues:%s:0" % SERIES, RATE_LIMITED),
         ("issues:%s:200" % SERIES, RATE_LIMITED),
         ("issues:%s:200" % SERIES, "<html>gateway timeout"),
+        ("issues:%s:200" % SERIES, GATEWAY),
+        ("issues:%s:200" % SERIES, (200, GATEWAY[1])),
         ("issues:%s:200" % SERIES, _ComicVine._answer(250, "")),
         ("issues:%s:0" % SERIES, _ComicVine._answer(0, "")),
         ("volume:%s" % SERIES, RATE_LIMITED),
@@ -360,6 +366,8 @@ def test_a_refresh_the_database_undoes_is_stored_again_from_the_start(library, m
         "first-page-rate-limited",
         "last-page-rate-limited",
         "last-page-unreadable",
+        "last-page-gateway-down",
+        "last-page-login",
         "last-page-empty",
         "issue-list-empty",
         "series-rate-limited",
@@ -470,6 +478,64 @@ def test_the_folder_of_a_series_can_be_changed_when_its_refresh_is_over(library,
 
     assert during == [("Loading" if status == "Active" else "Paused", True)]
     assert not series_queries.is_refreshing(SERIES, library.series_row()["Status"])
+
+
+def _break(library, monkeypatch, what):
+    if what == "cover":
+        monkeypatch.setattr(metadata_service, "getImage", MagicMock(side_effect=ConnectionError("cut off")))
+    elif what == "year":
+        broken = library.comicvine._volume(SERIES).replace("2004</start_year>", "</start_year>")
+        library.comicvine.fail = {"volume:%s" % SERIES: broken}
+        monkeypatch.setattr(comic_add.cv, "getComic", _first_issue_fails(comic_add.cv.getComic))
+    else:
+        library.comicvine.fail = {what % SERIES: GATEWAY}
+
+
+def _first_issue_fails(get_comic):
+    def asked(comicid, rtype, *args, **kwargs):
+        if rtype == "firstissue":
+            raise ValueError("unreadable")
+        return get_comic(comicid, rtype, *args, **kwargs)
+
+    return asked
+
+
+@pytest.mark.parametrize("status", ["Active", "Paused"])
+@pytest.mark.parametrize("what", ["volume:%s", "issues:%s:0", "issues:%s:200", "cover", "year"])
+def test_a_refresh_that_fails_in_any_way_does_not_stay_on_loading(library, monkeypatch, status, what):
+    library.set_series(Status=status)
+    with monkeypatch.context() as broken:
+        _break(library, broken, what)
+        library.refresh()
+
+    assert library.emit.call_args.args[:2] == ("refresh", "failed")
+    assert library.series_row()["Status"] == status
+    assert library.series_row()["ComicName"] == "Harbor Lights"
+    assert library.statuses() == {"Archived": 250}
+
+    library.comicvine.fail = {}
+    library.refresh()
+    assert library.emit.call_args.args[:2] == ("refresh", "succeeded")
+    assert library.series_row()["Status"] == status
+
+
+@pytest.mark.parametrize("what", ["volume:%s", "issues:%s:0", "cover", "year"])
+def test_an_add_that_fails_in_any_way_can_be_done_again(library, monkeypatch, what):
+    _forget_series(library)
+    with monkeypatch.context() as broken:
+        _break(library, broken, what)
+        try:
+            assert comic_add.add_comic(SERIES)["status"] == "incomplete"
+        except (ConnectionError, ValueError):
+            pass
+
+    assert library.series_row()["Status"] == "Active"
+    assert series_queries.is_failed_add_placeholder(SERIES)
+
+    library.comicvine.fail = {}
+    assert comic_add.add_comic(SERIES) == {"status": "complete"}
+    assert library.series_row()["ComicName"] == "Harbor Lights"
+    assert library.statuses() == {"Skipped": 250}
 
 
 def test_the_folder_and_names_changed_during_a_refresh_stay(library, monkeypatch, tmp_path):

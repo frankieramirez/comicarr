@@ -364,3 +364,15 @@ def test_a_reached_request_limit_is_no_answer(comicvine, monkeypatch):
     assert cv.pulldetails(None, "single_issue", issueid="1") is None
     assert cv.limit_reached_since(0) is True
     assert any("Rate limit exceeded" in line for line in warnings)
+
+
+@pytest.mark.parametrize("rtype", ["single_issue", "comic"])
+def test_a_page_that_is_not_comicvines_is_neither_returned_nor_cached(comicvine, monkeypatch, rtype):
+    cache = MagicMock(get=MagicMock(return_value=None))
+    monkeypatch.setattr(runtime.current().config, "CV_CACHE_ENABLED", True)
+    monkeypatch.setattr(runtime.current(), "cv_cache", cache)
+    page = b"<html><body>Log in</body></html>" if rtype == "comic" else b'{"message": "log in"}'
+    comicvine(page)
+
+    assert cv.pulldetails("43", rtype, issueid="1") is None
+    cache.set.assert_not_called()
