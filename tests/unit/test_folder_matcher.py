@@ -984,6 +984,7 @@ def yearly_annuals(library):
         ("Absolute Batman Annual 001 (2024).cbz", "annual-plain"),
         ("Absolute Batman 2025 Annual 001 (2025).cbz", "annual-2025"),
         ("Absolute Batman Annual 2026 001 (2026).cbz", "annual-2026"),
+        ("Absolute Batman 2025 Annual 001.cbz", "annual-2025"),
     ],
 )
 def test_an_annual_with_its_year_in_the_title_is_filed_under_its_series(tmp_path, yearly_annuals, name, issue_id):
@@ -1020,6 +1021,9 @@ def test_a_yearly_annual_is_filed_while_it_is_the_last_of_its_series_on_the_pull
         "Absolute Batman 2027 Annual 001 (2027).cbz",
         "Superman 2025 Annual 001 (2025).cbz",
         "Absolute Batman 2025 001 (2025).cbz",
+        # The plain annual is from 2024 and another yearly one from 2026.
+        "Absolute Batman 2025 Annual 001 (2024).cbz",
+        "Absolute Batman 2025 Annual 001 (2026).cbz",
     ],
 )
 def test_only_a_yearly_annual_the_library_holds_loses_its_year(tmp_path, yearly_annuals, name):

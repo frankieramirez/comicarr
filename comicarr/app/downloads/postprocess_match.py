@@ -522,15 +522,29 @@ def _as_the_series_annual(fl, alt_list):
     ):
         return fl
     held = db.select_all(
-        select(annuals.c.ReleaseComicName, comics.c.ComicName)
+        select(annuals.c.IssueID, annuals.c.ReleaseComicName, comics.c.ComicName)
         .join(comics, comics.c.ComicID == annuals.c.ComicID)
         .where(and_(annuals.c.ReleaseComicName.ilike("%annual%"), annuals.c.Deleted != 1))
     )
-    series = {row["ComicName"] for row in held if filechecker.dynamic_series_key(row["ReleaseComicName"]) == full_key}
+    named = [row for row in held if filechecker.dynamic_series_key(row["ReleaseComicName"]) == full_key]
+    series = {row["ComicName"] for row in named}
     if len(series) != 1:
         return fl
     name = "%s Annual" % series.pop()
-    return {**fl, "series_name": name, "series_name_decoded": name}
+    # Every yearly annual is a number 1. The year in the name says which one it is, whatever year follows.
+    return {
+        **fl,
+        "series_name": name,
+        "series_name_decoded": name,
+        "annual_ids": [row["IssueID"] for row in named],
+    }
+
+
+def _annual_rows(comic_id, number, fl):
+    wanted = [annuals.c.ComicID == comic_id, annuals.c.Int_IssueNumber == number, annuals.c.Deleted != 1]
+    if fl.get("annual_ids"):
+        wanted.append(annuals.c.IssueID.in_(fl["annual_ids"]))
+    return db.select_all(select(annuals).where(*wanted))
 
 
 def _as_the_book(fl, comicid):
@@ -1397,15 +1411,7 @@ def _match_files(
                                 % (module, fcdigit, cs["ComicID"])
                             )
                         annchk = "yes"
-                        issuechk = db.select_all(
-                            select(annuals).where(
-                                and_(
-                                    annuals.c.ComicID == cs["ComicID"],
-                                    annuals.c.Int_IssueNumber == fcdigit,
-                                    annuals.c.Deleted != 1,
-                                )
-                            )
-                        )
+                        issuechk = _annual_rows(cs["ComicID"], fcdigit, fl)
                     else:
                         annchk = "no"
                         if temploc is not None:
@@ -1472,15 +1478,7 @@ def _match_files(
                             continue
 
                         if annchk == "yes":
-                            issuechk = db.select_all(
-                                select(annuals).where(
-                                    and_(
-                                        annuals.c.ComicID == cs["ComicID"],
-                                        annuals.c.Int_IssueNumber == fcdigit,
-                                        annuals.c.Deleted != 1,
-                                    )
-                                )
-                            )
+                            issuechk = _annual_rows(cs["ComicID"], fcdigit, fl)
                         else:
                             issuechk = None
                             # The refresh is often exactly what added the

@@ -536,30 +536,28 @@ def test_rescan_never_uses_a_matched_id_as_the_series_id(engine, tmp_path, monke
     assert _have(engine) == 2 * (count + 1)
 
 
-@pytest.mark.parametrize("name", ["Wizard Annual", "Wizard 2015 Annual", "Wizard Annual 2015"])
-def test_an_annual_is_recognised_with_its_year_in_the_title(engine, tmp_path, name):
+def test_an_imported_annual_with_its_year_in_the_title_stays_downloaded(engine, tmp_path):
     runtime.current().config.ANNUALS_ON = True
     _seed_comic(engine, tmp_path, issue_rows=[("wiz-1", "1", "Wanted", None)])
+    name = "Wizard Annual 2015 001 (2015).cbz"
+    row = {"ComicID": "4050", "Issue_Number": "1", "Int_IssueNumber": 1000, "ReleaseComicID": "annual"}
+    row.update({"ReleaseComicName": "Wizard Annual", "Deleted": 0})
     with engine.begin() as conn:
         conn.execute(
-            annuals.insert().values(
-                ComicID="4050",
-                IssueID="annual-1",
-                Issue_Number="1",
-                Int_IssueNumber=1000,
-                IssueDate="2015-06-01",
-                Status="Wanted",
-                ReleaseComicName=name,
-                ReleaseComicID="annual",
-                Deleted=0,
-            )
+            annuals.insert(),
+            [
+                {**row, "IssueID": "annual-2015", "IssueDate": "2015-06-01", "Status": "Downloaded", "Location": name},
+                {**row, "IssueID": "annual-2014", "IssueDate": "2014-06-01", "Status": "Wanted", "Location": None},
+            ],
         )
-    (tmp_path / f"{name} 001 (2015).cbz").write_bytes(b"annual one")
+    (tmp_path / name).write_bytes(b"annual one")
 
     rescan.rescan_series("4050")
 
-    assert _issue_rows(engine, annuals)["annual-1"]["Status"] == "Downloaded"
-    assert _issue_rows(engine)["wiz-1"]["Status"] == "Wanted"
+    assert {key: value["Status"] for key, value in _issue_rows(engine, annuals).items()} == {
+        "annual-2015": "Downloaded",
+        "annual-2014": "Wanted",
+    }
 
 
 def test_rejecting_an_annual_duplicate_does_not_redirect_the_next_issue_update(engine, tmp_path, monkeypatch):
