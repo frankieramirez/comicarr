@@ -692,6 +692,14 @@ def match_folder(
     return replace(again, library=asked, arc_only=())
 
 
+def _is_empty(folder: str) -> bool:
+    """Whether ``folder`` can be read and has nothing in it."""
+    try:
+        return not os.listdir(folder)
+    except OSError:
+        return False
+
+
 def _match_files(
     nzb_name: str,
     nzb_folder: str,
@@ -755,8 +763,8 @@ def _match_files(
             filelist = flc.listFiles()
             if filelist["comiccount"] == 0:
                 # An empty folder is what a scan finds on most runs; for a named download it is a fault.
-                log = logger.info if scan.nzb_name == "Manual Run" else logger.warn
-                log("There were no files located - check the debugging logs if you think this is in error.")
+                say = logger.info if scan.nzb_name == "Manual Run" and _is_empty(scan.nzb_folder) else logger.warn
+                say("There were no files located - check the debugging logs if you think this is in error.")
                 return scan.result("stop")
             logger.info(
                 "I have located %s files that I should be able to post-process. Continuing..." % filelist["comiccount"]
