@@ -446,7 +446,10 @@ export default function WantedBySeries({
               size="compact"
               variant="outline"
               disabled={offset === 0}
-              onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+              onClick={() => {
+                keepScroll.toTop();
+                setOffset(Math.max(0, offset - PAGE_SIZE));
+              }}
             >
               <Trans>Previous</Trans>
             </Button>
@@ -455,7 +458,10 @@ export default function WantedBySeries({
               size="compact"
               variant="outline"
               disabled={!pagination.has_more}
-              onClick={() => setOffset(offset + PAGE_SIZE)}
+              onClick={() => {
+                keepScroll.toTop();
+                setOffset(offset + PAGE_SIZE);
+              }}
             >
               <Trans>Next</Trans>
             </Button>

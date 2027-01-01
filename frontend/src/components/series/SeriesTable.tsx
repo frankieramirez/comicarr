@@ -590,8 +590,14 @@ export default function SeriesTable({
         total={totalFiltered}
         page={effectivePage + 1}
         pageCount={pageCount}
-        onPrevPage={() => table.previousPage()}
-        onNextPage={() => table.nextPage()}
+        onPrevPage={() => {
+          keepScroll.toTop();
+          table.previousPage();
+        }}
+        onNextPage={() => {
+          keepScroll.toTop();
+          table.nextPage();
+        }}
         notes={
           selectedSeriesIds.length > 0
             ? plural(selectedSeriesIds.length, {

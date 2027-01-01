@@ -58,11 +58,13 @@ export function useHistoryState<T>(
  * A ref for a scroll area that Back and Forward return to where it was. It
  * moves before the browser paints, so the top of the list never shows first.
  * Pass `ready` false while the area holds a placeholder instead of its rows.
+ * A pager calls `toTop` before it opens another page. Only the press of its
+ * button does that: a refresh, or a page that ends, never moves the list.
  */
 export function useHistoryScroll(
   name: string,
   ready = true,
-): RefCallback<HTMLElement> {
+): RefCallback<HTMLElement> & { toTop: () => void } {
   const id = usePlaceId(name);
   const place = useRef({
     id: "",
@@ -83,21 +85,31 @@ export function useHistoryScroll(
     requestAnimationFrame(() => (now.wanted = 0));
   });
 
-  return useCallback((area: HTMLElement | null) => {
-    const now = place.current;
-    now.area = area;
-    if (!area) return;
-    // The next page of a list starts at its top.
-    if (now.id && !now.wanted) places.set(now.id, 0);
-    const record = () => {
-      places.set(now.id, area.scrollTop);
+  return useMemo(() => {
+    const attach = (area: HTMLElement | null) => {
+      const now = place.current;
+      now.area = area;
+      if (!area) return;
+      // The next page of a list starts at its top.
+      if (now.id && !now.wanted) places.set(now.id, 0);
+      const record = () => {
+        places.set(now.id, area.scrollTop);
+        now.wanted = 0;
+      };
+      area.addEventListener("scroll", record, { passive: true });
+      return () => {
+        now.area = null;
+        area.removeEventListener("scroll", record);
+      };
+    };
+    attach.toTop = () => {
+      const now = place.current;
       now.wanted = 0;
+      // The list may be gone before its scroll event, and come back later.
+      places.set(now.id, 0);
+      if (now.area) now.area.scrollTop = 0;
     };
-    area.addEventListener("scroll", record, { passive: true });
-    return () => {
-      now.area = null;
-      area.removeEventListener("scroll", record);
-    };
+    return attach;
   }, []);
 }
 

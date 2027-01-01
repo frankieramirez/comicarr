@@ -1,5 +1,6 @@
 import { act, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import {
   Route,
@@ -14,14 +15,18 @@ import WantedPage from "@/pages/WantedPage";
 import { server } from "../mocks/server";
 import { render, screen } from "../test-utils";
 
-/** Opens a page, and returns the browser's own moves between pages. */
-function open(route: string) {
+/**
+ * Opens a page, and returns the browser's own moves between pages. The client
+ * of the tests forgets each answer at once; pass one that keeps them, as the
+ * app does, for a page of a list that is opened a second time.
+ */
+function open(route: string, client?: QueryClient) {
   let navigate: NavigateFunction = () => {};
   function Navigator() {
     navigate = useNavigate();
     return null;
   }
-  render(
+  const pages = (
     <>
       <Navigator />
       <Routes>
@@ -30,7 +35,14 @@ function open(route: string) {
         <Route path="/library/:comicId" element={<SeriesDetailPage />} />
         <Route path="/elsewhere" element={<h1>Elsewhere</h1>} />
       </Routes>
-    </>,
+    </>
+  );
+  render(
+    client ? (
+      <QueryClientProvider client={client}>{pages}</QueryClientProvider>
+    ) : (
+      pages
+    ),
     { route, useMemoryRouter: true },
   );
   const leave = async () => {
@@ -129,6 +141,114 @@ describe("Back", { timeout: 20_000 }, () => {
     await waitFor(() => expect(requests).toEqual(["queued,saga,50"]));
     expect(screen.queryByText("loading…")).toBeNull();
   });
+
+  it.each([
+    ["Wanted by issue", "/wanted?view=issue", "Next page", "Previous page"],
+    ["Wanted by series", "/wanted", "Next", "Previous"],
+    ["the history", "/activity?view=history", "Next page", "Previous page"],
+  ])(
+    "opens another page of %s at its top, and keeps the place otherwise",
+    async (_, route, next, previous) => {
+      let asked = 0;
+      server.use(
+        http.get("/api/downloads/history", ({ request }) => {
+          asked += 1;
+          const { offset, pagination } = pageOf(request, 300);
+          return HttpResponse.json({
+            history: [
+              {
+                IssueID: `issue-${offset}`,
+                ComicID: "1",
+                ComicName: `Series at ${offset}`,
+                Issue_Number: "1",
+                Status: "Downloaded",
+                Provider: "nzb",
+                DateAdded: "2026-01-01 00:00:00",
+              },
+            ],
+            pagination,
+          });
+        }),
+        http.get("/api/wanted", ({ request }) => {
+          asked += 1;
+          const { offset, pagination } = pageOf(request, 120);
+          return HttpResponse.json({
+            issues: [
+              {
+                IssueID: `issue-${offset}`,
+                ComicID: "1",
+                ComicName: `Series at ${offset}`,
+                Issue_Number: "1",
+                Status: "Wanted",
+                DateAdded: "2026-01-01",
+              },
+            ],
+            pagination,
+          });
+        }),
+        http.get("/api/wanted/series", ({ request }) => {
+          asked += 1;
+          const { offset, pagination } = pageOf(request, 120);
+          return HttpResponse.json({
+            series: [
+              {
+                comicid: `series-${offset}`,
+                comic_name: `Series at ${offset}`,
+                kind: "comic",
+                missing: 1,
+                which: "#1",
+                why: "queued",
+                buckets: { not_found: 0, searching: 0, queued: 1 },
+                max_attempts: 0,
+                last_searched_at: null,
+              },
+            ],
+            counts: { all: 120, not_found: 0, searching: 0, queued: 120 },
+            pacing: null,
+            pagination,
+          });
+        }),
+      );
+      const { leaveAndGoBack } = open(route, new QueryClient());
+      const user = userEvent.setup();
+      const list = async (page: "first" | "second") =>
+        (
+          await screen.findByText(
+            page === "first" ? "Series at 0" : /^Series at [1-9]/,
+          )
+        ).closest<HTMLElement>("[class*='overflow-'][class*='flex-1']")!;
+      const scrollTo = async (page: "first" | "second", top: number) => {
+        const area = await list(page);
+        area.scrollTop = top;
+        fireEvent.scroll(area);
+      };
+      const press = (name: string) =>
+        user.click(screen.getByRole("button", { name }));
+
+      await scrollTo("first", 900);
+      await press(next);
+      expect((await list("second")).scrollTop).toBe(0);
+      // The first page is still in memory, so its rows stay on the screen.
+      await scrollTo("second", 800);
+      await press(previous);
+      expect((await list("first")).scrollTop).toBe(0);
+
+      await scrollTo("first", 300);
+      const before = asked;
+      await press("Refresh");
+      await waitFor(() => expect(asked).toBeGreaterThan(before));
+      await waitFor(() =>
+        expect(
+          screen.getByRole<HTMLButtonElement>("button", { name: "Refresh" })
+            .disabled,
+        ).toBe(false),
+      );
+      expect((await list("first")).scrollTop).toBe(300);
+
+      await leaveAndGoBack();
+      expect((await list("first")).scrollTop).toBe(300);
+    },
+  );
 
   it("returns to the same filter and rows of a long series", async () => {
     server.use(
