@@ -249,7 +249,13 @@ export function SearchProviderEditor({
         type: kind,
         enabled: enabled === initial.enabled ? undefined : enabled,
         providers: payload,
-        shownIds: initial.providers.flatMap(({ id }) => id ?? []),
+        changedIds: initialProviders
+          .filter(
+            (saved) =>
+              JSON.stringify(saved) !==
+              JSON.stringify(providers.find(({ id }) => id === saved.id)),
+          )
+          .flatMap(({ id }) => id ?? []),
       });
       addToast({ type: "success", message: copy.saved });
     } catch (error) {

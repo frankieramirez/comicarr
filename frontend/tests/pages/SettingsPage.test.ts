@@ -532,7 +532,7 @@ describe("settings configuration", () => {
     });
   });
 
-  it("shows the indexers that Prowlarr added and says which ones it showed", async () => {
+  it("shows the indexers that Prowlarr added and says which ones it changed", async () => {
     const indexer = (id: number, name: string) => ({
       id,
       name,
@@ -577,9 +577,47 @@ describe("settings configuration", () => {
     document.dispatchEvent(new Event("visibilitychange"));
     await user.click(screen.getByRole("button", { name: "Save indexers" }));
     await waitFor(() => expect(saved).not.toBeNull());
-    expect(saved).toMatchObject({ type: "newznab", shown_ids: [1, 2] });
+    expect(saved).toMatchObject({ type: "newznab", changed_ids: [1] });
     expect(saved).not.toHaveProperty("enabled");
     expect(await screen.findByDisplayValue("Late (Prowlarr)")).toBeTruthy();
+  });
+
+  it("keeps the indexers on screen when they cannot be read again", async () => {
+    let reads = 0;
+    server.use(
+      http.get("/api/config/providers", () => {
+        reads += 1;
+        if (reads > 1) return new HttpResponse(null, { status: 500 });
+        return HttpResponse.json({
+          newznab: {
+            enabled: true,
+            providers: [
+              {
+                id: 1,
+                name: "Own",
+                host: "https://own.test",
+                verify: true,
+                categories: "7030",
+                enabled: true,
+                api_key_set: true,
+              },
+            ],
+          },
+          torznab: { enabled: false, providers: [] },
+        });
+      }),
+    );
+    render(createElement(SettingsPage), {
+      route: "/settings?section=search",
+      useMemoryRouter: true,
+    });
+    await screen.findByDisplayValue("Own");
+
+    window.dispatchEvent(new Event("visibilitychange"));
+    // Once more by itself, about a second later.
+    await waitFor(() => expect(reads).toBe(3), { timeout: 3000 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByDisplayValue("Own")).toBeTruthy();
   });
 
   it("keeps saved and newly added indexer field IDs unique", async () => {

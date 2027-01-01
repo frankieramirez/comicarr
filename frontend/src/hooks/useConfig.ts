@@ -103,19 +103,19 @@ export function useUpdateSearchProviders(): UseMutationResult<
     /** Left out when it was not changed here. */
     enabled?: boolean;
     providers: Array<NewznabProvider | TorznabProvider>;
-    /** The saved indexers that were on screen. The server keeps any other. */
-    shownIds: number[];
+    /** Saved indexers that were edited or removed here. The server keeps any other as it is. */
+    changedIds: number[];
   }
 > {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ type, enabled, providers, shownIds }) =>
+    mutationFn: ({ type, enabled, providers, changedIds }) =>
       apiRequest<unknown>("PUT", "/api/config/providers", {
         type,
         enabled,
         providers,
-        shown_ids: shownIds,
+        changed_ids: changedIds,
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["config", "providers"] });

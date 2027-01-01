@@ -769,8 +769,10 @@ def update_providers(ctx, provider_data):
     values are rejected so a string like ``"false"`` cannot silently enable a
     provider.
 
-    ``shown_ids`` names the saved indexers that the sender had on screen. One it
-    does not name was added since, by Prowlarr or in another tab, and stays.
+    ``changed_ids`` names the saved indexers that the sender edited or removed.
+    Any other stays as it is stored: Prowlarr or another tab may have added,
+    changed or removed it since the sender read the list. Without it the list is
+    replaced.
     """
 
     if not ctx.config:
@@ -799,8 +801,8 @@ def update_providers(ctx, provider_data):
                     "success": False,
                     "error": '"%s" is the name of Prowlarr search; choose another indexer name' % name,
                 }
-    shown_ids = provider_data.get("shown_ids")
-    shown_ids = {str(shown) for shown in shown_ids} if isinstance(shown_ids, list) else None
+    changed_ids = provider_data.get("changed_ids")
+    changed_ids = {str(changed) for changed in changed_ids} if isinstance(changed_ids, list) else None
     existing = providers_from_config(ctx.config, provider_type)
     if object_payload:
         by_id = {str(record.id): record for record in existing if record.id is not None}
@@ -813,12 +815,16 @@ def update_providers(ctx, provider_data):
                 return {"success": False, "error": "Provider enabled must be a boolean"}
             if "verify" in row and not isinstance(row["verify"], bool):
                 return {"success": False, "error": "Provider verify must be a boolean"}
+            if changed_ids is not None and row.get("id") is not None and str(row["id"]) not in changed_ids:
+                if str(row["id"]) in by_id:
+                    normalized.append(list(by_id[str(row["id"])].to_entry()))
+                continue
             old = by_id.get(str(row.get("id"))) or by_identity.get(
                 (str(row.get("name") or ""), safe_provider_host(row.get("host")))
             )
             credential = row.get("api_key", row.get("apikey"))
-            if shown_ids is not None and old is None and row.get("id") is not None and credential in (None, ""):
-                # Removed since it was shown, and its key with it.
+            if changed_ids is not None and old is None and row.get("id") is not None and credential in (None, ""):
+                # Removed since it was read, and its key with it.
                 continue
             host = str(row.get("host") or "")
             new_origin = _http_origin(host)
@@ -852,12 +858,10 @@ def update_providers(ctx, provider_data):
             )
             normalized.append(list(record.to_entry()))
         providers = normalized
-    if shown_ids is not None:
-        sent_ids = {str(entry[6]) for entry in providers if len(entry) > 6}
+    if changed_ids is not None:
+        listed = changed_ids | {str(entry[6]) for entry in providers if len(entry) > 6}
         providers = providers + [
-            list(record.to_entry())
-            for record in existing
-            if record.id is not None and str(record.id) not in shown_ids | sent_ids
+            list(record.to_entry()) for record in existing if record.id is not None and str(record.id) not in listed
         ]
     try:
         ctx.config.validate_provider_extra_value(config_key, providers)

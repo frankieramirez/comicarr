@@ -123,8 +123,11 @@ function SearchProviderSettings({
 
   const newznab = providerQuery.data?.newznab ?? EMPTY_GROUP;
   const torznab = providerQuery.data?.torznab ?? EMPTY_GROUP;
+  // A list that is on screen stays when it cannot be read again.
   const queryError =
-    providerQuery.error instanceof Error ? providerQuery.error : null;
+    !providerQuery.data && providerQuery.error instanceof Error
+      ? providerQuery.error
+      : null;
 
   return (
     <>
