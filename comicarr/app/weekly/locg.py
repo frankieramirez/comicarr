@@ -144,13 +144,11 @@ def locg(pulldate=None, weeknumber=None, year=None, store=None, timeout=None):
         try:
             data = r.json()
             pull = [_release(x) for x in data if not ignored_publisher_check(x["publisher"])]
-        except (KeyError, TypeError, ValueError) as e:
-            logger.warn(
-                "[PULL-LIST] The release list for week %s, %s cannot be read: %s %s"
-                % (weeknumber, year, type(e).__name__, e)
-            )
+        except (AttributeError, KeyError, TypeError, ValueError) as e:
+            cause = "The release list for week %s, %s cannot be read: %s" % (weeknumber, year, type(e).__name__)
+            logger.warn("[PULL-LIST] %s %s" % (cause, e))
             runtime.current().backend_status_ws = "down"
-            return {"status": "failure"}
+            return {"status": "failure", "unreadable": cause}
 
         runtime.current().backend_status_ws = "up"
 

@@ -78,7 +78,7 @@ def test_a_list_with_a_release_that_cannot_be_read_is_a_failed_read(answer, odd,
     answer(releases[:place] + [odd] + releases[place:])
     store = MagicMock()
 
-    assert locg.locg(weeknumber="30", year="2026", store=store) == {"status": "failure"}
+    assert locg.locg(weeknumber="30", year="2026", store=store)["status"] == "failure"
     assert runtime.current().backend_status_ws == "down"
     store.assert_not_called()
 
@@ -99,16 +99,23 @@ def test_a_page_that_is_no_release_list_is_a_failed_read(answer, body):
     answer(body)
     store = MagicMock()
 
-    assert locg.locg(weeknumber="30", year="2026", store=store) == {"status": "failure"}
+    assert locg.locg(weeknumber="30", year="2026", store=store)["status"] == "failure"
     assert runtime.current().backend_status_ws == "down"
     store.assert_not_called()
 
 
 @pytest.mark.parametrize(
-    "body", ["<html><title>Just a moment...</title></html>", [_release(1), _release(2, issue=None)]]
+    "body, error",
+    [
+        ("<html><title>Just a moment...</title></html>", "JSONDecodeError"),
+        ([_release(1), _release(2, issue=None)], "TypeError"),
+        ([{key.title(): value for key, value in _release(1).items()}], "KeyError"),
+    ],
+    ids=["web page", "odd release", "new format"],
 )
-@pytest.mark.parametrize("saved", [False, True])
-def test_the_job_goes_on_with_saved_rows_and_backup_sources(answer, monkeypatch, body, saved):
+@pytest.mark.parametrize("saved, backup", [(False, True), (False, False), (True, True)])
+def test_the_job_goes_on_with_the_saved_weeks_or_the_backup(answer, monkeypatch, body, error, saved, backup):
+    """A backup that knows few releases must not replace a whole saved week, and a list that got old is told."""
     answer(body)
     asked, matched = [], []
     weeks = {"weeknumber": 30, "year": 2026, "prev_weeknumber": 29, "prev_year": 2026}
@@ -116,14 +123,16 @@ def test_the_job_goes_on_with_saved_rows_and_backup_sources(answer, monkeypatch,
     monkeypatch.setattr(pull_list.db, "select_one", lambda *query: {"SHIPDATE": "20260723"})
     monkeypatch.setattr(pull_list.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(pull_list, "_weekly_pull_has_data", lambda week, year: saved)
-    monkeypatch.setattr(
-        pull_list, "_pull_from_backup", lambda week, year: asked.append(week) or {"status": "success", "source": "x"}
-    )
+    filled = {"status": "success", "source": "x"} if backup else {"status": "failure"}
+    monkeypatch.setattr(pull_list, "_pull_from_backup", lambda week, year: asked.append(week) or filled)
     monkeypatch.setattr(pull_list, "new_pullcheck", lambda week, *rest, **options: matched.append(week))
 
-    assert pull_list.pullit()["status"] == "success"
-    assert asked == ([30] if saved else [29, 30])
-    assert matched == [29, 30]
+    result = pull_list.pullit()
+
+    told = "The release list for week 30, 2026 cannot be read: " + error
+    assert (result["status"], result["cause"]) == ("success" if backup and not saved else "failure", told)
+    assert asked == ([] if saved else [29, 30])
+    assert matched == ([29, 30] if saved or backup else [])
 
 
 def test_a_release_of_an_ignored_publisher_is_not_read(answer):
@@ -134,3 +143,10 @@ def test_a_release_of_an_ignored_publisher_is_not_read(answer):
     result = locg.locg(weeknumber="30", year="2026", store=lambda pull, *week: stored.extend(pull))
 
     assert (result["status"], [row["issue"] for row in stored]) == ("success", ["1"])
+
+
+def test_a_publisher_that_is_no_text_is_a_failed_read_too(answer):
+    runtime.current().config.IGNORED_PUBLISHERS = ["Tidewater"]
+    answer([_release(1), _release(2, publisher=5)])
+
+    assert locg.locg(weeknumber="30", year="2026", store=MagicMock())["status"] == "failure"
