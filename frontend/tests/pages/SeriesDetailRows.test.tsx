@@ -307,6 +307,9 @@ describe("series issue rows", { timeout: 20_000 }, () => {
       bodyRows(table).filter((row) =>
         within(row).getByRole("checkbox").hasAttribute("data-disabled"),
       ).length;
+    // Drawing 60 rows can take more than waitFor's second on a busy machine.
+    const lockedRowsAre = (table: HTMLElement, count: number) =>
+      waitFor(() => expect(lockedRows(table)).toBe(count), { timeout: 5000 });
 
     it("answers the press before it renders a row, then locks every row", async () => {
       const { table, skip, finish } = await tickAll();
@@ -319,14 +322,14 @@ describe("series issue rows", { timeout: 20_000 }, () => {
       watch.observe(bulkButton(), { attributes: true });
 
       await userEvent.click(skip);
-      await waitFor(() => expect(lockedRows(table)).toBe(60));
+      await lockedRowsAre(table, 60);
       watch.disconnect();
       expect(rendersAtAnswer).toBe(0);
       expect(rowRenders).toHaveBeenCalledTimes(60);
 
       finish();
       await screen.findByText("60 issues marked skipped");
-      await waitFor(() => expect(lockedRows(table)).toBe(0));
+      await lockedRowsAre(table, 0);
     });
 
     it("is sent once for two presses in the same moment", async () => {
@@ -336,11 +339,11 @@ describe("series issue rows", { timeout: 20_000 }, () => {
         fireEvent.click(skip);
         fireEvent.click(skip);
       });
-      await waitFor(() => expect(lockedRows(table)).toBe(60));
+      await lockedRowsAre(table, 60);
       finish();
 
       await screen.findByText("60 issues marked skipped");
-      await waitFor(() => expect(lockedRows(table)).toBe(0));
+      await lockedRowsAre(table, 0);
       expect(requests).toEqual([60]);
     });
 
@@ -360,13 +363,13 @@ describe("series issue rows", { timeout: 20_000 }, () => {
           screen.getByRole("button", { name: "Want Story 2", hidden: true }),
         );
       });
-      await waitFor(() => expect(lockedRows(table)).toBe(60));
+      await lockedRowsAre(table, 60);
       expect(screen.getByTestId("issue-selection-count").textContent).toBe(
         "60 selected",
       );
 
       finish();
-      await waitFor(() => expect(lockedRows(table)).toBe(0));
+      await lockedRowsAre(table, 0);
       expect(saves).toEqual([]);
 
       // And the rows work again.
@@ -418,7 +421,7 @@ describe("series issue rows", { timeout: 20_000 }, () => {
     expect(rowRenders).toHaveBeenCalledTimes(240);
 
     answerNewRuns();
-    await screen.findByRole("button", { name: /^Hide/ });
+    await screen.findByRole("button", { name: /^Hide/ }, { timeout: 5000 });
     expect(rowRenders).toHaveBeenCalledTimes(240);
   });
 
