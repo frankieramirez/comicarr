@@ -155,6 +155,33 @@ describe("SeriesTable", () => {
     expect(screen.queryByTestId("have-breakdown-trigger")).toBeNull();
   });
 
+  it.each(["list", "grid"])(
+    "opens another page of the %s at its top, and new data moves nothing",
+    async (view) => {
+      window.history.pushState({}, "", `/library?view=${view}`);
+      const user = userEvent.setup();
+      const table = (data: Comic[]) => (
+        <NuqsAdapter>
+          <SeriesTable data={data} />
+        </NuqsAdapter>
+      );
+      const { container, rerender } = render(table(series(60)));
+      const list = () =>
+        container.querySelector<HTMLElement>(".flex-1.overflow-auto")!;
+
+      for (const button of ["Next page", "Previous page"]) {
+        list().scrollTop = 500;
+        await user.click(screen.getByRole("button", { name: button }));
+        expect(list().scrollTop).toBe(0);
+      }
+
+      list().scrollTop = 200;
+      rerender(table(series(61)));
+      await screen.findByText(/of 61/);
+      expect(list().scrollTop).toBe(200);
+    },
+  );
+
   it("shows the next page when pagination advances", async () => {
     const user = userEvent.setup();
     window.history.pushState({}, "", "/library");
