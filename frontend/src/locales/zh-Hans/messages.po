@@ -2813,6 +2813,26 @@ msgstr "需要 Comic Vine API 密钥"
 msgid "Comic Vine gave no details for this issue"
 msgstr "Comic Vine 未提供此刊的详细信息"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine lists no issues for this series any more, so yours stay as they were"
+msgstr "Comic Vine 已不再列出这个系列的任何一期，因此你的各期保持原样"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine no longer has an annual of this series, so it stays as it was"
+msgstr "Comic Vine 上已没有这个系列的一本年刊，因此它保持原样"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine no longer has this series"
+msgstr "Comic Vine 上已没有这个系列"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine no longer lists most of your issues, so they stay as they were"
+msgstr "Comic Vine 已不再列出你的大部分期数，因此它们保持原样"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine now shows another series in its place, so this one is paused"
+msgstr "Comic Vine 现在在此位置显示的是另一个系列，因此这个系列已暂停"
+
 #: src/pages/LoginPage.tsx
 msgid "COMICARR · READY"
 msgstr "COMICARR · 就绪"

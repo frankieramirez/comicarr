@@ -64,6 +64,11 @@ def _person_chose(row):
     return str(row["AcquisitionIntent"] or "policy").lower() != "policy" or row["Status"] == "Ignored"
 
 
+def has_or_chose(row):
+    """Whether a person has this issue, waits for its download, or decided about it."""
+    return row["Status"] in (*OWNED, *ON_ITS_WAY) or _person_chose(row)
+
+
 def _turned_down(row):
     return row["Status"] in ("Skipped", "Ignored") and _person_chose(row)
 
@@ -118,3 +123,17 @@ def doubled_ids(rows):
         if len(entries) == 2 and len(known) == len(other) == 1 and _same(*entries):
             doubled.add(other[0]["IssueID"])
     return doubled
+
+
+def taken_out(stored, listed, again=False):
+    """The issues a person has or chose that ComicVine no longer lists, if they are most of those of the series.
+
+    One wrong entry that goes is not most. ``again`` is for a series that lost most of them in an earlier
+    refresh: what it kept then stays, also when the series has grown since.
+    """
+    ids, numbers = {row["IssueID"] for row in listed}, set(_by_number(listed))
+    mine = [row for row in stored if has_or_chose(row)]
+    gone = [
+        row for row in mine if row["IssueID"] not in ids and (row.get("ReleaseComicID"), _number(row)) not in numbers
+    ]
+    return gone if again or (len(gone) > 1 and 2 * len(gone) > len(mine)) else []
