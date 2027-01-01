@@ -2204,6 +2204,44 @@ def test_manga_rss_grabs_and_places_a_wanted_chapter(recorded, monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "mode, title",
+    [
+        ("chapters", "Shino-chan Cant Say Her Name c003 (2011) (Digital) (Fake-Scans)"),
+        ("volumes", "Shino-chan Cant Say Her Name v01 (2011) (Digital) (Fake-Scans)"),
+    ],
+    ids=["skipped-chapter", "volume-without-a-row"],
+)
+def test_manga_rss_grabs_what_was_never_marked_wanted(recorded, monkeypatch, mode, title):
+    """The pass follows the series' monitor mode: a new chapter is Skipped and a new volume has no row of its own."""
+    from comicarr.app.core.tables import manga_volumes, rssdb
+    from comicarr.app.search.rss_feeds import mangaCheck
+    from tests.fakes.newznab import FakeNewznab
+
+    indexer = FakeNewznab().install(monkeypatch)
+    monkeypatch.setattr(runtime.current().config, "NEWZNAB", True)
+    monkeypatch.setattr(runtime.current().config, "EXTRA_NEWZNABS", [indexer.config_entry()])
+    monkeypatch.setattr(runtime.current().config, "ENABLE_RSS", True)
+    assert manga_add.add_mangadex(MD_COMIC_ID)["status"] == "complete"
+    with db.get_engine().begin() as conn:
+        conn.execute(comics.update().where(comics.c.ComicID == MD_COMIC_ID).values(MonitorMode=mode))
+        conn.execute(
+            rssdb.insert().values(
+                Title=title,
+                Link=indexer.publish("shino", title, "%s.cbz" % title),
+                Pubdate="Fri, 13 Nov 2026 10:00:00 +0000",
+                Site=indexer.name,
+                Size="4096",
+            )
+        )
+    assert pipeline.chapters_by_number(MD_COMIC_ID)["3"]["Status"] == "Skipped"
+    assert db.select_all(select(manga_volumes)) == []
+
+    mangaCheck()
+
+    assert len(recorded.sab.jobs) == 1
+
+
+@pytest.mark.parametrize(
     ("series", "title"),
     [
         ("Night Harbor", "Night.Harbor.001.2024.Digital.Zone-Empire"),
