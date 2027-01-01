@@ -59,7 +59,11 @@ const weekInfo = (week: string) => ({
   rows: [],
 });
 
+afterEach(() => vi.useRealTimers());
+
 async function openReleases(rows = THIS_WEEK) {
+  // The rows render again when a new minute starts, for "12m ago".
+  vi.useFakeTimers({ toFake: ["Date"] });
   const sent: string[] = [];
   const weekOf = (request: Request) =>
     new URL(request.url).searchParams.get("week") ?? "41";
@@ -263,8 +267,6 @@ it("adds every row of a long week, ready to be selected", async () => {
 }, 30_000);
 
 describe("the columns", () => {
-  afterEach(() => vi.useRealTimers());
-
   it("stay the same between renders, and move on with the clock", () => {
     vi.useFakeTimers({
       toFake: ["Date"],
