@@ -449,9 +449,10 @@ class FileChecker(object):
 
         # Captures the fraction like the chapter pattern above: a "v01.5" file
         # that reports its volume as "01" is compared against the ledger's 1.5
-        # and rejected, so the half volume never imports.
+        # and rejected, so the half volume never imports. Three
+        # digits or more are an issue or a year: "v2.007", "v02.2018".
         manga_volume_match = re.search(
-            r"(?<![a-z])(?:v(?:ol(?:ume)?)?\.?\s*)(\d+(?:\.\d+)?)", modfilename, re.IGNORECASE
+            r"(?<![a-z])(?:v(?:ol(?:ume)?)?\.?\s*)(\d+(?:\.\d{1,2}(?!\d))?)", modfilename, re.IGNORECASE
         )
         if manga_volume_match:
             manga_volume = manga_volume_match.group(1)
@@ -1732,7 +1733,9 @@ class FileChecker(object):
                 == re.sub(r"\|", "", nspace_watchcomic.lower()).strip()
             ):
                 seriesalt = True
-                qmatch_chk = "alt_match"
+                # "Title - 007" has the title as both.
+                if alt_series.lower() != series_name.lower():
+                    qmatch_chk = "alt_match"
 
         if (
             any(
