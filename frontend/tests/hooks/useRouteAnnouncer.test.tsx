@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { describe, expect, it } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { MAIN_ID, useRouteAnnouncer } from "@/hooks/useRouteAnnouncer";
@@ -14,12 +14,14 @@ function LatePage() {
   return <h1>{title}</h1>;
 }
 
+/** Ends the loading below. A timer could end it before the test has looked. */
+let finishLoading = () => {};
+
 /** Swaps its loading heading for a new element, as RouteLoading does. */
 function LoadingPage() {
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
-    const timer = setTimeout(() => setLoaded(true), 20);
-    return () => clearTimeout(timer);
+    finishLoading = () => setLoaded(true);
   }, []);
   return loaded ? (
     <h1>Saga</h1>
@@ -84,6 +86,7 @@ describe("useRouteAnnouncer", () => {
     start();
     await userEvent.click(screen.getByText("Open slow series"));
     await waitFor(() => expect(document.title).toBe("Series · Comicarr"));
+    act(() => finishLoading());
     await waitFor(() =>
       expect(document.activeElement).toBe(
         screen.getByRole("heading", { name: "Saga" }),
