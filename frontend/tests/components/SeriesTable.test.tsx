@@ -155,6 +155,33 @@ describe("SeriesTable", () => {
     expect(screen.queryByTestId("have-breakdown-trigger")).toBeNull();
   });
 
+  it.each(["list", "grid"])(
+    "opens another page of the %s at its top, and new data moves nothing",
+    async (view) => {
+      window.history.pushState({}, "", `/library?view=${view}`);
+      const user = userEvent.setup();
+      const table = (data: Comic[]) => (
+        <NuqsAdapter>
+          <SeriesTable data={data} />
+        </NuqsAdapter>
+      );
+      const { container, rerender } = render(table(series(60)));
+      const list = () =>
+        container.querySelector<HTMLElement>(".flex-1.overflow-auto")!;
+
+      for (const button of ["Next page", "Previous page"]) {
+        list().scrollTop = 500;
+        await user.click(screen.getByRole("button", { name: button }));
+        expect(list().scrollTop).toBe(0);
+      }
+
+      list().scrollTop = 200;
+      rerender(table(series(61)));
+      await screen.findByText(/of 61/);
+      expect(list().scrollTop).toBe(200);
+    },
+  );
+
   it("shows the next page when pagination advances", async () => {
     const user = userEvent.setup();
     window.history.pushState({}, "", "/library");
@@ -262,6 +289,24 @@ describe("SeriesTable", () => {
     expect(new URLSearchParams(window.location.search).get("search")).toBe(
       "Series 21",
     );
+  });
+
+  it("finds a series typed without its marks, on every page of the count", () => {
+    window.history.pushState({}, "", "/library?search=spiderman");
+    const data = series(30);
+    data[25].ComicName = "Ultimate Spider-Man";
+    data[26].ComicName = "Spider-Woman";
+    render(
+      <NuqsAdapter>
+        <SeriesTable data={data} />
+      </NuqsAdapter>,
+    );
+
+    expect(screen.getAllByText("Ultimate Spider-Man").length).toBeGreaterThan(
+      0,
+    );
+    expect(screen.queryByText("Spider-Woman")).toBeNull();
+    expect(screen.getByText("1–1 of 1")).toBeTruthy();
   });
 
   // Regression: `selectedSeriesIds` used to read the raw rowSelection keys, so

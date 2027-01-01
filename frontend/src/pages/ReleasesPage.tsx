@@ -177,7 +177,7 @@ export default function ReleasesPage() {
   };
 
   return (
-    <PageShell scroll="own">
+    <PageShell scroll="list">
       <PageHeader
         title={t`Releases`}
         meta={

@@ -423,24 +423,24 @@ export default function SeriesDetailPage() {
   );
 
   const bulkPending = bulkSetIssueStatus.isPending;
-  const toggleRowSelected = useCallback(
-    (key: string) => {
-      if (bulkPending) return;
-      setSelectedRows((current) => {
-        const next = new Set(current);
-        if (next.has(key)) next.delete(key);
-        else next.add(key);
-        return next;
-      });
-    },
-    [bulkPending],
-  );
+  // The same, for the rows: they keep these callbacks, or a bulk change would
+  // draw every row again before the page answers the click.
+  const bulkRunning = useRef(false);
+  const toggleRowSelected = useCallback((key: string) => {
+    if (bulkRunning.current) return;
+    setSelectedRows((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
 
   const { mutateAsync: mutateIssueStatus } = useSetIssueStatus();
   const handleIssueStatusSelect = useCallback(
     (issue: Issue, status: SettableIssueStatus) => {
       const issueId = issue.id ?? issue.IssueID;
-      if (!issueId || bulkPending) return;
+      if (!issueId || bulkRunning.current) return;
       mutateIssueStatus({
         issueId: String(issueId),
         annual: Boolean(issue.annual),
@@ -453,7 +453,7 @@ export default function SeriesDetailPage() {
         }),
       );
     },
-    [addToast, bulkPending, mutateIssueStatus],
+    [addToast, mutateIssueStatus],
   );
 
   if (isLoading) {
@@ -740,11 +740,12 @@ export default function SeriesDetailPage() {
 
   const handleBulkSetStatus = async (status: SettableIssueStatus) => {
     if (
-      bulkSetIssueStatus.isPending ||
+      bulkRunning.current ||
       savingStatuses.length > 0 ||
       selectedTargets.length === 0
     )
       return;
+    bulkRunning.current = true;
     try {
       const { type, message, keep } = describeBulkResult(
         await bulkSetIssueStatus.mutateAsync({
@@ -764,6 +765,8 @@ export default function SeriesDetailPage() {
             ? t`Failed to update statuses: ${ph({ error: bulkError.message })}`
             : t`Failed to update statuses: Unknown error`,
       });
+    } finally {
+      bulkRunning.current = false;
     }
   };
 

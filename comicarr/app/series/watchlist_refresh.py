@@ -967,6 +967,8 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
         cnt += 1
         if isinstance(chkstatus, Mapping) and chkstatus.get("status") == "incomplete":
             _give_up(calledfrom, ComicID, ComicName, dspyear)
+        elif isinstance(chkstatus, Mapping) and chkstatus.get("unanswered"):
+            _give_up(calledfrom, ComicID, ComicName, dspyear, detail=chkstatus["unanswered"])
         elif calledfrom == "refresh":
             try:
                 from comicarr.app.activity.producers import emit_series_activity

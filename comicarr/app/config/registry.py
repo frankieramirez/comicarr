@@ -467,6 +467,7 @@ _KEYS: tuple[ConfigKey, ...] = (
     ConfigKey("DDL_LOCATION", str, "DDL", None),
     ConfigKey("DDL_PREFER_UPSCALED", bool, "DDL", True),
     ConfigKey("DDL_PRIORITY_ORDER", str, "DDL", [], readable=True, writable=True),
+    ConfigKey("PIXELDRAIN_API_KEY", str, "DDL", None, writable=True),
     ConfigKey("DDL_STUCK_NOTIFY", bool, "DDL", True),
     ConfigKey("DDL_STUCK_THRESHOLD", int, "DDL", 30),
     ConfigKey("DDL_STUCK_CHECK_INTERVAL", int, "DDL", 10),

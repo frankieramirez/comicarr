@@ -1055,6 +1055,23 @@ def _stored_issue_statuses(issuedata):
     return {row["IssueID"]: row["Status"] for row in db.select_all(stmt)}
 
 
+def _stored_annuals(annchk):
+    """The IssueIDs in ``annchk`` that are stored with a status. A removed annual starts again."""
+    stmt = select(annuals.c.IssueID).where(
+        annuals.c.IssueID.in_([ann["IssueID"] for ann in annchk]),
+        annuals.c.Status.is_not(None),
+        annuals.c.Deleted.is_(None) | (annuals.c.Deleted != 1),
+    )
+    return {row["IssueID"] for row in db.select_all(stmt)}
+
+
+def _want_untouched_annuals(issue_ids):
+    """Want stored annuals that are Skipped only because no rule wanted them yet, such as "want all" switched on since."""
+    untouched = annuals.c.AcquisitionIntent.is_(None) | annuals.c.AcquisitionIntent.in_(("", "policy"))
+    stmt = update(annuals).where(annuals.c.IssueID.in_(issue_ids), annuals.c.Status == "Skipped", untouched)
+    db.run_transaction(lambda conn: conn.execute(stmt.values(Status="Wanted")))
+
+
 def store_issue_rows(issuedata, nostatus, serieslast_updated=None, suppress_addall=None, conn=None):
     """Store issues; with ``conn``, in the caller's transaction (only for ``nostatus="True"``)."""
     try:
@@ -1261,6 +1278,8 @@ def add_manual_annual(
         if manualupd is True:
             return annchk
 
+    # A full refresh passes ``conn``. It has removed the stored rows and puts their statuses back itself.
+    stored = _stored_annuals(annchk) if conn is None else set()
     with db.UpsertBatch("annuals", conn) as batch:
         for ann in annchk:
             newCtrl = {"IssueID": ann["IssueID"]}
@@ -1275,10 +1294,14 @@ def add_manual_annual(
                 "ReleaseComicID": ann["ReleaseComicID"],
                 "ComicName": ann["ComicName"],
                 "ReleaseComicName": ann["ReleaseComicName"],
-                "Status": ann["Status"],
                 "Deleted": 1 if ann["Deleted"] else 0,
             }
+            if ann["IssueID"] not in stored:
+                newVals["Status"] = ann["Status"]
             batch.add(newVals, newCtrl)
+    now_wanted = [ann["IssueID"] for ann in annchk if ann["IssueID"] in stored and ann["Status"] == "Wanted"]
+    if now_wanted:
+        _want_untouched_annuals(now_wanted)
     if len(annchk) > 0:
         logger.info(
             "Successfully integrated " + str(len(annchk)) + " annuals into the series: " + annchk[0]["ComicName"]

@@ -20,7 +20,7 @@ from sqlalchemy import create_engine, select
 
 from comicarr.app.core import runtime
 from comicarr.app.core.context import AppContext
-from comicarr.app.core.tables import annuals, issues
+from comicarr.app.core.tables import annuals, issues, manga_volumes, storyarcs
 from comicarr.app.search import commands as search_commands
 from comicarr.app.series import add_workers
 from comicarr.app.series import queries as series_queries
@@ -417,6 +417,51 @@ def test_queue_unqueue_dispatch_to_annuals(monkeypatch):
         row = conn.execute(select(annuals.c.Status, annuals.c.AcquisitionIntent)).one()
         assert tuple(row) == ("Skipped", "skipped")
         assert conn.execute(select(issues.c.IssueID)).first() is None
+
+
+def test_bulk_skip_without_a_kind_writes_the_rows_the_single_skip_writes(monkeypatch):
+    """Releases sends ids alone, as it did one by one. Ids can be shared, and old rows can lack a series."""
+    series_issue = (issues, {"ComicID": "c1"})
+    leftover = (issues, {"ComicID": None})
+    annual = (annuals, {"ComicID": "c1"})
+    deleted = (annuals, {"ComicID": "c1", "Deleted": 1})
+    rows = {
+        "issue": [series_issue],
+        "annual": [annual],
+        "issue-and-annual": [series_issue, annual],
+        "leftover-and-annual": [leftover, annual],
+        "leftover-and-deleted": [leftover, deleted],
+        "leftover": [leftover],
+        "deleted": [deleted],
+        "only-in-an-arc": [(storyarcs, {"IssueArcID": "A1_only-in-an-arc"})],
+        "unknown": [],
+    }
+
+    def after(skip):
+        engine = create_engine("sqlite://")
+        for table in (issues, annuals, storyarcs, manga_volumes):
+            table.create(engine)
+        monkeypatch.setattr(series_queries.db, "get_engine", lambda: engine)
+        with engine.begin() as conn:
+            for issue_id, stored in rows.items():
+                for table, values in stored:
+                    conn.execute(table.insert().values(IssueID=issue_id, Status="Wanted", **values))
+        skipped = skip()
+        with engine.connect() as conn:
+            stored = [
+                sorted(conn.execute(select(table.c.IssueID, table.c.Status)).all())
+                for table in (issues, annuals, storyarcs)
+            ]
+        return skipped, stored
+
+    def one_by_one():
+        return {issue_id for issue_id in rows if series_queries.unqueue_issue(issue_id, "frankie")}
+
+    def at_once():
+        result = series_service.bulk_set_issue_status(_make_ctx(), list(rows), "Skipped", "frankie")
+        return {row["id"] for row in result["results"] if row["success"]}
+
+    assert after(at_once) == after(one_by_one)
 
 
 @pytest.mark.parametrize(

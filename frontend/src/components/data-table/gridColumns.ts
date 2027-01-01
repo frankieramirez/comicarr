@@ -13,6 +13,13 @@
 export const DESKTOP_COL = "max-md:hidden";
 
 /**
+ * The same for a list that is a `@container` and has its `@3xl:` columns from
+ * 768px of its own width. On a tablet held upright the menu leaves the list
+ * too little for the columns that `md` allows, and the title got 0px.
+ */
+export const WIDE_COL = "@max-3xl:hidden";
+
+/**
  * The sticky header row of those lists. The caller adds its column template,
  * gap and gutter, which its body rows share.
  */

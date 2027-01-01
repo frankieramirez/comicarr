@@ -181,6 +181,13 @@ class TestWriteComicinfo:
             assert [archive.read(i) for i in archive.infolist() if i.filename == "001.jpg"] == [b"first", b"second"]
         assert _read_comicinfo(path)["Title"] == "Updated"
 
+    def test_a_share_that_refuses_modes_takes_the_values(self, tmp_path):
+        cbz_path = _make_cbz(tmp_path)
+        with patch("shutil.copymode", side_effect=PermissionError("refused")):
+            _write_comicinfo(cbz_path, {"Genre": "Horror"})
+
+        assert _read_comicinfo(cbz_path)["Genre"] == "Horror"
+
     def test_preserves_other_files(self, tmp_path):
         cbz_path = _make_cbz(tmp_path)
         _write_comicinfo(cbz_path, {"Genre": "Horror"})

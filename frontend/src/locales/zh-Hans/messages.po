@@ -7182,6 +7182,10 @@ msgstr "兼容 OpenAI 的 API 基础 URL（例如 Ollama、LiteLLM、OpenRouter�
 msgid "optional"
 msgstr "可选"
 
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Optional"
+msgstr "可选"
+
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Optional Wanted candidates"
 msgstr "可选的待获取候选"
@@ -7345,6 +7349,10 @@ msgstr "选择“全部”或清除筛选，即可查看整周。"
 #: src/components/settings/DdlMirrorOrder.tsx
 msgid "Pixeldrain"
 msgstr "Pixeldrain"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Pixeldrain API key"
+msgstr "Pixeldrain API 密钥"
 
 #: src/pages/LoginPage.tsx
 msgid "Please enter both username and password"
@@ -10046,6 +10054,10 @@ msgid "the torrent stopped moving, maybe because nobody shares it any more"
 msgstr "种子停止下载，可能是因为已无人做种"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the torrent waits in the client's queue, and nothing before it moves"
+msgstr "该种子在客户端队列中等待，且排在它前面的种子都没有进展"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
 msgstr "种子的哈希值无效"
 
@@ -11157,6 +11169,10 @@ msgstr "将添加系列：{series}（{year}，{publisher}）"
 #: src/components/import/MatchModal.tsx
 msgid "Will add unmonitored"
 msgstr "将添加但不监控"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "With a paid Pixeldrain account, downloads are not held to the free daily limit. Create a key at https://pixeldrain.com/user/api_keys"
+msgstr "使用付费 Pixeldrain 账户时，下载不受每日免费限额的限制。请在 https://pixeldrain.com/user/api_keys 创建密钥"
 
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "With every provider skipped, searches for this series stop without trying anything."

@@ -17,7 +17,7 @@ the pull list.
 import datetime
 import re
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 
 from comicarr.app.common import configured as configured
 from comicarr.app.core import db, logger, runtime
@@ -56,6 +56,11 @@ def _is_cover_date_of(cover_date, release_date):
     except (TypeError, ValueError):
         return False
     return -45 <= (cover - release).days <= 120
+
+
+def _is_turned_down(row):
+    """Whether someone skipped or ignored this issue."""
+    return row["Status"] == "Ignored" or row["AcquisitionIntent"] in ("skipped", "ignored")
 
 
 def upcoming_update(
@@ -140,6 +145,7 @@ def upcoming_update(
     if issuechk is not None:
         if issuechk["Issue_Number"] == IssueNumber or issuechk["Issue_Number"] == altissuenumber:
             og_status = issuechk["Status"]
+            table = annuals if "ReleaseComicID" in issuechk else issues
             wk_info = configured.weekly_info(weekinfo["weeknumber"], weekinfo["year"])
             if all([issuechk["ReleaseDate"] is not None, issuechk["ReleaseDate"] != "0000-00-00"]):
                 issue_checkdate = issuechk["ReleaseDate"]
@@ -171,51 +177,28 @@ def upcoming_update(
                 dated = {issuechk["ReleaseDate"], issuechk["DigitalDate"]} - {None, "0000-00-00"}
                 if og_status == "Wanted" and not dated and _is_cover_date_of(issuechk["IssueDate"], IssueDate):
                     # A Wanted issue is searched for from its release date on. The next refresh asks ComicVine again.
-                    table = "annuals" if "ReleaseComicID" in issuechk else "issues"
-                    db.upsert(table, {"ReleaseDate": IssueDate}, {"IssueID": issuechk["IssueID"]})
+                    db.upsert(table.name, {"ReleaseDate": IssueDate}, {"IssueID": issuechk["IssueID"]})
                 return {"Status": "incorrect_match", "ComicID": ComicID, "IssueID": issuechk["IssueID"]}
-            elif og_status == "Ignored" or issuechk["AcquisitionIntent"] in ("skipped", "ignored"):
+            elif _is_turned_down(issuechk):
                 logger.fdebug("Someone skipped or ignored this issue. Its status stays %s." % og_status)
                 return {"Status": og_status, "ComicID": issuechk["ComicID"], "IssueID": issuechk["IssueID"]}
             else:
-                whackness = refresh.refresh_series_metadata([ComicID], calledfrom="weekly")
-                if any([whackness, og_status is None]):
-                    if any(
-                        [
-                            issuechk["Status"] == "Downloaded",
-                            issuechk["Status"] == "Archived",
-                            issuechk["Status"] == "Snatched",
-                        ]
-                    ):
-                        logger.fdebug(
-                            "Forcibly maintaining status of : "
-                            + og_status
-                            + " for #"
-                            + issuechk["Issue_Number"]
-                            + " to ensure integrity."
-                        )
+                if refresh.refresh_series_metadata([ComicID], calledfrom="weekly") or og_status is None:
                     logger.fdebug(
                         "Comic series has an incorrect total count. Forcily refreshing series to ensure data is current."
                     )
                     refresh.refresh_series_metadata([ComicID])
-                    issuechk = db.select_one(select(issues).where(issues.c.IssueID == issuechk["IssueID"]))
-                    if issuechk["Status"] != og_status and (
-                        issuechk["Status"] != "Downloaded"
-                        or issuechk["Status"] != "Archived"
-                        or issuechk["Status"] != "Snatched"
-                    ):
-                        logger.fdebug(
-                            "Forcibly changing status of %s back to %s for #%s to stop repeated downloads."
-                            % (issuechk["Status"], og_status, issuechk["Issue_Number"])
-                        )
-                    else:
-                        logger.fdebug(
-                            "[%s] / [%s] Status has not changed during refresh or is marked as being Wanted/Skipped correctly."
-                            % (issuechk["Status"], og_status)
-                        )
-                        og_status = issuechk["Status"]
                 else:
                     logger.fdebug("Comic series already up-to-date ... no need to refresh at this time.")
+
+                # A refresh takes seconds, and someone may have wanted, skipped or downloaded the issue meanwhile.
+                issuechk = db.select_one(select(table).where(table.c.IssueID == issuechk["IssueID"]))
+                if issuechk is None:
+                    logger.fdebug("The refresh removed this issue.")
+                    return
+                og_status = issuechk["Status"]
+                if _is_turned_down(issuechk):
+                    return {"Status": og_status, "ComicID": issuechk["ComicID"], "IssueID": issuechk["IssueID"]}
 
                 logger.fdebug(
                     "Available to be marked for download - checking..."
@@ -224,7 +207,6 @@ def upcoming_update(
                     + str(issuechk["Issue_Number"])
                 )
                 logger.fdebug("...Existing status: " + og_status)
-                control = {"IssueID": issuechk["IssueID"]}
                 newValue["IssueID"] = issuechk["IssueID"]
                 if og_status == "Snatched":
                     values = {"Status": "Snatched"}
@@ -365,10 +347,9 @@ def upcoming_update(
             )
             values = {"IssueDate": newValue["IssueDate"]}
 
-        if any(["annual" in ComicName.lower(), "special" in ComicName.lower()]):
-            db.upsert("annuals", values, control)
-        else:
-            db.upsert("issues", values, control)
+        # Only while the issue is still what was read above.
+        unchanged = [table.c[name] == issuechk[name] for name in ("IssueID", "Status", "AcquisitionIntent")]
+        db.run_transaction(lambda conn: conn.execute(update(table).where(*unchanged).values(**values)))
 
         if any(
             [

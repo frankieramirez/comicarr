@@ -7182,6 +7182,10 @@ msgstr "URL base da API compatível com OpenAI (ex.: Ollama, LiteLLM, OpenRouter
 msgid "optional"
 msgstr "opcional"
 
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Optional"
+msgstr "Opcional"
+
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Optional Wanted candidates"
 msgstr "Candidatos Procurados opcionais"
@@ -7345,6 +7349,10 @@ msgstr "Escolha Todos ou limpe o filtro para ver a semana inteira."
 #: src/components/settings/DdlMirrorOrder.tsx
 msgid "Pixeldrain"
 msgstr "Pixeldrain"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Pixeldrain API key"
+msgstr "Chave de API do Pixeldrain"
 
 #: src/pages/LoginPage.tsx
 msgid "Please enter both username and password"
@@ -10046,6 +10054,10 @@ msgid "the torrent stopped moving, maybe because nobody shares it any more"
 msgstr "o torrent parou de avançar, talvez porque ninguém mais o compartilhe"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the torrent waits in the client's queue, and nothing before it moves"
+msgstr "o torrent espera na fila do cliente, e nada à frente dele avança"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
 msgstr "o hash do torrent é inválido"
 
@@ -11157,6 +11169,10 @@ msgstr "Vai adicionar a série: {series} ({year}, {publisher})"
 #: src/components/import/MatchModal.tsx
 msgid "Will add unmonitored"
 msgstr "Será adicionada sem monitoramento"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "With a paid Pixeldrain account, downloads are not held to the free daily limit. Create a key at https://pixeldrain.com/user/api_keys"
+msgstr "Com uma conta paga do Pixeldrain, os downloads não ficam sujeitos ao limite diário gratuito. Crie uma chave em https://pixeldrain.com/user/api_keys"
 
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "With every provider skipped, searches for this series stop without trying anything."

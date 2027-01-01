@@ -77,6 +77,7 @@ const REASON_LEXICON = (): Record<string, string> => ({
   torrent_autosnatch_script_error: t`the auto-snatch script failed while retrieving a completed torrent`,
   torrent_error: t`the torrent client reports an error for this torrent`,
   torrent_no_progress: t`the torrent stopped moving, maybe because nobody shares it any more`,
+  torrent_queue_stands_still: t`the torrent waits in the client's queue, and nothing before it moves`,
   torrent_removed: t`the torrent client no longer has this torrent, and it was never imported`,
   torrent_copy_failed: t`Comicarr couldn't copy the finished torrent, so it left its files alone`,
   // Only Needs you shows this one: a rejection on a row with no release name.

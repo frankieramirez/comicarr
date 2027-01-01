@@ -593,8 +593,14 @@ function ActivityTableView<TData extends RowData>({
           </div>
           <DataTableServerPagination
             pagination={pagination}
-            onNextPage={onNextPage}
-            onPrevPage={onPrevPage}
+            onNextPage={() => {
+              keepScroll.toTop();
+              onNextPage();
+            }}
+            onPrevPage={() => {
+              keepScroll.toTop();
+              onPrevPage();
+            }}
           />
         </div>
       )}

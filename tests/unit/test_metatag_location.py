@@ -161,14 +161,14 @@ def test_copy_that_falls_back_to_the_secondary_folder_is_recorded_too(library, t
     library.config.MULTIPLE_DEST_DIRS = str(secondary.parent)
     (library.folder / (UNMATCHED + ".cbr")).write_text("rar")
     _add("issues", "hero-1", UNMATCHED + ".cbr")
-    real_copy = metadata_service.shutil.copy
+    real_copy = metadata_service.placement.copy_with_mode
 
     def copy(src, dst):
         if str(dst).startswith(str(library.folder)):
             raise FileNotFoundError(errno.ENOENT, "No such file or directory", dst)
         return real_copy(src, dst)
 
-    monkeypatch.setattr(metadata_service.shutil, "copy", copy)
+    monkeypatch.setattr(metadata_service.placement, "copy_with_mode", copy)
 
     metadata_service._do_manual_metatag("hero-1")
 
@@ -228,7 +228,41 @@ def test_failed_retag_does_not_truncate_the_original(library, monkeypatch):
         dst.write_bytes(b"partial")
         raise OSError("copy interrupted")
 
-    monkeypatch.setattr(metadata_service.shutil, "copy", interrupted_copy)
+    monkeypatch.setattr(metadata_service.placement, "copy_with_mode", interrupted_copy)
     assert metadata_service.manual_metatag(None, "hero-1")["success"] is False
     assert source.read_bytes() == b"original"
     assert list(library.folder.iterdir()) == [source]
+
+
+@pytest.mark.parametrize("extension", (".cbz", ".cbr"))
+def test_a_library_without_hard_links_or_modes_takes_tags_and_conversions(library, monkeypatch, extension):
+    def refuse(*_args, **_kwargs):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(metadata_service.placement.os, "link", refuse)
+    monkeypatch.setattr(metadata_service.placement.os, "chmod", refuse)
+    (library.folder / (MATCHED + extension)).write_bytes(b"original")
+    _add("issues", "hero-1", MATCHED + extension)
+
+    assert metadata_service.manual_metatag(None, "hero-1")["success"] is True
+
+    assert {path.name: path.read_bytes() for path in library.folder.iterdir()} == {MATCHED + ".cbz": b"tagged"}
+    assert _location("issues", "hero-1") == MATCHED + ".cbz"
+
+
+def test_a_conversion_without_hard_links_keeps_an_existing_sibling(library, monkeypatch):
+    def refuse(*_args, **_kwargs):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(metadata_service.placement.os, "link", refuse)
+    source = library.folder / (MATCHED + ".cbr")
+    sibling = source.with_suffix(".cbz")
+    source.write_bytes(b"rar")
+    sibling.write_bytes(b"another edition")
+    _add("issues", "hero-1", source.name)
+
+    assert metadata_service.manual_metatag(None, "hero-1")["success"] is False
+    assert {path: path.read_bytes() for path in library.folder.iterdir()} == {
+        source: b"rar",
+        sibling: b"another edition",
+    }

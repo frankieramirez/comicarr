@@ -2354,6 +2354,33 @@ def test_manga_add_failure_is_narrated_in_activity(recorded, monkeypatch):
     assert pipeline.chapters_by_number(missing) == {}
 
 
+@pytest.mark.parametrize("state", ["Paused", "Checking", "Propagating", "Fetching"])
+def test_a_job_that_waits_in_the_sabnzbd_queue_is_watched_to_its_end(recorded, state):
+    """Such a job is in SABnzbd's queue and not in its history, and that is not a removed job."""
+    from comicarr.app.manga import sync
+
+    with db.get_engine().begin() as conn:
+        series = {"ComicName": pipeline.RECORDED_SERIES, "Status": "Active", "ContentType": "manga"}
+        conn.execute(comics.insert().values(ComicID=MD_COMIC_ID, **series))
+    assert sync.heal_empty_ledgers() == 1
+    pipeline.want_recorded_chapter(MD_COMIC_ID, 3)
+    _response, item = pipeline.send_recorded_chapter(recorded.tmp, MD_COMIC_ID, 3)
+    [nzo_id] = recorded.sab.jobs
+
+    for _ in range(2):
+        recorded.sab.jobs[nzo_id]["state"] = state
+        assert pipeline.monitor_sab(item)["status"] == "unhandled status of: " + state
+        assert journal.read_one(pipeline.recorded_release_key(MD_COMIC_ID, 3))["stage"] == journal.SNATCHED
+        assert runtime.current().return_nzb_queue.get_nowait() is item
+    name, filename = pipeline.recorded_release(3)
+    archive = pipeline.write_download(recorded.local_complete / recorded.sab.category / name / filename)
+    recorded.sab.complete(nzo_id, str(archive))
+
+    assert pipeline.monitor_sab(item)["status"] is True
+    assert pipeline.post_process_next().status == "processed"
+    _assert_chapter_in_library(MD_COMIC_ID, 3)
+
+
 def test_a_job_that_waited_out_a_sabnzbd_pause_is_watched_to_its_end(recorded, monkeypatch):
     """SABnzbd's history does not list a job that still downloads, and that is not a removed job."""
     from comicarr.app.manga import sync

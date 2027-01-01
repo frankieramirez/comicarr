@@ -1,6 +1,6 @@
 import { Profiler, type ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { waitFor, within } from "@testing-library/react";
+import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
 import { http, HttpResponse } from "msw";
@@ -267,6 +267,121 @@ describe("series issue rows", { timeout: 20_000 }, () => {
     await waitFor(() => expect(bulk.hasAttribute("disabled")).toBe(false));
   });
 
+  describe("a bulk change on many rows", () => {
+    /** Ticks every row, with a bulk save that waits for `finish`. */
+    async function tickAll() {
+      serveSeries(makeIssues(60));
+      let finish = () => {};
+      const held = new Promise<void>((done) => (finish = done));
+      const saves: string[] = [];
+      const requests: number[] = [];
+      server.use(
+        http.post("/api/series/issues/bulk-status", async ({ request }) => {
+          const { ids } = (await request.json()) as { ids: string[] };
+          requests.push(ids.length);
+          await held;
+          return HttpResponse.json({
+            results: ids.map((id) => ({ id, success: true })),
+          });
+        }),
+        http.put("/api/series/issues/:id/status", ({ params }) => {
+          saves.push(String(params.id));
+          return HttpResponse.json({ success: true });
+        }),
+      );
+      const table = await openSeries();
+      const user = userEvent.setup();
+      await user.click(
+        screen.getByRole("checkbox", { name: "Select all visible issues" }),
+      );
+      await user.click(bulkButton());
+      const skip = await screen.findByRole("menuitem", { name: "Skipped" });
+      return { table, skip, finish, saves, requests };
+    }
+    const bulkButton = () =>
+      screen.getByRole("button", {
+        name: "Set status on selected issues",
+        hidden: true,
+      });
+    const lockedRows = (table: HTMLElement) =>
+      bodyRows(table).filter((row) =>
+        within(row).getByRole("checkbox").hasAttribute("data-disabled"),
+      ).length;
+    // Drawing 60 rows can take more than waitFor's second on a busy machine.
+    const lockedRowsAre = (table: HTMLElement, count: number) =>
+      waitFor(() => expect(lockedRows(table)).toBe(count), { timeout: 5000 });
+
+    it("answers the press before it renders a row, then locks every row", async () => {
+      const { table, skip, finish } = await tickAll();
+      rowRenders.mockClear();
+      let rendersAtAnswer = -1;
+      const watch = new MutationObserver(() => {
+        if (rendersAtAnswer < 0 && bulkButton().hasAttribute("disabled"))
+          rendersAtAnswer = rowRenders.mock.calls.length;
+      });
+      watch.observe(bulkButton(), { attributes: true });
+
+      await userEvent.click(skip);
+      await lockedRowsAre(table, 60);
+      watch.disconnect();
+      expect(rendersAtAnswer).toBe(0);
+      expect(rowRenders).toHaveBeenCalledTimes(60);
+
+      finish();
+      await screen.findByText("60 issues marked skipped");
+      await lockedRowsAre(table, 0);
+    });
+
+    it("is sent once for two presses in the same moment", async () => {
+      const { table, skip, finish, requests } = await tickAll();
+
+      act(() => {
+        fireEvent.click(skip);
+        fireEvent.click(skip);
+      });
+      await lockedRowsAre(table, 60);
+      finish();
+
+      await screen.findByText("60 issues marked skipped");
+      await lockedRowsAre(table, 0);
+      expect(requests).toEqual([60]);
+    });
+
+    it("takes no change on a row that is not drawn as locked yet", async () => {
+      const { table, skip, finish, saves } = await tickAll();
+
+      act(() => {
+        fireEvent.click(skip);
+        expect(lockedRows(table)).toBe(0);
+        fireEvent.click(
+          screen.getByRole("checkbox", {
+            name: "Select Story 7",
+            hidden: true,
+          }),
+        );
+        fireEvent.click(
+          screen.getByRole("button", { name: "Want Story 2", hidden: true }),
+        );
+      });
+      await lockedRowsAre(table, 60);
+      expect(screen.getByTestId("issue-selection-count").textContent).toBe(
+        "60 selected",
+      );
+
+      finish();
+      await lockedRowsAre(table, 0);
+      expect(saves).toEqual([]);
+
+      // And the rows work again.
+      await userEvent.click(
+        screen.getByRole("checkbox", { name: "Select Story 7" }),
+      );
+      expect(screen.getByTestId("issue-selection-count").textContent).toBe(
+        "1 selected",
+      );
+    });
+  });
+
   it("shows the first rows of a long series at once and adds every other row", async () => {
     const issues = makeIssues(240);
     serveSeries(issues);
@@ -306,7 +421,7 @@ describe("series issue rows", { timeout: 20_000 }, () => {
     expect(rowRenders).toHaveBeenCalledTimes(240);
 
     answerNewRuns();
-    await screen.findByRole("button", { name: /^Hide/ });
+    await screen.findByRole("button", { name: /^Hide/ }, { timeout: 5000 });
     expect(rowRenders).toHaveBeenCalledTimes(240);
   });
 

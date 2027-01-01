@@ -68,9 +68,9 @@ def _journal(**overrides):
     return base
 
 
-def test_registry_covers_exactly_forty_two_bases():
-    assert len(reasons.KNOWN_BASE_TOKENS) == 42
-    assert len(reasons.REASON_PHRASES) == 31
+def test_registry_covers_exactly_forty_three_bases():
+    assert len(reasons.KNOWN_BASE_TOKENS) == 43
+    assert len(reasons.REASON_PHRASES) == 32
     assert len(reasons.NON_ACTIONABLE_FLAT) == 10
     assert len(reasons.NON_ACTIONABLE_COMPOSITE) == 1
     # Every exclusion has a reconciliation obligation; no admitted token is excluded.

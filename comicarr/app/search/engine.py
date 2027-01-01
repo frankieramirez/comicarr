@@ -2803,6 +2803,7 @@ def searchforissue(
                         results = comicarr.app.search.rss_feeds.nzbdbsearch(
                             None, None, rsslist=rss_queue, provider_list=provider_list
                         )
+                    sent = set()
                     for x in results["entries"]:
                         logger.info(_rss_result_log_summary(x))
                         try:
@@ -2961,9 +2962,17 @@ def searchforissue(
 
                             verified_matches = evaluator.evaluate(entries, is_info).selected
                             logger.fdebug("verified_matches_returned: %s" % (verified_matches,))
-                            if len(verified_matches) > 0:
+                            in_a_pack = any(match.verdict["match_kind"] == "pack" for match in verified_matches)
+                            if verified_matches and issueid in sent and not in_a_pack:
+                                logger.info("This run already sent a release of this issue, so this one is skipped")
+                            elif len(verified_matches) > 0:
                                 response = verification(verified_matches, is_info)
                                 logger.fdebug("response: %s" % (response,))
+                                # One in another language does not count. Nor does a direct download: when a
+                                # Usenet download fails, another release is searched for at once, but not for those.
+                                if foundc["status"] is True and not in_a_pack and "DDL" not in nzbprov:
+                                    if evaluator.without_unshared(verified_matches, is_info):
+                                        sent.add(issueid)
 
                         except Exception as err:
                             exc_type, exc_value, exc_tb = sys.exc_info()

@@ -2136,6 +2136,7 @@ def test_a_failed_import_changes_nothing_and_can_be_repeated(tmp_path, renaming,
     with monkeypatch.context() as patch:
         for step in ("link", "rename", "replace"):
             patch.setattr(os, step, MagicMock(side_effect=OSError(errno.EIO, "I/O error")))
+        patch.setattr(placement, "_renamed_if_free", MagicMock(return_value=False))
         _import(download, tmp_path)
     assert _library_files(tmp_path) == before
     if how == "move" and has == b"%PDF-1.4":  # Only the download had to be removed.

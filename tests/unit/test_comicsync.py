@@ -5,6 +5,7 @@ Tests cover directory walking, series matching against ComicVine,
 scan-then-select flow, and concurrent scan prevention.
 """
 
+import unicodedata
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -307,6 +308,50 @@ class TestComicScan:
         )
         force_rescan.assert_called_once_with("45678")
         find_comic.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "form, library, folder, found",
+        [
+            # A Mac can store an accent as a character of its own.
+            ("NFD", ["Astérix 1961"], "Astérix (1961)", "Astérix 1961"),
+            ("NFD", ["Asterix 1961"], "Astérix (1961)", "Asterix 1961"),
+            ("NFD", ["Asterix 1961"], "Astérix", "Asterix 1961"),
+            ("NFD", ["Asterix 1961", "Astérix 1961"], "Astérix (1961)", "Astérix 1961"),
+            ("NFD", ["Asterix 1961", "Astérix 2013"], "Astérix (1961)", "Asterix 1961"),
+            ("NFD", ["Asterix 1961", "Asterix 1961"], "Astérix (1961)", None),
+            ("NFD", ["Asterix 2013"], "Astérix (1961)", None),
+            # Other systems store one character, and then the accent counts.
+            ("NFC", ["Astérix 1961"], "Astérix (1961)", "Astérix 1961"),
+            ("NFC", ["Asterix 1961"], "Astérix (1961)", None),
+            ("NFC", ["ハハ 2001"], "パパ (2001)", None),
+        ],
+    )
+    def test_a_folder_finds_its_series_with_accents_as_a_mac_stores_them(self, comicsync, form, library, folder, found):
+        existing = {}
+        for number, name in enumerate(library):
+            title, year = name.split()
+            row = {"ComicID": str(number), "ComicName": title, "ComicYear": year}
+            existing.setdefault(comicsync.normalize_title(title), []).append(row)
+
+        series = comicsync._find_existing_series(unicodedata.normalize(form, folder), existing)
+
+        assert (series and "%s %s" % (series["ComicName"], series["ComicYear"])) == found
+
+    def test_a_folder_with_mac_accents_stays_with_the_run_that_has_it(self, comicsync):
+        folder = "/comics/" + unicodedata.normalize("NFD", "Astérix")
+        runs = [
+            {"ComicID": year, "ComicName": "Asterix", "ComicYear": year, "ComicLocation": place}
+            for year, place in (("1961", folder), ("2013", "/comics/Asterix (2013)"))
+        ]
+
+        with (
+            patch.object(comicsync, "rescan_series") as rescan,
+            patch.object(comicsync, "_is_of_another_year", return_value=False),
+        ):
+            result = comicsync._match_series(folder[8:], [folder + "/Asterix 1.cbz"], {"asterix": runs})
+
+        assert result["existing_comic_id"] == "1961"
+        rescan.assert_called_once_with("1961")
 
     def test_scan_reports_reconciled_existing_series(self, comicsync):
         existing_series = {

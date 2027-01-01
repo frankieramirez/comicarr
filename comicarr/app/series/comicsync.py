@@ -29,6 +29,7 @@ import re
 import threading
 import time
 import traceback
+import unicodedata
 import zipfile
 
 from sqlalchemy import select
@@ -351,12 +352,24 @@ def _split_trailing_year(series_name):
     return match.group("title").strip(), match.group("year")
 
 
+def _series_titled(title, year, existing_series):
+    """Every existing series with exactly this title, and of ``year`` if it is given.
+
+    A Mac can store an accent as a character of its own. Only such a title is
+    compared without accents too, when no series has it with them.
+    """
+    for name in (title, "".join(char for char in title if not unicodedata.combining(char))):
+        found = existing_series.get(normalize_title(name), [])
+        if year:
+            found = [series for series in found if str(series.get("ComicYear") or "") == year]
+        if found:
+            return found
+    return []
+
+
 def _find_existing_series(series_name, existing_series):
     """Return one unambiguous existing series for a scanned folder name."""
-    title, folder_year = _split_trailing_year(series_name)
-    candidates = existing_series.get(normalize_title(title), [])
-    if folder_year:
-        candidates = [candidate for candidate in candidates if str(candidate.get("ComicYear") or "") == folder_year]
+    candidates = _series_titled(*_split_trailing_year(series_name), existing_series)
     return candidates[0] if len(candidates) == 1 else None
 
 
@@ -734,7 +747,7 @@ def _match_series(series_name, files, existing_series, tagged=None, search=None,
         # With several runs in the library, the folder is that of the one that has it.
         located = [
             series
-            for series in existing_series.get(normalize_title(series_name), ())
+            for series in _series_titled(series_name, None, existing_series)
             if series.get("ComicLocation") and os.path.normpath(series["ComicLocation"]) == _series_directory(files)
         ]
         existing = located[0] if len(located) == 1 else None

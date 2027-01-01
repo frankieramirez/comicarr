@@ -43,6 +43,8 @@ VERSION = "5.1.3"
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "sabnzbd" / VERSION
 REMOTE_COMPLETE = "/config/Downloads/complete"
 # From SABnzbd's constants.py. "Running" is the user's script.
+IN_QUEUE = ("Queued", "Downloading", "Paused", "Checking", "Propagating", "Fetching", "Grabbing")
+UNCOUNTED = ("Paused", "Checking")
 POST_PROCESSING = ("QuickCheck", "Verifying", "Repairing", "Extracting", "Moving", "Running")
 
 
@@ -202,14 +204,15 @@ class FakeSabnzbd:
         body = _body("queue_paused")
         template = body["queue"]["slots"][0]
         slots = []
-        for index, (nzo_id, job) in enumerate(self._selected(query, ("Queued", "Downloading", "Paused"))):
+        for index, (nzo_id, job) in enumerate(self._selected(query, IN_QUEUE)):
             slot = copy.deepcopy(template)
             slot.update(nzo_id=nzo_id, filename=job["name"], cat=job["category"], index=index, status=job["state"])
             slots.append(slot)
         queue = body["queue"]
         queue.update(slots=slots, noofslots=len(slots), noofslots_total=len(slots), paused=self.paused)
         queue["status"] = "Paused" if self.paused else ("Downloading" if slots else "Idle")
-        if not slots:
+        # SABnzbd leaves these out of its totals, which are for all jobs whatever the query asks for.
+        if not any(job["state"] in IN_QUEUE and job["state"] not in UNCOUNTED for job in self.jobs.values()):
             queue.update(mbleft="0.00", sizeleft="0 B")
         return body
 
