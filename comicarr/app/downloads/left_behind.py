@@ -144,7 +144,10 @@ class LeftBehind:
                 row.stage == journal.FAILED, row.fail_reason == FAIL_REASON_TORRENT_QUEUED, row.status.is_(None)
             )
         )
-        for route in sorted({entry["downloader_type"] for entry in told}):
+        routes = {entry["downloader_type"] for entry in told}
+        # With nobody told, the queue moves on unseen. What was noted then says nothing later.
+        self._ahead = {route: ahead for route, ahead in self._ahead.items() if route in routes}
+        for route in sorted(routes):
             own = [(folder_watch.client_id(entry), entry) for entry in told if entry["downloader_type"] == route]
             progress = {}
             states = self._ask(route, sorted({client_id for client_id, _entry in own}), progress) or {}
@@ -154,12 +157,13 @@ class LeftBehind:
             if ahead is not None:
                 self._ahead[route] = ahead
             for client_id, entry in own:
-                # One that a person paused, and one the client does not know, is not in ``progress``.
+                # One that a person paused is not in ``progress``. One that is gone, or finished with a script of
+                # its own, is ``UNCLEAR``: it does not wait any more, and ``_settle_torrent`` tells these apart.
                 started = client_id in progress and client_id not in queued
                 if (
                     started
                     or (goes_on and client_id in queued)
-                    or states.get(client_id) in (client_state.DONE, client_state.BUSY, client_state.STUCK)
+                    or states.get(client_id, client_state.WORKING) != client_state.WORKING
                 ):
                     journal.reopen_queued(entry["release_key"], FAIL_REASON_TORRENT_QUEUED)
 

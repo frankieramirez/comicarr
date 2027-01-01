@@ -211,16 +211,47 @@ def test_the_entry_goes_when_the_comic_arrives(queue):
     assert attention.read().member_total == 0
 
 
-@pytest.mark.parametrize("change", ["paused", "removed", "away"])
+@pytest.mark.parametrize("change", ["paused", "away"])
 def test_the_entry_stays_while_the_torrent_did_not_start(queue, change):
     queue.hours(13)
     if change == "paused":
         queue.client.torrents[HASH]["state"] = PAUSED
-    elif change == "removed":
-        del queue.client.torrents[HASH]
     else:
         queue.client.reachable = False
     queue.hours(3)
+    assert queue.told() == [WAITS]
+
+
+def test_one_that_is_removed_while_it_waits_is_told_as_that(queue):
+    queue.hours(13)
+    assert queue.told() == [WAITS]
+    del queue.client.torrents[HASH]
+    queue.hours(7)
+    assert queue.told() == ["torrent_removed"]
+
+
+def test_one_that_starts_and_finishes_between_two_scans_is_imported_when_the_client_runs_a_script(queue):
+    queue.client.script = True
+    queue.client.torrents[HASH]["files"] = [RANDOM]
+    queue.hours(13)
+    assert queue.told() == [WAITS]
+    queue.finish(queue.client.torrents[HASH])
+    queue.hours(7)
+    assert queue.status() == "Downloaded"
+    assert attention.read().member_total == 0
+
+
+def test_it_stays_told_the_second_time_too(queue):
+    """The queue moved on further after the first entry went, while nobody was told."""
+    queue.hours(13)
+    queue.scan(2)
+    for progress in (0.5, 0.7):
+        _dead(queue)[0]["progress"] = progress
+        queue.scan()
+    with db.get_engine().begin() as conn:
+        conn.execute(update(pipeline_journal).values(updated_date=_hours_ago(48)))
+    queue.hours(13)
+    queue.scan(3)
     assert queue.told() == [WAITS]
 
 
