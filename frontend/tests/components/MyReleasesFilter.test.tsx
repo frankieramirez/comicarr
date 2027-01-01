@@ -67,6 +67,7 @@ async function openReleases(rows = THIS_WEEK) {
   const sent: string[] = [];
   const weekOf = (request: Request) =>
     new URL(request.url).searchParams.get("week") ?? "41";
+  const requests: unknown[] = [];
   server.use(
     http.get("/api/weekly", ({ request }) =>
       HttpResponse.json(weekInfo(weekOf(request))),
@@ -77,6 +78,14 @@ async function openReleases(rows = THIS_WEEK) {
     http.put("/api/series/issues/:id/:action", ({ params }) => {
       sent.push(`${String(params.action)} ${String(params.id)}`);
       return HttpResponse.json({ success: true });
+    }),
+    http.post("/api/series/issues/bulk-status", async ({ request }) => {
+      const { ids, ...rest } = (await request.json()) as { ids: string[] };
+      requests.push({ ids, ...rest });
+      sent.push(...ids.map((id) => `skip ${id}`));
+      return HttpResponse.json({
+        results: ids.map((id) => ({ id, success: id !== "gone" })),
+      });
     }),
   );
   const queryClient = createTestQueryClient();
@@ -90,7 +99,7 @@ async function openReleases(rows = THIS_WEEK) {
   await waitFor(() => expect(queryClient.isFetching()).toBe(0));
   await settled();
   const box = screen.getByLabelText<HTMLInputElement>("Filter releases");
-  return { box, sent };
+  return { box, sent, requests };
 }
 
 const names = () =>
@@ -163,7 +172,7 @@ describe("typing in the Releases filter", () => {
 
 describe.each([
   { button: "Mark Wanted", verb: "queue" },
-  { button: "Skip", verb: "unqueue" },
+  { button: "Skip", verb: "skip" },
 ])("$button in the same tick as a key press", ({ button, verb }) => {
   // Every row has a Skip of its own; the bar's is the last one.
   const pressBar = () =>
@@ -249,6 +258,53 @@ describe.each([
     await waitFor(() => expect(sent).toHaveLength(1));
     await settled();
     expect(sent).toEqual([`${verb} zor-2`]);
+  });
+});
+
+describe("Skip on the ticked rows", () => {
+  const skipAll = () => {
+    selectAll();
+    fireEvent.click(screen.getAllByRole("button", { name: "Skip" }).at(-1)!);
+  };
+
+  it("asks once for all of them", async () => {
+    const { requests } = await openReleases();
+    skipAll();
+
+    await screen.findByText("3 issues skipped");
+    expect(requests).toEqual([
+      { ids: ["bat", "sup", "zor"], status: "Skipped" },
+    ]);
+    expect(screen.queryByText(/issues? selected/)).toBeNull();
+  });
+
+  it("keeps a row that failed ticked", async () => {
+    await openReleases([...THIS_WEEK, issue("gone", "Ghost", "Orbit")]);
+    skipAll();
+
+    await screen.findByText("1 issue selected");
+    expect(
+      screen.getByLabelText("Select Ghost").getAttribute("aria-checked"),
+    ).toBe("true");
+  });
+
+  it.each([null, ""])("still skips the others when an id is %j", async (id) => {
+    const { requests } = await openReleases([
+      { ...issue("x", "Unlisted", "Harbor"), IssueID: id as never },
+      ...THIS_WEEK,
+    ]);
+    skipAll();
+
+    await waitFor(() => expect(requests).toHaveLength(1));
+    // The server turns the whole request away for an id without text.
+    expect(requests[0]).toMatchObject({
+      ids: expect.arrayContaining(["bat", "sup", "zor"]),
+    });
+    expect(
+      (requests[0] as { ids: unknown[] }).ids.every(
+        (id) => typeof id === "string" && id.trim() !== "",
+      ),
+    ).toBe(true);
   });
 });
 
