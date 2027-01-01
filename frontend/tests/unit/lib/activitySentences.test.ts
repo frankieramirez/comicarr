@@ -84,6 +84,24 @@ describe("reasonPhrase", () => {
   });
 
   it.each([
+    ["comicvine_series_gone", "Comic Vine no longer has this series"],
+    [
+      "comicvine_lists_none",
+      "Comic Vine lists no issues for this series any more, so yours stay as they were",
+    ],
+    [
+      "comicvine_lists_few",
+      "Comic Vine no longer lists most of your issues, so they stay as they were",
+    ],
+    [
+      "comicvine_other_series",
+      "Comic Vine now shows another series in its place, so this one is paused",
+    ],
+  ])("says what a refresh found at Comic Vine: %s", (code, phrase) => {
+    expect(reasonPhrase(code)).toBe(phrase);
+  });
+
+  it.each([
     ["submission_rejected", "the downloader rejected the submission", "extra"],
     [
       "route_not_restart_safe:watchdir",

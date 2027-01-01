@@ -2812,6 +2812,22 @@ msgstr "Comic Vine API key required"
 msgid "Comic Vine gave no details for this issue"
 msgstr "Comic Vine gave no details for this issue"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine lists no issues for this series any more, so yours stay as they were"
+msgstr "Comic Vine lists no issues for this series any more, so yours stay as they were"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine no longer has this series"
+msgstr "Comic Vine no longer has this series"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine no longer lists most of your issues, so they stay as they were"
+msgstr "Comic Vine no longer lists most of your issues, so they stay as they were"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine now shows another series in its place, so this one is paused"
+msgstr "Comic Vine now shows another series in its place, so this one is paused"
+
 #: src/pages/LoginPage.tsx
 msgid "COMICARR · READY"
 msgstr "COMICARR · READY"

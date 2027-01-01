@@ -20,6 +20,13 @@ DAYS_APART = 3
 
 OWNED = ("Downloaded", "Archived")
 ON_ITS_WAY = ("Snatched", "Reserved")
+TURNED_DOWN = ("Skipped", "Ignored")
+
+# ``comics.cv_removed`` of a series that ComicVine took most issues out of, or all. A person was told of it then.
+# 1 is a series that gave way to another one.
+MOST_TAKEN_OUT, ALL_TAKEN_OUT = 3, 4
+# The mark of Mylar3 for a series that stays though ComicVine removed it. Post-processing reads it.
+STAYS = 2
 
 
 def _number(row):
@@ -64,15 +71,20 @@ def _person_chose(row):
     return str(row["AcquisitionIntent"] or "policy").lower() != "policy" or row["Status"] == "Ignored"
 
 
-def _turned_down(row):
-    return row["Status"] in ("Skipped", "Ignored") and _person_chose(row)
+def has_or_chose(row):
+    """Whether a person has this issue, waits for its download, or decided about it."""
+    return row["Status"] in (*OWNED, *ON_ITS_WAY) or _person_chose(row)
+
+
+def turned_down(row):
+    return row["Status"] in TURNED_DOWN and _person_chose(row)
 
 
 def _taken_over(gone, known):
     """What the issue ``gone`` leaves to its new entry, or None. ``known`` is that entry if it was stored before."""
     waited = ON_ITS_WAY if known is None else (*ON_ITS_WAY, "Failed")
     status = "Wanted" if gone["Status"] in waited else gone["Status"]
-    if status not in (*OWNED, "Wanted") and not _turned_down(gone):
+    if status not in (*OWNED, "Wanted") and not turned_down(gone):
         return None
     if known is not None:
         # The rest was decided for the new entry itself, by a person, a download or the pull list.
@@ -113,8 +125,27 @@ def doubled_ids(rows):
     """
     doubled = set()
     for entries in _by_number(rows).values():
-        known = [row for row in entries if row["Status"] in (*OWNED, *ON_ITS_WAY, "Wanted") or _turned_down(row)]
+        known = [row for row in entries if row["Status"] in (*OWNED, *ON_ITS_WAY, "Wanted") or turned_down(row)]
         other = [row for row in entries if row["Status"] in (None, "Skipped") and not _person_chose(row)]
         if len(entries) == 2 and len(known) == len(other) == 1 and _same(*entries):
             doubled.add(other[0]["IssueID"])
     return doubled
+
+
+def taken_out(stored, listed, again=False):
+    """The issues a person has or wants that ComicVine no longer lists, if they are most of those of the series.
+
+    One wrong entry that goes is not most. ``again`` is for a series that lost most of them in an earlier
+    refresh: what it kept then stays, also when the series has grown since. An issue that a person turned
+    down stays the first time only. The volume it moved to can take it over until then, and turning an issue
+    down is how to let go of one that ComicVine was right to remove.
+    """
+    ids, numbers = {row["IssueID"] for row in listed}, set(_by_number(listed))
+    mine = [row for row in stored if has_or_chose(row)]
+    gone = [
+        row for row in mine if row["IssueID"] not in ids and (row.get("ReleaseComicID"), _number(row)) not in numbers
+    ]
+    kept = [row for row in gone if not turned_down(row)]
+    if again:
+        return kept
+    return gone if len(kept) > 1 and 2 * len(kept) > sum(not turned_down(row) for row in mine) else []

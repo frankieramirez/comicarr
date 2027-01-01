@@ -34,7 +34,7 @@ from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import annuals, comics, issues, metadata
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.metadata.cv_cache import CVCache
-from comicarr.app.series import add, comic_add, folder_rescan, watchlist_refresh
+from comicarr.app.series import add, comic_add, folder_rescan, same_issue, watchlist_refresh
 from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
 from tests.query_count import count_statements
@@ -68,6 +68,7 @@ class _ComicVine:
         self.dates = {}  # issue number: (cover date, store date), when they are not the usual ones
         self.entries = {}  # place in the list: (issue id, issue number, title), when they are not the usual ones
         self.counted = {}  # volume id: the issues the volume itself counts, when it is behind its list
+        self.edited = {}  # volume id: (name, publisher, address, year), when an editor changed them
         self.requests = []
 
     def get(self, url, **_kwargs):
@@ -95,6 +96,8 @@ class _ComicVine:
 
     def _volume(self, volume_id):
         name, count = self.volumes[volume_id]
+        usual = (name, "Harbor", "https://cv.example/%s" % volume_id, "2004")
+        name, publisher, address, year = self.edited.get(volume_id, usual)
         listed = "".join(
             "<issue><id>%s%03d</id><name>N</name><issue_number>%d</issue_number><site_detail_url>u</site_detail_url></issue>"
             % (volume_id, n, n)
@@ -105,9 +108,9 @@ class _ComicVine:
             "<aliases></aliases><count_of_issues>%d</count_of_issues><deck></deck><description>x</description>"
             "<first_issue><id>%s001</id><name>N</name><issue_number>1</issue_number></first_issue>"
             "<image><super_url>i</super_url><small_url>i</small_url><thumb_url>i</thumb_url></image>"
-            "<issues>%s</issues><name>%s</name><publisher><id>1</id><name>Harbor</name></publisher>"
-            "<site_detail_url>https://cv.example/%s</site_detail_url><start_year>2004</start_year>"
-            % (count, volume_id, listed, name, volume_id),
+            "<issues>%s</issues><name>%s</name><publisher><id>1</id><name>%s</name></publisher>"
+            "<site_detail_url>%s</site_detail_url><start_year>%s</start_year>"
+            % (count, volume_id, listed, name, publisher, address, year),
         )
 
     def _issues(self, volume_id, offset):
@@ -124,13 +127,13 @@ class _ComicVine:
         return self._answer(count, page)
 
 
-def _run_worker():
+def _run_worker(comicid=SERIES):
     """Refresh the series as its queue does."""
     maintenance = SimpleNamespace(
         lease=lambda *_a, **_k: nullcontext(SimpleNamespace()), assert_lease_current=lambda _lease: None
     )
     commands = queue.Queue()
-    commands.put({"comicid": SERIES, "comicname": "Harbor Lights", "seriesyear": "2004"})
+    commands.put({"comicid": comicid, "comicname": "Harbor Lights", "seriesyear": "2004"})
     monitor = threading.Thread(target=lambda: (commands.join(), commands.put("exit")), daemon=True)
     monitor.start()
     watchlist_refresh.run_refresh_queue(commands, maintenance=maintenance)
@@ -249,6 +252,7 @@ def library(monkeypatch, tmp_path):
         series_row=series_row,
         add_annuals=add_annuals,
         refresh=_run_worker,
+        monkeypatch=monkeypatch,
     )
 
 
@@ -1068,6 +1072,8 @@ def test_a_new_run_stored_as_a_book_is_corrected_by_its_refresh(library):
 
 def _with_numbers(library, monkeypatch, numbers):
     """ComicVine lists these issues, a month apart, and the first ones are stored already."""
+    with library.engine.begin() as conn:
+        conn.execute(issues.update().values(Status="Skipped"))
     listed = library.comicvine._issues
 
     def page(volume_id, offset):
@@ -1451,3 +1457,451 @@ def test_a_volume_that_is_behind_its_issue_list_costs_no_issue(library, counted)
     library.refresh()
 
     assert library.statuses() == {"Archived": 250}
+
+
+NOT_FOUND = RATE_LIMITED.replace("Rate limit exceeded. Slow down cowboy.", "Object Not Found").replace("107", "101")
+SIX = {
+    1: {"Status": "Downloaded", "Location": "Harbor Lights 001.cbz", "ComicSize": "9"},
+    2: {"Status": "Archived"},
+    3: {"Status": "Wanted", "AcquisitionIntent": "wanted"},
+    4: {"Status": "Skipped", "AcquisitionIntent": "skipped"},
+    5: {"Status": "Ignored", "AcquisitionIntent": "ignored"},
+    6: {"Status": "Snatched"},
+}
+KEPT = ("Status", "AcquisitionIntent", "Location", "ComicSize", "DateAdded", "Issue_Number", "ComicID")
+
+
+def _with_six(library, listed):
+    """A series with six issues that a person has or decided about. ComicVine lists the first ``listed`` of them."""
+    with library.engine.begin() as conn:
+        conn.execute(issues.delete().where(issues.c.IssueID > SERIES + "006"))
+    for number, state in SIX.items():
+        _change(library, "%s%03d" % (SERIES, number), DateAdded="2020-02-03", **state)
+    library.set_series(Have=1, Total=6, ComicPublished="January 2004 - Present", LatestIssue="6", ComicYear="2004")
+    library.set_series(ComicPublisher="Harbor")
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", listed)
+    return _what_a_person_has(library)
+
+
+def _what_a_person_has(library):
+    rows = _rows(library, issues)
+    return {issue_id: {name: row[name] for name in KEPT} for issue_id, row in rows.items() if row["ComicID"] == SERIES}
+
+
+def _told(library):
+    call = library.emit.call_args
+    return (*call.args[:2], call.kwargs.get("reason_code"), call.kwargs.get("reason_detail"))
+
+
+@pytest.mark.parametrize("status", ["Active", "Paused"])
+@pytest.mark.parametrize("renamed", [False, True])
+def test_a_series_comicvine_emptied_stays_as_it_was(library, status, renamed):
+    before = _with_six(library, 0)
+    library.set_series(Status=status)
+    if renamed:
+        library.comicvine.edited[SERIES] = ("DELETE", "", "https://cv.example/delete", "")
+    series = library.series_row()
+
+    library.refresh()
+
+    assert _what_a_person_has(library) == before
+    assert library.series_row() == {**series, "cv_removed": same_issue.ALL_TAKEN_OUT}
+    assert _told(library) == ("refresh", "failed", "comicvine_lists_none", None)
+
+    # Said once.
+    library.refresh()
+
+    assert _what_a_person_has(library) == before
+    assert _told(library) == ("refresh", "succeeded", None, None)
+
+    library.comicvine.edited.clear()
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 7)
+    library.refresh()
+
+    assert _told(library)[:2] == ("refresh", "succeeded")
+    assert {name: _what_a_person_has(library)[name] for name in before} == before
+    healed = library.series_row()
+    assert (healed["Status"], healed["ComicName"], healed["Total"]) == (status, "Harbor Lights", 7)
+    assert not healed["cv_removed"]
+
+    # Emptied again, which is another change.
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 0)
+    library.refresh()
+
+    assert _told(library)[2] == "comicvine_lists_none"
+
+
+@pytest.mark.parametrize("listed, told", [(5, None), (1, "#2, #3, #6")])
+def test_an_emptied_series_that_is_filled_in_part_is_refreshed_as_if_it_was_never_empty(library, listed, told):
+    before = _with_six(library, 0)
+    library.refresh()
+
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", listed)
+    library.refresh()
+
+    assert _what_a_person_has(library) == (before if told else {name: before[name] for name in list(before)[:listed]})
+    assert _told(library)[3] == told
+
+
+@pytest.mark.parametrize("status", ["Skipped", "Ignored"])
+@pytest.mark.parametrize("refreshed_before", [True, False])
+def test_a_person_can_let_go_of_an_emptied_series(library, status, refreshed_before):
+    before = _with_six(library, 0)
+    if refreshed_before:
+        library.refresh()
+    for issue_id in before:
+        assert series_service.set_issue_status(None, issue_id, status, "owner")["success"]
+
+    library.refresh()
+
+    assert not _rows(library, issues)
+    assert _told(library)[:2] == ("refresh", "succeeded")
+    assert not library.series_row()["cv_removed"]
+
+
+def test_an_emptied_series_still_finds_its_files(library):
+    _with_six(library, 0)
+    library.refresh()
+    scanned = []
+    library.monkeypatch.setattr(watchlist_refresh.rescan, "rescan_series", scanned.append)
+
+    library.refresh()
+
+    assert scanned == [SERIES]
+
+
+def test_a_series_that_lost_most_and_then_all_issues_keeps_what_it_kept(library):
+    """Also when it is filled again and has grown, so that they are no longer most."""
+    before = _without_turned_down(_with_six(library, 1))
+    library.refresh()
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 0)
+    library.refresh()
+    assert _told(library)[:2] == ("refresh", "succeeded")
+
+    library.comicvine.entries.update({n: ("99%04d" % n, 100 + n, "New") for n in range(2, 30)})
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 29)
+    library.refresh()
+
+    after = _what_a_person_has(library)
+    assert {name: after.get(name) for name in before} == before
+
+
+def test_a_series_that_mylar_kept_is_not_reported_and_keeps_its_mark(library):
+    """Post-processing reads the 2 of a paused series."""
+    before = _with_six(library, 0)
+    library.set_series(cv_removed=2, Status="Paused")
+    for listed in (0, 1, 1):
+        library.comicvine.volumes[SERIES] = ("Harbor Lights", listed)
+        library.refresh()
+
+        assert _told(library) == ("refresh", "succeeded", None, None)
+        assert library.series_row()["cv_removed"] == 2
+        assert set(_without_turned_down(before)) <= set(_what_a_person_has(library))
+
+
+def test_what_comicvine_answered_is_said_when_its_limit_is_reached_meanwhile(library):
+    """Another request can reach the limit. A second try would find the series as known and say nothing."""
+    _with_six(library, 0)
+    library.monkeypatch.setattr(watchlist_refresh.cv, "limit_reached_since", lambda _started: True)
+
+    library.refresh()
+
+    assert _told(library)[2] == "comicvine_lists_none"
+
+
+def test_a_series_comicvine_emptied_can_be_removed_by_hand(library):
+    _with_six(library, 0)
+    library.refresh()
+
+    assert series_service.delete_comic(runtime.current(), SERIES)["success"]
+
+    assert not _rows(library, issues)
+    assert not _rows(library, comics)
+
+
+def test_a_series_comicvine_deleted_says_so(library):
+    before = _with_six(library, 6)
+    library.comicvine.fail = {"volume:%s" % SERIES: NOT_FOUND}
+
+    library.refresh()
+
+    assert _what_a_person_has(library) == before
+    assert _told(library) == ("refresh", "failed", "comicvine_series_gone", None)
+
+
+@pytest.mark.parametrize("first_page", [ConnectionError("dropped"), RATE_LIMITED])
+def test_a_refresh_without_an_issue_list_leaves_the_series_as_it_was(library, first_page):
+    """Without its publication run, no download would be matched to the series."""
+    _with_six(library, 6)
+    library.comicvine.edited[SERIES] = ("Harbor Lamps", "Harbor", "https://cv.example/lamps", "2004")
+    library.comicvine.fail = {"issues:%s:0" % SERIES: first_page}
+    series = library.series_row()
+
+    library.refresh()
+
+    assert library.series_row() == series
+    assert _told(library) == ("refresh", "failed", "refresh_failed", None)
+
+
+@pytest.mark.parametrize("gone", [1, 2, 3])
+def test_issues_that_go_while_half_or_more_stay_are_removed(library, gone):
+    before = _with_six(library, 6 - gone)
+
+    library.refresh()
+
+    left = list(before)[: 6 - gone]
+    assert _what_a_person_has(library) == {name: before[name] for name in left}
+    assert _told(library)[:2] == ("refresh", "succeeded")
+    assert not library.series_row()["cv_removed"]
+
+
+def test_the_one_wrong_issue_of_a_short_series_is_removed(library):
+    _with_six(library, 1)
+    with library.engine.begin() as conn:
+        conn.execute(issues.delete().where(issues.c.IssueID > SERIES + "001"))
+    library.comicvine.entries[1] = ("990001", 2, "Another")
+
+    library.refresh()
+
+    assert list(_rows(library, issues)) == ["990001"]
+    assert _told(library)[:2] == ("refresh", "succeeded")
+
+
+def _without_turned_down(before):
+    return {name: row for name, row in before.items() if row["AcquisitionIntent"] not in ("skipped", "ignored")}
+
+
+def test_most_issues_gone_at_once_stay_and_new_ones_come(library):
+    had = _with_six(library, 1)
+    before = _without_turned_down(had)
+    with library.engine.begin() as conn:
+        # Nobody has or chose this one.
+        row = {"IssueID": SERIES + "099", "Issue_Number": "99", "ComicID": SERIES, "Status": "Skipped"}
+        conn.execute(issues.insert(), {**row, "IssueDate": "2004-01-01", "ReleaseDate": "2004-01-01"})
+
+    library.refresh()
+
+    # What was turned down stays until the next refresh, for the volume it moved to.
+    assert _what_a_person_has(library) == had
+    assert _told(library) == ("refresh", "failed", "comicvine_lists_few", "#2, #3, #6")
+    assert library.series_row()["LastUpdated"] > "2024-01-01 00:00:00"
+
+    # The series goes on, and what was kept is less than half of it.
+    library.comicvine.entries.update({n: ("99%04d" % n, 100 + n, "New") for n in range(2, 30)})
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 29)
+    library.refresh()
+    with library.engine.begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueName == "New").values(Status="Downloaded"))
+    library.refresh()
+
+    after = _what_a_person_has(library)
+    assert len(after) == 32
+    assert {name: after[name] for name in before} == before
+    # Said once: the refresh does its work again.
+    assert _told(library) == ("refresh", "succeeded", None, None)
+
+
+@pytest.mark.parametrize("status", ["Skipped", "Ignored"])
+def test_a_person_can_let_the_issues_go_that_comicvine_was_right_to_remove(library, status):
+    _with_six(library, 1)
+    library.refresh()
+    for number in (2, 3, 6):
+        assert series_service.set_issue_status(None, "%s%03d" % (SERIES, number), status, "owner")["success"]
+
+    library.refresh()
+
+    assert list(_what_a_person_has(library)) == [SERIES + "001"]
+    assert _told(library)[:2] == ("refresh", "succeeded")
+    assert not library.series_row()["cv_removed"]
+
+
+@pytest.mark.parametrize("old_series_first", [True, False])
+@pytest.mark.parametrize("want_all", [True, False])
+def test_issues_that_move_into_a_series_of_the_library_keep_their_state(library, old_series_first, want_all):
+    """A merge: without this the other series would download them again."""
+    library.config.AUTOWANT_ALL = want_all
+    before = _with_six(library, 1)
+    with library.engine.begin() as conn:
+        conn.execute(comics.insert(), {**library.series_row(), "ComicID": "8000", "ComicName": "Harbor Days"})
+        row = {"Issue_Number": "50", "ComicID": "8000", "Status": "Downloaded", "ReleaseDate": "2004-01-01"}
+        conn.execute(issues.insert(), {**row, "IssueID": "8000050", "IssueDate": "2004-01-01"})
+    library.comicvine.volumes["8000"] = ("Harbor Days", 6)
+    moved = {n: ("%s%03d" % (SERIES, n), n, "N") for n in range(2, 7)}
+    listed = library.comicvine._issues
+
+    def page(volume_id, offset):
+        library.comicvine.entries = {1: ("8000050", 50, "N"), **moved} if volume_id == "8000" else {}
+        return listed(volume_id, offset)
+
+    library.monkeypatch.setattr(library.comicvine, "_issues", page)
+
+    for comicid in (SERIES, "8000", SERIES) if old_series_first else ("8000", SERIES):
+        library.refresh(comicid)
+
+    rows = _rows(library, issues)
+    assert sorted(rows) == sorted([*before, "8000050"])
+    assert {name for name, row in rows.items() if row["ComicID"] == SERIES} == {SERIES + "001"}
+    for number in range(2, 7):
+        name = "%s%03d" % (SERIES, number)
+        assert {**before[name], "ComicID": "8000"} == {field: rows[name][field] for field in KEPT}
+
+
+def test_issues_that_come_back_end_the_exception(library):
+    before = _without_turned_down(_with_six(library, 1))
+    library.refresh()
+
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 6)
+    library.refresh()
+
+    after = _what_a_person_has(library)
+    assert {name: after[name] for name in before} == before
+    assert _told(library)[:2] == ("refresh", "succeeded")
+    assert not library.series_row()["cv_removed"]
+
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 5)
+    library.refresh()
+
+    assert len(_what_a_person_has(library)) == 5
+
+
+def test_issues_that_moved_to_a_volume_in_the_library_are_not_taken_back(library):
+    _with_six(library, 2)
+    stored = watchlist_refresh.db.select_all
+
+    def read(stmt):
+        rows = stored(stmt)
+        if "FROM issues" in str(stmt):
+            # The other volume is added while this refresh waits.
+            with library.engine.begin() as conn:
+                conn.execute(issues.update().where(issues.c.IssueID > SERIES + "002").values(ComicID="8000"))
+        return rows
+
+    library.monkeypatch.setattr(watchlist_refresh.db, "select_all", read)
+
+    library.refresh()
+
+    assert sorted(_what_a_person_has(library)) == [SERIES + "001", SERIES + "002"]
+    assert len(_rows(library, issues)) == 6
+    assert _told(library)[:2] == ("refresh", "succeeded")
+
+
+EDITS = {
+    "year, publisher and address": ("Harbor Lights", "Boom", "https://cv.example/new", "2005"),
+    "name, which changes the address, and year": ("Harbor Lamps", "Harbor", "https://cv.example/lamps", "2005"),
+    "everything": ("Harbor Lamps", "Boom", "https://cv.example/lamps", "2005"),
+}
+
+
+@pytest.mark.parametrize("edit", EDITS.values(), ids=EDITS)
+@pytest.mark.parametrize(
+    "before, flag", [("Active", None), ("Paused", 1)], ids=["running", "paused by an older version"]
+)
+def test_a_corrected_series_is_not_paused(library, edit, before, flag):
+    had = _with_six(library, 6)
+    library.set_series(Status=before, cv_removed=flag)
+    library.comicvine.edited[SERIES] = edit
+
+    library.refresh()
+
+    series = library.series_row()
+    assert (series["ComicName"], series["ComicPublisher"], series["DetailURL"], series["ComicYear"]) == edit
+    assert (series["Status"], series["cv_removed"] or 0) == (before, 0)
+    assert _what_a_person_has(library) == had
+    assert _told(library)[:2] == ("refresh", "succeeded")
+
+
+@pytest.mark.parametrize("edit", EDITS.values(), ids=EDITS)
+def test_another_series_in_its_place_is_paused_and_says_why(library, edit):
+    before = _with_six(library, 6)
+    library.comicvine.edited[SERIES] = edit
+    library.comicvine.entries.update({n: ("99%04d" % n, n, "Else") for n in range(1, 7)})
+
+    library.refresh()
+
+    series = library.series_row()
+    assert (series["Status"], series["cv_removed"], series["ComicName"]) == ("Paused", 1, "Harbor Lights")
+    assert _what_a_person_has(library) == before
+    assert _told(library) == ("refresh", "failed", "comicvine_other_series", "%s (2005)" % edit[0])
+
+
+def test_a_corrected_series_without_any_issue_yet_is_not_paused(library):
+    """A new volume is often corrected before its first issue is listed. There is nothing to lose."""
+    _with_six(library, 6)
+    with library.engine.begin() as conn:
+        conn.execute(issues.update().values(ComicID="8000"))
+    library.comicvine.edited[SERIES] = EDITS["everything"]
+
+    library.refresh()
+
+    assert library.series_row()["Status"] == "Active"
+
+
+def test_a_corrected_series_without_an_issue_list_is_not_paused(library):
+    _with_six(library, 6)
+    library.comicvine.edited[SERIES] = EDITS["everything"]
+    library.comicvine.fail = {"issues:%s:0" % SERIES: ConnectionError("dropped")}
+
+    library.refresh()
+
+    assert library.series_row()["Status"] == "Active"
+    assert _told(library)[:3] == ("refresh", "failed", "refresh_failed")
+
+
+@pytest.mark.parametrize("how", ["deleted", "emptied"])
+@pytest.mark.parametrize("hidden", [0, 1])
+def test_an_annual_comicvine_no_longer_has_does_not_stop_its_series(library, how, hidden):
+    _with_six(library, 7)
+    library.add_annuals()
+    _change(library, ANNUAL + "001", annuals, Status="Downloaded", Location="a.cbz", Deleted=hidden)
+    _change(library, ANNUAL + "002", annuals, Deleted=hidden)
+    if how == "deleted":
+        library.comicvine.fail = {"volume:%s" % ANNUAL: NOT_FOUND}
+    else:
+        library.comicvine.volumes[ANNUAL] = ("Harbor Lights Special", 0)
+
+    for _ in range(2):
+        library.refresh()
+
+        assert SERIES + "007" in _rows(library, issues)
+        assert [row["Status"] for row in _rows(library, annuals).values()] == ["Downloaded", "Archived"]
+        assert {row["Deleted"] for row in _rows(library, annuals).values()} == {hidden}
+        assert _told(library)[:2] == ("refresh", "succeeded")
+
+
+def test_an_emptied_annual_nobody_has_goes(library):
+    _with_six(library, 6)
+    library.add_annuals()
+    for number in ("001", "002"):
+        _change(library, ANNUAL + number, annuals, Status="Skipped")
+    library.comicvine.volumes[ANNUAL] = ("Harbor Lights Special", 0)
+
+    library.refresh()
+
+    assert not _rows(library, annuals)
+    assert _told(library)[:2] == ("refresh", "succeeded")
+
+
+def test_an_annual_that_moved_into_its_series_is_stored_once(library):
+    _with_six(library, 7)
+    library.add_annuals()
+    _change(library, ANNUAL + "002", annuals, Status="Skipped")
+    library.comicvine.entries[7] = (ANNUAL + "001", "Annual 1", "N")
+    library.comicvine.volumes[ANNUAL] = ("Harbor Lights Special", 0)
+
+    library.refresh()
+
+    assert _rows(library, issues)[ANNUAL + "001"]["Status"] == "Archived"
+    assert list(_rows(library, annuals)) == [ANNUAL + "002"]
+
+
+def test_issues_listed_again_with_another_title_are_not_kept_as_well(library):
+    _with_six(library, 6)
+    library.comicvine.entries.update({n: ("99%04d" % n, n, "A new title") for n in range(3, 7)})
+    for n in range(3, 7):
+        _change(library, "%s%03d" % (SERIES, n), IssueName="An old title")
+
+    library.refresh()
+
+    numbers = [row["Issue_Number"] for row in _rows(library, issues).values()]
+    assert sorted(numbers) == ["1", "2", "3", "4", "5", "6"]
+    assert _told(library)[:2] == ("refresh", "succeeded")
