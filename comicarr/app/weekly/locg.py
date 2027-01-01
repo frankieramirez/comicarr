@@ -229,8 +229,9 @@ def store_week(pull, weeknumber, year):
     ``locg()`` builds from Walksoftly, so the ``weekly`` table and everything
     reading it stay source-agnostic.
 
-    A release that stays on the list keeps its row, and a new one does not get
-    the rowid of one that goes: Releases adds a series by the rowid it was shown.
+    Releases adds a series by the rowid it was shown. So a release that stays on
+    the list keeps its row, and a new one does not get the rowid of one that goes
+    in the same call. SQLite can give the highest rowid again in a later call.
     """
     from comicarr.app.core.tables import metadata as table_metadata
 

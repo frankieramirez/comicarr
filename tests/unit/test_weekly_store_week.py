@@ -79,7 +79,7 @@ def test_add_on_an_open_page_adds_the_series_it_shows(monkeypatch):
         assert added == [row["ComicID"] for row in page.values()]
 
 
-def test_a_new_release_does_not_get_the_rowid_of_one_that_goes():
+def test_a_new_release_does_not_get_the_rowid_of_one_that_goes_in_the_same_refresh():
     locg.store_week([release(n) for n in (21, 22, 23)], 42, 2026)
     gone = stored()["Series 23"]["rowid"]
 
