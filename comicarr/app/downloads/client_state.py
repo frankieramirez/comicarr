@@ -15,6 +15,8 @@ qBittorrent may still be moving. Only the client knows. Nothing here changes
 anything in a client.
 """
 
+from typing import NamedTuple
+
 import requests
 
 from comicarr.app.core import runtime
@@ -36,6 +38,8 @@ UNCLEAR = "unclear"
 _TIMEOUT = 10
 # A torrent that waits for its turn or for a person, so that no progress means nothing.
 _RESTING = ("queuedDL", "pausedDL", "stoppedDL", "Queued", "Paused", "stopped", "download pending")
+# What takes up a place in qBittorrent's queue. One that a person forced does not.
+_QBITTORRENT_ACTIVE = ("downloading", "stalledDL", "metaDL")
 _NZBGET_WORKING = {"QUEUED", "PAUSED", "DOWNLOADING", "FETCHING"}
 # How a torrent client calls a torrent that has all its data.
 _COMPLETE = {
@@ -46,16 +50,26 @@ _COMPLETE = {
 }
 
 
+class Queued(NamedTuple):
+    """A torrent that its client holds back until others are done."""
+
+    # How far the torrents before it are. None when the client has none, or is
+    # cut off from the internet: no tracker answers it.
+    ahead: frozenset | None
+
+
 def ask(route, ids, progress=None):
     """The state of each of ``ids``. Raises when the client does not give a usable answer.
 
     ``progress``, a dict, receives how much there is of each torrent that is
-    downloading. One that waits for its turn or for a person is left out.
+    downloading, and ``Queued`` for one that waits in the queue of qBittorrent
+    or Deluge. One that waits for a person is left out. Transmission does not
+    count torrents that stand still, so its queue goes on by itself.
     """
     states = dict.fromkeys(ids, UNCLEAR)
     known = [client_id for client_id in ids if client_id]
     if known and route in _CLIENTS:
-        states.update(_CLIENTS[route](known, {} if progress is None else progress))
+        states.update(_CLIENTS[route](known, progress))
     return states
 
 
@@ -120,9 +134,19 @@ def _torrents(hashes, state, script_when_done):
 
 
 def _unfinished(torrent_hash, there, state, progress):
-    if state not in _RESTING:
+    if progress is not None and state not in _RESTING:
         progress[torrent_hash] = there
     return WORKING
+
+
+def _note_queued(waiting, active, answers, progress):
+    """Note the torrents in the client's queue.
+
+    ``active`` is how much there is of each torrent before them, and ``answers``
+    says if a tracker of one of these works: then the client is online.
+    """
+    ahead = frozenset(active.items()) if any(map(answers, active)) else None
+    progress.update(dict.fromkeys(waiting, Queued(ahead)))
 
 
 def _qbittorrent(hashes, progress):
@@ -147,7 +171,16 @@ def _qbittorrent(hashes, progress):
             return _unfinished(torrent_hash, float(torrent["progress"]), torrent["state"], progress)
         return _COMPLETE.get(torrent["state"], UNCLEAR)
 
-    return _torrents(hashes, state, lambda: client.client.app_preferences().get("autorun_enabled", True))
+    states = _torrents(hashes, state, lambda: client.client.app_preferences().get("autorun_enabled", True))
+    waiting = [h for h in hashes if listed.get(h.lower(), {}).get("state") == "queuedDL"]
+    if waiting and progress is not None:
+        active = {
+            torrent["hash"]: float(torrent["progress"])
+            for torrent in client.list_downloading()
+            if torrent["state"] in _QBITTORRENT_ACTIVE
+        }
+        _note_queued(waiting, active, client.a_tracker_works, progress)
+    return states
 
 
 def _transmission(hashes, progress):
@@ -184,17 +217,26 @@ def _deluge(hashes, progress):
         deluge.TorrentClient(), config.DELUGE_HOST, config.DELUGE_USERNAME, config.DELUGE_PASSWORD
     ).client
 
+    waiting = []
+
     def state(torrent_hash):
         torrent = client.call("core.get_torrent_status", torrent_hash, ["state", "is_finished", "progress"])
         if not torrent:
             return UNCLEAR
+        if torrent["state"] == "Queued" and not torrent["is_finished"]:
+            waiting.append(torrent_hash)
         if torrent["state"] == "Error":
             return STUCK
         if not torrent["is_finished"]:
             return _unfinished(torrent_hash, torrent["progress"], torrent["state"], progress)
         return _COMPLETE.get(torrent["state"], UNCLEAR)
 
-    return _torrents(hashes, state, lambda: "Execute" in client.call("core.get_enabled_plugins"))
+    states = _torrents(hashes, state, lambda: "Execute" in client.call("core.get_enabled_plugins"))
+    if waiting and progress is not None:
+        listed = client.call("core.get_torrents_status", {"state": "Downloading"}, ["progress", "tracker_status"])
+        active = {torrent_hash: torrent["progress"] for torrent_hash, torrent in listed.items()}
+        _note_queued(waiting, active, lambda h: "Announce OK" in str(listed[h].get("tracker_status")), progress)
+    return states
 
 
 # rTorrent and uTorrent do not say if they start a script.

@@ -106,7 +106,11 @@ class Torrents:
 
 @pytest.fixture(params=ROUTES)
 def torrents(request, tmp_path, monkeypatch):
-    client = FakeTorrentClient(request.param).install(monkeypatch)
+    yield from torrents_in(request.param, tmp_path, monkeypatch)
+
+
+def torrents_in(route, tmp_path, monkeypatch):
+    client = FakeTorrentClient(route).install(monkeypatch)
     prefix = client.route.upper()
     login = {"%s_HOST" % prefix: "client:1", "%s_USERNAME" % prefix: "u", "%s_PASSWORD" % prefix: "p"}
     setup = _setup(None, tmp_path, monkeypatch, **login)

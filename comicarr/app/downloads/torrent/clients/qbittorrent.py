@@ -85,6 +85,16 @@ class TorrentClient(object):
         """Torrents whose info hash is in ``hashes`` (one hash, or several joined by ``|``)."""
         return [dict(t) for t in self.client.torrents_info(torrent_hashes=str(hashes).lower())]
 
+    def list_downloading(self):
+        """Every torrent in the client that does not have all its data, whoever added it."""
+        return [dict(t) for t in self.client.torrents_info(status_filter="downloading")]
+
+    def a_tracker_works(self, hash):
+        """True when a tracker of the torrent answers now. Its ``tracker`` field keeps the last one that did."""
+        # DHT, PeX and LSD are listed too, as "** [DHT] **", and work without a connection.
+        trackers = self.client.torrents_trackers(torrent_hash=hash)
+        return any(tracker["status"] == 2 and not str(tracker["url"]).startswith("**") for tracker in trackers)
+
     def torrent_files(self, hash):
         return [dict(f) for f in self.client.torrents_files(torrent_hash=hash.lower())]
 

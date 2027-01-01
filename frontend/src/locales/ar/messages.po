@@ -10038,6 +10038,10 @@ msgid "the torrent stopped moving, maybe because nobody shares it any more"
 msgstr "توقف التورنت عن التقدم، ربما لأن لا أحد يشاركه بعد الآن"
 
 #: src/components/activity/timeline/sentences.ts
+msgid "the torrent waits in the client's queue, and nothing before it moves"
+msgstr "ينتظر التورنت في قائمة انتظار العميل، ولا يتقدم أي شيء قبله"
+
+#: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
 msgstr "قيمة التجزئة (hash) للتورنت غير صالحة"
 
