@@ -22,7 +22,7 @@ import re
 from email.utils import parsedate_to_datetime
 
 import requests
-from sqlalchemy import and_, bindparam, delete, insert, select, update
+from sqlalchemy import bindparam, delete, insert, select, update
 
 from comicarr.app.common.series_names import dynamic_series_key
 from comicarr.app.core import db, logger, runtime
@@ -223,30 +223,41 @@ def _row(x):
 
 
 def store_week(pull, weeknumber, year):
-    """Replace the saved pull list for one week with ``pull``.
+    """Replace the saved pull list for one week with ``pull``, all or nothing.
 
     Every pull-list source hands its rows to this, in the record shape
     ``locg()`` builds from Walksoftly, so the ``weekly`` table and everything
     reading it stay source-agnostic.
+
+    A release that stays on the list keeps its row, and a new one does not get
+    the rowid of one that goes: Releases adds a series by the rowid it was shown.
     """
     from comicarr.app.core.tables import metadata as table_metadata
 
     todaydate = datetime.datetime.today().replace(second=0, microsecond=0)
     table_metadata.create_all(db.get_engine(), tables=[weekly], checkfirst=True)
 
-    logger.info("Re-creating pullist to ensure everything's fresh.")
-    with db.get_engine().begin() as conn:
-        conn.execute(
-            delete(weekly).where(
-                and_(
-                    weekly.c.weeknumber == str(int(weeknumber)),
-                    weekly.c.year == str(int(year)),
-                )
-            )
-        )
+    rows = []
+    for values, name in map(_row, pull):
+        ids = {key: values.pop(key) for key in ("ComicID", "IssueID")}
+        rows.append(({**values, **name}, ids))
+    listed = {tuple(map(str, ids.values())) for _, ids in rows if all(ids.values())}
 
-    for x in pull:
-        db.upsert("weekly", *_row(x))
+    def work(conn):
+        saved = conn.execute(
+            select(weekly.c.rowid, weekly.c.ComicID, weekly.c.IssueID).where(
+                weekly.c.weeknumber == str(int(weeknumber)), weekly.c.year == str(int(year))
+            )
+        ).all()
+        # Only some databases match a row by an empty id, so it goes first and comes back as a new one.
+        empty = [rowid for rowid, *ids in saved if "" in ids]
+        unlisted = [rowid for rowid, *ids in saved if "" not in ids and tuple(ids) not in listed]
+        conn.execute(delete(weekly).where(weekly.c.rowid.in_(empty)))
+        db.upsert_many_conn(conn, "weekly", rows)
+        conn.execute(delete(weekly).where(weekly.c.rowid.in_(unlisted)))
+
+    logger.info("Re-creating pullist to ensure everything's fresh.")
+    db.run_transaction(work)
 
     logger.info("[PULL-LIST] Successfully populated pull-list into Comicarr for week %s of %s" % (weeknumber, year))
     pull_refresh = todaydate.strftime("%Y-%m-%d %H:%M:%S")
