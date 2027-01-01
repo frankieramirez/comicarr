@@ -1,5 +1,6 @@
 import { plural, t } from "@lingui/core/macro";
 import {
+  replaceEqualDeep,
   useQuery,
   useMutation,
   useQueryClient,
@@ -184,6 +185,25 @@ export function progressInterval({
   return unknown && dataUpdateCount < 2 ? FIRST_PROGRESS_MS : PROGRESS_POLL_MS;
 }
 
+/**
+ * A list as it was read again, with every row that says the same kept as the
+ * same object. React Query alone compares row by place, so one row that leaves
+ * would make all rows below it new, and a table would render each of them.
+ */
+function keepRows<T extends { IssueID: string }>(
+  before: T[] | undefined,
+  after: T[],
+): T[] {
+  const known = new Map(before?.map((row) => [row.IssueID, row]));
+  const rows = after.map((row): T =>
+    replaceEqualDeep(known.get(row.IssueID), row),
+  );
+  return before?.length === rows.length &&
+    rows.every((row, index) => row === before[index])
+    ? before
+    : rows;
+}
+
 export function useUpcoming(
   includeDownloaded = false,
   week: { week: string; year: string } | null = null,
@@ -208,6 +228,8 @@ export function useUpcoming(
         30_000,
         signal,
       ),
+    structuralSharing: (before, after) =>
+      keepRows(before as UpcomingIssue[] | undefined, after as UpcomingIssue[]),
     staleTime: 2 * 60 * 1000, // 2 minutes (more frequent than series)
     refetchInterval: ({ state }) => progressInterval(state),
   });
@@ -230,6 +252,11 @@ export function useWanted(
     queryKey: ["wanted", limit, offset, search, options.comicId ?? null],
     queryFn: () =>
       apiRequest<WantedResponse>("GET", `/api/wanted?${params.toString()}`),
+    structuralSharing: (before, after) => {
+      const page = after as WantedResponse;
+      const old = before as WantedResponse | undefined;
+      return { ...page, issues: keepRows(old?.issues, page.issues) };
+    },
     staleTime: 2 * 60 * 1000,
     enabled: options.enabled ?? true,
   });

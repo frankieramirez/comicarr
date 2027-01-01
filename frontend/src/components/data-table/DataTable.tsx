@@ -41,8 +41,9 @@ interface DataTableProps<TData extends RowData> {
   activeRowId?: string;
   /**
    * For lists of hundreds of rows. A row renders again only when its data, its
-   * selection or the columns change, so cells may read nothing else, and rows
-   * past the first hundred are added in the background.
+   * selection or the columns change. A cell that shows anything else (the time,
+   * a press being saved) is a component that reads it with a hook. Rows past
+   * the first hundred are added in the background.
    */
   longList?: boolean;
 }

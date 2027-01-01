@@ -1,3 +1,4 @@
+import { useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import EmptyState from "@/components/ui/EmptyState";
 import { DataTable } from "@/components/data-table/DataTable";
@@ -25,6 +26,10 @@ export default function WantedTable({
   onPrevPage,
 }: WantedTableProps) {
   const navigate = useNavigate();
+  const openSeries = useCallback(
+    (row: WantedIssue) => navigate(`/library/${row.ComicID}`),
+    [navigate],
+  );
   const keepScroll = useHistoryScroll("list");
 
   if (table.getCoreRowModel().rows.length === 0) {
@@ -36,7 +41,9 @@ export default function WantedTable({
       <div ref={keepScroll} className="flex-1 min-h-0 overflow-auto">
         <DataTable
           table={table}
-          onRowClick={(row) => navigate(`/library/${row.ComicID}`)}
+          // A tick, a key or a Skip then renders only the rows it changes.
+          longList
+          onRowClick={openSeries}
         />
       </div>
       {pagination && onNextPage && onPrevPage && (
