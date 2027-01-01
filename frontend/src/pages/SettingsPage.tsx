@@ -325,7 +325,7 @@ export default function SettingsPage() {
       return;
     }
     try {
-      const saveData = prepareConfigSaveData(formData, config);
+      const saveData = prepareConfigSaveData(formData, config, originalData);
       await updateConfigMutation.mutateAsync(saveData);
       addToast({
         type: "success",

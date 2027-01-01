@@ -107,6 +107,44 @@ describe("settings configuration", () => {
     });
   });
 
+  it("sends a saved key again only to a new address of its server", () => {
+    const config = {
+      sab_host: "http://sab",
+      sab_category: "comics",
+      sab_apikey_set: true,
+    } as ReadableConfig;
+    const saved = { ...config, sab_apikey: "typed-here" };
+    const send = (edit: Partial<typeof saved>) =>
+      prepareConfigSaveData({ ...saved, ...edit }, config, saved);
+
+    expect(send({ sab_category: "manga" })).toEqual({ sab_category: "manga" });
+    expect(send({ sab_apikey: "newer" })).toEqual({ sab_apikey: "newer" });
+    expect(send({ sab_host: "http://nas" })).toEqual({
+      sab_host: "http://nas",
+      sab_apikey: "typed-here",
+    });
+    // The first save, or one that failed before.
+    expect(
+      prepareConfigSaveData(
+        { ...config, sab_apikey: "typed-here" },
+        config,
+        config,
+      ),
+    ).toEqual({ sab_apikey: "typed-here" });
+  });
+
+  it("sends only edits while the settings are still being read after a save", () => {
+    const config = { file_format: "a", minsize: "10" } as ReadableConfig;
+    const saved = { file_format: "b", minsize: "10" };
+    expect(
+      prepareConfigSaveData({ ...saved, minsize: "15" }, config, saved),
+    ).toEqual({ minsize: "15" });
+    // Back to the value from before the save.
+    expect(
+      prepareConfigSaveData({ ...saved, file_format: "a" }, config, saved),
+    ).toEqual({ file_format: "a" });
+  });
+
   it("makes the browser ask before unsaved settings are lost", async () => {
     server.use(
       http.get("/api/config", () => HttpResponse.json({ rename_files: true })),
