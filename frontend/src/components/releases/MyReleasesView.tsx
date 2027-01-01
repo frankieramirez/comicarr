@@ -43,9 +43,11 @@ import {
 } from "@/lib/releaseState";
 import { dayHeading, isoDay, weekStart } from "@/lib/releaseWeek";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { useClockText } from "@/hooks/useClockText";
 import { useActivityBand } from "@/hooks/useActivity";
 import { useSearchBlockers } from "@/hooks/useAcquisitionHealth";
 import SearchBlockedBanner from "@/components/releases/SearchBlockedBanner";
+import type { BandPage } from "@/components/activity/timeline/types";
 import type { UpcomingIssue } from "@/types";
 
 type StateTab = "all" | Exclude<ReleaseBucket, "other">;
@@ -68,6 +70,14 @@ const textMatcher = (text: string) => {
   const matchesName = nameSearch(text);
   return (issue: UpcomingIssue) =>
     matchesName(issue.ComicName) || matchesName(issue.Publisher);
+};
+
+/** Needs you causes carry the one place that clears them ("Fix command"). */
+const fixesByReason = ({ causes }: BandPage) => {
+  const fixes: Record<string, { label: string; href: string }> = {};
+  for (const { base_reason, fix } of causes ?? [])
+    if (base_reason && fix) fixes[base_reason] ??= fix;
+  return fixes;
 };
 
 /**
@@ -123,7 +133,7 @@ export default function MyReleasesView({
   /** Why no source filled the week, when the server said. */
   pullReason?: string | null;
 }) {
-  const today = isoDay(new Date());
+  const today = useClockText(isoDay);
   const [tab, setTab] = useState<StateTab>("all");
   const [filter, setFilter] = useState("");
   // What the box says now. `filter` and the rows can still be behind it.
@@ -197,16 +207,7 @@ export default function MyReleasesView({
     return tally;
   }, [rows]);
 
-  // Needs you causes carry the one place that clears them ("Fix command").
-  const band = useActivityBand();
-  const fixes = useMemo(() => {
-    const map = new Map<string, { label: string; href: string }>();
-    for (const cause of band.data?.causes ?? []) {
-      if (cause.base_reason && cause.fix && !map.has(cause.base_reason))
-        map.set(cause.base_reason, cause.fix);
-    }
-    return map;
-  }, [band.data]);
+  const { data: fixes } = useActivityBand({}, fixesByReason);
   const columns = useUpcomingColumns(
     startIssueReview,
     today,

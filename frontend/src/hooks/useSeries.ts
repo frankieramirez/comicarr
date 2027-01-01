@@ -1,4 +1,5 @@
 import {
+  useIsMutating,
   useQuery,
   useMutation,
   useMutationState,
@@ -494,6 +495,8 @@ export function useBulkResumeSeries(): UseMutationResult<
   });
 }
 
+const QUEUE_ISSUE = ["queue-issue"];
+
 /**
  * Queue an issue (mark as wanted)
  */
@@ -501,6 +504,7 @@ export function useQueueIssue(): UseMutationResult<unknown, Error, string> {
   const queryClient = useQueryClient();
 
   return useMutation({
+    mutationKey: QUEUE_ISSUE,
     mutationFn: (issueId: string) =>
       apiRequest("PUT", `/api/series/issues/${issueId}/queue`),
     onError: (error) => void rereadAfterLostAnswer(queryClient, error),
@@ -514,12 +518,25 @@ export function useQueueIssue(): UseMutationResult<unknown, Error, string> {
 }
 
 /**
+ * True while Want or Skip is being saved for this one issue.
+ */
+export function useIsIssueSaving(issueId: string): boolean {
+  return (
+    useIsMutating({
+      mutationKey: QUEUE_ISSUE,
+      predicate: ({ state }) => state.variables === issueId,
+    }) > 0
+  );
+}
+
+/**
  * Unqueue an issue (mark as skipped)
  */
 export function useUnqueueIssue(): UseMutationResult<unknown, Error, string> {
   const queryClient = useQueryClient();
 
   return useMutation({
+    mutationKey: QUEUE_ISSUE,
     mutationFn: (issueId: string) =>
       apiRequest("PUT", `/api/series/issues/${issueId}/unqueue`),
     onError: (error) => void rereadAfterLostAnswer(queryClient, error),

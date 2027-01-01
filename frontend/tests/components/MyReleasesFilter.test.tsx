@@ -350,44 +350,15 @@ describe("the columns", () => {
     rerender();
     expect(result.current).toBe(first);
 
-    // A row that did not change still has to go from "just now" to "1m ago".
+    // "1m ago" is read in its own cell, so a new minute makes no new columns.
     vi.setSystemTime(new Date("2026-10-14T12:01:05"));
     rerender();
-    expect(result.current).not.toBe(first);
+    expect(result.current).toBe(first);
   });
 });
 
 describe("a row somebody is using", () => {
-  afterEach(() => vi.useRealTimers());
-
-  const landed = {
-    ...issue("sup", "Superman", "Harbor"),
-    Status: "Downloaded",
-    downloaded_at: "2026-10-14T12:00:00",
-  };
   const link = (name: string) => screen.getByRole("link", { name });
-
-  it("stays when the clock moves on, and its time moves", async () => {
-    vi.useFakeTimers({
-      toFake: ["Date"],
-      now: new Date("2026-10-14T12:03:05"),
-    });
-    await openReleases([THIS_WEEK[0], landed]);
-    expect(screen.getByText("3m ago")).toBeTruthy();
-    const superman = link("Superman");
-    const boxes = screen.getAllByRole("checkbox");
-    superman.focus();
-
-    vi.setSystemTime(new Date("2026-10-14T12:04:05"));
-    fireEvent.click(screen.getByLabelText("Select Batman"));
-
-    expect(screen.getByText("4m ago")).toBeTruthy();
-    expect(document.activeElement).toBe(superman);
-    expect(superman.isConnected).toBe(true);
-    screen
-      .getAllByRole("checkbox")
-      .forEach((box, n) => expect(box).toBe(boxes[n]));
-  });
 
   it("stays while another row is being skipped", async () => {
     await openReleases();

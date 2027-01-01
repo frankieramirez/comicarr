@@ -319,13 +319,19 @@ export function useActivityTimeline(options: ActivityScope = {}) {
 /**
  * Needs-attention groups from pipeline_journal (derived, never narrative).
  * The server groups by `(comicid, base_reason)` — the client renders what it
- * is given and never re-derives group identity (#524). Polls every 30s.
+ * is given and never re-derives group identity (#524). Polls every 30s. With
+ * `select`, a screen that uses only a part renders again only when that part
+ * changes.
  */
-export function useActivityBand(scope: ActivityScope = {}) {
+export function useActivityBand<T = BandPage>(
+  scope: ActivityScope = {},
+  select?: (band: BandPage) => T,
+) {
   const scope_type = scope.scope_type?.trim() || undefined;
   const scope_id = scope.scope_id?.trim() || undefined;
 
-  return useQuery<BandPage>({
+  return useQuery<BandPage, Error, T>({
+    select,
     queryKey: [...ACTIVITY_BAND_QUERY_KEY, { scope_type, scope_id }],
     queryFn: () => {
       const params = scopeParams({ scope_type, scope_id });
