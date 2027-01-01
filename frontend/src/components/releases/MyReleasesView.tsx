@@ -1,6 +1,7 @@
 import { ph, t } from "@lingui/core/macro";
 import { FILTER_CHIP } from "@/lib/segmented";
 import { errorText } from "@/lib/api";
+import { nameSearch } from "@/lib/nameSearch";
 import { Trans } from "@lingui/react/macro";
 import {
   startTransition,
@@ -65,12 +66,8 @@ const byDayThenName = (a: UpcomingIssue, b: UpcomingIssue) =>
   });
 
 const matchesText = (issue: UpcomingIssue, text: string) => {
-  const needle = text.trim().toLowerCase();
-  return (
-    !needle ||
-    (issue.ComicName || "").toLowerCase().includes(needle) ||
-    (issue.Publisher || "").toLowerCase().includes(needle)
-  );
+  const matchesName = nameSearch(text);
+  return matchesName(issue.ComicName) || matchesName(issue.Publisher);
 };
 
 /**

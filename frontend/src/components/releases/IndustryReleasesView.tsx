@@ -51,6 +51,7 @@ import { useQueueIssue } from "@/hooks/useSeries";
 import { useAddFromWeek, useWeeklyPullList } from "@/hooks/useWeekly";
 import { FILTER_CHIP } from "@/lib/segmented";
 import { getErrorMessage } from "@/lib/api";
+import { nameSearch } from "@/lib/nameSearch";
 import { dayHeading, isoDay, parseDay, weekDays } from "@/lib/releaseWeek";
 import { COVER_WIDTH, seriesCoverSrc } from "@/lib/series-utils";
 import { statusTone } from "@/lib/statusTone";
@@ -211,16 +212,14 @@ export default function IndustryReleasesView({
   );
 
   const beforeDay = useMemo(() => {
-    const needle = filter.trim().toLowerCase();
+    const matchesName = nameSearch(filter);
     return listed.filter(
       (row) =>
         matchesFormat(row, format) &&
         (mangaFormat ||
           publisher === ALL_PUBLISHERS ||
           row.PUBLISHER === publisher) &&
-        (!needle ||
-          row.COMIC.toLowerCase().includes(needle) ||
-          (row.PUBLISHER || "").toLowerCase().includes(needle)),
+        (matchesName(row.COMIC) || matchesName(row.PUBLISHER)),
     );
   }, [listed, format, mangaFormat, publisher, filter]);
 

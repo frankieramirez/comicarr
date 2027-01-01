@@ -24,6 +24,7 @@ import { CoverCell } from "@/components/data-table/cells/CoverCell";
 import { Kbd } from "@/components/ui/kbd";
 import { useSeriesNames } from "@/hooks/useSeries";
 import { OPEN_PALETTE_EVENT } from "@/lib/commandPalette";
+import { joinedName, nameSearch } from "@/lib/nameSearch";
 
 const SERIES_LIMIT = 5;
 
@@ -75,13 +76,15 @@ export default function CommandPalette() {
 
   const items = useMemo<Item[]>(() => {
     const needle = query.trim().toLowerCase();
+    const matchesName = nameSearch(query);
+    const joined = joinedName(query);
     const matches = needle
       ? series
-          .filter((s) => s.ComicName.toLowerCase().includes(needle))
+          .filter((s) => matchesName(s.ComicName))
           .sort(
             (a, b) =>
-              Number(!a.ComicName.toLowerCase().startsWith(needle)) -
-                Number(!b.ComicName.toLowerCase().startsWith(needle)) ||
+              Number(!joinedName(a.ComicName).startsWith(joined)) -
+                Number(!joinedName(b.ComicName).startsWith(joined)) ||
               a.ComicName.localeCompare(b.ComicName),
           )
           .slice(0, SERIES_LIMIT)
