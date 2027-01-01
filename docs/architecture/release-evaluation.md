@@ -89,7 +89,9 @@ days come last in the same way, because not every server still has them. An
 indexer may give the day it listed a post as its date. So the posts of an issue
 that came out more than 3500 days ago all come last, the newer dates first. The
 exception is a post whose own day is known (`usenetdate`, asked for with `extended=1`,
-or the date Prowlarr gives) and less than 3500 days ago: it is taken at once. The others
+or the date Prowlarr gives) and less than 3500 days ago: it is taken at once. An indexer
+that Prowlarr added here is known by the `prowlarrindexer` element of its results, not by
+its address. The others
 wait while the last five Usenet downloads failed (`next_release.only_usenet_failures`). Once
 only Usenet indexers are left to ask and nothing better was found, the first such
 post is taken at once: no other answer could come before it.
