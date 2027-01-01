@@ -48,7 +48,7 @@ def _answer(status, body, headers=None):
     return response
 
 
-def _item(host, title, seeders, kind, posted=1733000000, usenetdate=None):
+def _item(host, title, seeders, kind, posted=1733000000, usenetdate=None, extra=""):
     """One result as Jackett and Prowlarr write it: "seeders" is neither the first nor the last attribute."""
     link = "http://%s/dl/%s" % (host, title.replace(" ", "+"))
     values = [
@@ -61,8 +61,8 @@ def _item(host, title, seeders, kind, posted=1733000000, usenetdate=None):
     attrs = "".join('<%s:attr name="%s" value="%s"/>' % (kind, n, v) for n, v in values if v is not None)
     return (
         "<item><title>%s</title><guid>http://%s/details/%s</guid><link>%s</link><pubDate>%s</pubDate>"
-        '<size>41943040</size><enclosure url="%s" length="41943040" type="application/x-bittorrent"/>%s</item>'
-        % (escape(title), host, abs(hash(title)), link, formatdate(posted), link, attrs)
+        '<size>41943040</size><enclosure url="%s" length="41943040" type="application/x-bittorrent"/>%s%s</item>'
+        % (escape(title), host, abs(hash(title)), link, formatdate(posted), link, attrs, extra)
     )
 
 
@@ -475,6 +475,41 @@ def test_an_old_comic_that_was_posted_lately_is_taken_at_once(usenet, monkeypatc
     assert (usenet.fetched, len(usenet.asked)) == ([OLD_ONE], 1)
     # Many indexers name the day of the post only when they are asked for it.
     assert usenet.asked[0].endswith("&extended=1")
+
+
+FROM_PROWLARR = '<prowlarrindexer id="1" type="private">NZBs</prowlarrindexer>'
+FROM_JACKETT = '<jackettindexer id="nzbs">NZBs</jackettindexer>'
+FROM_NZBHYDRA2 = '<newznab:attr name="hydraIndexerName" value="Prowlarr"/>'
+
+
+def test_an_indexer_that_prowlarr_added_gives_the_day_of_the_post_as_its_date(usenet, monkeypatch):
+    usenet.offers = {
+        "usenet.test": [(OLD_ONE, None, IN_2024, None, FROM_PROWLARR)],
+        "one.test": [(OLD_TWO, 50, IN_2024)],
+    }
+
+    assert _search(usenet, monkeypatch, date=RELEASED)[0] is True
+    assert (usenet.fetched, len(usenet.asked)) == ([OLD_ONE], 1)
+
+
+@pytest.mark.parametrize(
+    "date, source, day",
+    [
+        (IN_2012, FROM_PROWLARR, None),
+        (IN_2024, FROM_PROWLARR, ON_USENET_IN_2012),
+        (IN_2024, FROM_JACKETT, None),
+        (IN_2024, FROM_NZBHYDRA2, None),
+    ],
+)
+def test_the_date_of_a_post_settles_nothing_otherwise(usenet, monkeypatch, date, source, day):
+    """It is long ago, a day is named after all, or it is not Prowlarr that answers."""
+    usenet.offers = {
+        "usenet.test": [(OLD_ONE, None, date, day, source)],
+        "one.test": [(OLD_TWO, 50, IN_2024)],
+    }
+
+    assert _search(usenet, monkeypatch, date=RELEASED) == (True, "one.test")
+    assert usenet.fetched == [OLD_TWO]
 
 
 @pytest.mark.parametrize("day", [ON_USENET_IN_2012, "", "not a day"])
