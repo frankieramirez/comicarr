@@ -230,8 +230,8 @@ msgstr "{0, plural, other {# 个结果，{rejected} 个被拒绝，{accepted} �
 msgid "{0, plural, one {# search} other {# searches}}"
 msgstr "{0, plural, other {# 次搜索}}"
 
+#. placeholder {0}: selectedIssues.length
 #. placeholder {0}: selectedSeriesIds.length
-#. placeholder {0}: selectedTargets.length
 #: src/components/series/SeriesTable.tsx
 #: src/pages/SeriesDetailPage.tsx
 msgid "{0, plural, one {# selected} other {# selected}}"
@@ -1037,6 +1037,10 @@ msgstr "{offset, plural, other {# 周后}}"
 #: src/components/whats-new/WhatsNewModal.tsx
 msgid "{overflow, plural, one {…and # earlier release} other {…and # earlier releases}}"
 msgstr "{overflow, plural, other {…以及更早的 # 个发布}}"
+
+#: src/hooks/useQueue.ts
+msgid "{owned, plural, one {# issue you already have was left as it is} other {# issues you already have were left as they are}}"
+msgstr "{owned, plural, other {你已有的 # 期保持不变}}"
 
 #: src/pages/ShelfPage.tsx
 msgid "{paid} paid"
