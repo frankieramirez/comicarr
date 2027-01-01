@@ -217,3 +217,20 @@ def test_an_issue_without_a_number_is_named_after_its_words(start, number, name)
         conn.execute(issues.update().where(issues.c.IssueID == "11").values(Issue_Number=number))
 
     assert _name("release.cbz", number=number) == "Example Series %s (2024).cbz" % name
+
+
+def test_series_year_token_uses_series_start_year_without_changing_year(start):
+    start(file_format="$Series ($SeriesYear) $Issue ($Year)", zero_level="True", zero_level_n="00x")
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.IssueID == "11").values(IssueDate="2025-06-01"))
+
+    assert _name("release.cbz") == "Example Series (2024) 001 (2025).cbz"
+
+
+@pytest.mark.parametrize("missing_year", (None, "0000"))
+def test_series_year_token_is_empty_when_missing(start, missing_year):
+    start(file_format="$Series ($SeriesYear) $Issue", zero_level="True", zero_level_n="00x")
+    with get_engine().begin() as conn:
+        conn.execute(comics.update().where(comics.c.ComicID == "1").values(ComicYear=missing_year))
+
+    assert _name("release.cbz") == "Example Series () 001.cbz"
