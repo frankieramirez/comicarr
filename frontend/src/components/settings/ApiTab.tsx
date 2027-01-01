@@ -190,6 +190,13 @@ export function ApiTab({
             }
           />
           <SettingField
+            label={t`Comic Vine Server URL`}
+            value={formData.comicvine_base_url || ""}
+            onChange={(value) => onChange("comicvine_base_url", value)}
+            placeholder="https://comicvine.gamespot.com/api/"
+            helpText={t`Advanced: point this at a self-hosted ComicVine-compatible mirror instead of the official API, e.g. http://192.168.1.10:3333/api/ (must include the scheme, host, port if non-default, and end in /api/). Leave blank to use the official API. There is no automatic fallback — if you set a mirror, keep its data current yourself.`}
+          />
+          <SettingField
             label={t`Verify SSL`}
             type="checkbox"
             checked={formData.cv_verify}

@@ -240,6 +240,16 @@ _KEYS: tuple[ConfigKey, ...] = (
     ConfigKey("COMICVINE_ENABLED", bool, "CV", True, readable=True, writable=True),
     ConfigKey("CVAPI_RATE", int, "CV", 2),
     ConfigKey("COMICVINE_API", str, "CV", None, writable=True),
+    ConfigKey(
+        "COMICVINE_BASE_URL",
+        str,
+        "CV",
+        "https://comicvine.gamespot.com/api/",
+        readable=True,
+        writable=True,
+        note="Advanced: point at a self-hosted ComicVine-compatible mirror instead of the official API. "
+        "No automatic fallback to the official API — keep the mirror's data current yourself.",
+    ),
     ConfigKey("IGNORED_PUBLISHERS", str, "CV", ""),
     ConfigKey("CV_VERIFY", bool, "CV", True, readable=True, writable=True),
     ConfigKey("CV_TIMEOUT", int, "CV", 30),
