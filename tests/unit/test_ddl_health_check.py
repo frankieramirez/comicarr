@@ -12,11 +12,13 @@
 import datetime
 import json
 import queue
+import time
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import insert, select
 
+from comicarr.app.common import remote_artifacts
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import ddl_info, issues, metadata, nzblog, pipeline_journal
 from comicarr.app.downloads import journal, service
@@ -75,6 +77,7 @@ def health_db(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime.current(), "ddl_queued", set(), raising=False)
     monkeypatch.setattr(runtime.current(), "ddl_stuck_notified", set(), raising=False)
     monkeypatch.setitem(service._ACTIVE_DDL_ITEM, "id", None)
+    monkeypatch.setitem(remote_artifacts._received, "at", None)
     notified = []
     monkeypatch.setattr(
         "comicarr.app.system.service.notify_ddl_stuck",
@@ -252,6 +255,58 @@ def test_active_item_is_never_changed_and_notified_once(health_db, link):
     assert [row["stage"] for row in _journal_rows()] == [journal.SNATCHED]
     assert [item_id for item_id, _age in health_db] == ["ddl-1"]
     assert link.calls == 0
+
+
+def _received_bytes(minutes_ago):
+    remote_artifacts._received["at"] = time.monotonic() - minutes_ago * 60
+
+
+def test_active_item_that_still_receives_bytes_is_not_called_stuck(health_db, link):
+    _insert_downloading(age_minutes=300)
+    _insert_journal(journal.SNATCHED)
+    service._ACTIVE_DDL_ITEM["id"] = "ddl-1"
+    _received_bytes(minutes_ago=29)
+
+    service.ddl_health_check()
+
+    assert _ddl_status() == "Downloading"
+    assert health_db == []
+
+
+def test_active_item_is_notified_with_the_minutes_since_its_last_bytes(health_db, link):
+    _insert_downloading(age_minutes=300)
+    _insert_journal(journal.SNATCHED)
+    service._ACTIVE_DDL_ITEM["id"] = "ddl-1"
+    _received_bytes(minutes_ago=45)
+
+    service.ddl_health_check()
+    service.ddl_health_check()
+
+    assert health_db == [("ddl-1", 45)]
+
+
+def test_bytes_of_the_download_before_do_not_count_for_this_one(health_db, link):
+    _insert_downloading(age_minutes=40)
+    _insert_journal(journal.SNATCHED)
+    service._ACTIVE_DDL_ITEM["id"] = "ddl-1"
+    _received_bytes(minutes_ago=600)
+
+    service.ddl_health_check()
+
+    assert [item_id for item_id, _age in health_db] == ["ddl-1"]
+    assert 39 <= health_db[0][1] <= 41
+
+
+def test_bytes_of_the_active_item_do_not_save_an_orphan(health_db, link):
+    _insert_issue()
+    _insert_downloading()
+    _insert_journal(journal.SNATCHED)
+    service._ACTIVE_DDL_ITEM["id"] = "ddl-2"
+    _received_bytes(minutes_ago=0)
+
+    service.ddl_health_check()
+
+    assert _ddl_status() == "Failed"
 
 
 def test_item_queued_for_this_worker_is_left_alone(health_db, link):

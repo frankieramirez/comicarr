@@ -41,6 +41,8 @@ DOWNLOAD_READ_SIZE = 64 * 1024
 
 _INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _LOGGER = logging.getLogger(__name__)
+# When a direct download last received bytes. One worker does them all, one after the other.
+_received = {"at": None}
 _WINDOWS_RESERVED_NAMES = {
     "AUX",
     "COM1",
@@ -235,6 +237,11 @@ def _replacement_file_metadata(destination):
     return file_mode, ownership
 
 
+def minutes_without_bytes():
+    """Return the minutes since a direct download last received bytes, or None if none did yet."""
+    return None if _received["at"] is None else (time.monotonic() - _received["at"]) / 60
+
+
 def resumable_chunks(session, response, chunk_size, headers=None, verified=False, **request):
     """Yield the body of ``response``; when its connection drops, ask only for the rest.
 
@@ -263,6 +270,7 @@ def resumable_chunks(session, response, chunk_size, headers=None, verified=False
                 if dropped and received > total:
                     break
                 last = chunk
+                _received["at"] = time.monotonic()
                 yield chunk
         except (requests.exceptions.ChunkedEncodingError, requests.exceptions.ConnectionError) as e:
             response.close()

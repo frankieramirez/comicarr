@@ -108,6 +108,15 @@ def _fetch(host, timeout=10, **options):
         return b"".join(remote_artifacts.resumable_chunks(session, response, 1024, timeout=timeout, **options))
 
 
+def test_received_bytes_are_noted_while_the_file_is_still_coming(host, monkeypatch):
+    monkeypatch.setitem(remote_artifacts._received, "at", None)
+    assert remote_artifacts.minutes_without_bytes() is None
+    with requests.Session() as session:
+        response = session.get(host.url, stream=True, timeout=10)
+        next(remote_artifacts.resumable_chunks(session, response, 1024, timeout=10))
+        assert remote_artifacts.minutes_without_bytes() < 1
+
+
 def test_a_healthy_host_gets_the_one_request_it_always_got(host):
     assert _fetch(host) == BODY
     assert host.ranges == [None]
