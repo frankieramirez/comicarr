@@ -382,6 +382,7 @@ class PostProcessCleanupContext:
     log_module: str = "[POST-PROCESSING]"
     cache_dir: str | None = None
     placed_path: str | None = None
+    cleanup_extra_files: bool = False
 
     def is_placed_file(self, path):
         # Tagging may have moved a cache copy over the download. Check the
@@ -390,6 +391,7 @@ class PostProcessCleanupContext:
 
 
 _TAGGER_CACHE_PREFIXES = ("comicarr_", "mylar_")
+_CLEANUP_EXTRA_EXTENSIONS = (".nfo", ".diz", ".sfv")
 
 
 def _tagger_cache_folder(cache_dir, odir):
@@ -476,11 +478,50 @@ class PostProcessCleanupStage:
                 self._log.fdebug("%s Attempting to remove original file: %s" % (module, target))
                 self._remove_file(context, target)
         elif move and del_nzbdir is True and not manual:
-            self._remove_folder_or_file(context, tmp_folder, filename, keep_mega=True)
+            self._remove_folder_or_file(
+                context,
+                tmp_folder,
+                filename,
+                keep_mega=True,
+                clean_extras=context.cleanup_extra_files,
+            )
 
-    def _remove_folder_or_file(self, context, tmp_folder, filename, *, keep_mega):
+    def _is_shared_folder(self, context, tmp_folder, *, keep_mega):
+        if not context.ddl_location:
+            return False
+        target = os.path.realpath(tmp_folder)
+        ddl_root = os.path.realpath(context.ddl_location)
+        if target == ddl_root:
+            return True
+        if keep_mega and target == os.path.realpath(os.path.join(context.ddl_location, "mega")):
+            return True
+        return False
+
+    def _remove_leftover_extras(self, context, tmp_folder):
+        entries = os.listdir(tmp_folder)
+        if not entries:
+            return
+        paths = [os.path.join(tmp_folder, name) for name in entries]
+        # All-or-nothing: if anything else remains (another comic, a subdir,
+        # a symlink, or the placed file itself), keep the folder and its files.
+        for name, path in zip(entries, paths, strict=True):
+            if os.path.islink(path) or not os.path.isfile(path):
+                return
+            if os.path.splitext(name)[1].lower() not in _CLEANUP_EXTRA_EXTENSIONS:
+                return
+            if context.is_placed_file(path):
+                return
+        for path in paths:
+            self._remove_file(context, path)
+
+    def _remove_folder_or_file(self, context, tmp_folder, filename, *, keep_mega, clean_extras=False):
         module = context.log_module
+        may_clean_extras = clean_extras and not self._is_shared_folder(context, tmp_folder, keep_mega=keep_mega)
+        if may_clean_extras:
+            self._remove_leftover_extras(context, tmp_folder)
         if not os.listdir(tmp_folder):
+            if self._is_shared_folder(context, tmp_folder, keep_mega=keep_mega):
+                return
             self._log.fdebug("%s Tidying up. Deleting original folder location : %s" % (module, tmp_folder))
             os.rmdir(tmp_folder)
             self._narrate("Removed temporary directory : %s" % tmp_folder)
@@ -494,6 +535,8 @@ class PostProcessCleanupStage:
         self._log.fdebug("%s Attempting to remove file: %s" % (module, target))
         if not self._remove_file(context, target):
             return
+        if may_clean_extras:
+            self._remove_leftover_extras(context, tmp_folder)
         if os.listdir(tmp_folder):
             self._not_empty(module, tmp_folder)
             return
@@ -873,6 +916,7 @@ class PostProcessRun:
                 log_module=self.module,
                 cache_dir=getattr(config, "CACHE_DIR", None),
                 placed_path=placed_path,
+                cleanup_extra_files=bool(getattr(config, "CLEANUP_EXTRA_FILES", False)),
             ),
             odir,
             del_nzbdir=del_nzbdir,
