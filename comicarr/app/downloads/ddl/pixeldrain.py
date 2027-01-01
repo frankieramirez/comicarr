@@ -18,9 +18,10 @@
 #  along with Comicarr.  If not, see <http://www.gnu.org/licenses/>.
 
 import os
-import urllib
+import urllib.parse
 
 import requests
+from requests.auth import HTTPBasicAuth
 
 import comicarr
 from comicarr.app.common import numbers as common_numbers
@@ -28,6 +29,16 @@ from comicarr.app.common.remote_artifacts import DOWNLOAD_READ_SIZE, resumable_c
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.downloads import silent_hosts
 from comicarr.app.library import directories
+
+
+class _KeyAuth(HTTPBasicAuth):
+    """Send the API key to Pixeldrain alone: the first link of a download can be one on GetComics."""
+
+    def __call__(self, request):
+        url = urllib.parse.urlsplit(request.url)
+        if url.scheme == "https" and url.hostname == "pixeldrain.com":
+            return super().__call__(request)
+        return request
 
 
 class PixelDrain(object):
@@ -38,11 +49,23 @@ class PixelDrain(object):
             "Referer": "https://pixeldrain.com",
         }
         self.session = requests.Session()
+        key = (getattr(runtime.current().config, "PIXELDRAIN_API_KEY", None) or "").strip()
+        if key and key != "None":
+            self.session.auth = _KeyAuth("", key)
 
         if runtime.current().config.ENABLE_PROXY:
             self.session.proxies.update(
                 {"http": runtime.current().config.HTTP_PROXY, "https": runtime.current().config.HTTPS_PROXY}
             )
+
+    def _file_info(self, file_id):
+        return self.session.get(
+            f"https://pixeldrain.com/api/file/{file_id}/info",
+            verify=True,
+            headers=self.headers,
+            stream=True,
+            timeout=(30, 30),
+        )
 
     def ddl_download(self, link, id, issueid):
         self.id = id
@@ -64,13 +87,15 @@ class PixelDrain(object):
         logger.fdebug("[PixelDrain] file_id: %s" % file_id)
 
         logger.fdebug("[PixelDrain] retrieving info for file_id: %s" % file_id)
-        f_info = self.session.get(
-            f"https://pixeldrain.com/api/file/{file_id}/info",
-            verify=True,
-            headers=self.headers,
-            stream=True,
-            timeout=(30, 30),
-        )
+        f_info = self._file_info(file_id)
+        if self.session.auth and f_info.status_code in (401, 403):
+            # With a key it does not accept, Pixeldrain refuses every file.
+            logger.warn(
+                "[PixelDrain] Pixeldrain refused the API key from Settings (HTTP %s)."
+                " Downloading without it." % f_info.status_code
+            )
+            self.session.auth = None
+            f_info = self._file_info(file_id)
         if f_info.status_code == 200:
             info = f_info.json()
             logger.fdebug("[PixelDrain] pixeldrain_info_response: %s" % info)

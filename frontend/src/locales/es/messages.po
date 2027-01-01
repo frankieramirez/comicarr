@@ -7166,6 +7166,10 @@ msgstr "URL base de la API compatible con OpenAI (p. ej., Ollama, LiteLLM, OpenR
 msgid "optional"
 msgstr "opcional"
 
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Optional"
+msgstr "Opcional"
+
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Optional Wanted candidates"
 msgstr "Candidatos Buscados opcionales"
@@ -7329,6 +7333,10 @@ msgstr "Elige Todo o quita el filtro para ver la semana completa."
 #: src/components/settings/DdlMirrorOrder.tsx
 msgid "Pixeldrain"
 msgstr "Pixeldrain"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Pixeldrain API key"
+msgstr "Clave de API de Pixeldrain"
 
 #: src/pages/LoginPage.tsx
 msgid "Please enter both username and password"
@@ -11141,6 +11149,10 @@ msgstr "Se añadirá la serie: {series} ({year}, {publisher})"
 #: src/components/import/MatchModal.tsx
 msgid "Will add unmonitored"
 msgstr "Se añadirá sin seguimiento"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "With a paid Pixeldrain account, downloads are not held to the free daily limit. Create a key at https://pixeldrain.com/user/api_keys"
+msgstr "Con una cuenta de pago de Pixeldrain, las descargas no quedan sujetas al límite diario gratuito. Crea una clave en https://pixeldrain.com/user/api_keys"
 
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "With every provider skipped, searches for this series stop without trying anything."

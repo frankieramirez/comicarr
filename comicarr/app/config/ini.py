@@ -176,6 +176,7 @@ ENCRYPTED_CONFIG_ITEMS = OrderedDict(
         "GOTIFY_TOKEN": ("GOTIFY", "gotify_token"),
         "MATRIX_ACCESS_TOKEN": ("MATRIX", "matrix_access_token"),
         "EXTERNAL_APIKEY": ("DDL", "external_apikey"),
+        "PIXELDRAIN_API_KEY": ("DDL", "pixeldrain_api_key"),
         "SLACK_WEBHOOK_URL": ("SLACK", "slack_webhook_url"),
         "MATTERMOST_WEBHOOK_URL": ("MATTERMOST", "mattermost_webhook_url"),
         "DISCORD_WEBHOOK_URL": ("DISCORD", "discord_webhook_url"),
