@@ -401,7 +401,8 @@ def initialize(config_file):
 
         initialize_metron_session()
 
-        runtime.current().cv_url = "https://comicvine.gamespot.com/api/"
+        cv_base_url = (runtime.current().config.COMICVINE_BASE_URL or "https://comicvine.gamespot.com/api/").strip()
+        runtime.current().cv_url = cv_base_url.rstrip("/") + "/"
 
         _load_local_imprints()
 

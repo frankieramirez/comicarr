@@ -443,9 +443,12 @@ def _probe_comicvine(config) -> Probe:
             limiter.acquire(timeout=_TIMEOUT)
         except TimeoutError:
             return Probe(None, "Not checked: ComicVine requests are already waiting")
+    base_url = (_text(getattr(config, "COMICVINE_BASE_URL", None)) or "https://comicvine.gamespot.com/api/").rstrip(
+        "/"
+    )
     try:
         response, latency = _timed_get(
-            "https://comicvine.gamespot.com/api/types/",
+            base_url + "/types/",
             params={"api_key": api_key, "format": "json"},
             headers=headers,
         )

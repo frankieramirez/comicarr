@@ -43,6 +43,7 @@ export interface ReadableConfig {
   login_cover_wall?: boolean;
   shelf_enabled?: boolean;
   comicvine_enabled?: boolean;
+  comicvine_base_url?: string;
   cv_verify?: boolean;
   cv_only?: boolean;
   metron_username?: string;
@@ -219,6 +220,7 @@ export interface WritableConfig {
   shelf_enabled?: boolean;
   comicvine_enabled?: boolean;
   comicvine_api?: string;
+  comicvine_base_url?: string;
   cv_verify?: boolean;
   cv_only?: boolean;
   metron_username?: string;
