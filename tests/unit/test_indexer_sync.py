@@ -29,6 +29,7 @@ from comicarr.app.indexer_sync import service
 from comicarr.app.indexer_sync.router import router
 from comicarr.app.search.provider_config import providers_from_config
 from comicarr.app.search.providers import effective_provider_plan
+from comicarr.app.system import service as system_service
 
 API_KEY = "a" * 32
 PROWLARR_KEY = "prowlarr-own-key"
@@ -316,3 +317,105 @@ def test_a_synced_indexer_is_written_to_config_ini_with_its_key_encrypted(client
 
     assert "NZBgeek (Prowlarr)" in stored
     assert PROWLARR_KEY not in stored
+
+
+class TestSettingsPageLeftOpen:
+    """The Settings page saves the list it showed, and Prowlarr can have synced meanwhile."""
+
+    def open_page(self, config):
+        ctx = AppContext(config=config, jwt_secret_key=b"x" * 32, jwt_generation=0)
+        self.shown = system_service.get_provider_config(ctx)["newznab"]["providers"]
+
+    def save(self, config, edits=None, removes=(), adds=(), **changes):
+        """What the page sends after it was opened: every row, and which of the saved ones it changed."""
+        edits = edits or {}
+        rows = [
+            {**row, "api_key": "", **edits.get(row["name"], {})} for row in self.shown if row["name"] not in removes
+        ]
+        changed = [row["id"] for row in self.shown if row["name"] in edits or row["name"] in removes]
+        body = {"type": "newznab", "providers": rows + list(adds), "changed_ids": changed, **changes}
+        ctx = AppContext(config=config, jwt_secret_key=b"x" * 32, jwt_generation=0)
+        return system_service.update_providers(ctx, body)
+
+    def keys(self, config):
+        return {record.name: record.api_key for record in providers_from_config(config, "newznab")}
+
+    def find(self, config, name):
+        return next(record for record in providers_from_config(config, "newznab") if record.name == name)
+
+    def own(self, config):
+        config.EXTRA_NEWZNABS = [("Own", "https://own.test", True, "own-key", "1#7030", True, 2)]
+
+    def test_indexers_that_prowlarr_added_meanwhile_stay(self, client, config):
+        self.own(config)
+        self.open_page(config)
+        call(client, "addProvider", **prowlarr_indexer(1, "A"))
+        call(client, "addProvider", **prowlarr_indexer(2, "B"))
+        assert self.save(config, {"Own": {"categories": "7000"}})["success"]
+        assert self.keys(config) == {"Own": "own-key", "A (Prowlarr)": PROWLARR_KEY, "B (Prowlarr)": PROWLARR_KEY}
+        assert providers_from_config(config, "newznab")[0].categories == ("7000",)
+        assert config.NEWZNAB is True
+
+    def test_an_indexer_that_prowlarr_changed_meanwhile_keeps_the_change(self, client, config):
+        self.own(config)
+        call(client, "addProvider", **prowlarr_indexer(1, "A"))
+        self.open_page(config)
+        moved = {**prowlarr_indexer(1, "A"), "host": "http://elsewhere:9696/1/api", "prov_apikey": "new-key"}
+        call(client, "changeProvider", **moved)
+        assert self.save(config, {"Own": {"enabled": False}})["success"]
+        assert self.find(config, "A (Prowlarr)").host == "http://elsewhere:9696/1/api"
+        assert self.keys(config) == {"Own": "own-key", "A (Prowlarr)": "new-key"}
+
+    def test_an_empty_page_does_not_empty_the_list(self, client, config):
+        self.open_page(config)
+        call(client, "addProvider", **prowlarr_indexer(1, "A"))
+        assert self.save(config, enabled=True)["success"]
+        assert self.keys(config) == {"A (Prowlarr)": PROWLARR_KEY}
+
+    def test_edits_removals_and_additions_of_the_page_are_saved_in_its_order(self, client, config):
+        for number, name in enumerate("ABC", 1):
+            call(client, "addProvider", **prowlarr_indexer(number, name))
+        self.open_page(config)
+        call(client, "addProvider", **prowlarr_indexer(4, "D"))
+        new = {"name": "New", "host": "https://new.test", "verify": True, "api_key": "k", "enabled": True}
+        edits = {"A (Prowlarr)": {"name": "Renamed"}}
+        assert self.save(config, edits, removes=["B (Prowlarr)"], adds=[{**new, "categories": "7030"}])["success"]
+        assert list(self.keys(config)) == ["Renamed", "C (Prowlarr)", "New", "D (Prowlarr)"]
+        assert self.keys(config)["Renamed"] == PROWLARR_KEY
+
+    @pytest.mark.parametrize("edits", [{}, {"A (Prowlarr)": {"categories": "7000"}}], ids=["untouched", "edited"])
+    def test_an_indexer_that_prowlarr_removed_does_not_come_back_without_its_key(self, client, config, edits):
+        call(client, "addProvider", **prowlarr_indexer(1, "A"))
+        call(client, "addProvider", **prowlarr_indexer(2, "B"))
+        self.open_page(config)
+        call(client, "delProvider", providertype="newznab", name="A (Prowlarr)")
+        assert self.save(config, edits)["success"]
+        assert self.keys(config) == {"B (Prowlarr)": PROWLARR_KEY}
+
+    def test_the_same_indexer_typed_by_hand_is_saved_once(self, client, config):
+        self.open_page(config)
+        params = prowlarr_indexer(1, "A")
+        call(client, "addProvider", **params)
+        row = {"name": params["name"], "host": params["host"], "verify": False, "api_key": "typed", "enabled": True}
+        assert self.save(config, adds=[{**row, "categories": "7030"}])["success"]
+        assert self.keys(config) == {"A (Prowlarr)": "typed"}
+
+    def test_the_same_indexer_twice_on_the_page_is_refused(self, client, config):
+        self.own(config)
+        self.open_page(config)
+        row = {"name": "Own", "host": "https://own.test", "verify": True, "api_key": "other", "enabled": True}
+        assert not self.save(config, adds=[row])["success"]
+        assert self.keys(config) == {"Own": "own-key"}
+
+    def test_a_name_that_prowlarr_took_meanwhile_is_refused_and_nothing_is_lost(self, client, config):
+        self.own(config)
+        self.open_page(config)
+        call(client, "addProvider", **prowlarr_indexer(1, "A"))
+        assert not self.save(config, {"Own": {"name": "A (Prowlarr)"}})["success"]
+        assert self.keys(config) == {"Own": "own-key", "A (Prowlarr)": PROWLARR_KEY}
+
+    def test_a_list_that_does_not_say_what_changed_is_saved_as_it_is(self, client, config):
+        call(client, "addProvider", **prowlarr_indexer(1, "A"))
+        ctx = AppContext(config=config, jwt_secret_key=b"x" * 32, jwt_generation=0)
+        assert system_service.update_providers(ctx, {"type": "newznab", "providers": []})["success"]
+        assert self.keys(config) == {}
