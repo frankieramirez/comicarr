@@ -1692,7 +1692,7 @@ def process_comic_issue(match: PostProcessComicMatch, run: PostProcessRun, deps:
 
     file_values = {
         # Before "$Series" so replace_all does not turn "$SeriesYear" into "<series>Year".
-        "$SeriesYear": str(seriesyear) if str(seriesyear)[:4].isdigit() else "",
+        "$SeriesYear": str(seriesyear) if str(seriesyear)[:4].isdigit() and str(seriesyear)[:4] != "0000" else "",
         "$Series": seriesfilename,
         "$Issue": prettycomiss,
         "$Year": issueyear,

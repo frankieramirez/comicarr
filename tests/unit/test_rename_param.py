@@ -227,9 +227,10 @@ def test_series_year_token_uses_series_start_year_without_changing_year(start):
     assert _name("release.cbz") == "Example Series (2024) 001 (2025).cbz"
 
 
-def test_series_year_token_is_empty_when_missing(start):
+@pytest.mark.parametrize("missing_year", (None, "0000"))
+def test_series_year_token_is_empty_when_missing(start, missing_year):
     start(file_format="$Series ($SeriesYear) $Issue", zero_level="True", zero_level_n="00x")
     with get_engine().begin() as conn:
-        conn.execute(comics.update().where(comics.c.ComicID == "1").values(ComicYear=None))
+        conn.execute(comics.update().where(comics.c.ComicID == "1").values(ComicYear=missing_year))
 
     assert _name("release.cbz") == "Example Series () 001.cbz"
