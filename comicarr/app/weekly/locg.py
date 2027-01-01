@@ -141,35 +141,20 @@ def locg(pulldate=None, weeknumber=None, year=None, store=None, timeout=None):
         runtime.current().backend_status_ws = "down"
         return {"status": "failure"}
     elif str(r.status_code) == "200":
-        data = r.json()
+        try:
+            data = r.json()
+            pull = [_release(x) for x in data if not ignored_publisher_check(x["publisher"])]
+        except (KeyError, TypeError, ValueError) as e:
+            logger.warn(
+                "[PULL-LIST] The release list for week %s, %s cannot be read: %s %s"
+                % (weeknumber, year, type(e).__name__, e)
+            )
+            runtime.current().backend_status_ws = "down"
+            return {"status": "failure"}
 
         runtime.current().backend_status_ws = "up"
 
         logger.info("[WEEKLY-PULL] There are %s issues for week %s, %s" % (len(data), weeknumber, year))
-        pull = []
-
-        for x in data:
-            if ignored_publisher_check(x["publisher"]):
-                continue
-
-            pull.append(
-                {
-                    "series": x["series"],
-                    "alias": x["alias"],
-                    "issue": x["issue"],
-                    "publisher": x["publisher"],
-                    "shipdate": x["shipdate"],
-                    "coverdate": x["coverdate"],
-                    "comicid": x["comicid"],
-                    "issueid": x["issueid"],
-                    "weeknumber": x["weeknumber"],
-                    "annuallink": x["link"],
-                    "year": x["year"],
-                    "volume": x["volume"],
-                    "seriesyear": x["seriesyear"],
-                    "format": x["type"],
-                }
-            )
 
         if len(pull) == 0:
             logger.warn(
@@ -189,6 +174,28 @@ def locg(pulldate=None, weeknumber=None, year=None, store=None, timeout=None):
         else:
             logger.warn("[%s] The error returned is: %s" % (r.status_code, r.headers))
             return {"status": "failure"}
+
+
+def _release(x):
+    """One listed release as a pull-list record. Raises when it has no name or number, or a field is missing."""
+    if not isinstance(x["series"], str) or not isinstance(x["issue"], str):
+        raise TypeError("a release without a name or number: %s" % (x,))
+    return {
+        "series": x["series"],
+        "alias": x["alias"],
+        "issue": x["issue"],
+        "publisher": x["publisher"],
+        "shipdate": x["shipdate"],
+        "coverdate": x["coverdate"],
+        "comicid": x["comicid"],
+        "issueid": x["issueid"],
+        "weeknumber": x["weeknumber"],
+        "annuallink": x["link"],
+        "year": x["year"],
+        "volume": x["volume"],
+        "seriesyear": x["seriesyear"],
+        "format": x["type"],
+    }
 
 
 def _row(x):
