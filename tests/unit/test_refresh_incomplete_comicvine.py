@@ -66,6 +66,8 @@ class _ComicVine:
         self.volumes = {SERIES: ("Harbor Lights", 250), ANNUAL: ("Harbor Lights Special", 2)}
         self.fail = {}
         self.dates = {}  # issue number: (cover date, store date), when they are not the usual ones
+        self.entries = {}  # place in the list: (issue id, issue number, title), when they are not the usual ones
+        self.counted = {}  # volume id: the issues the volume itself counts, when it is behind its list
         self.requests = []
 
     def get(self, url, **_kwargs):
@@ -96,7 +98,7 @@ class _ComicVine:
         listed = "".join(
             "<issue><id>%s%03d</id><name>N</name><issue_number>%d</issue_number><site_detail_url>u</site_detail_url></issue>"
             % (volume_id, n, n)
-            for n in range(1, count + 1)
+            for n in range(1, self.counted.get(volume_id, count) + 1)
         )
         return self._answer(
             1,
@@ -111,9 +113,12 @@ class _ComicVine:
     def _issues(self, volume_id, offset):
         count = self.volumes[volume_id][1]
         page = "".join(
-            "<issue><cover_date>%s</cover_date><store_date>%s</store_date><id>%s%03d</id>"
-            "<issue_number>%d</issue_number><name>N</name></issue>"
-            % (*self.dates.get(n, ("2004-01-01", "2004-01-01")), volume_id, n, n)
+            "<issue><cover_date>%s</cover_date><store_date>%s</store_date><id>%s</id>"
+            "<issue_number>%s</issue_number><name>%s</name></issue>"
+            % (
+                *self.dates.get(n, ("2004-01-01", "2004-01-01")),
+                *self.entries.get(n, ("%s%03d" % (volume_id, n), n, "N")),
+            )
             for n in range(offset + 1, min(offset + 100, count) + 1)
         )
         return self._answer(count, page)
@@ -1050,3 +1055,287 @@ def test_an_issue_is_stored_under_the_number_every_reader_works_out(library, mon
     assert stored.pop("1") == 1000
     ((text, value),) = stored.items()
     assert value == configured.issuedigits(text)
+
+
+AGAIN = "990007"  # the id of a later entry of an issue
+
+
+def _change(library, issue_id, table=issues, **values):
+    with library.engine.begin() as conn:
+        conn.execute(table.update().where(table.c.IssueID == issue_id).values(**values))
+
+
+def _by_id(library, number="7", table=issues):
+    with library.engine.connect() as conn:
+        rows = conn.execute(select(table).where(table.c.Issue_Number == number)).mappings().all()
+    return {row["IssueID"]: dict(row) for row in rows}
+
+
+def _made_again(library, title="N", dates=None, stored=None, **state):
+    """ComicVine lists #7 under a new id. ``stored`` is what Comicarr already had for that id."""
+    library.config.AUTOWANT_UPCOMING = True
+    library.set_series(DateAdded=_days_ago(100))
+    library.comicvine.entries[7] = (AGAIN, 7, title)
+    library.comicvine.dates[7] = dates or (_days_ago(5), _days_ago(5))
+    day = {"IssueName": "N", "IssueDate": _days_ago(5), "ReleaseDate": _days_ago(5)}
+    _change(library, SERIES + "007", **{**day, "DateAdded": "2020-02-03", **state})
+    if stored:
+        with library.engine.begin() as conn:
+            conn.execute(issues.insert(), {"ComicID": SERIES, "IssueID": AGAIN, "Issue_Number": "7", **day, **stored})
+
+
+OWNED = {"Status": "Downloaded", "Location": "a file without a number.cbz", "ComicSize": "9"}
+STATES = [
+    OWNED,
+    {"Status": "Archived"},
+    {"Status": "Wanted"},
+    {"Status": "Wanted", "AcquisitionIntent": "wanted"},
+    {"Status": "Snatched"},
+    {"Status": "Reserved", "AcquisitionIntent": "wanted"},
+    {"Status": "Skipped", "AcquisitionIntent": "skipped"},
+    {"Status": "Ignored", "AcquisitionIntent": "ignored"},
+    {"Status": "Ignored"},
+]
+
+
+@pytest.mark.parametrize("stored", [None, {"Status": "Skipped"}], ids=["new", "stored as a double"])
+@pytest.mark.parametrize("state", STATES, ids=lambda state: "-".join(state.values()))
+def test_an_issue_comicvine_made_again_keeps_what_it_was(library, state, stored):
+    _made_again(library, stored=stored, **{"Location": None, "ComicSize": None, **state})
+
+    library.refresh()
+
+    rows = _by_id(library)
+    # A download on its way is known by the old id. Under the new one it would stay Snatched for ever.
+    status = "Wanted" if state["Status"] in ("Snatched", "Reserved") else state["Status"]
+    kept = {"Location": None, "ComicSize": None, "AcquisitionIntent": None, **state, "Status": status}
+    assert list(rows) == [AGAIN]
+    assert {name: rows[AGAIN][name] for name in kept} == kept
+    assert library.statuses()["Archived"] == 249 + (status == "Archived"), "the others stay"
+
+    library.refresh()
+
+    assert _by_id(library) == rows
+
+
+@pytest.mark.parametrize(
+    "state, stored, left",
+    [
+        # Someone skipped the false entry; the true one is still wanted.
+        ({"Status": "Skipped", "AcquisitionIntent": "skipped"}, {"Status": "Wanted"}, ("Wanted", None)),
+        # The double Comicarr skipped itself is the one that goes.
+        ({"Status": "Skipped"}, {"Status": "Wanted"}, ("Wanted", None)),
+        ({"Status": "Skipped"}, {"Status": "Archived"}, ("Archived", None)),
+        ({"Status": "Wanted"}, {"Status": "Snatched"}, ("Snatched", None)),
+        ({"Status": "Archived"}, {"Status": "Downloaded", "Location": "b.cbz"}, ("Downloaded", None)),
+        ({"Status": "Archived"}, {"Status": "Ignored", "AcquisitionIntent": "ignored"}, ("Ignored", "ignored")),
+        ({"Status": "Archived"}, {"Status": "Wanted", "AcquisitionIntent": "wanted"}, ("Wanted", "wanted")),
+        # An issue that is owned is not downloaded again.
+        ({"Status": "Archived"}, {"Status": "Wanted"}, ("Archived", None)),
+        # A release that failed for the old id is a new chance for the new one.
+        ({"Status": "Failed", "AcquisitionIntent": "wanted"}, None, ("Wanted", None)),
+    ],
+)
+def test_what_the_new_entry_already_is_counts_more(library, state, stored, left):
+    _made_again(library, stored=stored, **state)
+
+    library.refresh()
+
+    rows = _by_id(library)
+    assert list(rows) == [AGAIN]
+    assert (rows[AGAIN]["Status"], rows[AGAIN]["AcquisitionIntent"]) == left
+
+
+def test_a_date_someone_gave_the_new_entry_stays(library):
+    _made_again(library, stored={"Status": "Skipped", "IssueDate_Edit": _days_ago(4) + "s"}, Status="Archived")
+    _change(library, AGAIN, ReleaseDate=_days_ago(4))
+
+    library.refresh()
+
+    row = _by_id(library)[AGAIN]
+    assert (row["Status"], row["ReleaseDate"], row["IssueDate_Edit"]) == ("Archived", _days_ago(4), _days_ago(4) + "s")
+
+
+@pytest.mark.parametrize(
+    "title, released",
+    [("Another Story", 5), ("N", 12), ("", 6), ("N", None)],
+    ids=["title", "a week apart", "no title and another day", "no date"],
+)
+def test_another_issue_in_the_place_of_a_removed_one_takes_nothing_over(library, title, released):
+    day = _days_ago(released) if released else "0000-00-00"
+    _made_again(library, title, (day, day), Status="Ignored", AcquisitionIntent="ignored")
+
+    library.refresh()
+
+    row = _by_id(library)[AGAIN]
+    assert (row["Status"], row["AcquisitionIntent"]) == ("Wanted" if released else "Skipped", None)
+
+
+@pytest.mark.parametrize("where", ["before", "now"])
+def test_a_number_that_two_issues_have_takes_nothing_over(library, where):
+    _made_again(library, Status="Archived")
+    if where == "before":
+        _change(library, SERIES + "008", Issue_Number="7")
+    else:
+        library.comicvine.entries[8] = (SERIES + "008", 7, "N")
+
+    library.refresh()
+
+    assert _by_id(library)[AGAIN]["Status"] == "Wanted"
+
+
+def test_an_entry_that_had_another_number_keeps_its_own_state(library):
+    _made_again(library, Status="Ignored", AcquisitionIntent="ignored")
+    library.comicvine.entries[7] = (SERIES + "008", 7, "N")
+    library.comicvine.entries[8] = ("990008", 8, "N")
+    _change(library, SERIES + "008", Status="Skipped")
+
+    library.refresh()
+
+    row = _by_id(library)[SERIES + "008"]
+    assert (row["Status"], row["AcquisitionIntent"]) == ("Wanted", None), "it is a recent issue now"
+
+
+def test_an_annual_comicvine_made_again_keeps_what_it_was(library):
+    library.add_annuals()
+    _change(library, ANNUAL + "002", annuals, Status="Ignored", AcquisitionIntent="ignored", IssueName="N")
+    library.comicvine.entries[2] = ("990002", 2, "N")
+    _change(library, SERIES + "002", IssueName="N")
+
+    library.refresh()
+
+    row = _by_id(library, "2", annuals)["990002"]
+    assert (row["Status"], row["AcquisitionIntent"]) == ("Ignored", "ignored")
+    assert library.statuses(annuals) == {"Archived": 1, "Ignored": 1}
+
+
+def _lists_twice(library, number, titles, released, known="Downloaded", intent=None, known_number=None):
+    """ComicVine lists #250 and then another entry. Dates are (cover date, store date), or one day for both."""
+    library.config.AUTOWANT_ALL = True
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 251)
+    days = [day if isinstance(day, tuple) else (day, day) for day in released]
+    library.comicvine.dates.update({250: days[0], 251: days[1]})
+    library.comicvine.entries[250] = (SERIES + "250", known_number or number, titles[0])
+    library.comicvine.entries[251] = (AGAIN, number, titles[1])
+    _change(library, SERIES + "250", Status=known, AcquisitionIntent=intent, Location="a.cbz")
+    library.refresh()
+    with library.engine.connect() as conn:
+        rows = conn.execute(select(issues.c.IssueID, issues.c.Status).order_by(issues.c.IssueID)).all()
+    statuses = dict(tuple(row) for row in rows)
+    assert statuses.pop(SERIES + "250") == known
+    new = statuses.pop(AGAIN)
+    library.refresh()
+    assert _by_id(library, number)[AGAIN]["Status"] == new, "the next refresh decides the same"
+    assert set(statuses.values()) == {"Archived"} and len(statuses) == 249
+    return new
+
+
+@pytest.mark.parametrize(
+    "titles, released",
+    [
+        (("The Ferry", "The Ferry"), ("2026-03-04", "2026-03-04")),
+        (("The Ferry", "the ferry!"), ("2026-03-04", "2026-03-05")),
+        (("", ""), ("2026-03-04", "2026-03-03")),
+        (("The Ferry", ""), ("2026-03-04", "2026-03-04")),
+        (("", ""), (("2026-05-01", "2026-03-04"), ("2026-05-01", "0000-00-00"))),
+        (("", ""), (("2026-05-01", "2026-03-04"), ("2026-03-01", "2026-03-04"))),
+    ],
+)
+def test_a_second_entry_of_an_issue_is_not_wanted_as_well(library, titles, released):
+    assert _lists_twice(library, "250", titles, released) == "Skipped"
+
+
+@pytest.mark.parametrize(
+    "known, intent, status",
+    [
+        ("Archived", None, "Skipped"),
+        ("Wanted", None, "Skipped"),
+        ("Snatched", None, "Skipped"),
+        ("Ignored", "ignored", "Skipped"),
+        ("Skipped", "skipped", "Skipped"),
+        ("Failed", "wanted", "Wanted"),
+    ],
+)
+def test_a_second_entry_follows_what_the_first_one_is(library, known, intent, status):
+    assert _lists_twice(library, "250", ("", ""), ("2026-03-04",) * 2, known, intent) == status
+
+
+@pytest.mark.parametrize(
+    "number, titles, released",
+    [
+        # Weird Science: the first number of 1950 was 12, and so was the twelfth, of 1952.
+        ("12", ("Lost in the Microcosm", "A Gobl is a Knog's Best Friend"), ("1950-05-01", "1952-05-01")),
+        ("12", ("", ""), ("1950-05-01", "1952-05-01")),
+        # Weekly Shonen Jump starts at 1 each year, which two issues of one year can have.
+        ("1", ("", ""), ("2026-01-05", "2026-12-28")),
+        # A monthly magazine that printed one number on two issues.
+        ("7", ("", ""), ("1939-03-01", "1939-04-01")),
+        # A weekly strip that did.
+        ("31", ("", ""), ("2026-03-04", "2026-03-11")),
+        # Free Comic Book Day: a publisher's books are all #1 and come out on one day.
+        ("1", ("Gold Book", "Silver Book"), ("2026-05-02", "2026-05-02")),
+        # A mail-away #1/2 and its other edition, a second printing, and a director's cut.
+        ("1/2", ("Wizard", "Gold Edition"), ("1997-02-01", "1997-02-01")),
+        ("1", ("The Ferry", "The Ferry Second Printing"), ("2026-03-04", "2026-03-04")),
+        ("1", ("The Ferry", ""), ("2026-03-04", "2026-03-05")),
+        # Nothing to compare.
+        ("0", ("", ""), ("2026-03-04", "0000-00-00")),
+        ("0", ("", ""), (("2026-05-01", "0000-00-00"), ("0000-00-00", "2026-03-04"))),
+    ],
+)
+def test_two_true_issues_with_one_number_are_both_wanted(library, number, titles, released):
+    undated = released[1] == "0000-00-00"  # without a date an issue is never wanted by itself
+    assert _lists_twice(library, number, titles, released) == ("Skipped" if undated else "Wanted")
+
+
+@pytest.mark.parametrize("number", ["250.1", "250.MU", "250A", "250 Variant", "250/2", "-250", "FCBD", "250.0"])
+def test_a_number_that_differs_in_anything_is_another_issue(library, number):
+    day = ("2026-03-04", "2026-03-04")
+    assert _lists_twice(library, number, ("", ""), day, known_number="250") == "Wanted"
+
+
+def test_three_issues_with_one_number_are_not_doubles(library):
+    library.comicvine.entries[249] = (SERIES + "249", 250, "")
+    library.comicvine.dates[249] = ("2026-03-04", "2026-03-04")
+    assert _lists_twice(library, "250", ("", ""), ("2026-03-04", "2026-03-04")) == "Wanted"
+
+
+def test_an_annual_with_the_number_of_an_issue_is_not_its_double(library):
+    library.config.AUTOWANT_ALL = True
+    library.add_annuals()
+    library.comicvine.volumes[ANNUAL] = ("Harbor Lights Special", 3)
+
+    library.refresh()
+
+    assert library.statuses(annuals) == {"Archived": 2, "Wanted": 1}
+
+
+@pytest.mark.parametrize("intent", ["wanted", None])
+def test_a_second_entry_someone_wants_stays_wanted(library, intent):
+    assert _lists_twice(library, "250", ("", ""), ("2026-03-04",) * 2) == "Skipped"
+    _change(library, AGAIN, Status="Wanted", AcquisitionIntent=intent)
+
+    library.refresh()
+
+    assert _by_id(library, "250")[AGAIN]["Status"] == "Wanted"
+
+
+def test_a_double_is_found_when_the_true_entry_goes(library):
+    """The usual course: an entry is made twice, and someone removes the first one later."""
+    day = ("2026-03-04", "2026-03-04")
+    assert _lists_twice(library, "250", ("", ""), day, "Archived") == "Skipped"
+    library.comicvine.volumes[SERIES] = ("Harbor Lights", 250)
+    library.comicvine.entries[250] = (AGAIN, 250, "")
+
+    library.refresh()
+
+    assert library.statuses() == {"Archived": 250}
+
+
+@pytest.mark.parametrize("counted", [0, 30])
+def test_a_volume_that_is_behind_its_issue_list_costs_no_issue(library, counted):
+    library.comicvine.counted[SERIES] = counted
+
+    library.refresh()
+
+    assert library.statuses() == {"Archived": 250}

@@ -1307,6 +1307,9 @@ def update_issue_data(
     # A refresh deletes the stored issues and annuals and writes this result in
     # their place, so anything missing from it is lost.
     replaces_stored = calledfrom == "dbupdate"
+    if replaces_stored:
+        # The volume and its issue list are two answers, and the count of the first can be behind.
+        comicIssues = max(int(comicIssues), len(issued["issuechoice"] or ()))
     if replaces_stored and int(comicIssues) > 0 and not issued["issuechoice"]:
         logger.warn("[REFRESH] ComicVine counts %s issues for %s but listed none" % (comicIssues, comicname))
         return {"status": "failure"}

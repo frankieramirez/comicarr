@@ -45,6 +45,7 @@ from comicarr.app.series import add, rescan
 from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
 from comicarr.app.series.new_issues import listed_late
+from comicarr.app.series.same_issue import doubled_ids, under_new_ids
 
 # How often, and for how many seconds, a refresh waits when ComicVine's hourly
 # limit is reached. Together a little over that hour.
@@ -350,6 +351,10 @@ def _replace_issue_rows(conn, ComicID, chkstatus, iss_list, lastupdated, pause_s
         ann_list += annuals_list
         issues_new += annuals_list
 
+    iss_list = under_new_ids(iss_list, issues_new)
+    was = {row["IssueID"]: {name: row[name] for name in ("Status", "AcquisitionIntent")} for row in iss_list}
+    doubled = doubled_ids([{**row, **was.get(row["IssueID"], {})} for row in issues_new])
+
     logger.fdebug("Attempting to put the Status' back how they were.")
     icount = 0
     restored = {"issues": [], "annuals": []}
@@ -412,6 +417,8 @@ def _replace_issue_rows(conn, ComicID, chkstatus, iss_list, lastupdated, pause_s
                                     "[PAUSE-CATCH-STATUS] Series is Paused - keeping status of %s for #%s"
                                     % (issue["Status"], issue["Issue_Number"])
                                 )
+                            elif issue["IssueID"] in doubled:
+                                newVAL = {"Status": "Skipped"}
                             else:
                                 if runtime.current().config.AUTOWANT_ALL:
                                     newVAL = {"Status": "Wanted"}
@@ -751,6 +758,9 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
 
                     newiss = []
                     now_week = datetime.datetime.now().strftime("%Y%U")
+                    doubled = ()
+                    if issuesnew:
+                        doubled = doubled_ids(db.select_all(select(issues).where(issues.c.ComicID == ComicID)))
 
                     for iss in issuesnew:
                         if iss["ReleaseDate"] == "0000-00-00":
@@ -767,7 +777,12 @@ def refresh_series_list(ComicIDList=None, calledfrom=None, sched=False):
                             datechk = datetime.datetime.strptime(dk, "%Y%m%d")
                             issue_week = datetime.datetime.strftime(datechk, "%Y%U")
                             logger.info("issue_week: %s" % issue_week)
-                            if pause_status is True:
+                            if iss["IssueID"] in doubled:
+                                newstatus = "Skipped"
+                                logger.info(
+                                    "ComicVine lists #%s twice. Marking the new entry as Skipped" % iss["Issue_Number"]
+                                )
+                            elif pause_status is True:
                                 newstatus = "Skipped"
                                 logger.fdebug(
                                     "[PAUSE-ISSUE-CATCH-STATUS] Series is Paused, but new issue detected - setting status of %s for #%s"
