@@ -375,11 +375,12 @@ def _copy2_whole(source, destination):
 
 
 def _keep_attributes(copy, source, destination):
-    """Give a complete copy the mode or times of its source. A share of another user refuses that."""
+    """Give a complete copy the mode or times of its source. Some shares refuse that, each with its own error."""
     try:
         copy(source, destination)
-    except PermissionError as e:
-        if os.path.getsize(source) != os.path.getsize(destination):
+    except OSError as e:
+        # A disk or share that fails may not have the bytes either.
+        if e.errno in (errno.EIO, errno.ESTALE) or os.path.getsize(source) != os.path.getsize(destination):
             raise
         log.warning("[PLACEMENT] Unable to set the mode or times of %s: %s" % (destination, e))
 

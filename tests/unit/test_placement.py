@@ -846,9 +846,24 @@ class TestSharesWithoutLinksOrModes:
         assert os.listdir(os.path.dirname(destination)) == []
 
     @pytest.mark.parametrize("mode", ("move", "copy"))
-    def test_a_share_that_drops_out_while_modes_are_set_fails_the_import(self, paths, other_disk, monkeypatch, mode):
+    @pytest.mark.parametrize("code", (errno.EOPNOTSUPP, errno.ENOSYS, errno.EINVAL))
+    def test_a_share_that_does_not_know_modes_or_times_gets_the_file(self, paths, other_disk, monkeypatch, mode, code):
         source, destination = paths
-        monkeypatch.setattr(placement.os, "utime", _refuse(errno.ESTALE))
+        monkeypatch.setattr(placement.os, "utime", _refuse(code))
+        monkeypatch.setattr(placement.os, "chmod", _refuse(code))
+
+        self._import(paths, mode)
+
+        assert open(destination, "rb").read() == b"payload"
+        assert os.path.exists(source) is (mode == "copy")
+
+    @pytest.mark.parametrize("mode", ("move", "copy"))
+    @pytest.mark.parametrize("code", (errno.ESTALE, errno.EIO))
+    def test_a_share_that_drops_out_while_modes_are_set_fails_the_import(
+        self, paths, other_disk, monkeypatch, mode, code
+    ):
+        source, destination = paths
+        monkeypatch.setattr(placement.os, "utime", _refuse(code))
 
         with pytest.raises(OSError):
             self._import(paths, mode)
