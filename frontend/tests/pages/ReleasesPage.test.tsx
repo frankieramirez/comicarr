@@ -458,7 +458,11 @@ describe("ReleasesPage", () => {
     expect(titles()[0]).toContain("Amazing Spider-Man");
     expect(screen.queryByTestId("weekly-publisher-group")).toBeNull();
 
-    await user.type(screen.getByLabelText("Filter releases"), "marvel");
+    const box = screen.getByLabelText("Filter releases");
+    await user.type(box, "spiderman");
+    expect(titles()).toHaveLength(1);
+    await user.clear(box);
+    await user.type(box, "marvel");
     expect(titles()).toHaveLength(1);
     expect(titles()[0]).toContain("Amazing Spider-Man");
 

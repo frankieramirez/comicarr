@@ -24,7 +24,7 @@ import { CoverCell } from "@/components/data-table/cells/CoverCell";
 import { Kbd } from "@/components/ui/kbd";
 import { useSeriesNames } from "@/hooks/useSeries";
 import { OPEN_PALETTE_EVENT } from "@/lib/commandPalette";
-import { joinedName, nameSearch } from "@/lib/nameSearch";
+import { nameRank } from "@/lib/nameSearch";
 
 const SERIES_LIMIT = 5;
 
@@ -76,21 +76,21 @@ export default function CommandPalette() {
 
   const items = useMemo<Item[]>(() => {
     const needle = query.trim().toLowerCase();
-    const matchesName = nameSearch(query);
-    const joined = joinedName(query);
+    const rankOf = nameRank(query);
     const matches = needle
       ? series
-          .filter((s) => matchesName(s.ComicName))
+          .flatMap((s) => {
+            const rank = rankOf(s.ComicName);
+            return rank === null ? [] : [{ s, rank }];
+          })
           .sort(
             (a, b) =>
-              Number(!joinedName(a.ComicName).startsWith(joined)) -
-                Number(!joinedName(b.ComicName).startsWith(joined)) ||
-              a.ComicName.localeCompare(b.ComicName),
+              a.rank - b.rank || a.s.ComicName.localeCompare(b.s.ComicName),
           )
           .slice(0, SERIES_LIMIT)
       : [];
 
-    const seriesItems: Item[] = matches.map((s) => ({
+    const seriesItems: Item[] = matches.map(({ s }) => ({
       id: `series:${s.ComicID}`,
       section: "Series",
       label: s.ComicName,

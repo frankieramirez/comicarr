@@ -118,6 +118,19 @@ describe("typing in the Releases filter", () => {
     expect(releaseNumber).not.toHaveBeenCalled();
   });
 
+  it("finds a series or publisher typed without its marks", async () => {
+    const { box } = await openReleases([
+      issue("spi", "Amazing Spider-Man", "Harbor"),
+      issue("zor", "Zorro", "Dog-Ear"),
+      issue("bat", "Batman", "Harbor"),
+    ]);
+
+    act(() => type(box, "spiderman"));
+    expect(names()).toEqual(["Amazing Spider-Man"]);
+    act(() => type(box, "dog ear"));
+    expect(names()).toEqual(["Zorro"]);
+  });
+
   it("renders only the row that was ticked", async () => {
     await openReleases();
     vi.mocked(releaseNumber).mockClear();
