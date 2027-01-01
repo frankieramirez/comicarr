@@ -21,6 +21,7 @@ from PIL import Image
 import comicarr
 from comicarr.app.core import runtime
 from comicarr.app.metadata import service as metadata_service
+from comicarr.app.search import rss_feeds, rss_utorrent
 
 APP = pathlib.Path(comicarr.__file__).parent / "app"
 SENDERS = ("requests", "session", "scraper")
@@ -125,3 +126,45 @@ def test_a_folder_picture_that_does_not_come_leaves_no_file(covers, tmp_path):
     for answer in (ANSWERS["silent"], (200, _dies(GOOD[:9000])), ANSWERS["a page"]):
         assert covers.fetch(answer, thumbnail_path=str(picture))["status"] != "success"
         assert not picture.exists()
+
+
+class _Slow:
+    """A server that needs ``seconds`` before it answers."""
+
+    def __init__(self, seconds, body=b"ok"):
+        self.seconds, self.body, self.asked = seconds, body, 0
+
+    def __call__(self, url, timeout=None, **_kwargs):
+        self.asked += 1
+        if self.seconds > timeout:
+            raise requests.exceptions.ReadTimeout("Read timed out.")
+        response = requests.Response()
+        response.status_code, response.url, response.raw = 200, url, io.BytesIO(self.body)
+        return response
+
+
+TORRENT = b"d4:infod6:lengthi1e4:name1:a12:piece lengthi1e6:pieces20:" + b"x" * 20 + b"ee"
+
+
+@pytest.mark.parametrize("seconds, added", [(45, True), (10**6, False)])
+def test_a_slow_link_and_a_slow_utorrent_still_get_the_torrent(monkeypatch, tmp_path, seconds, added):
+    """What came too late would be sought again, and uTorrent may have taken it."""
+    link, client = _Slow(seconds, TORRENT), _Slow(seconds * 2)
+    context = runtime.current()
+    config = SimpleNamespace(CACHE_DIR=str(tmp_path), UTORRENT_LABEL=None)
+    monkeypatch.setattr(context, "config", config)
+    monkeypatch.setattr(context, "user_agent", "x")
+    for name in ("use_rtorrent", "use_transmission", "use_deluge", "use_qbittorrent", "use_watchdir"):
+        monkeypatch.setattr(context, name, False)
+    monkeypatch.setattr(context, "use_utorrent", True)
+    monkeypatch.setattr(rss_feeds.cfscrape, "create_scraper", lambda: SimpleNamespace(get=link))
+    monkeypatch.setattr(rss_utorrent.utorrentclient, "__init__", lambda self: vars(self).update(_LOGGED_IN))
+    monkeypatch.setattr(rss_utorrent.requests, "post", client)
+
+    sent = rss_feeds.torsend2client("Harbor Lights", "1", "2024", "https://tracker.example/1", "Tracker")
+
+    assert (sent != "fail") is added
+    assert (link.asked, client.asked) == ((1, 1) if added else (1, 0))
+
+
+_LOGGED_IN = {"utorrent_url": "http://u.example/gui/", "auth": None, "token": "t", "cookies": {}}

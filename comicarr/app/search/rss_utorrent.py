@@ -25,6 +25,10 @@ import requests
 from comicarr.app.common.torrent_hash import info_hash, info_hash_of_file
 from comicarr.app.core import logger, runtime
 
+# Longer than for the other requests: uTorrent can have taken a torrent that timed
+# out here, and then the search would send it another release of the same issue.
+ADD_TIMEOUT = 120
+
 
 class utorrentclient(object):
     def __init__(self):
@@ -74,7 +78,12 @@ class utorrentclient(object):
         files = {"torrent_file": tordata}
         try:
             r = requests.post(
-                url=self.utorrent_url, auth=self.auth, cookies=self.cookies, params=params, files=files, timeout=30
+                url=self.utorrent_url,
+                auth=self.auth,
+                cookies=self.cookies,
+                params=params,
+                files=files,
+                timeout=ADD_TIMEOUT,
             )
         except requests.exceptions.RequestException as err:
             logger.debug("URL: " + str(self.utorrent_url))
@@ -96,7 +105,9 @@ class utorrentclient(object):
     def addurl(self, url):
         params = {"action": "add-url", "token": self.token, "s": url}
         try:
-            r = requests.post(url=self.utorrent_url, auth=self.auth, cookies=self.cookies, params=params, timeout=30)
+            r = requests.post(
+                url=self.utorrent_url, auth=self.auth, cookies=self.cookies, params=params, timeout=ADD_TIMEOUT
+            )
         except requests.exceptions.RequestException as err:
             logger.debug("URL: " + str(self.utorrent_url))
             logger.debug("Error sending to uTorrent Client. uTorrent responded with error: " + str(err))
