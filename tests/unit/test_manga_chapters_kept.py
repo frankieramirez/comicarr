@@ -152,7 +152,7 @@ def library(monkeypatch):
 
 @pytest.mark.parametrize("comic_id", [SERIES, MAL_SERIES])
 @pytest.mark.parametrize("last_chapter", [None, "30"])
-@pytest.mark.parametrize("left", [0, 1, 3, 29])
+@pytest.mark.parametrize("left", [0, 1, 3, 14])
 def test_chapters_that_were_taken_down_stay_as_they_were(library, comic_id, last_chapter, left):
     library.mangadex.last_chapter = last_chapter
     library.add(comic_id)
@@ -198,13 +198,102 @@ def test_what_mangadex_changes_still_arrives(library):
         assert [row[name] for name in NAMES] == ["New " + number, "2024-05-06", "2024-05-06", "7"]
 
 
-def test_another_upload_without_a_name_and_a_volume_brings_its_date_alone(library):
-    library.add()
-    library.mangadex.chapters[4] = _chapter(5, title="", volume=None, publishAt="2024-05-06T00:00:00+00:00")
+@pytest.mark.parametrize("comic_id", [SERIES, MAL_SERIES])
+@pytest.mark.parametrize("left", [15, 29])
+def test_the_last_chapters_go_while_most_others_are_listed(library, comic_id, left):
+    """They were numbered wrong, more likely than taken down."""
+    library.add(comic_id)
+    library.mangadex.keep(lambda number: number <= left)
 
     library.refresh()
 
-    assert [library.rows()["5"][name] for name in NAMES] == ["Title 5", "2024-05-06", "2024-05-06", "1"]
+    assert list(library.rows()) == [str(number) for number in range(1, left + 1)]
+
+
+@pytest.mark.parametrize("comic_id", [SERIES, MAL_SERIES])
+def test_the_last_chapter_of_a_finished_series_stays_as_it_was(library, comic_id):
+    library.mangadex.last_chapter = "30"
+    library.add(comic_id)
+    before = library.rows()
+    library.mangadex.keep(lambda number: number <= 29)
+
+    library.refresh()
+
+    assert library.rows() == before
+
+
+def _own_volume_1(library):
+    with library.engine.begin() as conn:
+        volume = {"VolumeID": "v1", "ComicID": SERIES, "VolumeNumber": "1", "Status": "Downloaded"}
+        conn.execute(manga_volumes.insert(), {**volume, "updated_at": "2026"})
+
+
+def test_other_uploads_without_names_and_volumes_bring_their_dates_alone(library):
+    library.add()
+    library.mangadex.chapters = [
+        _chapter(number, title="", volume=None, publishAt="2024-05-06T00:00:00+00:00") for number in range(1, 31)
+    ]
+
+    library.refresh()
+
+    rows = library.rows()
+    assert [rows["5"][name] for name in NAMES] == ["Title 5", "2024-05-06", "2024-05-06", "1"]
+    assert [rows["30"][name] for name in NAMES] == ["Title 30", "2024-05-06", "2024-05-06", "3"]
+
+
+@pytest.mark.parametrize("last_chapter", [None, "30"])
+@pytest.mark.parametrize(
+    "volume_ends, owned", [((10, 20, 30), 10), ((10, 20), 10), ((10,), 10), ((), 0)], ids=["all", "two", "one", "none"]
+)
+@pytest.mark.parametrize("mistaken", [(25,), (25, 26), (11,)])
+def test_a_wrong_volume_goes_when_mangadex_takes_it_back(library, last_chapter, volume_ends, owned, mistaken):
+    """One wrong volume number makes every chapter before it count as owned, and no search asks for those."""
+
+    def chapters(wrong):
+        volume = {n: next((str(v) for v, end in enumerate(volume_ends, 1) if n <= end), None) for n in range(1, 31)}
+        volume.update(dict.fromkeys(mistaken, wrong))
+        return [_chapter(number, volume=volume[number]) for number in volume]
+
+    library.mangadex.last_chapter = last_chapter
+    library.mangadex.chapters = chapters("1")
+    library.add()
+    _own_volume_1(library)
+    library.refresh()
+    assert library.series()["Have"] == max(mistaken)
+
+    library.mangadex.chapters = chapters(None)
+    library.refresh()
+
+    assert library.series()["Have"] == owned
+    assert all(library.rows()[str(number)]["VolumeNumber"] is None for number in mistaken)
+
+
+@pytest.mark.parametrize("last_chapter", [None, "30"])
+@pytest.mark.parametrize("want_all", [False, True])
+def test_chapters_that_became_parts_of_one_go_under_their_old_numbers(library, last_chapter, want_all):
+    """31 and 32 were really 30.1 and 30.2. The old numbers would be searched at every turn."""
+    runtime.current().config.AUTOWANT_ALL = want_all
+    library.mangadex.last_chapter = last_chapter
+    library.mangadex.chapters += [_chapter(31), _chapter(32)]
+    library.add()
+    library.mangadex.chapters[30:] = [_chapter("30.1"), _chapter("30.2")]
+
+    library.refresh()
+
+    assert sorted(library.rows(), key=float) == [str(n) for n in range(1, 31)] + ["30.1", "30.2"]
+
+
+def test_a_second_season_goes_from_its_old_numbers(library):
+    """Chapters 31 to 60 were listed as 101 to 130, with 31 to 100 made up."""
+    runtime.current().config.AUTOWANT_ALL = True
+    library.mangadex.chapters += [_chapter(number) for number in range(101, 131)]
+    library.add()
+    assert len(library.rows()) == 130
+    library.mangadex.chapters[30:] = [_chapter(number) for number in range(31, 61)]
+
+    library.refresh()
+
+    assert list(library.rows()) == [str(number) for number in range(1, 61)]
 
 
 @pytest.mark.parametrize("comic_id", [SERIES, MAL_SERIES])
@@ -253,16 +342,31 @@ def test_other_languages_add_their_chapters_and_take_none(library):
     assert all(row["ReleaseDate"] for row in rows.values())
 
 
-def test_a_mistyped_chapter_number_goes_with_its_placeholders(library):
+@pytest.mark.parametrize("left", [0, 29])
+def test_a_mistyped_chapter_number_goes_with_its_placeholders(library, left):
     """Chapter 30 was listed as 300 for a while, so chapters 30 to 299 were made up."""
     library.mangadex.chapters[29] = _chapter(300)
     library.add()
     assert len(library.rows()) == 300
     library.mangadex.chapters[29] = _chapter(30)
+    library.mangadex.keep(lambda number: number <= left or number == 30)
 
     library.refresh()
 
     assert list(library.rows()) == [str(number) for number in range(1, 31)]
+
+
+def test_a_list_that_was_cut_short_takes_no_chapter(library):
+    library.mangadex.__init__(250)
+    library.add()
+    library.mangadex.keep(lambda number: number <= 240)
+    library.mangadex.silent = {"page 3"}
+    assert library.refresh()[0] == "failed"
+    assert len(library.rows()) == 250
+
+    library.mangadex.silent = set()
+    assert library.refresh_again()[0] == "succeeded"
+    assert len(library.rows()) == 240
 
 
 def test_placeholders_with_the_date_of_the_daily_check_still_go(library):
@@ -272,6 +376,7 @@ def test_placeholders_with_the_date_of_the_daily_check_still_go(library):
         for number in ("31", "32"):
             row = {"IssueID": "%s-ch%s" % (SERIES, number), "ComicID": SERIES, "ChapterNumber": number}
             conn.execute(issues.insert(), {**row, "Status": "Wanted", "ReleaseDate": "0000-00-00"})
+    library.mangadex.keep(lambda number: number <= 3)
 
     library.refresh()
 

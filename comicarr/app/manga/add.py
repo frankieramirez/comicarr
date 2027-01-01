@@ -113,6 +113,22 @@ def _stored_last_chapter(stored):
     return max((number for number in listed if number - 1 in listed or number + 1 in listed), default=0)
 
 
+def _without_their_volume(listed, stored):
+    """Whether most chapters in ``listed`` lost the volume in ``stored``. With fewer, MangaDex corrected a mistake."""
+    lost = [
+        issue_id
+        for issue_id, chapter in listed.items()
+        if not chapter.get("volume") and issue_id in stored and _is_known(stored[issue_id]["VolumeNumber"])
+    ]
+    return 2 * len(lost) > len(listed)
+
+
+def _mostly_taken_down(listed, stored):
+    """Whether ``listed`` holds fewer than half of the chapters that MangaDex gave a date before."""
+    dated = {issue_id for issue_id, row in stored.items() if _is_known(row["ReleaseDate"])}
+    return 2 * len(dated & listed.keys()) < len(dated)
+
+
 def _prune_placeholders_beyond(mangaid, last_chapter, fetched_issue_ids):
     """Delete untouched placeholder chapters numbered past the series' last chapter.
 
@@ -169,8 +185,10 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
 
     MangaDex takes chapters down, and a request can fail. A name, date or
     volume that it does not give any more therefore stays as stored: owned
-    volumes are matched by the volume, and a search needs the date. The result
-    says ``unanswered`` when a request for the chapter list failed.
+    volumes are matched by the volume, and a search needs the date. Corrections
+    still count: a volume that goes from a few listed chapters goes here too,
+    and so do the last chapters while most of the others are still listed. The
+    result says ``unanswered`` when a request for the chapter list failed.
 
     Args:
         mangaid: The comic ID used in the database (e.g. 'md-xxx' or 'mal-xxx')
@@ -205,6 +223,13 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
             chapters = e.chapters
             unanswered = True
 
+        listed = {
+            "%s-ch%s" % (mangaid, chapter["chapter"]): chapter
+            for chapter in chapters
+            if chapter.get("chapter") is not None and chapter.get("publish_at")
+        }
+        volumes_lost = _without_their_volume(listed, stored)
+
         if chapters:
             with db.UpsertBatch("issues") as batch:
                 for chapter in chapters:
@@ -235,6 +260,8 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
                     if issue_id in stored:
                         given = {**issue_values, "IssueName": chapter.get("title")}
                         for field in _KEPT_FIELDS:
+                            if field == "VolumeNumber" and issue_id in listed and not volumes_lost:
+                                continue
                             if not given[field] and _is_known(stored[issue_id][field]):
                                 issue_values[field] = stored[issue_id][field]
                         release_date = issue_values["ReleaseDate"]
@@ -272,7 +299,9 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
         highest_from_aggregate = mangadex.get_highest_chapter_number(mdex_id)
         last_chapter = max(highest_from_aggregate, mangadex.whole_chapter_number(latest_chapter))
         if highest_from_aggregate > 0:
-            kept_up_to = max(last_chapter, _stored_last_chapter(stored.values()))
+            kept_up_to = last_chapter
+            if unanswered or _mostly_taken_down(listed, stored):
+                kept_up_to = max(last_chapter, _stored_last_chapter(stored.values()))
             pruned = _prune_placeholders_beyond(mangaid, kept_up_to, fetched_issue_ids)
             if pruned:
                 logger.info(
