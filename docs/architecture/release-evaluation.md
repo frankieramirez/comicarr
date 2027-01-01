@@ -100,7 +100,9 @@ Only a tag that holds nothing but languages counts, or a word in capitals after 
 number of a scene name. The languages in `MANGADEX_LANGUAGES`, and those of the
 series title, are not other languages. An issue that only has such a release costs
 the requests of a search that finds nothing, once, because it is taken then. The
-RSS job takes such releases as they come.
+RSS job takes such releases as they come. It sends one release of an issue in a run,
+in the order of the titles. A grab that failed, a pack, a direct download, and a
+release in another language do not count as that one.
 
 Pack membership currently registers queue-suppression claims during evaluation,
 before handoff. The private adapter preserves that timing, but leaves the claims

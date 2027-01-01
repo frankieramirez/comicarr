@@ -23,9 +23,9 @@ import requests
 
 from comicarr.app.config.registry import DEFAULT_IGNORED_SEARCH_WORDS, REGISTRY
 from comicarr.app.core import db, runtime
-from comicarr.app.core.tables import comics, failed, issues, pipeline_journal
+from comicarr.app.core.tables import comics, failed, issues, pipeline_journal, provider_searches, rssdb
 from comicarr.app.downloads import journal, next_release
-from comicarr.app.search import engine, rss_feeds
+from comicarr.app.search import backlog, engine, rss_feeds
 from comicarr.app.search import service as search_service
 from comicarr.app.search.evaluation import EvaluationSession
 from tests.integration.test_acquisition_pipeline import _isolated_db  # noqa: F401
@@ -557,3 +557,104 @@ def test_the_ebook_of_a_comic_comes_after_every_other_copy(usual_words, monkeypa
 
     assert _search(usual_words, monkeypatch) == (True, second)
     assert usual_words.fetched == [TWO]
+
+
+DOTS = "Absolute.Batman.001.2024.Digital.Zone-Empire"
+# The feed is read in the order of the titles.
+GERMAN_FIRST = "Absolute Batman 001 (2024) (Digital) (German)"
+GERMAN_LAST = "Absolute Batman 001 (2024) (German) (Digital)"
+
+
+@pytest.fixture
+def feeds(usenet, monkeypatch):
+    """One RSS run over what "usenet.test" and "usenet2.test" have listed."""
+    hosts = ["usenet.test", "usenet2.test"]
+    getcomics = "DDL(GetComics)"
+    entries = [(host, "http://%s/api" % host, "0", "key", "7030", "1", n) for n, host in enumerate(hosts, 300)]
+    listed = [{"provider": "newznab: " + entry[0], "info": entry} for entry in entries]
+    order = {"prov_order": [e["provider"] for e in listed] + [getcomics], "newznab_info": listed, "torznab_info": []}
+    monkeypatch.setattr(engine, "provider_order", lambda **_kwargs: dict(order, totalproviders=2))
+    monkeypatch.setattr(engine, "search_providers_available", lambda _config: True)
+    monkeypatch.setattr(rss_feeds, "_dead_links", {})
+    runtime.current().config.EXTRA_NEWZNABS = entries
+    with db.get_engine().begin() as conn:
+        for host in [*hosts, getcomics]:
+            kind = "newznab" if host in hosts else "DDL"
+            row = {"provider": host, "type": kind, "lastrun": 0, "active": "1", "hits": 0}
+            conn.execute(provider_searches.insert().values(**row))
+
+    def run(*titles, sites=hosts):
+        with db.get_engine().begin() as conn:
+            for host, title in zip(sites, titles):
+                link = "http://%s/dl/%s" % (host, title.replace(" ", "+"))
+                row = {"Title": title, "Link": link, "Pubdate": formatdate(1733000000), "Site": host}
+                row |= {"Size": "41943040", "Issue_Number": "1", "ComicName": "Absolute Batman"}
+                conn.execute(rssdb.insert().values(**row))
+        engine.searchforissue(rsschecker="yes")
+        return usenet.fetched
+
+    return run
+
+
+def test_an_issue_in_the_feeds_of_two_indexers_is_downloaded_once(usenet, feeds):
+    assert feeds(ONE, DOTS) == [ONE]
+    assert len(usenet.nzbs) == 1
+    assert db.select_one(issues.select())["Status"] == "Snatched"
+
+
+@pytest.mark.parametrize("answer", [(404, b""), (200, NO_SUCH_ITEM), (200, LOGIN_PAGE), (429, b"")])
+def test_a_grab_from_the_feeds_that_fails_is_followed_by_the_next(usenet, feeds, answer):
+    usenet.links[ONE] = answer
+
+    assert feeds(ONE, DOTS)[-1] == DOTS
+    assert (usenet.fetched[0], len(usenet.nzbs)) == (ONE, 1)
+
+
+def test_the_next_run_takes_another_release_when_the_download_failed(usenet, feeds):
+    assert feeds(TWO, ONE) == [TWO]
+    with db.get_engine().begin() as conn:
+        conn.execute(issues.update().values(Status="Wanted"))
+        row = {"ID": "1", "NZBName": TWO, "Provider": "usenet.test", "IssueID": "11"}
+        conn.execute(failed.insert().values(Status=next_release.DEAD, DateFailed="2026-12-31 10:00:00", **row))
+    backlog.mark_rssdb_refreshed("the next feed")
+
+    assert feeds() == [TWO, ONE]
+    assert len(usenet.nzbs) == 2
+
+
+def test_one_in_english_is_still_taken_after_one_in_another_language(feeds):
+    assert feeds(GERMAN_FIRST, ONE) == [GERMAN_FIRST, ONE]
+
+
+def test_one_in_another_language_is_not_taken_after_one_in_english(feeds):
+    assert feeds(ONE, GERMAN_LAST) == [ONE]
+
+
+def test_a_pack_is_still_taken_after_the_issue(feeds, monkeypatch):
+    evaluate = EvaluationSession.evaluate
+
+    def second_is_a_pack(self, entries, *args, **kwargs):
+        batch = evaluate(self, entries, *args, **kwargs)
+        if entries[0]["title"] == DOTS:
+            batch.selected[0].verdict["match_kind"] = "pack"
+        return batch
+
+    monkeypatch.setattr(EvaluationSession, "evaluate", second_is_a_pack)
+    assert feeds(ONE, DOTS) == [ONE, DOTS]
+
+
+@pytest.mark.parametrize(
+    "sites, taken",
+    [(["DDL(GetComics)", "usenet.test"], [ONE, DOTS]), (["usenet.test", "DDL(GetComics)"], [ONE])],
+)
+def test_a_direct_download_does_not_replace_a_usenet_release(feeds, monkeypatch, sites, taken):
+    """When it fails, no other release is searched for at once."""
+    sent = []
+
+    def verification(matches, is_info):
+        sent.append(matches[0].candidate["title"])
+        is_info["foundc"]["status"] = True
+
+    monkeypatch.setattr(engine, "verification", verification)
+    feeds(ONE, DOTS, sites=sites)
+    assert sent == taken
