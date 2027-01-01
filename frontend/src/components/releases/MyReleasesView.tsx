@@ -15,11 +15,10 @@ import { RefreshCw, Search } from "lucide-react";
 import {
   useForceSearch,
   useBulkQueueIssues,
-  useBulkUnqueueIssues,
   describeBulkResult,
   type BulkIssueResult,
 } from "@/hooks/useQueue";
-import { useRetrySearchRun } from "@/hooks/useSeries";
+import { useBulkSetIssueStatus, useRetrySearchRun } from "@/hooks/useSeries";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import FilterField from "@/components/ui/FilterField";
@@ -139,7 +138,7 @@ export default function MyReleasesView({
   const retrySearchMutation = useRetrySearchRun();
   const [forceRunId, setForceRunId] = useState<string | null>(null);
   const bulkQueueMutation = useBulkQueueIssues();
-  const bulkUnqueueMutation = useBulkUnqueueIssues();
+  const bulkSetStatus = useBulkSetIssueStatus();
   const { addToast } = useToast();
   const confirm = useConfirm();
   const { startReview, reviewSheetProps } = useInteractiveReview();
@@ -238,14 +237,13 @@ export default function MyReleasesView({
    * so a press right after a key press never touches a row being filtered out.
    */
   const actOnSelection = async (
-    mutation: ReturnType<typeof useBulkQueueIssues>,
+    run: (ids: string[]) => Promise<BulkIssueResult>,
     action: "queue" | "skip",
   ) => {
     const ids = selectedRows
       .filter((issue) => matchesText(issue, boxText.current))
       .map((issue) => issue.IssueID);
-    if (ids.length > 0)
-      reportBulkResult(await mutation.mutateAsync(ids), action);
+    if (ids.length > 0) reportBulkResult(await run(ids), action);
   };
 
   const reportBulkResult = (
@@ -254,12 +252,14 @@ export default function MyReleasesView({
   ) => {
     const { type, message, keep } = describeBulkResult(result, action);
     addToast({ type, message });
-    table.setRowSelection(Object.fromEntries(keep.map((id) => [id, true])));
+    table.setRowSelection(
+      Object.fromEntries(keep.map((id) => [id.replace(/^issue:/, ""), true])),
+    );
   };
 
   const handleBulkQueue = async () => {
     try {
-      await actOnSelection(bulkQueueMutation, "queue");
+      await actOnSelection(bulkQueueMutation.mutateAsync, "queue");
     } catch (err) {
       addToast({
         type: "error",
@@ -270,7 +270,16 @@ export default function MyReleasesView({
 
   const handleBulkUnqueue = async () => {
     try {
-      await actOnSelection(bulkUnqueueMutation, "skip");
+      await actOnSelection(
+        (ids) =>
+          bulkSetStatus.mutateAsync({
+            // A release the library has no issue for yet has no id. As text it
+            // fails alone and the rest of the request still lands.
+            targets: ids.map((id) => ({ issueId: String(id || null) })),
+            status: "Skipped",
+          }),
+        "skip",
+      );
     } catch (err) {
       addToast({
         type: "error",
@@ -529,7 +538,7 @@ export default function MyReleasesView({
         onMarkWanted={handleBulkQueue}
         onSkip={handleBulkUnqueue}
         onClear={clearSelection}
-        isLoading={bulkQueueMutation.isPending || bulkUnqueueMutation.isPending}
+        isLoading={bulkQueueMutation.isPending || bulkSetStatus.isPending}
       />
       <ReleaseReviewSheet {...reviewSheetProps} />
     </div>
