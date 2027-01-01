@@ -19,6 +19,8 @@ import os
 import shutil
 import struct
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import pytest
@@ -360,7 +362,7 @@ class TestFallbacks:
         failure = OSError("move failed")
         with (
             patch("comicarr.app.common.placement.shutil.move", side_effect=failure),
-            patch("comicarr.app.common.placement.shutil.copy") as copy,
+            patch("comicarr.app.common.placement._copy") as copy,
             pytest.raises(PlacementError) as caught,
         ):
             place(source, destination, Purpose.SERIES, on_existing=policy, config=FakeConfig(file_opts="softlink"))
@@ -688,6 +690,211 @@ class TestRefuse:
                 on_existing=OnExisting.REFUSE,
                 config=FakeConfig(file_opts="hardlink"),
             )
+
+
+def _refuse(code):
+    def call(*_args, **_kwargs):
+        raise OSError(code, os.strerror(code))
+
+    return call
+
+
+class TestSharesWithoutLinksOrModes:
+    """An import on exFAT, or on a share of another user, puts the whole file there and replaces nothing."""
+
+    @pytest.fixture(params=("no-replace", "check"))
+    def no_links(self, request, monkeypatch):
+        """A disk without hard links, with and without a rename that refuses a taken name."""
+        monkeypatch.setattr(placement.os, "link", _refuse(errno.EPERM))
+        if request.param == "check":
+            monkeypatch.setattr(placement, "_renamed_if_free", lambda *_: False)
+
+    @pytest.fixture
+    def other_disk(self, monkeypatch):
+        """The import folder is on another disk than the library, which refuses modes and times."""
+        real_link = os.link
+
+        def link(src, dst):
+            if os.path.dirname(src) != os.path.dirname(dst):
+                _cross_device()
+            real_link(src, dst)
+
+        monkeypatch.setattr(placement.os, "link", link)
+        monkeypatch.setattr(placement.os, "utime", _refuse(errno.EPERM))
+        monkeypatch.setattr(placement.os, "chmod", _refuse(errno.EPERM))
+        monkeypatch.setattr(placement, "_cloned", lambda *_: False)
+
+    def _import(self, paths, mode):
+        config = FakeConfig(imp_file_opts=mode)
+        return place(*paths, Purpose.IMPORT, on_existing=OnExisting.REFUSE, config=config)
+
+    @pytest.mark.parametrize("mode", ("move", "copy"))
+    def test_an_import_reaches_a_disk_without_hard_links(self, paths, no_links, mode):
+        source, destination = paths
+
+        result = self._import(paths, mode)
+
+        assert open(destination, "rb").read() == b"payload"
+        assert result.source_survived is os.path.exists(source) is (mode == "copy")
+        assert os.listdir(os.path.dirname(destination)) == [os.path.basename(destination)]
+
+    @pytest.mark.parametrize("mode", ("move", "copy"))
+    def test_a_taken_name_is_refused_without_hard_links_too(self, paths, no_links, mode):
+        source, destination = paths
+        with open(destination, "wb") as handle:
+            handle.write(b"mine")
+
+        with pytest.raises(PlacementError, match="exists"):
+            self._import(paths, mode)
+
+        assert open(source, "rb").read() == b"payload"
+        assert open(destination, "rb").read() == b"mine"
+        assert os.listdir(os.path.dirname(destination)) == [os.path.basename(destination)]
+
+    @pytest.mark.skipif(sys.platform != "linux", reason="only Linux is asked for such a rename")
+    def test_a_name_taken_at_the_last_moment_is_refused_by_the_rename_itself(self, paths, monkeypatch):
+        source, destination = paths
+        with open(destination, "wb") as handle:
+            handle.write(b"mine")
+        monkeypatch.setattr(placement.os, "link", _refuse(errno.EPERM))
+        monkeypatch.setattr(placement.os, "lstat", _refuse(errno.ENOENT))
+
+        with pytest.raises(FileExistsError):
+            placement.publish_new(source, destination)
+
+        assert open(destination, "rb").read() == b"mine"
+
+    def test_a_folder_is_not_taken_for_a_file_on_a_disk_without_hard_links(self, tmp_path):
+        (tmp_path / "folder").mkdir()
+
+        with pytest.raises(OSError):
+            placement.publish_new(str(tmp_path / "folder"), str(tmp_path / "Saga 001.cbz"))
+
+        assert os.listdir(tmp_path) == ["folder"]
+
+    def test_two_jobs_that_want_one_name_lose_no_file(self, paths, monkeypatch):
+        source, destination = paths
+        other = source + ".other"
+        with open(other, "wb") as handle:
+            handle.write(b"other")
+        real_lstat = os.lstat
+
+        def slow_lstat(path):
+            try:
+                return real_lstat(path)
+            finally:
+                if path == destination:
+                    time.sleep(0.05)
+
+        monkeypatch.setattr(placement.os, "link", _refuse(errno.EPERM))
+        monkeypatch.setattr(placement, "_renamed_if_free", lambda *_: False)
+        monkeypatch.setattr(placement.os, "lstat", slow_lstat)
+
+        with ThreadPoolExecutor(2) as jobs:
+            errors = [
+                job.exception() for job in [jobs.submit(placement.publish_new, p, destination) for p in (source, other)]
+            ]
+
+        assert sorted(type(error) for error in errors if error) == [FileExistsError]
+        assert os.path.exists(destination)
+        assert os.path.exists(source) != os.path.exists(other)
+
+    def test_a_name_that_cannot_be_checked_is_not_taken(self, paths, monkeypatch):
+        source, destination = paths
+        with open(destination, "wb") as handle:
+            handle.write(b"mine")
+        monkeypatch.setattr(placement.os, "link", _refuse(errno.EIO))
+        monkeypatch.setattr(placement.os, "lstat", _refuse(errno.EIO))
+        monkeypatch.setattr(placement, "_renamed_if_free", lambda *_: False)
+
+        with pytest.raises(OSError):
+            placement.publish_new(source, destination)
+
+        assert open(source, "rb").read() == b"payload"
+        assert open(destination, "rb").read() == b"mine"
+
+    @pytest.mark.parametrize("mode", ("move", "copy", "hardlink"))
+    def test_an_import_from_another_disk_reaches_a_share_that_refuses_modes_and_times(self, paths, other_disk, mode):
+        source, destination = paths
+        as_a_new_file = os.stat(source).st_mode
+
+        result = self._import(paths, mode)
+
+        assert open(destination, "rb").read() == b"payload"
+        assert result.source_survived is os.path.exists(source) is (mode != "move")
+        # A share may keep the first mode of a file, so that must not be the one of a private file.
+        assert os.stat(destination).st_mode == as_a_new_file
+        assert os.listdir(os.path.dirname(destination)) == [os.path.basename(destination)]
+
+    @pytest.mark.parametrize("mode", ("move", "copy"))
+    @pytest.mark.parametrize("fault", ("disk full", "a short copy"))
+    def test_an_incomplete_copy_fails_there_and_leaves_the_original(self, paths, other_disk, monkeypatch, mode, fault):
+        source, destination = paths
+
+        def short(_src, dst, **_):
+            with open(dst, "wb") as handle:
+                handle.write(b"pay")
+            if fault == "disk full":
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(placement.shutil, "copyfile", short)
+
+        with pytest.raises(OSError):
+            self._import(paths, mode)
+
+        assert open(source, "rb").read() == b"payload"
+        assert os.listdir(os.path.dirname(destination)) == []
+
+    @pytest.mark.parametrize("mode", ("move", "copy"))
+    @pytest.mark.parametrize("code", (errno.EOPNOTSUPP, errno.ENOSYS, errno.EINVAL))
+    def test_a_share_that_does_not_know_modes_or_times_gets_the_file(self, paths, other_disk, monkeypatch, mode, code):
+        source, destination = paths
+        monkeypatch.setattr(placement.os, "utime", _refuse(code))
+        monkeypatch.setattr(placement.os, "chmod", _refuse(code))
+
+        self._import(paths, mode)
+
+        assert open(destination, "rb").read() == b"payload"
+        assert os.path.exists(source) is (mode == "copy")
+
+    @pytest.mark.parametrize("mode", ("move", "copy"))
+    @pytest.mark.parametrize("code", (errno.ESTALE, errno.EIO))
+    def test_a_share_that_drops_out_while_modes_are_set_fails_the_import(
+        self, paths, other_disk, monkeypatch, mode, code
+    ):
+        source, destination = paths
+        monkeypatch.setattr(placement.os, "utime", _refuse(code))
+
+        with pytest.raises(OSError):
+            self._import(paths, mode)
+
+        assert open(source, "rb").read() == b"payload"
+        assert os.listdir(os.path.dirname(destination)) == []
+
+    def test_an_undone_import_returns_the_file_without_hard_links(self, paths, no_links):
+        source, destination = paths
+        self._import(paths, "move")
+
+        placement.restore_moved_file(destination, source)
+
+        assert open(source, "rb").read() == b"payload"
+        assert os.listdir(os.path.dirname(destination)) == []
+
+    def test_a_source_that_stays_undoes_the_import_without_hard_links(self, paths, monkeypatch):
+        """The copy has lost its first name by then, so it is known by its state after the rename."""
+        source, destination = paths
+        real_unlink = os.unlink
+        errors = iter((errno.EXDEV, errno.EPERM))
+        monkeypatch.setattr(placement.os, "link", lambda *_: _refuse(next(errors))())
+        monkeypatch.setattr(
+            placement.os, "unlink", lambda path: _refuse(errno.EROFS)() if path == source else real_unlink(path)
+        )
+
+        with pytest.raises(PlacementError, match="consume"):
+            self._import(paths, "move")
+
+        assert open(source, "rb").read() == b"payload"
+        assert os.listdir(os.path.dirname(destination)) == []
 
 
 # ---------------------------------------------------------------------------

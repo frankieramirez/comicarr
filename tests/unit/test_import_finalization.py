@@ -1141,6 +1141,20 @@ class TestWriteMetadataOnImport:
         assert destination.read_bytes() == b"tagged"
         assert events == ["rescan", "commit", "tag"]
 
+    def test_tags_reach_a_share_that_refuses_modes(self, tmp_path):
+        cache = tmp_path / "cache"
+        cache.mkdir()
+        tagged = cache / "issue 1.cbz"
+        tagged.write_bytes(b"tagged")
+
+        with patch.object(placement.os, "chmod", side_effect=PermissionError(errno.EPERM, "refused")):
+            _result, _cmtag, _mark, _events, _source, destination = self._finalize(
+                tmp_path, metadata=True, enable_meta=True, cmtag_return=str(tagged)
+            )
+
+        assert destination.read_bytes() == b"tagged"
+        assert os.listdir(destination.parent) == [destination.name]
+
     def test_imp_metadata_on_without_enable_meta_or_cbr2cbz_skips_tagging(self, tmp_path):
         _result, mock_cmtag, mark_imported, _events, _source, destination = self._finalize(
             tmp_path, metadata=True, enable_meta=False, cbr2cbz_only=False, cmtag_return="unused"

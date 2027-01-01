@@ -17,6 +17,8 @@
 
 """Generic title words in fuzzy matching (#1068, #1102)."""
 
+import unicodedata
+
 import pytest
 
 from comicarr.app.imports.scanutil import name_similarity, normalize_title, normalized_similarity
@@ -60,3 +62,9 @@ def test_floor_keeps_reachable_scores_exact(name1, name2):
     assert normalized_similarity(*titles, floor=score) == score
     above = score + 0.01
     assert normalized_similarity(*titles, floor=above) < above
+
+
+@pytest.mark.parametrize("title", ("Pokémon Adventures", "Astérix", "ガンダム"))
+def test_a_title_from_a_mac_is_the_same_title(title):
+    """A Mac can store an accent as a character of its own."""
+    assert normalize_title(unicodedata.normalize("NFD", title)) == normalize_title(title)
