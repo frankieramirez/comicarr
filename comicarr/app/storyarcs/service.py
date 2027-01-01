@@ -655,15 +655,12 @@ def _add_story_arc(
                 logger.warn(module + " Unable to retrieve issue details at this time. Something is probably wrong.")
                 return
 
-    if not os.path.isdir(os.path.join(runtime.current().config.CACHE_DIR, "storyarcs")):
-        checkdirectory = filechecker.validateAndCreateDirectory(
-            os.path.join(runtime.current().config.CACHE_DIR, "storyarcs"), True
-        )
+    arc_folder = os.path.join(runtime.current().config.CACHE_DIR, "storyarcs")
+    if not os.path.isdir(arc_folder):
+        checkdirectory = filechecker.validateAndCreateDirectory(arc_folder, True)
         if not checkdirectory:
             logger.warn("Error trying to validate/create cache storyarc directory. Aborting this process at this time.")
             return
-
-    coverfile = os.path.join(runtime.current().config.CACHE_DIR, "storyarcs", str(cvarcid) + "-banner.jpg")
 
     if runtime.current().config.CVAPI_RATE is None or runtime.current().config.CVAPI_RATE < 2:
         time.sleep(2)
@@ -695,7 +692,7 @@ def _add_story_arc(
                     % (imageurl, r.status_code)
                 )
             else:
-                metadata_service.save_image(r, coverfile)
+                metadata_service.save_image(r, arc_folder, str(cvarcid) + "-banner.jpg")
         except Exception:
             logger.warn("Unable to download image from CV URL link - possibly no arc picture is present: %s" % imageurl)
 

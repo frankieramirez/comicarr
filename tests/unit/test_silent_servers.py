@@ -168,3 +168,15 @@ def test_a_slow_link_and_a_slow_utorrent_still_get_the_torrent(monkeypatch, tmp_
 
 
 _LOGGED_IN = {"utorrent_url": "http://u.example/gui/", "auth": None, "token": "t", "cookies": {}}
+
+
+@pytest.mark.parametrize("name", ["../out.jpg", "a/../../out.jpg", "/out.jpg", ""])
+def test_an_image_is_only_stored_inside_its_folder(tmp_path, name):
+    folder = tmp_path / "cache"
+    folder.mkdir()
+    answer = SimpleNamespace(iter_content=lambda **_kwargs: iter([GOOD]))
+
+    with pytest.raises(ValueError):
+        metadata_service.save_image(answer, str(folder), name)
+
+    assert [path.name for path in tmp_path.rglob("*")] == ["cache"]

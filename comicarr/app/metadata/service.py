@@ -919,11 +919,16 @@ def IssueDetails(filelocation, IssueID=None, justinfo=False, comicname=None):
     }
 
 
-def save_image(response, path):
-    """Write the image in ``response`` to ``path`` and return its size.
+def save_image(response, folder, name):
+    """Write the image in ``response`` to ``name`` in ``folder`` and return its size.
 
-    Raises, and leaves ``path`` as it was, when not all of it comes or it is no image.
+    Raises, and leaves a stored image as it was, when not all of it comes, when it is
+    no image, or when ``name`` leads out of the folder: ids in it come from callers.
     """
+    root = os.path.join(os.path.abspath(folder), "")
+    path = os.path.normpath(os.path.join(root, name))
+    if not path.startswith(root):
+        raise ValueError("Invalid image name: %r" % (name,))
     part = "%s.%s.part" % (path, uuid.uuid4().hex)
     try:
         with open(part, "wb") as f:
@@ -952,9 +957,10 @@ def getImage(comicid, url, issueid=None, thumbnail_path=None, apicall=False, wai
                         "Could not create cache dir. Check permissions of cache dir: %s"
                         % runtime.current().config.CACHE_DIR
                     )
-        coverfile = os.path.join(runtime.current().config.CACHE_DIR, str(comicid) + ".jpg")
+        image_place = (runtime.current().config.CACHE_DIR, str(comicid) + ".jpg")
     else:
-        coverfile = thumbnail_path
+        image_place = os.path.split(thumbnail_path)
+    coverfile = os.path.join(*image_place)
 
     if wait is not None:
         wait()
@@ -974,7 +980,7 @@ def getImage(comicid, url, issueid=None, thumbnail_path=None, apicall=False, wai
             headers=runtime.current().cv_headers,
             timeout=30,
         )
-        coversize = save_image(r, coverfile) if r.status_code == 200 else 0
+        coversize = save_image(r, *image_place) if r.status_code == 200 else 0
     except UnidentifiedImageError:
         logger.warn("No image retrieved - trying alternate image file.")
         return {"coversize": 0, "status": "retry"}
