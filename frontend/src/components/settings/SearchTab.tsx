@@ -107,11 +107,11 @@ function SearchProviderSettings({
   onDirtyChange?: (dirty: boolean) => void;
   torrentSearchOff: ReactNode;
 }) {
-  const providerQuery = useProviderConfig();
   const [newznabDirty, setNewznabDirty] = useState(false);
   const [torznabDirty, setTorznabDirty] = useState(false);
   const [orderDirty, setOrderDirty] = useState(false);
   const dirty = newznabDirty || torznabDirty || orderDirty;
+  const providerQuery = useProviderConfig(newznabDirty || torznabDirty);
 
   useEffect(() => {
     onDirtyChange?.(dirty);

@@ -521,7 +521,6 @@ describe("settings configuration", () => {
     await waitFor(() => expect(saved).not.toBeNull());
     expect(saved).toMatchObject({
       type: "newznab",
-      enabled: true,
       providers: [
         expect.objectContaining({
           id: 101,
@@ -531,6 +530,56 @@ describe("settings configuration", () => {
         }),
       ],
     });
+  });
+
+  it("shows the indexers that Prowlarr added and says which ones it showed", async () => {
+    const indexer = (id: number, name: string) => ({
+      id,
+      name,
+      host: `https://indexer.test/${id}/api`,
+      verify: true,
+      categories: "7030",
+      enabled: true,
+      api_key_set: true,
+    });
+    const providers = [indexer(1, "Own")];
+    let saved: Record<string, unknown> | null = null;
+    server.use(
+      http.get("/api/config/providers", () =>
+        HttpResponse.json({
+          newznab: { enabled: true, providers },
+          torznab: { enabled: false, providers: [] },
+        }),
+      ),
+      http.put("/api/config/providers", async ({ request }) => {
+        saved = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    const user = userEvent.setup();
+    render(createElement(SettingsPage), {
+      route: "/settings?section=search",
+      useMemoryRouter: true,
+    });
+    const own = await screen.findByLabelText("Indexer name");
+
+    providers.push(indexer(2, "Ix (Prowlarr)"));
+    await user.click(screen.getAllByRole("button", { name: "General" })[0]);
+    await waitFor(() => expect(own.isConnected).toBe(false));
+    await user.click(
+      screen.getAllByRole("button", { name: "Indexers and search" })[0],
+    );
+    expect(await screen.findByDisplayValue("Ix (Prowlarr)")).toBeTruthy();
+
+    // A list with edits is not read again, so the third one is not on screen.
+    await user.type(screen.getByDisplayValue("Own"), "!");
+    providers.push(indexer(3, "Late (Prowlarr)"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    await user.click(screen.getByRole("button", { name: "Save indexers" }));
+    await waitFor(() => expect(saved).not.toBeNull());
+    expect(saved).toMatchObject({ type: "newznab", shown_ids: [1, 2] });
+    expect(saved).not.toHaveProperty("enabled");
+    expect(await screen.findByDisplayValue("Late (Prowlarr)")).toBeTruthy();
   });
 
   it("keeps saved and newly added indexer field IDs unique", async () => {
@@ -752,7 +801,6 @@ describe("settings configuration", () => {
     await waitFor(() => expect(saved).not.toBeNull());
     expect(saved).toMatchObject({
       type: "torznab",
-      enabled: true,
       providers: [
         expect.objectContaining({
           id: 202,

@@ -29,6 +29,7 @@ from comicarr.app.indexer_sync import service
 from comicarr.app.indexer_sync.router import router
 from comicarr.app.search.provider_config import providers_from_config
 from comicarr.app.search.providers import effective_provider_plan
+from comicarr.app.system import service as system_service
 
 API_KEY = "a" * 32
 PROWLARR_KEY = "prowlarr-own-key"
@@ -316,3 +317,67 @@ def test_a_synced_indexer_is_written_to_config_ini_with_its_key_encrypted(client
 
     assert "NZBgeek (Prowlarr)" in stored
     assert PROWLARR_KEY not in stored
+
+
+class TestSettingsPageLeftOpen:
+    """The Settings page saves the list it showed, and Prowlarr can have synced meanwhile."""
+
+    def save(self, client, config, **changes):
+        """What the page sends after it was opened with ``self.shown`` and edited."""
+        ctx = AppContext(config=config, jwt_secret_key=b"x" * 32, jwt_generation=0)
+        rows = [{**row, "api_key": ""} for row in self.shown["providers"]]
+        body = {"type": "newznab", "providers": rows, "shown_ids": [row["id"] for row in rows], **changes}
+        return system_service.update_providers(ctx, body)
+
+    def open_page(self, config):
+        ctx = AppContext(config=config, jwt_secret_key=b"x" * 32, jwt_generation=0)
+        self.shown = system_service.get_provider_config(ctx)["newznab"]
+
+    def keys(self, config):
+        return {record.name: record.api_key for record in providers_from_config(config, "newznab")}
+
+    def test_indexers_that_prowlarr_added_meanwhile_stay(self, client, config):
+        config.EXTRA_NEWZNABS = [("Own", "https://own.test", True, "own-key", "1#7030", True, 2)]
+        self.open_page(config)
+        call(client, "addProvider", **prowlarr_indexer(1, "A"))
+        call(client, "addProvider", **prowlarr_indexer(2, "B"))
+        rows = [{**self.shown["providers"][0], "api_key": "", "categories": "7000"}]
+        assert self.save(client, config, providers=rows)["success"]
+        assert self.keys(config) == {"Own": "own-key", "A (Prowlarr)": PROWLARR_KEY, "B (Prowlarr)": PROWLARR_KEY}
+        assert providers_from_config(config, "newznab")[0].categories == ("7000",)
+        assert config.NEWZNAB is True
+
+    def test_an_empty_page_does_not_empty_the_list(self, client, config):
+        self.open_page(config)
+        call(client, "addProvider", **prowlarr_indexer(1, "A"))
+        assert self.save(client, config, enabled=True)["success"]
+        assert self.keys(config) == {"A (Prowlarr)": PROWLARR_KEY}
+
+    def test_what_the_page_removes_is_removed(self, client, config):
+        call(client, "addProvider", **prowlarr_indexer(1, "A"))
+        self.open_page(config)
+        call(client, "addProvider", **prowlarr_indexer(2, "B"))
+        assert self.save(client, config, providers=[])["success"]
+        assert self.keys(config) == {"B (Prowlarr)": PROWLARR_KEY}
+
+    def test_an_indexer_that_prowlarr_removed_does_not_come_back_without_its_key(self, client, config):
+        call(client, "addProvider", **prowlarr_indexer(1, "A"))
+        call(client, "addProvider", **prowlarr_indexer(2, "B"))
+        self.open_page(config)
+        call(client, "delProvider", providertype="newznab", name="A (Prowlarr)")
+        assert self.save(client, config)["success"]
+        assert self.keys(config) == {"B (Prowlarr)": PROWLARR_KEY}
+
+    def test_the_same_indexer_typed_by_hand_is_saved_once(self, client, config):
+        self.open_page(config)
+        params = prowlarr_indexer(1, "A")
+        call(client, "addProvider", **params)
+        row = {"name": params["name"], "host": params["host"], "verify": False, "api_key": "typed", "enabled": True}
+        assert self.save(client, config, providers=[{**row, "categories": "7030"}])["success"]
+        assert self.keys(config) == {"A (Prowlarr)": "typed"}
+
+    def test_a_list_without_the_shown_ids_is_saved_as_it_is(self, client, config):
+        call(client, "addProvider", **prowlarr_indexer(1, "A"))
+        ctx = AppContext(config=config, jwt_secret_key=b"x" * 32, jwt_generation=0)
+        assert system_service.update_providers(ctx, {"type": "newznab", "providers": []})["success"]
+        assert self.keys(config) == {}

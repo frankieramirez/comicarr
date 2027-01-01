@@ -247,8 +247,9 @@ export function SearchProviderEditor({
     try {
       await updateProviders.mutateAsync({
         type: kind,
-        enabled,
+        enabled: enabled === initial.enabled ? undefined : enabled,
         providers: payload,
+        shownIds: initial.providers.flatMap(({ id }) => id ?? []),
       });
       addToast({ type: "success", message: copy.saved });
     } catch (error) {
