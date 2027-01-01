@@ -14,6 +14,7 @@ cover what ``qbittorrent-api`` actually sends and how the adapter reads it.
 """
 
 import json
+import logging
 import threading
 from base64 import b32encode
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -167,6 +168,21 @@ def test_204_login_lets_grab_reach_torrents_add(webui, config, monkeypatch):
     assert info["hash"] == HASH
     assert info["label"] == "comics"
     assert info["name"] == "Absolute Wonder Woman 001.cbz"
+
+
+def test_a_new_torrent_is_added_without_an_error_in_the_log(webui, config, monkeypatch, caplog):
+    _, host = webui()
+    monkeypatch.setattr(qbittorrent.time, "sleep", lambda _seconds: None)
+    adapter = qbittorrent.TorrentClient()
+    adapter.connect(host, "user", "secret")
+
+    with caplog.at_level(logging.WARNING, logger="comicarr"):
+        assert adapter.load_torrent(MAGNET)["status"] is True
+        assert caplog.messages == []
+        adapter.client = MagicMock()
+        adapter.client.torrents_properties.side_effect = qbittorrentapi.APIConnectionError("refused")
+        assert adapter.get_torrent(HASH) is False
+    assert [r.levelname for r in caplog.records] == ["ERROR"]
 
 
 def test_204_login_passes_connection_test(webui):
