@@ -140,6 +140,16 @@ def _accepted_nzo_id(sendresponse):
     return str(sendresponse.get("nzo_id") or "").strip()
 
 
+def _status_in_queue(response, nzo_id):
+    """The status of ``nzo_id`` in an answer of SABnzbd's queue, or None when it is not listed."""
+    queue = response.get("queue") if isinstance(response, dict) else None
+    slots = queue.get("slots") if isinstance(queue, dict) else None
+    for slot in slots or ():
+        if isinstance(slot, dict) and slot.get("nzo_id") == nzo_id:
+            return slot.get("status") or "Queued"
+    return None
+
+
 def _file_not_found(expected_file):
     """A completed job whose file Comicarr cannot see, with the folder it expected."""
     folder = os.path.dirname(str(expected_file)) if expected_file else None
@@ -318,7 +328,7 @@ class SABnzbd(object):
         return False
 
     def processor(self):
-        self.params["nzo_id"]
+        nzo_id = self.params["nzo_id"]
         try:
             logger.fdebug("sending now to %s" % self.sab_url)
             tmp_apikey = self.params["queue"].pop("apikey")
@@ -393,8 +403,18 @@ class SABnzbd(object):
             except Exception as e:
                 logger.warn("error: %s" % e)
 
+            waiting = _status_in_queue(queueresponse, nzo_id)
+            if waiting is not None:
+                # Paused, checked before the download, held back, or fetching repair
+                # files. A job that is in the queue is not in the history, which
+                # would call it removed.
+                return {"status": "unhandled status of: %s" % waiting, "failed": False}
             logger.info("File has now downloaded!")
-            return self.historycheck(self.params, ignore_category=True)
+            answer = self.historycheck(self.params, ignore_category=True)
+            if answer["status"] == "nzb removed" and self.queuecheck(nzo_id, ignore_category=True):
+                # A repair sent it back to the queue while the history was read.
+                return {"status": "unhandled status of: Fetching", "failed": False}
+            return answer
 
     def historycheck(self, nzbinfo, roundtwo=False, extract_counter=1, ignore_category=False, keep_history=False):
         """Look up one job in SABnzbd history and return its completion status.
