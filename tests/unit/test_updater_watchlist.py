@@ -28,6 +28,7 @@ from comicarr.app.core.db import get_engine, shutdown_engine
 from comicarr.app.core.tables import annuals, comics, issues, jobhistory, metadata
 from comicarr.app.metadata import cv
 from comicarr.app.series import add, add_workers, folder_rescan, watchlist_refresh
+from comicarr.app.series import queries as series_queries
 
 
 class _LeaseContext:
@@ -644,3 +645,16 @@ def test_db_updater_refreshes_a_series_that_an_earlier_version_left_on_loading(u
     _, queued = updater.run(NOW, (1, [(5, "2026-09-21 07:00:00")]))
 
     assert queued == [7002]
+
+
+def test_db_updater_does_not_start_a_running_refresh_a_second_time(updater):
+    with updater.engine.begin() as conn:
+        conn.execute(comics.update().where(comics.c.ComicID == "7002").values(Status="Loading"))
+
+    series_queries.status_before_loading("7002", "Active")
+    try:
+        _, queued = updater.run(NOW, (1, [(5, "2026-09-21 07:00:00")]))
+    finally:
+        series_queries.end_loading("7002")
+
+    assert queued == []

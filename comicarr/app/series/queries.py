@@ -557,7 +557,10 @@ def loading_ends():
         left, _here.series = _here.series, outer
         for comic_id, new in left.items():
             if new:
-                db.upsert("comics", {"ComicName": FAILED_ADD_NAME % comic_id}, {"ComicID": comic_id})
+                # Not when it was deleted meanwhile, or when another add of it got to the end.
+                unfinished = t_comics.c.LastUpdated.is_(None) & (t_comics.c.ComicID == comic_id)
+                with db.get_engine().begin() as conn:
+                    conn.execute(update(t_comics).where(unfinished).values(ComicName=FAILED_ADD_NAME % comic_id))
             end_loading(comic_id)
 
 
@@ -590,6 +593,11 @@ def begin_loading(comic_id, stored, values=None):
 def is_refreshing(comic_id, stored):
     """Whether an add or refresh of the series runs. ``stored`` is its status now."""
     return stored == "Loading" or str(comic_id) in _paused_refreshes
+
+
+def is_left_on_loading(comic_id, stored):
+    """Whether a series says Loading, its status now, although no refresh of it runs: Comicarr stopped during one."""
+    return stored == "Loading" and str(comic_id) not in _before_loading
 
 
 def end_loading(comic_id):

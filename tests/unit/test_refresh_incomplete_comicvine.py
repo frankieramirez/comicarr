@@ -705,6 +705,31 @@ def _forget_series(library):
     library.config.DESTINATION_DIR = library.config.CACHE_DIR
 
 
+@pytest.mark.parametrize("meanwhile", ["deleted", "added"])
+def test_an_add_that_fails_leaves_a_series_alone_that_was_deleted_or_added_meanwhile(library, monkeypatch, meanwhile):
+    _forget_series(library)
+    get_image = metadata_service.getImage
+
+    def cut_off(*_args, **_kwargs):
+        monkeypatch.setattr(metadata_service, "getImage", get_image)
+        if meanwhile == "deleted":
+            with library.engine.begin() as conn:
+                conn.execute(comics.delete())
+        else:
+            other = threading.Thread(target=comic_add.add_comic, args=(SERIES,))
+            other.start()
+            other.join()
+        raise ConnectionError("cut off")
+
+    monkeypatch.setattr(metadata_service, "getImage", cut_off)
+    with pytest.raises(ConnectionError):
+        comic_add.add_comic(SERIES)
+
+    with library.engine.connect() as conn:
+        names = conn.execute(select(comics.c.ComicName, comics.c.Status)).all()
+    assert names == ([] if meanwhile == "deleted" else [("Harbor Lights", "Active")])
+
+
 def _adds_narrated(library):
     return [
         ("add", *call.args[:1]) if call.args[0] in ("started", "failed") else call.args[:2]

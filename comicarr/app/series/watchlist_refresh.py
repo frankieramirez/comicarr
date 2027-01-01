@@ -1108,7 +1108,8 @@ def run_scheduled_refresh(calledfrom=None, sched=False):
                     "lastupdated": time.mktime(tm.timetuple()),  # stored in local time
                     "total": row["Total"],
                 }
-                if row["Status"] == "Loading" or str(row["ComicID"]) in failed_before:
+                left = series_queries.is_left_on_loading(row["ComicID"], row["Status"])
+                if left or str(row["ComicID"]) in failed_before:
                     prev_failed_updates.append(
                         {"comicid": comicvine_id, "comicname": row["ComicName"], "seriesyear": row["ComicYear"]}
                     )
