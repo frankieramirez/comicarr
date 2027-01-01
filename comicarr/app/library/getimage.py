@@ -206,7 +206,11 @@ def extract_image(location, single=False, imquality=None, comicname=None, resize
 def retrieve_image(url):
     try:
         r = requests.get(
-            url, params=None, verify=runtime.current().config.CV_VERIFY, headers=runtime.current().cv_headers
+            url,
+            params=None,
+            verify=runtime.current().config.CV_VERIFY,
+            headers=runtime.current().cv_headers,
+            timeout=30,
         )
     except Exception as e:
         logger.warn("[ERROR: %s] Unable to download image from CV URL link: %s" % (e, url))

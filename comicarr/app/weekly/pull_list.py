@@ -1760,7 +1760,7 @@ def pull_the_file(newrl):
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/42.0.2311.135 Safari/537.36 Edge/12.246"
     }
     try:
-        r = requests.get(PULLURL, verify=True, headers=PULL_AGENT, stream=True)
+        r = requests.get(PULLURL, verify=True, headers=PULL_AGENT, stream=True, timeout=30)
     except requests.exceptions.RequestException as e:
         logger.warn(e)
         return False

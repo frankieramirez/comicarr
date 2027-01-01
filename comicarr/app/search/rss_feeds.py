@@ -58,6 +58,9 @@ from comicarr.app.series import service as series_service
 
 REDIRECT_STATUS_CODES = (301, 302, 303, 307, 308)
 
+# Longer than for a search: an indexer manager can have to get the file from a slow site first.
+TORRENT_TIMEOUT = 60
+
 # Stored releases are never removed, so a link that is gone would be asked for at every scan.
 # An indexer in trouble may say so of a link that works, hence the short first rest.
 _FIRST_REST_SECONDS = 60 * 60
@@ -973,7 +976,9 @@ def torsend2client(seriesname, issue, seriesyear, linkit, site, pubhash=None, co
             linkit = filepath = url
             logger.fdebug("[TORRENT] Grabbed magnet link: %s" % linkit)
         else:
-            r = scraper.get(url, verify=False, stream=True, headers=headers, allow_redirects=False)
+            r = scraper.get(
+                url, verify=False, stream=True, headers=headers, allow_redirects=False, timeout=TORRENT_TIMEOUT
+            )
             if r.status_code in REDIRECT_STATUS_CODES:
                 # requests' own reading of the header: a UTF-8 Location arrives latin-1 decoded.
                 redir_url = scraper.get_redirect_target(r)
@@ -994,7 +999,7 @@ def torsend2client(seriesname, issue, seriesyear, linkit, site, pubhash=None, co
                     # indexer manager in front of an indexer proxy), which requests cannot open; the
                     # adapter ends the chain there and hands the link back as the response's URL.
                     scraper.mount("magnet:", _MagnetLinkAdapter())
-                    r = scraper.get(redir_url, stream=True)
+                    r = scraper.get(redir_url, stream=True, timeout=TORRENT_TIMEOUT)
                     if r.url.startswith("magnet:"):
                         logger.info("[TORRENT] Got a magnet url from redirect.")
                         linkit = filepath = r.url
