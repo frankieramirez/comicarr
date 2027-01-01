@@ -251,13 +251,15 @@ describe("ReleasesPage", () => {
     const row = await screen.findByTestId("weekly-release-row");
     expect(row.className).toMatch(/grid-cols-\[minmax\(0,1fr\)_auto_auto\]/);
     expect(row.className).toMatch(
-      /md:grid-cols-\[minmax\(0,1fr\)_110px_160px_110px_120px\]/,
+      /@3xl:grid-cols-\[minmax\(0,1fr\)_110px_160px_110px_120px\]/,
     );
-    expect(row.querySelectorAll(".max-md\\:hidden").length).toBeGreaterThan(0);
+    expect(row.querySelectorAll(".\\@max-3xl\\:hidden").length).toBeGreaterThan(
+      0,
+    );
     const phoneId = screen.getByTestId("phone-row-id");
     expect(phoneId.textContent).toContain("#19");
     expect(phoneId.className).toMatch(/hidden/);
-    expect(phoneId.className).toMatch(/max-md:inline/);
+    expect(phoneId.className).toMatch(/@max-3xl:inline/);
   });
 
   it.each([
