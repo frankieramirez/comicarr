@@ -83,3 +83,8 @@ def generate_id(nzbprov, link, comicname, guid=None):
     if nzbid is missing:
         raise UnboundLocalError("cannot access local variable 'nzbid' where it is not associated with a value")
     return nzbid
+
+
+def is_plain_number(guid):
+    """Whether a GUID only counts a release, as the one some indexer managers make, new in each answer."""
+    return re.fullmatch(r"-?[0-9]+", str(guid or "").strip()) is not None

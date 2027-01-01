@@ -32,6 +32,7 @@ from comicarr.app.common.redaction import redact_sensitive_text
 from comicarr.app.core import logger
 from comicarr.app.core.db import get_engine
 from comicarr.app.core.tables import interactive_search_candidates, interactive_search_sessions
+from comicarr.app.search._release_identity import is_plain_number
 
 SESSION_TTL_SECONDS = 10 * 60
 MAX_CANDIDATES = 200
@@ -100,6 +101,17 @@ def _release_digest(raw_identity, candidate):
     parts = [_stable_identity(raw_identity)]
     parts += [candidate.get(key) for key in ("title", "size_bytes", "published_at")]
     return None if any(part in (None, "") for part in parts) else _digest("\0".join(map(str, parts)))
+
+
+def lookalike_digest(raw_identity, candidate):
+    """What names a release whose GUID is a plain number, which some indexer managers make anew for each answer.
+
+    Its title and size, as the session keeps them. The date is left out, because such a feed changes it as well.
+    """
+    if not is_plain_number(raw_identity):
+        return None
+    title, size = _sanitize_public(candidate.get("title")), candidate.get("size_bytes")
+    return _digest("%s\0%s" % (title, size)) if title and size else None
 
 
 def _slot_digest(actor, browser_session, entity_type, entity_id):
@@ -175,6 +187,7 @@ def _candidate_reconstruction(evaluation, public):
         "provider_item_digest": provider_item_digest(raw_identity),
         "provider_item_stable_digest": provider_item_stable_digest(raw_identity),
         "release_digest": _release_digest(raw_identity, candidate),
+        "lookalike_digest": lookalike_digest(raw_identity, candidate),
         "match_kind": str(verdict.get("match_kind") or "none")[:32],
         "pack": bool(candidate.get("pack")),
     }
@@ -737,6 +750,17 @@ def _server_candidate(row, reconstruction):
         "public": _decode_object(row["public_json"], label="release candidate projection"),
         "reconstruction": reconstruction,
     }
+
+
+def other_candidates(engine, candidate):
+    """The server reconstruction of every other candidate of the same session."""
+    with engine.begin() as conn:
+        rows = conn.execute(
+            select(interactive_search_candidates.c.reconstruction_json)
+            .where(interactive_search_candidates.c.session_id == candidate["session_id"])
+            .where(interactive_search_candidates.c.candidate_id != candidate["candidate_id"])
+        ).all()
+    return [_decode_object(row[0], label="release candidate reconstruction") for row in rows]
 
 
 def finish_candidate_claim(engine, *, candidate, state, outcome, now=None):

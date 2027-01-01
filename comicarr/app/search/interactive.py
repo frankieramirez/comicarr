@@ -30,7 +30,7 @@ from comicarr.app.search import download_limits, progress, search_history
 from comicarr.app.search import engine as search
 from comicarr.app.search import routes as search_routes
 from comicarr.app.search import service as search_service
-from comicarr.app.search.evaluation import OBSERVED_LIMIT, EvaluationSession
+from comicarr.app.search.evaluation import OBSERVED_LIMIT, EvaluationSession, one_per_release
 from comicarr.app.search.evaluation_handoff import handoff_matches
 from comicarr.app.search.interactive_sessions import (
     InteractiveCandidateConflict,
@@ -39,6 +39,8 @@ from comicarr.app.search.interactive_sessions import (
     create_pending_session,
     evaluation_reconstruction,
     finish_candidate_claim,
+    lookalike_digest,
+    other_candidates,
     provider_item_digest,
     provider_item_stable_digest,
     read_session,
@@ -345,8 +347,27 @@ def _lists_searched_item(evaluation):
     return any(str(item["entity_id"]) == searched_id for item in evaluation.satisfies or [])
 
 
-def _merge_series_evaluation(collected, evaluation):
-    identity = _evaluation_identity(evaluation)
+def _known_identities(collected, evaluations):
+    """The identity to collect each evaluation of one search under: that of an earlier search, if it has one.
+
+    A release whose GUID is new in each answer is the one of an earlier search that looks alike. Each of
+    those stands for one release of this search only, so two that look alike in one search stay two.
+    """
+    identities = [_evaluation_identity(evaluation) for evaluation in evaluations]
+    taken = {identity for identity in identities if identity in collected}
+    kept = {known: evaluation_reconstruction(other) for known, other in collected.items()}
+    for place, evaluation in enumerate(evaluations):
+        if identities[place] not in kept:
+            current = evaluation_reconstruction(evaluation)
+            alike = (known for known, other in kept.items() if known not in taken and _same_lookalike(other, current))
+            identities[place] = next(alike, identities[place])
+            kept.setdefault(identities[place], current)
+        taken.add(identities[place])
+    return identities
+
+
+def _merge_series_evaluation(collected, evaluation, identity=None):
+    identity = identity or _evaluation_identity(evaluation)
     existing = collected.get(identity)
     if existing is None:
         collected[identity] = evaluation
@@ -358,7 +379,9 @@ def _merge_series_evaluation(collected, evaluation):
         collected[identity] = evaluation
     elif rank == existing_rank == 0:
         if not _lists_searched_item(existing) and _lists_searched_item(evaluation):
-            existing.reconstruction_hint = evaluation.reconstruction_hint
+            # The row stays the release that a person sees in it, also when one that looks alike joins it.
+            item_id = (existing.reconstruction_hint or {}).get("provider_item_id")
+            existing.reconstruction_hint = dict(evaluation.reconstruction_hint, provider_item_id=item_id)
         _union_satisfies(existing, evaluation)
 
 
@@ -479,7 +502,7 @@ def _ask_share(entity, share, wanted, unfiltered=False):
     # A release keeps the id and the place it is first published with.
     share.found = [
         (secrets.token_urlsafe(24), share.position * PLACES_PER_PROVIDER + index, evaluation)
-        for index, evaluation in enumerate(share.evaluator.evaluations)
+        for index, evaluation in enumerate(one_per_release(share.evaluator.evaluations))
     ]
 
 
@@ -653,15 +676,17 @@ def _collect_series(*, session_id, entity, initial_failures, provider_total, pro
                 known = len(failures)
                 for failure in share.failures:
                     _record_failure(failures, *failure)
-                for evaluation in share.evaluator.evaluations:
+                evaluations = one_per_release(share.evaluator.evaluations)
+                for evaluation in evaluations:
                     evaluation.reconstruction_hint = dict(
                         evaluation.reconstruction_hint or {},
                         searched_id=str(target["entity_id"]),
                         **({"search_mode": "unfiltered"} if unfiltered else {}),
                     )
-                    identity = _evaluation_identity(evaluation)
+                identities = _known_identities(collected, evaluations)
+                for identity, evaluation in zip(identities, evaluations, strict=True):
                     before = collected.get(identity)
-                    _merge_series_evaluation(collected, evaluation)
+                    _merge_series_evaluation(collected, evaluation, identity)
                     if before is not None and collected[identity] is not before:
                         # It has another verdict and goes to another issue now. A person who
                         # still looks at the earlier row did not agree to that.
@@ -671,7 +696,7 @@ def _collect_series(*, session_id, entity, initial_failures, provider_total, pro
                 if not in_turn:
                     break
                 try:
-                    if share.evaluator.evaluations or len(failures) > known:
+                    if evaluations or len(failures) > known:
                         going_on = publish(state="running")
                     else:
                         going_on = update_search_progress(engine, state="running", **progress_so_far())
@@ -720,14 +745,38 @@ def _same_candidate_identity(stored, current):
     return stored_id in (None, "") or str(stored_id) == str(current.get("provider_item_id"))
 
 
-def _revalidate_candidate(entity, *, override_reason=None, item_digest=None, stable_digest=None, unfiltered=False):
+def _same_lookalike(stored, current):
+    """The same title and size from the same Newznab or Torznab provider, whose GUID is new in each answer."""
+    digest = stored.get("lookalike_digest")
+    feed = stored.get("provider_type") in ("newznab", "torznab")
+    return bool(digest) and feed and digest == current.get("lookalike_digest") and _same_provider(stored, current)
+
+
+def _lookalike(engine, candidate):
+    """The title and size to find the chosen release by, unless another result of its search has the same."""
+    stored = candidate.get("reconstruction") or {}
+    if not _same_lookalike(stored, stored):
+        return None
+    try:
+        twin = any(_same_lookalike(stored, other) for other in other_candidates(engine, candidate))
+    except Exception as e:
+        # The release can still have its GUID, which needs no other result.
+        logger.warn("[INTERACTIVE-GRAB] Other results of the search not read: %s" % redact_sensitive_text(e))
+        return None
+    return None if twin else stored["lookalike_digest"]
+
+
+def _revalidate_candidate(
+    entity, *, override_reason=None, item_digest=None, stable_digest=None, lookalike=None, unfiltered=False
+):
     # Overriding every release could accept another one first, and a GetComics search stops there.
     evaluator = EvaluationSession(
         review=True,
         override_reason=override_reason,
-        overridden=lambda item_id: (
+        overridden=lambda item_id, candidate: (
             provider_item_digest(item_id) == item_digest
             or (stable_digest is not None and provider_item_stable_digest(item_id) == stable_digest)
+            or (lookalike is not None and lookalike_digest(item_id, candidate) == lookalike)
         ),
     )
     with search.unfiltered_series_pass() if unfiltered else nullcontext():
@@ -885,6 +934,7 @@ def grab_candidate(
             )
 
         try:
+            lookalike = _lookalike(engine, candidate)
             asked = _candidate_provider(plan, candidate)
             with (
                 _address_turns([provider for provider in plan if asked in (None, provider.name)]),
@@ -895,6 +945,7 @@ def grab_candidate(
                     override_reason=override_reason,
                     item_digest=(candidate.get("reconstruction") or {}).get("provider_item_digest"),
                     stable_digest=(candidate.get("reconstruction") or {}).get("provider_item_stable_digest"),
+                    lookalike=lookalike,
                     unfiltered=(candidate.get("reconstruction") or {}).get("search_mode") == "unfiltered",
                 )
         except Exception as e:
@@ -919,6 +970,8 @@ def grab_candidate(
         matches = [evaluation for evaluation, current in offered if _same_candidate_identity(stored, current)]
         if not matches:
             matches = [evaluation for evaluation, current in offered if _same_release(stored, current)]
+        if not matches and lookalike:
+            matches = one_per_release(evaluation for evaluation, current in offered if _same_lookalike(stored, current))
         handoff_candidates = handoff_matches(matches, manual_grab=True) if len(matches) == 1 else []
         if not handoff_candidates:
             return _release_with_error(

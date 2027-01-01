@@ -1109,6 +1109,22 @@ def test_a_pack_accepted_for_an_annual_first_keeps_an_issue_that_accepted_it_too
     assert interactive.evaluation_reconstruction(merged)["anchor_entity_id"] == "i2"
 
 
+def test_a_row_stays_the_release_it_was_when_one_that_looks_alike_joins_it():
+    collected = {}
+    first = None
+    for searched_id, number in (("ann-1", "7"), ("i2", "8")):
+        pack = _pack_evaluation()
+        pack.satisfies = _missing_items()[:3]
+        pack.reconstruction_hint.update(searched_id=searched_id, provider_item_id=number)
+        first = first or interactive._evaluation_identity(pack)
+        interactive._merge_series_evaluation(collected, pack, first)
+
+    [merged] = collected.values()
+
+    assert interactive.evaluation_reconstruction(merged)["anchor_entity_id"] == "i2"
+    assert interactive.evaluation_reconstruction(merged)["provider_item_id"] == "7"
+
+
 def test_series_grab_revalidates_against_the_issue_whose_search_accepted_the_pack(engine, monkeypatch):
     # The pack lists issue 1 first, but only the search for issue 2 accepted it.
     pending = interactive.create_pending_session(
