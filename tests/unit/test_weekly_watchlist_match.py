@@ -26,7 +26,7 @@ from sqlalchemy import create_engine, select
 
 import comicarr
 from comicarr.app.common import configured
-from comicarr.app.core import runtime
+from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import annuals, comics, issues, metadata, upcoming
 from comicarr.app.series import add, refresh
 from comicarr.app.weekly import watchlist_match
@@ -240,3 +240,70 @@ def test_an_odd_issue_becomes_wanted_when_its_series_was_out_of_step(engine, ser
     result = watchlist_match.upcoming_update("100", "Absolute Batman", "FCBD", "2024-03-06", weekinfo=WEEK)
 
     assert result == {"Status": "Wanted", "ComicID": "100", "IssueID": "i5"}
+
+
+MEANWHILE = {
+    "skipped": {"Status": "Skipped", "AcquisitionIntent": "skipped"},
+    "ignored": {"Status": "Ignored", "AcquisitionIntent": "ignored"},
+    "archived": {"Status": "Archived"},
+    "grabbed": {"Status": "Snatched"},
+    "imported": {"Status": "Downloaded", "Location": "Absolute Batman 005.cbz"},
+}
+
+
+@pytest.mark.parametrize("table", [issues, annuals], ids=["issue", "annual"])
+@pytest.mark.parametrize("before", ["Wanted", "Skipped"])
+@pytest.mark.parametrize("asked", ["the count is off", "always refreshed", "nothing refreshed"])
+@pytest.mark.parametrize("press", MEANWHILE)
+def test_what_happens_to_an_issue_during_the_pull_check_stays(
+    engine, series_refresh, monkeypatch, press, asked, before, table
+):
+    """The check writes the status after a refresh, which waits for ComicVine, or at once when there is none."""
+    runtime.current().config.ANNUALS_ON = True
+    _insert_issue(engine, before, "2024-03-06")
+    if table is annuals:
+        columns = ("IssueID", "ComicID", "Issue_Number", "IssueDate", "ReleaseDate", "Status")
+        with engine.begin() as conn:
+            row = conn.execute(issues.select()).mappings().one()
+            conn.execute(annuals.insert(), {**{name: row[name] for name in columns}, "ReleaseComicID": "200"})
+            conn.execute(issues.delete())
+    comicid, name = ("200", "Absolute Batman Annual") if table is annuals else ("100", "Absolute Batman")
+    calls = []
+
+    def meanwhile():
+        with engine.begin() as conn:
+            conn.execute(table.update().values(MEANWHILE[press]))
+
+    def refreshed(_ids, calledfrom=None):
+        calls.append(calledfrom)
+        if asked == "the count is off" and calledfrom == "weekly":
+            return True
+        if asked != "nothing refreshed":
+            meanwhile()
+        return None
+
+    series_refresh.side_effect = refreshed
+    if asked == "nothing refreshed":
+        write = db.run_transaction
+        monkeypatch.setattr(db, "run_transaction", lambda work: (meanwhile(), write(work)))
+
+    watchlist_match.upcoming_update(comicid, name, "5", "2024-03-06", weekinfo=WEEK)
+
+    with engine.connect() as conn:
+        stored = conn.execute(table.select()).mappings().one()
+    assert {column: stored[column] for column in MEANWHILE[press]} == MEANWHILE[press]
+    assert calls == (["weekly", None] if asked == "the count is off" else ["weekly"])
+
+
+def test_an_issue_its_refresh_removed_is_passed_over(engine, series_refresh):
+    _insert_issue(engine, "Wanted", "2024-03-06")
+
+    def refreshed(_ids, calledfrom=None):
+        with engine.begin() as conn:
+            conn.execute(issues.delete())
+
+    series_refresh.side_effect = refreshed
+
+    assert watchlist_match.upcoming_update("100", "Absolute Batman", "5", "2024-03-06", weekinfo=WEEK) is None
+    with engine.connect() as conn:
+        assert conn.execute(select(issues)).first() is None

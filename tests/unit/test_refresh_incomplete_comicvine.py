@@ -34,7 +34,7 @@ from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import annuals, comics, issues, metadata
 from comicarr.app.metadata import service as metadata_service
 from comicarr.app.metadata.cv_cache import CVCache
-from comicarr.app.series import comic_add, folder_rescan, watchlist_refresh
+from comicarr.app.series import add, comic_add, folder_rescan, watchlist_refresh
 from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
 from tests.query_count import count_statements
@@ -568,6 +568,85 @@ def test_what_happens_to_an_issue_during_a_refresh_outlasts_it(library, monkeypa
     assert stored[issues][edited]["IssueDate"] == "1999-12-31", "ComicVine's date is not the one the user set"
     assert stored[issues][deleted]["Status"] == "Wanted", "the refresh stores it again, as it was"
     assert library.statuses()["Skipped"] == 244, "every other issue is as it was"
+
+
+def _reread_for_the_pull_list():
+    """What the pull list asks for when a new issue of the series comes out."""
+    add.update_issue_data(SERIES, "Harbor Lights", calledfrom="weeklycheck", serieslast_updated="2024-01-01 00:00:00")
+
+
+def _out_of_step():
+    """A refresh of a series that counts more files than ComicVine lists issues."""
+    watchlist_refresh.refresh_series_list([SERIES])
+
+
+def _annual_on_the_pull_list():
+    add.add_manual_annual(
+        manual_comicid=ANNUAL,
+        comicname="Harbor Lights",
+        comicyear="2004",
+        comicid=SERIES,
+        forceadd=True,
+        serieslast_updated="2024-01-01 00:00:00",
+    )
+
+
+@pytest.mark.parametrize("want_all", [False, True])
+@pytest.mark.parametrize("state", MEANWHILE.values(), ids=MEANWHILE)
+@pytest.mark.parametrize(
+    "read_again",
+    [
+        _reread_for_the_pull_list,
+        _out_of_step,
+        _annual_on_the_pull_list,
+        lambda: comic_add.add_comic(SERIES),
+        lambda: comic_add.finish_add(SERIES),
+    ],
+    ids=["new issue", "out of step", "new annual", "added again", "after an add"],
+)
+def test_an_annual_keeps_its_status_when_it_is_read_again(library, monkeypatch, read_again, state, want_all):
+    library.add_annuals()
+    library.comicvine.volumes[ANNUAL] = ("Harbor Lights Special", 3)
+    library.set_series(Have=999)
+    library.config.AUTOWANT_ALL = want_all
+    _found_by_the_annual_search(monkeypatch)
+    known, new = "%s001" % ANNUAL, "%s003" % ANNUAL
+    with library.engine.begin() as conn:
+        conn.execute(annuals.update().where(annuals.c.IssueID == known).values(dict(zip(STATE, state))))
+
+    read_again()
+
+    stored = _rows(library, annuals)
+    assert tuple(stored[known][name] for name in STATE) == state
+    assert stored[known]["IssueName"] == "N", "ComicVine's details are still taken over"
+    assert stored[new]["Status"] == ("Wanted" if want_all else "Skipped"), "a new one is judged"
+
+
+@pytest.mark.parametrize(
+    "before", [{"Status": None}, {"Status": "Archived", "Deleted": 1}], ids=["unjudged", "removed"]
+)
+def test_an_annual_without_a_status_or_that_was_removed_is_judged(library, before):
+    library.add_annuals()
+    with library.engine.begin() as conn:
+        conn.execute(annuals.update().values(before))
+
+    _annual_on_the_pull_list()
+
+    assert library.statuses(annuals) == {"Skipped": 2}
+
+
+def test_want_all_switched_on_later_still_wants_the_annuals_nobody_touched(library):
+    library.add_annuals()
+    skipped, untouched = "%s001" % ANNUAL, "%s002" % ANNUAL
+    with library.engine.begin() as conn:
+        conn.execute(annuals.update().values(Status="Skipped"))
+        conn.execute(annuals.update().where(annuals.c.IssueID == skipped).values(AcquisitionIntent="skipped"))
+    library.config.AUTOWANT_ALL = True
+
+    _annual_on_the_pull_list()
+
+    stored = _rows(library, annuals)
+    assert (stored[skipped]["Status"], stored[untouched]["Status"]) == ("Skipped", "Wanted")
 
 
 def test_nothing_changes_an_issue_between_the_last_look_and_the_write(library):
