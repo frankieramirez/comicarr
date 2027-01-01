@@ -126,13 +126,14 @@ def doubled_ids(rows):
 
 
 def taken_out(stored, listed, again=False):
-    """The issues a person has or chose that ComicVine no longer lists, if they are most of those of the series.
+    """The issues a person has or wants that ComicVine no longer lists, if they are most of those of the series.
 
     One wrong entry that goes is not most. ``again`` is for a series that lost most of them in an earlier
-    refresh: what it kept then stays, also when the series has grown since.
+    refresh: what it kept then stays, also when the series has grown since. An issue that a person turned
+    down goes, so that is how to let go of one that ComicVine was right to remove.
     """
     ids, numbers = {row["IssueID"] for row in listed}, set(_by_number(listed))
-    mine = [row for row in stored if has_or_chose(row)]
+    mine = [row for row in stored if has_or_chose(row) and not _turned_down(row)]
     gone = [
         row for row in mine if row["IssueID"] not in ids and (row.get("ReleaseComicID"), _number(row)) not in numbers
     ]

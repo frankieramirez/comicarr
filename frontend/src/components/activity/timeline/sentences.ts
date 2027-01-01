@@ -31,7 +31,6 @@ const REASON_LEXICON = (): Record<string, string> => ({
   comicvine_lists_none: t`Comic Vine lists no issues for this series any more, so yours stay as they were`,
   comicvine_lists_few: t`Comic Vine no longer lists most of your issues, so they stay as they were`,
   comicvine_other_series: t`Comic Vine now shows another series in its place, so this one is paused`,
-  comicvine_annual_gone: t`Comic Vine no longer has an annual of this series, so it stays as it was`,
   issue_not_found: t`the issue isn't in the library`,
   file_not_found: t`the comic file wasn't found`,
   metadata_write_failed: t`the metadata couldn't be written to the file`,

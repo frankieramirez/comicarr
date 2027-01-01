@@ -97,10 +97,6 @@ describe("reasonPhrase", () => {
       "comicvine_other_series",
       "Comic Vine now shows another series in its place, so this one is paused",
     ],
-    [
-      "comicvine_annual_gone",
-      "Comic Vine no longer has an annual of this series, so it stays as it was",
-    ],
   ])("says what a refresh found at Comic Vine: %s", (code, phrase) => {
     expect(reasonPhrase(code)).toBe(phrase);
   });

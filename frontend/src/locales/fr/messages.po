@@ -2818,10 +2818,6 @@ msgid "Comic Vine lists no issues for this series any more, so yours stay as the
 msgstr "Comic Vine ne liste plus aucun numéro pour cette série, les vôtres restent donc tels quels"
 
 #: src/components/activity/timeline/sentences.ts
-msgid "Comic Vine no longer has an annual of this series, so it stays as it was"
-msgstr "Comic Vine n'a plus un annual de cette série, il reste donc tel quel"
-
-#: src/components/activity/timeline/sentences.ts
 msgid "Comic Vine no longer has this series"
 msgstr "Comic Vine n'a plus cette série"
 
