@@ -295,12 +295,15 @@ def pullit(forcecheck=None, weeknumber=None, year=None):
                 else:
                     retry_hint = None
                     origin_error = False
-                    cause = None
+                    cause = chk_locg.get("unreadable")
                 # The previous week has settled, so rows already saved for it
                 # beat a fresh backup query. The current week is still
                 # gaining store dates, so the backup sources are asked first (#919).
+                # Not when one odd release spoils the list: a backup that knows few
+                # releases would then replace a week that was read hours ago.
                 has_saved_rows = _weekly_pull_has_data(weeknumber_mod, year_mod)
-                if not (x == 1 and has_saved_rows):
+                unreadable = chk_locg.get("unreadable")
+                if not (has_saved_rows and (x == 1 or unreadable)):
                     fallback = _pull_from_backup(weeknumber_mod, year_mod)
                     if fallback["status"] == "success":
                         source = fallback["source"]
@@ -313,6 +316,9 @@ def pullit(forcecheck=None, weeknumber=None, year=None):
                     )
                     runtime.current().pullnew = "no"
                     new_pullcheck(weeknumber_mod, year_mod)
+                    if x == 2 and unreadable:
+                        # Told, as it may not pass by itself, and the saved list only gets older.
+                        return _weekly_pull_result("failure", cause=unreadable)
                     continue
                 if x == 1:
                     logger.fdebug(
