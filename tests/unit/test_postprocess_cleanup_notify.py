@@ -90,6 +90,95 @@ def test_move_leaves_other_files_and_their_folder_alone(tmp_path):
     assert sorted(p.name for p in folder.iterdir()) == ["Saga 002.cbz"]
 
 
+def test_move_keeps_extra_files_by_default(tmp_path):
+    folder = tmp_path / "Saga.001"
+    folder.mkdir()
+    (folder / "Saga 001.cbz").write_bytes(b"x")
+    (folder / "release.nfo").write_bytes(b"n")
+    stage, _ = _stage()
+
+    stage.tidy(_cleanup_context(folder), del_nzbdir=True, filename="Saga 001.cbz")
+
+    assert sorted(p.name for p in folder.iterdir()) == ["release.nfo"]
+
+
+def test_move_with_cleanup_extra_files_removes_only_extras_and_folder(tmp_path):
+    folder = tmp_path / "Saga.001"
+    folder.mkdir()
+    (folder / "Saga 001.cbz").write_bytes(b"x")
+    (folder / "release.nfo").write_bytes(b"n")
+    (folder / "info.diz").write_bytes(b"d")
+    (folder / "check.SFV").write_bytes(b"s")
+    stage, _ = _stage()
+
+    stage.tidy(_cleanup_context(folder, cleanup_extra_files=True), del_nzbdir=True, filename="Saga 001.cbz")
+
+    assert not folder.exists()
+
+
+def test_move_with_cleanup_extra_files_handles_already_moved_comic(tmp_path):
+    folder = tmp_path / "Saga.001"
+    folder.mkdir()
+    (folder / "release.nfo").write_bytes(b"n")
+    (folder / "info.diz").write_bytes(b"d")
+    stage, _ = _stage()
+
+    stage.tidy(_cleanup_context(folder, cleanup_extra_files=True), del_nzbdir=True, filename=None)
+
+    assert not folder.exists()
+
+
+def test_move_with_cleanup_extra_files_keeps_everything_when_other_file_remains(tmp_path):
+    folder = tmp_path / "Saga.001"
+    folder.mkdir()
+    (folder / "Saga 001.cbz").write_bytes(b"x")
+    (folder / "Saga 002.cbz").write_bytes(b"y")
+    (folder / "release.nfo").write_bytes(b"n")
+    stage, _ = _stage()
+
+    stage.tidy(_cleanup_context(folder, cleanup_extra_files=True), del_nzbdir=True, filename="Saga 001.cbz")
+
+    assert sorted(p.name for p in folder.iterdir()) == ["Saga 002.cbz", "release.nfo"]
+
+
+@pytest.mark.parametrize("file_opts, nzb_name", [("copy", "Saga.001.cbz"), ("move", "Manual Run")])
+def test_cleanup_extra_files_never_runs_for_non_move_or_manual(tmp_path, file_opts, nzb_name):
+    folder = tmp_path / "Saga.001"
+    folder.mkdir()
+    (folder / "release.nfo").write_bytes(b"n")
+    stage, _ = _stage()
+
+    stage.tidy(
+        _cleanup_context(folder, file_opts=file_opts, nzb_name=nzb_name, cleanup_extra_files=True),
+        del_nzbdir=True,
+        filename=None,
+    )
+
+    assert (folder / "release.nfo").exists()
+
+
+def test_cleanup_extra_files_never_runs_in_shared_ddl_folders(tmp_path):
+    mega = tmp_path / "mega"
+    mega.mkdir()
+    (mega / "release.nfo").write_bytes(b"n")
+    (tmp_path / "root.nfo").write_bytes(b"r")
+    stage, _ = _stage()
+
+    stage.tidy(
+        _cleanup_context(mega, ddl_location=str(tmp_path), cleanup_extra_files=True),
+        del_nzbdir=True,
+        filename=None,
+    )
+    stage.tidy(
+        _cleanup_context(tmp_path, ddl_location=str(tmp_path), cleanup_extra_files=True),
+        del_nzbdir=True,
+        filename=None,
+    )
+
+    assert (mega / "release.nfo").exists()
+    assert (tmp_path / "root.nfo").exists()
+
+
 @pytest.mark.parametrize("file_opts", ["copy", "hardlink", "softlink"])
 def test_non_move_modes_remove_no_download_files(tmp_path, file_opts):
     folder = tmp_path / "Saga.001"
