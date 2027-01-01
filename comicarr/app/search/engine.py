@@ -1911,9 +1911,52 @@ def _nzb_link_is_dead(answer):
         return False
 
 
+def _no_longer_wanted(is_info):
+    """Why the item of an automatic search must not be grabbed any more, or None.
+
+    Asking the indexers can take more than a minute. In that time somebody can skip the issue, pause
+    the series or grab another release. The start of the search read the same row with the same rules.
+    """
+    if is_info.get("manual"):
+        return None
+    smode = is_info.get("smode")
+    entity_type = {"want": "issue", "want_ann": "annual", "story_arc": "story_arc"}.get(smode)
+    item_id = is_info.get("IssueArcID") if smode == "story_arc" else is_info.get("IssueID")
+    if entity_type is None or not item_id:
+        return None
+
+    from comicarr.app.search.commands import evaluate_search_candidate
+    from comicarr.app.series import queries as series_queries
+
+    candidate = series_queries.get_search_candidate_state(item_id, entity_type=entity_type)
+    if candidate is None:
+        volume = _manga_volume_source(item_id) if smode == "want" else None
+        if volume is None:
+            return "deleted"
+        return "volume is not wanted" if volume["Status"] or volume["SeriesStatus"] == "Paused" else None
+    # Its dates passed at the start.
+    today = datetime.date.today()
+    reason = evaluate_search_candidate(candidate, release_date=today, digital_date=None, issue_date=None)["reason"]
+    if reason == "in_flight" and is_info.get("RSS") == "yes":
+        # One pass over the feeds can send a second release of an issue on purpose.
+        return None
+    return reason
+
+
 def verification(verified_matches, is_info):
     if verified_matches != "no results":
         verified_matches = handoff_matches(verified_matches)
+    if verified_matches != "no results" and any(
+        verified["downloadit"] and not verified.get("manual_grab") for verified in verified_matches
+    ):
+        reason = _no_longer_wanted(is_info)
+        if reason:
+            logger.info(
+                "%s #%s changed while it was searched for (%s), so nothing is sent"
+                % (is_info["ComicName"], is_info["IssueNumber"], reason)
+            )
+            is_info["foundc"]["status"] = False
+            return is_info
     verified_index = 0
     dead_links = 0
     if verified_matches != "no results":

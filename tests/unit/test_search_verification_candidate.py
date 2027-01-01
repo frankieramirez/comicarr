@@ -16,7 +16,14 @@ nzbid for all of them, and a single previously-failed release rejected every
 alternative the provider offered.
 """
 
+import pytest
+
 from comicarr.app.search import engine as search
+
+
+@pytest.fixture(autouse=True)
+def still_wanted(monkeypatch):
+    monkeypatch.setattr(search, "_no_longer_wanted", lambda _info: None)
 
 
 def _candidate(nzbid, title, downloadit=True, comyear="2011"):
