@@ -68,7 +68,7 @@ def _retry_after_seconds(retry_after):
     return seconds if seconds > 0 else None
 
 
-def locg(pulldate=None, weeknumber=None, year=None, store=None, timeout=None):
+def locg(pulldate=None, weeknumber=None, year=None, store=None, timeout=60):
     """Read one week from Walksoftly and hand its rows to ``store``, which is ``store_week`` by default."""
     todaydate = datetime.datetime.today().replace(second=0, microsecond=0)
     if pulldate:

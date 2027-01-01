@@ -16,11 +16,12 @@ import re
 import shutil
 import tempfile
 import time
+import uuid
 import zipfile
 from pathlib import Path
 
 import requests
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 from sqlalchemy import select
 
 from comicarr.app.core import db, logger, runtime
@@ -918,7 +919,26 @@ def IssueDetails(filelocation, IssueID=None, justinfo=False, comicname=None):
     }
 
 
-def getImage(comicid, url, issueid=None, thumbnail_path=None, apicall=False, overwrite=False, wait=None):
+def save_image(response, path):
+    """Write the image in ``response`` to ``path`` and return its size.
+
+    Raises, and leaves ``path`` as it was, when not all of it comes or it is no image.
+    """
+    part = "%s.%s.part" % (path, uuid.uuid4().hex)
+    try:
+        with open(part, "wb") as f:
+            for chunk in response.iter_content(chunk_size=65536):
+                f.write(chunk)
+        Image.open(part).close()
+        size = os.path.getsize(part)
+        os.replace(part, path)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+    return size
+
+
+def getImage(comicid, url, issueid=None, thumbnail_path=None, apicall=False, wait=None):
     """Fetch a cover. ``wait`` replaces the pause before it, which is ComicVine's."""
     if thumbnail_path is None:
         if not os.path.exists(runtime.current().config.CACHE_DIR):
@@ -952,7 +972,12 @@ def getImage(comicid, url, issueid=None, thumbnail_path=None, apicall=False, ove
             stream=True,
             verify=runtime.current().config.CV_VERIFY,
             headers=runtime.current().cv_headers,
+            timeout=30,
         )
+        coversize = save_image(r, coverfile) if r.status_code == 200 else 0
+    except UnidentifiedImageError:
+        logger.warn("No image retrieved - trying alternate image file.")
+        return {"coversize": 0, "status": "retry"}
     except Exception as e:
         if apicall is False:
             logger.warn("[ERROR: %s] Unable to download image from CV URL link: %s" % (e, url))
@@ -967,20 +992,6 @@ def getImage(comicid, url, issueid=None, thumbnail_path=None, apicall=False, ove
                 logger.warn(
                     "Unable to download image from CV URL link: %s [Status Code returned: %s]" % (url, statuscode)
                 )
-            coversize = 0
-        else:
-            if os.path.exists(coverfile) and overwrite:
-                try:
-                    os.remove(coverfile)
-                except Exception:
-                    pass
-            with open(coverfile, "wb") as f:
-                for chunk in r.iter_content(chunk_size=1024):
-                    if chunk:
-                        f.write(chunk)
-                        f.flush()
-            statinfo = os.stat(coverfile)
-            coversize = statinfo.st_size
 
         try:
             Image.open(coverfile)
@@ -992,8 +1003,6 @@ def getImage(comicid, url, issueid=None, thumbnail_path=None, apicall=False, ove
     if any([int(coversize) < 10000, statuscode != "200"]) and thumbnail_path is None:
         if apicall is False:
             logger.fdebug("invalid image link is here: %s" % url)
-        if os.path.exists(coverfile):
-            os.remove(coverfile)
         return {"coversize": coversize, "status": "retry"}
     else:
         return {"coversize": coversize, "status": "failed"}

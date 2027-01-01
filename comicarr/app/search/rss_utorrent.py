@@ -50,7 +50,7 @@ class utorrentclient(object):
         TOKEN_REGEX = r"<div[^>]*id=[\"\']token[\"\'][^>]*>([^<]*)</div>"
         utorrent_url_token = "%stoken.html" % self.utorrent_url
         try:
-            r = requests.get(utorrent_url_token, auth=self.auth)
+            r = requests.get(utorrent_url_token, auth=self.auth, timeout=30)
         except requests.exceptions.RequestException as err:
             logger.debug("URL: " + str(utorrent_url_token))
             logger.debug("Error getting Token. uTorrent responded with error: " + str(err))
@@ -73,7 +73,9 @@ class utorrentclient(object):
 
         files = {"torrent_file": tordata}
         try:
-            r = requests.post(url=self.utorrent_url, auth=self.auth, cookies=self.cookies, params=params, files=files)
+            r = requests.post(
+                url=self.utorrent_url, auth=self.auth, cookies=self.cookies, params=params, files=files, timeout=30
+            )
         except requests.exceptions.RequestException as err:
             logger.debug("URL: " + str(self.utorrent_url))
             logger.debug("Error sending to uTorrent Client. uTorrent responded with error: " + str(err))
@@ -94,7 +96,7 @@ class utorrentclient(object):
     def addurl(self, url):
         params = {"action": "add-url", "token": self.token, "s": url}
         try:
-            r = requests.post(url=self.utorrent_url, auth=self.auth, cookies=self.cookies, params=params)
+            r = requests.post(url=self.utorrent_url, auth=self.auth, cookies=self.cookies, params=params, timeout=30)
         except requests.exceptions.RequestException as err:
             logger.debug("URL: " + str(self.utorrent_url))
             logger.debug("Error sending to uTorrent Client. uTorrent responded with error: " + str(err))
@@ -120,7 +122,7 @@ class utorrentclient(object):
             "s": "label",
             "v": str(runtime.current().config.UTORRENT_LABEL),
         }
-        r = requests.post(url=self.utorrent_url, auth=self.auth, cookies=self.cookies, params=params)
+        r = requests.post(url=self.utorrent_url, auth=self.auth, cookies=self.cookies, params=params, timeout=30)
         if str(r.status_code) == "200":
             logger.info("label " + str(runtime.current().config.UTORRENT_LABEL) + " successfully applied")
         else:

@@ -32,6 +32,7 @@ from comicarr.app.core.tables import comics, issues, storyarcs
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.library import filers
 from comicarr.app.metadata import cv
+from comicarr.app.metadata import service as metadata_service
 from comicarr.app.storyarcs import queries as arc_queries
 from comicarr.app.storyarcs import service as storyarcs_service
 
@@ -684,10 +685,8 @@ def _add_story_arc(
                 stream=True,
                 verify=runtime.current().config.CV_VERIFY,
                 headers=runtime.current().cv_headers,
+                timeout=30,
             )
-        except Exception:
-            logger.warn("Unable to download image from CV URL link - possibly no arc picture is present: %s" % imageurl)
-        else:
             logger.fdebug("comic image retrieval status code: %s" % r.status_code)
 
             if str(r.status_code) != "200":
@@ -696,18 +695,9 @@ def _add_story_arc(
                     % (imageurl, r.status_code)
                 )
             else:
-                if r.headers.get("Content-Encoding") == "gzip":
-                    import gzip
-                    from io import BytesIO
-
-                    buf = BytesIO(r.content)
-                    gzip.GzipFile(fileobj=buf)
-
-                with open(coverfile, "wb") as f:
-                    for chunk in r.iter_content(chunk_size=1024):
-                        if chunk:
-                            f.write(chunk)
-                            f.flush()
+                metadata_service.save_image(r, coverfile)
+        except Exception:
+            logger.warn("Unable to download image from CV URL link - possibly no arc picture is present: %s" % imageurl)
 
     arc_results = cv.getComic(comicid=None, rtype="issue", arcid=arcid, arclist=arclist)
     if not arc_results:

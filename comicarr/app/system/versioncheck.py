@@ -658,7 +658,7 @@ def update():
 
         try:
             logger.info("Downloading update from: " + tar_download_url)
-            response = requests.get(tar_download_url, verify=True, stream=True)
+            response = requests.get(tar_download_url, verify=True, stream=True, timeout=30)
         except (IOError, urllib.error.URLError):
             logger.error("Unable to retrieve new version from " + tar_download_url + ", can't update")
             return

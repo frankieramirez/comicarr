@@ -149,7 +149,8 @@ class CDH_MAP(object):
         return final_dst
 
     def sendsab(self, params):
-        response = requests.get(self.sab_url, params=params, verify=runtime.current().config.SAB_VERIFY)
+        # Longer than elsewhere: without an answer the download counts as not found, and "fullstatus" is slow.
+        response = requests.get(self.sab_url, params=params, verify=runtime.current().config.SAB_VERIFY, timeout=120)
         response = response.json()
         return response
 
