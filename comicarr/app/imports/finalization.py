@@ -12,9 +12,8 @@
 from __future__ import annotations
 
 import os
-import shutil
-import tempfile
 import threading
+import uuid
 from collections.abc import Iterable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -356,10 +355,9 @@ def _install_tagged_file(library_path: str, tagged_path: str) -> str:
     if renamed and os.path.lexists(destination_path):
         raise FileExistsError("%s already exists; leaving %s untagged" % (destination_path, library_path))
     if os.path.abspath(tagged_path) != os.path.abspath(destination_path):
-        fd, staged_path = tempfile.mkstemp(prefix=".comicarr-tag-", dir=os.path.dirname(destination_path))
-        os.close(fd)
+        staged_path = os.path.join(os.path.dirname(destination_path), ".comicarr-tag-" + uuid.uuid4().hex)
         try:
-            shutil.copy(tagged_path, staged_path)
+            placement.copy_with_mode(tagged_path, staged_path)
             os.replace(staged_path, destination_path)
         except Exception:
             try:

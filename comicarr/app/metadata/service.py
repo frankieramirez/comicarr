@@ -13,9 +13,8 @@ import errno
 import json
 import os
 import re
-import shutil
-import tempfile
 import time
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -23,6 +22,7 @@ import requests
 from PIL import Image
 from sqlalchemy import select
 
+from comicarr.app.common import placement
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import annuals, comics, issues
 from comicarr.app.core.workers import start_background_thread
@@ -250,15 +250,14 @@ def cmtag_series_arguments(issueid, comicid, comversion, seriesyear, agerating):
 
 def _publish_tagged_archive(tagged, destination, original):
     """Only the issue's original file may be replaced by the tagger."""
-    with tempfile.NamedTemporaryFile(dir=os.path.dirname(destination), prefix=".comicarr-tag-", delete=False) as tmp:
-        staged = Path(tmp.name)
+    staged = Path(os.path.dirname(destination), ".comicarr-tag-" + uuid.uuid4().hex)
     try:
-        shutil.copy(tagged, staged)
+        placement.copy_with_mode(tagged, staged)
         if os.path.normcase(destination) == os.path.normcase(original):
             os.replace(staged, destination)
         else:
             # Publish the complete conversion only if this name is still free.
-            os.link(staged, destination)
+            placement.publish_new(staged, destination)
     finally:
         staged.unlink(missing_ok=True)
 
