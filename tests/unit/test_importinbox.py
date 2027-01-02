@@ -1073,6 +1073,89 @@ class TestIssueYears:
     def test_any_other_file_waits_for_a_pick(self, importinbox, name):
         assert self._match(importinbox, "Batman", [name]) is None
 
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "Batman.050.2018.Digital.Group",
+            "Batman.050.(2018).(Digital)",
+            "batman.050.2018.Hybrid.Comic.eBook-Group",
+            "Batman_050_(2018)_(Digital)_(Group)",
+            "Batman_050_2018",
+            "Batman_#50_2018",
+            "Batman_50_(2018)",
+            "Batman 050 - The Wedding (2018) (Digital)",
+            "Batman 050 (Jul 2018)",
+            "Batman 050 (September 2018)",
+            "Batman 050 (2018-07)",
+            "Batman 050 (2018-07-04)",
+        ],
+    )
+    def test_other_ways_to_write_a_name_are_read(self, importinbox, name):
+        group = next(iter(self._groups(importinbox, name).values()))["group_name"]
+        assert group.lower() == "batman"
+        assert self._match(importinbox, group, [name]) == ("new", [name])
+        assert self._match(importinbox, "Batman (2016)", [name], key="folder:1") == ("new", [name])
+
+    @staticmethod
+    def _groups(importinbox, name):
+        with (
+            patch.object(importinbox.os, "walk", return_value=[("/import", [], [name + ".cbz"])]),
+            patch.object(importinbox, "is_arriving", return_value=False),
+        ):
+            return importinbox._collect_file_groups("/import")
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "Batman.050.2023.Digital.Group",
+            "Batman.052.2018.Digital.Group",
+            "Batman.050.2018.TPB",
+            "Batman.050.2018.GERMAN.COMIC.eBook-Group",
+            "Batman.v50.2018.Digital",
+            "Batman.050-052.2018",
+            "Batman.050.1.2018",
+            "Batman.Annual.050.2018",
+            "Batman_Beyond_050_(2018)",
+            "Batman 050 - Wedding Special (2018)",
+            "Batman 050 - Annual (2018)",
+            "Batman 050 - The Wedding (2023)",
+            "Batman 001 (Feb 1940)",
+            "Batman 001 (1940-02)",
+            # A book of collected issues, a month, and a place in a reading order.
+            "Batman 50 - The Wedding (2018)",
+            "Batman.50.2018.Digital",
+            "Batman 050 - Superman 012 The Wedding (2018)",
+            "Batman 050 - Preview (2018)",
+            "Batman.050.2018.TRUEFRENCH",
+            "Batman.050.2018.iTA",
+        ],
+    )
+    def test_such_a_name_of_something_else_waits_for_a_pick(self, importinbox, name):
+        group = next(iter(self._groups(importinbox, name).values()))["group_name"]
+        assert self._match(importinbox, group, [name]) is None
+        assert self._match(importinbox, "Batman", [name], [self.RUNS[1]]) is None
+
+    def test_only_a_month_can_stand_before_the_year(self, importinbox):
+        for folder in ("Batman (Annual 2016)", "Batman (Marvel 2016)", "Batman (Special 2016)"):
+            assert importinbox.match_terms(folder, []) == (folder, set())
+        assert importinbox.match_terms("Batman (Sept. 2016)", []) == ("Batman", {"2016"})
+        assert importinbox.match_terms("Batman", ["Batman 001 (1940) (Scan 2005).cbz"]) == ("Batman", {"1940"})
+
+    def test_a_manga_named_so_waits(self, importinbox):
+        """ "One.Piece.01.2003" can be a chapter or a volume. It was filed with no number."""
+        manga = [{"ComicID": "m", "ComicName": "One Piece", "ComicYear": "2003", "ContentType": "manga"}]
+        for name in ("One.Piece.001.2003", "One_Piece_01_(2003)", "One Piece 001 - Romance Dawn (2003)"):
+            assert self._match(importinbox, "One Piece", [name], manga) is None
+
+    def test_a_number_in_a_title_stays_in_it(self, importinbox):
+        for name, read in {
+            "Blade.Runner.2049.005.2020": ("Blade Runner 2049", 5),
+            "Batman.66.001.2016": ("Batman 66", 1),
+            "100 Bullets 007 - One (2000)": ("100 Bullets", 7),
+        }.items():
+            parsed = importinbox._read_name(name + ".cbz")
+            assert (parsed["series_name"], parsed["chapter_number"]) == read
+
     def test_an_annual_does_not_go_to_the_main_series(self, importinbox):
         assert self._match(importinbox, "Batman Annual", ["Batman Annual 050 (2018)"]) is None
 
