@@ -141,7 +141,9 @@ def _asked(api):
     return dict(kinds)
 
 
-def test_an_import_asks_for_the_details_of_all_series_once(ctx, api, covers):
+@pytest.mark.parametrize("include_unavailable", [False, True])
+def test_an_import_asks_for_the_details_of_all_series_once(ctx, api, covers, include_unavailable):
+    ctx.config.MANGADEX_INCLUDE_UNAVAILABLE = include_unavailable
     alone = _rows_of_single_adds(IDS)
     api.calls.clear()
     covers.clear()
@@ -150,6 +152,11 @@ def test_an_import_asks_for_the_details_of_all_series_once(ctx, api, covers):
 
     assert _rows() == alone
     assert _asked(api) == {"shared": 1, "chapter": 6, "aggregate": 6}
+    assert all(
+        ("includeUnavailable" in call["params"]) == include_unavailable
+        for call in api.calls
+        if call["path"] == "/chapter"
+    )
     assert covers == [("md-" + i, "mangadex") for i in IDS]
 
 

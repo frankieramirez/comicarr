@@ -266,6 +266,8 @@ _KEYS: tuple[ConfigKey, ...] = (
     ConfigKey("MANGADEX_ENABLED", bool, "MangaDex", True, readable=True, writable=True),
     ConfigKey("MANGADEX_LANGUAGES", str, "MangaDex", "en", readable=True, writable=True),
     ConfigKey("MANGADEX_CONTENT_RATING", str, "MangaDex", "safe,suggestive", readable=True, writable=True),
+    ConfigKey("MANGADEX_INCLUDE_UNAVAILABLE", bool, "MangaDex", False, readable=True, writable=True),
+    ConfigKey("MANGADEX_ALL_LANGUAGE_DATE_FALLBACK", bool, "MangaDex", False, readable=True, writable=True),
     ConfigKey("MAL_ENABLED", bool, "MAL", False, readable=True, writable=True),
     ConfigKey("MAL_CLIENT_ID", str, "MAL", None, writable=True),
     ConfigKey("LOG_DIR", str, "Logs", None, readable=True),

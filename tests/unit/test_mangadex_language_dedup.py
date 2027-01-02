@@ -51,8 +51,6 @@ class TestLanguageDedup:
     @patch("comicarr.app.manga.mangadex.get_manga_chapters")
     def test_preferred_language_wins_and_fallback_fills_gaps(self, mock_chapters):
         """Each chapter keeps its highest-priority language; lower ones fill only gaps."""
-        from comicarr.app.manga import mangadex
-
         mangadex.clear_cache()
         mock_chapters.return_value = {
             "chapters": [
@@ -76,8 +74,6 @@ class TestLanguageDedup:
     @patch("comicarr.app.manga.mangadex.get_manga_chapters")
     def test_unnumbered_chapters_are_preserved(self, mock_chapters):
         """Chapters without a number (oneshots) survive de-duplication."""
-        from comicarr.app.manga import mangadex
-
         mangadex.clear_cache()
         mock_chapters.return_value = {
             "chapters": [
@@ -91,6 +87,129 @@ class TestLanguageDedup:
 
         assert any(c["chapter"] is None for c in result)
         assert any(c["chapter"] == "1" for c in result)
+
+
+def test_unavailable_metadata_is_opt_in_and_ranks_availability_within_language(monkeypatch):
+    def entry(chapter_id, number, language, unavailable=False):
+        return {
+            "id": chapter_id,
+            "attributes": {
+                "chapter": number,
+                "translatedLanguage": language,
+                "isUnavailable": unavailable,
+                "publishAt": "2024-12-24T23:16:37+00:00",
+            },
+        }
+
+    def request(path, params):
+        assert path == "/chapter"
+        assert params["translatedLanguage[]"] == ["en", "de"]
+        if not params.get("includeUnavailable"):
+            assert "includeUnavailable" not in params
+            return {"result": "ok", "total": 1, "data": [entry("de-1", "1", "de")]}
+        assert params["includeUnavailable"] == 1
+        if params["offset"] == 0:
+            return {
+                "result": "ok",
+                "total": 101,
+                "data": [
+                    entry("de-1", "1", "de"),
+                    entry("en-1", "1", "en", unavailable=True),
+                    entry("en-2-unavailable", "2", "en", unavailable=True),
+                    entry("en-3", "3", "en"),
+                ],
+            }
+        assert params["offset"] == 100
+        return {
+            "result": "ok",
+            "total": 101,
+            "data": [entry("en-2", "2", "en"), entry("en-3-unavailable", "3", "en", unavailable=True)],
+        }
+
+    monkeypatch.setattr(mangadex, "_make_request", request)
+    monkeypatch.setattr(mangadex, "_CHAPTER_CACHE", {})
+    options = {"languages": ["en", "de"], "include_unavailable": False}
+
+    default = mangadex.get_all_chapters(MANGA_ID, **options)
+    opted_in = mangadex.get_all_chapters(MANGA_ID, **options, include_unavailable_metadata=True)
+
+    assert [chapter["id"] for chapter in default] == ["de-1"]
+    assert [chapter["id"] for chapter in opted_in] == ["en-1", "en-2", "en-3"]
+    assert opted_in[0]["release_date"] == "2024-12-24"
+    assert opted_in[0]["unavailable"] is True
+    assert mangadex.get_all_chapters(MANGA_ID, **options) == default
+
+
+def test_fallback_dates_batches_and_paginates_without_a_language_filter(monkeypatch):
+    monkeypatch.setattr(mangadex, "_get_languages", lambda: ["en", "de"])
+    requests = []
+
+    def entry(number, language, publication):
+        return {"attributes": {"chapter": number, "translatedLanguage": language, "publishAt": publication}}
+
+    def request(path, params):
+        assert path == "/chapter"
+        assert params["includeUnavailable"] == 1
+        assert "translatedLanguage[]" not in params
+        batch, offset = params["chapter[]"], params["offset"]
+        requests.append((batch[0], len(batch), offset))
+        if batch == ["200"]:
+            return {"result": "ok", "total": 1, "data": [entry("200", "ru", "2025-03-03T00:00:00Z")]}
+        if offset == 0:
+            return {
+                "result": "ok",
+                "total": 101,
+                "data": [entry("100", "de", "2025-01-01"), entry("101", "ru", "2025-01-02")],
+            }
+        return {
+            "result": "ok",
+            "total": 101,
+            "data": [
+                entry("100", "en", "2025-02-02"),
+                entry("101", "fr", "2025-02-03"),
+                entry("102", "en", "0000-00-00"),
+            ],
+        }
+
+    monkeypatch.setattr(mangadex, "_make_request", request)
+
+    assert mangadex.get_fallback_chapter_dates(MANGA_ID, map(str, range(100, 201))) == {
+        "100": "2025-02-02",
+        "101": "2025-01-02",
+        "200": "2025-03-03",
+    }
+    assert requests == [("100", 100, 0), ("100", 100, 100), ("200", 1, 0)]
+
+
+@pytest.mark.parametrize("incomplete_page", [None, {"result": "ok", "total": 101, "data": []}])
+def test_fallback_dates_retry_an_incomplete_batch(monkeypatch, incomplete_page):
+    monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(MANGADEX_LANGUAGES="en"))
+    retry = False
+
+    def page(number, language, publication, total):
+        return {
+            "result": "ok",
+            "total": total,
+            "data": [{"attributes": {"chapter": number, "translatedLanguage": language, "publishAt": publication}}],
+        }
+
+    def request(_path, params):
+        if params["chapter[]"][0] == "100":
+            assert params["offset"] == 0
+            return page("100", "en", "2025-01-02", 1)
+        assert params["chapter[]"] == ["200"]
+        if params["offset"] == 0:
+            return page("200", "ru", "2020-01-01", 101)
+        assert params["offset"] == 100
+        return page("200", "en", "2025-01-01", 101) if retry else incomplete_page
+
+    monkeypatch.setattr(mangadex, "_make_request", request)
+
+    dates = mangadex.get_fallback_chapter_dates(MANGA_ID, map(str, range(100, 201)))
+    assert dates == {"100": "2025-01-02"}
+
+    retry = True
+    assert mangadex.get_fallback_chapter_dates(MANGA_ID, ["200"]) == {"200": "2025-01-01"}
 
 
 @pytest.mark.parametrize(

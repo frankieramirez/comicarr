@@ -5149,6 +5149,10 @@ msgstr "تضمين الأعداد السنوية"
 msgid "Include cover image"
 msgstr "تضمين صورة الغلاف"
 
+#: src/components/settings/ApiTab.tsx
+msgid "Include unavailable chapter metadata"
+msgstr "تضمين البيانات الوصفية للفصول غير المتاحة"
+
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Include Usenet indexers"
 msgstr "تضمين مفهرسات Usenet"
@@ -10718,6 +10722,10 @@ msgstr "URL"
 msgid "URL of your Gotify server"
 msgstr "عنوان خادم Gotify الخاص بك"
 
+#: src/components/settings/ApiTab.tsx
+msgid "Use all languages for missing chapter dates"
+msgstr "استخدام جميع اللغات لاستكمال تواريخ الفصول الناقصة"
+
 #: src/components/series/SeriesFolder.tsx
 msgid "Use automatic folder"
 msgstr "استخدام المجلد التلقائي"
@@ -10761,6 +10769,10 @@ msgstr "استخدام Metron للبحث"
 #: src/components/settings/ApiTab.tsx
 msgid "Use MyAnimeList for manga search and metadata (MangaDex still provides chapter data)"
 msgstr "استخدام MyAnimeList للبحث عن المانغا وبياناتها الوصفية (ما زال MangaDex يوفّر بيانات الفصول)"
+
+#: src/components/settings/ApiTab.tsx
+msgid "Use publication dates from unavailable MangaDex chapters when adding or refreshing manga, so Wanted chapters can be searched through indexers."
+msgstr "استخدم تواريخ نشر الفصول غير المتاحة في MangaDex عند إضافة المانغا أو تحديثها، حتى تتمكن من البحث عن الفصول التي تحمل حالة «مطلوب» عبر المفهرسات."
 
 #: src/components/settings/MovedLibraryNotice.tsx
 msgid "Use the folders in my library"
@@ -11101,6 +11113,10 @@ msgstr "عندما يطابق ملف سلسلة في مكتبتك"
 #: src/components/settings/DdlMirrorOrder.tsx
 msgid "When a GetComics post offers several download links, Comicarr tries them in this order."
 msgstr "عندما يوفّر منشور GetComics عدة روابط تنزيل، يجرّبها Comicarr بهذا الترتيب."
+
+#: src/components/settings/ApiTab.tsx
+msgid "When adding or refreshing manga, look for missing publication dates in any language, including unavailable MangaDex chapters."
+msgstr "عند إضافة المانغا أو تحديثها، ابحث عن تواريخ النشر الناقصة بأي لغة، بما في ذلك فصول MangaDex غير المتاحة."
 
 #: src/components/settings/AboutTab.tsx
 msgid "When enabled, Comicarr checks for new releases automatically on a schedule. Turn off to stop automatic checks; you can still use Check now."

@@ -24,5 +24,6 @@
   "0023_manga_volume_ranges.py": "1b374acc087cf5200732f7e2ac04284d2aa4beaa2f22ed759faf7f8fdae67c54",
   "0024_physical_copies.py": "88c9fb275d83c71698f50e78810e237f721a34c7723f2df0973339cd3d5e503f",
   "0025_storyarcs_empty_rows.py": "bdcf4e2865db90189495594fbd0abd2a0cc21fc3aa09996a135558e41cba4b1b",
-  "0026_issue_page_indexes.py": "f0e775e558784d2efd49b7d5b182375448da81175bf8bcab50e7ffcd1dac7e22"
+  "0026_issue_page_indexes.py": "f0e775e558784d2efd49b7d5b182375448da81175bf8bcab50e7ffcd1dac7e22",
+  "0027_mangadex_fallback_dates.py": "14ed8a59a693e2e4766cc773c12dd78da7c6df14764cbb153c8626e9bd352f3f"
 }

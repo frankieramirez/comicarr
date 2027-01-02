@@ -5149,6 +5149,10 @@ msgstr "包含年刊"
 msgid "Include cover image"
 msgstr "包含封面图片"
 
+#: src/components/settings/ApiTab.tsx
+msgid "Include unavailable chapter metadata"
+msgstr "包含不可用章节的元数据"
+
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Include Usenet indexers"
 msgstr "包含 Usenet 索引器"
@@ -10718,6 +10722,10 @@ msgstr "URL"
 msgid "URL of your Gotify server"
 msgstr "你的 Gotify 服务器 URL"
 
+#: src/components/settings/ApiTab.tsx
+msgid "Use all languages for missing chapter dates"
+msgstr "使用所有语言补全章节日期"
+
 #: src/components/series/SeriesFolder.tsx
 msgid "Use automatic folder"
 msgstr "使用自动文件夹"
@@ -10761,6 +10769,10 @@ msgstr "使用 Metron 搜索"
 #: src/components/settings/ApiTab.tsx
 msgid "Use MyAnimeList for manga search and metadata (MangaDex still provides chapter data)"
 msgstr "使用 MyAnimeList 进行日漫搜索和元数据（章节数据仍由 MangaDex 提供）"
+
+#: src/components/settings/ApiTab.tsx
+msgid "Use publication dates from unavailable MangaDex chapters when adding or refreshing manga, so Wanted chapters can be searched through indexers."
+msgstr "添加或刷新漫画时，使用 MangaDex 上不可用章节的发布日期，以便通过索引器搜索状态为“待获取”的章节。"
 
 #: src/components/settings/MovedLibraryNotice.tsx
 msgid "Use the folders in my library"
@@ -11101,6 +11113,10 @@ msgstr "当文件与你书库中的系列匹配时"
 #: src/components/settings/DdlMirrorOrder.tsx
 msgid "When a GetComics post offers several download links, Comicarr tries them in this order."
 msgstr "当 GetComics 帖子提供多个下载链接时，Comicarr 会按此顺序尝试。"
+
+#: src/components/settings/ApiTab.tsx
+msgid "When adding or refreshing manga, look for missing publication dates in any language, including unavailable MangaDex chapters."
+msgstr "添加或刷新漫画时，在所有语言中查找缺失的发布日期，包括 MangaDex 上不可用章节的发布日期。"
 
 #: src/components/settings/AboutTab.tsx
 msgid "When enabled, Comicarr checks for new releases automatically on a schedule. Turn off to stop automatic checks; you can still use Check now."

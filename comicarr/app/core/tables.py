@@ -159,6 +159,7 @@ issues = Table(
     Column("inCacheDIR", Text),
     Column("ChapterNumber", Text),
     Column("VolumeNumber", Text),
+    Column("MangaDexFallbackDate", String(10)),
     UniqueConstraint("IssueID", name="uq_issues_issueid"),
 )
 

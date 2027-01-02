@@ -128,7 +128,7 @@ unchanged. See [updating](https://comicarr.com/docs/deployment/updating) for det
 | --- | --- |
 | [Installation](https://comicarr.com/docs/installation) | Docker paths, permissions, and platform notes |
 | [Configuration](https://comicarr.com/docs/configuration) | Providers, download clients, and settings |
-| [Operator guide](docs/operator-guide.md) | Release review, packs, comic/manga classification, and logging |
+| [Operator guide](docs/operator-guide.md) | Release review, packs, comic/manga classification, MangaDex chapter dates, and logging |
 | [Download recovery](docs/operations/acquisition-recovery.md) | Investigating acquisitions that need attention |
 | [API reference](https://comicarr.com/docs/api) | REST endpoints, authentication, and live events |
 

@@ -282,6 +282,24 @@ export function ApiTab({
             helpText={t`Comma-separated ratings: safe, suggestive, erotica, pornographic`}
             error={errors?.mangadex_content_rating}
           />
+          <SettingField
+            label={t`Include unavailable chapter metadata`}
+            type="checkbox"
+            checked={formData.mangadex_include_unavailable}
+            onChange={(checked) =>
+              onChange("mangadex_include_unavailable", checked)
+            }
+            helpText={t`Use publication dates from unavailable MangaDex chapters when adding or refreshing manga, so Wanted chapters can be searched through indexers.`}
+          />
+          <SettingField
+            label={t`Use all languages for missing chapter dates`}
+            type="checkbox"
+            checked={formData.mangadex_all_language_date_fallback}
+            onChange={(checked) =>
+              onChange("mangadex_all_language_date_fallback", checked)
+            }
+            helpText={t`When adding or refreshing manga, look for missing publication dates in any language, including unavailable MangaDex chapters.`}
+          />
         </SettingGroup>
       )}
     </div>

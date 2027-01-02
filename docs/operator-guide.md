@@ -12,6 +12,30 @@ can still use manga chapter labels and matching rules. The choice applies to
 future searches, refreshes, and post-processing. It won't change the provider or
 rewrite existing files and issue history.
 
+## MangaDex chapter dates
+
+In **Settings → Sources and keys → MangaDex**, choose how Comicarr looks up
+publication dates when you add or refresh manga that uses MangaDex for chapter
+data. Both settings are off by default and can be enabled independently.
+
+- **Include unavailable chapter metadata** includes MangaDex entries in your
+  configured languages even when MangaDex cannot serve the chapter. These entries
+  can still supply a chapter number and publication date.
+- **Use all languages for missing chapter dates** checks every language,
+  including unavailable entries, for chapters that still need a date after the
+  configured-language lookup. This fallback supplies publication dates only.
+
+Save your settings, then open an existing series and select **Refresh** to fill
+in missing dates. The optional lookups fill gaps in recorded dates. An available
+upload in the preferred chapter language can still supply a corrected date.
+Comicarr keeps chapter statuses and linked files. It uses your configured
+language order for chapter titles and volume numbers, preferring an available
+entry when several are in the same language.
+
+A publication date can make a Wanted chapter eligible for indexer searches on
+or after that date. Check the search results for a release in your preferred
+language.
+
 ## Interactive release search
 
 Open **Releases**, stay on the **Mine** tab, and choose **Review releases** for

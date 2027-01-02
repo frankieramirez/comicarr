@@ -29,7 +29,7 @@ API Documentation: https://api.mangadex.org/docs/
 import re
 import threading
 import time
-from datetime import datetime
+from datetime import date, datetime
 from itertools import zip_longest
 
 import requests
@@ -778,9 +778,68 @@ def find_by_mal_id(mal_id, title_hint=None, alternate_titles=None, *, allow_titl
     return None
 
 
-def chapters_request(manga_id, languages=None, limit=100, offset=0):
+def include_unavailable_metadata():
+    """Whether manga adds and refreshes should ask for unavailable uploads."""
+    return getattr(runtime.current().config, "MANGADEX_INCLUDE_UNAVAILABLE", False)
+
+
+def _publication_date(publish_at):
+    try:
+        return date.fromisoformat((publish_at or "")[:10]).isoformat()
+    except ValueError:
+        return None
+
+
+def get_fallback_chapter_dates(manga_id, chapter_numbers):
+    """Look up dates across all languages, returning results from completed batches."""
+    numbers = sorted(set(chapter_numbers))
+    priority = {language: index for index, language in enumerate(_chapter_languages())}
+    dates = {}
+    limit = 100
+    for start in range(0, len(numbers), limit):
+        batch = numbers[start : start + limit]
+        best_dates = {}
+        offset = 0
+        while True:
+            data = _make_request(
+                "/chapter",
+                {
+                    "manga": manga_id,
+                    "chapter[]": batch,
+                    "includeUnavailable": 1,
+                    "limit": limit,
+                    "offset": offset,
+                    "order[publishAt]": "asc",
+                },
+            )
+            if not data or data.get("result") != "ok":
+                return dates
+
+            entries = data.get("data", [])
+            total = data.get("total", 0)
+            if not entries and offset < total:
+                return dates
+
+            for entry in entries:
+                attributes = entry.get("attributes", {})
+                number = attributes.get("chapter")
+                publication = _publication_date(attributes.get("publishAt"))
+                if number not in batch or publication is None:
+                    continue
+                rank = (priority.get(attributes.get("translatedLanguage"), len(priority)), publication)
+                if number not in best_dates or rank < best_dates[number]:
+                    best_dates[number] = rank
+
+            offset += limit
+            if offset >= total:
+                break
+        dates.update((number, rank[1]) for number, rank in best_dates.items())
+    return dates
+
+
+def chapters_request(manga_id, languages=None, limit=100, offset=0, *, include_unavailable_metadata=False):
     """The request for one page of a manga's chapter list."""
-    return "/chapter", {
+    params = {
         "manga": manga_id,
         "translatedLanguage[]": _chapter_languages() if languages is None else languages,
         "limit": min(limit, 100),
@@ -788,6 +847,9 @@ def chapters_request(manga_id, languages=None, limit=100, offset=0):
         "order[chapter]": "asc",
         "includes[]": ["scanlation_group"],
     }
+    if include_unavailable_metadata:
+        params["includeUnavailable"] = 1
+    return "/chapter", params
 
 
 class ChaptersUnanswered(Exception):
@@ -798,7 +860,7 @@ class ChaptersUnanswered(Exception):
         self.chapters = chapters
 
 
-def get_manga_chapters(manga_id, languages=None, limit=100, offset=0):
+def get_manga_chapters(manga_id, languages=None, limit=100, offset=0, *, include_unavailable_metadata=False):
     """
     Get chapter list for a manga.
 
@@ -807,6 +869,7 @@ def get_manga_chapters(manga_id, languages=None, limit=100, offset=0):
         languages: List of language codes to filter by (defaults to config)
         limit: Number of chapters per request (max 100)
         offset: Offset for pagination
+        include_unavailable_metadata: Request metadata for uploads MangaDex cannot serve
 
     Returns:
         dict with 'chapters' list and 'pagination' metadata, and 'unanswered'
@@ -816,7 +879,9 @@ def get_manga_chapters(manga_id, languages=None, limit=100, offset=0):
 
     logger.info("[MANGADEX] Fetching chapters for manga: %s (offset=%s, limit=%s)" % (manga_id, offset, limit))
 
-    data = _make_request(*chapters_request(manga_id, languages, limit, offset))
+    data = _make_request(
+        *chapters_request(manga_id, languages, limit, offset, include_unavailable_metadata=include_unavailable_metadata)
+    )
 
     if not data or data.get("result") != "ok":
         logger.error("[MANGADEX] Failed to fetch chapters for manga %s" % manga_id)
@@ -853,6 +918,7 @@ def get_manga_chapters(manga_id, languages=None, limit=100, offset=0):
                 "updated_at": attributes.get("updatedAt"),
                 "scanlation_group": group_name,
                 "external_url": attributes.get("externalUrl"),
+                "unavailable": attributes.get("isUnavailable", False),
                 "issue_number": chapter_num,
                 "issue_name": attributes.get("title") or f"Chapter {chapter_num}",
                 "release_date": attributes.get("publishAt", "")[:10] if attributes.get("publishAt") else None,
@@ -941,7 +1007,9 @@ def whole_chapter_number(chapter):
     return int(number)
 
 
-def get_all_chapters(manga_id, languages=None, include_unavailable=True):
+def get_all_chapters(
+    manga_id, languages=None, include_unavailable=True, *, include_unavailable_metadata=False, fill_missing_dates=False
+):
     """
     Get all chapters for a manga (handles pagination automatically).
 
@@ -952,6 +1020,8 @@ def get_all_chapters(manga_id, languages=None, include_unavailable=True):
         manga_id: MangaDex manga UUID (without md- prefix)
         languages: List of language codes to filter by
         include_unavailable: If True, include chapters without uploads
+        include_unavailable_metadata: Request metadata for uploads MangaDex cannot serve
+        fill_missing_dates: Use another configured upload's date when the preferred entry has none
 
     Returns:
         List of all chapters
@@ -962,28 +1032,35 @@ def get_all_chapters(manga_id, languages=None, include_unavailable=True):
     """
     manga_id = series_kind.strip_prefix(manga_id)
 
-    cache_key = f"{manga_id}:{','.join(languages or _chapter_languages())}:{include_unavailable}"
+    priority = languages if languages is not None else _chapter_languages()
+    cache_key = (manga_id, tuple(priority), include_unavailable, include_unavailable_metadata, fill_missing_dates)
     if cache_key in _CHAPTER_CACHE:
         cache_entry = _CHAPTER_CACHE[cache_key]
         if time.time() - cache_entry["timestamp"] < CACHE_TTL:
             logger.fdebug("[MANGADEX] Cache hit for chapters of manga %s" % manga_id)
             return cache_entry["data"]
 
-    available_chapters = []
+    fetched_chapters = []
     unanswered = False
     offset = 0
     limit = 100
 
     while True:
-        result = get_manga_chapters(manga_id, languages=languages, limit=limit, offset=offset)
+        result = get_manga_chapters(
+            manga_id,
+            languages=priority,
+            limit=limit,
+            offset=offset,
+            include_unavailable_metadata=include_unavailable_metadata,
+        )
         chapters = result.get("chapters", [])
-        available_chapters.extend(chapters)
+        fetched_chapters.extend(chapters)
         unanswered = bool(result.get("unanswered"))
 
         pagination = result.get("pagination", {})
         total = pagination.get("total", 0)
 
-        if offset + limit >= total or not chapters:
+        if unanswered or offset + limit >= total or not chapters:
             break
 
         offset += limit
@@ -994,38 +1071,41 @@ def get_all_chapters(manga_id, languages=None, include_unavailable=True):
     # this the importer keys issues by chapter number alone and upserts
     # last-wins, so an enabled fallback language silently overwrites the
     # preferred one and the chapter surfaces in the UI in a language the
-    # operator never chose to read.
-    priority = languages if languages is not None else _chapter_languages()
-
-    def _language_rank(chapter):
-        """Rank a chapter by its language's position in the priority list (lower wins)."""
+    # operator never chose to read. Within that language prefer an available
+    # upload when one exists.
+    def _chapter_rank(chapter):
         language = (chapter.get("language") or "").lower()
         try:
-            return priority.index(language)
+            language_rank = priority.index(language)
         except ValueError:
-            return len(priority)
+            language_rank = len(priority)
+        return language_rank, bool(chapter.get("unavailable"))
 
     preferred_by_number = {}
+    dated_by_number = {}
     unnumbered = []
-    for ch in available_chapters:
+    for ch in fetched_chapters:
         ch_num = ch.get("chapter")
         if ch_num is None:
             unnumbered.append(ch)
             continue
         key = str(ch_num)
         incumbent = preferred_by_number.get(key)
-        if incumbent is None or _language_rank(ch) < _language_rank(incumbent):
+        if incumbent is None or _chapter_rank(ch) < _chapter_rank(incumbent):
             preferred_by_number[key] = ch
+        if fill_missing_dates:
+            publication = _publication_date(ch.get("publish_at"))
+            if publication:
+                rank = (_chapter_rank(ch), publication)
+                if key not in dated_by_number or rank < dated_by_number[key]:
+                    dated_by_number[key] = rank
 
-    available_chapters = list(preferred_by_number.values()) + unnumbered
+    for key, (_, publication) in dated_by_number.items():
+        preferred = preferred_by_number[key]
+        if _publication_date(preferred.get("publish_at")) is None:
+            preferred_by_number[key] = {**preferred, "release_date": publication, "date_from_fallback": True}
 
-    available_map = {}
-    for ch in available_chapters:
-        ch_num = ch.get("chapter")
-        if ch_num is not None:
-            available_map[str(ch_num)] = ch
-
-    all_chapters = list(available_chapters)
+    all_chapters = list(preferred_by_number.values()) + unnumbered
 
     if include_unavailable:
         manga_details = get_manga_details(manga_id)
@@ -1039,7 +1119,7 @@ def get_all_chapters(manga_id, languages=None, include_unavailable=True):
 
                 for ch_num in range(1, last_chapter + 1):
                     ch_num_str = str(ch_num)
-                    if ch_num_str in available_map:
+                    if ch_num_str in preferred_by_number:
                         continue
 
                     all_chapters.append(
@@ -1056,6 +1136,7 @@ def get_all_chapters(manga_id, languages=None, include_unavailable=True):
                             "scanlation_group": None,
                             "external_url": None,
                             "unavailable": True,
+                            "placeholder": True,
                         }
                     )
             except (ValueError, TypeError) as e:
@@ -1077,9 +1158,10 @@ def get_all_chapters(manga_id, languages=None, include_unavailable=True):
 
     _CHAPTER_CACHE[cache_key] = {"data": all_chapters, "timestamp": time.time()}
 
+    unavailable_count = sum(bool(ch.get("unavailable")) for ch in all_chapters)
     logger.info(
         "[MANGADEX] Retrieved total of %d chapters (%d available, %d unavailable) for manga %s"
-        % (len(all_chapters), len(available_chapters), len(all_chapters) - len(available_chapters), manga_id)
+        % (len(all_chapters), len(all_chapters) - unavailable_count, unavailable_count, manga_id)
     )
     return all_chapters
 

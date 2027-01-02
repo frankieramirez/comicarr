@@ -5149,6 +5149,10 @@ msgstr "Incluir anuales"
 msgid "Include cover image"
 msgstr "Incluir imagen de portada"
 
+#: src/components/settings/ApiTab.tsx
+msgid "Include unavailable chapter metadata"
+msgstr "Incluir metadatos de capítulos no disponibles"
+
 #: src/components/settings/ProwlarrSettings.tsx
 msgid "Include Usenet indexers"
 msgstr "Incluir indexadores de Usenet"
@@ -10718,6 +10722,10 @@ msgstr "URL"
 msgid "URL of your Gotify server"
 msgstr "URL de tu servidor Gotify"
 
+#: src/components/settings/ApiTab.tsx
+msgid "Use all languages for missing chapter dates"
+msgstr "Usar todos los idiomas para completar las fechas de los capítulos"
+
 #: src/components/series/SeriesFolder.tsx
 msgid "Use automatic folder"
 msgstr "Usar carpeta automática"
@@ -10761,6 +10769,10 @@ msgstr "Usar Metron para buscar"
 #: src/components/settings/ApiTab.tsx
 msgid "Use MyAnimeList for manga search and metadata (MangaDex still provides chapter data)"
 msgstr "Usar MyAnimeList para buscar manga y sus metadatos (MangaDex sigue aportando los datos de capítulos)"
+
+#: src/components/settings/ApiTab.tsx
+msgid "Use publication dates from unavailable MangaDex chapters when adding or refreshing manga, so Wanted chapters can be searched through indexers."
+msgstr "Usa las fechas de publicación de los capítulos no disponibles en MangaDex al añadir o actualizar manga, para poder buscar los capítulos con el estado «Buscado» mediante indexadores."
 
 #: src/components/settings/MovedLibraryNotice.tsx
 msgid "Use the folders in my library"
@@ -11101,6 +11113,10 @@ msgstr "Cuando un archivo coincide con una serie de tu biblioteca"
 #: src/components/settings/DdlMirrorOrder.tsx
 msgid "When a GetComics post offers several download links, Comicarr tries them in this order."
 msgstr "Cuando una publicación de GetComics ofrece varios enlaces de descarga, Comicarr los prueba en este orden."
+
+#: src/components/settings/ApiTab.tsx
+msgid "When adding or refreshing manga, look for missing publication dates in any language, including unavailable MangaDex chapters."
+msgstr "Al añadir o actualizar manga, busca en cualquier idioma las fechas de publicación que faltan, incluso en capítulos no disponibles en MangaDex."
 
 #: src/components/settings/AboutTab.tsx
 msgid "When enabled, Comicarr checks for new releases automatically on a schedule. Turn off to stop automatic checks; you can still use Check now."

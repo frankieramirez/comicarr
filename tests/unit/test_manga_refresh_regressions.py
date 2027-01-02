@@ -18,7 +18,9 @@ from sqlalchemy import create_engine, select
 from comicarr.app.core import runtime
 from comicarr.app.core.tables import comics, issues, metadata
 from comicarr.app.manga import add as manga_add
+from comicarr.app.manga import mangadex
 from comicarr.app.metadata import service as metadata_service
+from comicarr.app.search.engine import searchforissue_checker
 from comicarr.app.series import comic_add, folder_rescan, watchlist_refresh
 from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
@@ -535,7 +537,7 @@ class TestMangaRefreshPreservesLibraryState:
         )
         monkeypatch.setattr(
             "comicarr.app.manga.mangadex.get_all_chapters",
-            lambda _id: [{"chapter": "1", "title": "Romance Dawn", "publish_at": "1997-07-22T00:00:00"}],
+            lambda _id, **_kwargs: [{"chapter": "1", "title": "Romance Dawn", "publish_at": "1997-07-22T00:00:00"}],
         )
         monkeypatch.setattr("comicarr.app.manga.mangadex.get_highest_chapter_number", lambda _id: 1)
 
@@ -552,6 +554,219 @@ class TestMangaRefreshPreservesLibraryState:
         assert row["Status"] == "Downloaded"
         assert row["Location"] == "One Piece 001.cbz"
         assert row["IssueName"] == "Romance Dawn"
+
+    def test_refresh_backfills_unavailable_dates_and_preserves_existing_chapters(self, monkeypatch):
+        engine = create_engine("sqlite://")
+        metadata.create_all(engine)
+        self._seed_existing_mal(engine)
+        with engine.begin() as conn:
+            conn.execute(
+                issues.update()
+                .where(issues.c.IssueID == "mal-13-ch1")
+                .values(IssueDate="1997-07-22", ReleaseDate="1997-07-23", DateAdded="2024-01-01")
+            )
+            conn.execute(
+                issues.insert(),
+                {
+                    "IssueID": "mal-13-ch2",
+                    "ComicID": "mal-13",
+                    "Issue_Number": "2",
+                    "ChapterNumber": "2",
+                    "Status": "Wanted",
+                    "IssueDate": "0000-00-00",
+                },
+            )
+        monkeypatch.setattr(comic_add.db, "get_engine", lambda: engine)
+        config = SimpleNamespace(AUTOWANT_ALL=True, MANGADEX_LANGUAGES="en", MANGADEX_INCLUDE_UNAVAILABLE=False)
+        monkeypatch.setattr(runtime.current(), "config", config)
+        monkeypatch.setattr(mangadex, "_CHAPTER_CACHE", {})
+        monkeypatch.setattr(mangadex, "get_manga_details", lambda _id: {"last_chapter": "2"})
+        monkeypatch.setattr(mangadex, "get_highest_chapter_number", lambda _id: 2)
+
+        def request(_path, params):
+            data = (
+                [
+                    {
+                        "id": f"chapter-{n}",
+                        "attributes": {
+                            "chapter": n,
+                            "translatedLanguage": "en",
+                            "publishAt": "2024-12-24T23:16:37+00:00",
+                            "isUnavailable": True,
+                        },
+                    }
+                    for n in ("1", "2", "3")
+                ]
+                if params.get("includeUnavailable")
+                else []
+            )
+            return {"result": "ok", "data": data, "total": len(data)}
+
+        monkeypatch.setattr(mangadex, "_make_request", request)
+
+        def refresh():
+            manga_add._populate_manga_chapters("mal-13", "One Piece", "uuid-1", None, {"ComicID": "mal-13"})
+            with engine.connect() as conn:
+                return conn.execute(select(issues).order_by(issues.c.IssueID)).mappings().all()
+
+        def eligible(row):
+            return searchforissue_checker(
+                row["IssueID"], row["ReleaseDate"], row["IssueDate"], row["DigitalDate"], {"entity_type": "issue"}
+            )["status"]
+
+        assert not eligible(refresh()[1])
+        config.MANGADEX_INCLUDE_UNAVAILABLE = True
+        downloaded, wanted, new = refresh()
+        assert (downloaded["IssueDate"], downloaded["ReleaseDate"]) == ("1997-07-22", "1997-07-23")
+        assert (downloaded["Status"], downloaded["Location"], downloaded["DateAdded"]) == (
+            "Downloaded",
+            "One Piece 001.cbz",
+            "2024-01-01",
+        )
+        for chapter in (wanted, new):
+            assert (chapter["IssueDate"], chapter["ReleaseDate"], chapter["Status"]) == (
+                "2024-12-24",
+                "2024-12-24",
+                "Wanted",
+            )
+            assert eligible(chapter)
+
+        config.MANGADEX_INCLUDE_UNAVAILABLE = False
+        downloaded, wanted, new = refresh()
+        assert downloaded["ReleaseDate"] == "1997-07-23"
+        assert wanted["ReleaseDate"] == new["ReleaseDate"] == "2024-12-24"
+
+    def test_all_language_fallback_updates_only_missing_dates(self, monkeypatch):
+        engine = create_engine("sqlite://")
+        metadata.create_all(engine)
+        self._seed_existing_mal(engine)
+        with engine.begin() as conn:
+            conn.execute(issues.update().where(issues.c.IssueID == "mal-13-ch1").values(ReleaseDate="1997-07-23"))
+            conn.execute(
+                issues.insert(),
+                {
+                    "IssueID": "mal-13-ch3",
+                    "ComicID": "mal-13",
+                    "Issue_Number": "3",
+                    "ChapterNumber": "3",
+                    "IssueName": "Local title",
+                    "VolumeNumber": "2",
+                    "Status": "Wanted",
+                    "IssueDate": "0000-00-00",
+                },
+            )
+
+        config = SimpleNamespace(AUTOWANT_ALL=True, MANGADEX_LANGUAGES="en,de")
+        monkeypatch.setattr(runtime.current(), "config", config)
+        monkeypatch.setattr(comic_add.db, "get_engine", lambda: engine)
+        monkeypatch.setattr(mangadex, "_CHAPTER_CACHE", {})
+        monkeypatch.setattr(mangadex, "get_manga_details", lambda _id: {"last_chapter": "3"})
+        monkeypatch.setattr(mangadex, "get_highest_chapter_number", lambda _id: 5)
+
+        def entry(number, language, title, volume, published=None):
+            return {
+                "id": f"{number}-{language}",
+                "attributes": {
+                    "chapter": number,
+                    "translatedLanguage": language,
+                    "title": title,
+                    "volume": volume,
+                    "publishAt": published,
+                },
+            }
+
+        all_language_queries = []
+
+        def request(path, params):
+            assert path == "/chapter"
+            if "translatedLanguage[]" in params:
+                assert params["translatedLanguage[]"] == ["en", "de"]
+                assert "includeUnavailable" not in params
+                data = [
+                    entry("2", "de", "Zwei", "7", "2025-01-02T00:00:00Z"),
+                    entry("2", "en", "Two", "1"),
+                    entry("4", "en", "Four", "3"),
+                ]
+            else:
+                assert params["includeUnavailable"] == 1
+                all_language_queries.append(params["chapter[]"])
+                data = [
+                    entry("3", "ru", "Три", "8", "2025-02-03T00:00:00Z"),
+                    entry("4", "ru", "Четыре", "8", "2025-02-04T00:00:00Z"),
+                    entry("5", "ru", "Пять", "8", "2025-02-05T00:00:00Z"),
+                ]
+                data = [c for c in data if c["attributes"]["chapter"] in params["chapter[]"]]
+            return {"result": "ok", "data": data, "total": len(data)}
+
+        monkeypatch.setattr(mangadex, "_make_request", request)
+
+        def refresh():
+            manga_add._populate_manga_chapters("mal-13", "One Piece", "uuid-1", None, {"ComicID": "mal-13"})
+            with engine.connect() as conn:
+                return conn.execute(select(issues).order_by(issues.c.IssueID)).mappings().all()
+
+        assert refresh()[2]["ReleaseDate"] is None
+        assert all_language_queries == []
+        config.MANGADEX_ALL_LANGUAGE_DATE_FALLBACK = True
+        existing, configured, wanted, preferred, aggregate = refresh()
+        assert all_language_queries == [["3", "4", "5"]]
+        assert existing["ReleaseDate"] == "1997-07-23"
+        assert existing["MangaDexFallbackDate"] is None
+        assert (configured["ReleaseDate"], configured["IssueName"], configured["VolumeNumber"]) == (
+            "2025-01-02",
+            "Two",
+            "1",
+        )
+        assert (wanted["ReleaseDate"], wanted["IssueName"], wanted["VolumeNumber"], wanted["Status"]) == (
+            "2025-02-03",
+            "Local title",
+            "2",
+            "Wanted",
+        )
+        assert searchforissue_checker(
+            wanted["IssueID"], wanted["ReleaseDate"], wanted["IssueDate"], None, {"entity_type": "issue"}
+        )["status"]
+        assert (preferred["ReleaseDate"], preferred["IssueName"], preferred["VolumeNumber"]) == (
+            "2025-02-04",
+            "Four",
+            "3",
+        )
+        assert (aggregate["ReleaseDate"], aggregate["IssueName"], aggregate["VolumeNumber"], aggregate["Status"]) == (
+            "2025-02-05",
+            "Chapter 5",
+            None,
+            "Skipped",
+        )
+        for chapter in (configured, wanted, preferred, aggregate):
+            assert chapter["MangaDexFallbackDate"] == chapter["ReleaseDate"]
+        refresh()
+        assert all_language_queries == [["3", "4", "5"]]
+
+    def test_series_preview_shows_fallback_date_after_first_refresh(self, monkeypatch):
+        engine = create_engine("sqlite://")
+        metadata.create_all(engine)
+        self._seed_existing_mal(engine)
+        monkeypatch.setattr(comic_add.db, "get_engine", lambda: engine)
+        monkeypatch.setattr(
+            runtime.current(),
+            "config",
+            SimpleNamespace(AUTOWANT_ALL=True, MANGADEX_ALL_LANGUAGE_DATE_FALLBACK=True),
+        )
+        monkeypatch.setattr(mangadex, "get_all_chapters", lambda _id, **_kwargs: [{"chapter": "2", "title": "Two"}])
+        monkeypatch.setattr(mangadex, "get_highest_chapter_number", lambda _id: 3)
+        monkeypatch.setattr(
+            mangadex, "get_fallback_chapter_dates", lambda _id, _numbers: {"2": "2025-02-04", "3": "2025-02-05"}
+        )
+
+        manga_add._populate_manga_chapters("mal-13", "One Piece", "uuid-1", None, {"ComicID": "mal-13"})
+
+        with engine.connect() as conn:
+            chapter_date = conn.execute(
+                select(issues.c.ReleaseDate).where(issues.c.IssueID == "mal-13-ch2")
+            ).scalar_one()
+        (preview,) = series_queries.list_comics()
+        assert chapter_date == "2025-02-04"
+        assert (preview["LatestIssue"], preview["LatestDate"]) == ("2", chapter_date)
 
 
 class TestMangaRefreshPreservesContentKind:
