@@ -144,6 +144,13 @@ def test_only_a_click_on_one_issue_interrupts(work, run, more):
     assert run({("auto", 1): more})[:2] == ["auto", "auto done"]
 
 
+def test_a_click_on_the_issue_that_is_searched_for_does_not_start_it_again(work, run):
+    """The search would lose what it did so far, so the answer would come later than without the click."""
+    put("auto")
+
+    assert run({("auto", 1): lambda: click("auto")}) == ["auto", "auto done", "auto", "auto done"]
+
+
 def test_a_search_of_a_person_is_not_interrupted(work, run):
     click("first")
 

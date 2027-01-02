@@ -172,10 +172,10 @@ class FairSearchQueue(queue.Queue):
                 return self.queue[CONTROL].popleft()
             return self.queue[INTERACTIVE].pop_first(lambda item: item.get("skips_hold"))
 
-    def someone_waits(self) -> bool:
-        """Whether a search that a person started for one issue is in the queue."""
+    def someone_waits(self, besides: str | None = None) -> bool:
+        """Whether a search that a person started for one issue is in the queue. One for *besides* does not count."""
         with self.mutex:
-            return any(item.get("skips_hold") for item in self.queue[INTERACTIVE])
+            return any(item.get("skips_hold") and item["issueid"] != besides for item in self.queue[INTERACTIVE])
 
     def waiting(self) -> set:
         """``(run_id, entity_type, issue id)`` of every search no worker has taken yet."""

@@ -1239,11 +1239,12 @@ def _whom_to_let_pass(queue, command, begun):
     """What tells an automatic search that a person waits, or None when it runs to its end.
 
     With several such searches in the queue it is the turn of this one all the same.
+    Who asks for the very issue that is searched for waits less when this goes on than when it starts again.
     """
     someone_waits = getattr(queue, "someone_waits", None)
     if someone_waits is None or not command.run_id or command.queue_priority == INTERACTIVE:
         return None
-    return None if begun >= _GIVES_WAY or someone_waits() else someone_waits
+    return None if begun >= _GIVES_WAY or someone_waits() else partial(someone_waits, besides=command.issueid)
 
 
 # A search that began this often is not kept again, or a disk that is full for some
