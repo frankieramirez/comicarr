@@ -465,6 +465,9 @@ def _reason(title, name, number, year, series_year, version):
         "199603 Scarlet Witch 008 (2025)",
         "Scarlet Witch 008.NOW (2025)",
         "Scarlet Witch 008 [2025]",
+        # The parser also reads what stands before a dash as another name.
+        "Scarlet Witch - 008 (2025)",
+        "Scarlet Witch - #8 (2025)",
     ],
 )
 def test_common_release_name_shapes_match_the_plain_form(title):
@@ -495,6 +498,11 @@ def test_html_entity_in_a_release_name_is_decoded(title):
         ("059 - Scarlet Witch 009 (2025)", "Scarlet Witch", "rejected.issue_mismatch"),
         ("Scarlet Witch 009.NOW (2025)", "Scarlet Witch", "rejected.issue_mismatch"),
         ("Scarlet Witch 008 [1999]", "Scarlet Witch", "rejected.year_mismatch"),
+        ("Scarlet Witch - 009 (2025)", "Scarlet Witch", "rejected.issue_mismatch"),
+        ("Scarlet Witch - 008 (1999)", "Scarlet Witch", "rejected.year_mismatch"),
+        ("Scarlet Witch - Annual 008 (2025)", "Scarlet Witch", "rejected.alternate_series"),
+        ("Scarlet Witch - Vision 008 (2025)", "Scarlet Witch", "rejected.alternate_series"),
+        ("Scarlet Witch - Vision 008 (2025)", "Vision", "rejected.series_mismatch"),
     ],
 )
 def test_reading_more_name_shapes_does_not_match_the_wrong_release(title, name, expected):

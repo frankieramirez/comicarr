@@ -11,11 +11,14 @@
 
 import ast
 import datetime
-import re
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from comicarr.app.core import runtime
+from comicarr.app.library.filechecker import FileChecker
 from comicarr.app.manga.acquisition import search_plan_for_series, search_terms_for_target
 from comicarr.app.manga.ledger import volume_numbers_match
 from comicarr.app.manga.parse import parse_in_series_context, parse_kwargs_for_series
@@ -27,7 +30,6 @@ from comicarr.app.search.rss_feeds import mangaCheck
 
 _LIFECYCLE_PATH = Path(__file__).resolve().parents[2] / "comicarr" / "app" / "core" / "lifecycle.py"
 _SEARCH_PATH = Path(__file__).resolve().parents[2] / "comicarr" / "app" / "search" / "engine.py"
-_FILECHECKER_PATH = Path(__file__).resolve().parents[2] / "comicarr" / "app" / "library" / "filechecker.py"
 
 
 def _is_search_init(func):
@@ -371,16 +373,24 @@ def test_half_volume_keeps_its_fraction_through_search_and_match():
     assert volume_numbers_match("v01", "1.5") is False
 
 
-def test_filechecker_captures_a_fractional_manga_volume():
-    """The volume pattern must keep the fraction, as the chapter pattern does."""
-    pattern = re.compile(r"(?:v(?:ol(?:ume)?)?\.?\s*)(\d+(?:\.\d+)?)", re.IGNORECASE)
-    source = _FILECHECKER_PATH.read_text(encoding="utf-8")
-    assert pattern.pattern in source, "filechecker no longer uses the fractional volume pattern"
-
-    assert pattern.search("Kanojo v01.5 (2020) (Digital)").group(1) == "01.5"
-    assert pattern.search("Kanojo v01 (2020) (Digital)").group(1) == "01"
-    # an extension must not be read as a fraction
-    assert pattern.search("Kanojo v01.cbz").group(1) == "01"
+@pytest.mark.parametrize(
+    "name, volume, number",
+    [
+        ("Kanojo v01.5 (2020) (Digital)", "v01.5", ".5"),
+        ("Kanojo v01 (2020) (Digital)", "v01", None),
+        ("Kanojo v01", "v01", None),
+        # What follows a dot here is the year or the issue.
+        ("Kanojo.v01.2020.Digital", "v01", None),
+        ("Kanojo.Vol.01.2020.Digital", "v01", None),
+        ("Kanojo.v2020.007.2021.Digital", "v2020", "007"),
+        ("Kanojo.v2.007.2021.Digital", "v2", "007"),
+    ],
+)
+def test_filechecker_reads_only_a_short_fraction_into_the_volume(monkeypatch, name, volume, number):
+    config = SimpleNamespace(IGNORE_SEARCH_WORDS=[], ANNUALS_ON=False, READ2FILENAME=False, ENABLE_TORRENTS=False)
+    monkeypatch.setattr(runtime.current(), "config", config)
+    parsed = FileChecker(file=name + ".cbz").listFiles()
+    assert (parsed["series_name"], parsed["series_volume"], parsed["issue_number"]) == ("Kanojo", volume, number)
 
 
 def test_search_init_wires_volume_queries_instead_of_alternatesearch():
