@@ -14,8 +14,12 @@ from __future__ import annotations
 import queue
 from collections import OrderedDict, deque
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from itertools import chain
 from typing import Any
+
+from comicarr.app.core import pacing
 
 INTERACTIVE = "interactive"
 NEW_ISSUE = "new_issue"
@@ -23,6 +27,38 @@ ROUTINE = "routine"
 RECOVERY = "recovery"
 LATER = "later"
 CONTROL = "control"
+
+_SOMEONE_WAITS: ContextVar[Callable[[], bool] | None] = ContextVar("someone_waits", default=None)
+
+
+class GaveWay(BaseException):
+    """An automatic search stopped between two requests, for a search that a person asked for.
+
+    It is not an ``Exception``, so nothing on the way out takes it for a failed search.
+    """
+
+
+@contextmanager
+def giving_way(someone_waits: Callable[[], bool] | None) -> Iterator[None]:
+    """Let the search inside stop in its next pause once *someone_waits* says so."""
+    token = _SOMEONE_WAITS.set(someone_waits)
+    try:
+        yield
+    finally:
+        _SOMEONE_WAITS.reset(token)
+
+
+def pause_before_request(seconds: float) -> None:
+    """Wait as an indexer asks for, or raise ``GaveWay``. Nothing is half done here."""
+    someone_waits = _SOMEONE_WAITS.get()
+    if someone_waits is None:
+        pacing.wait(seconds)
+        return
+    while seconds > 0:
+        if someone_waits():
+            raise GaveWay
+        pacing.wait(min(1, seconds))
+        seconds -= 1
 
 
 class _RunTurns:
@@ -135,6 +171,11 @@ class FairSearchQueue(queue.Queue):
             if self.queue[CONTROL]:
                 return self.queue[CONTROL].popleft()
             return self.queue[INTERACTIVE].pop_first(lambda item: item.get("skips_hold"))
+
+    def someone_waits(self) -> bool:
+        """Whether a search that a person started for one issue is in the queue."""
+        with self.mutex:
+            return any(item.get("skips_hold") for item in self.queue[INTERACTIVE])
 
     def waiting(self) -> set:
         """``(run_id, entity_type, issue id)`` of every search no worker has taken yet."""
