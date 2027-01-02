@@ -44,6 +44,7 @@ def _torrent_flags(monkeypatch):
                 "AUTO_SNATCH": False,
                 "AUTO_SNATCH_SCRIPT": "",
                 "LOCAL_TORRENT_PP": False,
+                "FILE_OPTS": "move",
                 "PP_SSHHOST": "",
                 "PP_SSHPORT": "",
                 "PP_SSHUSER": "",
@@ -195,11 +196,27 @@ def test_a_failed_copy_still_resumes_the_paused_torrent(monkeypatch, tmp_path):
     ):
         result = service.torrentinfo(torrent_hash=HASH40, download=False, monitor=True)
 
-    assert result["snatch_status"] == "IN PROGRESS"
-    assert result["copied_filepath"] == str(source)
+    assert result["snatch_status"] == "COPY FAILED"
+    assert result["copied_filepath"] is None
+    assert source.read_bytes() == b"comic"
     assert not copy_dir.exists()
     fake_client.stop_torrent.assert_called_once_with(HASH40)
     fake_client.start_torrent.assert_called_once_with(HASH40)
+
+
+@pytest.mark.parametrize("operation", ["copy", "hardlink", "softlink"])
+def test_single_file_falls_back_when_staging_cannot_write(monkeypatch, tmp_path, operation):
+    ctx = runtime.current()
+    monkeypatch.setattr(ctx.config, "FILE_OPTS", operation)
+    source, copy_dir = _downloaded(tmp_path)
+
+    with patch("os.mkdir", side_effect=PermissionError(errno.EACCES, "read-only download folder")):
+        result = _completed_deluge_download(monkeypatch, tmp_path)
+
+    assert result["snatch_status"] == "MONITOR COMPLETE"
+    assert result["copied_filepath"] == str(source)
+    assert source.read_bytes() == b"comic"
+    assert not copy_dir.exists()
 
 
 def test_a_non_pausable_client_is_monitored_without_being_paused(monkeypatch):
@@ -382,15 +399,15 @@ def test_local_torrent_pp_copies_again_on_a_second_pass(monkeypatch, tmp_path):
     _assert_copied(result, source, copy_dir)
 
 
-def test_local_torrent_pp_does_not_copy_a_folder(monkeypatch, tmp_path):
-    """A torrent that resolves to a folder is handed over as that folder."""
+def test_local_torrent_pp_refuses_to_import_an_uncopied_folder(monkeypatch, tmp_path):
+    """A Move import must never receive the original folder."""
     folder = tmp_path / "Saga.cbz"
     folder.mkdir()
 
     result = _completed_deluge_download(monkeypatch, tmp_path)
 
-    assert result["snatch_status"] == "MONITOR COMPLETE"
-    assert result["copied_filepath"] == str(folder)
+    assert result["snatch_status"] == "COPY FAILED"
+    assert result["copied_filepath"] is None
     assert list(tmp_path.iterdir()) == [folder]
 
 
@@ -414,7 +431,9 @@ def test_local_torrent_pp_second_pass_leaves_a_hardlinked_library_file_alone(mon
         result = _completed_deluge_download(monkeypatch, tmp_path)
 
     assert library_file.read_bytes() == b"comic"
-    assert result["copied_filepath"] == str(source)
+    assert result["snatch_status"] == "COPY FAILED"
+    assert result["copied_filepath"] is None
+    assert source.read_bytes() == b"comic"
     assert sorted(path.name for path in copy_dir.iterdir()) == ["Saga.cbz"]
 
     _completed_deluge_download(monkeypatch, tmp_path)
@@ -431,7 +450,8 @@ def test_local_torrent_pp_failed_copy_removes_nothing_that_is_not_its_own(monkey
 
     result = _completed_deluge_download(monkeypatch, tmp_path)
 
-    assert result["copied_filepath"] == str(source)
+    assert result["snatch_status"] == "COPY FAILED"
+    assert result["copied_filepath"] is None
     assert other.read_bytes() == b"other"
     assert not copy_dir.exists()
 
@@ -461,7 +481,8 @@ def test_local_torrent_pp_creates_nothing_under_a_missing_folder(monkeypatch, tm
     with patch("comicarr.app.downloads.torrent.clients.deluge.TorrentClient", return_value=fake_client):
         result = service.torrentinfo(torrent_hash=HASH40, download=True)
 
-    assert result["copied_filepath"] == str(missing / "Saga.cbz")
+    assert result["snatch_status"] == "COPY FAILED"
+    assert result["copied_filepath"] is None
     assert not missing.exists()
 
 

@@ -32,7 +32,8 @@ def _hash(number):
 
 
 class FakeQbittorrent:
-    def __init__(self):
+    def __init__(self, save_path):
+        self.save_path = save_path
         self.progress = {}
         self.wrongly_finished = ()
         self.requests = 0
@@ -51,7 +52,12 @@ class FakeQbittorrent:
             raise self.list_error
         progress = {**self.progress, **{number: 1 for number in self.wrongly_finished if number != probed}}
         return [
-            {"hash": _hash(number), "progress": progress[number], "save_path": "/downloads", "name": str(number)}
+            {
+                "hash": _hash(number),
+                "progress": progress[number],
+                "save_path": str(self.save_path),
+                "name": str(number),
+            }
             for number in (probed, *waiting)
             if number in progress
         ]
@@ -85,7 +91,9 @@ class Monitor:
             )
 
     def finish(self, *numbers):
-        self.client.progress.update(dict.fromkeys(numbers, 1))
+        for number in numbers:
+            (self.client.save_path / f"{_hash(number)}.cbz").write_bytes(b"synthetic comic")
+            self.client.progress[number] = 1
 
     def after_probe(self, count, action):
         self.after[count] = action
@@ -130,7 +138,9 @@ def monitor(tmp_path, monkeypatch):
     for flag in ("use_rtorrent", "use_deluge", "use_transmission", "use_utorrent"):
         monkeypatch.setattr(ctx, flag, False, raising=False)
     monkeypatch.setattr(ctx, "use_qbittorrent", True, raising=False)
-    client = FakeQbittorrent()
+    save_path = tmp_path / "downloads"
+    save_path.mkdir()
+    client = FakeQbittorrent(save_path)
     running = Monitor(client)
     probe = torrent_monitor.probe
 
