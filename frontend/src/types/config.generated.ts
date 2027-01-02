@@ -51,6 +51,7 @@ export interface ReadableConfig {
   mangadex_languages?: string;
   mangadex_content_rating?: string;
   mal_enabled?: boolean;
+  mal_prefer_english_title?: boolean;
   log_dir?: string;
   max_logsize?: number;
   max_logfiles?: number;
@@ -229,6 +230,7 @@ export interface WritableConfig {
   mangadex_content_rating?: string;
   mal_enabled?: boolean;
   mal_client_id?: string;
+  mal_prefer_english_title?: boolean;
   log_level?: number;
   check_github?: boolean;
   announce_releases?: boolean;
