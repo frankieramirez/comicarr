@@ -1677,27 +1677,38 @@ class FileChecker(object):
         watch = self.og_watchcomic
         number = series_info["issue_number"]
         justthedigits = number
-        section = r"\b(?:(?:19|20)\d{2}\s*)?(?:biannual|annual|special)\b"
         if runtime.current().config.ANNUALS_ON:
             annual = r"\b(?:biannual|annual)\b"
+            special = r"\bspecial\b"
             watch_annual = bool(re.search(annual, watch, re.I))
-            source_annual = bool(re.search(annual, series_name, re.I))
+            source_annual = bool(re.search(annual, series_name or "", re.I))
+            watch_special = bool(re.search(special, watch, re.I))
+            watch_years = set(re.findall(r"\b(?:19|20)\d{2}\b", watch))
+
+            def strip_annual(value):
+                value = value or ""
+                for watch_year in watch_years:
+                    value = re.sub(rf"\b{watch_year}\s*(?:annual|biannual)\b", " ", value, flags=re.I)
+                return re.sub(annual, " ", value, flags=re.I)
+
             if watch_annual != source_annual:
                 justthedigits = ("Annual " + str(number)) if number is not None else "Annual"
-                watch = re.sub(section, " ", watch, flags=re.I)
-                primary = [re.sub(section, " ", value or "", flags=re.I) for value in primary]
-            elif re.search(r"\bspecial\b", series_name, re.I) and not re.search(r"\bspecial\b", watch, re.I):
+                watch = strip_annual(watch)
+                primary = [strip_annual(value) for value in primary]
+                alternate = strip_annual(alternate)
+            if re.search(special, series_name or "", re.I) and not watch_special:
                 justthedigits = ("Special " + str(number)) if number is not None else "Special"
                 primary = [re.sub(r"\bspecial\b", " ", value or "", flags=re.I) for value in primary]
-            alternate = re.sub(section, " ", alternate, flags=re.I)
+            if not watch_special:
+                alternate = re.sub(special, " ", alternate, flags=re.I)
 
-        matched_alias = next(
-            (
-                alias
-                for alias in self.series_aliases
-                if any(series_titles_match(value or "", alias[0]) for value in primary)
-            ),
-            None,
+        matched_aliases = [
+            alias
+            for alias in self.series_aliases
+            if any(series_titles_match(value or "", alias[0]) for value in primary)
+        ]
+        matched_alias = next((alias for alias in matched_aliases if alias[1]), None) or (
+            matched_aliases[0] if matched_aliases else None
         )
         # "Title - 007" has the title as both; do not label it an alias match.
         alt_match = series_titles_match(alternate, watch) and alternate.casefold() != series_name.casefold()
