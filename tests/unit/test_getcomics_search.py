@@ -231,3 +231,83 @@ def test_a_site_that_does_not_answer_in_time_is_told(monkeypatch):
     source.search(is_info={"chktpb": 0})
 
     assert source.failure == ("timeout", "GetComics did not answer in time.")
+
+
+class _Catalogue(_Session):
+    """A site where ``found`` maps a search to its posts, 20 to a page. Every other search finds nothing."""
+
+    def __init__(self, found):
+        super().__init__({})
+        self.found = found
+
+    def get(self, url, params=None, **kwargs):
+        self.requests.append((params["search"], params["page"]))
+        posts = self.found.get(params["search"], [])
+        first = (params["page"] - 1) * 20
+        return _Response(posts[first : first + 20], total_pages=max(1, -(-len(posts) // 20)))
+
+
+def _other_posts(count):
+    return [_post(n, "Batman Beyond #%d (2026)" % n, "https://getcomics.org/%d/" % n) for n in range(count)]
+
+
+def _search_issue(monkeypatch, found, series_year="2016", **config):
+    settings = {"DDL_QUERY_DELAY": 0, "PACK_PRIORITY": False, "IGNORE_SEARCH_WORDS": [], **config}
+    monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(**settings))
+    source = _source(_Catalogue(found))
+    source.query = {"comicname": "Batman", "issue": "5", "year": "2018"}
+    source.search_format = ['"%s #%s (%s)"', "%s #%s (%s)", "%s #%s", "%s %s"]
+    monkeypatch.setattr(source, "cookie_receipt", lambda: None)
+    seen = []
+
+    class Evaluator:
+        def evaluate(self, entries, _info, prefer_pack=None):
+            links = [entry["link"] for entry in entries]
+            seen.extend(links)
+            return SimpleNamespace(selected=[link for link in links if link.endswith("/pack/")])
+
+    matches = source.search({"chktpb": 0, "SeriesYear": series_year}, evaluator=Evaluator())
+    return matches, source.session.requests, seen
+
+
+_USUAL = ['"Batman #5 (2018)"', "Batman #5 (2018)", "Batman #5"]
+
+
+def test_a_well_known_name_does_not_read_every_page(monkeypatch):
+    matches, requests, _seen = _search_issue(monkeypatch, {"Batman 5": _other_posts(4000)})
+
+    assert matches == []
+    assert requests == [
+        *((query, 1) for query in _USUAL),
+        *(("Batman 5", page) for page in range(1, 6)),
+        ("Batman 2016", 1),
+    ]
+
+
+def test_a_pack_on_a_page_that_was_left_is_found_by_the_year_of_the_series(monkeypatch):
+    pack = _post(9999, "Batman #1 \u2013 50 (2016-2018)", "https://getcomics.org/pack/", year="2016-2018")
+
+    matches, requests, _seen = _search_issue(
+        monkeypatch, {"Batman 5": [*_other_posts(4000), pack], "Batman 2016": [*_other_posts(30), pack]}
+    )
+
+    assert matches == ["https://getcomics.org/pack/"]
+    assert requests[-2:] == [("Batman 2016", 1), ("Batman 2016", 2)]
+
+
+@pytest.mark.parametrize("count", [0, 20, 100])
+def test_up_to_five_pages_are_all_read_and_no_search_is_added(monkeypatch, count):
+    _matches, requests, seen = _search_issue(monkeypatch, {"Batman 5": _other_posts(count)})
+
+    assert len(seen) == count
+    assert requests == [
+        *((query, 1) for query in _USUAL),
+        *(("Batman 5", page) for page in range(1, max(1, count // 20) + 1)),
+    ]
+
+
+@pytest.mark.parametrize("series_year", [None, "None", ""])
+def test_a_series_without_a_year_adds_no_search(monkeypatch, series_year):
+    _matches, requests, _seen = _search_issue(monkeypatch, {"Batman 5": _other_posts(4000)}, series_year)
+
+    assert requests[-1] == ("Batman 5", 5)

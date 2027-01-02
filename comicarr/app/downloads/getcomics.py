@@ -62,7 +62,14 @@ def _refusal(status):
     return "rate_limited" if status == 429 else "request_error", "GetComics refused the search (HTTP %s)." % status
 
 
+# "Batman 5" finds every post with a Batman and a 5 anywhere in its text, which can be thousands, and there is a
+# pause before each page. Posts with these words in the title come first, so the rest is left.
+_MOST_PAGES = 5
+
+
 class GC(object):
+    # Whether a search of this issue had more pages than were read.
+    cut_short = False
     # Why no search of this issue got an answer: a code and a sentence for a person. None once one did.
     failure = None
     answered = False
@@ -192,7 +199,9 @@ class GC(object):
             if runtime.current().config.PACK_PRIORITY:
                 self.search_format.insert(0, "%s %s" % (self.query["comicname"], self.query["year"]))
 
-            for sf in self.search_format:
+            formats, tried = list(self.search_format), []
+            while formats:
+                sf = formats.pop(0)
                 verified_matches = []
                 sf_issue = self.query["issue"]
                 if is_info["chktpb"] == 1 and self.query["comicname"] == sf:
@@ -232,6 +241,7 @@ class GC(object):
                     continue
 
                 search_diagnostics.log_query(is_info, "getcomics", queryline)
+                tried.append(queryline)
 
                 result_generator = self.perform_search_queries(queryline)
                 selected = evaluator.evaluate(
@@ -241,6 +251,12 @@ class GC(object):
                     verified_matches = selected
                     logger.fdebug("verified_matches: %s" % (verified_matches,))
                     break
+                year = str((is_info or {}).get("SeriesYear"))
+                if self.cut_short and not formats and year.isdecimal():
+                    # A pack can be on a page that was left. Its title has the year in which the series began.
+                    by_year = "%s %s" % (self.query["comicname"], year)
+                    if by_year not in tried:
+                        formats.append(by_year)
                 logger.fdebug("sleep...%s%s" % (runtime.current().config.DDL_QUERY_DELAY, "s"))
                 pacing.wait(runtime.current().config.DDL_QUERY_DELAY)
 
@@ -400,6 +416,9 @@ class GC(object):
             )
             page_results, _next_page = self.parse_search_result(page_html, gc_page.status_code)
             page_no += 1
+            if total_pages > _MOST_PAGES:
+                logger.fdebug("Reading %s of %s result pages for %s" % (_MOST_PAGES, total_pages, queryline))
+                total_pages, self.cut_short = _MOST_PAGES, True
 
             for result in page_results:
                 if "Weekly" not in self.query.get("comicname", "") and "Weekly" in result.get("title", ""):
