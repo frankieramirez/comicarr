@@ -89,7 +89,7 @@ import {
   useUpdateSeriesSearchSettings,
   useUpdateSeriesContentKind,
 } from "@/hooks/useSeries";
-import { describeBulkResult } from "@/hooks/useQueue";
+import { bulkToast, describeBulkResult, rowsToWant } from "@/hooks/useQueue";
 import type {
   ComicOrManga,
   Issue,
@@ -727,12 +727,14 @@ export default function SeriesDetailPage() {
     });
   };
 
-  const selectedTargets = allIssues
-    .filter((issue) => selectedRows.has(issueRowKey(issue)))
-    .map((issue) => ({
-      issueId: String(issue.id ?? issue.IssueID),
-      annual: Boolean(issue.annual),
-    }));
+  // A ticked row that the filter hides is not part of what a button acts on.
+  const selectedIssues = filteredIssues.filter((issue) =>
+    selectedRows.has(issueRowKey(issue)),
+  );
+  const toTarget = (issue: Issue) => ({
+    issueId: String(issue.id ?? issue.IssueID),
+    annual: Boolean(issue.annual),
+  });
   const visibleKeys = filteredIssues.map(issueRowKey);
   const allFilteredSelected =
     visibleKeys.length > 0 && visibleKeys.every((key) => selectedRows.has(key));
@@ -742,20 +744,24 @@ export default function SeriesDetailPage() {
     if (
       bulkRunning.current ||
       savingStatuses.length > 0 ||
-      selectedTargets.length === 0
+      selectedIssues.length === 0
     )
       return;
     bulkRunning.current = true;
+    const changing =
+      status === "Wanted"
+        ? rowsToWant(selectedIssues, isIssueOwned)
+        : selectedIssues;
     try {
-      const { type, message, keep } = describeBulkResult(
+      const result = describeBulkResult(
         await bulkSetIssueStatus.mutateAsync({
-          targets: selectedTargets,
+          targets: changing.map(toTarget),
           status,
         }),
         `mark-${status.toLowerCase() as Lowercase<SettableIssueStatus>}`,
       );
-      addToast({ type, message });
-      setSelectedRows(new Set(keep));
+      addToast(bulkToast(result, selectedIssues.length - changing.length));
+      setSelectedRows(new Set(result.keep));
     } catch (bulkError) {
       addToast({
         type: "error",
@@ -1245,7 +1251,7 @@ export default function SeriesDetailPage() {
               </div>
             </div>
 
-            {(selecting || selectedTargets.length > 0) && (
+            {(selecting || selectedIssues.length > 0) && (
               <div
                 className={`mx-8 mb-2 flex shrink-0 flex-wrap items-center gap-3 rounded-md border border-border-subtle bg-surface-1 px-3 py-1.5 ${selecting ? "sticky top-15 z-11" : ""}`}
               >
@@ -1253,14 +1259,14 @@ export default function SeriesDetailPage() {
                   className="mono-label"
                   data-testid="issue-selection-count"
                 >
-                  {plural(selectedTargets.length, {
+                  {plural(selectedIssues.length, {
                     one: "# selected",
                     other: "# selected",
                   })}
                 </span>
                 <IssueStatusMenu
                   disabled={
-                    selectedTargets.length === 0 ||
+                    selectedIssues.length === 0 ||
                     bulkSetIssueStatus.isPending ||
                     savingStatuses.length > 0
                   }
@@ -1283,13 +1289,13 @@ export default function SeriesDetailPage() {
                     variant="outline"
                     size="toolbar"
                     disabled={
-                      selectedTargets.length === 0 || markOnShelf.isPending
+                      selectedIssues.length === 0 || markOnShelf.isPending
                     }
                     onClick={() =>
                       void markOnShelf
                         .mark(comicId, {
-                          ItemIDs: selectedTargets.map(
-                            (target) => target.issueId,
+                          ItemIDs: selectedIssues.map(
+                            (issue) => toTarget(issue).issueId,
                           ),
                         })
                         .then(() => setSelectedRows(new Set()))

@@ -1800,6 +1800,82 @@ describe("SeriesDetailPage", () => {
       );
     });
 
+    const setStatus = async (
+      user: ReturnType<typeof userEvent.setup>,
+      name: string,
+    ) => {
+      await user.click(
+        screen.getByRole("button", { name: "Set status on selected issues" }),
+      );
+      await user.click(await screen.findByRole("menuitem", { name }));
+    };
+
+    it("leaves the issues you have alone when all are set to Wanted", async () => {
+      const calls = captureBulkCalls();
+      const user = userEvent.setup();
+      renderDetail();
+      await screen.findByRole("heading", { level: 1, name: "Absolute Batman" });
+
+      await user.click(
+        screen.getByRole("checkbox", { name: "Select all visible issues" }),
+      );
+      await setStatus(user, "Wanted");
+
+      expect(
+        await screen.findByText(
+          "2 issues you already have were left as they are",
+        ),
+      ).toBeTruthy();
+      const sent = calls.flatMap(({ ids }) => ids);
+      expect(sent).toHaveLength(canonicalIssues.length + 1 - 2);
+      expect(sent).not.toContain("archived");
+      expect(sent).not.toContain("downloaded");
+      expect(screen.queryByTestId("issue-selection-count")).toBeNull();
+    });
+
+    it.each([
+      { status: "Wanted", rows: ["Downloaded despite skip"] },
+      {
+        status: "Skipped",
+        rows: ["Downloaded despite skip", "Explicitly skipped"],
+      },
+    ])("sets every ticked row to $status: $rows", async ({ status, rows }) => {
+      const calls = captureBulkCalls();
+      const user = userEvent.setup();
+      renderDetail();
+      await screen.findByRole("heading", { level: 1, name: "Absolute Batman" });
+
+      for (const row of rows)
+        await user.click(
+          screen.getByRole("checkbox", { name: `Select ${row}` }),
+        );
+      await setStatus(user, status);
+
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0].ids).toHaveLength(rows.length);
+      expect(calls[0].ids).toContain("downloaded");
+      expect(screen.queryByText(/already have/)).toBeNull();
+    });
+
+    it("does not touch ticked rows that the filter hides", async () => {
+      const calls = captureBulkCalls();
+      const user = userEvent.setup();
+      renderDetail();
+      await screen.findByRole("heading", { level: 1, name: "Absolute Batman" });
+
+      await user.click(
+        screen.getByRole("checkbox", { name: "Select all visible issues" }),
+      );
+      await user.click(screen.getByRole("button", { name: /^Have \d/ }));
+      expect(screen.getByTestId("issue-selection-count").textContent).toBe(
+        "2 selected",
+      );
+      await setStatus(user, "Archived");
+
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect([...calls[0].ids].sort()).toEqual(["archived", "downloaded"]);
+    });
+
     it("lets a narrow list tick issues once Select is pressed", async () => {
       const user = userEvent.setup();
       renderDetail();
