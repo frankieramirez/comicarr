@@ -87,3 +87,85 @@ def test_volume_word_in_series_title_does_not_capture_later_issue():
     assert parsed["issue_number"] == "1"
     assert parsed["booktype"] == "issue"
     assert matched["process_status"] == "match"
+
+
+@pytest.mark.parametrize(
+    ("title", "series", "expected"),
+    [
+        ("Sand and Glass", "S and Glass", "fail"),
+        ("Theatre Lights", "Atre Lights", "fail"),
+        ("Space Port", "Spaceport", "match"),
+        ("StarLoom", "Star-Loom", "match"),
+        ("ATLAS", "A.T.L.A.S.", "match"),
+        ("GL Weaver", "G.L. Weaver", "match"),
+        ("Orbit - High Frontier", "Orbit: The High Frontier", "match"),
+        ("Lúna Over Foundry", "Luna Over Foundry", "fail"),
+        ("Copper & Ink", "Copper and Ink", "match"),
+        ("Spiderman", "Spider-Man", "match"),
+        ("XMen", "X-Men", "match"),
+        ("SHIELD", "S.H.I.E.L.D.", "match"),
+        ("GI Joe", "G.I. Joe", "match"),
+        ("Star Wars - High Republic", "Star Wars: The High Republic", "match"),
+        ("2000 A D", "2000 AD", "match"),
+        ("Asterix", "Astérix", "fail"),
+        ("ガラス", "カラス", "fail"),
+    ],
+)
+def test_series_matching_compares_complete_words(title, series, expected):
+    _, matched = _match(f"{title} #1 (2024).cbz", series)
+
+    assert matched["process_status"] == expected
+
+
+def test_full_title_matching_keeps_linked_annual_alias(monkeypatch):
+    monkeypatch.setattr(runtime.current().config, "ANNUALS_ON", True)
+    checker = filechecker.FileChecker(
+        file="Kiln & Ash #2 (2024).cbz",
+        watchcomic="Copper and Ink Annual",
+        AlternateSearch="Kiln and Ash!!synthetic-series-id",
+    )
+
+    matched = checker.matchIT(checker.listFiles())
+
+    assert matched["process_status"] == "match"
+    assert matched["justthedigits"] == "Annual 2"
+    assert matched["annual_comicid"] == "synthetic-series-id"
+
+
+def test_annual_file_does_not_match_a_special_watch_title(monkeypatch):
+    monkeypatch.setattr(runtime.current().config, "ANNUALS_ON", True)
+
+    _, matched = _match("Batman Annual #2 (2024).cbz", "Batman Special")
+
+    assert matched["process_status"] == "fail"
+
+
+def test_number_before_annual_is_not_annual_metadata(monkeypatch):
+    monkeypatch.setattr(runtime.current().config, "ANNUALS_ON", True)
+    parsed = filechecker.FileChecker(file="Spider-Man 2099 Annual #1 (2024).cbz", justparse=True).listFiles()
+
+    matched = filechecker.FileChecker(watchcomic="Spider-Man").matchIT(parsed)
+
+    assert matched["process_status"] == "fail"
+
+
+def test_special_alternate_title_matches_when_watch_also_names_special(monkeypatch):
+    monkeypatch.setattr(runtime.current().config, "ANNUALS_ON", True)
+    parsed = filechecker.FileChecker(file="Alpha #1 Special (2024).cbz", justparse=True).listFiles()
+
+    matched = filechecker.FileChecker(watchcomic="Alpha 1 Special").matchIT(parsed)
+
+    assert matched["process_status"] == "alt_match"
+
+
+def test_matching_aliases_prefer_the_linked_id(monkeypatch):
+    monkeypatch.setattr(runtime.current().config, "ANNUALS_ON", True)
+    checker = filechecker.FileChecker(
+        file="Kiln and Ash #1 (2024).cbz",
+        watchcomic="Kiln and Ash Annual",
+        AlternateSearch="Kiln and Ash##Kiln & Ash!!synthetic-series-id",
+    )
+
+    matched = checker.matchIT(checker.listFiles())
+
+    assert matched["annual_comicid"] == "synthetic-series-id"
