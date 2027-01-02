@@ -778,9 +778,14 @@ def find_by_mal_id(mal_id, title_hint=None, alternate_titles=None, *, allow_titl
     return None
 
 
+def _include_unavailable_metadata():
+    """Whether to request metadata for unavailable chapters from MangaDex."""
+    return bool(getattr(runtime.current().config, "MANGADEX_INCLUDE_UNAVAILABLE", False))
+
+
 def chapters_request(manga_id, languages=None, limit=100, offset=0):
     """The request for one page of a manga's chapter list."""
-    return "/chapter", {
+    params = {
         "manga": manga_id,
         "translatedLanguage[]": _chapter_languages() if languages is None else languages,
         "limit": min(limit, 100),
@@ -788,6 +793,9 @@ def chapters_request(manga_id, languages=None, limit=100, offset=0):
         "order[chapter]": "asc",
         "includes[]": ["scanlation_group"],
     }
+    if _include_unavailable_metadata():
+        params["includeUnavailable"] = "1"
+    return "/chapter", params
 
 
 class ChaptersUnanswered(Exception):
@@ -853,6 +861,7 @@ def get_manga_chapters(manga_id, languages=None, limit=100, offset=0):
                 "updated_at": attributes.get("updatedAt"),
                 "scanlation_group": group_name,
                 "external_url": attributes.get("externalUrl"),
+                "is_unavailable": bool(attributes.get("isUnavailable", False)),
                 "issue_number": chapter_num,
                 "issue_name": attributes.get("title") or f"Chapter {chapter_num}",
                 "release_date": attributes.get("publishAt", "")[:10] if attributes.get("publishAt") else None,
@@ -962,7 +971,7 @@ def get_all_chapters(manga_id, languages=None, include_unavailable=True):
     """
     manga_id = series_kind.strip_prefix(manga_id)
 
-    cache_key = f"{manga_id}:{','.join(languages or _chapter_languages())}:{include_unavailable}"
+    cache_key = f"{manga_id}:{','.join(languages or _chapter_languages())}:{include_unavailable}:{_include_unavailable_metadata()}"
     if cache_key in _CHAPTER_CACHE:
         cache_entry = _CHAPTER_CACHE[cache_key]
         if time.time() - cache_entry["timestamp"] < CACHE_TTL:
@@ -997,13 +1006,14 @@ def get_all_chapters(manga_id, languages=None, include_unavailable=True):
     # operator never chose to read.
     priority = languages if languages is not None else _chapter_languages()
 
-    def _language_rank(chapter):
-        """Rank a chapter by its language's position in the priority list (lower wins)."""
+    def _chapter_rank(chapter):
+        """Rank by configured language priority first, then prefer available entries."""
         language = (chapter.get("language") or "").lower()
         try:
-            return priority.index(language)
+            lang_rank = priority.index(language)
         except ValueError:
-            return len(priority)
+            lang_rank = len(priority)
+        return (lang_rank, 1 if chapter.get("is_unavailable") else 0)
 
     preferred_by_number = {}
     unnumbered = []
@@ -1014,7 +1024,7 @@ def get_all_chapters(manga_id, languages=None, include_unavailable=True):
             continue
         key = str(ch_num)
         incumbent = preferred_by_number.get(key)
-        if incumbent is None or _language_rank(ch) < _language_rank(incumbent):
+        if incumbent is None or _chapter_rank(ch) < _chapter_rank(incumbent):
             preferred_by_number[key] = ch
 
     available_chapters = list(preferred_by_number.values()) + unnumbered

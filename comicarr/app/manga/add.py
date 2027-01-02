@@ -259,10 +259,16 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
                     }
                     if issue_id in stored:
                         given = {**issue_values, "IssueName": chapter.get("title")}
+                        is_unavailable = bool(chapter.get("is_unavailable"))
                         for field in _KEPT_FIELDS:
-                            if field == "VolumeNumber" and issue_id in listed and not volumes_lost:
+                            if (
+                                field == "VolumeNumber"
+                                and issue_id in listed
+                                and not volumes_lost
+                                and not is_unavailable
+                            ):
                                 continue
-                            if not given[field] and _is_known(stored[issue_id][field]):
+                            if (not given[field] or is_unavailable) and _is_known(stored[issue_id][field]):
                                 issue_values[field] = stored[issue_id][field]
                         release_date = issue_values["ReleaseDate"]
                     else:
