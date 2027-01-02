@@ -1718,12 +1718,12 @@ def _match_files(
                                                     )
                                                     if len(w_results) == 0:
                                                         second_check = True
+                                    # The pull list says nothing against the issue that the file was grabbed for.
+                                    if str(scan.issueid) == str(isc["IssueID"]):
+                                        second_check = True
                             else:
                                 logger.fdebug("not a match")
 
-                            # Not being on the pull list says nothing against the issue that the file was grabbed for.
-                            if str(scan.issueid) == str(isc["IssueID"]):
-                                second_check = True
                             if second_check is False and not numbered_by_volume(cs["WatchValues"]):
                                 logger.fdebug(
                                     "%s %s in filename don't match up to what's in the dB for %s [%s]. This is a wrong match. Continuing..."

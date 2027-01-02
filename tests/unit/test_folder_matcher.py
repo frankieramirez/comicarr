@@ -1259,7 +1259,14 @@ def test_a_grabbed_issue_is_placed_whatever_the_pull_list_says(tmp_path, library
 
 
 @pytest.mark.parametrize(
-    "name", ["Absolute Batman 002 (YEAR).cbz", "Batman 001 (YEAR).cbz", "Absolute Batman 001 (1998).cbz"]
+    "name",
+    [
+        "Absolute Batman 002 (YEAR).cbz",
+        "Batman 001 (YEAR).cbz",
+        "Absolute Batman 001 (1998).cbz",
+        # Its name before the dash is the series too, as a second reading.
+        "Absolute Batman - Deep Cut 001 (YEAR).cbz",
+    ],
 )
 def test_a_grabbed_issue_does_not_take_another_comic(tmp_path, library, name):
     year = _on_the_pull_list(**NAMED_OTHERWISE)[-9:-5]
