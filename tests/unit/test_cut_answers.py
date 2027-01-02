@@ -190,14 +190,15 @@ def test_interactive_search_lists_it_once_and_each_other_release_once(build):  #
     assert titles.count(also) == 1 and len(titles) == 101
 
 
-@pytest.mark.parametrize("each", [60, 100])
-def test_interactive_search_keeps_what_can_be_taken_when_there_is_no_room_for_all(build, each):  # noqa: F811
+@pytest.mark.parametrize("each", [6, 10])
+def test_interactive_search_keeps_what_can_be_taken_when_there_is_no_room_for_all(build, monkeypatch, each):  # noqa: F811
+    monkeypatch.setattr(interactive_sessions, "MAX_CANDIDATES", 20)
     names = ("Alpha", "Beta", "Gamma", "Delta")
     fake = build({name: "%s.test" % name.lower() for name in names})
     _old_series(fake)
     fake.titles = lambda host, query: (
         ([WANTED] if host == "delta.test" else []) + ["Other %s %d 001 (2024)" % (host, n) for n in range(each)]
-    )[:100]
+    )[:10]
 
     found = _review(fake)
 
