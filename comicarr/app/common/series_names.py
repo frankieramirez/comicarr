@@ -91,19 +91,14 @@ def dynamic_series_key(series_name):
 
 
 def series_title_key(title):
-    """Case- and accent-folded series words, with punctuation as boundaries."""
+    """Join complete title words while preserving the library's exact spelling."""
     title = title.replace("×", " x ").replace("&", " and ").replace("’", "").replace("'", "")
-    folded = []
-    latin_base = False
-    for char in unicodedata.normalize("NFKD", title.casefold()):
-        if unicodedata.category(char).startswith("M"):
-            if not latin_base and folded and folded[-1] != " ":
-                folded.append(char)
-        else:
-            latin_base = char.isascii() and char.isalpha()
-            folded.append(char if char.isalnum() else " ")
-    words = unicodedata.normalize("NFC", "".join(folded)).split()
-    return words[1:] if len(words) > 1 and words[0] == "the" else words
+    title = unicodedata.normalize("NFC", title.casefold())
+    words = "".join(
+        char if char.isalnum() or unicodedata.category(char).startswith("M") else " " for char in title
+    ).split()
+    significant = [word for word in words if word not in {"the", "and"}]
+    return "".join(significant or words)
 
 
 def series_titles_match(release_title, series_title):
