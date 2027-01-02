@@ -353,6 +353,20 @@ def _match_group(group_key, group_info, series_list, matcher=None):
     context = folder_context(best_match, files)
 
     if (
+        group_key.startswith("folder:")
+        and not remembered
+        and getattr(runtime.current().config, "AUTO_IMPORT_ENABLED", True)
+        and confidence < runtime.current().config.AUTO_IMPORT_CONFIDENCE
+        and not matcher.titled(match_name)
+    ):
+        filed, tried = _file_by_own_names(group_name, pending_files, matcher)
+        result["auto_imported"] += filed
+        result["queued_for_review"] += len(tried) - filed
+        pending_files = [filepath for filepath in pending_files if filepath not in tried]
+        if not pending_files:
+            return result
+
+    if (
         getattr(runtime.current().config, "AUTO_IMPORT_ENABLED", True)
         and best_match
         and len(tied_ids) == 1
@@ -513,6 +527,86 @@ def _series_by_issue_dates(titled, group_name, files):
         if fitting and (started or len(fitting) == len(files)):
             found.append((series, fitting))
     return found[0] if len(found) == 1 else (None, set())
+
+
+def _file_by_own_names(group_name, filepaths, matcher):
+    """Import what can be told by its own name from a folder that is not a series, such as a publisher or a week.
+
+    Returns how many files were imported, and every file that was tried. One
+    that fails waits with its series, like a loose file.
+    """
+    own = {}
+    for filepath in filepaths:
+        series = _series_of_file(group_name, filepath, matcher)
+        if series is not None and not may_still_grow(filepath):
+            own.setdefault(series["ComicID"], (series, []))[1].append(filepath)
+
+    filed = 0
+    tried = set()
+    for series, files in own.values():
+        logger.info(
+            "[IMPORT-INBOX] Matching %d file(s) in '%s' to '%s' by their own names"
+            % (len(files), group_name, series.get("ComicName", ""))
+        )
+        for filepath in files:
+            _pending_auto_import_record(filepath, series, 100, _series_issue_number(filepath, series, {}))
+        if _finalize_auto_import_group(files, series, 100):
+            filed += len(files)
+        tried.update(files)
+    return filed, tried
+
+
+def _series_of_file(group_name, filepath, matcher):
+    """The one library series a file names: its exact title, and an issue of that number from the year in the name.
+
+    ``None`` when a folder above the file says something else.
+    """
+    filename = os.path.basename(filepath)
+    title = (manga_parser.parse_manga_filename(filename) or {}).get("series_name")
+    titled = matcher.titled(title) if title else []
+    named = set(re.findall(_YEAR_PATTERN, filename))
+    if not titled or not named:
+        return None
+    series, fitting = _series_by_issue_dates(titled, title, [filepath])
+    if not fitting:
+        return None
+    folders = os.path.dirname(filepath).split(os.sep)
+    folders = folders[folders.index(group_name) :] if group_name in folders else folders
+    return series if all(_folder_allows(folder, title, _series_year(series), named) for folder in folders) else None
+
+
+# A folder for what nobody wants filed, such as the recycle bin of a share, or for another language.
+_SET_ASIDE = re.compile(
+    r"(?<![^\W_])(?:recycle\w*|trash|deleted?|duplicates?|backups?|incomplete|corrupt\w*|damaged|broken"
+    r"|rejected|failed|previews?|samples?|manga|german|deutsch|french|fran\u00e7ais|spanish|espa\u00f1ol|italian\w*"
+    r"|portugu\w*|dutch|polish|russian)(?![^\W_])",
+    re.I,
+)
+_FOLDER_YEARS = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)(?:\s*[-\u2013]\s*((?:19|20)\d{2})(?!\d))?")
+
+
+def _folder_allows(folder, title, started, named):
+    """Whether files of this title, of a series from ``started`` and with the years ``named``, can be in this folder.
+
+    Not in one that is set aside, one for books or annuals, or one with the
+    title and another word: "Batman Beyond" is not "Batman". Nor in one for
+    another run: the year in "Wolverine (2013)" is when that run started, as a
+    file there can be from 2014, like one of Wolverine (2014).
+    """
+    rest = manga_parser.outside_series_name(folder, title)
+    if folder[:1] in ".#@$" or _SET_ASIDE.search(rest) or _BOOK.search("(" + re.sub(r"[()\[\]_]", " ", folder)):
+        return False
+    if rest == folder:
+        spans = _FOLDER_YEARS.findall(" ".join(re.findall(r"[(\[][^)\]]*|\bv\d{4}\b", folder, re.I)))
+        return all(any(first <= year <= (last or first) for year in {started, *named}) for first, last in spans)
+    spans = _FOLDER_YEARS.findall(rest)
+    rest = re.sub(r"(?<![^\W_])v(?:ol(?:ume)?)?[\s._]*\d+", " ", _FOLDER_YEARS.sub(" ", rest), flags=re.I)
+    rest = re.sub(r"[(\[][^)\]]*[)\]]", " ", rest)
+    if re.search(r"[^\W\d_]{2}", rest):
+        return False
+    if re.search(r"\d", rest):  # One issue or a pack, which can have the year of its issues.
+        return all(any(first <= year <= (last or first) for year in {started, *named}) for first, last in spans)
+    return all(first == started for first, _last in spans)
 
 
 def score_series(match_name, years, series):
