@@ -32,7 +32,8 @@ from comicarr.app.core.tables import (
 from comicarr.app.search.commands import SearchCommand, dispatch_pending_search_commands
 
 PREVIEW_TTL_SECONDS = 15 * 60
-MAX_SELECTION_BYTES = 256 * 1024
+# About 4,000 issues. Some comics and manga have more than 2,000.
+MAX_SELECTION_BYTES = 1024 * 1024
 MYSQL_TEXT_BYTES = 65535
 _PACKED = "zlib:"
 _SOURCE_TABLES = {"issue": issues, "annual": annuals}
@@ -73,7 +74,10 @@ def _pack(encoded, dialect):
     raw = encoded.encode("utf-8")
     if dialect != "mysql" or len(raw) <= MYSQL_TEXT_BYTES:
         return encoded
-    return _PACKED + base64.b85encode(zlib.compress(raw)).decode("ascii")
+    packed = _PACKED + base64.b85encode(zlib.compress(raw)).decode("ascii")
+    if len(packed) > MYSQL_TEXT_BYTES:
+        raise SearchMissingError("bulk search selection exceeds the safe preview limit")
+    return packed
 
 
 def _decode(value):
