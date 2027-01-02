@@ -21,6 +21,8 @@ import {
   ISSUE_GRID_COLS,
   LEDGER_KIND_LABEL,
   MID_COL,
+  SEARCH_COL,
+  SELECT_COL,
   toReleaseReviewIssue,
   WIDE_COL,
 } from "@/lib/issueLedger";
@@ -83,7 +85,7 @@ const IssueRow = memo(function IssueRow({
       role="row"
       className={`group/row grid ${ISSUE_GRID_COLS} min-h-9 items-center gap-3 border-b border-border-subtle mx-8 px-2 py-1 text-[13px] transition-colors hover:bg-surface-1`}
     >
-      <div role="cell" className={`${MID_COL} flex items-center`}>
+      <div role="cell" className={SELECT_COL}>
         <Checkbox
           checked={selected}
           onCheckedChange={() => onToggle(issueRowKey(issue))}
@@ -188,7 +190,7 @@ const IssueCells = memo(function IssueCells({
         {isIssueNotWanted(issue) && !pendingStatus && issueId && (
           <button
             type="button"
-            className="rounded-control px-1.5 text-[12px] text-foreground-2 underline-offset-2 opacity-0 transition-opacity hover:text-foreground hover:underline focus-visible:opacity-100 group-hover/row:opacity-100 max-md:opacity-100"
+            className="rounded-control px-1.5 text-[12px] text-foreground-2 underline-offset-2 opacity-0 transition-opacity hover:text-foreground hover:underline focus-visible:opacity-100 group-hover/row:opacity-100 max-md:opacity-100 pointer-coarse:opacity-100 @max-[640px]:group-data-selecting/issues:hidden"
             aria-label={t`Want ${rowLabel}`}
             disabled={bulkPending}
             onClick={(event) => {
@@ -216,7 +218,7 @@ const IssueCells = memo(function IssueCells({
           </span>
         )}
       </div>
-      <div role="cell" className="flex justify-end">
+      <div role="cell" className={`flex justify-end ${SEARCH_COL}`}>
         {canSearch && (
           <button
             type="button"

@@ -167,3 +167,26 @@ def test_a_scan_reads_the_file_names_of_a_folder_once(library, monkeypatch):
 
     assert (result["existing_updated"], result["chapters_marked_downloaded"]) == (1, 1)
     assert siblings.call_count == 1
+
+
+def test_a_folder_format_with_an_author_folder_is_read_back(library, monkeypatch):
+    """ "$Publisher/$Series ($Year)": each folder below an author is a series, and not the author."""
+    monkeypatch.setattr(runtime.current().config, "FOLDER_FORMAT", "$Publisher/$Series ($Year)", raising=False)
+    _series(library, "md-1", "Moon Garden", "2019", _folder(library, "Aki Mori/Moon Garden (2019)"))
+    _series(library, "md-2", "Undated", "0000", _folder(library, "Aki Mori/Undated"))
+    _series(library, "md-3", "Flat", "2019", _folder(library, "Flat (2019)"))
+    _folder(library, "Flat (2019)/Tales of the Sea (2020)")
+    _folder(library, "Aki Mori/Sun Garden 21 (2021)")
+    # A library that was sorted by title before stays as it is.
+    for folder in ("Volume 1 (2020)", "Title v02 (2020)", "Title 2 (2020)", "Extras (2020)", "Digital", "V3"):
+        _folder(library, "Title/%s" % folder)
+
+    assert _looked_up(library) == ["Sun Garden 21 (2021)", "Title"]
+
+
+def test_a_series_below_its_author_is_imported_from_its_own_folder(library, monkeypatch):
+    monkeypatch.setattr(runtime.current().config, "FOLDER_FORMAT", "$Publisher/$Series ($Year)", raising=False)
+    folder = _folder(library, "Aki Mori/Moon Garden (2019)")
+    library.search.return_value = {"results": [{"comicid": "md-1", "name": "Moon Garden", "comicyear": "2019"}]}
+
+    assert [entry["folder"] for entry in mangasync.mangaScan()["scan_results"]] == [str(folder)]

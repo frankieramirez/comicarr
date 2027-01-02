@@ -1747,13 +1747,16 @@ describe("SeriesDetailPage", () => {
       await user.click(await screen.findByRole("menuitem", { name: "Wanted" }));
       await waitFor(() => expect(calls).toEqual(["skipped"]));
 
-      expect(
-        screen
-          .getByRole("button", {
-            name: /Change status for Annual event$/,
-          })
-          .hasAttribute("disabled"),
-      ).toBe(true);
+      // The page answers first; the rows follow.
+      await waitFor(() =>
+        expect(
+          screen
+            .getByRole("button", {
+              name: /Change status for Annual event$/,
+            })
+            .hasAttribute("disabled"),
+        ).toBe(true),
+      );
       await user.click(
         screen.getByRole("checkbox", { name: "Select Annual event" }),
       );
@@ -1762,6 +1765,9 @@ describe("SeriesDetailPage", () => {
       );
       expect(
         screen.getByRole("button", { name: "Clear" }).hasAttribute("disabled"),
+      ).toBe(true);
+      expect(
+        screen.getByRole("button", { name: "Select" }).hasAttribute("disabled"),
       ).toBe(true);
       expect(screen.getByTestId("issue-selection-count").textContent).toBe(
         "1 selected",
@@ -1792,6 +1798,35 @@ describe("SeriesDetailPage", () => {
       expect(screen.getByTestId("issue-selection-count").textContent).toBe(
         `${missingCount} selected`,
       );
+    });
+
+    it("lets a narrow list tick issues once Select is pressed", async () => {
+      const user = userEvent.setup();
+      renderDetail();
+      await screen.findByRole("heading", { level: 1, name: "Absolute Batman" });
+      const list = screen.getByTestId("series-issue-list");
+      const select = screen.getByRole("button", { name: "Select" });
+      const setStatus = () =>
+        screen.getByRole("button", { name: "Set status on selected issues" });
+      expect(select.getAttribute("aria-pressed")).toBe("false");
+      expect(list.hasAttribute("data-selecting")).toBe(false);
+
+      await user.click(select);
+      expect(select.getAttribute("aria-pressed")).toBe("true");
+      expect(document.activeElement).toBe(select);
+      expect(list.hasAttribute("data-selecting")).toBe(true);
+      expect(setStatus().hasAttribute("disabled")).toBe(true);
+
+      await user.click(
+        screen.getByRole("checkbox", { name: "Select all visible issues" }),
+      );
+      expect(setStatus().hasAttribute("disabled")).toBe(false);
+
+      // Leaving the mode hides the tick boxes, so it must also untick them.
+      await user.click(select);
+      expect(select.getAttribute("aria-pressed")).toBe("false");
+      expect(list.hasAttribute("data-selecting")).toBe(false);
+      expect(screen.queryByTestId("issue-selection-count")).toBeNull();
     });
 
     it("labels the delete control instead of an icon-only affordance", async () => {

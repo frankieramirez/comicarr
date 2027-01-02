@@ -19,8 +19,12 @@ now collapses each chapter number to a single entry in the earliest configured
 no upload.
 """
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
+from comicarr.app.core import runtime
 from comicarr.app.manga import mangadex
 
 MANGA_ID = "15edb207-8ef9-4392-81b1-4ac92b31496b"
@@ -175,3 +179,35 @@ def test_fallback_dates_batches_and_paginates_without_a_language_filter(monkeypa
         "200": "2025-03-03",
     }
     assert requests == [("100", 100, 0), ("100", 100, 100), ("200", 1, 0)]
+
+
+@pytest.mark.parametrize(
+    ("chosen", "asked"),
+    [
+        ("es", ["es", "es-la"]),
+        ("es,en", ["es", "en", "es-la"]),
+        ("es-la,es", ["es-la", "es"]),
+        ("es-la", ["es-la"]),
+        ("PT", ["pt", "pt-br"]),
+        ("zh", ["zh"]),
+        ("en,ja", ["en", "ja"]),
+        ("", ["en"]),
+    ],
+)
+def test_the_american_code_of_a_language_is_asked_for_last(monkeypatch, chosen, asked):
+    monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(MANGADEX_LANGUAGES=chosen))
+
+    assert mangadex.chapters_request(MANGA_ID)[1]["translatedLanguage[]"] == asked
+
+
+def test_chapters_from_latin_america_only_fill_the_gaps(monkeypatch):
+    """Whoever reads Spanish and English keeps the English chapter where there is no Spanish one of Spain."""
+    monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(MANGADEX_LANGUAGES="es,en"))
+    listed = [_chapter("1", "es-la", "a"), _chapter("1", "es", "b"), _chapter("2", "es-la", "c")]
+    listed += [_chapter("2", "en", "d"), _chapter("3", "es-la", "e")]
+    monkeypatch.setattr(mangadex, "get_manga_chapters", lambda *args, **kwargs: {"chapters": listed, "pagination": {}})
+    mangadex.clear_cache()
+
+    found = mangadex.get_all_chapters(MANGA_ID, include_unavailable=False)
+
+    assert {chapter["chapter"]: chapter["language"] for chapter in found} == {"1": "es", "2": "en", "3": "es-la"}

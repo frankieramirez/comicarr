@@ -43,6 +43,9 @@ LINES = 5
 LOOK_TIMEOUT = 60
 
 _DOWNLOAD = "download:"
+# One thing to put right, however many downloads wait for it. They come under Needs you one
+# by one over weeks, so it is told once, until none is left.
+_ONE_CAUSE = ("torrent_queue_stands_still",)
 _lock = threading.Lock()
 _first_seen: dict = {}
 _look = None
@@ -77,7 +80,7 @@ def _news(connections):
 
     outages = _outages(connections)
     groups = attention.read().groups
-    downloads = {_DOWNLOAD + member.release_key for group in groups for member in group.members}
+    downloads = {_mark(group, member) for group in groups for member in group.members}
     found = downloads.union(outages)
     now = time.time()
     told = _read_told()
@@ -92,8 +95,9 @@ def _news(connections):
     news: dict = {}
     for group in groups:
         # Downloads without a known series would each be a group of their own.
-        new = news.setdefault((group.comic_id, group.reason_phrase), (group.series_label, []))[1]
-        new += [member.issue_label for member in group.members if _DOWNLOAD + member.release_key in due]
+        series = None if group.base_reason in _ONE_CAUSE else group.comic_id
+        new = news.setdefault((series, group.reason_phrase), (group.series_label, []))[1]
+        new += [member.issue_label for member in group.members if _mark(group, member) in due]
     for (comic_id, reason), (series, new) in news.items():
         if len(new) == 1:
             lines.append(("%s: %s" % (_name(new[0]), reason), 1))
@@ -110,12 +114,20 @@ def _news(connections):
     return "\n".join(text)
 
 
+def _mark(group, member) -> str:
+    return "cause:" + group.base_reason if group.base_reason in _ONE_CAUSE else _DOWNLOAD + member.release_key
+
+
 def _outages(connections):
-    found = {
-        "connection:%s" % row["key"]: "%s: the connection has failed for an hour or more" % row["label"]
-        for row in connections
-        if row["kind"] in ("client", "indexers") and row["ok"] is False
-    }
+    found = {}
+    for row in connections:
+        if row["kind"] not in ("client", "indexers") or row["ok"] is not False:
+            continue
+        mark, label = "connection:%s" % row["key"], row["label"]
+        if row.get("responding"):
+            # One row stands for every indexer. One that is away must not hide that all are, later on.
+            mark, label = mark + ":some", "%s of %s indexers" % (row["count"] - row["responding"], row["count"])
+        found[mark] = "%s: the connection has failed for an hour or more" % label
     if _library_is_gone():
         found["library"] = "A library folder is empty or does not answer. Is its disk connected?"
     return found

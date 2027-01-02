@@ -44,6 +44,9 @@ TORRENT = "torrent"
 USENET = "usenet"
 SEARCH_PATH = "/api/v1/search"
 DEFAULT_CATEGORIES = "7030"
+COMICS = 7030
+# Prowlarr lists everything from Nyaa, the main torrent site for manga, here and not under Comics.
+BOOKS = 7000
 RESULT_LIMIT = 100
 # What Prowlarr takes as "all Usenet indexers" and "all torrent indexers".
 INDEXER_IDS = {USENET: "-1", TORRENT: "-2"}
@@ -152,6 +155,13 @@ def is_search_endpoint(host) -> bool:
     return urlsplit(_text(host)).path.rstrip("/").lower().endswith(SEARCH_PATH)
 
 
+def _only_a_book(result) -> bool:
+    """Whether Prowlarr lists ``result`` under Books but not under Comics."""
+    found = result.get("categories")
+    ids = {item.get("id") for item in found if isinstance(item, dict)} if isinstance(found, list) else set()
+    return COMICS not in ids and any(isinstance(n, int) and BOOKS <= n < BOOKS + 1000 for n in ids)
+
+
 def search_url(endpoint, query, category_field, protocol) -> str:
     """The aggregated search URL; the caller appends ``&apikey=``.
 
@@ -189,11 +199,12 @@ def _rfc2822(value) -> str | None:
         return None
 
 
-def entries_from_response(content, protocol=TORRENT) -> list:
+def entries_from_response(content, protocol=TORRENT, *, books_added=False) -> list:
     """Turn Prowlarr's JSON results for one ``protocol`` into feedparser-shaped entries.
 
     ``protocol`` is ``torrent`` or ``usenet``; results for the other protocol
     are dropped, because each one is handed off to a different client.
+    With ``books_added``, what is listed under Books alone is marked as ``only_a_book``.
     Raises ``ValueError`` when the body is not a JSON list of results.
     """
     try:
@@ -229,6 +240,11 @@ def entries_from_response(content, protocol=TORRENT) -> list:
             links=[feedparser.FeedParserDict(rel="enclosure", length=str(size), href=link)],
             indexer=_text(result.get("indexer")),
         )
+        if books_added and _only_a_book(result):
+            entry["only_a_book"] = True
+        if protocol == USENET:
+            # Prowlarr asks each indexer for the day of the post, and uses it as the date.
+            entry["newznab"] = {"usenetdate": pubdate}
         for key in ("seeders", "leechers", "grabs", "files"):
             if result.get(key) is not None:
                 entry[key] = result[key]

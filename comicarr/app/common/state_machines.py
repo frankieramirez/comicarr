@@ -101,8 +101,8 @@ _MACHINES = (
         enforced_by="none",
         ts_type="SeriesStatus",
         notes=(
-            "Loading, Active, Paused and Error are stored. Ended is computed from "
-            "the latest issue date and is never written to the column."
+            "Loading, Active, Paused and Error are stored. Ended is computed for the "
+            "web (series/service.py with_shown_status) and is never written to the column."
         ),
     ),
     StateMachine(
@@ -242,9 +242,10 @@ _MACHINES = (
             StateSubset("band", ("failed", "manual_review"), "Eligible for the needs-attention work queue."),
         ),
         notes=(
-            "States are listed in rank order. Two sanctioned backward moves exist "
-            "in journal.py: a re-snatch resets a superseded terminal row, and "
-            "reopen_false_terminal returns post_processed to snatched."
+            "States are listed in rank order. Three sanctioned backward moves exist "
+            "in journal.py: a re-snatch resets a superseded terminal row, "
+            "reopen_false_terminal returns post_processed to snatched, and "
+            "reopen_queued returns a queued torrent that started from failed to snatched."
         ),
     ),
     StateMachine(

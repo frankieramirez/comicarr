@@ -48,6 +48,7 @@ IMPRINT_MAPPING = {
 # Request types whose responses are JSON rather than XML.
 # The status_code of a JSON answer when the request limit is reached.
 _RATE_LIMITED = 107
+_NOT_FOUND = 101
 
 _JSON_RTYPES = frozenset({"single_issue", "db_updater", "weekly_releases", "weekly_volumes"})
 
@@ -349,6 +350,8 @@ def pulldetails(comicid, rtype, issueid=None, offset=1, arclist=None, comicidlis
                     % (rtype, dom.get("error") or status)
                 )
                 return False if rtype == "db_updater" else None
+            if "results" not in dom:
+                raise ValueError("HTTP %s and not ComicVine's answer" % r.status_code)
             if cacheable:
                 runtime.current().cv_cache.set(PULLURL, r.text.encode("utf-8"), get_cache_ttl_for_rtype(rtype))
         else:
@@ -357,8 +360,13 @@ def pulldetails(comicid, rtype, issueid=None, offset=1, arclist=None, comicidlis
             if error is not None:
                 if _first_text(dom, "status_code") == str(_RATE_LIMITED):
                     runtime.current().cv_limit_reached_at = time.monotonic()
+                elif rtype == "comic" and _first_text(dom, "status_code") == str(_NOT_FOUND):
+                    runtime.current().cv_not_found = str(comicid)
                 logger.warn("[COMICVINE] ComicVine answered the %s request with an error: %s" % (rtype, error))
                 return
+            if dom.documentElement.tagName != "response":
+                # Some error and login pages can be read. Taken for a page of a list, one would end that list early.
+                raise ValueError("HTTP %s and not ComicVine's answer" % r.status_code)
             if cacheable:
                 runtime.current().cv_cache.set(PULLURL, r.content, get_cache_ttl_for_rtype(rtype))
     except ExpatError:

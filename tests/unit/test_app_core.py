@@ -537,7 +537,7 @@ class TestCommonFilesystem:
                 "comicarr.app.common.placement.os.link",
                 side_effect=OSError(errno.EXDEV, "Cross-device link"),
             ) as mock_link,
-            patch("comicarr.app.common.placement.shutil.copy") as mock_copy,
+            patch("comicarr.app.common.placement._copy") as mock_copy,
         ):
             result = place(
                 src, dst, Purpose.SERIES, on_existing=OnExisting.UNGUARDED, config=_placement_config("hardlink")
@@ -559,7 +559,7 @@ class TestCommonFilesystem:
             patch("comicarr.app.common.placement.os.path.lexists", return_value=False) as mock_lexists,
             patch("comicarr.app.common.placement.os.remove") as mock_remove,
             patch("comicarr.app.common.placement.os.symlink") as mock_symlink,
-            patch("comicarr.app.common.placement.shutil.copy") as mock_copy,
+            patch("comicarr.app.common.placement._copy") as mock_copy,
         ):
             result = place(
                 src, dst, Purpose.SERIES, on_existing=OnExisting.UNGUARDED, config=_placement_config("softlink")
@@ -589,7 +589,7 @@ class TestCommonFilesystem:
                 side_effect=OSError("symlink denied"),
             ) as mock_symlink,
             patch(
-                "comicarr.app.common.placement.shutil.copy",
+                "comicarr.app.common.placement._copy",
                 side_effect=Exception("copy failed") if copy_fails else None,
             ) as mock_copy,
         ):
@@ -620,7 +620,7 @@ class TestCommonFilesystem:
                 "comicarr.app.common.placement.os.symlink",
                 side_effect=OSError("symlink denied"),
             ) as mock_symlink,
-            patch("comicarr.app.common.placement.shutil.copy") as mock_copy,
+            patch("comicarr.app.common.placement._copy") as mock_copy,
         ):
             result = place(
                 src, dst, Purpose.ARC, on_existing=OnExisting.UNGUARDED, config=_placement_config("softlink")

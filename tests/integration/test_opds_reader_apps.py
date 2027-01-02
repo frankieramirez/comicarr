@@ -31,12 +31,13 @@ from xml.etree import ElementTree
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 from starlette.routing import Match, Mount
 
 from comicarr.app.core import db, runtime, security
-from comicarr.app.core.tables import comics, issues, metadata, snatched
+from comicarr.app.core.tables import annuals, comics, issues, metadata, snatched
 from comicarr.app.series import service as series_service
 
 ATOM = "{http://www.w3.org/2005/Atom}"
@@ -561,6 +562,101 @@ def test_panels_reads_volume_only_manga_from_opds(library, manga_volumes):
         assert panels.request(f"/opds/volumes/{manga_volumes.series_id}-v{number}").status_code == 404
 
 
+def test_recent_additions_list_manga_volumes_once(library, manga_volumes):
+    from comicarr.app.manga import volumes
+
+    volume_id = manga_volumes.series_id + "-v3"
+    config = runtime.current().config
+    config.OPDS_PAGESIZE = PAGE_SIZE
+    # A ComicVine volume is an issue as well as a volume, with one file.
+    volumes.record_volume("18166", 2, volumes.DOWNLOADED, location="The Sandman 002 (1989).cbz")
+    with db.get_engine().begin() as conn:
+        conn.execute(snatched.delete())
+        conn.execute(
+            snatched.insert(),
+            {
+                "IssueID": volume_id,
+                "ComicID": manga_volumes.series_id,
+                "Status": "Post-Processed",
+                "DateAdded": "2026-12-30 10:00:00",
+            },
+        )
+    panels = ReaderSession(library.client, READER_APPS[0])
+    entries = [entry for page in _walk_pages(panels, "/opds/recent") for entry in page.entries()]
+    volume_ids = [
+        found.removeprefix("urn:comicarr:manga-volume:%s-v" % manga_volumes.series_id)
+        for found in (entry.findtext(ATOM + "id") for entry in entries)
+        if found.startswith("urn:")
+    ]
+    # The download, then by the day the series was added. The numbers 11 to 13 have no file in the library.
+    assert entries[0].findtext(ATOM + "title") == "001: Archive & Ink Volume 3"
+    assert volume_ids == ["3", "10", "5", "4", "2", "1"]
+    assert len(entries) == len(library.downloadable) + 6
+    hrefs = [link.get("href") for entry in entries for link in entry.findall(ATOM + "link")]
+    assert sum("/issues/18166-2?" in href for href in hrefs) == 1
+    download = entries[0].find(f"{ATOM}link[@rel='{ACQUISITION}']").get("href")
+    assert panels.request(download).content == manga_volumes.payloads[3]
+    stream = entries[0].find(f"{ATOM}link[@rel='{PSE_STREAM}']").get("href")
+    assert panels.request(stream.replace("{pageNumber}", "1")).content == _png()
+
+
+IMAGE = "http://opds-spec.org/image"
+
+
+def _covers(feed):
+    """The full and the small cover address of each entry of a feed, by its title."""
+    return {
+        entry.findtext(ATOM + "title"): tuple(
+            link.get("href")
+            for rel in (IMAGE, IMAGE + "/thumbnail")
+            for link in entry.findall(f"{ATOM}link[@rel='{rel}']")
+        )
+        for entry in feed.entries()
+    }
+
+
+def test_series_volumes_chapters_and_annuals_show_the_cover_of_the_series(library, manga_volumes, tmp_path):
+    config = runtime.current().config
+    config.CACHE_DIR = str(tmp_path / "cache")
+    config.ANNUALS_ON = True
+    config.OPDS_PAGESIZE = PAGE_SIZE
+    (tmp_path / "cache").mkdir()
+    for comic_id in ("18166", manga_volumes.series_id):
+        Image.effect_noise((900, 1350), 40).convert("RGB").save(tmp_path / "cache" / (comic_id + ".jpg"))
+    files = {"ComicID": manga_volumes.series_id, "ComicName": "Archive & Ink", "Status": "Downloaded"}
+    with db.get_engine().begin() as conn:
+        conn.execute(
+            issues.insert(),
+            files | {"IssueID": "chapter", "Issue_Number": "9", "Location": "c9.cbz", "ImageURL": "None"},
+        )
+        conn.execute(
+            annuals.insert(),
+            {"IssueID": "annual", "ComicID": "18166", "ComicName": "The Sandman", "Issue_Number": "1"}
+            | {"Status": "Downloaded", "Location": "The Sandman 001 (1989).cbz"},
+        )
+    _cbz(manga_volumes.series_dir / "c9.cbz")
+
+    def kept(comic_id):
+        return "/opds/covers/%s" % comic_id, "/opds/covers/%s?w=360" % comic_id
+
+    panels = ReaderSession(library.client, READER_APPS[0])
+    titles = _covers(panels.feed("/opds/titles"))
+    assert sorted(titles.values()) == [(), (), kept("18166"), kept(manga_volumes.series_id)]
+    assert list(_covers(panels.feed("/opds/publishers/Manga%20Books")).values()) == [kept(manga_volumes.series_id)]
+    manga = _covers(panels.feed("/opds/comics/" + manga_volumes.series_id))
+    assert len(manga) == 7 and set(manga.values()) == {kept(manga_volumes.series_id)}
+    comic = _covers(panels.feed("/opds/comics/18166"))
+    assert comic.pop("Annual 1") == kept("18166")
+    # An issue keeps the cover of its provider.
+    assert comic and all(image.startswith("https://comicvine.example/full/") for image, _ in comic.values())
+
+    full, small = (panels.request(address) for address in kept("18166"))
+    assert full.headers["Content-Type"] == small.headers["Content-Type"] == "image/jpeg"
+    assert [Image.open(io.BytesIO(answer.content)).width for answer in (full, small)] == [900, 360]
+    assert library.client.get(kept("18166")[0]).status_code == 401
+    assert [panels.request("/opds/covers/" + name).status_code for name in ("2914", "..%5Csecret")] == [404, 404]
+
+
 def test_opds_manga_volumes_share_pagination_with_standalone_chapters(library, manga_volumes):
     chapter_path = manga_volumes.series_dir / "Archive & Ink c101.cbz"
     _cbz(chapter_path)
@@ -589,3 +685,65 @@ def test_opds_manga_volumes_share_pagination_with_standalone_chapters(library, m
         panels.request(pages[-1].entry_href("Archive & Ink (2021) #101", ACQUISITION)).content
         == chapter_path.read_bytes()
     )
+
+
+def _volume_links(reader, manga_volumes):
+    """Each volume's links by their kind, and the number its title ends with."""
+    return {
+        entry.findtext(ATOM + "title").split()[-1]: {link.get("rel"): link for link in entry.findall(ATOM + "link")}
+        for page in _walk_pages(reader, f"/opds/comics/{manga_volumes.series_id}")
+        for entry in page.entries()
+    }
+
+
+def test_a_manga_volume_is_read_page_by_page(reader, library, manga_volumes):
+    from comicarr.app.manga import volumes
+
+    pages = {
+        "Chapter %d/%d.png" % (chapter, page): b"%d-%d" % (chapter, page) for chapter in (1, 2, 10) for page in (9, 10)
+    }
+    with zipfile.ZipFile(manga_volumes.series_dir / "omake.cbz", "w") as archive:
+        for name, content in sorted(pages.items()):
+            archive.writestr(name, content)
+    volumes.record_volume(manga_volumes.series_id, "Omake/1", volumes.DOWNLOADED, location="omake.cbz")
+
+    links = _volume_links(reader, manga_volumes)
+    assert set(links) == {"1", "2", "3", "4", "5", "10", "Omake/1"}
+    for number, found in links.items():
+        stream = found[PSE_STREAM]
+        expected = list(pages.values()) if number == "Omake/1" else [_png(), _png()]
+        assert stream.get("{http://vaemendis.net/opds-pse/ns}count") == str(len(expected))
+        answers = [
+            reader.request(stream.get("href").replace("{pageNumber}", str(page))) for page in range(len(expected))
+        ]
+        assert [answer.status_code for answer in answers] == [200] * len(expected)
+        assert [answer.content for answer in answers] == expected
+
+
+def test_volume_pages_need_the_sign_in_and_an_owned_library_file(library, manga_volumes):
+    address = "/opds/stream/%s-v%%d?page=0" % manga_volumes.series_id
+    assert library.client.get(address % 1).status_code == 401
+    panels = ReaderSession(library.client, READER_APPS[0])
+    assert panels.request(address % 1).status_code == 200
+    # A missing file, a volume still being downloaded, and a link that leaves the library.
+    for number in (11, 12, 13):
+        answer = panels.request(address % number)
+        assert answer.status_code == 400 and b"Issue Not Found" in answer.content
+
+
+def test_volumes_without_a_quick_page_list_are_only_downloaded(library, manga_volumes, monkeypatch):
+    from comicarr.app.manga import volumes
+    from comicarr.app.opds import router
+
+    (manga_volumes.series_dir / "Archive & Ink v10.cbz").write_bytes(b"damaged")
+    for number, name in ((20, "scan.cbr"), (21, "scan.pdf"), (22, "scan.cb7")):
+        (manga_volumes.series_dir / name).write_bytes(b"content")
+        volumes.record_volume(manga_volumes.series_id, number, volumes.DOWNLOADED, location=name)
+    opened = []
+    open_archive = router.open_archive
+    monkeypatch.setattr(router, "open_archive", lambda path: opened.append(path) or open_archive(path))
+
+    links = _volume_links(ReaderSession(library.client, READER_APPS[0]), manga_volumes)
+    assert {number for number, found in links.items() if PSE_STREAM in found} == {"1", "2", "3", "4", "5"}
+    assert all(ACQUISITION in found for found in links.values()) and len(links) == 9
+    assert opened and all(path.endswith(".cbz") for path in opened)

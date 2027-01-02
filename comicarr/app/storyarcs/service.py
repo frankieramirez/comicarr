@@ -32,6 +32,7 @@ from comicarr.app.core.tables import comics, issues, storyarcs
 from comicarr.app.core.workers import start_background_thread
 from comicarr.app.library import filers
 from comicarr.app.metadata import cv
+from comicarr.app.metadata import service as metadata_service
 from comicarr.app.storyarcs import queries as arc_queries
 from comicarr.app.storyarcs import service as storyarcs_service
 
@@ -654,15 +655,12 @@ def _add_story_arc(
                 logger.warn(module + " Unable to retrieve issue details at this time. Something is probably wrong.")
                 return
 
-    if not os.path.isdir(os.path.join(runtime.current().config.CACHE_DIR, "storyarcs")):
-        checkdirectory = filechecker.validateAndCreateDirectory(
-            os.path.join(runtime.current().config.CACHE_DIR, "storyarcs"), True
-        )
+    arc_folder = os.path.join(runtime.current().config.CACHE_DIR, "storyarcs")
+    if not os.path.isdir(arc_folder):
+        checkdirectory = filechecker.validateAndCreateDirectory(arc_folder, True)
         if not checkdirectory:
             logger.warn("Error trying to validate/create cache storyarc directory. Aborting this process at this time.")
             return
-
-    coverfile = os.path.join(runtime.current().config.CACHE_DIR, "storyarcs", str(cvarcid) + "-banner.jpg")
 
     if runtime.current().config.CVAPI_RATE is None or runtime.current().config.CVAPI_RATE < 2:
         time.sleep(2)
@@ -684,10 +682,8 @@ def _add_story_arc(
                 stream=True,
                 verify=runtime.current().config.CV_VERIFY,
                 headers=runtime.current().cv_headers,
+                timeout=30,
             )
-        except Exception:
-            logger.warn("Unable to download image from CV URL link - possibly no arc picture is present: %s" % imageurl)
-        else:
             logger.fdebug("comic image retrieval status code: %s" % r.status_code)
 
             if str(r.status_code) != "200":
@@ -696,18 +692,9 @@ def _add_story_arc(
                     % (imageurl, r.status_code)
                 )
             else:
-                if r.headers.get("Content-Encoding") == "gzip":
-                    import gzip
-                    from io import BytesIO
-
-                    buf = BytesIO(r.content)
-                    gzip.GzipFile(fileobj=buf)
-
-                with open(coverfile, "wb") as f:
-                    for chunk in r.iter_content(chunk_size=1024):
-                        if chunk:
-                            f.write(chunk)
-                            f.flush()
+                metadata_service.save_image(r, arc_folder, str(cvarcid) + "-banner.jpg")
+        except Exception:
+            logger.warn("Unable to download image from CV URL link - possibly no arc picture is present: %s" % imageurl)
 
     arc_results = cv.getComic(comicid=None, rtype="issue", arcid=arcid, arclist=arclist)
     if not arc_results:
@@ -913,15 +900,15 @@ def get_current_week(today=None):
     return common_dates.current_week(today)
 
 
-def get_upcoming(include_downloaded=False, week=None, year=None, *, preview_limit=None):
-    """Get upcoming issues for one Sunday-based week, the current one by default.
+def get_upcoming(include_downloaded=False, week=None, year=None, *, preview_limit=None, today=None):
+    """Get upcoming issues for one Sunday-based week, by default the one that ``today`` is in.
 
     Each row carries ``attention``: the Needs attention reason for that issue,
     or ``None``, so Releases can say which of this week's issues need the
     operator without a second request.
     """
     if week is None or year is None:
-        week, year = get_current_week()
+        week, year = get_current_week(today)
 
     rows = [dict(row) for row in arc_queries.get_upcoming(week, year, include_downloaded=include_downloaded)]
     # Library rows only append. If a visible download needs progress, keep

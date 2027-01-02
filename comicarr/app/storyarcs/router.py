@@ -14,6 +14,7 @@ Small, well-bounded, minimal cross-domain dependencies (Phase 3).
 """
 
 import asyncio
+import datetime
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
@@ -242,16 +243,21 @@ def get_upcoming(
     include_downloaded: bool = Query(False, alias="include_downloaded_issues"),
     week: int | None = Query(None),
     year: int | None = Query(None),
+    today: datetime.date | None = None,
 ):
-    """Get upcoming issues for one Sunday-based week, the current one by default."""
+    """Get upcoming issues for one Sunday-based week, the current one by default.
+
+    ``today`` is the reader's own date, which decides what the current week is.
+    """
     from comicarr.app.weekly import service as weekly_service
 
     if (week is None) != (year is None):
         return JSONResponse(status_code=400, content={"detail": "Pass both week and year, or neither."})
+    today = weekly_service.reader_day(today)
     if week is None:
-        return arc_service.get_upcoming(include_downloaded=include_downloaded)
+        return arc_service.get_upcoming(include_downloaded=include_downloaded, today=today)
     try:
-        window = weekly_service.week_window(week, year)
+        window = weekly_service.week_window(week, year, today=today)
     except weekly_service.WeekError:
         return JSONResponse(status_code=400, content={"detail": weekly_service.WEEK_RANGE_MESSAGE})
     return arc_service.get_upcoming(

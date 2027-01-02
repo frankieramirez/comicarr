@@ -251,13 +251,63 @@ describe("ReleasesPage", () => {
     const row = await screen.findByTestId("weekly-release-row");
     expect(row.className).toMatch(/grid-cols-\[minmax\(0,1fr\)_auto_auto\]/);
     expect(row.className).toMatch(
-      /md:grid-cols-\[minmax\(0,1fr\)_110px_160px_110px_120px\]/,
+      /@3xl:grid-cols-\[minmax\(0,1fr\)_110px_160px_110px_120px\]/,
     );
-    expect(row.querySelectorAll(".max-md\\:hidden").length).toBeGreaterThan(0);
+    expect(row.querySelectorAll(".\\@max-3xl\\:hidden").length).toBeGreaterThan(
+      0,
+    );
     const phoneId = screen.getByTestId("phone-row-id");
     expect(phoneId.textContent).toContain("#19");
     expect(phoneId.className).toMatch(/hidden/);
-    expect(phoneId.className).toMatch(/max-md:inline/);
+    expect(phoneId.className).toMatch(/@max-3xl:inline/);
+  });
+
+  it.each([
+    ["the page as it opens", "/releases", ["week=null"]],
+    [
+      "an old link to a week",
+      "/releases?week=52&year=2026",
+      ["week=52", "week=null"],
+    ],
+  ])("sends its own date with %s", async (_name, address, weeks) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // Late in the evening here is the next day in UTC.
+      vi.setSystemTime(new Date(2027, 0, 2, 23, 30));
+      const asked: string[] = [];
+      const note = ({ request }: { request: Request }) => {
+        const { pathname, searchParams } = new URL(request.url);
+        asked.push(
+          `${pathname} week=${searchParams.get("week")} ${searchParams.get("today")}`,
+        );
+      };
+      server.use(
+        http.get("/api/weekly", (info) => {
+          note(info);
+          return HttpResponse.json(
+            weeklyWeek([weeklyRow()], { week: "52", offset: -1 }),
+          );
+        }),
+        http.get("/api/upcoming", (info) => {
+          note(info);
+          return HttpResponse.json([]);
+        }),
+      );
+      const user = userEvent.setup();
+      render(<ReleasesPage />, { route: address, useMemoryRouter: true });
+      await user.click(
+        await screen.findByRole("button", { name: "This week" }),
+      );
+      await waitFor(() =>
+        expect([...new Set(asked)].sort()).toEqual(
+          ["/api/upcoming", "/api/weekly"].flatMap((path) =>
+            weeks.map((week) => `${path} ${week} 2027-01-02`),
+          ),
+        ),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("steps to the next week and back to this week", async () => {
@@ -410,7 +460,11 @@ describe("ReleasesPage", () => {
     expect(titles()[0]).toContain("Amazing Spider-Man");
     expect(screen.queryByTestId("weekly-publisher-group")).toBeNull();
 
-    await user.type(screen.getByLabelText("Filter releases"), "marvel");
+    const box = screen.getByLabelText("Filter releases");
+    await user.type(box, "spiderman");
+    expect(titles()).toHaveLength(1);
+    await user.clear(box);
+    await user.type(box, "marvel");
     expect(titles()).toHaveLength(1);
     expect(titles()[0]).toContain("Amazing Spider-Man");
 

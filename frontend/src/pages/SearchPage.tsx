@@ -1,6 +1,6 @@
 import { ph, plural, t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
-import { useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   ChevronRight,
@@ -32,6 +32,7 @@ import SearchResultsGrid from "@/components/search/SearchResultsGrid";
 import { Skeleton } from "@/components/ui/skeleton";
 import EmptyState from "@/components/ui/EmptyState";
 import { cn } from "@/lib/utils";
+import { forgetMissingAdds, startSearchVisit } from "@/lib/seriesAdds";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
 import { DataTableFooter } from "@/components/data-table/DataTableFooter";
 import type { ContentType, SearchResult } from "@/types/entities";
@@ -138,6 +139,8 @@ export default function SearchPage() {
       ? "comic"
       : "manga";
 
+  useEffect(startSearchVisit, []);
+
   const [searchQuery, setSearchQuery] = useState(urlQuery);
   // The sidebar can start another search while this page is open.
   const [searchedQuery, setSearchedQuery] = useState(urlQuery);
@@ -164,7 +167,19 @@ export default function SearchPage() {
     urlSize,
   );
   const activeSearch = searchMode === "manga" ? mangaSearch : comicSearch;
-  const { data: latest, error: failure, isLoading } = activeSearch;
+  const {
+    data: latest,
+    dataUpdatedAt,
+    error: failure,
+    isLoading,
+  } = activeSearch;
+  useEffect(() => {
+    const missing = latest?.results.filter((row) => !row.in_library) ?? [];
+    void forgetMissingAdds(
+      missing.map((row) => row.comicid ?? row.id),
+      dataUpdatedAt,
+    );
+  }, [latest, dataUpdatedAt]);
   // A request that fails while the rest is read must not take away the rows.
   const error = latest?.sorting ? null : failure;
   const sorting =

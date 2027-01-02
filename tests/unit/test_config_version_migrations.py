@@ -8,6 +8,8 @@
 #  (at your option) any later version.
 
 import configparser
+import io
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -63,10 +65,10 @@ check_github_on_startup = True
 
     assert cfg.read(startup=False) is cfg
 
-    assert cfg.CONFIG_VERSION == 20
+    assert cfg.CONFIG_VERSION == 21
     assert cfg.CHECK_GITHUB is True
     assert REGISTRY["CHECK_GITHUB"].default is True
-    assert REGISTRY["CONFIG_VERSION"].default == 20
+    assert REGISTRY["CONFIG_VERSION"].default == 21
     assert "AUTO_UPDATE" not in REGISTRY
     assert "CHECK_GITHUB_ON_STARTUP" not in REGISTRY
 
@@ -93,7 +95,7 @@ check_github = False
 
     assert cfg.read(startup=False) is cfg
 
-    assert cfg.CONFIG_VERSION == 20
+    assert cfg.CONFIG_VERSION == 21
     assert cfg.CHECK_GITHUB is False
 
 
@@ -120,7 +122,7 @@ host_return = http://comicarr.example:8090/
 
     assert cfg.read(startup=False) is cfg
 
-    assert cfg.CONFIG_VERSION == 20
+    assert cfg.CONFIG_VERSION == 21
     assert "HOST_RETURN" not in REGISTRY
     assert not hasattr(cfg, "HOST_RETURN")
 
@@ -146,8 +148,8 @@ folder_scan_log_verbose = True
 
     assert cfg.read(startup=False) is cfg
 
-    assert cfg.CONFIG_VERSION == 20
-    assert REGISTRY["CONFIG_VERSION"].default == 20
+    assert cfg.CONFIG_VERSION == 21
+    assert REGISTRY["CONFIG_VERSION"].default == 21
     assert "FOLDER_SCAN_LOG_VERBOSE" not in REGISTRY
     assert not hasattr(cfg, "FOLDER_SCAN_LOG_VERBOSE")
     assert "folder_scan_log_verbose" not in ini.read_text(encoding="utf-8").lower()
@@ -389,12 +391,12 @@ search_delay = 1
 
     assert cfg.read(startup=False) is cfg
 
-    assert cfg.CONFIG_VERSION == 20
+    assert cfg.CONFIG_VERSION == 21
     assert cfg.SEARCH_DELAY == 60
     saved = configparser.ConfigParser()
     saved.read(ini)
     assert saved.getint("General", "search_delay") == 60
-    assert saved.getint("General", "config_version") == 20
+    assert saved.getint("General", "config_version") == 21
 
 
 def test_migration_does_not_scale_a_missing_search_delay(tmp_path, monkeypatch):
@@ -480,8 +482,129 @@ def test_the_old_default_retention_no_longer_hides_older_posts(tmp_path, monkeyp
     cfg, ini = _load_config(tmp_path, monkeypatch, body % (version, providers))
 
     assert cfg.read(startup=False) is cfg
-    assert (cfg.CONFIG_VERSION, cfg.USENET_RETENTION) == (20, expected)
+    assert (cfg.CONFIG_VERSION, cfg.USENET_RETENTION) == (21, expected)
     # The next start reads the same.
     saved = configparser.ConfigParser()
     saved.read(ini)
     assert saved.getint("Providers", "usenet_retention") == expected
+
+
+IMPORTED = "wanted_search_pass_items = 250\n"  # Comicarr 0.41.2 or later wrote it
+OLDER = ""
+MYLAR = (
+    IMPORTED + "[Interface]\ncherrypy_logging = False\n"
+)  # Mylar3's own file, written again when its keys were encrypted
+
+
+def _kept_copy(tmp_path, version, delay, extra):
+    """A copy of config.ini as a start keeps it before it migrates."""
+    backup = tmp_path / "data" / "backup"
+    backup.mkdir(exist_ok=True)
+    (backup / ("config.ini-v%s.backup" % version)).write_text(
+        "[General]\nconfig_version = %s\nsearch_delay = %s\n%s" % (version, delay, extra), encoding="utf-8"
+    )
+
+
+@pytest.mark.parametrize(
+    "stored, kept, expected",
+    [
+        (3600, [(14, 60, IMPORTED)], 60),  # Mylar3's 1 minute
+        (3600, [(12, 60, IMPORTED)], 60),
+        (18000, [(14, 300, IMPORTED)], 300),  # 5 minutes
+        (3600, [(19, 3600, IMPORTED), (14, 60, IMPORTED)], 60),
+        # An hour that somebody chose, in Mylar3, in an older Comicarr or since.
+        (3600, [(14, 60, OLDER)], 3600),
+        (3600, [(14, 60, MYLAR)], 3600),
+        (3600, [(10, 60, IMPORTED)], 3600),
+        (3600, [(18, 60, OLDER)], 3600),
+        (3600, [(18, 60, IMPORTED)], 3600),
+        (3600, [(19, 60, IMPORTED)], 3600),
+        (3600, [], 3600),
+        # Changed in Settings since.
+        (900, [(14, 60, IMPORTED)], 900),
+        (60, [(14, 60, IMPORTED)], 60),
+    ],
+)
+def test_a_search_delay_that_an_import_converted_twice_is_repaired(tmp_path, monkeypatch, stored, kept, expected):
+    body = "[General]\nconfig_version = 20\nminimal_ini = False\nencrypt_passwords = False\nsearch_delay = %s\n"
+    cfg, ini = _load_config(tmp_path, monkeypatch, body % stored)
+    for copy in kept:
+        _kept_copy(tmp_path, *copy)
+
+    assert cfg.read(startup=False) is cfg
+
+    assert (cfg.CONFIG_VERSION, cfg.SEARCH_DELAY) == (21, expected)
+    saved = configparser.ConfigParser()
+    saved.read(ini)
+    assert saved.getint("General", "search_delay") == expected
+
+
+def test_an_hour_chosen_after_the_repair_stays(tmp_path, monkeypatch):
+    body = "[General]\nconfig_version = 21\nminimal_ini = False\nencrypt_passwords = False\nsearch_delay = 3600\n"
+    cfg, _ini = _load_config(tmp_path, monkeypatch, body)
+    _kept_copy(tmp_path, 14, 60, IMPORTED)
+    assert cfg.read(startup=False).SEARCH_DELAY == 3600
+
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "upgrade_matrix"
+
+
+@pytest.mark.parametrize(
+    "file, minutes, expected",
+    [
+        ("mylar3-current", 60, 3600),
+        ("mylar3-mid", 60, 3600),
+        ("mylar3-old", 60, 3600),
+        ("0.2x", 60, 3600),
+        ("0.3x", 60, 3600),
+        ("mylar3-current", 1, 60),
+    ],
+)
+def test_minutes_that_somebody_chose_are_converted_once(tmp_path, monkeypatch, file, minutes, expected):
+    """A file with a plain indexer key is written anew, with today's settings in it, before the copy is kept."""
+    from comicarr.app.system.maintenance import Maintenance
+
+    keep = Maintenance.backup_files
+    old = configparser.RawConfigParser()
+    old.read(FIXTURES / ("%s.config.ini" % file), encoding="utf-8")
+    if not old.has_section("Newznab"):
+        old.add_section("Newznab")
+    old.set("Newznab", "extra_newznabs", "Indexer, https://indexer.test, 1, plainkey, 7030, 1")
+    old.set("General", "search_delay", str(minutes))
+    old.set("General", "secure_dir", str(tmp_path / "secure"))
+    old.set("General", "backup_location", "None")
+    body = io.StringIO()
+    old.write(body)
+    cfg, ini = _load_config(tmp_path, monkeypatch, body.getvalue())
+    monkeypatch.setattr(Maintenance, "backup_files", keep)
+    monkeypatch.setattr(runtime.current(), "config_file", str(ini), raising=False)
+
+    assert cfg.read(startup=False).SEARCH_DELAY == expected
+    [copy] = (tmp_path / "data" / "backup").iterdir()
+    kept = configparser.RawConfigParser()
+    kept.read(copy, encoding="utf-8")
+    assert (kept.getint("General", "search_delay"), kept.has_option("General", "wanted_search_pass_items")) == (
+        minutes,
+        True,
+    )
+
+
+def test_an_import_that_was_not_started_again_before_the_update(tmp_path, monkeypatch):
+    body = "[General]\nconfig_version = 14\nminimal_ini = False\nencrypt_passwords = False\nsearch_delay = 60\n"
+    cfg, _ini = _load_config(tmp_path, monkeypatch, body + IMPORTED)
+    monkeypatch.setattr(
+        "comicarr.app.system.maintenance.Maintenance.backup_files",
+        lambda _self, **_kwargs: _kept_copy(tmp_path, 14, 60, IMPORTED),
+    )
+    assert cfg.read(startup=False).SEARCH_DELAY == 60
+
+
+def test_a_copy_that_cannot_be_read_is_passed_over(tmp_path, monkeypatch):
+    backup = tmp_path / "backup [old]"
+    (backup / "config.ini-v13.backup").mkdir(parents=True)
+    (backup / "config.ini-v12.backup").write_bytes(b"\xff\xfe\x00broken")
+    (backup / "config.ini-v11.backup").write_text("no section\n", encoding="utf-8")
+    good = "[General]\nconfig_version = 14\nsearch_delay = 60\nwanted_search_pass_items = 250\nother = 100%\n"
+    (backup / "config.ini-v14.backup.1").write_text(good, encoding="utf-8")
+    assert config_module.search_delay_before_double_conversion(backup, 3600) == 60
+    assert config_module.search_delay_before_double_conversion(tmp_path / "none", 3600) is None

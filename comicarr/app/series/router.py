@@ -47,7 +47,7 @@ def list_series(
     ctx: AppContext = Depends(get_context),
 ):
     """List all comic series in the library."""
-    return LargeJSONResponse(series_service.list_comics(ctx, limit=limit, offset=offset))
+    return LargeJSONResponse(series_service.list_comics(ctx, limit=limit, offset=offset, shown=True))
 
 
 @router.get("/series/names", dependencies=[Depends(require_session)])
@@ -64,9 +64,16 @@ async def get_series(comic_id: str, ctx: AppContext = Depends(get_context)):
         result = series_service.get_comic_detail(ctx, comic_id)
         if not result["comic"]:
             raise NotFoundError("Comic not found: %s" % comic_id)
+        series_service.with_shown_status(result["comic"])
         return LargeJSONResponse(result)
 
     return await to_thread.run_sync(read, limiter=_series_folder_reads)
+
+
+@router.get("/series/{comic_id}/add-status", dependencies=[Depends(require_session)])
+def get_series_add_status(comic_id: str):
+    """Whether the last add of a series is waiting or running, or how it ended."""
+    return series_service.get_add_status(comic_id)
 
 
 @router.post("/series", dependencies=[Depends(require_session)])

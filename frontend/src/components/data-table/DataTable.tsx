@@ -8,7 +8,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { flexRender, type RowData } from "@tanstack/react-table";
+import type { RowData } from "@tanstack/react-table";
 import type {
   ComicarrRow,
   ComicarrTable,
@@ -41,8 +41,9 @@ interface DataTableProps<TData extends RowData> {
   activeRowId?: string;
   /**
    * For lists of hundreds of rows. A row renders again only when its data, its
-   * selection or the columns change, so cells may read nothing else, and rows
-   * past the first hundred are added in the background.
+   * selection or the columns change. A cell that shows anything else (the time,
+   * a press being saved) is a component that reads it with a hook. Rows past
+   * the first hundred are added in the background.
    */
   longList?: boolean;
 }
@@ -100,12 +101,12 @@ export function DataTable<TData extends RowData>({
                       : undefined
                   }
                 >
-                  {header.isPlaceholder
-                    ? null
-                    : flexRender(
-                        header.column.columnDef.header,
-                        header.getContext(),
-                      )}
+                  {header.isPlaceholder ? null : (
+                    <Content
+                      render={header.column.columnDef.header}
+                      context={header.getContext()}
+                    />
+                  )}
                 </TableHead>
               ))}
             </TableRow>
@@ -150,6 +151,23 @@ export function DataTable<TData extends RowData>({
   );
 }
 
+/**
+ * What a column draws in a cell or a heading. Columns are made again whenever
+ * something they use changes. With `flexRender` each new `cell` function is a
+ * new component to React, which then drops the whole cell and builds another:
+ * slow in a long list, and it loses the focus, an open menu and a half-made
+ * click. Here the function is only called, so the cell stays and is updated.
+ */
+function Content<TContext>({
+  render,
+  context,
+}: {
+  render?: ReactNode | ((context: TContext) => ReactNode);
+  context: TContext;
+}) {
+  return typeof render === "function" ? render(context) : render;
+}
+
 interface DataRowProps {
   row: ComicarrRow<RowData>;
   /** The row's own data; the row object around it is new on every filter. */
@@ -190,7 +208,10 @@ function DataRow({ row, selected, active, onRowClick }: DataRowProps) {
             cell.column.columnDef.meta?.cellClassName,
           )}
         >
-          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+          <Content
+            render={cell.column.columnDef.cell}
+            context={cell.getContext()}
+          />
         </TableCell>
       ))}
     </TableRow>

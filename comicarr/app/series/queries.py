@@ -15,7 +15,9 @@ Uses SQLAlchemy Core via the existing db module.
 
 import json
 import re
+import threading
 import unicodedata
+from contextlib import contextmanager
 
 from sqlalchemy import Integer, and_, case, delete, func, literal, or_, select, update
 
@@ -57,6 +59,8 @@ COMICS_COLUMNS = [
     t_comics.c.MangaDexID.label("MangaDexID"),
     t_comics.c.dirlocked.label("LocationOverride"),
     t_comics.c.RetainedLocations.label("RetainedLocations"),
+    t_comics.c.ComicPublished.label("ComicPublished"),
+    t_comics.c.ForceContinuing.label("ForceContinuing"),
 ]
 
 ISSUES_COLUMNS = [
@@ -528,10 +532,36 @@ def resume_comic(comic_id, *, conn=None):
     return _update_one(stmt, conn=conn)
 
 
+# The name of a series whose add failed. ``is_failed_add_placeholder`` goes by its start.
+FAILED_ADD_NAME = "Fetch failed, try refreshing. (%s)"
+
 # What each series was before an add or refresh made it Loading. Two of them can run at once.
 _before_loading = {}
 # The paused series that are being refreshed.
 _paused_refreshes = set()
+# ``series``: what the add or refresh of this thread has on Loading, and whether that is a new one.
+_here = threading.local()
+
+
+@contextmanager
+def loading_ends():
+    """Give a series that an add or refresh in here leaves on Loading its status back, however it ends.
+
+    The release list leaves out a series on Loading. A new series also gets the
+    name of a failed add, or the next try would find it "in the library".
+    """
+    outer, _here.series = getattr(_here, "series", None), {}
+    try:
+        yield
+    finally:
+        left, _here.series = _here.series, outer
+        for comic_id, new in left.items():
+            if new:
+                # Not when it was deleted meanwhile, or when another add of it got to the end.
+                unfinished = t_comics.c.LastUpdated.is_(None) & (t_comics.c.ComicID == comic_id)
+                with db.get_engine().begin() as conn:
+                    conn.execute(update(t_comics).where(unfinished).values(ComicName=FAILED_ADD_NAME % comic_id))
+            end_loading(comic_id)
 
 
 def status_before_loading(comic_id, stored):
@@ -551,6 +581,9 @@ def begin_loading(comic_id, stored, values=None):
 
     A paused series stays Paused: if Comicarr was killed now, nothing would know that it was.
     """
+    here = getattr(_here, "series", None)
+    if here is not None:
+        here[str(comic_id)] = stored is None
     if stored == "Paused":
         _paused_refreshes.add(str(comic_id))
     else:
@@ -562,11 +595,17 @@ def is_refreshing(comic_id, stored):
     return stored == "Loading" or str(comic_id) in _paused_refreshes
 
 
+def is_left_on_loading(comic_id, stored):
+    """Whether a series says Loading, its status now, although no refresh of it runs: Comicarr stopped during one."""
+    return stored == "Loading" and str(comic_id) not in _before_loading
+
+
 def end_loading(comic_id):
     """Give a series its status back once its add or refresh is over, and return it.
 
     Its page is open meanwhile, so a series that was paused or resumed since stays so.
     """
+    (getattr(_here, "series", None) or {}).pop(str(comic_id), None)
     with db.get_engine().begin() as conn:
         conn.execute(
             update(t_comics)
@@ -843,9 +882,13 @@ def _id_batches(ids):
 
 
 def find_issue_status_targets(issue_ids, entity_type=None):
-    """Resolve many issue ids as ``find_issue_status_target`` does, as ``{id: table}``."""
+    """Resolve many issue ids to ``{id: table}``, in the order of ``resolve_obligation_target``.
+
+    An issue of a series goes before an annual with the same id, and that before
+    a leftover issues row without a series.
+    """
     normalized = str(entity_type or "").strip().lower()
-    annual_ids, regular_ids = set(), set()
+    annual_ids, regular_ids, leftover_ids = set(), set(), set()
     for ids in _id_batches([str(issue_id) for issue_id in issue_ids]):
         if normalized in ("", "annual"):
             rows = db.select_all(
@@ -856,9 +899,14 @@ def find_issue_status_targets(issue_ids, entity_type=None):
             )
             annual_ids.update(row["IssueID"] for row in rows)
         if normalized in ("", "issue"):
-            rows = db.select_all(select(t_issues.c.IssueID).where(t_issues.c.IssueID.in_(ids)))
-            regular_ids.update(row["IssueID"] for row in rows)
-    return {**dict.fromkeys(annual_ids, "annuals"), **dict.fromkeys(regular_ids, "issues")}
+            rows = db.select_all(select(t_issues.c.IssueID, t_issues.c.ComicID).where(t_issues.c.IssueID.in_(ids)))
+            for row in rows:
+                (leftover_ids if row["ComicID"] is None else regular_ids).add(row["IssueID"])
+    return {
+        **dict.fromkeys(leftover_ids, "issues"),
+        **dict.fromkeys(annual_ids, "annuals"),
+        **dict.fromkeys(regular_ids, "issues"),
+    }
 
 
 def set_issue_statuses(targets, status, audit_identity, only_from_status=None):

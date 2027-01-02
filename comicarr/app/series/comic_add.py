@@ -49,6 +49,7 @@ from comicarr.app.series import service as series_service
 from comicarr.app.series.add_activity import emit_add_activity
 from comicarr.app.series.new_issues import listed_late
 from comicarr.app.series.queries import is_failed_add_placeholder
+from comicarr.app.series.same_issue import ALL_TAKEN_OUT, MOST_TAKEN_OUT, STAYS, TURNED_DOWN, has_or_chose
 from comicarr.app.weekly import pull
 
 
@@ -169,7 +170,7 @@ def _abandon_add(comicid, dbcomic, limit_since=None):
     if failed_add:
         # A retry of a failed add fails the same way: keep the marker so
         # the next add retries instead of finding the series "in the library".
-        db.upsert("comics", {"ComicName": "Fetch failed, try refreshing. (%s)" % (comicid)}, {"ComicID": comicid})
+        db.upsert("comics", {"ComicName": series_queries.FAILED_ADD_NAME % comicid}, {"ComicID": comicid})
     # Restore the status the series had before this run set it to
     # Loading, so a failed refresh does not un-pause it (#1346).
     series_queries.end_loading(comicid)
@@ -177,6 +178,7 @@ def _abandon_add(comicid, dbcomic, limit_since=None):
     # failed refresh of a series already in the library is not.
     if failed_add and (limit_since is None or not cv.limit_reached_since(limit_since)):
         emit_add_activity("failed", comicid, reason_detail="Metadata provider fetch failed")
+        return {"status": "incomplete", "reported": True}
     return {"status": "incomplete"}
 
 
@@ -244,6 +246,7 @@ def _link_manga_files(comicid, added, mismatch):
     return added
 
 
+@series_queries.loading_ends()
 def add_comic(
     comicid,
     mismatch=None,
@@ -376,11 +379,30 @@ def add_comic(
     if all([pullupd is None, calledfrom != "maintenance"]):
         series_service.ComicSort(comicorder=runtime.current().comic_sort, imported=comicid)
 
+    runtime.current().cv_not_found = None
     comic = cv.getComic(comicid, "comic", series=True)
 
     if not comic:
         logger.warn("Error fetching comic. ID for : " + comicid)
-        return _abandon_add(comicid, dbcomic, limit_since)
+        abandoned = _abandon_add(comicid, dbcomic, limit_since)
+        if runtime.current().cv_not_found == str(comicid):
+            abandoned["reason_code"] = "comicvine_series_gone"
+        return abandoned
+
+    issued = None
+    if calledfrom == "dbupdate":
+        # Read before anything is stored: a refresh that stops here leaves the series as it was.
+        issued = cv.getComic(comicid, "issue")
+        if not issued:
+            logger.warn("[REFRESH] ComicVine did not return the full issue list for %s" % comic["ComicName"])
+            return _abandon_add(comicid, dbcomic, limit_since)
+        if not issued["issuechoice"] and _stored_issue_ids(comicid, issues.c.Status.not_in(TURNED_DOWN)):
+            logger.warn("[REFRESH] ComicVine lists no issue for %s. Keeping the stored ones" % comic["ComicName"])
+            known = dbcomic["cv_removed"] in (STAYS, MOST_TAKEN_OUT, ALL_TAKEN_OUT)
+            if not known:
+                db.upsert("comics", {"cv_removed": ALL_TAKEN_OUT}, {"ComicID": comicid})
+            abandoned = _abandon_add(comicid, dbcomic, limit_since)
+            return {**abandoned, "reason_code": "comicvine_lists_none", "known": known}
 
     if comic["ComicName"].startswith("The "):
         sortname = comic["ComicName"][4:]
@@ -396,9 +418,20 @@ def add_comic(
             )
             i_choose_violence = cv.check_that_biatch(comicid, db_check_values, comic)
             if i_choose_violence:
+                # An editor can correct the year and the publisher at once. Another series has other issues.
+                issued = issued or cv.getComic(comicid, "issue")
+                if not issued:
+                    return _abandon_add(comicid, dbcomic, limit_since)
+                i_choose_violence = not _holds_most(issued["issuechoice"], _stored_issue_ids(comicid))
+            if i_choose_violence:
+                logger.warn("[%s] Most stored issues are not in it either. Pausing the series" % comicid)
                 db.upsert("comics", {"Status": "Paused", "cv_removed": 1}, {"ComicID": comicid})
                 series_queries.end_loading(comicid)
-                return {"status": "incomplete"}
+                return {
+                    "status": "incomplete",
+                    "reason_code": "comicvine_other_series",
+                    "detail": "%s (%s)" % (comic["ComicName"], comic["ComicYear"]),
+                }
 
     comic["Corrected_Type"] = fixed_type
     if fixed_type is not None and fixed_type != comic["Type"]:
@@ -431,7 +464,7 @@ def add_comic(
                 "Ok - I could not find a Series Year at all. Loading in the issue data now and will figure out the Series Year."
             )
             CV_NoYearGiven = "yes"
-            issued = cv.getComic(comicid, "issue")
+            issued = issued or cv.getComic(comicid, "issue")
             if not issued:
                 return _abandon_add(comicid, dbcomic, limit_since)
             SeriesYear = issued["firstdate"][:4]
@@ -721,7 +754,7 @@ def add_comic(
         series_service.ComicSort(sequence="update")
 
     if CV_NoYearGiven == "no":
-        issued = cv.getComic(comicid, "issue")
+        issued = issued or cv.getComic(comicid, "issue")
         if not issued:
             logger.warn("[ADD-SERIES] ComicVine did not return the full issue list for %s" % comic["ComicName"])
             return _abandon_add(comicid, dbcomic, limit_since)
@@ -1006,11 +1039,38 @@ def add_comic(
         return {"status": "complete"}
 
 
+def _stored_issue_ids(comicid, *conditions):
+    with db.get_engine().connect() as conn:
+        return set(conn.execute(select(issues.c.IssueID).where(issues.c.ComicID == comicid, *conditions)).scalars())
+
+
+def _holds_most(listed, stored_ids):
+    """Whether at least half of the stored issues are in ComicVine's list."""
+    return 2 * len(stored_ids & {str(issue["Issue_ID"]) for issue in listed}) >= len(stored_ids)
+
+
 def _stored_issue_statuses(issuedata):
     """Map the IssueID of each issue in ``issuedata`` that is already stored to its status."""
     issue_ids = [issue["IssueID"] for issue in issuedata]
     stmt = select(issues.c.IssueID, issues.c.Status).where(issues.c.IssueID.in_(issue_ids))
     return {row["IssueID"]: row["Status"] for row in db.select_all(stmt)}
+
+
+def _stored_annuals(annchk):
+    """The IssueIDs in ``annchk`` that are stored with a status. A removed annual starts again."""
+    stmt = select(annuals.c.IssueID).where(
+        annuals.c.IssueID.in_([ann["IssueID"] for ann in annchk]),
+        annuals.c.Status.is_not(None),
+        annuals.c.Deleted.is_(None) | (annuals.c.Deleted != 1),
+    )
+    return {row["IssueID"] for row in db.select_all(stmt)}
+
+
+def _want_untouched_annuals(issue_ids):
+    """Want stored annuals that are Skipped only because no rule wanted them yet, such as "want all" switched on since."""
+    untouched = annuals.c.AcquisitionIntent.is_(None) | annuals.c.AcquisitionIntent.in_(("", "policy"))
+    stmt = update(annuals).where(annuals.c.IssueID.in_(issue_ids), annuals.c.Status == "Skipped", untouched)
+    db.run_transaction(lambda conn: conn.execute(stmt.values(Status="Wanted")))
 
 
 def store_issue_rows(issuedata, nostatus, serieslast_updated=None, suppress_addall=None, conn=None):
@@ -1219,6 +1279,8 @@ def add_manual_annual(
         if manualupd is True:
             return annchk
 
+    # A full refresh passes ``conn``. It has removed the stored rows and puts their statuses back itself.
+    stored = _stored_annuals(annchk) if conn is None else set()
     with db.UpsertBatch("annuals", conn) as batch:
         for ann in annchk:
             newCtrl = {"IssueID": ann["IssueID"]}
@@ -1233,10 +1295,14 @@ def add_manual_annual(
                 "ReleaseComicID": ann["ReleaseComicID"],
                 "ComicName": ann["ComicName"],
                 "ReleaseComicName": ann["ReleaseComicName"],
-                "Status": ann["Status"],
                 "Deleted": 1 if ann["Deleted"] else 0,
             }
+            if ann["IssueID"] not in stored:
+                newVals["Status"] = ann["Status"]
             batch.add(newVals, newCtrl)
+    now_wanted = [ann["IssueID"] for ann in annchk if ann["IssueID"] in stored and ann["Status"] == "Wanted"]
+    if now_wanted:
+        _want_untouched_annuals(now_wanted)
     if len(annchk) > 0:
         logger.info(
             "Successfully integrated " + str(len(annchk)) + " annuals into the series: " + annchk[0]["ComicName"]
@@ -1306,6 +1372,9 @@ def update_issue_data(
     # A refresh deletes the stored issues and annuals and writes this result in
     # their place, so anything missing from it is lost.
     replaces_stored = calledfrom == "dbupdate"
+    if replaces_stored:
+        # The volume and its issue list are two answers, and the count of the first can be behind.
+        comicIssues = max(int(comicIssues), len(issued["issuechoice"] or ()))
     if replaces_stored and int(comicIssues) > 0 and not issued["issuechoice"]:
         logger.warn("[REFRESH] ComicVine counts %s issues for %s but listed none" % (comicIssues, comicname))
         return {"status": "failure"}
@@ -1545,6 +1614,17 @@ def update_issue_data(
     }
 
 
+def _annuals_taken_out(answer, release_id, stored):
+    """The stored rows of a known annual that ComicVine has deleted, or emptied though a person has issues of it.
+
+    ``answer`` is None when ComicVine gave none for the volume, which can have other reasons.
+    """
+    rows = [{**row, "kept": True} for row in stored if row["ReleaseComicID"] == release_id]
+    if answer is None:
+        return rows if runtime.current().cv_not_found == str(release_id) else []
+    return rows if any(has_or_chose(row) for row in rows) else []
+
+
 def check_annuals(
     ComicName, SeriesYear, comicid, issuetype, issuechk, annualslist, series_status, keep_known=False, strict=False
 ):
@@ -1583,6 +1663,7 @@ def check_annuals(
     else:
         for manchk in annload:
             if manchk["ReleaseComicID"] is not None or manchk["ReleaseComicID"] is not None:
+                runtime.current().cv_not_found = None
                 tmp_the_annuals = add_manual_annual(
                     manchk["ReleaseComicID"],
                     ComicName,
@@ -1594,6 +1675,11 @@ def check_annuals(
                 )
                 if tmp_the_annuals:
                     annualslist += tmp_the_annuals
+                elif keep_known and (
+                    kept := _annuals_taken_out(tmp_the_annuals, manchk["ReleaseComicID"], annual_load)
+                ):
+                    logger.warn("[ANNUAL] ComicVine no longer has the annual %s" % manchk["ReleaseComicID"])
+                    annualslist += kept
                 elif tmp_the_annuals is None and keep_known:
                     logger.warn("[ANNUAL] ComicVine did not return the known annual %s" % manchk["ReleaseComicID"])
                     return False

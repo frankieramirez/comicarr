@@ -263,7 +263,7 @@ export function MediaManagementTab({
           type="checkbox"
           checked={formData.imp_rename ?? false}
           onChange={(v) => onChange("imp_rename", v)}
-          helpText={t`Rename imported files using the file format pattern`}
+          helpText={t`Rename imported comics with the File Format pattern. Manga files keep their names.`}
         />
         <SettingField
           label={t`Write metadata on import`}

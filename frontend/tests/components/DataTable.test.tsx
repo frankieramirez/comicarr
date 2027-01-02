@@ -53,3 +53,55 @@ describe("DataTable sort headers", () => {
     ).toBe(true);
   });
 });
+
+/** Makes its columns on every render, as a page does when one thing they use changes. */
+function StampTable({ stamp }: { stamp: string }) {
+  const columns = columnHelper.columns([
+    columnHelper.accessor("title", {
+      header: () => <button type="button">Title {stamp}</button>,
+      cell: ({ getValue }) => (
+        <button type="button">
+          {getValue()} {stamp}
+        </button>
+      ),
+    }),
+    columnHelper.accessor("id", { header: "Number" }),
+  ]);
+  const { table } = useTableState({
+    data: ROWS,
+    columns,
+    getRowId: (row) => row.id,
+  });
+  return <DataTable table={table} longList />;
+}
+
+const ROWS: Row[] = [
+  { id: "1", title: "Alpha" },
+  { id: "2", title: "Beta" },
+];
+
+describe("DataTable with new columns", () => {
+  it("updates the cells and headings in place", () => {
+    const { rerender } = render(<StampTable stamp="1m ago" />);
+    const before = [...document.querySelectorAll("button")];
+    before[1].focus();
+
+    rerender(<StampTable stamp="2m ago" />);
+
+    const after = [...document.querySelectorAll("button")];
+    expect(after.map((button) => button.textContent)).toEqual([
+      "Title 2m ago",
+      "Alpha 2m ago",
+      "Beta 2m ago",
+    ]);
+    after.forEach((button, n) => expect(button).toBe(before[n]));
+    expect(document.activeElement).toBe(before[1]);
+  });
+
+  it("still shows plain headings and the value of a column without a cell", () => {
+    render(<StampTable stamp="now" />);
+
+    expect(screen.getByRole("columnheader", { name: "Number" })).toBeTruthy();
+    expect(screen.getByRole("cell", { name: "2" })).toBeTruthy();
+  });
+});

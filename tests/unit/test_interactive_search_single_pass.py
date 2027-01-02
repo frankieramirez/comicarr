@@ -189,3 +189,19 @@ def test_failed_provider_skips_its_remaining_name_variants(search_env, monkeypat
         _run_search_init(alternate_search="Alias One##Alias Two", review=True)
 
     assert calls == ["Example Series"]
+
+
+def test_getcomics_is_asked_for_every_name_after_a_refusal(search_env, monkeypatch):
+    """Its requests stay as they were: a refusal is only told."""
+    calls = []
+
+    def refused(scarios):
+        calls.append(scarios["ComicName"])
+        return {"status": False, "lastrun": 0, "provider_failed": True}
+
+    monkeypatch.setattr(search, "search_the_matrix", refused)
+    monkeypatch.setattr(search, "get_current_prov", lambda searchprov: {"DDL(GetComics)": {"type": "ddl"}})
+    with _noop_collection():
+        _run_search_init(alternate_search="Alias One##Alias Two", review=True)
+
+    assert calls == ["Example Series", "Alias One", "Alias Two"]

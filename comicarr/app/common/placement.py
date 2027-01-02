@@ -24,6 +24,7 @@ already catch `OSError` keep working unchanged.
 """
 
 import contextlib
+import ctypes
 import errno
 import logging
 import os
@@ -32,7 +33,7 @@ import shutil
 import stat
 import struct
 import sys
-import tempfile
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -52,6 +53,12 @@ _UNFINISHED_NAME = re.compile(re.escape(UNFINISHED_PREFIX) + "[0-9a-f]{32}")  # 
 
 # FICLONERANGE from linux/fs.h.
 _CLONE_RANGE = 0x4020940D
+
+# From linux/fcntl.h and linux/fs.h.
+_AT_FDCWD = -100
+_RENAME_NOREPLACE = 1
+
+_RENAME_LOCK = threading.Lock()
 
 
 class Purpose(Enum):
@@ -278,19 +285,27 @@ def _cloned(source, destination):
 
 
 def _copy(source, destination):
-    """`shutil.copy`, without moving the bytes when the filesystem can share them."""
-    if not _cloned(source, destination):
-        return shutil.copy(source, destination)
-    shutil.copymode(source, destination)
-    return destination
+    """`shutil.copy`, for a share that refuses modes too, and without moving the bytes when the disk can share them."""
+    return _copy_with(shutil.copymode, source, destination)
 
 
 def _copy2(source, destination):
-    """`shutil.copy2`, without moving the bytes when the filesystem can share them."""
+    """`shutil.copy2`, for a share that refuses times too, and without moving the bytes when the disk can share them."""
+    return _copy_with(shutil.copystat, source, destination)
+
+
+def _copy_with(attributes, source, destination):
+    if os.path.isdir(destination):  # As `shutil.copy` has it.
+        destination = os.path.join(destination, os.path.basename(source))
     if not _cloned(source, destination):
-        return shutil.copy2(source, destination)
-    shutil.copystat(source, destination)
+        shutil.copyfile(source, destination)
+    _keep_attributes(attributes, source, destination)
     return destination
+
+
+def copy_with_mode(source, destination):
+    """Copy a file and its mode. A share that refuses the mode still gets the whole file."""
+    _copy(source, destination)
 
 
 def _swap_in(source, destination):
@@ -360,10 +375,13 @@ def _copy2_whole(source, destination):
 
 
 def _keep_attributes(copy, source, destination):
-    """Give a complete copy the mode or times of its source. A share of another user refuses that."""
+    """Give a complete copy the mode or times of its source. Some shares refuse that, each with its own error."""
     try:
         copy(source, destination)
-    except PermissionError as e:
+    except OSError as e:
+        # A disk or share that fails may not have the bytes either.
+        if e.errno in (errno.EIO, errno.ESTALE) or os.path.getsize(source) != os.path.getsize(destination):
+            raise
         log.warning("[PLACEMENT] Unable to set the mode or times of %s: %s" % (destination, e))
 
 
@@ -788,19 +806,55 @@ def _link_or_copy(source, fresh, mode):
 def _publish_if_free(fresh, path):
     """Give a complete file its name. False if the name is taken or too long."""
     try:
-        os.link(fresh, path)
+        publish_new(fresh, path)
     except OSError as e:
         if is_same_file(fresh, path):
             return True
         if e.errno in (errno.EEXIST, errno.ENAMETOOLONG):
             return False
-        # A file system without hard links has no such step that also proves the name is free.
-        try:
-            os.lstat(path)
-            return False
-        except FileNotFoundError:
-            os.rename(fresh, path)
+        raise
     return True
+
+
+def publish_new(source, destination):
+    """Give a complete file the name `destination`, never in place of another file.
+
+    Returns whether it still has its old name as well. That is so after a hard
+    link. exFAT and some shares have none, so the file is renamed there.
+    """
+    try:
+        os.link(source, destination)
+        return True
+    except OSError as e:
+        # No disk links a folder, so that is refused as before.
+        if e.errno in (errno.EEXIST, errno.ENOENT, errno.EXDEV, errno.ENAMETOOLONG) or os.path.isdir(source):
+            raise
+    if not _renamed_if_free(source, destination):
+        # Two steps, so only the lock keeps another job of ours out. An empty file could hold the
+        # name against other programs, but a stop in between would leave it as a comic without pages.
+        with _RENAME_LOCK:
+            try:
+                os.lstat(destination)
+            except FileNotFoundError:
+                os.rename(source, destination)
+            else:
+                raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), destination)
+    return False
+
+
+def _renamed_if_free(source, destination):
+    """Rename in one step that fails when the name is taken. False where the system or the disk can't do that."""
+    if sys.platform != "linux":
+        return False
+    try:
+        rename = ctypes.CDLL(None, use_errno=True).renameat2
+    except (OSError, AttributeError):
+        return False
+    if not rename(_AT_FDCWD, os.fsencode(source), _AT_FDCWD, os.fsencode(destination), _RENAME_NOREPLACE):
+        return True
+    if ctypes.get_errno() == errno.EEXIST:
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), destination)
+    return False
 
 
 def _remove_unfinished_copies(folder):
@@ -821,15 +875,10 @@ def _remove_unfinished_copies(folder):
 
 def _publish_copy(source, destination, *, purpose, mode):
     """Copy to a private file on the target filesystem, then publish atomically."""
-    temporary_path = None
+    temporary_path = os.path.join(os.path.dirname(destination), UNFINISHED_PREFIX + uuid.uuid4().hex)
     try:
-        descriptor, temporary_path = tempfile.mkstemp(
-            prefix=UNFINISHED_PREFIX,
-            dir=os.path.dirname(destination),
-        )
-        os.close(descriptor)
         _copy2(source, temporary_path)
-        os.link(temporary_path, destination)
+        publish_new(temporary_path, destination)
     except OSError as e:
         _fail(
             "could not publish %s: %s" % (destination, e),
@@ -840,11 +889,10 @@ def _publish_copy(source, destination, *, purpose, mode):
             cause=e,
         )
     finally:
-        if temporary_path:
-            try:
-                os.unlink(temporary_path)
-            except FileNotFoundError:
-                pass
+        try:
+            os.unlink(temporary_path)
+        except FileNotFoundError:
+            pass
 
 
 def _publish_move(source, destination, *, purpose, mode):
@@ -853,12 +901,14 @@ def _publish_move(source, destination, *, purpose, mode):
     Hard-link publication gives same-filesystem moves an atomic no-clobber
     boundary. Cross-filesystem moves first copy to a private file on the target
     filesystem, then publish that complete file through the same boundary.
+    `publish_new` says what happens on a disk without hard links.
     """
     temporary_path = None
-    published_reference = source
+    published = None
     try:
         try:
-            os.link(source, destination)
+            if not publish_new(source, destination):
+                return "move"
         except OSError as e:
             if e.errno != errno.EXDEV:
                 _fail(
@@ -870,19 +920,16 @@ def _publish_move(source, destination, *, purpose, mode):
                     cause=e,
                 )
 
-            descriptor, temporary_path = tempfile.mkstemp(
-                prefix=UNFINISHED_PREFIX,
-                dir=os.path.dirname(destination),
-            )
-            os.close(descriptor)
+            temporary_path = os.path.join(os.path.dirname(destination), UNFINISHED_PREFIX + uuid.uuid4().hex)
             _copy2(source, temporary_path)
-            published_reference = temporary_path
-            os.link(temporary_path, destination)
+            publish_new(temporary_path, destination)
 
         try:
+            published = os.lstat(destination)
             os.unlink(source)
         except OSError as e:
-            _remove_transfer_destination(destination, published_reference)
+            if published:
+                _remove_transfer_destination(destination, published)
             _fail(
                 "published %s but could not consume the source: %s" % (destination, e),
                 purpose=purpose,
@@ -917,7 +964,7 @@ def restore_moved_file(destination: str, source: str) -> None:
     _publish_move(destination, source, purpose=Purpose.IMPORT, mode="move")
 
 
-def _remove_transfer_destination(destination_path: str, reference_path: str) -> None:
+def _remove_transfer_destination(destination_path: str, published: os.stat_result) -> None:
     """Remove a destination only while it still names this transfer's file.
 
     Reachable only from the move publish, where a successful publish is followed
@@ -925,7 +972,7 @@ def _remove_transfer_destination(destination_path: str, reference_path: str) -> 
     source, so they never undo a publish this way.
     """
     try:
-        if os.path.samestat(os.stat(destination_path), os.stat(reference_path)):
+        if os.path.samestat(os.lstat(destination_path), published):
             os.unlink(destination_path)
     except FileNotFoundError:
         pass

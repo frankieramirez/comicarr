@@ -87,7 +87,7 @@ _RETIRED_BEFORE_17 = {("Interface", "host_return"): None}
 _RETIRED_BEFORE_18 = {("General", "folder_scan_log_verbose"): None}
 _SEARCH_DELAY_SECONDS_BEFORE_19 = {("General", "search_delay"): "60"}  # default 1 minute
 _NO_RETENTION_LIMIT_BEFORE_20 = {("Providers", "usenet_retention"): "0"}  # 1500 and 3500 were defaults
-_CURRENT_CONFIG_VERSION = {("General", "config_version"): "20", **_NO_RETENTION_LIMIT_BEFORE_20}
+_CURRENT_CONFIG_VERSION = {("General", "config_version"): "21", **_NO_RETENTION_LIMIT_BEFORE_20}
 
 
 @dataclass(frozen=True)

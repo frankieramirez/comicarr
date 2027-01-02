@@ -1023,10 +1023,6 @@ msgid "{n, plural, one {# issue skipped} other {# issues skipped}}"
 msgstr "{n, plural, one {# edição pulada} other {# edições puladas}}"
 
 #: src/components/search/SearchAddButton.tsx
-msgid "{name} added"
-msgstr "{name} adicionado"
-
-#: src/components/search/SearchAddButton.tsx
 msgid "{name} is being added to {folder}. Please wait..."
 msgstr "{name} está sendo adicionado a {folder}. Aguarde..."
 
@@ -1299,7 +1295,7 @@ msgstr "+ mais {hidden}"
 msgid "+ Add folder"
 msgstr "+ Adicionar pasta"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "<0/>In library"
 msgstr "<0/>Na biblioteca"
 
@@ -1669,7 +1665,6 @@ msgid "Add your ComicVine API key"
 msgstr "Adicione sua chave de API do ComicVine"
 
 #: src/components/queue/wantedColumns.tsx
-#: src/components/search/SearchAddButton.tsx
 #: src/components/storyarcs/ArcSearchResultCard.tsx
 msgid "Added"
 msgstr "Adicionado"
@@ -1849,7 +1844,6 @@ msgid "Already handled. Refresh to update the list."
 msgstr "Já resolvido. Atualize a página para renovar a lista."
 
 #: src/components/discover/RecommendationCard.tsx
-#: src/components/search/SearchAddButton.tsx
 msgid "An error occurred while adding the series."
 msgstr "Ocorreu um erro ao adicionar a série."
 
@@ -2819,6 +2813,22 @@ msgstr "Chave de API do Comic Vine obrigatória"
 msgid "Comic Vine gave no details for this issue"
 msgstr "o Comic Vine não forneceu dados desta edição"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine lists no issues for this series any more, so yours stay as they were"
+msgstr "O Comic Vine não lista mais edições desta série, então as suas ficam como estavam"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine no longer has this series"
+msgstr "O Comic Vine não tem mais esta série"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine no longer lists most of your issues, so they stay as they were"
+msgstr "O Comic Vine não lista mais a maioria das suas edições, então elas ficam como estavam"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine now shows another series in its place, so this one is paused"
+msgstr "O Comic Vine mostra agora outra série no lugar dela, então esta fica pausada"
+
 #: src/pages/LoginPage.tsx
 msgid "COMICARR · READY"
 msgstr "COMICARR · PRONTO"
@@ -3357,6 +3367,8 @@ msgid "Could not stop this item"
 msgstr "Não foi possível parar este item"
 
 #: src/components/activity/timeline/sentences.ts
+#: src/components/search/SearchAddButton.tsx
+#: src/hooks/useServerEvents.ts
 msgid "Couldn't add {label}"
 msgstr "Não foi possível adicionar {label}"
 
@@ -4190,7 +4202,7 @@ msgid "Failed to add series"
 msgstr "Falha ao adicionar série"
 
 #: src/components/discover/RecommendationCard.tsx
-#: src/components/search/SearchAddButton.tsx
+#: src/hooks/useServerEvents.ts
 msgid "Failed to Add Series"
 msgstr "Falha ao adicionar série"
 
@@ -7071,11 +7083,11 @@ msgstr "Libere o trabalho automático só depois que o reparo terminar, as rotas
 msgid "open"
 msgstr "aberto"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "Open"
 msgstr "Abrir"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "Open {name}"
 msgstr "Abrir {name}"
 
@@ -7173,6 +7185,10 @@ msgstr "URL base da API compatível com OpenAI (ex.: Ollama, LiteLLM, OpenRouter
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "optional"
 msgstr "opcional"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Optional"
+msgstr "Opcional"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Optional Wanted candidates"
@@ -7337,6 +7353,10 @@ msgstr "Escolha Todos ou limpe o filtro para ver a semana inteira."
 #: src/components/settings/DdlMirrorOrder.tsx
 msgid "Pixeldrain"
 msgstr "Pixeldrain"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Pixeldrain API key"
+msgstr "Chave de API do Pixeldrain"
 
 #: src/pages/LoginPage.tsx
 msgid "Please enter both username and password"
@@ -7952,8 +7972,8 @@ msgid "Rename files on import"
 msgstr "Renomear arquivos na importação"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Rename imported files using the file format pattern"
-msgstr "Renomear arquivos importados com o padrão de formato de arquivo"
+msgid "Rename imported comics with the File Format pattern. Manga files keep their names."
+msgstr "Renomeia os quadrinhos importados com o padrão de Formato de arquivo. Os arquivos de mangá mantêm o nome."
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Repair {state}"
@@ -8950,6 +8970,10 @@ msgstr "Ver cada série em Atividade"
 #: src/lib/updateGuidance.ts
 msgid "See the Release page for that version’s notes and packaging."
 msgstr "Veja a página da versão para as notas e pacotes dela."
+
+#: src/pages/SeriesDetailPage.tsx
+msgid "Select"
+msgstr "Selecionar"
 
 #: src/components/series/SeriesTable.tsx
 msgid "Select {ComicName}"
@@ -10032,6 +10056,10 @@ msgstr "o cliente de torrent informa um erro neste torrent"
 #: src/components/activity/timeline/sentences.ts
 msgid "the torrent stopped moving, maybe because nobody shares it any more"
 msgstr "o torrent parou de avançar, talvez porque ninguém mais o compartilhe"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent waits in the client's queue, and nothing before it moves"
+msgstr "o torrent espera na fila do cliente, e nada à frente dele avança"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
@@ -11157,6 +11185,10 @@ msgstr "Vai adicionar a série: {series} ({year}, {publisher})"
 #: src/components/import/MatchModal.tsx
 msgid "Will add unmonitored"
 msgstr "Será adicionada sem monitoramento"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "With a paid Pixeldrain account, downloads are not held to the free daily limit. Create a key at https://pixeldrain.com/user/api_keys"
+msgstr "Com uma conta paga do Pixeldrain, os downloads não ficam sujeitos ao limite diário gratuito. Crie uma chave em https://pixeldrain.com/user/api_keys"
 
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "With every provider skipped, searches for this series stop without trying anything."

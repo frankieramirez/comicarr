@@ -77,12 +77,20 @@ export function useGenerateApiKey(): UseMutationResult<string, Error, void> {
   });
 }
 
-export function useProviderConfig(): UseQueryResult<ProviderConfigResponse> {
+/**
+ * Prowlarr adds indexers by itself, so the list is read again when the page is
+ * opened or come back to, unless `keep` holds edits that are not saved yet.
+ */
+export function useProviderConfig(
+  keep: boolean,
+): UseQueryResult<ProviderConfigResponse> {
   return useQuery({
     queryKey: ["config", "providers"],
     queryFn: () =>
       apiRequest<ProviderConfigResponse>("GET", "/api/config/providers"),
     staleTime: 10 * 60 * 1000,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: keep ? false : "always",
     retry: 1,
   });
 }
@@ -92,18 +100,22 @@ export function useUpdateSearchProviders(): UseMutationResult<
   Error,
   {
     type: SearchProviderKind;
-    enabled: boolean;
+    /** Left out when it was not changed here. */
+    enabled?: boolean;
     providers: Array<NewznabProvider | TorznabProvider>;
+    /** Saved indexers that were edited or removed here. The server keeps any other as it is. */
+    changedIds: number[];
   }
 > {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ type, enabled, providers }) =>
+    mutationFn: ({ type, enabled, providers, changedIds }) =>
       apiRequest<unknown>("PUT", "/api/config/providers", {
         type,
         enabled,
         providers,
+        changed_ids: changedIds,
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["config", "providers"] });

@@ -97,6 +97,7 @@ class ReleaseCandidateEvaluation:
     exception: Exception | None = field(default=None, repr=False)
     reconstruction_hint: dict | None = field(default=None, repr=False)
     satisfies: list | None = None
+    posted_to_usenet: str | None = field(default=None, repr=False)
 
     def as_dict(self):
         payload = {"candidate": dict(self.candidate), "verdict": dict(self.verdict)}
@@ -190,12 +191,30 @@ _OLD_POST_DAYS = 3500
 _COMIC_EBOOK, _MAY_BE_OLD, _OTHER_LANGUAGE, _HARDLY = 1, 2, 4, 8
 
 
+def posts_may_be_old(info):
+    """Whether the issue came out so long ago that not every Usenet server still has the posts of that time."""
+    came_out = [str(info[key])[:10] for key in ("StoreDate", "IssueDate") if str(info.get(key) or "0")[0] != "0"]
+    old = (datetime.date.today() - datetime.timedelta(days=_OLD_POST_DAYS)).isoformat()
+    return bool(came_out) and min(came_out) < old
+
+
+def _posted_lately(posted):
+    """Whether ``posted``, the day a release came to Usenet, is known and not long ago."""
+    try:
+        return email.utils.parsedate_to_datetime(posted).date() > datetime.date.today() - datetime.timedelta(
+            days=_OLD_POST_DAYS
+        )
+    except (TypeError, ValueError):
+        return False
+
+
 def _comes_last(match, info):
     """0, or how late a release comes that may well not arrive.
 
     Nobody shares it, or the person's Usenet server may not reach back to it. The
-    date of a post does not settle that: a Usenet indexer may give the day it
-    listed the post, years later. Only the issue tells how old it can be.
+    usual date of a post does not settle that: a Usenet indexer may give the day it
+    listed the post, years later. If it does not name the day of the post as well,
+    only the issue tells how old it can be.
     """
     if info.get("RSS") == "yes":
         return 0
@@ -207,9 +226,7 @@ def _comes_last(match, info):
         return 0
     if not prowlarr.within_retention([{"pubdate": match.candidate["published_at"]}], _OLD_POST_DAYS):
         return _HARDLY
-    came_out = [str(info[key])[:10] for key in ("StoreDate", "IssueDate") if str(info.get(key) or "0")[0] != "0"]
-    old = (datetime.date.today() - datetime.timedelta(days=_OLD_POST_DAYS)).isoformat()
-    return _MAY_BE_OLD if came_out and min(came_out) < old else 0
+    return _MAY_BE_OLD if posts_may_be_old(info) and not _posted_lately(match.posted_to_usenet) else 0
 
 
 def _in_another_language(match, info):
@@ -276,6 +293,9 @@ class EvaluationSession:
         self._eligible = eligible
         self._observed = []
         self._unshared = []
+        # Set by the search: whether only Usenet indexers are left to ask, and whether old posts must wait.
+        self.only_usenet_left = False
+        self.old_posts_wait = lambda: False
 
     def _reject(self, reason_code, *, cause=None):
         if self._override_reason == reason_code:
@@ -307,6 +327,8 @@ class EvaluationSession:
             )
             for match in matches
         ]
+        if any(when == _MAY_BE_OLD for _match, when in late) and self._old_post_is_the_best_left():
+            late = [(match, 0 if when == _MAY_BE_OLD else when) for match, when in late]
         # The next spelling of the query finds the same releases again.
         known = [match for _late, answer, _info in self._unshared for match in answer]
         for how_late in sorted({when for _match, when in late if when}):
@@ -314,6 +336,18 @@ class EvaluationSession:
             if new:
                 self._unshared.append((how_late, new, is_info))
         return tuple(match for match, when in late if not when)
+
+    def _old_post_is_the_best_left(self):
+        """Whether nothing can come before a post that may be old, so that waiting only costs requests.
+
+        The age of the issue says it, so every Usenet post of the issue may be old. The
+        first one found is then the one taken at the end, whatever else is asked.
+        """
+        return (
+            self.only_usenet_left
+            and all(how_late >= _MAY_BE_OLD for how_late, _matches, _info in self._unshared)
+            and not self.old_posts_wait()
+        )
 
     @staticmethod
     def may_be_too_old(matches, info):
@@ -548,7 +582,15 @@ class EvaluationSession:
             self._verdict(reason_code, match_kind=accepted.match_kind),
             _handoff=accepted._handoff,
             reconstruction_hint=reconstruction_hint,
+            posted_to_usenet=self._day_of_the_post(entry, candidate),
         )
+
+    def _day_of_the_post(self, entry, candidate):
+        posted = (self._entry_value(entry, "newznab") or {}).get("usenetdate")
+        # Only Prowlarr writes this element, whatever its address is. It leaves the day out, and gives it as the date.
+        if not posted and self._entry_value(entry, "prowlarrindexer"):
+            posted = candidate["published_at"]
+        return posted
 
     def _match_entry(self, entry, is_info):
         if is_info:
@@ -644,6 +686,12 @@ class EvaluationSession:
         if _release_title.is_video_release(ComicTitle, match_name):
             logger.fdebug("Video release detected. Ignoring this result: %s" % ComicTitle)
             self._reject("ignored.video_release")
+
+        if is_info.get("manga_names") or manga_chapter_target:
+            book_size = int(entry["size"]) if self._entry_value(entry, "only_a_book") else None
+            if manga_parser.may_be_prose(ComicTitle, match_name, book_size, is_volume=manga_volume_pass):
+                logger.fdebug("This may be the light novel. Ignoring this result: %s" % ComicTitle)
+                self._reject("rejected.book_type")
 
         ComicTitle = _release_title.normalize_title(ComicTitle, match_name, SeriesYear)
 

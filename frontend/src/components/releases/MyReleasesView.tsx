@@ -1,6 +1,7 @@
 import { ph, t } from "@lingui/core/macro";
 import { FILTER_CHIP } from "@/lib/segmented";
 import { errorText } from "@/lib/api";
+import { nameSearch } from "@/lib/nameSearch";
 import { Trans } from "@lingui/react/macro";
 import {
   startTransition,
@@ -15,11 +16,10 @@ import { RefreshCw, Search } from "lucide-react";
 import {
   useForceSearch,
   useBulkQueueIssues,
-  useBulkUnqueueIssues,
   describeBulkResult,
   type BulkIssueResult,
 } from "@/hooks/useQueue";
-import { useRetrySearchRun } from "@/hooks/useSeries";
+import { useBulkSetIssueStatus, useRetrySearchRun } from "@/hooks/useSeries";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import FilterField from "@/components/ui/FilterField";
@@ -43,9 +43,11 @@ import {
 } from "@/lib/releaseState";
 import { dayHeading, isoDay, weekStart } from "@/lib/releaseWeek";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { useClockText } from "@/hooks/useClockText";
 import { useActivityBand } from "@/hooks/useActivity";
 import { useSearchBlockers } from "@/hooks/useAcquisitionHealth";
 import SearchBlockedBanner from "@/components/releases/SearchBlockedBanner";
+import type { BandPage } from "@/components/activity/timeline/types";
 import type { UpcomingIssue } from "@/types";
 
 type StateTab = "all" | Exclude<ReleaseBucket, "other">;
@@ -64,13 +66,18 @@ const byDayThenName = (a: UpcomingIssue, b: UpcomingIssue) =>
     sensitivity: "base",
   });
 
-const matchesText = (issue: UpcomingIssue, text: string) => {
-  const needle = text.trim().toLowerCase();
-  return (
-    !needle ||
-    (issue.ComicName || "").toLowerCase().includes(needle) ||
-    (issue.Publisher || "").toLowerCase().includes(needle)
-  );
+const textMatcher = (text: string) => {
+  const matchesName = nameSearch(text);
+  return (issue: UpcomingIssue) =>
+    matchesName(issue.ComicName) || matchesName(issue.Publisher);
+};
+
+/** Needs you causes carry the one place that clears them ("Fix command"). */
+const fixesByReason = ({ causes }: BandPage) => {
+  const fixes: Record<string, { label: string; href: string }> = {};
+  for (const { base_reason, fix } of causes ?? [])
+    if (base_reason && fix) fixes[base_reason] ??= fix;
+  return fixes;
 };
 
 /**
@@ -126,7 +133,7 @@ export default function MyReleasesView({
   /** Why no source filled the week, when the server said. */
   pullReason?: string | null;
 }) {
-  const today = isoDay(new Date());
+  const today = useClockText(isoDay);
   const [tab, setTab] = useState<StateTab>("all");
   const [filter, setFilter] = useState("");
   // What the box says now. `filter` and the rows can still be behind it.
@@ -139,7 +146,7 @@ export default function MyReleasesView({
   const retrySearchMutation = useRetrySearchRun();
   const [forceRunId, setForceRunId] = useState<string | null>(null);
   const bulkQueueMutation = useBulkQueueIssues();
-  const bulkUnqueueMutation = useBulkUnqueueIssues();
+  const bulkSetStatus = useBulkSetIssueStatus();
   const { addToast } = useToast();
   const confirm = useConfirm();
   const { startReview, reviewSheetProps } = useInteractiveReview();
@@ -154,16 +161,15 @@ export default function MyReleasesView({
     [startReview],
   );
 
-  const kindAndText = useMemo(
-    () =>
-      issues.filter(
-        (issue) =>
-          (format === "all" ||
-            (format === "manga") === (issue.ContentType === "manga")) &&
-          matchesText(issue, filter),
-      ),
-    [issues, format, filter],
-  );
+  const kindAndText = useMemo(() => {
+    const matchesText = textMatcher(filter);
+    return issues.filter(
+      (issue) =>
+        (format === "all" ||
+          (format === "manga") === (issue.ContentType === "manga")) &&
+        matchesText(issue),
+    );
+  }, [issues, format, filter]);
 
   const counts = useMemo(() => {
     const tally: Record<StateTab, number> = {
@@ -201,16 +207,7 @@ export default function MyReleasesView({
     return tally;
   }, [rows]);
 
-  // Needs you causes carry the one place that clears them ("Fix command").
-  const band = useActivityBand();
-  const fixes = useMemo(() => {
-    const map = new Map<string, { label: string; href: string }>();
-    for (const cause of band.data?.causes ?? []) {
-      if (cause.base_reason && cause.fix && !map.has(cause.base_reason))
-        map.set(cause.base_reason, cause.fix);
-    }
-    return map;
-  }, [band.data]);
+  const { data: fixes } = useActivityBand({}, fixesByReason);
   const columns = useUpcomingColumns(
     startIssueReview,
     today,
@@ -238,14 +235,13 @@ export default function MyReleasesView({
    * so a press right after a key press never touches a row being filtered out.
    */
   const actOnSelection = async (
-    mutation: ReturnType<typeof useBulkQueueIssues>,
+    run: (ids: string[]) => Promise<BulkIssueResult>,
     action: "queue" | "skip",
   ) => {
     const ids = selectedRows
-      .filter((issue) => matchesText(issue, boxText.current))
+      .filter(textMatcher(boxText.current))
       .map((issue) => issue.IssueID);
-    if (ids.length > 0)
-      reportBulkResult(await mutation.mutateAsync(ids), action);
+    if (ids.length > 0) reportBulkResult(await run(ids), action);
   };
 
   const reportBulkResult = (
@@ -254,12 +250,14 @@ export default function MyReleasesView({
   ) => {
     const { type, message, keep } = describeBulkResult(result, action);
     addToast({ type, message });
-    table.setRowSelection(Object.fromEntries(keep.map((id) => [id, true])));
+    table.setRowSelection(
+      Object.fromEntries(keep.map((id) => [id.replace(/^issue:/, ""), true])),
+    );
   };
 
   const handleBulkQueue = async () => {
     try {
-      await actOnSelection(bulkQueueMutation, "queue");
+      await actOnSelection(bulkQueueMutation.mutateAsync, "queue");
     } catch (err) {
       addToast({
         type: "error",
@@ -270,7 +268,16 @@ export default function MyReleasesView({
 
   const handleBulkUnqueue = async () => {
     try {
-      await actOnSelection(bulkUnqueueMutation, "skip");
+      await actOnSelection(
+        (ids) =>
+          bulkSetStatus.mutateAsync({
+            // A release the library has no issue for yet has no id. As text it
+            // fails alone and the rest of the request still lands.
+            targets: ids.map((id) => ({ issueId: String(id || null) })),
+            status: "Skipped",
+          }),
+        "skip",
+      );
     } catch (err) {
       addToast({
         type: "error",
@@ -420,7 +427,7 @@ export default function MyReleasesView({
 
       {/* Only the release rows scroll; the filter bar above and the bulk bar
           below stay put. */}
-      <div className="flex-1 min-h-0 overflow-auto">
+      <div className="flex-1 min-h-0 overflow-auto sideways:min-h-56">
         {isLoading && (
           <div className="px-8 py-4 space-y-2">
             <Skeleton className="h-14" />
@@ -529,7 +536,7 @@ export default function MyReleasesView({
         onMarkWanted={handleBulkQueue}
         onSkip={handleBulkUnqueue}
         onClear={clearSelection}
-        isLoading={bulkQueueMutation.isPending || bulkUnqueueMutation.isPending}
+        isLoading={bulkQueueMutation.isPending || bulkSetStatus.isPending}
       />
       <ReleaseReviewSheet {...reviewSheetProps} />
     </div>

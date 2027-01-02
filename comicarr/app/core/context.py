@@ -112,6 +112,7 @@ class AppContext:
     cv_timeout: int = 30
     # time.monotonic() of the last answer that named the request limit.
     cv_limit_reached_at: float | None = None
+    cv_not_found: str | None = None  # The volume that ComicVine last said it does not have
     metron_api: object = None
     fernet: object = None
 

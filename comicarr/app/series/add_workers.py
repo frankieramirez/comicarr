@@ -89,12 +89,24 @@ def is_being_added(comicid):
     return runtime.current().series_being_added == str(comicid)
 
 
+def is_add_pending(comicid):
+    """True while an add of this series waits for the mass-add worker or runs."""
+    ctx = _mass_add_runtime_context()
+    add_list = ctx.add_list if ctx is not None else runtime.current().add_list
+    with add_list.mutex:
+        waiting = [str(item["comicid"]) for item in add_list.queue if item != "exit"]
+    return str(comicid) in [re.sub("^4050-", "", waiting_id) for waiting_id in waiting] or is_being_added(comicid)
+
+
 def run_mass_add_queue(seriesQueue, issueWantQueue):
     shared, covers = SharedReads(), _Covers()
     while True:
         if seriesQueue.qsize() >= 1:
-            if seriesQueue.queue[0] != "exit":
+            upcoming = seriesQueue.queue[0]
+            if upcoming != "exit":
                 _pause_between_adds()
+                # Named before it leaves the queue, so that ``is_add_pending`` never misses it.
+                runtime.current().series_being_added = re.sub("^4050-", "", str(upcoming["comicid"]))
             item = seriesQueue.get(True)
             if item == "exit":
                 break
@@ -113,23 +125,24 @@ def run_mass_add_queue(seriesQueue, issueWantQueue):
             else:
                 logger.info("[MASS-ADD][1/%s] Now adding ComicID: %s " % (seriesQueue.qsize() + 1, item["comicid"]))
 
-            try:
-                add_kwargs = {}
-                if "suppress_addall" in item.keys():
-                    add_kwargs["suppress_addall"] = item["suppress_addall"]
-                if item.get("location"):
-                    add_kwargs["location"] = item["location"]
-                if item.get("announce"):
-                    add_kwargs["announce"] = True
-                with _adding(item["comicid"]):
-                    comic_add.add_comic(item["comicid"], **add_kwargs)
+            with _adding(item["comicid"]):
+                try:
+                    add_kwargs = {}
+                    if "suppress_addall" in item.keys():
+                        add_kwargs["suppress_addall"] = item["suppress_addall"]
+                    if item.get("location"):
+                        add_kwargs["location"] = item["location"]
+                    if item.get("announce"):
+                        add_kwargs["announce"] = True
+                    result = comic_add.add_comic(item["comicid"], **add_kwargs)
+                    _report_unfinished_add(item["comicid"], item.get("comicname"), result)
                     if item.get("want"):
                         # Riding on the add item keeps the want behind its add with
                         # no second queue for the worker to retire past.
                         comic_add.mark_series_wanted(re.sub("^4050-", "", str(item["comicid"])))
-            except Exception as e:
-                logger.error("[MASS-ADD] Failed adding %s: %s" % (item["comicid"], e))
-                emit_add_activity("failed", item["comicid"], comicname=item.get("comicname"), reason_detail=str(e))
+                except Exception as e:
+                    logger.error("[MASS-ADD] Failed adding %s: %s" % (item["comicid"], e))
+                    emit_add_activity("failed", item["comicid"], comicname=item.get("comicname"), reason_detail=str(e))
         elif issueWantQueue.qsize() > 0:
             time.sleep(1)
             issueItem = issueWantQueue.get(True)
@@ -243,6 +256,19 @@ def _requeue_interrupted_imports(ledger):
     return requeued
 
 
+def _report_unfinished_add(comicid, name, result):
+    """Tell the operator about an add that stopped early; return why, or None when it is complete."""
+    result = result if isinstance(result, dict) else {}
+    if result.get("status") == "complete":
+        return None
+    error = result.get("error")
+    # A failed metadata fetch and a refused duplicate already told the operator.
+    if not result.get("reported") and result.get("status") != "duplicate":
+        detail = error or "The add did not finish. See the server log for details."
+        emit_add_activity("failed", comicid, comicname=name, reason_detail=detail)
+    return error or ("metadata_fetch_failed" if result.get("reported") else "add_unfinished")
+
+
 def _can_finish_later(comicid):
     """Whether the cover and the annuals of a series can follow its add."""
     config = runtime.current().config
@@ -309,7 +335,6 @@ def _add_library_import(item, shared, covers):
     from comicarr.app.acquisition.models import ItemOutcome
     from comicarr.app.acquisition.runs import RunLedger
     from comicarr.app.manga import mangadex_ahead
-    from comicarr.app.series.queries import is_failed_add_placeholder
 
     comicid, name = item["entity_id"], item["payload"]["comicname"]
     if not mangadex_ahead.import_reads.prepare(comicid):
@@ -342,14 +367,7 @@ def _add_library_import(item, shared, covers):
         if status != "complete" and may_wait and cv.limit_reached_since(started):
             _wait_for_comicvine(ledger, item)
             return
-        if status != "complete":
-            error = status and result.get("error")
-            # A failed metadata fetch and a refused duplicate already told the operator.
-            fetch_failed = is_failed_add_placeholder(comicid)
-            if status != "duplicate" and not fetch_failed:
-                detail = error or "The add did not finish. See the server log for details."
-                emit_add_activity("failed", comicid, comicname=name, reason_detail=detail)
-            failure = error or ("metadata_fetch_failed" if fetch_failed else "add_unfinished")
+        failure = _report_unfinished_add(comicid, name, result)
     except Exception as e:
         failure = str(e) or type(e).__name__
         emit_add_activity("failed", comicid, comicname=name, reason_detail=failure)

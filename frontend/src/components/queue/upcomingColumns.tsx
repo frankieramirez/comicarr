@@ -28,6 +28,11 @@ import {
   getIsAllSelected,
   toggleAllSelected,
 } from "@/components/data-table/useTableState";
+import {
+  IssueButton,
+  IssueMenuItem,
+  LandedAgo,
+} from "@/components/queue/liveCells";
 import { useToast } from "@/components/ui/toast";
 import { useQueueIssue, useUnqueueIssue } from "@/hooks/useSeries";
 import { getErrorMessage } from "@/lib/api";
@@ -47,22 +52,17 @@ export function useUpcomingColumns(
   onReview?: (issue: UpcomingIssue) => void,
   today: string = isoDay(new Date()),
   /** Needs attention base reason to the one place that fixes it. */
-  fixes?: ReadonlyMap<string, { label: string; href: string }>,
+  fixes?: Readonly<Record<string, { label: string; href: string }>>,
   /** The setup gap that stops every search ("no indexer"), if there is one. */
   searchPaused: string | null = null,
 ) {
-  // The parts by name: the mutation object itself is new on every render, and
-  // new columns render every row again.
-  const { mutate: queueIssue, isPending: queueing } = useQueueIssue();
-  const { mutate: unqueueIssue, isPending: unqueueing } = useUnqueueIssue();
+  // New columns render every row again, so only what seldom changes may make
+  // them. What moves with the clock or a press is read in its own cell.
+  const { mutateAsync: queueIssue } = useQueueIssue();
+  const { mutateAsync: unqueueIssue } = useUnqueueIssue();
   const { addToast } = useToast();
-  // New columns once a minute, so "12m ago" keeps moving in unchanged rows.
-  const minute = new Date().setSeconds(0, 0);
 
   return useMemo(() => {
-    const reportMutationError = (err: unknown) => {
-      addToast({ type: "error", message: getErrorMessage(err) });
-    };
     return columnHelper.columns([
       columnHelper.display({
         id: "select",
@@ -152,7 +152,7 @@ export function useUpcomingColumns(
           const state = releaseState(
             row.original,
             today,
-            new Date(minute),
+            undefined,
             searchPaused,
           );
           return (
@@ -194,7 +194,11 @@ export function useUpcomingColumns(
                 </Link>
               ) : state.detail ? (
                 <span className="font-mono text-xs text-muted-foreground max-md:hidden">
-                  {state.detail}
+                  {state.bucket === "downloaded" ? (
+                    <LandedAgo at={row.original.downloaded_at} />
+                  ) : (
+                    state.detail
+                  )}
                 </span>
               ) : null}
             </span>
@@ -214,7 +218,7 @@ export function useUpcomingColumns(
           const issueId = issue.IssueID;
           const fix =
             issue.attention && issue.attention_reason
-              ? fixes?.get(issue.attention_reason)
+              ? fixes?.[issue.attention_reason]
               : undefined;
           // A pull-list row can arrive before the series refresh creates its
           // issue; without an IssueID there is nothing to search, and the
@@ -228,18 +232,25 @@ export function useUpcomingColumns(
               status !== "downloaded" &&
               status !== "snatched");
           const review = () => onReview?.(issue);
+          // Names the issue: several can be on their way, and the answer may
+          // come when another page is open.
+          const reportMutationError = (err: unknown) => {
+            addToast({
+              type: "error",
+              title: `${issue.ComicName ?? ""} ${releaseNumber(issue)}`,
+              message: getErrorMessage(err),
+            });
+          };
           const skip = () =>
-            unqueueIssue(issueId, {
-              onSuccess: () =>
-                addToast({ type: "success", message: t`1 issue skipped` }),
-              onError: reportMutationError,
-            });
+            unqueueIssue(issueId).then(
+              () => addToast({ type: "success", message: t`1 issue skipped` }),
+              reportMutationError,
+            );
           const want = () =>
-            queueIssue(issueId, {
-              onSuccess: () =>
-                addToast({ type: "success", message: t`1 issue queued` }),
-              onError: reportMutationError,
-            });
+            queueIssue(issueId).then(
+              () => addToast({ type: "success", message: t`1 issue queued` }),
+              reportMutationError,
+            );
           const issueHref = issueId
             ? `/library/${issue.ComicID}/issue/${issueId}`
             : null;
@@ -278,34 +289,34 @@ export function useUpcomingColumns(
                   </Button>
                 )}
                 {canSkip && (
-                  <Button
+                  <IssueButton
+                    issueId={issueId}
                     size="compact"
                     variant="ghost"
                     onClick={(event) => {
                       event.stopPropagation();
                       skip();
                     }}
-                    disabled={unqueueing}
                     className="text-foreground-2"
                   >
                     <X />
                     <Trans>Skip</Trans>
-                  </Button>
+                  </IssueButton>
                 )}
                 {canWant && (
-                  <Button
+                  <IssueButton
+                    issueId={issueId}
                     size="compact"
                     variant="ghost"
                     onClick={(event) => {
                       event.stopPropagation();
                       want();
                     }}
-                    disabled={queueing}
                     className="text-foreground-2"
                   >
                     <Download />
                     <Trans>Want</Trans>
-                  </Button>
+                  </IssueButton>
                 )}
               </div>
               {/* Phones have no room for a row of buttons, so the same
@@ -334,16 +345,16 @@ export function useUpcomingColumns(
                     </DropdownMenuItem>
                   )}
                   {canWant && (
-                    <DropdownMenuItem onClick={want} disabled={queueing}>
+                    <IssueMenuItem issueId={issueId} onClick={want}>
                       <Download />
                       <Trans>Want</Trans>
-                    </DropdownMenuItem>
+                    </IssueMenuItem>
                   )}
                   {canSkip && (
-                    <DropdownMenuItem onClick={skip} disabled={unqueueing}>
+                    <IssueMenuItem issueId={issueId} onClick={skip}>
                       <X />
                       <Trans>Skip</Trans>
-                    </DropdownMenuItem>
+                    </IssueMenuItem>
                   )}
                   {issueHref && (
                     <DropdownMenuItem render={<Link to={issueHref} />}>
@@ -361,13 +372,10 @@ export function useUpcomingColumns(
   }, [
     addToast,
     fixes,
-    minute,
     onReview,
     queueIssue,
-    queueing,
     searchPaused,
     today,
     unqueueIssue,
-    unqueueing,
   ]);
 }

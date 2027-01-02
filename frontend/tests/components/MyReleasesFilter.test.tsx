@@ -59,10 +59,15 @@ const weekInfo = (week: string) => ({
   rows: [],
 });
 
+afterEach(() => vi.useRealTimers());
+
 async function openReleases(rows = THIS_WEEK) {
+  // The rows render again when a new minute starts, for "12m ago".
+  vi.useFakeTimers({ toFake: ["Date"] });
   const sent: string[] = [];
   const weekOf = (request: Request) =>
     new URL(request.url).searchParams.get("week") ?? "41";
+  const requests: unknown[] = [];
   server.use(
     http.get("/api/weekly", ({ request }) =>
       HttpResponse.json(weekInfo(weekOf(request))),
@@ -73,6 +78,14 @@ async function openReleases(rows = THIS_WEEK) {
     http.put("/api/series/issues/:id/:action", ({ params }) => {
       sent.push(`${String(params.action)} ${String(params.id)}`);
       return HttpResponse.json({ success: true });
+    }),
+    http.post("/api/series/issues/bulk-status", async ({ request }) => {
+      const { ids, ...rest } = (await request.json()) as { ids: string[] };
+      requests.push({ ids, ...rest });
+      sent.push(...ids.map((id) => `skip ${id}`));
+      return HttpResponse.json({
+        results: ids.map((id) => ({ id, success: id !== "gone" })),
+      });
     }),
   );
   const queryClient = createTestQueryClient();
@@ -86,7 +99,7 @@ async function openReleases(rows = THIS_WEEK) {
   await waitFor(() => expect(queryClient.isFetching()).toBe(0));
   await settled();
   const box = screen.getByLabelText<HTMLInputElement>("Filter releases");
-  return { box, sent };
+  return { box, sent, requests };
 }
 
 const names = () =>
@@ -118,6 +131,19 @@ describe("typing in the Releases filter", () => {
     expect(releaseNumber).not.toHaveBeenCalled();
   });
 
+  it("finds a series or publisher typed without its marks", async () => {
+    const { box } = await openReleases([
+      issue("spi", "Amazing Spider-Man", "Harbor"),
+      issue("zor", "Zorro", "Dog-Ear"),
+      issue("bat", "Batman", "Harbor"),
+    ]);
+
+    act(() => type(box, "spiderman"));
+    expect(names()).toEqual(["Amazing Spider-Man"]);
+    act(() => type(box, "dog ear"));
+    expect(names()).toEqual(["Zorro"]);
+  });
+
   it("renders only the row that was ticked", async () => {
     await openReleases();
     vi.mocked(releaseNumber).mockClear();
@@ -146,7 +172,7 @@ describe("typing in the Releases filter", () => {
 
 describe.each([
   { button: "Mark Wanted", verb: "queue" },
-  { button: "Skip", verb: "unqueue" },
+  { button: "Skip", verb: "skip" },
 ])("$button in the same tick as a key press", ({ button, verb }) => {
   // Every row has a Skip of its own; the bar's is the last one.
   const pressBar = () =>
@@ -235,6 +261,53 @@ describe.each([
   });
 });
 
+describe("Skip on the ticked rows", () => {
+  const skipAll = () => {
+    selectAll();
+    fireEvent.click(screen.getAllByRole("button", { name: "Skip" }).at(-1)!);
+  };
+
+  it("asks once for all of them", async () => {
+    const { requests } = await openReleases();
+    skipAll();
+
+    await screen.findByText("3 issues skipped");
+    expect(requests).toEqual([
+      { ids: ["bat", "sup", "zor"], status: "Skipped" },
+    ]);
+    expect(screen.queryByText(/issues? selected/)).toBeNull();
+  });
+
+  it("keeps a row that failed ticked", async () => {
+    await openReleases([...THIS_WEEK, issue("gone", "Ghost", "Orbit")]);
+    skipAll();
+
+    await screen.findByText("1 issue selected");
+    expect(
+      screen.getByLabelText("Select Ghost").getAttribute("aria-checked"),
+    ).toBe("true");
+  });
+
+  it.each([null, ""])("still skips the others when an id is %j", async (id) => {
+    const { requests } = await openReleases([
+      { ...issue("x", "Unlisted", "Harbor"), IssueID: id as never },
+      ...THIS_WEEK,
+    ]);
+    skipAll();
+
+    await waitFor(() => expect(requests).toHaveLength(1));
+    // The server turns the whole request away for an id without text.
+    expect(requests[0]).toMatchObject({
+      ids: expect.arrayContaining(["bat", "sup", "zor"]),
+    });
+    expect(
+      (requests[0] as { ids: unknown[] }).ids.every(
+        (id) => typeof id === "string" && id.trim() !== "",
+      ),
+    ).toBe(true);
+  });
+});
+
 it("drops the selection when Clear Selection follows a key press", async () => {
   const { box, sent } = await openReleases();
   selectAll();
@@ -263,8 +336,6 @@ it("adds every row of a long week, ready to be selected", async () => {
 }, 30_000);
 
 describe("the columns", () => {
-  afterEach(() => vi.useRealTimers());
-
   it("stay the same between renders, and move on with the clock", () => {
     vi.useFakeTimers({
       toFake: ["Date"],
@@ -279,9 +350,36 @@ describe("the columns", () => {
     rerender();
     expect(result.current).toBe(first);
 
-    // A row that did not change still has to go from "just now" to "1m ago".
+    // "1m ago" is read in its own cell, so a new minute makes no new columns.
     vi.setSystemTime(new Date("2026-10-14T12:01:05"));
     rerender();
-    expect(result.current).not.toBe(first);
+    expect(result.current).toBe(first);
+  });
+});
+
+describe("a row somebody is using", () => {
+  const link = (name: string) => screen.getByRole("link", { name });
+
+  it("stays while another row is being skipped", async () => {
+    await openReleases();
+    let answer = () => {};
+    server.use(
+      http.put("/api/series/issues/:id/:action", async () => {
+        await new Promise<void>((done) => (answer = done));
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    const zorro = link("Zorro");
+    zorro.focus();
+    const skip = () =>
+      screen.getAllByRole<HTMLButtonElement>("button", { name: "Skip" })[0];
+
+    fireEvent.click(skip());
+    await waitFor(() => expect(skip().disabled).toBe(true));
+    expect(document.activeElement).toBe(zorro);
+
+    answer();
+    await waitFor(() => expect(skip().disabled).toBe(false));
+    expect(document.activeElement).toBe(zorro);
   });
 });

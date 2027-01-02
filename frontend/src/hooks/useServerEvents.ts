@@ -1,4 +1,4 @@
-import { t } from "@lingui/core/macro";
+import { ph, t } from "@lingui/core/macro";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient, type Query } from "@tanstack/react-query";
 import { useToast } from "@/components/ui/toast";
@@ -37,6 +37,13 @@ import {
 } from "@/lib/activityLive";
 import { createPacedRefresh } from "@/lib/pacedRefresh";
 import { createRefetchChanged } from "@/lib/refetchChanged";
+import {
+  checkSeriesAdds,
+  getLastAttempt,
+  noteToldFailure,
+  settleSeriesAdd,
+  type SeriesAdd,
+} from "@/lib/seriesAdds";
 
 export type { LiveConnectionState };
 
@@ -185,6 +192,14 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       addToast({ type: "error", title, description });
     };
 
+    const toastFailedAdd = ({ name }: SeriesAdd) => {
+      addToast({
+        type: "error",
+        title: t`Failed to Add Series`,
+        description: t`Couldn't add ${ph({ label: name })}`,
+      });
+    };
+
     /** Refetch the library lists alone: `exact` spares open series pages. */
     const refreshLibrary = () =>
       paced.request("library", LIBRARY_PACE, () =>
@@ -240,8 +255,12 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
       }
     };
 
-    /** What an event changes outside the activity surfaces, live or missed. */
-    const applyEvent = (event: TimelineEvent) => {
+    /**
+     * What an event changes outside the activity surfaces, live or missed.
+     * Returns whether the user knows from here, or from before, that an add
+     * from the Search page failed.
+     */
+    const applyEvent = (event: TimelineEvent, lastAttempt?: number) => {
       for (const queryKey of collateralKeys(event)) {
         pendingCollateral.set(queryKey.join("/"), queryKey);
       }
@@ -264,9 +283,12 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         }
       }
       const detail = comicAddedDetail(event);
-      if (detail) {
-        window.dispatchEvent(new CustomEvent("comic-added", { detail }));
-      }
+      if (!detail) return false;
+      // Discover waits for the end of its own add, however late that comes.
+      window.dispatchEvent(new CustomEvent("comic-added", { detail }));
+      const { failed, isKnown } = settleSeriesAdd(event, lastAttempt);
+      if (failed) toastFailedAdd(failed);
+      return isKnown;
     };
 
     /**
@@ -292,6 +314,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
      */
     const catchUp = async () => {
       const since = lastEventIdRef.current;
+      const lastAttempt = getLastAttempt();
       // Read before the refetched attention count can arm the latch.
       const latch = latchRef.current;
       const toastsBefore = troubleToasts;
@@ -304,7 +327,11 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         lastEventIdRef.current = recent[0].event_id;
       }
       const { events, complete } = eventsSince(recent, since);
-      events.forEach(applyEvent);
+      const toldIds = new Set(
+        events
+          .filter((event) => applyEvent(event, lastAttempt))
+          .map((event) => event.subject_id),
+      );
       if (complete) {
         flushCollateral();
         rereadPages();
@@ -329,12 +356,20 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
           state.status === "error" && isUnreachableError(state.error),
       });
 
-      const trouble = openTrouble(events);
+      const trouble = openTrouble(
+        events.filter(
+          (event) =>
+            event.activity !== "add" ||
+            event.subject_type !== "series" ||
+            !toldIds.has(event.subject_id),
+        ),
+      );
       if (!trouble || troubleToasts !== toastsBefore) return;
       const { latch: next, toast } = latchOnEvent(latch, trouble, Date.now());
       if (!toast) return;
       latchRef.current = next;
       toastTrouble(toast);
+      if (trouble.activity === "add") noteToldFailure(trouble.subject_id);
     };
 
     /**
@@ -441,6 +476,8 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
 
           void leaveIfSignedOut();
         }
+        // An add may have finished without a stream.
+        checkSeriesAdds((add) => isMounted && toastFailedAdd(add));
 
         needsCatchUpRef.current = true;
         reconnectDelayRef.current = 1000;
@@ -470,7 +507,7 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
         if (!event) return;
 
         lastEventIdRef.current = event.event_id;
-        applyEvent(event);
+        const isReported = applyEvent(event);
         scheduleActivityInvalidation();
 
         const { latch, toast } = latchOnEvent(
@@ -479,7 +516,10 @@ export function useServerEvents(enabled = true): UseServerEventsReturn {
           Date.now(),
         );
         latchRef.current = latch;
-        if (toast) toastTrouble(toast);
+        // One message for one failure.
+        if (!toast || isReported) return;
+        toastTrouble(toast);
+        if (event.activity === "add") noteToldFailure(event.subject_id);
       });
 
       evtSource.addEventListener("ai_activity", (e: MessageEvent) => {

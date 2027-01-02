@@ -28,6 +28,7 @@ from comicarr.app.attention import Failure, ManualReview, record
 from comicarr.app.common.dates import with_utc_offset
 from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
 from comicarr.app.common.redaction import redacted_traceback
+from comicarr.app.common.remote_artifacts import minutes_without_bytes
 from comicarr.app.common.solid_rar import find_damage
 from comicarr.app.core import db, logger, pacing, runtime
 from comicarr.app.core.tables import annuals, comics, ddl_info, issues, nzblog, storyarcs, weekly
@@ -1799,7 +1800,9 @@ def ddl_health_check():
     """Reconcile orphaned Downloading rows past the stuck threshold.
 
     The worker's active item, and anything queued for this process's worker,
-    is never status-changed here; it is notified once per process. Every other
+    is never status-changed here; it is notified once per process. A large file
+    can take hours, so the active item counts from the last bytes it received.
+    Every other
     Downloading row is an orphan and leaves Downloading, so it cannot be
     re-notified after a restart.
     """
@@ -1824,6 +1827,12 @@ def ddl_health_check():
             continue
 
         item_id = item["ID"]
+        if item_id == active_ddl_item_id():
+            quiet_minutes = minutes_without_bytes()
+            if quiet_minutes is not None:
+                age_minutes = min(age_minutes, quiet_minutes)
+                if age_minutes <= threshold_minutes:
+                    continue
         if item_id == active_ddl_item_id() or item_id in runtime.current().ddl_queued:
             _notify_ddl_stuck_once(item, age_minutes)
             continue

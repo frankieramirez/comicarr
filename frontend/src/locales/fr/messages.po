@@ -1023,10 +1023,6 @@ msgid "{n, plural, one {# issue skipped} other {# issues skipped}}"
 msgstr "{n, plural, one {# numéro passé} other {# numéros passés}}"
 
 #: src/components/search/SearchAddButton.tsx
-msgid "{name} added"
-msgstr "{name} ajouté"
-
-#: src/components/search/SearchAddButton.tsx
 msgid "{name} is being added to {folder}. Please wait..."
 msgstr "{name} est en cours d’ajout à {folder}. Veuillez patienter..."
 
@@ -1299,7 +1295,7 @@ msgstr "+ {hidden} autres"
 msgid "+ Add folder"
 msgstr "+ Ajouter un dossier"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "<0/>In library"
 msgstr "<0/>Dans la bibliothèque"
 
@@ -1669,7 +1665,6 @@ msgid "Add your ComicVine API key"
 msgstr "Ajoutez votre clé d’API ComicVine"
 
 #: src/components/queue/wantedColumns.tsx
-#: src/components/search/SearchAddButton.tsx
 #: src/components/storyarcs/ArcSearchResultCard.tsx
 msgid "Added"
 msgstr "Ajouté"
@@ -1849,7 +1844,6 @@ msgid "Already handled. Refresh to update the list."
 msgstr "Déjà traité. Actualisez la page pour mettre la liste à jour."
 
 #: src/components/discover/RecommendationCard.tsx
-#: src/components/search/SearchAddButton.tsx
 msgid "An error occurred while adding the series."
 msgstr "Une erreur s’est produite lors de l’ajout de la série."
 
@@ -2819,6 +2813,22 @@ msgstr "Clé d’API Comic Vine requise"
 msgid "Comic Vine gave no details for this issue"
 msgstr "Comic Vine n’a donné aucune information sur ce numéro"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine lists no issues for this series any more, so yours stay as they were"
+msgstr "Comic Vine ne liste plus aucun numéro pour cette série, les vôtres restent donc tels quels"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine no longer has this series"
+msgstr "Comic Vine n'a plus cette série"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine no longer lists most of your issues, so they stay as they were"
+msgstr "Comic Vine ne liste plus la plupart de vos numéros, ils restent donc tels quels"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine now shows another series in its place, so this one is paused"
+msgstr "Comic Vine affiche maintenant une autre série à sa place, celle-ci est donc en pause"
+
 #: src/pages/LoginPage.tsx
 msgid "COMICARR · READY"
 msgstr "COMICARR · PRÊT"
@@ -3357,6 +3367,8 @@ msgid "Could not stop this item"
 msgstr "Impossible d’arrêter cet élément"
 
 #: src/components/activity/timeline/sentences.ts
+#: src/components/search/SearchAddButton.tsx
+#: src/hooks/useServerEvents.ts
 msgid "Couldn't add {label}"
 msgstr "Impossible d’ajouter {label}"
 
@@ -4190,7 +4202,7 @@ msgid "Failed to add series"
 msgstr "Impossible d’ajouter la série"
 
 #: src/components/discover/RecommendationCard.tsx
-#: src/components/search/SearchAddButton.tsx
+#: src/hooks/useServerEvents.ts
 msgid "Failed to Add Series"
 msgstr "Impossible d’ajouter la série"
 
@@ -7071,11 +7083,11 @@ msgstr "Ne relâchez le travail automatique qu’une fois la réparation termin�
 msgid "open"
 msgstr "ouvert"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "Open"
 msgstr "Ouvrir"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "Open {name}"
 msgstr "Ouvrir {name}"
 
@@ -7173,6 +7185,10 @@ msgstr "URL de base de l’API compatible OpenAI (par ex. Ollama, LiteLLM, OpenR
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "optional"
 msgstr "facultatif"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Optional"
+msgstr "Facultatif"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Optional Wanted candidates"
@@ -7337,6 +7353,10 @@ msgstr "Choisissez Tout ou effacez le filtre pour voir toute la semaine."
 #: src/components/settings/DdlMirrorOrder.tsx
 msgid "Pixeldrain"
 msgstr "Pixeldrain"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Pixeldrain API key"
+msgstr "Clé API Pixeldrain"
 
 #: src/pages/LoginPage.tsx
 msgid "Please enter both username and password"
@@ -7952,8 +7972,8 @@ msgid "Rename files on import"
 msgstr "Renommer les fichiers à l’import"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Rename imported files using the file format pattern"
-msgstr "Renommer les fichiers importés selon le modèle de format de fichier"
+msgid "Rename imported comics with the File Format pattern. Manga files keep their names."
+msgstr "Renomme les comics importés selon le modèle de Format de fichier. Les fichiers de manga gardent leur nom."
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Repair {state}"
@@ -8950,6 +8970,10 @@ msgstr "Voir chaque série dans Activité"
 #: src/lib/updateGuidance.ts
 msgid "See the Release page for that version’s notes and packaging."
 msgstr "Consultez la page de la version pour ses notes et ses paquets."
+
+#: src/pages/SeriesDetailPage.tsx
+msgid "Select"
+msgstr "Sélectionner"
 
 #: src/components/series/SeriesTable.tsx
 msgid "Select {ComicName}"
@@ -10032,6 +10056,10 @@ msgstr "le client torrent signale une erreur pour ce torrent"
 #: src/components/activity/timeline/sentences.ts
 msgid "the torrent stopped moving, maybe because nobody shares it any more"
 msgstr "le torrent n’avance plus, peut-être parce que plus personne ne le partage"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent waits in the client's queue, and nothing before it moves"
+msgstr "le torrent attend dans la file du client, et rien de ce qui le précède n’avance"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
@@ -11157,6 +11185,10 @@ msgstr "Ajoutera la série : {series} ({year}, {publisher})"
 #: src/components/import/MatchModal.tsx
 msgid "Will add unmonitored"
 msgstr "Sera ajoutée sans suivi"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "With a paid Pixeldrain account, downloads are not held to the free daily limit. Create a key at https://pixeldrain.com/user/api_keys"
+msgstr "Avec un compte Pixeldrain payant, les téléchargements ne sont pas soumis à la limite quotidienne gratuite. Créez une clé sur https://pixeldrain.com/user/api_keys"
 
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "With every provider skipped, searches for this series stop without trying anything."

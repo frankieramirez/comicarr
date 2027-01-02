@@ -1023,10 +1023,6 @@ msgid "{n, plural, one {# issue skipped} other {# issues skipped}}"
 msgstr "{n, plural, other {已跳过 # 期}}"
 
 #: src/components/search/SearchAddButton.tsx
-msgid "{name} added"
-msgstr "已添加 {name}"
-
-#: src/components/search/SearchAddButton.tsx
 msgid "{name} is being added to {folder}. Please wait..."
 msgstr "正在将 {name} 添加到 {folder}。请稍候…"
 
@@ -1299,7 +1295,7 @@ msgstr "+ 另外 {hidden} 项"
 msgid "+ Add folder"
 msgstr "+ 添加文件夹"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "<0/>In library"
 msgstr "<0/>在书库中"
 
@@ -1669,7 +1665,6 @@ msgid "Add your ComicVine API key"
 msgstr "添加你的 ComicVine API 密钥"
 
 #: src/components/queue/wantedColumns.tsx
-#: src/components/search/SearchAddButton.tsx
 #: src/components/storyarcs/ArcSearchResultCard.tsx
 msgid "Added"
 msgstr "已添加"
@@ -1849,7 +1844,6 @@ msgid "Already handled. Refresh to update the list."
 msgstr "已处理。请刷新页面以更新列表。"
 
 #: src/components/discover/RecommendationCard.tsx
-#: src/components/search/SearchAddButton.tsx
 msgid "An error occurred while adding the series."
 msgstr "添加系列时出错。"
 
@@ -2819,6 +2813,22 @@ msgstr "需要 Comic Vine API 密钥"
 msgid "Comic Vine gave no details for this issue"
 msgstr "Comic Vine 未提供此刊的详细信息"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine lists no issues for this series any more, so yours stay as they were"
+msgstr "Comic Vine 已不再列出这个系列的任何一期，因此你的各期保持原样"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine no longer has this series"
+msgstr "Comic Vine 上已没有这个系列"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine no longer lists most of your issues, so they stay as they were"
+msgstr "Comic Vine 已不再列出你的大部分期数，因此它们保持原样"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine now shows another series in its place, so this one is paused"
+msgstr "Comic Vine 现在在此位置显示的是另一个系列，因此这个系列已暂停"
+
 #: src/pages/LoginPage.tsx
 msgid "COMICARR · READY"
 msgstr "COMICARR · 就绪"
@@ -3357,6 +3367,8 @@ msgid "Could not stop this item"
 msgstr "无法停止此项"
 
 #: src/components/activity/timeline/sentences.ts
+#: src/components/search/SearchAddButton.tsx
+#: src/hooks/useServerEvents.ts
 msgid "Couldn't add {label}"
 msgstr "无法添加 {label}"
 
@@ -4190,7 +4202,7 @@ msgid "Failed to add series"
 msgstr "添加系列失败"
 
 #: src/components/discover/RecommendationCard.tsx
-#: src/components/search/SearchAddButton.tsx
+#: src/hooks/useServerEvents.ts
 msgid "Failed to Add Series"
 msgstr "添加系列失败"
 
@@ -7071,11 +7083,11 @@ msgstr "只有在修复完成、路由就绪，并且你已记录此实例可以
 msgid "open"
 msgstr "打开"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "Open"
 msgstr "打开"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "Open {name}"
 msgstr "打开 {name}"
 
@@ -7172,6 +7184,10 @@ msgstr "兼容 OpenAI 的 API 基础 URL（例如 Ollama、LiteLLM、OpenRouter�
 
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "optional"
+msgstr "可选"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Optional"
 msgstr "可选"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
@@ -7337,6 +7353,10 @@ msgstr "选择“全部”或清除筛选，即可查看整周。"
 #: src/components/settings/DdlMirrorOrder.tsx
 msgid "Pixeldrain"
 msgstr "Pixeldrain"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Pixeldrain API key"
+msgstr "Pixeldrain API 密钥"
 
 #: src/pages/LoginPage.tsx
 msgid "Please enter both username and password"
@@ -7952,8 +7972,8 @@ msgid "Rename files on import"
 msgstr "导入时重命名文件"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Rename imported files using the file format pattern"
-msgstr "使用文件格式模式重命名导入的文件"
+msgid "Rename imported comics with the File Format pattern. Manga files keep their names."
+msgstr "使用文件格式模式重命名导入的漫画。日漫文件保留原文件名。"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Repair {state}"
@@ -8950,6 +8970,10 @@ msgstr "在活动中查看每个系列"
 #: src/lib/updateGuidance.ts
 msgid "See the Release page for that version’s notes and packaging."
 msgstr "请查看该版本的发布页面了解其说明和安装包。"
+
+#: src/pages/SeriesDetailPage.tsx
+msgid "Select"
+msgstr "选择"
 
 #: src/components/series/SeriesTable.tsx
 msgid "Select {ComicName}"
@@ -10032,6 +10056,10 @@ msgstr "种子客户端报告此种子出错"
 #: src/components/activity/timeline/sentences.ts
 msgid "the torrent stopped moving, maybe because nobody shares it any more"
 msgstr "种子停止下载，可能是因为已无人做种"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent waits in the client's queue, and nothing before it moves"
+msgstr "该种子在客户端队列中等待，且排在它前面的种子都没有进展"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
@@ -11157,6 +11185,10 @@ msgstr "将添加系列：{series}（{year}，{publisher}）"
 #: src/components/import/MatchModal.tsx
 msgid "Will add unmonitored"
 msgstr "将添加但不监控"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "With a paid Pixeldrain account, downloads are not held to the free daily limit. Create a key at https://pixeldrain.com/user/api_keys"
+msgstr "使用付费 Pixeldrain 账户时，下载不受每日免费限额的限制。请在 https://pixeldrain.com/user/api_keys 创建密钥"
 
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "With every provider skipped, searches for this series stop without trying anything."

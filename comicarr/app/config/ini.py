@@ -176,6 +176,7 @@ ENCRYPTED_CONFIG_ITEMS = OrderedDict(
         "GOTIFY_TOKEN": ("GOTIFY", "gotify_token"),
         "MATRIX_ACCESS_TOKEN": ("MATRIX", "matrix_access_token"),
         "EXTERNAL_APIKEY": ("DDL", "external_apikey"),
+        "PIXELDRAIN_API_KEY": ("DDL", "pixeldrain_api_key"),
         "SLACK_WEBHOOK_URL": ("SLACK", "slack_webhook_url"),
         "MATTERMOST_WEBHOOK_URL": ("MATTERMOST", "mattermost_webhook_url"),
         "DISCORD_WEBHOOK_URL": ("DISCORD", "discord_webhook_url"),
@@ -225,6 +226,33 @@ def minutes_to_search_delay_seconds(raw):
 def without_old_default_retention(days):
     """No limit in place of 1500 or 3500 days, the defaults of Mylar3 and Comicarr. They hid every older post."""
     return 0 if str(days).strip() in ("1500", "3500") else days
+
+
+def search_delay_before_double_conversion(backup_dir, seconds):
+    """The delay an import from Mylar3 meant, or None unless ``seconds`` was provably converted twice.
+
+    Comicarr 0.39.0 to 0.53.x turned Mylar3's minutes into seconds and copied
+    its config version too, so the next start multiplied by 60 again: 1 minute
+    became 1 hour. That start first kept a copy of config.ini, which proves it:
+
+    - its version is one of Mylar3's (Comicarr's own begin at 15),
+    - Comicarr 0.41.2 or later wrote it (``wanted_search_pass_items``),
+    - it is not Mylar3's own file, put in place by hand and holding minutes
+      (``cherrypy_logging``, which Mylar3's files of version 12 and 14 have).
+    """
+    for name in glob.glob(os.path.join(glob.escape(str(backup_dir)), "config.ini-v*.backup*")):
+        kept = configparser.ConfigParser(interpolation=None)
+        try:
+            kept.read(name, encoding="utf-8")
+            version, delay = kept.getint("General", "config_version"), kept.getint("General", "search_delay")
+        except (configparser.Error, ValueError, OSError):
+            continue
+        imported = kept.has_option("General", "wanted_search_pass_items") and not kept.has_option(
+            "Interface", "cherrypy_logging"
+        )
+        if 12 <= version < 15 and imported and delay >= 60 and delay * 60 == seconds:
+            return delay
+    return None
 
 
 def clamp_search_delay(cfg):
@@ -287,7 +315,7 @@ class Config(object):
             else:
                 count = 0
 
-            self.newconfig = 20
+            self.newconfig = 21
 
             if count == 0:
                 CONFIG_VERSION = 0
@@ -516,6 +544,15 @@ class Config(object):
                 )
                 self.USENET_RETENTION = 0
                 config.set("Providers", "usenet_retention", "0")
+            if self.CONFIG_VERSION < 21:
+                meant = search_delay_before_double_conversion(self.BACKUP_LOCATION, self.SEARCH_DELAY)
+                if meant is not None:
+                    logger.info(
+                        "[CONFIG] The import from Mylar3 had made the search delay %s seconds by mistake. "
+                        "It is %s seconds again." % (self.SEARCH_DELAY, meant)
+                    )
+                    self.SEARCH_DELAY = meant
+                    config.set("General", "search_delay", str(meant))
             self.CONFIG_VERSION = self.newconfig
             config.set("General", "CONFIG_VERSION", str(self.newconfig))
             self.writeconfig(startup=startup)

@@ -48,6 +48,7 @@ _PUBLISHERS = frozenset(
     " fantagraphics rebellion humanoids delcourt dargaud dupuis casterman panini".split()
     + ["dark horse", "top cow", "mad cave", "black mask", "action lab"]
 )
+_PART = re.compile(r"(?:volume|vol|v|book|part|season|annuals?|specials?)\b *\d*$")
 _PUBLISHER_SUFFIX = re.compile(r" (?:comics|publishing|press|books|entertainment|studios|productions)$")
 
 
@@ -55,11 +56,35 @@ def is_shelf(folder, below):
     """Whether ``folder`` only sorts series, as in "DC Comics/Batman (2016)" and "B/Batman (2016)"."""
     dated = _DATED_NAME.match(below)
     title = normalize_title(dated.group("title")) if dated and not _OTHER_BOOKS.search(dated.group("rest")) else ""
-    if not title or re.match(r"(?:volume|vol|v|book|part|season|annuals?|specials?)\b *\d*$", title):
+    if not title or _PART.match(title):
         return False
     if len(folder) == 1 and folder.isalpha():
         return re.sub(r"^(?:the|an|a) ", "", title).startswith(folder.lower())
+    return _is_publisher(folder)
+
+
+def _is_publisher(folder):
     return _PUBLISHER_SUFFIX.sub("", normalize_title(folder)) in _PUBLISHERS
+
+
+def is_publisher_shelf(folder, below, files, loose):
+    """Whether ``below`` is a series of the publisher ``folder``, as in "DC Comics/Batman", which has no year.
+
+    ``files`` are the comics in ``below``, and one has to carry its name:
+    "Batman 001". ``loose`` are the comics in ``folder`` itself. A series can
+    have the name of a publisher, and then those carry it: "Marvel 001".
+    """
+    return (
+        _is_publisher(folder)
+        and not _PART.match(normalize_title(below))
+        and _has_issues_of(below, files)
+        and not _has_issues_of(folder, loose)
+    )
+
+
+def _has_issues_of(title, files):
+    """Whether a file is named ``title`` and a number, not only a number."""
+    return len(_numbered_files(title, files)) > len(_numbered_files("", files))
 
 
 def _numbered_files(title, files):

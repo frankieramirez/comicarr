@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { server } from "../mocks/server";
 import { render, screen, waitFor } from "../test-utils";
-import { prepareConfigSaveData } from "@/lib/configSave";
+import { prepareConfigSaveData, withServerValues } from "@/lib/configSave";
+import type { ReadableConfig } from "@/types/config.generated";
 import SettingsPage from "@/pages/SettingsPage";
 import { settingsPanelClassName } from "@/lib/settingsPanel";
 
@@ -52,6 +53,96 @@ describe("settings configuration", () => {
       import_dir: "/data/imports",
       imp_move: true,
     });
+  });
+
+  it("keeps what another device saved while the page was open", async () => {
+    let stored: Record<string, unknown> = {
+      file_format: "$Series $Issue",
+      folder_format: "$Series ($Year)",
+      destination_dir: "/comics",
+    };
+    const sent: unknown[] = [];
+    server.use(
+      http.get("/api/config", () => HttpResponse.json(stored)),
+      http.put("/api/config", async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        sent.push(body);
+        stored = { ...stored, ...body };
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    const user = userEvent.setup();
+    render(createElement(SettingsPage), {
+      route: "/settings?section=media",
+      useMemoryRouter: true,
+    });
+    const library = await screen.findByLabelText("Library folder");
+    const save = () =>
+      user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    // The other device saves after this page was opened.
+    stored = { ...stored, file_format: "$Series #$Issue", minsize: "25" };
+    await user.type(library, "/a");
+    await save();
+    await screen.findByDisplayValue("$Series #$Issue");
+    await user.type(library, "/b");
+    await save();
+
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent).toEqual([
+      { destination_dir: "/comics/a" },
+      { destination_dir: "/comics/a/b" },
+    ]);
+  });
+
+  it("keeps an edit when the settings are read again", () => {
+    const original = { file_format: "a", minsize: "10", use_minsize: false };
+    const form = { ...original, minsize: "15", sab_apikey: "new-key" };
+    const config = { file_format: "b", minsize: "25", use_minsize: true };
+    expect(withServerValues(form, original, config as ReadableConfig)).toEqual({
+      file_format: "b",
+      minsize: "15",
+      use_minsize: true,
+      sab_apikey: "new-key",
+    });
+  });
+
+  it("sends a saved key again only to a new address of its server", () => {
+    const config = {
+      sab_host: "http://sab",
+      sab_category: "comics",
+      sab_apikey_set: true,
+    } as ReadableConfig;
+    const saved = { ...config, sab_apikey: "typed-here" };
+    const send = (edit: Partial<typeof saved>) =>
+      prepareConfigSaveData({ ...saved, ...edit }, config, saved);
+
+    expect(send({ sab_category: "manga" })).toEqual({ sab_category: "manga" });
+    expect(send({ sab_apikey: "newer" })).toEqual({ sab_apikey: "newer" });
+    expect(send({ sab_host: "http://nas" })).toEqual({
+      sab_host: "http://nas",
+      sab_apikey: "typed-here",
+    });
+    // The first save, or one that failed before.
+    expect(
+      prepareConfigSaveData(
+        { ...config, sab_apikey: "typed-here" },
+        config,
+        config,
+      ),
+    ).toEqual({ sab_apikey: "typed-here" });
+  });
+
+  it("sends only edits while the settings are still being read after a save", () => {
+    const config = { file_format: "a", minsize: "10" } as ReadableConfig;
+    const saved = { file_format: "b", minsize: "10" };
+    expect(
+      prepareConfigSaveData({ ...saved, minsize: "15" }, config, saved),
+    ).toEqual({ minsize: "15" });
+    // Back to the value from before the save.
+    expect(
+      prepareConfigSaveData({ ...saved, file_format: "a" }, config, saved),
+    ).toEqual({ file_format: "a" });
   });
 
   it("makes the browser ask before unsaved settings are lost", async () => {
@@ -521,7 +612,6 @@ describe("settings configuration", () => {
     await waitFor(() => expect(saved).not.toBeNull());
     expect(saved).toMatchObject({
       type: "newznab",
-      enabled: true,
       providers: [
         expect.objectContaining({
           id: 101,
@@ -531,6 +621,94 @@ describe("settings configuration", () => {
         }),
       ],
     });
+  });
+
+  it("shows the indexers that Prowlarr added and says which ones it changed", async () => {
+    const indexer = (id: number, name: string) => ({
+      id,
+      name,
+      host: `https://indexer.test/${id}/api`,
+      verify: true,
+      categories: "7030",
+      enabled: true,
+      api_key_set: true,
+    });
+    const providers = [indexer(1, "Own")];
+    let saved: Record<string, unknown> | null = null;
+    server.use(
+      http.get("/api/config/providers", () =>
+        HttpResponse.json({
+          newznab: { enabled: true, providers },
+          torznab: { enabled: false, providers: [] },
+        }),
+      ),
+      http.put("/api/config/providers", async ({ request }) => {
+        saved = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    const user = userEvent.setup();
+    render(createElement(SettingsPage), {
+      route: "/settings?section=search",
+      useMemoryRouter: true,
+    });
+    const own = await screen.findByLabelText("Indexer name");
+
+    providers.push(indexer(2, "Ix (Prowlarr)"));
+    await user.click(screen.getAllByRole("button", { name: "General" })[0]);
+    await waitFor(() => expect(own.isConnected).toBe(false));
+    await user.click(
+      screen.getAllByRole("button", { name: "Indexers and search" })[0],
+    );
+    expect(await screen.findByDisplayValue("Ix (Prowlarr)")).toBeTruthy();
+
+    // A list with edits is not read again, so the third one is not on screen.
+    await user.type(screen.getByDisplayValue("Own"), "!");
+    providers.push(indexer(3, "Late (Prowlarr)"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    await user.click(screen.getByRole("button", { name: "Save indexers" }));
+    await waitFor(() => expect(saved).not.toBeNull());
+    expect(saved).toMatchObject({ type: "newznab", changed_ids: [1] });
+    expect(saved).not.toHaveProperty("enabled");
+    expect(await screen.findByDisplayValue("Late (Prowlarr)")).toBeTruthy();
+  });
+
+  it("keeps the indexers on screen when they cannot be read again", async () => {
+    let reads = 0;
+    server.use(
+      http.get("/api/config/providers", () => {
+        reads += 1;
+        if (reads > 1) return new HttpResponse(null, { status: 500 });
+        return HttpResponse.json({
+          newznab: {
+            enabled: true,
+            providers: [
+              {
+                id: 1,
+                name: "Own",
+                host: "https://own.test",
+                verify: true,
+                categories: "7030",
+                enabled: true,
+                api_key_set: true,
+              },
+            ],
+          },
+          torznab: { enabled: false, providers: [] },
+        });
+      }),
+    );
+    render(createElement(SettingsPage), {
+      route: "/settings?section=search",
+      useMemoryRouter: true,
+    });
+    await screen.findByDisplayValue("Own");
+
+    window.dispatchEvent(new Event("visibilitychange"));
+    // Once more by itself, about a second later.
+    await waitFor(() => expect(reads).toBe(3), { timeout: 3000 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByDisplayValue("Own")).toBeTruthy();
   });
 
   it("keeps saved and newly added indexer field IDs unique", async () => {
@@ -752,7 +930,6 @@ describe("settings configuration", () => {
     await waitFor(() => expect(saved).not.toBeNull());
     expect(saved).toMatchObject({
       type: "torznab",
-      enabled: true,
       providers: [
         expect.objectContaining({
           id: 202,

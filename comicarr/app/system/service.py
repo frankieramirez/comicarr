@@ -292,6 +292,7 @@ def get_safe_config(ctx):
         "ai_api_key_set": "AI_API_KEY",
         "metron_password_set": "METRON_PASSWORD",
         "mal_client_id_set": "MAL_CLIENT_ID",
+        "pixeldrain_api_key_set": "PIXELDRAIN_API_KEY",
         "prowl_keys_set": "PROWL_KEYS",
         "slack_webhook_url_set": "SLACK_WEBHOOK_URL",
         "mattermost_webhook_url_set": "MATTERMOST_WEBHOOK_URL",
@@ -768,6 +769,11 @@ def update_providers(ctx, provider_data):
     top-level enablement flag — must be JSON booleans when present. Non-boolean
     values are rejected so a string like ``"false"`` cannot silently enable a
     provider.
+
+    ``changed_ids`` names the saved indexers that the sender edited or removed.
+    Any other stays as it is stored: Prowlarr or another tab may have added,
+    changed or removed it since the sender read the list. Without it the list is
+    replaced.
     """
 
     if not ctx.config:
@@ -796,8 +802,10 @@ def update_providers(ctx, provider_data):
                     "success": False,
                     "error": '"%s" is the name of Prowlarr search; choose another indexer name' % name,
                 }
+    changed_ids = provider_data.get("changed_ids")
+    changed_ids = {str(changed) for changed in changed_ids} if isinstance(changed_ids, list) else None
+    existing = providers_from_config(ctx.config, provider_type)
     if object_payload:
-        existing = providers_from_config(ctx.config, provider_type)
         by_id = {str(record.id): record for record in existing if record.id is not None}
         by_identity = {(record.name, safe_provider_host(record.host)): record for record in existing}
         normalized = []
@@ -808,10 +816,17 @@ def update_providers(ctx, provider_data):
                 return {"success": False, "error": "Provider enabled must be a boolean"}
             if "verify" in row and not isinstance(row["verify"], bool):
                 return {"success": False, "error": "Provider verify must be a boolean"}
+            if changed_ids is not None and row.get("id") is not None and str(row["id"]) not in changed_ids:
+                if str(row["id"]) in by_id:
+                    normalized.append(list(by_id[str(row["id"])].to_entry()))
+                continue
             old = by_id.get(str(row.get("id"))) or by_identity.get(
                 (str(row.get("name") or ""), safe_provider_host(row.get("host")))
             )
             credential = row.get("api_key", row.get("apikey"))
+            if changed_ids is not None and old is None and row.get("id") is not None and credential in (None, ""):
+                # Removed since it was read, and its key with it.
+                continue
             host = str(row.get("host") or "")
             new_origin = _http_origin(host)
             if new_origin is None:
@@ -844,6 +859,11 @@ def update_providers(ctx, provider_data):
             )
             normalized.append(list(record.to_entry()))
         providers = normalized
+    if changed_ids is not None:
+        listed = changed_ids | {str(entry[6]) for entry in providers if len(entry) > 6}
+        providers = providers + [
+            list(record.to_entry()) for record in existing if record.id is not None and str(record.id) not in listed
+        ]
     try:
         ctx.config.validate_provider_extra_value(config_key, providers)
     except (TypeError, ValueError):

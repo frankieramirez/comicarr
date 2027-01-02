@@ -106,7 +106,8 @@ class FileHandlers(object):
             folder_format = "$Series ($Year)"
 
         publisher = re.sub("!", "", self.comic["ComicPublisher"])
-        publisher = common_strings.filesafe(publisher)
+        # With nothing left of a name in another script, "/$Series" was a folder at the root of the disk.
+        publisher = common_strings.foldersafe(publisher).strip() or "Unknown"
 
         if runtime.current().os_detect == "Windows":
             if "/" in folder_format:

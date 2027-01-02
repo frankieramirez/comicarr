@@ -5,10 +5,10 @@ import { Link } from "react-router-dom";
 import { createColumnHelper } from "@tanstack/react-table";
 import { X } from "lucide-react";
 import { StatusDot } from "@/components/ui/status-dot";
-import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DataTableSortHeader } from "@/components/data-table/DataTableSortHeader";
 import { CoverCell } from "@/components/data-table/cells/CoverCell";
+import { IssueButton } from "@/components/queue/liveCells";
 import {
   type ComicarrTableFeatures,
   getIsAllSelected,
@@ -29,8 +29,8 @@ const columnHelper = createColumnHelper<ComicarrTableFeatures, WantedIssue>();
  * same select column (#395).
  */
 export function useWantedColumns() {
-  // Not the whole object: it is new on every render, and with it every cell.
-  const { mutate: unqueueIssue, isPending: unqueueing } = useUnqueueIssue();
+  // Not the whole object: it is new on every render, and with it every row.
+  const { mutateAsync: unqueueIssue } = useUnqueueIssue();
   const { addToast } = useToast();
 
   return useMemo(
@@ -192,30 +192,30 @@ export function useWantedColumns() {
               <Trans>Actions</Trans>
             </span>
           ),
-          cell: ({ row }) => (
-            <Button
+          cell: ({ row: { original: issue } }) => (
+            <IssueButton
+              issueId={issue.IssueID}
               size="compact"
               variant="ghost"
               onClick={(e) => {
                 e.stopPropagation();
-                unqueueIssue(row.original.IssueID, {
-                  onError: (err) => {
-                    addToast({
-                      type: "error",
-                      message: getErrorMessage(err),
-                    });
-                  },
+                unqueueIssue(issue.IssueID).catch((err) => {
+                  // Several can be on their way, so say which one failed.
+                  addToast({
+                    type: "error",
+                    title: `${issue.ComicName ?? ""} #${issue.Issue_Number ?? ""}`,
+                    message: getErrorMessage(err),
+                  });
                 });
               }}
-              disabled={unqueueing}
               className="text-foreground-2 opacity-60 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
             >
               <X />
               <Trans>Skip</Trans>
-            </Button>
+            </IssueButton>
           ),
         }),
       ]),
-    [addToast, unqueueIssue, unqueueing],
+    [addToast, unqueueIssue],
   );
 }

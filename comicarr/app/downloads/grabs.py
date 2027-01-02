@@ -22,6 +22,7 @@ from comicarr.app.core.tables import activity_events, ddl_info, failed, issues, 
 from comicarr.app.downloads import journal
 from comicarr.app.downloads.failed import (
     FAIL_REASON_TORRENT_ERROR,
+    FAIL_REASON_TORRENT_QUEUED,
     FAIL_REASON_TORRENT_STILL,
     _release_name_key,
 )
@@ -375,7 +376,7 @@ def was_refused(issueid, provider, release_id, name):
 
 
 def torrent_does_not_go_on(release_key, name):
-    """True when the issue's last torrent from this indexer is still in the client, stuck or with an error.
+    """True when the issue's last torrent from this indexer is still in the client, stuck, queued or with an error.
 
     The client would refuse to add it again, so Retry under Needs you takes another release.
     After a week it is tried again: there may be no other, and it may be gone from the client.
@@ -385,7 +386,7 @@ def torrent_does_not_go_on(release_key, name):
     return bool(
         row
         and row["stage"] == journal.FAILED
-        and row["fail_reason"] in (FAIL_REASON_TORRENT_ERROR, FAIL_REASON_TORRENT_STILL)
+        and row["fail_reason"] in (FAIL_REASON_TORRENT_ERROR, FAIL_REASON_TORRENT_STILL, FAIL_REASON_TORRENT_QUEUED)
         and row["nzbname"] == name
         and str(row["updated_date"]) >= since
     )

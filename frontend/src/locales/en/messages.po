@@ -1022,10 +1022,6 @@ msgid "{n, plural, one {# issue skipped} other {# issues skipped}}"
 msgstr "{n, plural, one {# issue skipped} other {# issues skipped}}"
 
 #: src/components/search/SearchAddButton.tsx
-msgid "{name} added"
-msgstr "{name} added"
-
-#: src/components/search/SearchAddButton.tsx
 msgid "{name} is being added to {folder}. Please wait..."
 msgstr "{name} is being added to {folder}. Please wait..."
 
@@ -1298,7 +1294,7 @@ msgstr "+ {hidden} more"
 msgid "+ Add folder"
 msgstr "+ Add folder"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "<0/>In library"
 msgstr "<0/>In library"
 
@@ -1668,7 +1664,6 @@ msgid "Add your ComicVine API key"
 msgstr "Add your ComicVine API key"
 
 #: src/components/queue/wantedColumns.tsx
-#: src/components/search/SearchAddButton.tsx
 #: src/components/storyarcs/ArcSearchResultCard.tsx
 msgid "Added"
 msgstr "Added"
@@ -1848,7 +1843,6 @@ msgid "Already handled. Refresh to update the list."
 msgstr "Already handled. Refresh to update the list."
 
 #: src/components/discover/RecommendationCard.tsx
-#: src/components/search/SearchAddButton.tsx
 msgid "An error occurred while adding the series."
 msgstr "An error occurred while adding the series."
 
@@ -2818,6 +2812,22 @@ msgstr "Comic Vine API key required"
 msgid "Comic Vine gave no details for this issue"
 msgstr "Comic Vine gave no details for this issue"
 
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine lists no issues for this series any more, so yours stay as they were"
+msgstr "Comic Vine lists no issues for this series any more, so yours stay as they were"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine no longer has this series"
+msgstr "Comic Vine no longer has this series"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine no longer lists most of your issues, so they stay as they were"
+msgstr "Comic Vine no longer lists most of your issues, so they stay as they were"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "Comic Vine now shows another series in its place, so this one is paused"
+msgstr "Comic Vine now shows another series in its place, so this one is paused"
+
 #: src/pages/LoginPage.tsx
 msgid "COMICARR · READY"
 msgstr "COMICARR · READY"
@@ -3356,6 +3366,8 @@ msgid "Could not stop this item"
 msgstr "Could not stop this item"
 
 #: src/components/activity/timeline/sentences.ts
+#: src/components/search/SearchAddButton.tsx
+#: src/hooks/useServerEvents.ts
 msgid "Couldn't add {label}"
 msgstr "Couldn't add {label}"
 
@@ -4189,7 +4201,7 @@ msgid "Failed to add series"
 msgstr "Failed to add series"
 
 #: src/components/discover/RecommendationCard.tsx
-#: src/components/search/SearchAddButton.tsx
+#: src/hooks/useServerEvents.ts
 msgid "Failed to Add Series"
 msgstr "Failed to Add Series"
 
@@ -7070,11 +7082,11 @@ msgstr "Only release automatic work after repair is complete, routes are ready, 
 msgid "open"
 msgstr "open"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "Open"
 msgstr "Open"
 
-#: src/components/search/SearchResultsTable.tsx
+#: src/components/search/SearchAddButton.tsx
 msgid "Open {name}"
 msgstr "Open {name}"
 
@@ -7172,6 +7184,10 @@ msgstr "OpenAI-compatible API base URL (e.g., Ollama, LiteLLM, OpenRouter)"
 #: src/components/settings/DownloadClientsTab.tsx
 msgid "optional"
 msgstr "optional"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Optional"
+msgstr "Optional"
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Optional Wanted candidates"
@@ -7336,6 +7352,10 @@ msgstr "Pick All or clear the filter to see the whole week."
 #: src/components/settings/DdlMirrorOrder.tsx
 msgid "Pixeldrain"
 msgstr "Pixeldrain"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "Pixeldrain API key"
+msgstr "Pixeldrain API key"
 
 #: src/pages/LoginPage.tsx
 msgid "Please enter both username and password"
@@ -7951,8 +7971,8 @@ msgid "Rename files on import"
 msgstr "Rename files on import"
 
 #: src/components/settings/MediaManagementTab.tsx
-msgid "Rename imported files using the file format pattern"
-msgstr "Rename imported files using the file format pattern"
+msgid "Rename imported comics with the File Format pattern. Manga files keep their names."
+msgstr "Rename imported comics with the File Format pattern. Manga files keep their names."
 
 #: src/components/settings/AcquisitionHealthTab.tsx
 msgid "Repair {state}"
@@ -8949,6 +8969,10 @@ msgstr "See each series in Activity"
 #: src/lib/updateGuidance.ts
 msgid "See the Release page for that version’s notes and packaging."
 msgstr "See the Release page for that version’s notes and packaging."
+
+#: src/pages/SeriesDetailPage.tsx
+msgid "Select"
+msgstr "Select"
 
 #: src/components/series/SeriesTable.tsx
 msgid "Select {ComicName}"
@@ -10031,6 +10055,10 @@ msgstr "the torrent client reports an error for this torrent"
 #: src/components/activity/timeline/sentences.ts
 msgid "the torrent stopped moving, maybe because nobody shares it any more"
 msgstr "the torrent stopped moving, maybe because nobody shares it any more"
+
+#: src/components/activity/timeline/sentences.ts
+msgid "the torrent waits in the client's queue, and nothing before it moves"
+msgstr "the torrent waits in the client's queue, and nothing before it moves"
 
 #: src/components/activity/timeline/sentences.ts
 msgid "the torrent's hash is invalid"
@@ -11156,6 +11184,10 @@ msgstr "Will add series: {series} ({year}, {publisher})"
 #: src/components/import/MatchModal.tsx
 msgid "Will add unmonitored"
 msgstr "Will add unmonitored"
+
+#: src/components/settings/DownloadClientsTab.tsx
+msgid "With a paid Pixeldrain account, downloads are not held to the free daily limit. Create a key at https://pixeldrain.com/user/api_keys"
+msgstr "With a paid Pixeldrain account, downloads are not held to the free daily limit. Create a key at https://pixeldrain.com/user/api_keys"
 
 #: src/components/series/SeriesSearchProviders.tsx
 msgid "With every provider skipped, searches for this series stop without trying anything."

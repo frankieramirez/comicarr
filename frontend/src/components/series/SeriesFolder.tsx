@@ -152,7 +152,7 @@ export function SeriesFolder({
         open={open}
         onOpenChange={(next) => !mutation.isPending && setOpen(next)}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-h-dvh max-w-md overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
               <Trans>Library folder</Trans>

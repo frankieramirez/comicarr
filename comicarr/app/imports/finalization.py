@@ -12,14 +12,13 @@
 from __future__ import annotations
 
 import os
-import shutil
-import tempfile
 import threading
+import uuid
 from collections.abc import Iterable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from comicarr.app.common import placement
+from comicarr.app.common import placement, series_kind
 from comicarr.app.core import logger, runtime
 from comicarr.app.core.context import AppContext
 from comicarr.app.imports import queries as import_queries
@@ -182,7 +181,11 @@ def _destination_path(row: dict, series_id: str, series_name: str, target_direct
     original_filename = row.get("ComicFilename") or os.path.basename(source_path)
     destination_filename = original_filename
 
-    if getattr(config, "IMP_RENAME", False) and getattr(config, "FILE_FORMAT", ""):
+    renames = getattr(config, "IMP_RENAME", False) and getattr(config, "FILE_FORMAT", "")
+    if renames and series_kind.is_manga(series_queries.get_series_location(series_id) or series_id):
+        # The File Format has no volume: "Example v01" became "Example 1", which is read as chapter 1.
+        logger.fdebug("[IMPORT-MATCH] %s is manga, keeping original filename" % source_path)
+    elif renames:
         issue_number = _issue_number(row)
         issue_id = row.get("_ResolvedIssueID")
         if issue_number or issue_id:
@@ -352,10 +355,9 @@ def _install_tagged_file(library_path: str, tagged_path: str) -> str:
     if renamed and os.path.lexists(destination_path):
         raise FileExistsError("%s already exists; leaving %s untagged" % (destination_path, library_path))
     if os.path.abspath(tagged_path) != os.path.abspath(destination_path):
-        fd, staged_path = tempfile.mkstemp(prefix=".comicarr-tag-", dir=os.path.dirname(destination_path))
-        os.close(fd)
+        staged_path = os.path.join(os.path.dirname(destination_path), ".comicarr-tag-" + uuid.uuid4().hex)
         try:
-            shutil.copy(tagged_path, staged_path)
+            placement.copy_with_mode(tagged_path, staged_path)
             os.replace(staged_path, destination_path)
         except Exception:
             try:

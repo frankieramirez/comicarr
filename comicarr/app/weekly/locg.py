@@ -22,7 +22,7 @@ import re
 from email.utils import parsedate_to_datetime
 
 import requests
-from sqlalchemy import and_, bindparam, delete, insert, select, update
+from sqlalchemy import bindparam, delete, insert, select, update
 
 from comicarr.app.common.series_names import dynamic_series_key
 from comicarr.app.core import db, logger, runtime
@@ -68,7 +68,7 @@ def _retry_after_seconds(retry_after):
     return seconds if seconds > 0 else None
 
 
-def locg(pulldate=None, weeknumber=None, year=None, store=None, timeout=None):
+def locg(pulldate=None, weeknumber=None, year=None, store=None, timeout=60):
     """Read one week from Walksoftly and hand its rows to ``store``, which is ``store_week`` by default."""
     todaydate = datetime.datetime.today().replace(second=0, microsecond=0)
     if pulldate:
@@ -141,35 +141,18 @@ def locg(pulldate=None, weeknumber=None, year=None, store=None, timeout=None):
         runtime.current().backend_status_ws = "down"
         return {"status": "failure"}
     elif str(r.status_code) == "200":
-        data = r.json()
+        try:
+            data = r.json()
+            pull = [_release(x) for x in data if not ignored_publisher_check(x["publisher"])]
+        except (AttributeError, KeyError, TypeError, ValueError) as e:
+            cause = "The release list for week %s, %s cannot be read: %s" % (weeknumber, year, type(e).__name__)
+            logger.warn("[PULL-LIST] %s %s" % (cause, e))
+            runtime.current().backend_status_ws = "down"
+            return {"status": "failure", "unreadable": cause}
 
         runtime.current().backend_status_ws = "up"
 
         logger.info("[WEEKLY-PULL] There are %s issues for week %s, %s" % (len(data), weeknumber, year))
-        pull = []
-
-        for x in data:
-            if ignored_publisher_check(x["publisher"]):
-                continue
-
-            pull.append(
-                {
-                    "series": x["series"],
-                    "alias": x["alias"],
-                    "issue": x["issue"],
-                    "publisher": x["publisher"],
-                    "shipdate": x["shipdate"],
-                    "coverdate": x["coverdate"],
-                    "comicid": x["comicid"],
-                    "issueid": x["issueid"],
-                    "weeknumber": x["weeknumber"],
-                    "annuallink": x["link"],
-                    "year": x["year"],
-                    "volume": x["volume"],
-                    "seriesyear": x["seriesyear"],
-                    "format": x["type"],
-                }
-            )
 
         if len(pull) == 0:
             logger.warn(
@@ -189,6 +172,28 @@ def locg(pulldate=None, weeknumber=None, year=None, store=None, timeout=None):
         else:
             logger.warn("[%s] The error returned is: %s" % (r.status_code, r.headers))
             return {"status": "failure"}
+
+
+def _release(x):
+    """One listed release as a pull-list record. Raises when it has no name or number, or a field is missing."""
+    if not isinstance(x["series"], str) or not isinstance(x["issue"], str):
+        raise TypeError("a release without a name or number: %s" % (x,))
+    return {
+        "series": x["series"],
+        "alias": x["alias"],
+        "issue": x["issue"],
+        "publisher": x["publisher"],
+        "shipdate": x["shipdate"],
+        "coverdate": x["coverdate"],
+        "comicid": x["comicid"],
+        "issueid": x["issueid"],
+        "weeknumber": x["weeknumber"],
+        "annuallink": x["link"],
+        "year": x["year"],
+        "volume": x["volume"],
+        "seriesyear": x["seriesyear"],
+        "format": x["type"],
+    }
 
 
 def _row(x):
@@ -223,30 +228,42 @@ def _row(x):
 
 
 def store_week(pull, weeknumber, year):
-    """Replace the saved pull list for one week with ``pull``.
+    """Replace the saved pull list for one week with ``pull``, all or nothing.
 
     Every pull-list source hands its rows to this, in the record shape
     ``locg()`` builds from Walksoftly, so the ``weekly`` table and everything
     reading it stay source-agnostic.
+
+    Releases adds a series by the rowid it was shown. So a release that stays on
+    the list keeps its row, and a new one does not get the rowid of one that goes
+    in the same call. SQLite can give the highest rowid again in a later call.
     """
     from comicarr.app.core.tables import metadata as table_metadata
 
     todaydate = datetime.datetime.today().replace(second=0, microsecond=0)
     table_metadata.create_all(db.get_engine(), tables=[weekly], checkfirst=True)
 
-    logger.info("Re-creating pullist to ensure everything's fresh.")
-    with db.get_engine().begin() as conn:
-        conn.execute(
-            delete(weekly).where(
-                and_(
-                    weekly.c.weeknumber == str(int(weeknumber)),
-                    weekly.c.year == str(int(year)),
-                )
-            )
-        )
+    rows = []
+    for values, name in map(_row, pull):
+        ids = {key: values.pop(key) for key in ("ComicID", "IssueID")}
+        rows.append(({**values, **name}, ids))
+    listed = {tuple(map(str, ids.values())) for _, ids in rows if all(ids.values())}
 
-    for x in pull:
-        db.upsert("weekly", *_row(x))
+    def work(conn):
+        saved = conn.execute(
+            select(weekly.c.rowid, weekly.c.ComicID, weekly.c.IssueID).where(
+                weekly.c.weeknumber == str(int(weeknumber)), weekly.c.year == str(int(year))
+            )
+        ).all()
+        # Only some databases match a row by an empty id, so it goes first and comes back as a new one.
+        empty = [rowid for rowid, *ids in saved if "" in ids]
+        unlisted = [rowid for rowid, *ids in saved if "" not in ids and tuple(ids) not in listed]
+        conn.execute(delete(weekly).where(weekly.c.rowid.in_(empty)))
+        db.upsert_many_conn(conn, "weekly", rows)
+        conn.execute(delete(weekly).where(weekly.c.rowid.in_(unlisted)))
+
+    logger.info("Re-creating pullist to ensure everything's fresh.")
+    db.run_transaction(work)
 
     logger.info("[PULL-LIST] Successfully populated pull-list into Comicarr for week %s of %s" % (weeknumber, year))
     pull_refresh = todaydate.strftime("%Y-%m-%d %H:%M:%S")

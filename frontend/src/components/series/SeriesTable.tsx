@@ -4,7 +4,11 @@ import { statusTone } from "@/lib/statusTone";
 import { SEGMENTED_GROUP, SEGMENTED_ITEM } from "@/lib/segmented";
 import { useState, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { createColumnHelper, type SortingState } from "@tanstack/react-table";
+import {
+  createColumnHelper,
+  type FilterFn,
+  type SortingState,
+} from "@tanstack/react-table";
 import { useQueryStates, parseAsStringLiteral } from "nuqs";
 import {
   Trash2,
@@ -59,6 +63,7 @@ import {
   useBulkResumeSeries,
 } from "@/hooks/useSeries";
 import { useHistoryScroll } from "@/hooks/useHistoryPlace";
+import { nameSearch } from "@/lib/nameSearch";
 import { useToast } from "@/components/ui/toast";
 import type { Comic } from "@/types";
 
@@ -66,6 +71,15 @@ import type { Comic } from "@/types";
 const STATUS_COLUMN = "Status";
 
 const columnHelper = createColumnHelper<ComicarrTableFeatures, Comic>();
+
+const matchesSearch: FilterFn<ComicarrTableFeatures, Comic> = Object.assign(
+  (
+    row: ComicarrRow<Comic>,
+    columnId: string,
+    matches: ReturnType<typeof nameSearch>,
+  ) => matches(row.getValue(columnId)),
+  { resolveFilterValue: nameSearch },
+);
 
 const LIBRARY_VIEW_KEY = "comicarr-library-view";
 
@@ -166,15 +180,15 @@ export default function SeriesTable({
   const search = urlStore.state.globalFilter;
 
   const searchedCount = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return filteredData.length;
+    if (!search.trim()) return filteredData.length;
+    const matches = nameSearch(search);
     return filteredData.filter((comic) =>
       [
         comic.ComicName,
         comic.ComicPublisher,
         comic.Status,
         comic.ComicYear,
-      ].some((value) => value?.toString().toLowerCase().includes(query)),
+      ].some(matches),
     ).length;
   }, [filteredData, search]);
 
@@ -198,6 +212,7 @@ export default function SeriesTable({
     data: filteredData,
     columns,
     getRowId: (row) => row.ComicID,
+    globalFilterFn: matchesSearch,
     pagination,
     selection: { scope: "page" },
     store,
@@ -417,7 +432,7 @@ export default function SeriesTable({
 
       {/* Bulk action bar */}
       {!isGridView && selectedSeriesIds.length > 0 && (
-        <div className="shrink-0 mx-8 mb-2 px-3 py-1.5 rounded-md border border-border-subtle bg-surface-1 flex items-center gap-3">
+        <div className="shrink-0 mx-8 mb-2 px-3 py-1.5 rounded-md border border-border-subtle bg-surface-1 flex flex-wrap items-center gap-3">
           <span className="text-xs font-medium">
             {plural(selectedSeriesIds.length, {
               one: "# selected",
@@ -472,7 +487,7 @@ export default function SeriesTable({
       {isGridView ? (
         <div
           ref={keepScroll}
-          className="flex-1 min-h-0 overflow-auto px-8 pb-6 pt-1"
+          className="flex-1 min-h-0 overflow-auto px-8 pb-6 pt-1 sideways:min-h-56"
         >
           <SeriesGrid
             rows={pageRows}
@@ -480,7 +495,10 @@ export default function SeriesTable({
           />
         </div>
       ) : (
-        <div ref={keepScroll} className="flex-1 min-h-0 overflow-auto">
+        <div
+          ref={keepScroll}
+          className="flex-1 min-h-0 overflow-auto sideways:min-h-56"
+        >
           {/* min-width only on md+: phone list is a 3-col adaptive row, not a
               squeezed desktop table that collapses the title track (#414). */}
           <div
@@ -590,8 +608,14 @@ export default function SeriesTable({
         total={totalFiltered}
         page={effectivePage + 1}
         pageCount={pageCount}
-        onPrevPage={() => table.previousPage()}
-        onNextPage={() => table.nextPage()}
+        onPrevPage={() => {
+          keepScroll.toTop();
+          table.previousPage();
+        }}
+        onNextPage={() => {
+          keepScroll.toTop();
+          table.nextPage();
+        }}
         notes={
           selectedSeriesIds.length > 0
             ? plural(selectedSeriesIds.length, {

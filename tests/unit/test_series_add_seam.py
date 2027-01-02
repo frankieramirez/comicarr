@@ -223,7 +223,7 @@ def test_add_series_provider_failure_is_reported_as_failed(library, monkeypatch)
 
     # #1292: a failed fetch returns instead of raising and keeps the Active
     # placeholder row (so the next add retries it), and records add.failed.
-    assert result == {"status": "incomplete"}
+    assert result == {"status": "incomplete", "reported": True}
     get_comic.assert_called_once_with("999", "comic", series=True)
     row = _row(comics, comics.c.ComicID, "999")
     assert row["ComicName"] == "Fetch failed, try refreshing. (999)"
@@ -428,3 +428,177 @@ def test_queue_series_adds_and_issue_wants_feed_the_mass_add_worker(monkeypatch)
     assert add_list.get_nowait() == watch
     assert issue_watch_list.get_nowait() == "456"
     assert runtime.current().mass_add_pool is running
+
+
+@pytest.mark.parametrize(
+    ("result", "reports"),
+    [
+        ({"status": "complete"}, 0),
+        ({"status": "incomplete"}, 1),
+        (None, 1),
+        ({"status": "duplicate"}, 0),
+        # The metadata fetch failed, which was reported there.
+        ({"status": "incomplete", "reported": True}, 0),
+    ],
+)
+def test_the_mass_add_worker_reports_an_add_that_stopped_early(monkeypatch, result, reports):
+    emit = MagicMock()
+    monkeypatch.setattr(add_workers, "emit_add_activity", emit)
+    monkeypatch.setattr(add_workers.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(add_workers.comic_add, "add_comic", MagicMock(return_value=result))
+    series_queue = queue.Queue()
+    series_queue.put({"comicid": "123", "comicname": "Example", "seriesyear": "2024"})
+    series_queue.put("exit")
+
+    add_workers.run_mass_add_queue(series_queue, queue.Queue())
+
+    assert emit.call_count == reports
+    if reports:
+        assert emit.call_args.args == ("failed", "123")
+        assert emit.call_args.kwargs["comicname"] == "Example"
+
+
+@pytest.mark.parametrize("known", [False, True])
+@pytest.mark.parametrize("comic_id", ["md-" + MD_UUID, "mal-" + MAL_ID])
+def test_a_failed_manga_fetch_is_reported_once(library, monkeypatch, comic_id, known):
+    import comicarr.app.manga.mangadex as mangadex
+    import comicarr.app.manga.myanimelist as myanimelist
+
+    if known:
+        db.upsert("comics", {"ComicName": "Example", "Status": "Active"}, {"ComicID": comic_id})
+    emit = MagicMock()
+    monkeypatch.setattr(add_workers, "emit_add_activity", emit)
+    monkeypatch.setattr(manga_add, "emit_add_activity", emit)
+    monkeypatch.setattr(add_workers.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(mangadex, "get_manga_details", lambda *a, **k: None)
+    monkeypatch.setattr(myanimelist, "get_manga_details", lambda *a, **k: None)
+    series_queue = queue.Queue()
+    series_queue.put({"comicid": comic_id, "comicname": "Example", "seriesyear": None})
+    series_queue.put("exit")
+
+    add_workers.run_mass_add_queue(series_queue, queue.Queue())
+
+    emit.assert_called_once()
+
+
+def test_a_failed_metron_add_is_reported_once(library, monkeypatch):
+    emit = MagicMock()
+    monkeypatch.setattr(add_workers, "emit_add_activity", emit)
+    monkeypatch.setattr(comic_add, "emit_add_activity", emit)
+    monkeypatch.setattr(add_workers.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr("comicarr.app.metadata.metron.get_cv_id", lambda _id: "999")
+    monkeypatch.setattr(comic_add.cv, "getComic", lambda *a, **k: None)
+    monkeypatch.setattr(series_service, "ComicSort", lambda **k: None)
+    series_queue = queue.Queue()
+    series_queue.put({"comicid": "metron-7", "comicname": "Example", "seriesyear": None})
+    series_queue.put("exit")
+
+    add_workers.run_mass_add_queue(series_queue, queue.Queue())
+
+    emit.assert_called_once()
+    assert emit.call_args.args == ("failed", "999")
+
+
+@pytest.fixture
+def activity_log(library, monkeypatch):
+    monkeypatch.setattr("comicarr.app.activity.events.get_engine", lambda: library)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_an_add_is_pending_from_the_queue_until_its_end_is_reported(monkeypatch, fails):
+    add_list, pending = queue.Queue(), []
+    monkeypatch.setattr(add_workers, "_mass_add_runtime_context", lambda: None)
+    monkeypatch.setattr(runtime.current(), "add_list", add_list)
+    monkeypatch.setattr(add_workers.time, "sleep", lambda seconds: None)
+
+    def note(*args, **kwargs):
+        pending.append(add_workers.is_add_pending("999"))
+
+    def add(*args, **kwargs):
+        note()
+        if fails:
+            raise OSError("no folder")
+
+    monkeypatch.setattr(add_workers.logger, "info", note)
+    monkeypatch.setattr(add_workers, "emit_add_activity", note)
+    monkeypatch.setattr(comic_add, "add_comic", add)
+    add_list.put({"comicid": "999", "comicname": None, "seriesyear": None})
+    add_list.put("exit")
+
+    add_workers.run_mass_add_queue(add_list, queue.Queue())
+
+    assert pending == [True, True, True]
+    assert not add_workers.is_add_pending("999")
+
+
+def test_the_add_status_tells_two_tries_of_one_series_apart(activity_log, monkeypatch):
+    add_list, seen = queue.Queue(), []
+    monkeypatch.setattr(add_workers, "_mass_add_runtime_context", lambda: None)
+    monkeypatch.setattr(runtime.current(), "add_list", add_list)
+    monkeypatch.setattr(add_workers.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(series_service, "ComicSort", lambda **k: None)
+
+    def no_answer(*args, **kwargs):
+        seen.append(series_service.get_add_status("999")["status"])
+
+    monkeypatch.setattr(comic_add.cv, "getComic", no_answer)
+
+    def queue_add():
+        add_list.put({"comicid": "999", "comicname": None, "seriesyear": None})
+        return series_service.get_add_status("999")
+
+    def work():
+        add_list.put("exit")
+        add_workers.run_mass_add_queue(add_list, queue.Queue())
+        return series_service.get_add_status("999")
+
+    assert series_service.get_add_status("999") == {"status": "missing"}
+    assert queue_add() == {"status": "adding"}
+    first = work()
+    # The failure of the first try is no answer about the second.
+    assert queue_add() == {"status": "adding"}
+    second = work()
+
+    assert seen == ["adding", "adding"]
+    assert (first["status"], second["status"]) == ("failed", "failed")
+    assert first["event"]["event_id"] < second["event"]["event_id"]
+
+
+@pytest.mark.parametrize(
+    ("row_status", "events", "expected"),
+    [
+        ("Active", ["started", "succeeded"], "added"),
+        ("Active", ["failed", "succeeded"], "added"),
+        ("Active", [], "added"),
+        # A refresh of a series in the library.
+        ("Loading", ["started", "succeeded"], "added"),
+        # The server stopped during the add.
+        ("Loading", ["started"], "missing"),
+        # Deleted.
+        (None, ["started", "succeeded"], "missing"),
+    ],
+)
+def test_the_add_status_of_a_series_that_is_not_being_added(activity_log, row_status, events, expected):
+    from comicarr.app.series.add_activity import emit_add_activity
+
+    for status in events:
+        emit_add_activity(status, "123", comicname="Example")
+    if row_status:
+        db.upsert("comics", {"ComicName": "Example", "Status": row_status}, {"ComicID": "123"})
+
+    assert series_service.get_add_status("123")["status"] == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "row_status"),
+    [
+        # A restart interrupted it before the first answer.
+        ("Comic ID: 123", "Loading"),
+        # It failed so long ago that the log has forgotten.
+        ("Fetch failed, try refreshing. (123)", "Active"),
+    ],
+)
+def test_the_add_status_of_a_row_without_a_series(activity_log, name, row_status):
+    db.upsert("comics", {"ComicName": name, "Status": row_status}, {"ComicID": "123"})
+
+    assert series_service.get_add_status("123") == {"status": "missing"}

@@ -2204,6 +2204,44 @@ def test_manga_rss_grabs_and_places_a_wanted_chapter(recorded, monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "mode, title",
+    [
+        ("chapters", "Shino-chan Cant Say Her Name c003 (2011) (Digital) (Fake-Scans)"),
+        ("volumes", "Shino-chan Cant Say Her Name v01 (2011) (Digital) (Fake-Scans)"),
+    ],
+    ids=["skipped-chapter", "volume-without-a-row"],
+)
+def test_manga_rss_grabs_what_was_never_marked_wanted(recorded, monkeypatch, mode, title):
+    """The pass follows the series' monitor mode: a new chapter is Skipped and a new volume has no row of its own."""
+    from comicarr.app.core.tables import manga_volumes, rssdb
+    from comicarr.app.search.rss_feeds import mangaCheck
+    from tests.fakes.newznab import FakeNewznab
+
+    indexer = FakeNewznab().install(monkeypatch)
+    monkeypatch.setattr(runtime.current().config, "NEWZNAB", True)
+    monkeypatch.setattr(runtime.current().config, "EXTRA_NEWZNABS", [indexer.config_entry()])
+    monkeypatch.setattr(runtime.current().config, "ENABLE_RSS", True)
+    assert manga_add.add_mangadex(MD_COMIC_ID)["status"] == "complete"
+    with db.get_engine().begin() as conn:
+        conn.execute(comics.update().where(comics.c.ComicID == MD_COMIC_ID).values(MonitorMode=mode))
+        conn.execute(
+            rssdb.insert().values(
+                Title=title,
+                Link=indexer.publish("shino", title, "%s.cbz" % title),
+                Pubdate="Fri, 13 Nov 2026 10:00:00 +0000",
+                Site=indexer.name,
+                Size="4096",
+            )
+        )
+    assert pipeline.chapters_by_number(MD_COMIC_ID)["3"]["Status"] == "Skipped"
+    assert db.select_all(select(manga_volumes)) == []
+
+    mangaCheck()
+
+    assert len(recorded.sab.jobs) == 1
+
+
+@pytest.mark.parametrize(
     ("series", "title"),
     [
         ("Night Harbor", "Night.Harbor.001.2024.Digital.Zone-Empire"),
@@ -2352,6 +2390,33 @@ def test_manga_add_failure_is_narrated_in_activity(recorded, monkeypatch):
     assert "MangaDex details fetch failed" in str(event.get("reason_detail"))
     assert any(call["path"] == "/manga/%s" % manga_fake.MISSING_MANGADEX_ID for call in recorded.mangadex.calls)
     assert pipeline.chapters_by_number(missing) == {}
+
+
+@pytest.mark.parametrize("state", ["Paused", "Checking", "Propagating", "Fetching"])
+def test_a_job_that_waits_in_the_sabnzbd_queue_is_watched_to_its_end(recorded, state):
+    """Such a job is in SABnzbd's queue and not in its history, and that is not a removed job."""
+    from comicarr.app.manga import sync
+
+    with db.get_engine().begin() as conn:
+        series = {"ComicName": pipeline.RECORDED_SERIES, "Status": "Active", "ContentType": "manga"}
+        conn.execute(comics.insert().values(ComicID=MD_COMIC_ID, **series))
+    assert sync.heal_empty_ledgers() == 1
+    pipeline.want_recorded_chapter(MD_COMIC_ID, 3)
+    _response, item = pipeline.send_recorded_chapter(recorded.tmp, MD_COMIC_ID, 3)
+    [nzo_id] = recorded.sab.jobs
+
+    for _ in range(2):
+        recorded.sab.jobs[nzo_id]["state"] = state
+        assert pipeline.monitor_sab(item)["status"] == "unhandled status of: " + state
+        assert journal.read_one(pipeline.recorded_release_key(MD_COMIC_ID, 3))["stage"] == journal.SNATCHED
+        assert runtime.current().return_nzb_queue.get_nowait() is item
+    name, filename = pipeline.recorded_release(3)
+    archive = pipeline.write_download(recorded.local_complete / recorded.sab.category / name / filename)
+    recorded.sab.complete(nzo_id, str(archive))
+
+    assert pipeline.monitor_sab(item)["status"] is True
+    assert pipeline.post_process_next().status == "processed"
+    _assert_chapter_in_library(MD_COMIC_ID, 3)
 
 
 def test_a_job_that_waited_out_a_sabnzbd_pause_is_watched_to_its_end(recorded, monkeypatch):

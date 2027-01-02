@@ -296,3 +296,23 @@ def test_a_write_that_breaks_off_leaves_the_saved_week_whole(walksoftly):
         ("Known Early", "2026-10-28"),
         ("Withdrawn", "2026-10-28"),
     ]
+
+
+def test_a_week_that_began_for_the_reader_only_is_still_read_again(walksoftly, monkeypatch):
+    """The page of a reader on Sunday opens it, and the saving goes by the server's Saturday."""
+    kept_by = []
+    update_week = locg.update_week
+    monkeypatch.setattr(locg, "update_week", lambda *args: (kept_by.append(args[3]), update_week(*args)))
+    save(release("Known Early", week="42"))
+    walksoftly.answer = [release("Known Early", week="42"), release("Announced Later", week="42")]
+
+    def look():
+        return weekly_service.get_week(today=TODAY, reader_today=TODAY + datetime.timedelta(days=1))
+
+    first = look()
+    for thread in list(weekly_service._REREADS.values()):
+        thread.join(10)
+
+    assert (first["week"], first["offset"], first["refreshing"]) == ("42", 0, True)
+    assert titles(look()["rows"]) == ["Announced Later", "Known Early"]
+    assert kept_by == [(2026, 41)]

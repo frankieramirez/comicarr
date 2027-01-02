@@ -20,6 +20,7 @@
 
 import contextvars
 import datetime
+import functools
 import math
 import os
 import re
@@ -100,9 +101,9 @@ from comicarr.app.search.backlog import (
     release_pass,
     try_acquire_pass,
 )
-from comicarr.app.search.evaluation import EvaluationSession
+from comicarr.app.search.evaluation import EvaluationSession, posts_may_be_old
 from comicarr.app.search.evaluation_handoff import handoff_matches
-from comicarr.app.search.health import search_providers_available
+from comicarr.app.search.health import note_getcomics_answer, search_providers_available
 from comicarr.app.search.provider_config import provider_enabled, split_newznab_category_field
 from comicarr.app.search.queue import LATER, NEW_ISSUE
 from comicarr.app.series import service as series_service
@@ -624,6 +625,8 @@ def _search_init(
     search_modes_used = []
     names_tried = []
 
+    evaluator.old_posts_wait = functools.cache(next_release.only_usenet_failures)
+
     while srchloop <= searchcnt:
         """searchmodes:
         rss - will run through the built-cached db of entries
@@ -888,6 +891,9 @@ def _search_init(
 
                 scarios["RSS"] = "yes" if searchmode == "rss" else "no"
                 logger.fdebug("%s searchmode enabled for %s" % (searchmode.upper(), ComicName))
+                evaluator.only_usenet_left = searchmode == "api" and all(
+                    name.startswith("newznab") for name in prov_order[prov_count:]
+                )
                 prov_label = "".join(current_prov.keys()) if current_prov else None
                 if prov_label and prov_label not in providers_tried:
                     providers_tried.append(prov_label)
@@ -928,7 +934,7 @@ def _search_init(
                         if findit["status"] is True:
                             logger.fdebug("findit = found!")
                             break
-                        if findit.get("provider_failed"):
+                        if findit.get("provider_failed") and prov_label != "DDL(GetComics)":
                             # The provider could not be reached or errored. Every
                             # remaining name variant would hit the same wall, so
                             # stop here and report it once.
@@ -1504,6 +1510,11 @@ def NZB_SEARCH(
                 fline = {"comicname": findcomic, "issue": isssearch, "year": comyear}
                 b = getcomics.GC(query=fline, provider_stat=provider_stat)
                 verified_matches = b.search(is_info=is_info, evaluator=evaluator)
+                code, reason = b.failure or (None, None)
+                note_getcomics_answer(reason)
+                if reason:
+                    foundc["provider_failed"] = True
+                    progress.report_provider_failure(nzbprov, code, reason)
             elif nzbprov == "DDL(External)":
                 b = exs.MegaNZ(query="%s" % ComicName, provider_stat=provider_stat)
                 verified_matches = b.ddl_search(is_info=is_info)
@@ -1558,6 +1569,7 @@ def NZB_SEARCH(
             if nzbprov == "":
                 verified_matches = "no results"
             elif nzbprov != "experimental":
+                books_added = False
                 if provider_stat["type"] == "newznab" and prowlarr.is_search_endpoint(host_newznab):
                     host_newznab_fix = host_newznab.rstrip("/")
                     findurl = prowlarr.search_url(host_newznab_fix, comsearch, category_newznab, prowlarr.USENET)
@@ -1578,7 +1590,11 @@ def NZB_SEARCH(
                     else:
                         torznab_fix = host_torznab
                     if prowlarr.is_search_endpoint(torznab_fix):
-                        findurl = prowlarr.search_url(torznab_fix, comsearch, category_torznab, prowlarr.TORRENT)
+                        # Not for a title without a number: books could crowd the comics out of the answer.
+                        if (manga_volume_terms or manga_chapter_terms) and cmloopit in (1, 2, 3):
+                            books_added = category_torznab == prowlarr.DEFAULT_CATEGORIES
+                        asked = "%s,%s" % (category_torznab, prowlarr.BOOKS) if books_added else category_torznab
+                        findurl = prowlarr.search_url(torznab_fix, comsearch, asked, prowlarr.TORRENT)
                     else:
                         findurl = str(torznab_fix) + "?t=search&q=" + str(comsearch)
                         if category_torznab is not None:
@@ -1608,6 +1624,9 @@ def NZB_SEARCH(
                         and prowlarr_protocol is None
                     ):
                         findurl = findurl + "&maxage=" + str(runtime.current().config.USENET_RETENTION)
+                    elif provider_stat["type"] == "newznab" and prowlarr_protocol is None and posts_may_be_old(is_info):
+                        # Then the answer also says when a release was posted, not only when it was listed.
+                        findurl = findurl + "&extended=1"
 
                     pause_the_search = check_the_search_delay(manual)
 
@@ -1751,7 +1770,9 @@ def NZB_SEARCH(
 
                     if data and prowlarr_protocol is not None:
                         try:
-                            prowlarr_entries = prowlarr.entries_from_response(data, prowlarr_protocol)
+                            prowlarr_entries = prowlarr.entries_from_response(
+                                data, prowlarr_protocol, books_added=books_added
+                            )
                             if prowlarr_protocol == prowlarr.USENET:
                                 # Prowlarr's search takes no maxage, so apply
                                 # Usenet retention to its results here.
@@ -1890,9 +1911,50 @@ def _nzb_link_is_dead(answer):
         return False
 
 
+def _no_longer_wanted(is_info):
+    """Why the item of an automatic search must not be grabbed any more, or None.
+
+    Asking the indexers can take more than a minute. In that time somebody can skip the issue, pause
+    the series or grab another release. The start of the search read the same row with the same rules.
+    A pass over the feeds did not: it takes Skipped chapters and volumes without a row of a manga series,
+    and can send a second release of an issue on purpose.
+    """
+    if is_info.get("manual") or is_info.get("RSS") == "yes":
+        return None
+    smode = is_info.get("smode")
+    entity_type = {"want": "issue", "want_ann": "annual", "story_arc": "story_arc"}.get(smode)
+    item_id = is_info.get("IssueArcID") if smode == "story_arc" else is_info.get("IssueID")
+    if entity_type is None or not item_id:
+        return None
+
+    from comicarr.app.search.commands import evaluate_search_candidate
+    from comicarr.app.series import queries as series_queries
+
+    candidate = series_queries.get_search_candidate_state(item_id, entity_type=entity_type)
+    if candidate is None:
+        volume = _manga_volume_source(item_id) if smode == "want" else None
+        if volume is None:
+            return "deleted"
+        return "volume is not wanted" if volume["Status"] or volume["SeriesStatus"] == "Paused" else None
+    # Its dates passed at the start.
+    today = datetime.date.today()
+    return evaluate_search_candidate(candidate, release_date=today, digital_date=None, issue_date=None)["reason"]
+
+
 def verification(verified_matches, is_info):
     if verified_matches != "no results":
         verified_matches = handoff_matches(verified_matches)
+    if verified_matches != "no results" and any(
+        verified["downloadit"] and not verified.get("manual_grab") for verified in verified_matches
+    ):
+        reason = _no_longer_wanted(is_info)
+        if reason:
+            logger.info(
+                "%s #%s changed while it was searched for (%s), so nothing is sent"
+                % (is_info["ComicName"], is_info["IssueNumber"], reason)
+            )
+            is_info["foundc"]["status"] = False
+            return is_info
     verified_index = 0
     dead_links = 0
     if verified_matches != "no results":
@@ -2782,6 +2844,7 @@ def searchforissue(
                         results = comicarr.app.search.rss_feeds.nzbdbsearch(
                             None, None, rsslist=rss_queue, provider_list=provider_list
                         )
+                    sent = set()
                     for x in results["entries"]:
                         logger.info(_rss_result_log_summary(x))
                         try:
@@ -2940,9 +3003,17 @@ def searchforissue(
 
                             verified_matches = evaluator.evaluate(entries, is_info).selected
                             logger.fdebug("verified_matches_returned: %s" % (verified_matches,))
-                            if len(verified_matches) > 0:
+                            in_a_pack = any(match.verdict["match_kind"] == "pack" for match in verified_matches)
+                            if verified_matches and issueid in sent and not in_a_pack:
+                                logger.info("This run already sent a release of this issue, so this one is skipped")
+                            elif len(verified_matches) > 0:
                                 response = verification(verified_matches, is_info)
                                 logger.fdebug("response: %s" % (response,))
+                                # One in another language does not count. Nor does a direct download: when a
+                                # Usenet download fails, another release is searched for at once, but not for those.
+                                if foundc["status"] is True and not in_a_pack and "DDL" not in nzbprov:
+                                    if evaluator.without_unshared(verified_matches, is_info):
+                                        sent.add(issueid)
 
                         except Exception as err:
                             exc_type, exc_value, exc_tb = sys.exc_info()
@@ -3642,7 +3713,7 @@ def searcher(
 
         logger.fdebug("Status code returned: %s" % r.status_code)
         if r.status_code == 429:
-            minutes = math.ceil(download_limits.resting(down_url) / 60)
+            minutes = math.ceil(download_limits.resting(down_url, r) / 60)
             logger.warn(
                 "[%s] The indexer refuses the download of %s: its download limit is reached. Not asking it for a"
                 " download for %s minutes." % (tmpprov, nzbname, minutes)
@@ -4014,7 +4085,7 @@ def searcher(
                         logger.warn("error: %s" % e)
 
         if runtime.current().use_watchdir is True:
-            if runtime.current().config.TORRENT_LOCAL is True:
+            if rsscheck.has_local_watch_folder(runtime.current().config):
                 sent_to = "has sent it to your local Watch folder"
             else:
                 sent_to = "has sent it to your seedbox Watch folder"

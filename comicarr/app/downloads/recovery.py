@@ -958,7 +958,9 @@ def _resolve_row(snapshot_row, probes=None, classify=None):
         return "gone-failed"
 
     if verdict == recovery_classify.UNKNOWN:
-        if done_without_placement:
+        if done_without_placement and not (
+            details.get("raw_state") == "unreachable" and recovery_classify.waits_for_its_client(row)
+        ):
             record(
                 ManualReview(
                     release_key=rkey,

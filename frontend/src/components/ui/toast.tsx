@@ -41,8 +41,14 @@ export function ToastProvider({ children }: ToastProviderProps) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  // One object for good: a toast renders itself, not every page that can send one.
+  const value = React.useMemo(
+    () => ({ addToast, removeToast }),
+    [addToast, removeToast],
+  );
+
   return (
-    <ToastContext.Provider value={{ addToast, removeToast }}>
+    <ToastContext.Provider value={value}>
       {children}
       <div className="fixed bottom-4 end-4 z-50 flex flex-col gap-2 max-w-md">
         {/* Persistent polite live region without role="status": page

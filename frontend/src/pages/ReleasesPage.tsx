@@ -1,7 +1,7 @@
 import { ph, t } from "@lingui/core/macro";
 import { cn } from "@/lib/utils";
 import { errorText } from "@/lib/api";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import { useUpcoming } from "@/hooks/useQueue";
@@ -64,6 +64,10 @@ export default function ReleasesPage() {
   const selectedWeek = readWeek(searchParams);
   const { data: week } = useWeeklyPullList(selectedWeek);
   const mine = useUpcoming(true, selectedWeek);
+  const mineRows = useMemo(
+    () => withLibraryManga(week, mine.data ?? []),
+    [week, mine.data],
+  );
   const weeklyRefresh = useWeeklyRefresh();
   const queryClient = useQueryClient();
   const [refreshRequested, setRefreshRequested] = useState(false);
@@ -177,7 +181,7 @@ export default function ReleasesPage() {
   };
 
   return (
-    <PageShell scroll="own">
+    <PageShell scroll="list">
       <PageHeader
         title={t`Releases`}
         meta={
@@ -251,7 +255,7 @@ export default function ReleasesPage() {
           <MyReleasesView
             modeBar={modeBar}
             format={libraryFormat(format)}
-            issues={withLibraryManga(week, mine.data ?? [])}
+            issues={mineRows}
             isLoading={mine.isLoading}
             isFetching={mine.isFetching}
             error={mine.data ? null : mine.error}

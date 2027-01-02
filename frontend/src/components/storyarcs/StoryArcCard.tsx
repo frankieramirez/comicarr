@@ -19,7 +19,7 @@ export default function StoryArcCard({ arc }: StoryArcCardProps) {
   return (
     <Link
       to={`/story-arcs/${arc.StoryArcID}`}
-      className="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-4 border-b border-border-subtle px-2 py-2.5 transition-colors hover:bg-surface-1 md:grid-cols-[100px_minmax(0,1fr)_220px_140px]"
+      className="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-4 border-b border-border-subtle px-2 py-2.5 transition-colors hover:bg-surface-1 md:grid-cols-[100px_minmax(0,1fr)_140px] @[44rem]:grid-cols-[100px_minmax(0,1fr)_220px_140px]"
     >
       <div className="h-[52px] w-[100px] overflow-hidden rounded-md bg-surface-2">
         {image ? (
@@ -45,7 +45,8 @@ export default function StoryArcCard({ arc }: StoryArcCardProps) {
         )}
       </div>
 
-      <div className="hidden items-center gap-3 md:flex">
+      {/* The bar leaves first: beside the menu a tablet has no room for it. */}
+      <div className="hidden items-center gap-3 @[44rem]:flex">
         <div className="h-1 flex-1 overflow-hidden rounded-full bg-surface-3">
           <div
             className="h-full rounded-full bg-status-downloaded"

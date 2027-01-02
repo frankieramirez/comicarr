@@ -7,9 +7,11 @@ interface PageShellProps {
   /**
    * Who scrolls. `body` wraps the children in one scroller under the header.
    * `own` places them straight in the flex column, for a page whose table or
-   * panes scroll inside themselves.
+   * panes scroll inside themselves. `list` is `own` for a list under a header
+   * and filters that fill a phone held sideways. There the list keeps the
+   * height of its `sideways:min-h-56`, and the page scrolls down to it.
    */
-  scroll?: "body" | "own";
+  scroll?: "body" | "own" | "list";
   className?: string;
 }
 
@@ -28,6 +30,7 @@ export default function PageShell({
       data-testid="page-shell"
       className={cn(
         "page-transition flex h-full min-h-0 min-w-0 flex-col",
+        scroll === "list" && "sideways:overflow-y-auto",
         className,
       )}
     >
@@ -36,7 +39,7 @@ export default function PageShell({
           {header}
         </div>
       ) : null}
-      {scroll === "own" ? (
+      {scroll !== "body" ? (
         children
       ) : (
         <div

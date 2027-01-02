@@ -15,6 +15,8 @@ slow or broken source blank the whole page, which is the failure mode
 ``docs/architecture/dashboard-spec.md`` §5 exists to prevent.
 """
 
+import datetime
+
 from fastapi import APIRouter, Depends
 
 from comicarr.app.core.security import require_session
@@ -39,11 +41,11 @@ def get_activity():
 
 
 @router.get("/upcoming", dependencies=[Depends(require_session)])
-def get_upcoming():
-    """Return this week's releases for series in the library."""
+def get_upcoming(today: datetime.date | None = None):
+    """Return this week's releases for series in the library; ``today`` is the reader's own date."""
     from comicarr.app.dashboard import service
 
-    return service.get_upcoming_panel()
+    return service.get_upcoming_panel(today)
 
 
 @router.get("/scan-targets", dependencies=[Depends(require_session)])

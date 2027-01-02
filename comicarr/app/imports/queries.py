@@ -12,7 +12,7 @@
 import os
 from collections.abc import Sequence
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import case, func, or_, select, update
 
 from comicarr.app.core import db
 from comicarr.app.core.tables import importresults as t_importresults
@@ -85,6 +85,25 @@ def get_issue_id(series_id: str, issue_number: str | None) -> str | None:
         .limit(1)
     )
     return row["IssueID"] if row else None
+
+
+def issue_years(series_id: str, issue_number: str | None) -> set[str] | None:
+    """The years of an issue's cover and release. Empty when there is no such issue, None when it has no date."""
+    number = str(issue_number or "").strip()
+    if not number:
+        return set()
+    # The import folder asks this for every waiting file at every scan, so it is one read. A chapter comes first, as above.
+    is_chapter = t_issues.c.ChapterNumber == number
+    row = db.select_one(
+        select(t_issues.c.IssueDate, t_issues.c.ReleaseDate)
+        .where(t_issues.c.ComicID == series_id, or_(is_chapter, t_issues.c.Issue_Number == number))
+        .order_by(case((is_chapter, 0), else_=1))
+        .limit(1)
+    )
+    if row is None:
+        return set()
+    dates = [str(value or "")[:4] for value in row.values()]
+    return {year for year in dates if year.isdigit() and year != "0000"} or None
 
 
 def get_new_series_issue_id(series_id: str, issue_number: str | None) -> str | None:

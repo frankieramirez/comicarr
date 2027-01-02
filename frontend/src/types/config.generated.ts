@@ -172,6 +172,7 @@ export interface ReadableConfig {
   metron_password_set?: boolean;
   nzb_downloader_label?: string;
   nzbget_password_set?: boolean;
+  pixeldrain_api_key_set?: boolean;
   prowl_keys_set?: boolean;
   prowlarr_apikey_set?: boolean;
   qbittorrent_password_set?: boolean;
@@ -328,6 +329,7 @@ export interface WritableConfig {
   enable_torrent_search?: boolean;
   enable_ddl?: boolean;
   ddl_priority_order?: string;
+  pixeldrain_api_key?: string;
   local_watchdir?: string;
   transmission_host?: string;
   transmission_username?: string;

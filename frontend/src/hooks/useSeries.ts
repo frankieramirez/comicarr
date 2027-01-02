@@ -1,4 +1,5 @@
 import {
+  useIsMutating,
   useQuery,
   useMutation,
   useMutationState,
@@ -13,6 +14,7 @@ import {
   errorText,
   isUnreachableError,
 } from "@/lib/api";
+import { forgetSeriesAdds, getLastAttempt } from "@/lib/seriesAdds";
 import type { BulkIssueResult } from "@/hooks/useQueue";
 import type {
   Comic,
@@ -430,12 +432,22 @@ export function useDeleteSeries(): UseMutationResult<unknown, Error, string> {
   return useMutation({
     mutationFn: (comicId: string) =>
       apiRequest("DELETE", `/api/series/${comicId}`),
-    onSuccess: () => invalidateSeriesLists(queryClient),
+    onMutate: getLastAttempt,
+    onSuccess: (_, comicId, lastAttempt) => {
+      forgetSeriesAdds([comicId], lastAttempt);
+      invalidateSeriesLists(queryClient);
+    },
   });
 }
 
+interface BulkDeleteResult {
+  deleted: number;
+  total: number;
+  results: { id: string; success: boolean }[];
+}
+
 export function useBulkDeleteSeries(): UseMutationResult<
-  { deleted: number; total: number },
+  BulkDeleteResult,
   Error,
   string[]
 > {
@@ -443,8 +455,15 @@ export function useBulkDeleteSeries(): UseMutationResult<
 
   return useMutation({
     mutationFn: (ids: string[]) =>
-      apiRequest("POST", "/api/series/bulk-delete", { ids }),
-    onSuccess: () => invalidateSeriesLists(queryClient),
+      apiRequest<BulkDeleteResult>("POST", "/api/series/bulk-delete", { ids }),
+    onMutate: getLastAttempt,
+    onSuccess: ({ results }, _, lastAttempt) => {
+      forgetSeriesAdds(
+        results.filter((r) => r.success).map((r) => r.id),
+        lastAttempt,
+      );
+      invalidateSeriesLists(queryClient);
+    },
   });
 }
 
@@ -476,6 +495,8 @@ export function useBulkResumeSeries(): UseMutationResult<
   });
 }
 
+const QUEUE_ISSUE = ["queue-issue"];
+
 /**
  * Queue an issue (mark as wanted)
  */
@@ -483,6 +504,7 @@ export function useQueueIssue(): UseMutationResult<unknown, Error, string> {
   const queryClient = useQueryClient();
 
   return useMutation({
+    mutationKey: QUEUE_ISSUE,
     mutationFn: (issueId: string) =>
       apiRequest("PUT", `/api/series/issues/${issueId}/queue`),
     onError: (error) => void rereadAfterLostAnswer(queryClient, error),
@@ -496,12 +518,25 @@ export function useQueueIssue(): UseMutationResult<unknown, Error, string> {
 }
 
 /**
+ * True while Want or Skip is being saved for this one issue.
+ */
+export function useIsIssueSaving(issueId: string): boolean {
+  return (
+    useIsMutating({
+      mutationKey: QUEUE_ISSUE,
+      predicate: ({ state }) => state.variables === issueId,
+    }) > 0
+  );
+}
+
+/**
  * Unqueue an issue (mark as skipped)
  */
 export function useUnqueueIssue(): UseMutationResult<unknown, Error, string> {
   const queryClient = useQueryClient();
 
   return useMutation({
+    mutationKey: QUEUE_ISSUE,
     mutationFn: (issueId: string) =>
       apiRequest("PUT", `/api/series/issues/${issueId}/unqueue`),
     onError: (error) => void rereadAfterLostAnswer(queryClient, error),
