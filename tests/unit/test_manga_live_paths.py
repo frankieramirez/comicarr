@@ -393,6 +393,28 @@ def test_filechecker_reads_only_a_short_fraction_into_the_volume(monkeypatch, na
     assert (parsed["series_name"], parsed["series_volume"], parsed["issue_number"]) == ("Kanojo", volume, number)
 
 
+@pytest.mark.parametrize(
+    "name, chapter",
+    [
+        ("Kanojo.c048.2026.Digital.1r0n", "048"),
+        ("Kanojo.Ch.048.2026.WEB", "048"),
+        ("Kanojo.Chapter.48.2026.Digital", "48"),
+        ("Kanojo.v05.c048.2026.Digital", "048"),
+        ("Kanojo.c048.5.2026.Digital", "048.5"),
+        ("Kanojo c048.5 (2026) (Digital)", "048.5"),
+        ("Kanojo c048.25 (2026)", "048.25"),
+        ("Kanojo c048 (2026) (Digital)", "048"),
+        ("Kanojo c048", "048"),
+    ],
+)
+def test_filechecker_reads_only_a_short_fraction_into_the_chapter(monkeypatch, name, chapter):
+    """ "048.2026" was downloaded and then filed nowhere, because no series has such a chapter."""
+    config = SimpleNamespace(IGNORE_SEARCH_WORDS=[], ANNUALS_ON=False, READ2FILENAME=False, ENABLE_TORRENTS=False)
+    monkeypatch.setattr(runtime.current(), "config", config)
+    parsed = FileChecker(file=name + ".cbz").listFiles()
+    assert parsed["issue_number"] == chapter
+
+
 def test_search_init_wires_volume_queries_instead_of_alternatesearch():
     """The wiring the two findings above depend on, asserted at the seam.
 

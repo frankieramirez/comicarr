@@ -468,6 +468,9 @@ def _reason(title, name, number, year, series_year, version):
         # The parser also reads what stands before a dash as another name.
         "Scarlet Witch - 008 (2025)",
         "Scarlet Witch - #8 (2025)",
+        "Scarlet Witch 08 (of 10) (2025) (Digital)",
+        "Scarlet.Witch.08.of.10.2025.Digital",
+        "Scarlet_Witch_008_of_010_2025_Digital",
     ],
 )
 def test_common_release_name_shapes_match_the_plain_form(title):
@@ -498,6 +501,9 @@ def test_html_entity_in_a_release_name_is_decoded(title):
         ("059 - Scarlet Witch 009 (2025)", "Scarlet Witch", "rejected.issue_mismatch"),
         ("Scarlet Witch 009.NOW (2025)", "Scarlet Witch", "rejected.issue_mismatch"),
         ("Scarlet Witch 008 [1999]", "Scarlet Witch", "rejected.year_mismatch"),
+        ("Scarlet.Witch.09.of.10.2025.Digital", "Scarlet Witch", "rejected.issue_mismatch"),
+        ("Scarlet.Witch.08.of.10.1999.Digital", "Scarlet Witch", "rejected.year_mismatch"),
+        ("Scarlet.Witch.Vision.08.of.10.2025.Digital", "Scarlet Witch", "rejected.series_mismatch"),
         ("Scarlet Witch - 009 (2025)", "Scarlet Witch", "rejected.issue_mismatch"),
         ("Scarlet Witch - 008 (1999)", "Scarlet Witch", "rejected.year_mismatch"),
         ("Scarlet Witch - Annual 008 (2025)", "Scarlet Witch", "rejected.alternate_series"),
