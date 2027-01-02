@@ -388,41 +388,51 @@ def test_comic_feed_pages_with_next_and_previous_links(opds):
     assert _links(second, "previous") == ["/opds/comics/2914"]
 
 
-def test_storyarc_feed_batches_downloads_and_preserves_paging(opds):
-    def issue(arc, cv_id, name, date, status="Downloaded"):
-        return {"StoryArcID": arc, "CV_ArcID": cv_id, "StoryArc": name, "IssueDate": date, "Status": status}
+def test_the_arc_folder_lists_every_arc_with_a_file_and_the_count_its_own_feed_has(opds, tmp_path):
+    def row(arc, name, issue_id, date, **values):
+        # A new arc's rows have no status and no file. Only a new arc's StoryArcID is its ComicVine ID.
+        row = {"StoryArcID": arc, "CV_ArcID": "cv-" + name, "StoryArc": name, "IssueID": issue_id, "IssueDate": date}
+        return {**row, "Status": None, "Location": None, "Manual": None, **values}
 
+    _cbz(tmp_path / "comics" / "Star Wars (1977)" / "Annual 1.cbz")
+    _cbz(tmp_path / "copy.cbz")
     engine = db.get_engine()
     with engine.begin() as conn:
+        conn.execute(annuals.insert(), {"IssueID": "a1", "ComicID": "2914", "Location": "Annual 1.cbz"})
+        conn.execute(issues.insert(), {"IssueID": "wanted", "ComicID": "2914", "Status": "Wanted"})
         conn.execute(
             storyarcs.insert(),
             [
-                issue("b", "b", "Tie", "2025-07-01"),
-                issue("a", "a", "Old name", "2025-05-01"),
-                issue("a", "b", "Tie", "2025-02-01"),
-                issue("a", "a", "Other", "2026-01-01", "Wanted"),
-                issue("missing", "other", "No matching catalog ID", "2025-02-01"),
-                issue("c", "c", "Wrong case", "2025-01-01", "downloaded"),
-                issue(None, None, "Legacy", "2025-03-01"),
+                row("b", "Tie", "i1", "1977-01-01"),
+                row("a", "Tie", "i2", "1977-02-01", Status="Wanted"),
+                row("a", "Tie", "a1", "1977-05-01", Status="Skipped"),
+                row("a", "Tie", "wanted", "1999-01-01", Status="Wanted"),
+                row("a", "Tie", "i3", "1977-03-01", Manual="deleted"),
+                row("AI_1", "Made by AI", "i3", None, CV_ArcID=None, Manual="ai", Status="Downloaded"),
+                row("AI_1", "Made by AI", "", None, CV_ArcID=None, Manual="ai", Status="Added"),
+                row("C1", "Copied arc", "elsewhere", "2020-01-01", Location=str(tmp_path / "copy.cbz")),
+                row("none", "Nothing yet", "wanted", "1999-01-01"),
+                row("gone", "Taken out", "i1", "1977-01-01", Manual="deleted"),
             ],
         )
 
     with count_statements(engine) as sql:
         _, first = _feed(opds, "/opds/storyarcs")
-    assert sql.count <= 2
+    assert sql.count == 1
     assert _links(first, "next") == ["/opds/storyarcs?index=2"]
     _, second = _feed(opds, _links(first, "next")[0])
     assert _links(second, "previous") == ["/opds/storyarcs"]
     assert _links(second, "next") == []
-    assert [
-        (entry.findtext(ATOM + "id"), entry.findtext(ATOM + "title"), entry.findtext(ATOM + "updated"))
-        for feed in (first, second)
-        for entry in feed.findall(ATOM + "entry")
-    ] == [
-        ("storyarc:None", "Legacy (1)", "2025-03-01"),
-        ("storyarc:a", "Tie (2)", "2025-05-01"),
-        ("storyarc:b", "Tie (1)", "2025-07-01"),
+    listed = [entry for feed in (first, second) for entry in feed.findall(ATOM + "entry")]
+    assert [tuple(entry.findtext(ATOM + name) for name in ("id", "title", "updated")) for entry in listed] == [
+        ("storyarc:C1", "Copied arc (1)", "2020-01-01"),
+        ("storyarc:AI_1", "Made by AI (1)", "0000-00-00"),
+        ("storyarc:a", "Tie (2)", "1977-05-01"),
+        ("storyarc:b", "Tie (1)", "1977-01-01"),
     ]
+    for entry in listed:
+        _, arc = _feed(opds, entry.find(ATOM + "link").get("href"))
+        assert "(%d)" % len(arc.findall(ATOM + "entry")) in entry.findtext(ATOM + "title")
 
 
 def test_all_titles_paging_links_resolve(opds, monkeypatch):
