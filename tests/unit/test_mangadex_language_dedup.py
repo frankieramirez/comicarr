@@ -123,3 +123,43 @@ def test_chapters_from_latin_america_only_fill_the_gaps(monkeypatch):
     found = mangadex.get_all_chapters(MANGA_ID, include_unavailable=False)
 
     assert {chapter["chapter"]: chapter["language"] for chapter in found} == {"1": "es", "2": "en", "3": "es-la"}
+
+
+def test_chapters_request_includes_unavailable_when_enabled(monkeypatch):
+    monkeypatch.setattr(
+        runtime.current(),
+        "config",
+        SimpleNamespace(MANGADEX_LANGUAGES="en", MANGADEX_INCLUDE_UNAVAILABLE=False),
+    )
+    assert "includeUnavailable" not in mangadex.chapters_request(MANGA_ID)[1]
+
+    monkeypatch.setattr(
+        runtime.current(),
+        "config",
+        SimpleNamespace(MANGADEX_LANGUAGES="en", MANGADEX_INCLUDE_UNAVAILABLE=True),
+    )
+    assert mangadex.chapters_request(MANGA_ID)[1]["includeUnavailable"] == "1"
+
+
+def test_dedup_prefers_available_entry_within_same_language(monkeypatch):
+    monkeypatch.setattr(
+        runtime.current(),
+        "config",
+        SimpleNamespace(MANGADEX_LANGUAGES="en,de", MANGADEX_INCLUDE_UNAVAILABLE=True),
+    )
+    listed = [
+        {**_chapter("1", "en", "Unavailable EN"), "is_unavailable": True},
+        {**_chapter("1", "en", "Available EN"), "is_unavailable": False},
+        {**_chapter("2", "en", "Unavailable EN 2"), "is_unavailable": True},
+        {**_chapter("2", "de", "Available DE 2"), "is_unavailable": False},
+        {**_chapter("3", "en", "Only Unavailable EN 3"), "is_unavailable": True},
+    ]
+    monkeypatch.setattr(mangadex, "get_manga_chapters", lambda *args, **kwargs: {"chapters": listed, "pagination": {}})
+    mangadex.clear_cache()
+
+    found = {ch["chapter"]: ch for ch in mangadex.get_all_chapters(MANGA_ID, include_unavailable=False)}
+
+    assert found["1"]["title"] == "Available EN"
+    assert found["2"]["language"] == "en"
+    assert found["2"]["title"] == "Unavailable EN 2"
+    assert found["3"]["title"] == "Only Unavailable EN 3"

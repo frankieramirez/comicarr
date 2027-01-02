@@ -1472,6 +1472,10 @@ def mangadexNewChapterCheck():
             logger.fdebug("[MANGA-RSS] No chapters returned from MangaDex for %s" % comic_name)
             continue
 
+        latest_known_chapter = max(
+            (mangadex.whole_chapter_number(ch) for ch in existing_chapter_nums),
+            default=0,
+        )
         new_count = 0
         for ch in mdx_chapters:
             ch_num = ch.get("chapter")
@@ -1490,6 +1494,10 @@ def mangadexNewChapterCheck():
 
             publish_at = ch.get("publish_at") or ch.get("created_at") or ""
             issue_date = publish_at[:10] if len(publish_at) >= 10 else "0000-00-00"
+            if ch.get("is_unavailable") and mangadex.whole_chapter_number(ch_num) <= latest_known_chapter:
+                status = "Wanted" if runtime.current().config.AUTOWANT_ALL else "Skipped"
+            else:
+                status = "Wanted"
 
             try:
                 db.upsert(
@@ -1499,7 +1507,7 @@ def mangadexNewChapterCheck():
                         "IssueName": ch_title,
                         "Issue_Number": str(ch_num),
                         "DateAdded": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                        "Status": "Wanted",
+                        "Status": status,
                         "ComicID": comic_id,
                         "IssueDate": issue_date,
                         "ReleaseDate": issue_date,
@@ -1510,7 +1518,7 @@ def mangadexNewChapterCheck():
                     {"IssueID": issue_id},
                 )
                 new_count += 1
-                logger.fdebug("[MANGA-RSS] Added wanted chapter %s for %s" % (ch_num, comic_name))
+                logger.fdebug("[MANGA-RSS] Added %s chapter %s for %s" % (status.lower(), ch_num, comic_name))
             except Exception as e:
                 logger.error("[MANGA-RSS] Error inserting chapter %s for %s: %s" % (ch_num, comic_name, e))
 
