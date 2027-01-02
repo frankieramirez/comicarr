@@ -105,7 +105,7 @@ from comicarr.app.search.evaluation import EvaluationSession, posts_may_be_old
 from comicarr.app.search.evaluation_handoff import handoff_matches
 from comicarr.app.search.health import note_getcomics_answer, search_providers_available
 from comicarr.app.search.provider_config import provider_enabled, split_newznab_category_field
-from comicarr.app.search.queue import LATER, NEW_ISSUE
+from comicarr.app.search.queue import LATER, NEW_ISSUE, GaveWay, pause_before_request
 from comicarr.app.series import service as series_service
 
 _indexer_cooldowns = {}
@@ -434,6 +434,11 @@ def search_init(*args, **kwargs):
             result[0].get("rate_limited") or result[0].get("providers_blocked")
         )
         return result
+    except GaveWay:
+        # It starts again later. What it saw so far is not the whole answer.
+        evaluator.take_observed()
+        not_searched = True
+        raise
     finally:
         _record_search_history(args, kwargs, evaluator, not_searched)
 
@@ -4562,7 +4567,7 @@ def _honour_search_delay(nzbprov, pause_the_search, lastrun, *, review=False):
         "[PROVIDER-SEARCH-DELAY][%s] Waiting %s seconds before we search again..."
         % (nzbprov, (pause_the_search - int(diff)))
     )
-    pacing.wait(pause_the_search - int(diff))
+    pause_before_request(pause_the_search - int(diff))
 
 
 def search_the_matrix(scarios):

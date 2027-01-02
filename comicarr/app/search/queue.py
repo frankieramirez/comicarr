@@ -14,8 +14,12 @@ from __future__ import annotations
 import queue
 from collections import OrderedDict, deque
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from itertools import chain
 from typing import Any
+
+from comicarr.app.core import pacing
 
 INTERACTIVE = "interactive"
 NEW_ISSUE = "new_issue"
@@ -23,6 +27,38 @@ ROUTINE = "routine"
 RECOVERY = "recovery"
 LATER = "later"
 CONTROL = "control"
+
+_SOMEONE_WAITS: ContextVar[Callable[[], bool] | None] = ContextVar("someone_waits", default=None)
+
+
+class GaveWay(BaseException):
+    """An automatic search stopped between two requests, for a search that a person asked for.
+
+    It is not an ``Exception``, so nothing on the way out takes it for a failed search.
+    """
+
+
+@contextmanager
+def giving_way(someone_waits: Callable[[], bool] | None) -> Iterator[None]:
+    """Let the search inside stop in its next pause once *someone_waits* says so."""
+    token = _SOMEONE_WAITS.set(someone_waits)
+    try:
+        yield
+    finally:
+        _SOMEONE_WAITS.reset(token)
+
+
+def pause_before_request(seconds: float) -> None:
+    """Wait as an indexer asks for, or raise ``GaveWay``. Nothing is half done here."""
+    someone_waits = _SOMEONE_WAITS.get()
+    if someone_waits is None:
+        pacing.wait(seconds)
+        return
+    while seconds > 0:
+        if someone_waits():
+            raise GaveWay
+        pacing.wait(min(1, seconds))
+        seconds -= 1
 
 
 class _RunTurns:
@@ -46,6 +82,11 @@ class _RunTurns:
 
     def append(self, item: Any) -> None:
         self._runs.setdefault(item.get("run_id"), deque()).append(item)
+
+    def appendleft(self, item: Any) -> None:
+        run_id = item.get("run_id")
+        self._runs.setdefault(run_id, deque()).appendleft(item)
+        self._runs.move_to_end(run_id, last=False)
 
     def popleft(self) -> Any:
         run_id, items = next(iter(self._runs.items()))
@@ -106,6 +147,13 @@ class FairSearchQueue(queue.Queue):
     def _put(self, item: Any) -> None:
         self.queue[self._priority(item)].append(item)
 
+    def put_back(self, item: Any) -> None:
+        """Queue a search that gave way ahead of the others of its kind, so it does not lose its turn."""
+        with self.mutex:
+            self.queue[self._priority(item)].appendleft(item)
+            self.unfinished_tasks += 1
+            self.not_empty.notify()
+
     def _get(self) -> Any:
         if self.queue[CONTROL]:
             return self.queue[CONTROL].popleft()
@@ -135,6 +183,11 @@ class FairSearchQueue(queue.Queue):
             if self.queue[CONTROL]:
                 return self.queue[CONTROL].popleft()
             return self.queue[INTERACTIVE].pop_first(lambda item: item.get("skips_hold"))
+
+    def someone_waits(self, besides: str | None = None) -> bool:
+        """Whether a search that a person started for one issue is in the queue. One for *besides* does not count."""
+        with self.mutex:
+            return any(item.get("skips_hold") and item["issueid"] != besides for item in self.queue[INTERACTIVE])
 
     def waiting(self) -> set:
         """``(run_id, entity_type, issue id)`` of every search no worker has taken yet."""
