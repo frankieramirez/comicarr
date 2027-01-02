@@ -572,32 +572,41 @@ def _series_of_file(group_name, filepath, matcher):
         return None
     folders = os.path.dirname(filepath).split(os.sep)
     folders = folders[folders.index(group_name) :] if group_name in folders else folders
-    years = named | {_series_year(series)}
-    return series if all(_folder_allows(folder, title, years) for folder in folders) else None
+    return series if all(_folder_allows(folder, title, _series_year(series), named) for folder in folders) else None
 
 
-def _folder_allows(folder, title, years):
-    """Whether files of this title and of these years (of the series and of the issue) can be in a folder of this name.
+# A folder for what nobody wants filed, such as the recycle bin of a share, or for another language.
+_SET_ASIDE = re.compile(
+    r"(?<![^\W_])(?:recycle\w*|trash|deleted?|duplicates?|backups?|incomplete|corrupt\w*|damaged|broken"
+    r"|rejected|failed|previews?|samples?|manga|german|deutsch|french|fran\u00e7ais|spanish|espa\u00f1ol|italian\w*"
+    r"|portugu\w*|dutch|polish|russian)(?![^\W_])",
+    re.I,
+)
+_FOLDER_YEARS = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)(?:\s*[-\u2013]\s*((?:19|20)\d{2})(?!\d))?")
 
-    Not in one for books or annuals, one with another year, or one with the
-    title and another word: "Batman Beyond" is not "Batman".
+
+def _folder_allows(folder, title, started, named):
+    """Whether files of this title, of a series from ``started`` and with the years ``named``, can be in this folder.
+
+    Not in one that is set aside, one for books or annuals, or one with the
+    title and another word: "Batman Beyond" is not "Batman". Nor in one for
+    another run: the year in "Wolverine (2013)" is when that run started, as a
+    file there can be from 2014, like one of Wolverine (2014).
     """
-    plain = re.sub(r"[()\[\]_]", " ", folder)
-    if _BOOK.search("(" + plain) or re.search(r"\bmanga\b", plain, re.I):
+    rest = manga_parser.outside_series_name(folder, title)
+    if folder[:1] in ".#@$" or _SET_ASIDE.search(rest) or _BOOK.search("(" + re.sub(r"[()\[\]_]", " ", folder)):
         return False
-    for first, last in re.findall(r"[(\[][^)\]]*?((?:19|20)\d{2})(?:\s*[-\u2013]\s*((?:19|20)\d{2}))?\b", folder):
-        if not any(first <= year <= (last or first) for year in years):
-            return False
-    for year in re.findall(r"\bv((?:19|20)\d{2})\b", folder, re.I):
-        if year not in years:
-            return False
-    title = r"(?<!\w)%s(?!\w)" % re.escape(normalize_title(title))
-    bare = re.sub(r"[(\[][^)\]]*[)\]]", " ", folder.replace("_", " "))
-    for words in (normalize_title(bare), normalize_title(bare.replace(".", " "))):
-        rest = re.sub(title, " ", words, count=1)
-        if rest != words and re.search(r"[^\W\d]{2}", re.sub(r"\bv(?:ol(?:ume)?)?\s*\d+\b", " ", rest)):
-            return False
-    return True
+    if rest == folder:
+        spans = _FOLDER_YEARS.findall(" ".join(re.findall(r"[(\[][^)\]]*|\bv\d{4}\b", folder, re.I)))
+        return all(any(first <= year <= (last or first) for year in {started, *named}) for first, last in spans)
+    spans = _FOLDER_YEARS.findall(rest)
+    rest = re.sub(r"(?<![^\W_])v(?:ol(?:ume)?)?[\s._]*\d+", " ", _FOLDER_YEARS.sub(" ", rest), flags=re.I)
+    rest = re.sub(r"[(\[][^)\]]*[)\]]", " ", rest)
+    if re.search(r"[^\W\d_]{2}", rest):
+        return False
+    if re.search(r"\d", rest):  # One issue or a pack, which can have the year of its issues.
+        return all(any(first <= year <= (last or first) for year in {started, *named}) for first, last in spans)
+    return all(first == started for first, _last in spans)
 
 
 def score_series(match_name, years, series):

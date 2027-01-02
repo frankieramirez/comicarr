@@ -1161,6 +1161,9 @@ class TestFoldersThatAreNotASeries:
             "Batman 041-052 (2018) (Digital)",
             "Batman (2016-2019)",
             "Batman v2016",
+            "DC Comics/Batman 2016",
+            "DC Comics/Batman (2016-Present)",
+            "DC Comics/Batman Vol. 3 (2016)",
         ],
     )
     def test_a_file_is_imported_by_its_own_name(self, importinbox, folder):
@@ -1195,10 +1198,41 @@ class TestFoldersThatAreNotASeries:
             "DC Comics/Trades",
             "DC Comics (TPB)",
             "Manga",
+            "DC Comics/Batman 2011",
+            "DC Comics/2011 - Batman",
+            "DC Comics/Batman {1940}",
+            "DC Comics/Batman (1940 series)",
+            "DC Comics/Batman (2011-2018)",
+            "#recycle",
+            "#recycle/DC Comics",
+            "@Recycle",
+            "$RECYCLE.BIN/S-1-5-21",
+            ".Trash-1000/files",
+            "DC Comics/.stversions",
+            "_FAILED_",
+            "Duplicates",
+            "To Delete",
+            "Previews",
+            "DC Comics/Batman (German)",
         ],
     )
     def test_a_folder_that_says_something_else_leaves_it_to_the_person(self, importinbox, folder):
         assert self._scan(importinbox, [folder + "/Batman 050 (2018)"]) == {}
+
+    @pytest.mark.parametrize("folder", ["Marvel/Wolverine (2014)", "Marvel/Wolverine 2014", "Marvel/Wolverine v2014"])
+    def test_a_folder_of_one_run_does_not_fill_another(self, importinbox, folder):
+        """Issue 12 of the run of 2013 is from 2014, which is also how a file of the run of 2014 can be named."""
+        runs = [{"ComicID": "old", "ComicName": "Wolverine", "ComicYear": "2013"}]
+        with patch.dict(self.YEARS, {("old", "12"): {"2014"}}):
+            assert self._scan(importinbox, [folder + "/Wolverine 012 (2014)"], series=runs) == {}
+            other = "Marvel/Wolverine (2013)/Wolverine 012 (2014)"
+            assert self._scan(importinbox, [other], series=runs) == {other: "old"}
+
+    def test_a_word_for_a_set_aside_folder_can_be_part_of_the_title(self, importinbox):
+        series = [{"ComicID": "new", "ComicName": "Broken Archive", "ComicYear": "2016"}]
+        path = "DC Comics/Broken Archive (2016)/Broken Archive 050 (2018)"
+        assert self._scan(importinbox, [path], series=series) == {path: "new"}
+        assert self._scan(importinbox, ["Broken/Broken Archive 050 (2018)"], series=series) == {}
 
     def test_a_title_with_dots_is_found_in_the_folder_name(self, importinbox):
         joe = [{"ComicID": "new", "ComicName": "G.I. Joe", "ComicYear": "2016"}]
