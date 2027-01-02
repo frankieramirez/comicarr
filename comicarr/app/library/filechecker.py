@@ -51,6 +51,10 @@ _COPY_NUMBER = re.compile(
     r"^(.*(?<!\d)(?!(?:19|20)\d{2}(?!\d))\d[^\s()\[\]]*[\s._]*[(\[](?:19|20)\d{2}[)\]](?:.*[)\]])?)\.\d{1,2}$"
 )
 
+# "Chew.01.of.05.2009" is issue 1 of 2009, as "Chew 01 (of 05) (2009)" is. "01 of" went to the
+# title, and the year was the number.
+_BARE_COUNT = re.compile(r"(?<=[._])(\d{1,3})[._]of[._]\d{1,3}(?=[._](?:19|20)\d{2}(?!\d))", re.IGNORECASE)
+
 
 def strip_trailing_volume_label(series_name, volume_number):
     """Drop a trailing volume label that was already read off as the volume.
@@ -361,6 +365,7 @@ class FileChecker(object):
 
         modfilename = re.sub(filetype, "", parse_name).strip()
         modfilename = _COPY_NUMBER.sub(r"\1", modfilename)
+        modfilename = _BARE_COUNT.sub(r"\1", modfilename)
         reading_order = None
 
         if self.sarc and runtime.current().config.READ2FILENAME:
@@ -439,9 +444,11 @@ class FileChecker(object):
         manga_chapter = None
         manga_volume = None
 
-        # "c2c" (scanned cover to cover) is not chapter 2.
+        # "c2c" (scanned cover to cover) is not chapter 2. "c048.2026" is chapter 48 of 2026.
         manga_chapter_match = re.search(
-            r"(?<![a-z])(?!c2c(?![a-z0-9]))(?:ch(?:apter)?\.?\s*|c)(\d+(?:\.\d+)?)", modfilename, re.IGNORECASE
+            r"(?<![a-z])(?!c2c(?![a-z0-9]))(?:ch(?:apter)?\.?\s*|c)(\d+(?:\.\d{1,2}(?!\d))?)",
+            modfilename,
+            re.IGNORECASE,
         )
         if manga_chapter_match:
             manga_chapter = manga_chapter_match.group(1)

@@ -74,3 +74,26 @@ def test_a_future_year_in_the_series_name_and_two_more_years_is_read(title, numb
 
     assert parsed["issue_number"] == number
     assert parsed["issue_year"] == year
+
+
+@pytest.mark.parametrize(
+    "title, series, number, year",
+    [
+        ("Sky.Patrol.01.of.05.2024.Digital.cbz", "Sky Patrol", "01", "2024"),
+        ("Sky.Patrol.1.Of.5.2024.Digital.cbz", "Sky Patrol", "1", "2024"),
+        ("Sky_Patrol_001_of_012_2024.cbz", "Sky Patrol", "001", "2024"),
+        ("Sky.Patrol.89.01.of.06.2021.Digital.cbz", "Sky Patrol 89", "01", "2021"),
+        ("Hall.of.Sky.01.of.04.2023.Digital.cbz", "Hall of Sky", "01", "2023"),
+        ("52.03.of.52.2006.Digital.cbz", "52", "03", "2006"),
+        # These were right before.
+        ("Sky.Patrol.01.of.05.(2024).(Digital).cbz", "Sky Patrol", "01", "2024"),
+        ("Sky Patrol 01 (of 05) (2024) (Digital).cbz", "Sky Patrol", "01", "2024"),
+        ("Sky.Patrol.01.of.05.cbz", "Sky Patrol", "01", None),
+        ("One.of.Us.003.2024.Digital.cbz", "One of Us", "003", "2024"),
+    ],
+)
+def test_the_length_of_a_mini_series_is_not_part_of_its_title(title, series, number, year):
+    """ "01.of.05.2024" was read as number 2024 of "Sky Patrol 01 of", and the search refused the release."""
+    parsed = _parse(title)
+
+    assert (parsed["series_name"], parsed["issue_number"], parsed["issue_year"]) == (series, number, year)
