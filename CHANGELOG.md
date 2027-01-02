@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.69.2
+
+### Patch Changes
+
+- 7f37f10: One bad file in the downloads folder or the import inbox no longer keeps everything else from being imported. Comicarr skips a file whose name is not valid UTF-8, or one in the downloads folder that it cannot read, and tells you in the log. If a check of the downloads folder does fail, Folder Monitor now shows as failed in the list of jobs, where it used to show as finished.
+- 94ee003: Comicarr now finds older issues of well-known comics, such as Batman #1 of 2011. An indexer lists only the newest 100 releases for a search, and a release after those was never seen. When the list was cut and has nothing for the issue, Comicarr asks once more with the year. Also, when Interactive search finds more than 200 releases, it now keeps the ones that match instead of the first 200.
+- 6536017: Releases of a mini-series named with dots, such as "Nightfall.03.of.05.2026.Digital", are now found by the search. Comicarr read "2026" as the issue number and refused them.
+  Manga chapters named with dots, such as "Nightfall.c048.2026.Digital", are now filed after the download. Comicarr read "048.2026" as the chapter number, so the download ended up in Needs you.
+- 52489e6: Searching GetComics for an issue of a well-known comic that is not there no longer holds up every other search for so long. "Batman 5" finds every post with a Batman and a 5 in its text, and Comicarr read all of them in pages of 20 with a 15 second pause before each. A long list is now read in pages of 100, up to 1,000 posts, and then Comicarr looks for a pack by the year of the series and of the issue.
+- 677a78d: New chapters of a manga you follow are now always marked Wanted. Comicarr left a new chapter on Skipped for good when it came out in another language first, or when the series was refreshed before the daily check for new chapters.
+- bd6a13d: Story Arcs in the OPDS catalog now lists every story arc you have a file of. Before, the folder was empty in reading apps for most arcs, such as arcs you had just added and arcs that came from Mylar3. Issues you took out of an arc are no longer in its OPDS list.
+- c97943a: A downloaded comic is now filed when the pull list names its series in another way than your library, such as "Wolverine" for "Wolverine: Deep Cut", or does not list a series that started this year. Comicarr said "no issue in the library matches the downloaded file" and left the comic under Needs you.
+- 65fe045: "Search missing" now works for a series with more than about 1,000 missing issues or chapters, such as a long manga. Before, it ended with an error and searched for nothing.
+
 ## 0.69.1
 
 ### Patch Changes
