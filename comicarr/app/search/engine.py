@@ -18,6 +18,7 @@
 #  along with Comicarr.  If not, see <http://www.gnu.org/licenses/>.
 
 
+import collections
 import contextvars
 import datetime
 import functools
@@ -1379,6 +1380,8 @@ def NZB_SEARCH(
 
     comsearch = cm
     findcount = 1
+    # The query with a year, asked once after an answer that did not list everything.
+    cut_search = None
 
     findloop = 0
     foundc = {}
@@ -1464,7 +1467,9 @@ def NZB_SEARCH(
         if "DDL" in nzbprov or nzbprov == "experimental":
             findloop = 99
 
-        if IssueNumber is not None and ComicName in (manga_volume_terms or ()):
+        if cut_search is not None:
+            comsearch = cut_search
+        elif IssueNumber is not None and ComicName in (manga_volume_terms or ()):
             # Manga VOLUME target. comsrc is already the volume search name
             # ("<series> v01"), and volume releases are published without an
             # issue number -- "One-Punch Man v01 (2014) (Digital)" -- so
@@ -1872,7 +1877,21 @@ def NZB_SEARCH(
                                 )
                             entries = kept
                         search_diagnostics.log_query(is_info, "api", comsearch, returned, len(entries))
+                        was_cut = cut_search is None and _answer_was_cut(verified_matches)
                         verified_matches = evaluator.evaluate(entries, is_info).selected
+                        # A pack has the year in which the series began, and a manga chapter mostly has none.
+                        year = str(SeriesYear if cmloopit == 0 else ComicYear)
+                        if (
+                            was_cut
+                            and not verified_matches
+                            and not (manga_chapter_terms or unfiltered_pass_active())
+                            and re.fullmatch(r"(19|20)\d\d", year)
+                        ):
+                            # The release can be among the older ones that the answer left out.
+                            cut_search = "%s%%20%s" % (comsearch, year)
+                            findcount += 1
+                            is_info["asked_again"] = True
+                            provider_stat = dict(provider_stat, hits=provider_stat["hits"] + 1)
                         if not (manual or evaluator.review):
                             verified_matches = evaluator.without_unshared(verified_matches, is_info)
 
@@ -1898,6 +1917,26 @@ def NZB_SEARCH(
     if is_info["foundc"].get("provider_failed"):
         fast_start.failed(indexer_key, tmpprov)
     return is_info["foundc"]
+
+
+# As many releases as most indexers list in one answer, the newest first.
+_FULL_ANSWER = 100
+# No indexer stops after so few, so a higher total is wrong.
+_SHORT_ANSWER = 25
+
+
+def _answer_was_cut(answer):
+    """Whether the indexer has more releases for this query than it listed."""
+    # Prowlarr gives the answers of several indexers as one.
+    listed = collections.Counter(entry.get("indexer") for entry in answer["entries"])
+    if _FULL_ANSWER in listed.values():
+        # Prowlarr and Jackett do not say how many there are in all.
+        return True
+    try:
+        place = answer["feed"]["newznab_response"]
+        return int(place["total"]) > int(place.get("offset") or 0) + listed.total() and listed.total() > _SHORT_ANSWER
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 # So many dead links in one answer mean that the indexer has a problem.
