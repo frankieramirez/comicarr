@@ -950,6 +950,39 @@ def whole_chapter_number(chapter):
     return int(number)
 
 
+def deduplicate_chapters(chapters, priority=None):
+    """Collapse chapter duplicates by ``(language priority, availability)``.
+
+    Each numbered chapter keeps its earliest configured language; within the
+    same language an available entry beats an unavailable one. Unnumbered
+    chapters (oneshots) are preserved as-is.
+    """
+    if priority is None:
+        priority = _chapter_languages()
+
+    def _chapter_rank(chapter):
+        language = (chapter.get("language") or "").lower()
+        try:
+            lang_rank = priority.index(language)
+        except ValueError:
+            lang_rank = len(priority)
+        return (lang_rank, 1 if chapter.get("is_unavailable") else 0)
+
+    preferred_by_number = {}
+    unnumbered = []
+    for ch in chapters:
+        ch_num = ch.get("chapter")
+        if ch_num is None:
+            unnumbered.append(ch)
+            continue
+        key = str(ch_num)
+        incumbent = preferred_by_number.get(key)
+        if incumbent is None or _chapter_rank(ch) < _chapter_rank(incumbent):
+            preferred_by_number[key] = ch
+
+    return list(preferred_by_number.values()) + unnumbered
+
+
 def get_all_chapters(manga_id, languages=None, include_unavailable=True):
     """
     Get all chapters for a manga (handles pagination automatically).
@@ -1005,29 +1038,7 @@ def get_all_chapters(manga_id, languages=None, include_unavailable=True):
     # preferred one and the chapter surfaces in the UI in a language the
     # operator never chose to read.
     priority = languages if languages is not None else _chapter_languages()
-
-    def _chapter_rank(chapter):
-        """Rank by configured language priority first, then prefer available entries."""
-        language = (chapter.get("language") or "").lower()
-        try:
-            lang_rank = priority.index(language)
-        except ValueError:
-            lang_rank = len(priority)
-        return (lang_rank, 1 if chapter.get("is_unavailable") else 0)
-
-    preferred_by_number = {}
-    unnumbered = []
-    for ch in available_chapters:
-        ch_num = ch.get("chapter")
-        if ch_num is None:
-            unnumbered.append(ch)
-            continue
-        key = str(ch_num)
-        incumbent = preferred_by_number.get(key)
-        if incumbent is None or _chapter_rank(ch) < _chapter_rank(incumbent):
-            preferred_by_number[key] = ch
-
-    available_chapters = list(preferred_by_number.values()) + unnumbered
+    available_chapters = deduplicate_chapters(available_chapters, priority=priority)
 
     available_map = {}
     for ch in available_chapters:

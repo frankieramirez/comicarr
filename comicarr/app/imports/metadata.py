@@ -194,7 +194,7 @@ def _manga_metadata(series_id, deadline):
     if len(chapters) != total:
         raise ValueError("Manga chapter roster is incomplete")
     records = {}
-    for chapter in chapters:
+    for chapter in mangadex.deduplicate_chapters(chapters):
         number = str(chapter.get("chapter") or "").strip()
         if not number:
             continue
