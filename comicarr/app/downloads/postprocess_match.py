@@ -1640,8 +1640,6 @@ def _match_files(
                                     )
                                     test = db.select_one(
                                         select(
-                                            weekly.c.COMIC,
-                                            weekly.c.DynamicName,
                                             weekly.c.ISSUE,
                                             weekly.c.weeknumber,
                                             weekly.c.year,
@@ -1651,83 +1649,42 @@ def _match_files(
                                     )
                                     if test:
                                         logger.fdebug("test matched to ComicID: %s" % (cs["ComicID"]))
-                                        week_comic = test["COMIC"]
-                                        week_dynamicname = test["DynamicName"]
-                                        if all(
-                                            [
-                                                runtime.current().config.ANNUALS_ON,
-                                                "annual" in week_dynamicname.lower(),
-                                                "annual" not in dynamic_seriesname,
-                                            ]
-                                        ) or all(
-                                            [runtime.current().config.ANNUALS_ON, "special" in week_dynamicname.lower()]
-                                        ):
-                                            if re.fullmatch(
-                                                re.escape(dynamic_seriesname)
-                                                + r"(?:(?:19|20)\d\dannual|annual(?:19|20)\d\d)",
-                                                week_dynamicname,
-                                                flags=re.I,
-                                            ):
-                                                week_dynamicname = dynamic_seriesname
-                                            week_dynamicname = re.sub(
-                                                "annual", "", week_dynamicname, flags=re.I
-                                            ).strip()
-                                            week_dynamicname = re.sub(
-                                                "special", "", week_dynamicname, flags=re.I
-                                            ).strip()
+                                        # The id says whose row it is. The pull list can word the name its own way.
                                         week_issue = test["ISSUE"]
                                         week_intissue = configured.issuedigits(week_issue)
-                                        logger.fdebug(
-                                            "week_dynamicname: %s / dynamic_seriesname: %s"
-                                            % (week_dynamicname, dynamic_seriesname)
-                                        )
                                         logger.fdebug("week_intissue: %s / fcdigit: %s" % (week_intissue, fcdigit))
                                         logger.fdebug(
                                             "last issue for series listed as #%s in week %s, %s"
                                             % (week_issue, test["weeknumber"], test["year"])
                                         )
-                                        if any([week_dynamicname == dynamic_seriesname, alt_listing]):
-                                            if any(
-                                                [
-                                                    "Present" in cs["ComicPublished"],
-                                                    watch_values["ForceContinuing"] is True,
-                                                ]
-                                            ):
-                                                if week_intissue == fcdigit:
-                                                    logger.fdebug(
-                                                        "Matched exactly on Series Title, IssueNumber, present on the pull."
-                                                    )
-                                                    second_check = True
-                                                else:
-                                                    logger.fdebug(
-                                                        "Matched to Series Title - but Issue Number is not on pull and series is ongoing. Bypassing this check to let the dates verify."
-                                                    )
-                                                    second_check = True
-                                            else:
-                                                tmp_weeknumber = int(test["weeknumber"])
-                                                tmp_weekyear = int(test["year"])
-                                                this_week, this_year = common_dates.current_week()
-                                                if tmp_weekyear == int(this_year) and tmp_weeknumber + 2 >= int(
-                                                    this_week
-                                                ):
-                                                    logger.fdebug(
-                                                        "%s %s should have current weekly data if this was an ongoing publication."
-                                                        % (watchmatch["series_name"], watchmatch["justthedigits"])
-                                                    )
-                                                    second_check = False
-                                                else:
-                                                    second_check = True
-                                        else:
-                                            logger.fdebug(
-                                                "%s %s in filename don't match up to what's in the dB %s %s [%s]"
-                                                % (
-                                                    watchmatch["series_name"],
-                                                    watchmatch["justthedigits"],
-                                                    week_comic,
-                                                    week_issue,
-                                                    cs["ComicID"],
+                                        if any(
+                                            [
+                                                "Present" in cs["ComicPublished"],
+                                                watch_values["ForceContinuing"] is True,
+                                            ]
+                                        ):
+                                            if week_intissue == fcdigit:
+                                                logger.fdebug(
+                                                    "Matched exactly on Series Title, IssueNumber, present on the pull."
                                                 )
-                                            )
+                                                second_check = True
+                                            else:
+                                                logger.fdebug(
+                                                    "Matched to Series Title - but Issue Number is not on pull and series is ongoing. Bypassing this check to let the dates verify."
+                                                )
+                                                second_check = True
+                                        else:
+                                            tmp_weeknumber = int(test["weeknumber"])
+                                            tmp_weekyear = int(test["year"])
+                                            this_week, this_year = common_dates.current_week()
+                                            if tmp_weekyear == int(this_year) and tmp_weeknumber + 2 >= int(this_week):
+                                                logger.fdebug(
+                                                    "%s %s should have current weekly data if this was an ongoing publication."
+                                                    % (watchmatch["series_name"], watchmatch["justthedigits"])
+                                                )
+                                                second_check = False
+                                            else:
+                                                second_check = True
                                     else:
                                         if any(
                                             [
@@ -1764,6 +1721,9 @@ def _match_files(
                             else:
                                 logger.fdebug("not a match")
 
+                            # Not being on the pull list says nothing against the issue that the file was grabbed for.
+                            if str(scan.issueid) == str(isc["IssueID"]):
+                                second_check = True
                             if second_check is False and not numbered_by_volume(cs["WatchValues"]):
                                 logger.fdebug(
                                     "%s %s in filename don't match up to what's in the dB for %s [%s]. This is a wrong match. Continuing..."
