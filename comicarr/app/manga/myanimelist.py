@@ -111,6 +111,31 @@ def _make_request(endpoint, params=None):
         return None
 
 
+def _prefer_english_title():
+    """Return True when MAL entries should prefer the English alternative title."""
+    cfg = runtime.current().config
+    return bool(getattr(cfg, "MAL_PREFER_ENGLISH_TITLE", False)) if cfg else False
+
+
+def _resolve_titles(node):
+    """Return (primary_title, alt_titles) honoring MAL_PREFER_ENGLISH_TITLE."""
+    raw_title = node.get("title", "Unknown")
+    alt_titles_data = node.get("alternative_titles") or {}
+    en_title = (alt_titles_data.get("en") or "").strip()
+
+    title = en_title if _prefer_english_title() and en_title else raw_title
+
+    alt_titles = []
+    for candidate in (raw_title, en_title, alt_titles_data.get("ja")):
+        if candidate and candidate != title and candidate not in alt_titles:
+            alt_titles.append(candidate)
+    for syn in alt_titles_data.get("synonyms") or []:
+        if syn and syn != title and syn not in alt_titles:
+            alt_titles.append(syn)
+
+    return title, alt_titles
+
+
 def search_manga(name, limit=None, offset=None, sort=None):
     """Search MAL for manga series.
 
@@ -152,7 +177,7 @@ def search_manga(name, limit=None, offset=None, sort=None):
         if not mal_id:
             continue
 
-        title = node.get("title", "Unknown")
+        title, alt_titles = _resolve_titles(node)
         media_type = node.get("media_type", "unknown")
 
         if media_type not in _MANGA_TYPES:
@@ -160,16 +185,6 @@ def search_manga(name, limit=None, offset=None, sort=None):
 
         main_picture = node.get("main_picture", {})
         cover_url = _proxy_image_url(main_picture.get("large") or main_picture.get("medium") or "")
-
-        alt_titles_data = node.get("alternative_titles", {})
-        alt_titles = []
-        if alt_titles_data.get("en") and alt_titles_data["en"] != title:
-            alt_titles.append(alt_titles_data["en"])
-        if alt_titles_data.get("ja"):
-            alt_titles.append(alt_titles_data["ja"])
-        for syn in alt_titles_data.get("synonyms", []):
-            if syn and syn != title:
-                alt_titles.append(syn)
 
         start_date = node.get("start_date", "")
         year = start_date[:4] if start_date and len(start_date) >= 4 else "0000"
@@ -271,17 +286,7 @@ def get_manga_details(mal_id):
         logger.error("[MAL] Failed to get details for manga %s" % numeric_id)
         return None
 
-    title = data.get("title", "Unknown")
-
-    alt_titles_data = data.get("alternative_titles", {})
-    alt_titles = []
-    if alt_titles_data.get("en") and alt_titles_data["en"] != title:
-        alt_titles.append(alt_titles_data["en"])
-    if alt_titles_data.get("ja"):
-        alt_titles.append(alt_titles_data["ja"])
-    for syn in alt_titles_data.get("synonyms", []):
-        if syn and syn != title:
-            alt_titles.append(syn)
+    title, alt_titles = _resolve_titles(data)
 
     main_picture = data.get("main_picture", {})
     cover_url = main_picture.get("large") or main_picture.get("medium") or ""
