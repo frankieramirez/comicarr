@@ -1405,7 +1405,8 @@ def mangadexNewChapterCheck():
     MangaDex-issued series, and MyAnimeList ones that have resolved a
     MangaDexID — calls the MangaDex API to retrieve the full chapter list and
     compares it against existing issues in the database.  Any new chapters are
-    inserted as 'Wanted' issues.
+    inserted as 'Wanted' issues, and so is a chapter that had a placeholder
+    because it was out in another language first.
 
     Uses the built-in rate limiter in mangadex._rate_limit() to stay within
     the MangaDex 5 req/s limit.
@@ -1415,6 +1416,7 @@ def mangadexNewChapterCheck():
     from comicarr.app.common import series_kind
     from comicarr.app.core.tables import comics as t_comics
     from comicarr.app.core.tables import issues as t_issues
+    from comicarr.app.manga import add as manga_add
     from comicarr.app.manga import mangadex
 
     logger.info("[MANGA-RSS] Starting MangaDex new-chapter check")
@@ -1449,18 +1451,25 @@ def mangadexNewChapterCheck():
             continue
 
         existing_issues = db.select_all(
-            select(t_issues.c.IssueID, t_issues.c.ChapterNumber).where(
+            select(
+                t_issues.c.IssueID,
+                t_issues.c.ComicID,
+                t_issues.c.ChapterNumber,
+                t_issues.c.Status,
+                t_issues.c.AcquisitionIntent,
+                t_issues.c.Location,
+                t_issues.c.ReleaseDate,
+            ).where(
                 t_issues.c.ComicID == comic_id,
             )
         )
 
-        existing_chapter_nums = set()
-        existing_issue_ids = set()
+        existing = {}
         for iss in existing_issues:
-            existing_issue_ids.add(iss["IssueID"])
-            ch = iss.get("ChapterNumber")
-            if ch is not None:
-                existing_chapter_nums.add(str(ch))
+            existing[iss["IssueID"]] = iss
+            if iss.get("ChapterNumber") is not None:
+                existing[str(iss["ChapterNumber"])] = iss
+        reached = manga_add.last_reached(existing_issues)
 
         try:
             mdx_chapters = mangadex.get_all_chapters(mangadex_id)
@@ -1479,36 +1488,41 @@ def mangadexNewChapterCheck():
             if ch_num is None:
                 continue
 
-            if str(ch_num) in existing_chapter_nums:
-                continue
-
             issue_id = "%s-ch%s" % (comic_id, ch_num)
-            if issue_id in existing_issue_ids:
-                continue
-
             ch_title = ch.get("title") or ("Chapter %s" % ch_num)
 
             publish_at = ch.get("publish_at") or ch.get("created_at") or ""
             issue_date = publish_at[:10] if len(publish_at) >= 10 else "0000-00-00"
+            from_mangadex = {
+                "IssueName": ch_title,
+                "IssueDate": issue_date,
+                "ReleaseDate": issue_date,
+                "VolumeNumber": str(ch.get("volume")) if ch.get("volume") else None,
+            }
+
+            held = existing.get(str(ch_num)) or existing.get(issue_id)
+            if held is not None and not manga_add.is_awaited(held, issue_date, reached):
+                continue
 
             try:
-                db.upsert(
-                    "issues",
-                    {
-                        "ComicName": comic_name,
-                        "IssueName": ch_title,
-                        "Issue_Number": str(ch_num),
-                        "DateAdded": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                        "Status": "Wanted",
-                        "ComicID": comic_id,
-                        "IssueDate": issue_date,
-                        "ReleaseDate": issue_date,
-                        "Int_IssueNumber": configured.issuedigits(str(ch_num)),
-                        "ChapterNumber": str(ch_num),
-                        "VolumeNumber": str(ch.get("volume")) if ch.get("volume") else None,
-                    },
-                    {"IssueID": issue_id},
-                )
+                if held is not None:
+                    if not manga_add.want_awaited([held["IssueID"]], from_mangadex):
+                        continue
+                else:
+                    db.upsert(
+                        "issues",
+                        {
+                            **from_mangadex,
+                            "ComicName": comic_name,
+                            "Issue_Number": str(ch_num),
+                            "DateAdded": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                            "Status": "Wanted",
+                            "ComicID": comic_id,
+                            "Int_IssueNumber": configured.issuedigits(str(ch_num)),
+                            "ChapterNumber": str(ch_num),
+                        },
+                        {"IssueID": issue_id},
+                    )
                 new_count += 1
                 logger.fdebug("[MANGA-RSS] Added wanted chapter %s for %s" % (ch_num, comic_name))
             except Exception as e:

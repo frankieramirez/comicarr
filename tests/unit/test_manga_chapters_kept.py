@@ -14,6 +14,7 @@ refresh then wrote rows without a name, date or volume over the stored ones.
 """
 
 import re
+from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -423,3 +424,194 @@ def test_the_daily_check_adds_nothing_from_a_list_that_was_cut_short(library):
     rows = library.rows()
     assert len(rows) == 250
     assert rows["249"]["IssueName"] == "Title 249"
+
+
+def _days_ago(days):
+    return (date.today() - timedelta(days=days)).isoformat()
+
+
+def _release(library, number, days=0, **changes):
+    """MangaDex lists the chapter in English, as it came out ``days`` ago."""
+    library.mangadex.keep(lambda other: other != float(number))
+    library.mangadex.chapters.append(_chapter(number, publishAt=_days_ago(days) + "T10:00:00+00:00", **changes))
+
+
+def _follow(library, comic_id=SERIES, days=20, ahead=33):
+    """A series added ``days`` ago: 30 chapters in English, and more up to ``ahead`` in another language."""
+    for number in range(31, ahead + 1):
+        library.mangadex.chapters.append(_chapter(number, translatedLanguage="fr"))
+    library.add(comic_id)
+    with library.engine.begin() as conn:
+        conn.execute(update(comics).values(DateAdded=_days_ago(days)))
+    assert {row["Status"] for row in library.rows().values()} == {"Skipped"}
+
+
+def _daily_check(library):
+    mangadex.clear_cache()
+    rss_feeds.mangadexNewChapterCheck()
+
+
+def _wanted(library):
+    """The wanted chapters, each with the day it came out."""
+    return {number: row["ReleaseDate"] for number, row in library.rows().items() if row["Status"] == "Wanted"}
+
+
+LOOKS = pytest.mark.parametrize("look", [_daily_check, _Library.refresh], ids=["daily check", "refresh"])
+
+
+@LOOKS
+@pytest.mark.parametrize("comic_id", [SERIES, MAL_SERIES])
+def test_the_next_chapter_is_wanted_when_another_language_had_it_first(library, comic_id, look):
+    """Its placeholder made the daily check pass it over, so it stayed Skipped for good."""
+    _follow(library, comic_id)
+    _release(library, 31)
+    _release(library, 32, title=None)
+
+    look(library)
+
+    assert _wanted(library) == {"31": _days_ago(0), "32": _days_ago(0)}
+    assert library.rows()["31"]["IssueName"] == "Title 31"
+    assert library.rows()["33"]["ReleaseDate"] is None
+    before = library.rows()
+    _daily_check(library)
+    library.refresh()
+    assert library.rows() == before
+
+
+def test_a_refresh_before_the_daily_check_wants_the_new_chapter(library):
+    """It stored the chapter as Skipped, and the daily check then knew it already."""
+    _follow(library, ahead=30)
+    _release(library, 31, days=1)
+    _release(library, "31.5")
+
+    library.refresh()
+    _daily_check(library)
+
+    assert _wanted(library) == {"31": _days_ago(1), "31.5": _days_ago(0)}
+
+
+@LOOKS
+def test_a_placeholder_that_somebody_wanted_gets_its_date(library, look):
+    """Without a date no search ever asked for it."""
+    _follow(library)
+    library.mark(31, "Wanted", "wanted")
+    library.mark(32, "Wanted", "wanted")
+    _release(library, 31, days=400)
+
+    look(library)
+
+    assert _wanted(library) == {"31": _days_ago(400), "32": None}
+
+
+@LOOKS
+@pytest.mark.parametrize("status,intent", [("Skipped", "skipped"), ("Ignored", None), ("Archived", None)])
+def test_a_chapter_that_somebody_put_aside_stays_so(library, look, status, intent):
+    _follow(library)
+    library.mark(31, status, intent)
+    _release(library, 31)
+
+    look(library)
+
+    assert library.rows()["31"]["Status"] == status
+    assert _wanted(library) == {}
+
+
+@LOOKS
+@pytest.mark.parametrize("days_followed,days_old", [(20, 21), (400, 61)])
+def test_an_older_chapter_is_not_wanted(library, look, days_followed, days_old):
+    _follow(library, days=days_followed)
+    _release(library, 31, days=days_old)
+
+    look(library)
+
+    assert _wanted(library) == {}
+
+
+@LOOKS
+def test_a_gap_that_is_filled_is_not_wanted(library, look):
+    """The reader may own it in a volume, and somebody can upload a hundred of them in a day."""
+    library.mangadex.keep(lambda number: number not in (11, 12, 13))
+    _follow(library)
+    _release(library, 12)
+
+    look(library)
+
+    assert _wanted(library) == {}
+
+
+@LOOKS
+def test_a_chapter_with_a_file_is_not_wanted(library, look):
+    _follow(library)
+    with library.engine.begin() as conn:
+        conn.execute(update(issues).where(issues.c.ChapterNumber == "32").values(Location="32.cbz"))
+    _release(library, 31)
+    _release(library, 32)
+    _release(library, 33)
+
+    look(library)
+
+    assert _wanted(library) == {"33": _days_ago(0)}
+
+
+@LOOKS
+def test_a_series_without_any_chapter_in_the_language_is_left_alone(library, look):
+    library.mangadex.chapters = []
+    _follow(library)
+    for number in range(1, 20):
+        _release(library, number)
+
+    look(library)
+
+    assert _wanted(library) == {}
+
+
+@LOOKS
+def test_a_paused_series_wants_nothing(library, look):
+    _follow(library)
+    with library.engine.begin() as conn:
+        conn.execute(update(comics).values(Status="Paused"))
+    _release(library, 31)
+    _release(library, 34)
+
+    look(library)
+
+    assert _wanted(library) == {}
+
+
+@LOOKS
+def test_a_chapter_that_somebody_skips_meanwhile_stays_skipped(library, look, monkeypatch):
+    _follow(library)
+    _release(library, 31)
+    whole_list = mangadex.get_all_chapters
+
+    def slow(*args, **kwargs):
+        library.mark(31, "Skipped", "skipped")
+        return whole_list(*args, **kwargs)
+
+    monkeypatch.setattr(mangadex, "get_all_chapters", slow)
+
+    look(library)
+
+    assert library.rows()["31"]["Status"] == "Skipped"
+    assert _wanted(library) == {}
+
+
+def test_a_refresh_that_is_cut_short_loses_no_chapter(library, monkeypatch):
+    _follow(library)
+    _release(library, 31)
+    whole_batch = db.UpsertBatch
+    monkeypatch.setattr(db, "UpsertBatch", MagicMock(side_effect=OSError("stopped")))
+    with pytest.raises(OSError):
+        library.refresh()
+    monkeypatch.setattr(db, "UpsertBatch", whole_batch)
+
+    _daily_check(library)
+
+    assert _wanted(library) == {"31": _days_ago(0)}
+
+
+def test_adding_a_series_wants_nothing(library):
+    _release(library, 31)
+    library.add()
+
+    assert _wanted(library) == {}

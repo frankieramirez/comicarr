@@ -17,7 +17,7 @@ modules add a manga through ``app/series/add.add_manga``.
 import os
 import re
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select, update
 
 from comicarr.app.common import configured as configured
 from comicarr.app.common import dates as common_dates
@@ -31,6 +31,7 @@ from comicarr.app.metadata import service as metadata_service
 from comicarr.app.series import queries as series_queries
 from comicarr.app.series import service as series_service
 from comicarr.app.series.add_activity import emit_add_activity
+from comicarr.app.series.new_issues import listed_late
 
 
 def _refuse_duplicate_manga(attempted_id, existing):
@@ -101,6 +102,52 @@ def _is_known(value):
     return value not in (None, "", "0000-00-00")
 
 
+def _came_out_since(mangaid, released):
+    """Whether a chapter released on ``released`` came out lately, and since the series was added."""
+    day = str(released or "")[:10].replace("-", "")
+    return len(day) == 8 and day.isdigit() and listed_late(mangaid, day)
+
+
+def last_reached(rows):
+    """The highest chapter of ``rows`` that MangaDex listed or that has a file, or 0."""
+    from comicarr.app.manga import mangadex
+
+    rows = list(rows)
+    owned = (mangadex.whole_chapter_number(row["ChapterNumber"]) for row in rows if row.get("Location"))
+    return max(_stored_last_chapter(rows), max(owned, default=0))
+
+
+def is_awaited(row, released, reached):
+    """Whether ``row`` holds the place of a chapter that came out now, on ``released``, and is wanted.
+
+    Placeholders go up to the last chapter in any language, so one past ``reached`` is the next
+    chapter for the reader. One before it is a gap, which stays as it is unless somebody wanted it.
+    """
+    from comicarr.app.manga import mangadex
+
+    if not _is_known(released) or row.get("Location") or _is_known(row.get("ReleaseDate")):
+        return False
+    if row["Status"] == "Wanted":
+        return True
+    if row["Status"] != "Skipped" or row["AcquisitionIntent"]:
+        return False
+    return 0 < reached < mangadex.whole_chapter_number(row["ChapterNumber"]) and _came_out_since(
+        row["ComicID"], released
+    )
+
+
+def want_awaited(issue_ids, values=None):
+    """Want chapters that ``is_awaited`` chose, and store ``values`` with them. Returns how many.
+
+    MangaDex was asked since they were read, so one that somebody skipped meanwhile stays skipped.
+    """
+    intent = issues.c.AcquisitionIntent
+    untouched = or_(issues.c.Status == "Wanted", (issues.c.Status == "Skipped") & or_(intent.is_(None), intent == ""))
+    with db.get_engine().begin() as conn:
+        chosen = update(issues).where(issues.c.IssueID.in_(issue_ids), untouched)
+        return conn.execute(chosen.values({**(values or {}), "Status": "Wanted"})).rowcount
+
+
 def _stored_last_chapter(stored):
     """The highest whole chapter that MangaDex listed before, going by the dates in ``stored``, or 0.
 
@@ -109,7 +156,9 @@ def _stored_last_chapter(stored):
     """
     from comicarr.app.manga import mangadex
 
-    listed = {mangadex.whole_chapter_number(row["ChapterNumber"]) for row in stored if _is_known(row["ReleaseDate"])}
+    listed = {
+        mangadex.whole_chapter_number(row["ChapterNumber"]) for row in stored if _is_known(row.get("ReleaseDate"))
+    }
     return max((number for number in listed if number - 1 in listed or number + 1 in listed), default=0)
 
 
@@ -180,8 +229,10 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
 
     On refresh, existing chapter rows keep their Status and DateAdded so
     Downloaded/Snatched/Wanted/etc. survive metadata updates; only new
-    chapters get the default Status. Have is recounted here from chapter
-    files and owned volumes, so a refresh never zeroes it.
+    chapters get the default Status. A chapter that came out since the series
+    was added is Wanted, as the daily check for new chapters would make it.
+    Have is recounted here from chapter files and owned volumes, so a refresh
+    never zeroes it.
 
     MangaDex takes chapters down, and a request can fail. A name, date or
     volume that it does not give any more therefore stays as stored: owned
@@ -205,12 +256,17 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
     latest_date = None
     unanswered = False
 
-    columns = (issues.c[name] for name in ("IssueID", "ChapterNumber", *_KEPT_FIELDS))
+    state = ("IssueID", "ComicID", "ChapterNumber", "Status", "AcquisitionIntent", "Location")
+    columns = (issues.c[name] for name in (*state, *_KEPT_FIELDS))
     stored = {
         row["IssueID"]: row
         for row in db.select_all(select(*columns).where(issues.c.ComicID == mangaid))
         if row.get("IssueID")
     }
+
+    # The first look at a series wants nothing by itself, and neither does a paused one.
+    series = db.select_one(select(comics.c.Status).where(comics.c.ComicID == mangaid)) if stored else None
+    wants_new = series is not None and series["Status"] != "Paused"
 
     if mangadex_uuid:
         mdex_id = series_kind.strip_prefix(mangadex_uuid)
@@ -229,6 +285,17 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
             if chapter.get("chapter") is not None and chapter.get("publish_at")
         }
         volumes_lost = _without_their_volume(listed, stored)
+
+        if wants_new:
+            reached = last_reached(stored.values())
+            awaited = [
+                issue_id
+                for issue_id, chapter in listed.items()
+                if issue_id in stored and is_awaited(stored[issue_id], chapter["publish_at"][:10], reached)
+            ]
+            # Before their date is stored: cut short between the two, they would stay Skipped for good.
+            if awaited:
+                want_awaited(awaited)
 
         if chapters:
             with db.UpsertBatch("issues") as batch:
@@ -267,7 +334,9 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
                         release_date = issue_values["ReleaseDate"]
                     else:
                         issue_status = "Skipped"
-                        if runtime.current().config.AUTOWANT_ALL:
+                        if runtime.current().config.AUTOWANT_ALL or (
+                            wants_new and _came_out_since(mangaid, release_date)
+                        ):
                             issue_status = "Wanted"
                         issue_values["Status"] = issue_status
                         issue_values["DateAdded"] = common_dates.now()
