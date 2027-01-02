@@ -23,7 +23,7 @@ from xml.sax.saxutils import escape, quoteattr
 from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from comicarr.app.common import dates as common_dates
 from comicarr.app.common.library_roots import is_servable_library_file
@@ -47,7 +47,6 @@ from comicarr.app.opds.service import (
     resize_page,
 )
 from comicarr.app.series import service as series_service
-from comicarr.app.storyarcs import service as storyarcs_service
 
 router = APIRouter(prefix="/opds", tags=["opds"])
 
@@ -1135,13 +1134,26 @@ def _page_response(issue_id, page, width):
     return Response(content=data, media_type="image/%s" % iformat)
 
 
-# Match the catalog IDs to StoryArcID even when an issue's own CV_ArcID
-# differs. The old per-ID lookup included rows with NULL IDs.
-_CATALOG_ARCS = select(storyarcs.c.CV_ArcID).distinct().subquery()
-_ARC_DOWNLOADS = (
-    select(_CATALOG_ARCS.c.CV_ArcID, storyarcs.c.StoryArc, storyarcs.c.IssueDate, storyarcs.c.Status)
-    .select_from(_CATALOG_ARCS.join(storyarcs, storyarcs.c.StoryArcID.is_not_distinct_from(_CATALOG_ARCS.c.CV_ArcID)))
-    .where(storyarcs.c.Status == "Downloaded")
+def _file_in(table):
+    return select(1).where(table.c.IssueID == storyarcs.c.IssueID, func.coalesce(table.c.Location, "") != "").exists()
+
+
+# An arc and its issues with a file, as the arc's own feed lists them. A row has a file of its own
+# only when Comicarr copies arcs to a folder of their own; else the file is the library's.
+_ARCS_WITH_FILES = (
+    select(
+        storyarcs.c.StoryArcID,
+        func.max(storyarcs.c.StoryArc).label("StoryArcName"),
+        func.count().label("IssueCount"),
+        func.max(storyarcs.c.IssueDate).label("updated"),
+    )
+    .where(
+        storyarcs.c.StoryArcID.is_not(None),
+        func.coalesce(storyarcs.c.Manual, "") != "deleted",
+        or_(func.coalesce(storyarcs.c.Location, "") != "", _file_in(issues), _file_in(annuals)),
+    )
+    .group_by(storyarcs.c.StoryArcID)
+    .order_by(func.max(storyarcs.c.StoryArc), storyarcs.c.StoryArcID)
 )
 
 
@@ -1151,35 +1163,18 @@ def opds_storyarcs(
     ctx: AppContext = Depends(get_context),
 ):
     """OPDS story arcs listing."""
-    from operator import itemgetter
-
     opdsroot = _opds_root()
     page_size = _page_size()
     links = []
     entries = []
-    # Keep the catalog ID order for ties when sorting by name.
-    arc_ids = storyarcs_service.listStoryArcs()
-    by_id = {}
-    if arc_ids:
-        with db.get_engine().connect() as conn:
-            for arc_id, name, date, status in conn.execute(_ARC_DOWNLOADS):
-                if status != "Downloaded":  # Some databases compare strings case-insensitively.
-                    continue
-                if arc_id not in by_id:
-                    by_id[arc_id] = {"StoryArcID": arc_id, "IssueCount": 0, "updated": "0000-00-00"}
-                arc = by_id[arc_id]
-                arc["StoryArcName"] = name
-                arc["IssueCount"] += 1
-                arc["updated"] = max(arc["updated"], date)
-
-    arcs = sorted((by_id[key] for key in arc_ids if key in by_id), key=itemgetter("StoryArcName"))
+    arcs = db.select_all(_ARCS_WITH_FILES)
     subset = arcs[index : (index + page_size)]
     for arc in subset:
         entries.append(
             {
                 "title": "%s (%s)" % (arc["StoryArcName"], arc["IssueCount"]),
                 "id": "storyarc:%s" % arc["StoryArcID"],
-                "updated": arc["updated"],
+                "updated": arc["updated"] or "0000-00-00",
                 "content": "%s (%s)" % (arc["StoryArcName"], arc["IssueCount"]),
                 "href": _opds_url("storyarcs", arc["StoryArcID"]),
                 "kind": "acquisition",
@@ -1213,7 +1208,11 @@ def opds_storyarc(
     entries = []
 
     with db.get_engine().connect() as conn:
-        stmt = select(storyarcs).where(storyarcs.c.StoryArcID == arc_id).order_by(storyarcs.c.ReadingOrder)
+        stmt = (
+            select(storyarcs)
+            .where(storyarcs.c.StoryArcID == arc_id, func.coalesce(storyarcs.c.Manual, "") != "deleted")
+            .order_by(storyarcs.c.ReadingOrder)
+        )
         arclist = [dict(row._mapping) for row in conn.execute(stmt)]
 
     all_issue_ids = [b["IssueID"] for b in arclist if b.get("IssueID")]
