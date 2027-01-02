@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from comicarr.app.core import runtime
+from comicarr.app.core import job_history, runtime
 from comicarr.app.downloads import postprocessing, pp_commands
 from comicarr.app.downloads.folder_monitor import FolderCheck
 
@@ -100,7 +100,8 @@ def test_monitor_says_which_folder_it_could_not_check(tmp_path, monkeypatch, mon
     )
     monitor.outcomes[str(main)] = "failed"
 
-    FolderCheck().run()
+    # Without this answer the scheduler notes a good run, and the failure is gone.
+    assert FolderCheck().run() is job_history.FAILED
 
     assert [call["nzb_folder"] for call in monitor.calls] == [str(main), str(magazines)]
     assert monitor.updates[-1]["failure"] is True

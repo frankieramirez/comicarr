@@ -26,7 +26,7 @@ import unicodedata
 from contextlib import contextmanager
 
 from comicarr.app.common import configured as configured
-from comicarr.app.common.filesystem import is_utf8, shown, without_torrent_copies
+from comicarr.app.common.filesystem import NOT_UTF8, is_utf8, skipped_lines, without_torrent_copies
 from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
 from comicarr.app.common.series_names import DYNAMIC_HANDLERS, DYNAMIC_REPLACEMENTS, dynamic_series_name
 from comicarr.app.common.series_names import dynamic_series_key as dynamic_series_key
@@ -1901,6 +1901,7 @@ class FileChecker(object):
         # An empty or ignored-only folder needs no torrent history. A loaded
         # empty set is still valid for every remaining directory in this scan.
         processed = None
+        skipped = []
         for dirname, subs, files in os.walk(dir):
             subs[:] = without_torrent_copies(subs)
             for fname in files:
@@ -1920,7 +1921,7 @@ class FileChecker(object):
                     path = os.path.join(dirname, fname)
                     if (self.skip_bad or not self.pp_mode) and not is_utf8(fname):
                         # No table can hold such a name, so it would fail the scan for every other file.
-                        logger.warn("Skipping %s: its name is not valid UTF-8. Rename it." % shown(path))
+                        skipped.append((path, NOT_UTF8))
                         continue
 
                     if runtime.current().config.ENABLE_TORRENTS is True and self.pp_mode is True:
@@ -1936,7 +1937,7 @@ class FileChecker(object):
                         # out must not make its issues look deleted.
                         if direc is not None and not self.skip_bad:
                             raise
-                        logger.warn("Skipping %s: %s" % (shown(path), e.strerror or type(e).__name__))
+                        skipped.append((path, e.strerror or type(e).__name__))
 
                     if comicsize == 0:
                         continue
@@ -1949,6 +1950,8 @@ class FileChecker(object):
                         }
                     )
 
+        for line in skipped_lines(skipped):
+            logger.warn(line)
         logger.info("there are %s files." % len(filelist))
 
         return filelist

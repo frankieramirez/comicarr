@@ -116,6 +116,19 @@ def test_one_bad_file_does_not_end_the_scan_of_a_downloads_folder(folder, monkey
         line.encode("utf-8")
 
 
+def test_a_scan_names_the_first_of_many_bad_files_and_counts_the_rest(folder, monkeypatch):
+    path, _ = folder
+    warnings = []
+    monkeypatch.setattr(filechecker.logger, "warn", warnings.append)
+    for number in range(40):
+        (path / ("gone %d.cbz" % number)).symlink_to(path / "nowhere")
+
+    assert FileChecker(pp_mode=True, skip_bad=True).traverse_directories(str(path)) == []
+
+    assert len(warnings) == 6
+    assert warnings[-1] == "Skipping 35 more files for such reasons"
+
+
 @pytest.mark.parametrize("pp_mode", [False, True])
 def test_an_unreadable_file_still_ends_the_scan_of_a_library_or_one_download(folder, pp_mode):
     path, _ = folder

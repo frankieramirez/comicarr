@@ -84,6 +84,9 @@ class FolderCheck:
                 failure=failed is not None,
                 failure_message=failed,
             )
+            if failed is not None:
+                # Else the scheduler notes a good run over it.
+                return job_history.FAILED
 
     def _look_after_grabs(self, step, *args):
         """Run ``step``. A failure there must not keep the folders from being scanned."""
