@@ -204,7 +204,7 @@ def test_upgrade_adds_the_indexes_and_downgrade_removes_them(tmp_path):
             for name in missing:
                 conn.execute(text("DROP INDEX " + name))
             conn.execute(text("UPDATE alembic_version SET version_num = '0025_storyarcs_empty_rows'"))
-        assert upgrade_database(engine) == "0026_issue_page_indexes"
+        assert upgrade_database(engine) == "0027_mangadex_fallback_dates"
         # A query must repeat the condition of the index, so both ways to create it must agree.
         assert _new_indexes(engine) == fresh
     command.check(alembic_config(engine))

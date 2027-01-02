@@ -103,6 +103,10 @@ def _is_known(value):
     return value not in (None, "", "0000-00-00")
 
 
+def _has_fallback_release_date(row):
+    return row["MangaDexFallbackDate"] is not None and row["MangaDexFallbackDate"] == row["ReleaseDate"]
+
+
 def _stored_last_chapter(stored):
     """The highest whole chapter that MangaDex listed before, going by the dates in ``stored``, or 0.
 
@@ -131,7 +135,7 @@ def _mostly_taken_down(listed, stored):
     return 2 * len(dated & listed.keys()) < len(dated)
 
 
-def _prune_placeholders_beyond(mangaid, last_chapter, fetched_issue_ids, *, keep_dated=False):
+def _prune_placeholders_beyond(mangaid, last_chapter, fetched_issue_ids):
     """Delete untouched placeholder chapters numbered past the series' last chapter.
 
     Earlier versions sized placeholders by how many chapter numbers MangaDex
@@ -140,15 +144,19 @@ def _prune_placeholders_beyond(mangaid, last_chapter, fetched_issue_ids, *, keep
     removes them. Only a whole-numbered placeholder that MangaDex did not
     return, that has no file, and that is Skipped or Wanted goes; anything
     snatched, downloaded or archived stays, and so does a chapter with a date
-    that a person marked. When optional date lookups are enabled, keep dated
-    rows because the aggregate may omit the chapters those lookups found.
+    that a person marked. Keep chapters dated by a MangaDex fallback as well,
+    since the aggregate may omit them.
     """
     if last_chapter <= 0:
         return 0
     prefix = "%s-ch" % mangaid
     rows = db.select_all(
         select(
-            issues.c.IssueID, issues.c.Location, issues.c.ReleaseDate, issues.c.IssueDate, issues.c.AcquisitionIntent
+            issues.c.IssueID,
+            issues.c.Location,
+            issues.c.ReleaseDate,
+            issues.c.AcquisitionIntent,
+            issues.c.MangaDexFallbackDate,
         ).where(issues.c.ComicID == mangaid, issues.c.Status.in_(("Skipped", "Wanted")))
     )
     stale = []
@@ -156,9 +164,9 @@ def _prune_placeholders_beyond(mangaid, last_chapter, fetched_issue_ids, *, keep
         issue_id = row.get("IssueID") or ""
         if issue_id in fetched_issue_ids or row.get("Location") or not issue_id.startswith(prefix):
             continue
-        if (row.get("AcquisitionIntent") or keep_dated) and any(
-            row[field] not in _MISSING_CHAPTER_DATES for field in ("ReleaseDate", "IssueDate")
-        ):
+        if row.get("AcquisitionIntent") and _is_known(row["ReleaseDate"]):
+            continue
+        if _has_fallback_release_date(row):
             continue
         number = issue_id[len(prefix) :]
         if number.isdigit() and int(number) > last_chapter:
@@ -198,7 +206,11 @@ def _backfill_mangadex_chapter_dates(mangaid, mangadex_id):
             conn.execute(
                 update(issues)
                 .where(issues.c.ComicID == mangaid, issues.c.IssueID == bindparam("target_issue_id"), *undated)
-                .values(ReleaseDate=bindparam("publication"), IssueDate=bindparam("publication")),
+                .values(
+                    ReleaseDate=bindparam("publication"),
+                    IssueDate=bindparam("publication"),
+                    MangaDexFallbackDate=bindparam("publication"),
+                ),
                 updates,
             )
 
@@ -217,7 +229,7 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
     chapter MangaDex lists (part chapters such as "1.1" included) plus a
     placeholder for each missing whole chapter up to the last one.
 
-    On refresh, existing chapter rows keep known dates, Status and DateAdded so
+    On refresh, existing chapter rows keep their Status and DateAdded so
     Downloaded/Snatched/Wanted/etc. survive metadata updates; only new
     chapters get the default Status. Have is recounted here from chapter
     files and owned volumes, so a refresh never zeroes it.
@@ -246,7 +258,7 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
     include_unavailable_metadata = mangadex.include_unavailable_metadata()
     unanswered = False
 
-    columns = (issues.c[name] for name in ("IssueID", "ChapterNumber", *_KEPT_FIELDS))
+    columns = (issues.c[name] for name in ("IssueID", "ChapterNumber", "MangaDexFallbackDate", *_KEPT_FIELDS))
     stored = {
         row["IssueID"]: row
         for row in db.select_all(select(*columns).where(issues.c.ComicID == mangaid))
@@ -284,9 +296,14 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
 
                     issue_id = "%s-ch%s" % (mangaid, chapter_num)
 
-                    publication = (chapter.get("publish_at") or "")[:10]
-                    release_date = chapter.get("release_date") or publication
-                    if release_date in _MISSING_CHAPTER_DATES:
+                    publication = chapter.get("publish_at")
+                    fallback = chapter.get("date_from_fallback") or (
+                        include_unavailable_metadata and chapter.get("unavailable")
+                    )
+                    release_date = (
+                        (chapter.get("release_date") or (publication or "")[:10]) if publication or fallback else None
+                    )
+                    if fallback and release_date in _MISSING_CHAPTER_DATES:
                         release_date = None
 
                     issue_values = {
@@ -307,12 +324,14 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
                             issue_values["IssueName"] = existing["IssueName"]
                         if not issue_values["VolumeNumber"] and (issue_id not in listed or volumes_lost):
                             issue_values["VolumeNumber"] = existing["VolumeNumber"]
-                        fill_only = chapter.get("unavailable") or release_date != publication
                         for date_field in ("ReleaseDate", "IssueDate"):
-                            if release_date is None or (
-                                fill_only and existing[date_field] not in _MISSING_CHAPTER_DATES
-                            ):
-                                issue_values[date_field] = existing[date_field]
+                            stored_date = existing[date_field]
+                            if fallback and stored_date not in _MISSING_CHAPTER_DATES:
+                                issue_values[date_field] = stored_date
+                            elif not release_date and _is_known(stored_date):
+                                issue_values[date_field] = stored_date
+                        if release_date and not fallback and existing["MangaDexFallbackDate"] is not None:
+                            issue_values["MangaDexFallbackDate"] = None
                     else:
                         issue_status = "Skipped"
                         if runtime.current().config.AUTOWANT_ALL:
@@ -320,18 +339,18 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
                         issue_values["Status"] = issue_status
                         issue_values["DateAdded"] = common_dates.now()
 
+                    if (
+                        fallback
+                        and release_date
+                        and (existing is None or existing["ReleaseDate"] in _MISSING_CHAPTER_DATES)
+                    ):
+                        issue_values["MangaDexFallbackDate"] = release_date
+
                     batch.add(issue_values, {"IssueID": issue_id})
                     fetched_issue_ids.add(issue_id)
                     issue_count += 1
 
-                    release_date = next(
-                        (
-                            issue_values[field]
-                            for field in ("ReleaseDate", "IssueDate")
-                            if issue_values[field] not in _MISSING_CHAPTER_DATES
-                        ),
-                        None,
-                    )
+                    release_date = issue_values["ReleaseDate"]
 
                     try:
                         chapter_float = float(chapter_num)
@@ -357,14 +376,10 @@ def _populate_manga_chapters(mangaid, manga_name, mangadex_uuid, mal_num_chapter
         last_chapter = max(highest_from_aggregate, mangadex.whole_chapter_number(latest_chapter))
         if highest_from_aggregate > 0:
             kept_up_to = last_chapter
-            if unanswered or _mostly_taken_down(listed, stored):
-                kept_up_to = max(last_chapter, _stored_last_chapter(stored.values()))
-            pruned = _prune_placeholders_beyond(
-                mangaid,
-                kept_up_to,
-                fetched_issue_ids,
-                keep_dated=include_unavailable_metadata or all_language_date_fallback,
-            )
+            stored_listings = {key: row for key, row in stored.items() if not _has_fallback_release_date(row)}
+            if unanswered or _mostly_taken_down(listed, stored_listings):
+                kept_up_to = max(last_chapter, _stored_last_chapter(stored_listings.values()))
+            pruned = _prune_placeholders_beyond(mangaid, kept_up_to, fetched_issue_ids)
             if pruned:
                 logger.info(
                     "[MANGA-IMPORT] Removed %d placeholder chapters past chapter %d for %s"

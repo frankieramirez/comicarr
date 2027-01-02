@@ -711,6 +711,7 @@ class TestMangaRefreshPreservesLibraryState:
         existing, configured, wanted, preferred, aggregate = refresh()
         assert all_language_queries == [["3", "4", "5"]]
         assert existing["ReleaseDate"] == "1997-07-23"
+        assert existing["MangaDexFallbackDate"] is None
         assert (configured["ReleaseDate"], configured["IssueName"], configured["VolumeNumber"]) == (
             "2025-01-02",
             "Two",
@@ -736,6 +737,8 @@ class TestMangaRefreshPreservesLibraryState:
             None,
             "Skipped",
         )
+        for chapter in (configured, wanted, preferred, aggregate):
+            assert chapter["MangaDexFallbackDate"] == chapter["ReleaseDate"]
         refresh()
         assert all_language_queries == [["3", "4", "5"]]
 

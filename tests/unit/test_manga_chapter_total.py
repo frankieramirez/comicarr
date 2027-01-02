@@ -23,6 +23,7 @@ from sqlalchemy import create_engine, select
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import comics, issues, metadata
 from comicarr.app.manga import add as manga_add
+from comicarr.app.manga import mangadex
 
 COMIC_ID = "md-series"
 ENGLISH_PARTS = ["1", "1.1", "1.2", "2", "2.1"]
@@ -38,7 +39,12 @@ def engine(monkeypatch):
     monkeypatch.setattr(
         runtime.current(),
         "config",
-        SimpleNamespace(AUTOWANT_ALL=False, MANGADEX_LANGUAGES="en"),
+        SimpleNamespace(
+            AUTOWANT_ALL=False,
+            MANGADEX_LANGUAGES="en",
+            MANGADEX_INCLUDE_UNAVAILABLE=False,
+            MANGADEX_ALL_LANGUAGE_DATE_FALLBACK=False,
+        ),
         raising=False,
     )
     monkeypatch.setattr(
@@ -48,7 +54,7 @@ def engine(monkeypatch):
     return engine
 
 
-def _seed(engine, number, status="Skipped", location=None):
+def _seed(engine, number, status="Skipped", location=None, **fields):
     with engine.begin() as conn:
         conn.execute(
             issues.insert(),
@@ -59,6 +65,7 @@ def _seed(engine, number, status="Skipped", location=None):
                 "ChapterNumber": number,
                 "Status": status,
                 "Location": location,
+                **fields,
             },
         )
 
@@ -113,6 +120,68 @@ def test_refresh_removes_placeholders_past_the_last_chapter(engine, monkeypatch)
 
     assert _chapters(engine) == ["1", "1.1", "1.2", "2", "2.1", "3", "8", "9"]
     assert result["total"] == 8
+
+
+def test_refresh_corrects_configured_language_date_with_both_options_off(engine, monkeypatch):
+    _seed(engine, "2", ReleaseDate="2037-12-31", IssueDate="2037-12-31")
+    monkeypatch.setattr(mangadex, "get_highest_chapter_number", lambda _id: 2)
+
+    _populate()
+
+    with engine.connect() as conn:
+        dates = conn.execute(
+            select(issues.c.ReleaseDate, issues.c.IssueDate).where(issues.c.IssueID == f"{COMIC_ID}-ch2")
+        ).one()
+    assert dates == ("2020-01-01", "2020-01-01")
+
+
+@pytest.mark.parametrize(("unavailable", "all_languages"), [(False, False), (True, False), (False, True)])
+def test_refresh_uses_main_cleanup_for_dated_chapters(engine, monkeypatch, unavailable, all_languages):
+    runtime.current().config.MANGADEX_INCLUDE_UNAVAILABLE = unavailable
+    runtime.current().config.MANGADEX_ALL_LANGUAGE_DATE_FALLBACK = all_languages
+    _seed(engine, "7", status="Wanted", ReleaseDate="2020-02-01")
+    _seed(engine, "8", status="Wanted", IssueDate="2020-02-02", AcquisitionIntent="wanted")
+    _seed(engine, "9", status="Wanted", ReleaseDate="2020-02-03", AcquisitionIntent="wanted")
+    monkeypatch.setattr(mangadex, "get_highest_chapter_number", lambda _id: 3)
+    monkeypatch.setattr(mangadex, "get_fallback_chapter_dates", lambda _id, _numbers: {})
+
+    _populate()
+
+    assert _chapters(engine) == ["1", "1.1", "1.2", "2", "2.1", "3", "9"]
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_refresh_retains_a_fallback_dated_chapter_until_it_gets_an_authoritative_date(engine, monkeypatch, unavailable):
+    config = runtime.current().config
+    config.MANGADEX_INCLUDE_UNAVAILABLE = unavailable
+    config.MANGADEX_ALL_LANGUAGE_DATE_FALLBACK = not unavailable
+    listed = [{"chapter": n, "publish_at": "2020-01-01T00:00:00"} for n in ("1", "2")]
+    if unavailable:
+        listed.append({"chapter": "3", "publish_at": "2020-02-03T00:00:00", "unavailable": True})
+    monkeypatch.setattr(mangadex, "get_all_chapters", lambda _id, **_kwargs: listed)
+    monkeypatch.setattr(mangadex, "get_highest_chapter_number", lambda _id: 3)
+    monkeypatch.setattr(mangadex, "get_fallback_chapter_dates", lambda _id, _numbers: {"3": "2020-02-03"})
+
+    _populate()
+
+    config.MANGADEX_INCLUDE_UNAVAILABLE = False
+    config.MANGADEX_ALL_LANGUAGE_DATE_FALLBACK = False
+    del listed[2:]
+    monkeypatch.setattr(mangadex, "get_highest_chapter_number", lambda _id: 2)
+    _populate()
+    assert _chapters(engine) == ["1", "2", "3"]
+
+    listed.append({"chapter": "3", "publish_at": "2020-02-03T00:00:00"})
+    _populate()
+    with engine.connect() as conn:
+        publication = conn.execute(
+            select(issues.c.ReleaseDate).where(issues.c.IssueID == f"{COMIC_ID}-ch3")
+        ).scalar_one()
+    assert publication == "2020-02-03"
+
+    listed.pop()
+    _populate()
+    assert _chapters(engine) == ["1", "2"]
 
 
 def test_failed_aggregate_removes_nothing(engine, monkeypatch):

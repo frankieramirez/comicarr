@@ -94,10 +94,27 @@ def _build_legacy_fixture(engine):
 
 def test_fresh_database_uses_application_runner_and_is_idempotent(engine):
 
-    assert upgrade_database(engine) == "0026_issue_page_indexes"
-    assert upgrade_database(engine) == "0026_issue_page_indexes"
-    assert current_revision(engine) == "0026_issue_page_indexes"
+    assert upgrade_database(engine) == "0027_mangadex_fallback_dates"
+    assert upgrade_database(engine) == "0027_mangadex_fallback_dates"
+    assert current_revision(engine) == "0027_mangadex_fallback_dates"
     assert set(metadata.tables).issubset(set(inspect(engine).get_table_names()))
+
+
+def test_upgrade_leaves_existing_chapter_dates_unmarked(engine):
+    upgrade_database(engine)
+    command.downgrade(alembic_config(engine), "0026_issue_page_indexes")
+    assert "MangaDexFallbackDate" not in {column["name"] for column in inspect(engine).get_columns("issues")}
+    with engine.begin() as connection:
+        connection.execute(
+            issues.insert().values(IssueID="md-series-ch1", ReleaseDate="2025-02-04", IssueDate="2025-02-04")
+        )
+
+    assert upgrade_database(engine) == "0027_mangadex_fallback_dates"
+
+    with engine.connect() as connection:
+        assert connection.execute(
+            select(issues.c.ReleaseDate, issues.c.IssueDate, issues.c.MangaDexFallbackDate)
+        ).one() == ("2025-02-04", "2025-02-04", None)
 
 
 @pytest.mark.parametrize(
@@ -161,9 +178,9 @@ def test_minimally_shaped_database_cannot_spoof_a_known_revision(engine):
 def test_legacy_adoption_preserves_data_and_is_idempotent_across_dialects(engine):
     _build_legacy_fixture(engine)
 
-    assert upgrade_database(engine) == "0026_issue_page_indexes"
-    assert upgrade_database(engine) == "0026_issue_page_indexes"
-    assert current_revision(engine) == "0026_issue_page_indexes"
+    assert upgrade_database(engine) == "0027_mangadex_fallback_dates"
+    assert upgrade_database(engine) == "0027_mangadex_fallback_dates"
+    assert current_revision(engine) == "0027_mangadex_fallback_dates"
 
     table_names = set(inspect(engine).get_table_names())
     assert "readinglist" not in table_names

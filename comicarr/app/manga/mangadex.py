@@ -1097,7 +1097,7 @@ def get_all_chapters(
     for key, (_, publication) in dated_by_number.items():
         preferred = preferred_by_number[key]
         if _publication_date(preferred.get("publish_at")) is None:
-            preferred_by_number[key] = {**preferred, "release_date": publication}
+            preferred_by_number[key] = {**preferred, "release_date": publication, "date_from_fallback": True}
 
     all_chapters = list(preferred_by_number.values()) + unnumbered
 
