@@ -93,3 +93,20 @@ def test_get_manga_details_uses_english_title_and_keeps_romanized_as_alt():
 
     assert details["name"] == "My Home Is a Kingdom"
     assert details["alt_titles"] == ["Uchi ga Kingdom", "うちがキングダム", "Extra"]
+
+
+def test_search_manga_matches_existing_romanized_series_when_prefer_english_enabled():
+    cfg = SimpleNamespace(MAL_PREFER_ENGLISH_TITLE=True)
+    payload = {"data": [{"node": _sample_node()}], "paging": {}}
+    library = {"name:uchi ga kingdom:2024": "Yes"}
+
+    with (
+        patch.object(runtime.current(), "config", cfg),
+        patch.object(myanimelist, "_make_request", return_value=payload),
+        patch.object(myanimelist, "listLibrary", return_value=library),
+    ):
+        res = myanimelist.search_manga("kingdom")
+
+    assert len(res["results"]) == 1
+    assert res["results"][0]["name"] == "My Home Is a Kingdom"
+    assert res["results"][0]["haveit"] == "Yes"
