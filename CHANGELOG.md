@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.69.1
+
+### Patch Changes
+
+- 5b5a240: Books and manga volumes named with dots, such as "Nightfall.v02.2013.Digital", are now found by the search and filed after the download. Comicarr read "02.2013" as the volume number, so the search refused the book, and a manga volume was downloaded and then not filed.
+  The automatic search now takes names with a dash before the number, such as "Scarlet Witch - 008 (2025)". It refused many of them as "alternate name only".
+- 5051599: Search on a single issue now starts at once while an automatic search runs. Before, it waited until the issue being searched was finished, which took up to six minutes after an indexer had reached its limit. The interrupted search is made again afterwards.
+- 3bf6022: The import folder now reads comic names that are written in other common ways: "Batman.050.2018.Digital-Group", "Batman_050_(2018)" and "Batman 050 - The Wedding (2018)". Until now such files waited for a pick without a suggestion. A year with its month, such as "(Feb 1996)" or "(1996-02)", now counts as a year. Until now it was not seen, and issue 1 from 1940 could be imported as issue 1 of a run from 2016. Files already waiting under such names are imported at the next scan.
+- f75f706: The import folder now also takes files from folders that are not one series, such as "DC Comics/Batman (2016)", a folder for a week, a pack called "Batman 041-052 (2018)", or one folder per file. Until now every file in such a folder waited for a pick. A file is imported when its name has the exact title of a series in your library, a number and a year, and only one series has that issue from that year. Files already waiting in such folders are imported at the next scan. Folders for annuals or books, for another run or another language, recycle bins, and folders you picked a series for work as before.
+- b91a6b9: Saving an indexer in Settings no longer removes or puts back indexers that Prowlarr added or changed while the page was open, and the list shows them when you come back to the page.
+- 5f65b2e: Refreshing a comic with more than 100 issues no longer drops its later issues when a server between you and ComicVine sends an error page instead of one page of the issue list. Comicarr took that page for the end of the list, and the next refresh listed the lost issues as Skipped.
+  A series no longer stays on "Loading" when its refresh or its add stops with an error, for example because a cover arrived incomplete. The weekly release list leaves out a series on "Loading". Series that are on "Loading" now are refreshed by the next daily update.
+  A refresh that failed is done again by the next daily updates, up to three times. Until now its new issues could stay unlisted until the series changed on ComicVine again. A series whose add failed can be added again.
+- 648b585: On MySQL and MariaDB, Health no longer calls a running search worker stopped, the times of jobs are right to about a minute, and a download type with one indexer no longer stays paused for up to 83 minutes too long after that indexer failed.
+- 04a333f: A weekly release list that Comicarr cannot read no longer ends the whole update. This happens when the site answers with a web page, or when one entry has no name or number. Comicarr now goes on with the saved weeks, or asks the backup sources for a week it has not saved. When only the saved list is left, **Background jobs** still shows the update as failed, with the reason.
+- 8e7efad: Auto-Search no longer misses its daily run when another search is under way at that moment. Before, it queued nothing and tried again 24 hours later. "Run now" for Auto-Search in Activity → Health works during a search too. A long backlog is still searched to its end before it starts over; only issues that just came out are searched again meanwhile.
+- 8800c77: Saving Settings changes only the fields that you edited. A page that was open for a while no longer puts back old values over changes made on another device.
+- 836c11c: Searches, series adds, and the weekly release list no longer stop until a restart when an indexer, ComicVine, or the release list accepts a request and then never answers. Comicarr gives up after a while and goes on.
+  A cover that arrives incomplete, or a web page that arrives in its place, is no longer saved as the cover of a series. The next refresh tries again.
+- 69f7a83: An issue that you skip, ignore, pause or grab by hand while Comicarr is still searching for it is no longer downloaded by that search.
+- dd2cb07: Setting a selection to Wanted no longer downloads the issues you already have a second time when it also holds missing ones. This applies to a series page and to Mark Wanted in Releases. On a series page, a bulk action also no longer changes ticked issues that the current filter hides.
+- db58afc: Annuals that carry their year in the title, such as "Batman 2025 Annual" or "Ghostbusters Annual 2018", are now imported after the download. Before, Comicarr found and downloaded them, but left the file in the completed download folder and listed it under Needs attention.
+
 ## 0.69.0
 
 ### Minor Changes
