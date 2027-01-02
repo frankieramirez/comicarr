@@ -206,10 +206,15 @@ def search_manga(name, limit=None, offset=None, sort=None):
         haveit = "No"
         if mal_comic_id in comicLibrary:
             haveit = comicLibrary[mal_comic_id]
-        elif title and year:
-            name_key = "name:" + title.lower().strip() + ":" + str(year).strip()
-            if name_key in comicLibrary:
-                haveit = comicLibrary[name_key]
+        elif year:
+            raw_title = node.get("title") or ""
+            for candidate in (title, raw_title):
+                if not candidate:
+                    continue
+                name_key = "name:" + candidate.lower().strip() + ":" + str(year).strip()
+                if name_key in comicLibrary:
+                    haveit = comicLibrary[name_key]
+                    break
 
         yearRange = [str(year)]
         if str(year).isdigit():
