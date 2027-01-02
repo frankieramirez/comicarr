@@ -62,7 +62,15 @@ def _refusal(status):
     return "rate_limited" if status == 429 else "request_error", "GetComics refused the search (HTTP %s)." % status
 
 
+# "Batman 5" finds every post with a Batman and a 5 anywhere in its text, which can be thousands, and there is a
+# pause before each page. A long list is read on in the largest pages that WordPress gives, and not to its end.
+_PAGE, _LARGE_PAGE = 20, 100
+_MOST_PAGES, _MOST_LARGE_PAGES = 5, 10
+
+
 class GC(object):
+    # Whether a search of this issue found a long list of posts, and the site still answers.
+    long_list = False
     # Why no search of this issue got an answer: a code and a sentence for a person. None once one did.
     failure = None
     answered = False
@@ -192,7 +200,9 @@ class GC(object):
             if runtime.current().config.PACK_PRIORITY:
                 self.search_format.insert(0, "%s %s" % (self.query["comicname"], self.query["year"]))
 
-            for sf in self.search_format:
+            formats, tried = list(self.search_format), []
+            while formats:
+                sf = formats.pop(0)
                 verified_matches = []
                 sf_issue = self.query["issue"]
                 if is_info["chktpb"] == 1 and self.query["comicname"] == sf:
@@ -232,6 +242,7 @@ class GC(object):
                     continue
 
                 search_diagnostics.log_query(is_info, "getcomics", queryline)
+                tried.append(queryline)
 
                 result_generator = self.perform_search_queries(queryline)
                 selected = evaluator.evaluate(
@@ -241,6 +252,13 @@ class GC(object):
                     verified_matches = selected
                     logger.fdebug("verified_matches: %s" % (verified_matches,))
                     break
+                if self.long_list and not formats:
+                    # A pack need not have the number in its title. It has the year in which it begins, which is
+                    # mostly that of the series or of the issue.
+                    for year in (str((is_info or {}).get("SeriesYear")), str(self.query["year"])):
+                        by_year = "%s %s" % (self.query["comicname"], year)
+                        if year.isdecimal() and by_year not in tried + formats:
+                            formats.append(by_year)
                 logger.fdebug("sleep...%s%s" % (runtime.current().config.DDL_QUERY_DELAY, "s"))
                 pacing.wait(runtime.current().config.DDL_QUERY_DELAY)
 
@@ -314,6 +332,7 @@ class GC(object):
     def perform_search_queries(self, queryline):
         page_no = 1
         total_pages = 1
+        per_page, most = _PAGE, None
         seen_urls = set()
         while page_no <= total_pages:
             pause_the_search = runtime.current().config.DDL_QUERY_DELAY
@@ -330,25 +349,37 @@ class GC(object):
                     % (int(diff))
                 )
 
-            gc_page = self.session.get(
-                self.url + "/wp-json/wp/v2/posts",
-                params={
-                    "search": queryline,
-                    "orderby": "relevance",
-                    "per_page": 20,
-                    "page": page_no,
-                    "_fields": "id,date,link,title,excerpt",
-                },
-                verify=True,
-                headers=self.headers,
-                timeout=(30, 30),
-            )
+            try:
+                gc_page = self.session.get(
+                    self.url + "/wp-json/wp/v2/posts",
+                    params={
+                        "search": queryline,
+                        "orderby": "relevance",
+                        "per_page": per_page,
+                        "page": page_no,
+                        "_fields": "id,date,link,title,excerpt",
+                    },
+                    verify=True,
+                    headers=self.headers,
+                    timeout=(30, 30),
+                )
+            except requests.exceptions.Timeout:
+                if per_page == _PAGE or page_no > 1:
+                    raise
+                gc_page = None
+
+            if per_page == _LARGE_PAGE and page_no == 1 and getattr(gc_page, "status_code", None) not in (200, 429):
+                logger.fdebug("GetComics gives no pages of %s posts. Going on with pages of %s." % (per_page, _PAGE))
+                per_page, page_no, total_pages, most = _PAGE, 2, 2, _MOST_PAGES
+                self.provider_stat["lastrun"] = time.time()
+                continue
 
             if gc_page.status_code != 200:
                 logger.warn(
                     f"Search request not returned by GetComics (Code:{gc_page.status_code}).  This may be a CloudFlare block."
                 )
                 self._note_failure(*_refusal(gc_page.status_code))
+                self.long_list = False
                 break
 
             try:
@@ -400,6 +431,12 @@ class GC(object):
             )
             page_results, _next_page = self.parse_search_result(page_html, gc_page.status_code)
             page_no += 1
+            if most is None and total_pages > _MOST_PAGES:
+                per_page, page_no, total_pages, most = _LARGE_PAGE, 1, 1, _MOST_LARGE_PAGES
+                self.long_list = True
+            elif most is not None and total_pages > most:
+                logger.fdebug("Reading %s of %s result pages for %s" % (most, total_pages, queryline))
+                total_pages = most
 
             for result in page_results:
                 if "Weekly" not in self.query.get("comicname", "") and "Weekly" in result.get("title", ""):

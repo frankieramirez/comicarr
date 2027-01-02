@@ -20,6 +20,7 @@
 from types import SimpleNamespace
 
 import pytest
+import requests
 
 from comicarr.app.core import runtime
 from comicarr.app.downloads import getcomics
@@ -231,3 +232,122 @@ def test_a_site_that_does_not_answer_in_time_is_told(monkeypatch):
     source.search(is_info={"chktpb": 0})
 
     assert source.failure == ("timeout", "GetComics did not answer in time.")
+
+
+class _Catalogue(_Session):
+    """A site where ``found`` maps a search to its posts. Every other search finds nothing."""
+
+    def __init__(self, found, refuse=None):
+        super().__init__({})
+        self.found = found
+        self.refuse = refuse
+
+    def get(self, url, params=None, **kwargs):
+        size, page = params["per_page"], params["page"]
+        self.requests.append((params["search"], page) if size == 20 else (params["search"], page, size))
+        if self.refuse and size == 100 and page >= self.refuse[1]:
+            if self.refuse[0] == "timeout":
+                raise requests.exceptions.ReadTimeout("timed out")
+            return _Response({"code": "refused"}, status=self.refuse[0])
+        posts = self.found.get(params["search"], [])
+        first = (page - 1) * size
+        return _Response(posts[first : first + size], total_pages=max(1, -(-len(posts) // size)))
+
+
+def _other_posts(count):
+    return [_post(n, "Batman Beyond #%d (2026)" % n, "https://getcomics.org/%d/" % n) for n in range(count)]
+
+
+_PACK = _post(9999, "Batman #1 \u2013 50 (2016-2018)", "https://getcomics.org/pack/", year="2016-2018")
+
+
+def _search_issue(monkeypatch, found, series_year="2016", refuse=None):
+    settings = {"DDL_QUERY_DELAY": 0, "PACK_PRIORITY": False, "IGNORE_SEARCH_WORDS": []}
+    monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(**settings))
+    source = _source(_Catalogue(found, refuse))
+    source.query = {"comicname": "Batman", "issue": "5", "year": "2018"}
+    source.search_format = ['"%s #%s (%s)"', "%s #%s (%s)", "%s #%s", "%s %s"]
+    monkeypatch.setattr(source, "cookie_receipt", lambda: None)
+    seen = []
+
+    class Evaluator:
+        def evaluate(self, entries, _info, prefer_pack=None):
+            selected = []
+            for entry in entries:
+                seen.append(entry["link"])
+                if entry["link"].endswith("/pack/"):
+                    selected = [entry["link"]]
+                    break
+            return SimpleNamespace(selected=selected)
+
+    matches = source.search({"chktpb": 0, "SeriesYear": series_year}, evaluator=Evaluator())
+    return matches, source.session.requests, seen
+
+
+_USUAL = [('"Batman #5 (2018)"', 1), ("Batman #5 (2018)", 1), ("Batman #5", 1)]
+
+
+def _large(pages):
+    return [("Batman 5", 1), *(("Batman 5", page, 100) for page in range(1, pages + 1))]
+
+
+@pytest.mark.parametrize("count", [0, 20, 100])
+def test_up_to_five_pages_are_read_as_ever(monkeypatch, count):
+    _matches, asked, seen = _search_issue(monkeypatch, {"Batman 5": _other_posts(count)})
+
+    assert len(seen) == count
+    assert asked == [*_USUAL, *(("Batman 5", page) for page in range(1, max(1, count // 20) + 1))]
+
+
+@pytest.mark.parametrize(("count", "pages"), [(101, 2), (600, 6), (1000, 10)])
+def test_a_long_list_is_read_to_its_end_in_large_pages(monkeypatch, count, pages):
+    posts = [*_other_posts(count - 1), _PACK]
+
+    matches, asked, seen = _search_issue(monkeypatch, {"Batman 5": posts})
+
+    assert matches == ["https://getcomics.org/pack/"]
+    assert len(seen) == count
+    assert asked == [*_USUAL, *_large(pages)]
+
+
+def test_a_very_long_list_is_left_and_the_name_is_asked_for_with_the_year(monkeypatch):
+    matches, asked, seen = _search_issue(monkeypatch, {"Batman 5": _other_posts(4000)})
+
+    assert matches == []
+    assert len(seen) == 1000
+    assert asked == [*_USUAL, *_large(10), ("Batman 2016", 1), ("Batman 2018", 1)]
+
+
+@pytest.mark.parametrize("year", ["2016", "2018"])
+def test_a_pack_after_the_last_page_read_is_found_by_the_year_of_the_series_or_of_the_issue(monkeypatch, year):
+    by_year = "Batman %s" % year
+    found = {"Batman 5": [*_other_posts(4000), _PACK], by_year: [*_other_posts(30), _PACK]}
+
+    matches, asked, _seen = _search_issue(monkeypatch, found)
+
+    assert matches == ["https://getcomics.org/pack/"]
+    assert asked[-2:] == [(by_year, 1), (by_year, 2)]
+
+
+@pytest.mark.parametrize("series_year", [None, "None", ""])
+def test_a_series_without_a_year_is_asked_for_with_that_of_the_issue(monkeypatch, series_year):
+    _matches, asked, _seen = _search_issue(monkeypatch, {"Batman 5": _other_posts(4000)}, series_year)
+
+    assert asked[-2:] == [("Batman 5", 10, 100), ("Batman 2018", 1)]
+
+
+@pytest.mark.parametrize("answer", [400, 403, 500, "timeout"])
+def test_a_site_without_large_pages_is_read_in_small_ones(monkeypatch, answer):
+    found = {"Batman 5": [*_other_posts(90), _PACK, *_other_posts(400)[90:]]}
+
+    matches, asked, _seen = _search_issue(monkeypatch, found, refuse=(answer, 1))
+
+    assert matches == ["https://getcomics.org/pack/"]
+    assert asked == [*_USUAL, *_large(1), *(("Batman 5", page) for page in range(2, 6))]
+
+
+@pytest.mark.parametrize(("answer", "first"), [(429, 1), (429, 3), (400, 3), (503, 3)])
+def test_a_refusal_ends_the_list(monkeypatch, answer, first):
+    _matches, asked, _seen = _search_issue(monkeypatch, {"Batman 5": _other_posts(4000)}, refuse=(answer, first))
+
+    assert asked == [*_USUAL, *_large(first)]
