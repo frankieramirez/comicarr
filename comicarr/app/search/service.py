@@ -26,6 +26,7 @@ import requests
 
 import comicarr
 from comicarr.app.acquisition.models import DispatchState, ItemOutcome, RunState
+from comicarr.app.common import placement
 from comicarr.app.common.filesystem import torrent_copy_folder
 from comicarr.app.core import db, job_history, logger, pacing, runtime
 from comicarr.app.core.tables import issues
@@ -869,6 +870,13 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False, 
             torrent_info["error"] = str(reason)
             torrent_info["copied_filepath"] = None
 
+        def handle_copy_failure(reason):
+            if len(torrent_files) == 1 and not placement.downloads_are_moved(runtime.current().config):
+                torrent_info["copied_filepath"] = resolve_torrent_path()
+                return "IN PROGRESS"
+            refuse_import(reason)
+            return "COPY FAILED"
+
         auto_snatch_script = getattr(runtime.current().config, "AUTO_SNATCH_SCRIPT", None)
         auto_snatch_ready = bool(getattr(runtime.current().config, "AUTO_SNATCH", False)) and bool(auto_snatch_script)
         local_torrent_pp = bool(getattr(runtime.current().config, "LOCAL_TORRENT_PP", False))
@@ -950,8 +958,7 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False, 
                             logger.fdebug("New_Filepath: %s" % new_filepath)
                             torrent_info["copied_filepath"] = new_filepath
                         except (_NoCopyMade, OSError) as e:
-                            refuse_import(e)
-                            snatch_status = "COPY FAILED"
+                            snatch_status = handle_copy_failure(e)
                         finally:
                             if torrent_monitor.resume(torrent_hash) is False:
                                 logger.warn(
@@ -969,8 +976,7 @@ def torrentinfo(issueid=None, torrent_hash=None, download=False, monitor=False, 
                             logger.fdebug("New_Filepath: %s" % new_filepath)
                             torrent_info["copied_filepath"] = new_filepath
                         except (_NoCopyMade, OSError) as e:
-                            refuse_import(e)
-                            snatch_status = "COPY FAILED"
+                            snatch_status = handle_copy_failure(e)
                     else:
                         logger.fdebug(
                             "%s has no pause API; skipping the local copy and leaving the torrent running."

@@ -44,6 +44,7 @@ def _torrent_flags(monkeypatch):
                 "AUTO_SNATCH": False,
                 "AUTO_SNATCH_SCRIPT": "",
                 "LOCAL_TORRENT_PP": False,
+                "FILE_OPTS": "move",
                 "PP_SSHHOST": "",
                 "PP_SSHPORT": "",
                 "PP_SSHUSER": "",
@@ -201,6 +202,21 @@ def test_a_failed_copy_still_resumes_the_paused_torrent(monkeypatch, tmp_path):
     assert not copy_dir.exists()
     fake_client.stop_torrent.assert_called_once_with(HASH40)
     fake_client.start_torrent.assert_called_once_with(HASH40)
+
+
+@pytest.mark.parametrize("operation", ["copy", "hardlink", "softlink"])
+def test_single_file_falls_back_when_staging_cannot_write(monkeypatch, tmp_path, operation):
+    ctx = runtime.current()
+    monkeypatch.setattr(ctx.config, "FILE_OPTS", operation)
+    source, copy_dir = _downloaded(tmp_path)
+
+    with patch("os.mkdir", side_effect=PermissionError(errno.EACCES, "read-only download folder")):
+        result = _completed_deluge_download(monkeypatch, tmp_path)
+
+    assert result["snatch_status"] == "MONITOR COMPLETE"
+    assert result["copied_filepath"] == str(source)
+    assert source.read_bytes() == b"comic"
+    assert not copy_dir.exists()
 
 
 def test_a_non_pausable_client_is_monitored_without_being_paused(monkeypatch):
