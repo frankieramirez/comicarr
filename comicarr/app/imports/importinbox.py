@@ -31,7 +31,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from sqlalchemy import select
 
 from comicarr.app.common import series_kind
-from comicarr.app.common.filesystem import without_torrent_copies
+from comicarr.app.common.filesystem import NOT_UTF8, is_utf8, skipped_lines, without_torrent_copies
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import comics
 from comicarr.app.imports.arriving import is_arriving, may_still_grow
@@ -181,6 +181,7 @@ def _collect_file_groups(import_dir, arriving=None):
     Returns dict: {group_key: {"group_name": str, "files": [filepath, ...]}}
     """
     file_groups = {}
+    skipped = []
 
     for root, dirs, files in os.walk(import_dir):
         dirs[:] = without_torrent_copies(dirs)
@@ -189,6 +190,10 @@ def _collect_file_groups(import_dir, arriving=None):
                 continue
 
             filepath = os.path.join(root, filename)
+            if not is_utf8(filepath):
+                # No table can hold such a name, so it would end the scan for every other file.
+                skipped.append((filepath, NOT_UTF8))
+                continue
             if is_arriving(filepath):
                 if arriving is not None:
                     arriving.append(filepath)
@@ -208,6 +213,8 @@ def _collect_file_groups(import_dir, arriving=None):
                 file_groups[group_key] = {"group_name": group_name, "files": []}
             file_groups[group_key]["files"].append(filepath)
 
+    for line in skipped_lines(skipped):
+        logger.warning("[IMPORT-INBOX] %s" % line)
     return file_groups
 
 

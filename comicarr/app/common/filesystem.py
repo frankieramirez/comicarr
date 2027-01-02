@@ -17,6 +17,7 @@ as a parameter to stay free of global state.
 import os
 import re
 
+NOT_UTF8 = "its name is not valid UTF-8. Rename it."
 _TORRENT_COPY_FOLDER = re.compile(r"[0-9a-f]{40}\.copy")
 
 
@@ -38,6 +39,30 @@ def without_torrent_copies(dirnames):
     the one to walk. A walk of the folder above it must not pick up the copy.
     """
     return [name for name in dirnames if not is_torrent_copy(name)]
+
+
+def is_utf8(path):
+    """Whether the database, the log and the API can hold ``path``. A name on disk may be any bytes."""
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def skipped_lines(skipped, most=5):
+    """What the log says about the ``(path, reason)`` pairs a scan skipped.
+
+    A scan runs every few minutes and may skip thousands, so it names the first ones only.
+    """
+    lines = [
+        # A name may hold what the log cannot write.
+        "Skipping %s: %s" % (path.encode("utf-8", "backslashreplace").decode("utf-8"), reason)
+        for path, reason in skipped[:most]
+    ]
+    if len(skipped) > most:
+        lines.append("Skipping %d more files for such reasons" % (len(skipped) - most))
+    return lines
 
 
 def is_path_within_allowed_dirs(path, allowed_dirs, *, strict=False):

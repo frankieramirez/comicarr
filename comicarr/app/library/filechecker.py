@@ -26,7 +26,7 @@ import unicodedata
 from contextlib import contextmanager
 
 from comicarr.app.common import configured as configured
-from comicarr.app.common.filesystem import without_torrent_copies
+from comicarr.app.common.filesystem import NOT_UTF8, is_utf8, skipped_lines, without_torrent_copies
 from comicarr.app.common.numbers import ISSUE_EXCEPTIONS
 from comicarr.app.common.series_names import DYNAMIC_HANDLERS, DYNAMIC_REPLACEMENTS, dynamic_series_name
 from comicarr.app.common.series_names import dynamic_series_key as dynamic_series_key
@@ -120,6 +120,7 @@ class FileChecker(object):
         file=None,
         pp_mode=False,
         only=None,
+        skip_bad=False,
     ):
         if dir:
             self.dir = dir
@@ -172,6 +173,8 @@ class FileChecker(object):
 
         # Look at these paths alone, not at everything in ``dir``.
         self.only = only
+        # A file that cannot be used is left out, where it would end the scan.
+        self.skip_bad = skip_bad
 
         self.failed_files = []
         self.library_spelling = LibrarySpelling()
@@ -1898,6 +1901,7 @@ class FileChecker(object):
         # An empty or ignored-only folder needs no torrent history. A loaded
         # empty set is still valid for every remaining directory in this scan.
         processed = None
+        skipped = []
         for dirname, subs, files in os.walk(dir):
             subs[:] = without_torrent_copies(subs)
             for fname in files:
@@ -1914,19 +1918,26 @@ class FileChecker(object):
                 filename = fname
                 comicsize = 0
                 if os.path.splitext(filename)[1].lower().endswith(comic_ext):
+                    path = os.path.join(dirname, fname)
+                    if (self.skip_bad or not self.pp_mode) and not is_utf8(fname):
+                        # No table can hold such a name, so it would fail the scan for every other file.
+                        skipped.append((path, NOT_UTF8))
+                        continue
+
                     if runtime.current().config.ENABLE_TORRENTS is True and self.pp_mode is True:
                         if processed is None:
                             processed = processed_crcs()
-                        if configured.crc(os.path.join(dirname, fname)) in processed:
+                        if configured.crc(path) in processed:
                             continue
 
-                    if direc is None:
-                        try:
-                            comicsize = os.path.getsize(os.path.join(dir, filename))
-                        except Exception as e:
-                            logger.warn("error: %s" % e)
-                    else:
-                        comicsize = os.path.getsize(os.path.join(dir, direc, fname))
+                    try:
+                        comicsize = os.path.getsize(path)
+                    except OSError as e:
+                        # In a library subfolder the scan stops: a share that drops
+                        # out must not make its issues look deleted.
+                        if direc is not None and not self.skip_bad:
+                            raise
+                        skipped.append((path, e.strerror or type(e).__name__))
 
                     if comicsize == 0:
                         continue
@@ -1939,6 +1950,8 @@ class FileChecker(object):
                         }
                     )
 
+        for line in skipped_lines(skipped):
+            logger.warn(line)
         logger.info("there are %s files." % len(filelist))
 
         return filelist

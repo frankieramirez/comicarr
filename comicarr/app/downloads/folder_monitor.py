@@ -62,6 +62,7 @@ class FolderCheck:
             from comicarr.app.downloads.pp_commands import monitored_folders
 
             finished = self._look_after_grabs(self.left_behind.before_scan) or {}
+            failed = None
             for folder in monitored_folders(runtime.current().config):
                 if not os.path.isdir(folder) or not os.access(folder, os.R_OK | os.X_OK):
                     logger.warn("%s Skipping monitored folder %s: it is missing or unreadable" % (self.module, folder))
@@ -72,11 +73,20 @@ class FolderCheck:
                     runtime.current().monitor_status = "Waiting"
                     job_history.job_management(job="Folder Monitor", status="Waiting")
                     return {"status": "IN PROGRESS"}
+                if outcome.status == "failed":
+                    failed = "Could not check %s: %s" % (folder, outcome.detail)
             self._look_after_grabs(self.left_behind.after_scan, finished)
             logger.info("%s Finished checking for newly snatched downloads" % self.module)
             job_history.job_management(
-                job="Folder Monitor", last_run_completed=common_dates.utctimestamp(), status="Waiting"
+                job="Folder Monitor",
+                last_run_completed=common_dates.utctimestamp(),
+                status="Waiting",
+                failure=failed is not None,
+                failure_message=failed,
             )
+            if failed is not None:
+                # Else the scheduler notes a good run over it.
+                return job_history.FAILED
 
     def _look_after_grabs(self, step, *args):
         """Run ``step``. A failure there must not keep the folders from being scanned."""

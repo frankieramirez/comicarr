@@ -5,6 +5,7 @@ Tests cover file grouping, auto-matching against library series,
 queuing unmatched files for review, and concurrent scan prevention.
 """
 
+import os
 import random
 import re
 from types import SimpleNamespace
@@ -71,6 +72,22 @@ class TestCollectFileGroups:
         assert len(result[batman_key]["files"]) == 2
         assert result[superman_key]["group_name"] == "Superman"
         assert len(result[superman_key]["files"]) == 1
+
+    @pytest.mark.parametrize("place", [b"", b"Batman", b"Sup\xe9rman"])
+    def test_a_name_that_is_not_utf8_does_not_end_the_scan(self, importinbox, tmp_path, place):
+        (tmp_path / "Batman 001.cbz").write_bytes(b"comic")
+        folder = os.path.join(os.fsencode(tmp_path), place)
+        try:
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, b"\xdcbel 001.cbz"), "wb") as f:
+                f.write(b"comic")
+        except OSError:
+            pytest.skip("this filesystem takes UTF-8 names only")
+
+        with patch.object(importinbox, "is_arriving", return_value=False):
+            groups = importinbox._collect_file_groups(str(tmp_path))
+
+        assert [group["files"] for group in groups.values()] == [[str(tmp_path / "Batman 001.cbz")]]
 
     def test_issue_186_nested_manga_folders_stay_separate(self, importinbox):
         with patch("os.walk") as mock_walk:

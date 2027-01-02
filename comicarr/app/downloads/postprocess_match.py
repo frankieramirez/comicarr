@@ -759,6 +759,7 @@ def _match_files(
     rename,
     read_as: tuple[str, str] | None = None,
     chosen: tuple[str, str] | None = None,
+    skip_bad: bool = False,
 ) -> FolderMatches:
     """Match the files in ``nzb_folder`` (or the one named download).
 
@@ -772,6 +773,7 @@ def _match_files(
     ``read_as`` is the path of the only file to match, and the name to read for it.
     ``chosen`` is the path of the file that is the issue asked for, and its series.
     It is matched as if it had a tag to trust.
+    ``skip_bad`` leaves out a file that cannot be used, which would end the scan.
     """
     scan = _Scan(nzb_name, nzb_folder, issueid, comicid, apicall is True, module, extensions, log)
     manual_list = []
@@ -803,7 +805,7 @@ def _match_files(
                 logger.fdebug("%s Now post-processing 0-day pack: %s" % (module, scan.nzb_name))
             else:
                 logger.fdebug("%s Manual Run initiated" % module)
-            flc = filechecker.FileChecker(scan.nzb_folder, justparse=True, pp_mode=True)
+            flc = filechecker.FileChecker(scan.nzb_folder, justparse=True, pp_mode=True, skip_bad=skip_bad)
             filelist = flc.listFiles()
             if filelist["comiccount"] == 0:
                 # An empty folder is what a scan finds on most runs; for a named download it is a fault.

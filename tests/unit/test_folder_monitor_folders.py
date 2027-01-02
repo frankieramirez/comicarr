@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from comicarr.app.core import runtime
+from comicarr.app.core import job_history, runtime
 from comicarr.app.downloads import postprocessing, pp_commands
 from comicarr.app.downloads.folder_monitor import FolderCheck
 
@@ -63,7 +63,8 @@ def monitor(monkeypatch):
 
     def fake_run(request):
         calls.append(request)
-        return types.SimpleNamespace(status=outcomes.get(request["nzb_folder"], "completed"))
+        status = outcomes.get(request["nzb_folder"], "completed")
+        return types.SimpleNamespace(status=status, detail="disk error" if status == "failed" else None)
 
     monkeypatch.setattr(postprocessing, "run", fake_run)
     return SimpleNamespace(updates=updates, calls=calls, outcomes=outcomes)
@@ -86,6 +87,25 @@ def test_monitor_scans_each_folder_and_skips_missing_ones(tmp_path, monkeypatch,
     assert [call["nzb_folder"] for call in monitor.calls] == [str(main), str(magazines)]
     assert all(call["source"] == "monitor" for call in monitor.calls)
     assert "last_run_completed" in monitor.updates[-1]
+    assert monitor.updates[-1]["failure"] is False
+
+
+def test_monitor_says_which_folder_it_could_not_check(tmp_path, monkeypatch, monitor):
+    main = tmp_path / "Comics"
+    magazines = tmp_path / "Magazines"
+    main.mkdir()
+    magazines.mkdir()
+    monkeypatch.setattr(
+        runtime.current(), "config", _config(CHECK_FOLDER=str(main), ADDITIONAL_CHECK_FOLDERS=str(magazines))
+    )
+    monitor.outcomes[str(main)] = "failed"
+
+    # Without this answer the scheduler notes a good run, and the failure is gone.
+    assert FolderCheck().run() is job_history.FAILED
+
+    assert [call["nzb_folder"] for call in monitor.calls] == [str(main), str(magazines)]
+    assert monitor.updates[-1]["failure"] is True
+    assert monitor.updates[-1]["failure_message"] == "Could not check %s: disk error" % main
 
 
 def test_only_check_folder_scans_it_once(tmp_path, monkeypatch, monitor):
