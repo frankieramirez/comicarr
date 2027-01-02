@@ -1198,17 +1198,24 @@ def preview_search_all_missing(ctx, comic_id, *, actor=None, session_id=None):
                 "status_code": 401,
             }
         if selection:
-            from comicarr.app.search.bulk import create_preview
+            from comicarr.app.search.bulk import SearchMissingError, create_preview
 
-            preview.update(
-                create_preview(
+            try:
+                token = create_preview(
                     db.get_engine(),
                     series_id=comic_id,
                     actor=actor,
                     session_id=session_id,
                     selection=selection,
                 )
-            )
+            except SearchMissingError:
+                return {
+                    "success": False,
+                    "error": "%d missing issues are too many for one search. Set some to Skipped first."
+                    % len(selection),
+                    "status_code": 413,
+                }
+            preview.update(token)
     return preview
 
 

@@ -9,6 +9,8 @@
 
 """Durable server-side Search all missing contracts."""
 
+import hashlib
+import json
 import queue
 from types import SimpleNamespace
 
@@ -20,6 +22,7 @@ from comicarr.app.acquisition.runs import RunLedger
 from comicarr.app.core import db, runtime
 from comicarr.app.core.context import AppContext
 from comicarr.app.core.tables import acquisition_runs, acquisition_search_previews, annuals, comics, issues, metadata
+from comicarr.app.search import bulk
 from comicarr.app.series import service as series_service
 
 
@@ -378,3 +381,65 @@ def test_bulk_search_retries_only_the_failed_queue_handoff(monkeypatch):
     assert repeated["status"] == "accepted"
     assert attempted == ["annual-1", "issue-1", "annual-1"]
     assert all(item["dispatch_state"] == "accepted" for item in RunLedger(db.get_engine()).list_items(first["run_id"]))
+
+
+@pytest.mark.parametrize("count", [1130, 2400])
+def test_a_series_with_more_than_a_thousand_missing_issues_is_searched(monkeypatch, count):
+    _ready_route(monkeypatch)
+    # The handoff writes each issue on its own.
+    monkeypatch.setattr(bulk, "dispatch_pending_search_commands", lambda *_args, **_kwargs: {"errors": []})
+    series_id = "md-32d76d19-8a05-4db0-9fc2-e0b0648fe9d0"
+    with db.get_engine().begin() as conn:
+        conn.execute(comics.insert().values(ComicID=series_id, ComicName="Long Run", ComicYear="1997", Status="Active"))
+        conn.execute(
+            issues.insert(),
+            [
+                {
+                    "IssueID": "%s-ch%d" % (series_id, number),
+                    "ComicID": series_id,
+                    "ComicName": "Long Run",
+                    "Issue_Number": str(number),
+                    "Int_IssueNumber": number * 1000,
+                    "ReleaseDate": "2020-01-01",
+                }
+                for number in range(1, count + 1)
+            ],
+        )
+
+    preview = series_service.preview_search_all_missing(_ctx(), series_id, actor="reader", session_id="browser")
+    accepted = series_service.search_all_missing(
+        _ctx(),
+        series_id,
+        "reader",
+        confirm=True,
+        preview_token=preview["preview_token"],
+        fingerprint=preview["fingerprint"],
+        session_id="browser",
+    )
+
+    assert preview["eligibleCount"] == count
+    assert (accepted["success"], accepted["accepted"]) == (True, count)
+
+
+def test_a_selection_that_mysql_cannot_hold_is_refused_and_not_cut():
+    def encoded(count):
+        return json.dumps([hashlib.sha256(str(number).encode()).hexdigest() for number in range(count)])
+
+    fits = encoded(1200)
+    assert len(fits) > bulk.MYSQL_TEXT_BYTES
+    assert bulk._decode(bulk._pack(fits, "mysql")) == json.loads(fits)
+    with pytest.raises(bulk.SearchMissingError, match="safe preview limit"):
+        bulk._pack(encoded(3000), "mysql")
+
+
+def test_a_series_above_the_limit_says_what_to_do(monkeypatch):
+    _ready_route(monkeypatch)
+    _seed_series()
+    monkeypatch.setattr(bulk, "MAX_SELECTION_BYTES", 100)
+
+    preview = series_service.preview_search_all_missing(_ctx(), "160294", actor="reader", session_id="browser")
+
+    assert (preview["success"], preview["status_code"]) == (False, 413)
+    assert "too many for one search" in preview["error"]
+    with db.get_engine().connect() as conn:
+        assert conn.execute(select(acquisition_search_previews)).first() is None
