@@ -48,6 +48,8 @@ from comicarr.app.core.tables import (
 )
 from comicarr.app.downloads import snatch_record
 from comicarr.app.library.filechecker import FileChecker
+from comicarr.app.search import health
+from comicarr.app.search import queries as search_queries
 from comicarr.app.series import comic_add, folder_rescan, watchlist_refresh
 from comicarr.app.series import refresh as series_refresh
 from comicarr.app.series import service as series_service
@@ -549,6 +551,22 @@ def test_a_one_off_download_is_stored_as_its_readers_look_for_it(library):
     with library.engine.connect() as conn:
         found = conn.execute(select(nzblog.c.IssueID).where(nzblog.c.OneOff == "1").order_by(nzblog.c.IssueID))
         assert found.scalars().all() == ["900000", "i7"]
+
+
+def test_times_of_jobs_and_pauses_are_read_as_stored(library):
+    """MySQL shows six digits of a FLOAT: a pause that was over went on for up to 83 minutes."""
+    start = 1798840000
+    # One lies just above, one just below and one between the numbers with six digits.
+    for now in (start + 400, start + 5200, start + 9600):
+        health.record_worker_heartbeat("search", state="idle", timestamp=now - 15)
+        health.record_route_outcome("nzb", success=False, error="500", timestamp=now - 400, blocked_until=now - 100)
+
+        assert health.get_worker_health(now=now)["search"]["alive"] is True
+        (route,) = search_queries.get_health_history_rows(library.engine, health.ROUTE_PREFIX)
+        assert route["next_run_timestamp"] == pytest.approx(now - 100, abs=64)
+        assert route["next_run_timestamp"] < now
+        job = job_history.read_many(["%ssearch" % health.WORKER_PREFIX])["%ssearch" % health.WORKER_PREFIX]
+        assert job["prev_run_timestamp"] == pytest.approx(now - 15, abs=64)
 
 
 def test_phantom_issue_rows_are_copied_and_deleted(library):
