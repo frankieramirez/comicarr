@@ -40,6 +40,20 @@ def without_torrent_copies(dirnames):
     return [name for name in dirnames if not is_torrent_copy(name)]
 
 
+def is_utf8(path):
+    """Whether the database, the log and the API can hold ``path``. A name on disk may be any bytes."""
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def shown(path):
+    """``path`` as the log can write it."""
+    return path.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def is_path_within_allowed_dirs(path, allowed_dirs, *, strict=False):
     """Check if a path is within any of the allowed directories.
 

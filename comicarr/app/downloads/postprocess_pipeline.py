@@ -2853,6 +2853,8 @@ def process_download(request: PostProcessRequest, *, match: Callable, deps: Post
         nzb_folder,
         **({"release": grabbed} if grabbed else {}),
         **({"file_chosen": True} if request.file_chosen else {}),
+        # A folder of many downloads goes on without a bad file. A single one fails, and is told.
+        **({"skip_bad": True} if request.nzb_name == "Manual Run" and not request.journal_release_key else {}),
         issueid=request.issue_id,
         comicid=request.comic_id,
         apicall=api_call,

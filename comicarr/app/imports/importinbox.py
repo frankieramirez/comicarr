@@ -31,7 +31,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from sqlalchemy import select
 
 from comicarr.app.common import series_kind
-from comicarr.app.common.filesystem import without_torrent_copies
+from comicarr.app.common.filesystem import is_utf8, shown, without_torrent_copies
 from comicarr.app.core import db, logger, runtime
 from comicarr.app.core.tables import comics
 from comicarr.app.imports.arriving import is_arriving, may_still_grow
@@ -189,6 +189,10 @@ def _collect_file_groups(import_dir, arriving=None):
                 continue
 
             filepath = os.path.join(root, filename)
+            if not is_utf8(filepath):
+                # No table can hold such a name, so it would end the scan for every other file.
+                logger.warning("[IMPORT-INBOX] Skipping %s: its name is not valid UTF-8. Rename it." % shown(filepath))
+                continue
             if is_arriving(filepath):
                 if arriving is not None:
                     arriving.append(filepath)

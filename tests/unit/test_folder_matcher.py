@@ -422,6 +422,17 @@ def test_a_manual_scan_places_a_library_match_in_its_series_folder(tmp_path, lib
     assert row["Status"] == "Downloaded"
 
 
+def test_a_manual_scan_imports_the_rest_when_one_file_is_a_dead_link(tmp_path, library):
+    path = _download(tmp_path, pipeline.FILENAME)
+    other = path.parent / "Another Download"
+    other.mkdir()
+    (other / "Strange 001 (2004).cbz").symlink_to(tmp_path / "nowhere")
+
+    _processed(path.parent)
+
+    assert (library / pipeline.FILENAME).exists()
+
+
 def test_a_manual_scan_copies_an_arc_only_file_into_its_arc_folder(tmp_path, library, monkeypatch):
     monkeypatch.setattr(runtime.current().config, "STORYARCDIR", True)
     monkeypatch.setattr(runtime.current().config, "COPY2ARCDIR", True)

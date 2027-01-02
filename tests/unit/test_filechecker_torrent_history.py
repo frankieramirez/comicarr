@@ -9,6 +9,7 @@
 
 """Folder scans read the processed torrent history only for eligible archives."""
 
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -16,6 +17,7 @@ import pytest
 from comicarr.app.common import configured
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import issues, snatched
+from comicarr.app.library import filechecker
 from comicarr.app.library.filechecker import FileChecker
 from tests.query_count import count_statements
 
@@ -85,3 +87,40 @@ def test_scan_without_torrent_checks_never_reads_history(folder, torrents, postp
     with count_statements(engine) as sql:
         assert len(FileChecker(pp_mode=postprocess).traverse_directories(str(path))) == 1
     assert sql.count == 0
+
+
+@pytest.mark.parametrize("torrents", [False, True])
+def test_one_bad_file_does_not_end_the_scan_of_a_downloads_folder(folder, monkeypatch, torrents):
+    path, _ = folder
+    monkeypatch.setattr(runtime.current().config, "ENABLE_TORRENTS", torrents)
+    warnings = []
+    monkeypatch.setattr(filechecker.logger, "warn", warnings.append)
+    for place in (path, path / "sub"):
+        place.mkdir(exist_ok=True)
+        (place / "good.cbz").write_bytes(b"good")
+        (place / "gone.cbz").symlink_to(path / "nowhere")
+        try:
+            with open(os.path.join(os.fsencode(place), b"\xdcbel 001.cbz"), "wb") as f:
+                f.write(b"latin-1 name")
+        except OSError:
+            pytest.skip("this filesystem takes UTF-8 names only")
+
+    found = FileChecker(pp_mode=True, skip_bad=True).traverse_directories(str(path))
+
+    assert [(item["directory"], item["filename"]) for item in found] == [
+        (None, "good.cbz"),
+        (str(path / "sub"), "good.cbz"),
+    ]
+    assert len(warnings) == 4
+    for line in warnings:
+        line.encode("utf-8")
+
+
+@pytest.mark.parametrize("pp_mode", [False, True])
+def test_an_unreadable_file_still_ends_the_scan_of_a_library_or_one_download(folder, pp_mode):
+    path, _ = folder
+    (path / "sub").mkdir()
+    (path / "sub" / "gone.cbz").symlink_to(path / "nowhere")
+
+    with pytest.raises(OSError):
+        FileChecker(pp_mode=pp_mode).traverse_directories(str(path))
