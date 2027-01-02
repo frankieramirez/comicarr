@@ -471,7 +471,11 @@ def complete_search_session(
             return False
         records = []
         total_bytes = 0
-        for index, evaluation in enumerate(evaluations[:MAX_CANDIDATES]):
+        # What a person can take stays when there is no room for everything.
+        for index in sorted(range(len(evaluations)), key=lambda index: _can_be_taken(evaluations[index]))[
+            :MAX_CANDIDATES
+        ]:
+            evaluation = evaluations[index]
             candidate_id, ordinal = places[index] if places else (None, index)
             record = _evaluation_record(evaluation, ordinal, session["expires_at"], completed_at, candidate_id)
             record_bytes = len(record["public_json"].encode("utf-8")) + len(
@@ -522,6 +526,12 @@ def complete_search_session(
                 [dict(record, session_id=str(session_id)) for record in records],
             )
     return bool(result.rowcount)
+
+
+def _can_be_taken(evaluation):
+    """0 for an accepted release, 1 for one a person can override, 2 for the others."""
+    verdict = evaluation.verdict or {}
+    return 0 if verdict.get("accepted") else 1 if verdict.get("overrideable") else 2
 
 
 def _bounded_failures(provider_failures):

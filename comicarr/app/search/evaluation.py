@@ -411,14 +411,22 @@ class EvaluationSession:
                 selected = [fallback]
         if self.review and error is None:
             query = is_info or {}
-            if query.get("manga_match_name") or query.get("manga_chapter_target") or query.get("plain_spelling"):
+            if (
+                query.get("manga_match_name")
+                or query.get("manga_chapter_target")
+                or query.get("plain_spelling")
+                or query.get("asked_again")
+            ):
                 # The "vNN" and "vol NN" (or "cNNN" and "chapter NNN") queries can return the same release,
-                # and so can both spellings of a title. A grab needs exactly one match.
+                # and so can both spellings of a title, and a query with and without a year. A grab needs
+                # exactly one match.
                 _add_once(self.evaluations, outcomes)
             else:
                 self.evaluations.extend(outcomes)
         room = OBSERVED_LIMIT - len(self._observed)
-        if room > 0:
+        if room > 0 and (is_info or {}).get("asked_again"):
+            _add_once(self._observed, outcomes[:room])
+        elif room > 0:
             self._observed.extend(outcomes[:room])
         log_evaluation(is_info, outcomes, selected, stopped)
         return EvaluationBatch(tuple(outcomes), tuple(selected), error)
