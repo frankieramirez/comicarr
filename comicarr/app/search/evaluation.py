@@ -424,7 +424,9 @@ class EvaluationSession:
             else:
                 self.evaluations.extend(outcomes)
         room = OBSERVED_LIMIT - len(self._observed)
-        if room > 0:
+        if room > 0 and (is_info or {}).get("asked_again"):
+            _add_once(self._observed, outcomes[:room])
+        elif room > 0:
             self._observed.extend(outcomes[:room])
         log_evaluation(is_info, outcomes, selected, stopped)
         return EvaluationBatch(tuple(outcomes), tuple(selected), error)

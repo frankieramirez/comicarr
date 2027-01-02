@@ -19,7 +19,7 @@ import requests
 
 from comicarr.app.core.tables import comics, issues
 from comicarr.app.search import engine as search
-from comicarr.app.search import interactive, interactive_sessions
+from comicarr.app.search import interactive, interactive_sessions, search_history
 from tests.fakes.indexers import FakeIndexers
 from tests.unit.test_interactive_parallel import OWNER, _read, _start, build  # noqa: F401
 from tests.unit.test_plain_spelling_query import _asked, _search, _words
@@ -101,6 +101,29 @@ def test_nothing_found_costs_one_request_more_for_a_cut_answer(indexers):
     assert _asked(indexers) == ["example series 001", "example series 001 2011", *SHORTER]
 
 
+def test_a_name_with_the_year_is_not_asked_for_again(indexers):
+    with indexers.engine.begin() as conn:
+        conn.execute(comics.update().values(ComicName="Example Series 2011"))
+    _listing(indexers, ["Example Series 2011 %s 001 (2024)" % n for n in range(1000)])
+
+    _search()
+
+    assert _asked(indexers) == ["example series 2011 001", "example series 2011 01", "example series 2011 1"]
+
+
+def test_a_release_in_both_answers_is_one_row_of_the_search_history(indexers, monkeypatch):
+    also = "Example Series z 001 (2011) (Digital)"
+    _listing(indexers, [also, *_newer(120), WANTED])
+    titles = []
+    monkeypatch.setattr(
+        search_history, "record", lambda _id, seen: titles.extend(row["candidate"]["title"] for row in seen)
+    )
+
+    _search()
+
+    assert titles.count(also) == 1 and len(titles) == 101
+
+
 def test_an_indexer_at_its_limit_is_not_asked_on(indexers):
     _listing(indexers, _newer(1000))
 
@@ -128,7 +151,9 @@ def _answer(count, total=None, **values):
 @pytest.mark.parametrize(
     ("count", "total", "cut"),
     [(50, 51, True), (50, 50, False), (50, None, False), (100, 100, True), (100, None, True)]
-    + [(250, None, False), (250, 250, False), (0, 400, False), (3, 400, False), (50, "many", False)],
+    + [(250, None, False), (250, 250, False), (0, 400, False), (3, 400, False), (50, "many", False)]
+    # Doubles were taken out of the list, but not out of the total.
+    + [(75, 400, True), (60, 75, False), (99, 400, False)],
 )
 def test_a_cut_answer_is_told_by_the_total_or_by_a_full_hundred(count, total, cut):
     assert search._answer_was_cut(_answer(count, total)) is cut

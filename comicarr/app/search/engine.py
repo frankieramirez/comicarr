@@ -1886,6 +1886,8 @@ def NZB_SEARCH(
                             and not verified_matches
                             and not (manga_chapter_terms or unfiltered_pass_active())
                             and re.fullmatch(r"(19|20)\d\d", year)
+                            # An annual can have the year in its name.
+                            and year not in comsearch.split("%20")
                         ):
                             # The release can be among the older ones that the answer left out.
                             cut_search = "%s%%20%s" % (comsearch, year)
@@ -1921,8 +1923,9 @@ def NZB_SEARCH(
 
 # As many releases as most indexers list in one answer, the newest first.
 _FULL_ANSWER = 100
-# No indexer stops after so few, so a higher total is wrong.
-_SHORT_ANSWER = 25
+# One with a limit of its own stops at a round number. A higher total beside any other number is wrong,
+# as when doubles were taken out of the list after counting.
+_ROUND = 25
 
 
 def _answer_was_cut(answer):
@@ -1934,7 +1937,8 @@ def _answer_was_cut(answer):
         return True
     try:
         place = answer["feed"]["newznab_response"]
-        return int(place["total"]) > int(place.get("offset") or 0) + listed.total() and listed.total() > _SHORT_ANSWER
+        at_a_limit = listed.total() > _ROUND and listed.total() % _ROUND == 0
+        return at_a_limit and int(place["total"]) > int(place.get("offset") or 0) + listed.total()
     except (KeyError, TypeError, ValueError):
         return False
 
