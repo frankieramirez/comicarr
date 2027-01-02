@@ -34,10 +34,10 @@ from comicarr.app.library import book_names, filechecker
 from comicarr.app.library.title_spelling import LibrarySpelling
 from comicarr.app.manga import manga_parser
 from comicarr.app.search import _pack_membership, _release_title, prowlarr
-from comicarr.app.search._release_identity import generate_id
+from comicarr.app.search._release_identity import generate_id, is_plain_number
 from comicarr.app.search.diagnostics import log_evaluation, safe_provider_name
 
-__all__ = ["EvaluationSession", "EvaluationBatch", "ReleaseCandidateEvaluation"]
+__all__ = ["EvaluationSession", "EvaluationBatch", "ReleaseCandidateEvaluation", "one_per_release"]
 
 _REASON_DEFINITIONS = {
     "accepted.issue": ("Accepted issue match", False, "accepted"),
@@ -98,6 +98,8 @@ class ReleaseCandidateEvaluation:
     reconstruction_hint: dict | None = field(default=None, repr=False)
     satisfies: list | None = None
     posted_to_usenet: str | None = field(default=None, repr=False)
+    # The provider answers that listed this release.
+    answers: frozenset = field(default=frozenset(), repr=False)
 
     def as_dict(self):
         payload = {"candidate": dict(self.candidate), "verdict": dict(self.verdict)}
@@ -257,14 +259,49 @@ def _means_a_novel(title, from_feed):
     return _release_title.says_ebook(title) and (from_feed or not _release_title.is_comic_ebook(title))
 
 
+def _looks_alike(left, right):
+    """The same title and size from one Newznab or Torznab provider, under GUIDs that are plain numbers.
+
+    Some indexer managers make the GUID anew for each answer, so nothing else says that it is one release.
+    """
+
+    def numbered(evaluation):
+        hint = evaluation.reconstruction_hint or {}
+        return hint.get("provider_type") in ("newznab", "torznab") and is_plain_number(hint.get("provider_item_id"))
+
+    same = all(left.candidate[key] == right.candidate[key] for key in ("provider", "title", "size_bytes", "pack"))
+    return same and bool(left.candidate["size_bytes"]) and numbered(left) and numbered(right)
+
+
 def _add_once(listed, outcomes):
     """Add verdicts, keeping one per release: the accepted one if there is one."""
     for outcome in outcomes:
         at = next((n for n, known in enumerate(listed) if _same_release(known, outcome)), None)
         if at is None:
             listed.append(outcome)
-        elif outcome.verdict["accepted"] and not listed[at].verdict["accepted"]:
+            continue
+        answers = listed[at].answers | outcome.answers
+        if outcome.verdict["accepted"] and not listed[at].verdict["accepted"]:
             listed[at] = outcome
+        listed[at].answers = answers
+
+
+def one_per_release(evaluations):
+    """The evaluations without those of a release that an earlier one stands for under another GUID.
+
+    Two that look alike are one release only if no answer has both. The accepted one is kept.
+    """
+    kept = []
+    for evaluation in evaluations:
+        for place in kept:
+            if place[1].isdisjoint(evaluation.answers) and _looks_alike(place[0], evaluation):
+                if evaluation.verdict["accepted"] and not place[0].verdict["accepted"]:
+                    place[0] = evaluation
+                place[1] |= evaluation.answers
+                break
+        else:
+            kept.append([evaluation, evaluation.answers])
+    return [evaluation for evaluation, _answers in kept]
 
 
 class EvaluationSession:
@@ -275,7 +312,7 @@ class EvaluationSession:
     much of a provider iterator as its search mode requires.
 
     ``override_reason`` lets a rejection pass. With ``overridden``, a function
-    of the provider's item id, it does so only for the releases it names.
+    of the provider's item id and the candidate, it does so only for the releases it names.
     """
 
     def __init__(self, *, review=False, override_reason=None, overridden=None, searched_item=None, eligible=None):
@@ -375,6 +412,7 @@ class EvaluationSession:
         elif self.review:
             # GetComics materialized its iterator before evaluating entries.
             entries = list(entries)
+        answer = frozenset([object()])
         outcomes = []
         selected = []
         error = None
@@ -384,6 +422,7 @@ class EvaluationSession:
             evaluation = self._evaluate_entry(entry, is_info)
             if self._searched_item is not None:
                 evaluation.satisfies = self._satisfies(evaluation)
+            evaluation.answers = answer
             outcomes.append(evaluation)
             if evaluation.exception is not None and (batch or not self.review):
                 error = evaluation.exception
@@ -546,7 +585,7 @@ class EvaluationSession:
         candidate = self._normalized_candidate(entry, is_info)
         reconstruction_hint = self._reconstruction_hint(entry, is_info)
         if self._overridden is not None:
-            chosen = self._overridden(reconstruction_hint["provider_item_id"])
+            chosen = self._overridden(reconstruction_hint["provider_item_id"], candidate)
             self._override_reason = self._requested_override if chosen else None
         try:
             accepted = self._match_entry(entry, is_info)
