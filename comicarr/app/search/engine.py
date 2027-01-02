@@ -2541,12 +2541,13 @@ def searchforissue(
                 older_commands = []
                 older_waiting = 0
                 no_release = next_release.without_a_release_for_days()
-                waiting = set()
-                already_waiting = 0
+                waiting = had_their_turn = set()
+                already_waiting = already_searched = 0
                 if rsschecker is None and acquisition_run_id is None:
-                    from comicarr.app.search.commands import waiting_searches
+                    from comicarr.app.search.commands import searched_while_others_wait, waiting_searches
 
                     waiting = waiting_searches()
+                    had_their_turn = searched_while_others_wait()
                 series_by_id = {}
                 scan_results = sorted(results, key=itemgetter("StoreDate"), reverse=True)
                 if rsschecker:
@@ -2740,6 +2741,9 @@ def searchforissue(
                             else:
                                 if acquisition_run_id is None and is_recent_release({"StoreDate": StoreDate}):
                                     command = replace(command, queue_priority=NEW_ISSUE)
+                                elif not older and (command.entity_type, command.issueid) in had_their_turn:
+                                    already_searched += 1
+                                    continue
                                 (older_commands if older else run_commands).append(command)
                             continue
                         else:
@@ -3052,6 +3056,8 @@ def searchforissue(
                 else:
                     if already_waiting:
                         logger.info("%s Wanted item(s) are still waiting from an earlier scan" % already_waiting)
+                    if already_searched:
+                        logger.info("%s other Wanted item(s) come again once those are done" % already_searched)
                     logger.info("Completed Queueing API Search scan")
                     return {
                         "status": "QUEUED",

@@ -44,6 +44,7 @@ from comicarr.app.search.commands import (
     enqueue_search_commands,
     evaluate_search_candidate,
     replay_search_obligations,
+    searched_while_others_wait,
 )
 from comicarr.app.search.queue import FairSearchQueue
 from comicarr.app.series import queries as series_queries
@@ -1654,6 +1655,47 @@ def test_manual_wanted_scan_still_waits_for_the_running_search(acquisition_ledge
     assert wanted_scan_queue.empty()
 
 
+def _search_in_vain(ledger, queue, count):
+    for _ in range(count):
+        command = queue.get_nowait()
+        key = (command["run_id"], command["entity_type"], command["issueid"])
+        assert ledger.claim_item(*key)
+        ledger.record_outcome(*key, ItemOutcome.NO_MATCH)
+
+
+def test_a_long_backlog_is_searched_to_its_end_before_it_starts_over(
+    acquisition_ledger, wanted_scan_queue, monkeypatch
+):
+    """After a restart, the same issues would go first each day and the rest would never come up."""
+    monkeypatch.setattr("comicarr.app.search.engine.new_issue_cutoff", lambda: "2000-01-01")
+    _seed_wanted_backlog(4, "long")
+    _seed_wanted_backlog(1, "out")
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.ComicID == "out").values(ReleaseDate=date.today().isoformat()))
+    assert _scan() == 5
+    _search_in_vain(acquisition_ledger, wanted_scan_queue, 3)
+    work = FairSearchQueue()
+    monkeypatch.setattr(runtime.current(), "search_queue", work)
+    assert replay_search_obligations() == 2
+    _seed_wanted_backlog(1, "added")
+
+    assert _scan() == 2
+    assert [command["issueid"] for command in _drain(work)] == ["out-0", "added-0", "long-2", "long-3"]
+    assert _scan() == 6
+
+
+def test_older_searches_that_wait_do_not_keep_the_newer_ones_from_the_next_scan(acquisition_ledger, wanted_scan_queue):
+    _seed_wanted_backlog(7, "older")
+    _seed_wanted_backlog(1, "new")
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.ComicID == "new").values(DateAdded="2026-02-01"))
+    assert _scan() == 2
+    _search_in_vain(acquisition_ledger, wanted_scan_queue, 1)
+
+    assert _scan() == 1
+    assert [command["issueid"] for command in _drain(wanted_scan_queue)] == ["new-0", "older-0"]
+
+
 def test_scheduled_scan_queues_everything_when_the_ledger_cannot_be_read(
     acquisition_ledger, wanted_scan_queue, monkeypatch
 ):
@@ -1683,7 +1725,8 @@ class _SearchModel:
     """Random faults around the real scan, ledger, queue, replay and worker.
 
     The one promise under test: after a scan, letting the worker run through
-    the queue reaches every Wanted issue.
+    the queue reaches every Wanted issue, but for those that an unfinished run
+    has asked for already. They come with the scan after that.
     """
 
     ISSUES = 6
@@ -1731,8 +1774,11 @@ class _SearchModel:
 
     def scan(self):
         waiting = {command["issueid"] for command in self._waiting()}
+        # An unfinished run has asked for these without a match. They come again once it is done.
+        had_their_turn = {issue_id for _entity_type, issue_id in searched_while_others_wait()}
         queued = _scan()
-        assert queued == len(self.wanted - waiting)
+        assert queued == len(self.wanted - waiting - had_their_turn)
+        return had_their_turn
 
     def refused_scan(self):
         controller = MaintenanceController(get_engine())
@@ -1811,13 +1857,18 @@ class _SearchModel:
             )
         )()
 
-    def reaches_every_wanted_issue(self):
-        self.scan()
+    def _search_all_that_waits(self):
         assert _scan() == 0
         self.searched = []
         while runtime.current().search_queue.qsize():
             self.work()
-        return set(self.searched) == self.wanted
+        return set(self.searched)
+
+    def reaches_every_wanted_issue(self):
+        left_out = self.scan()
+        if self._search_all_that_waits() | left_out != self.wanted:
+            return False
+        return self.scan() == set() and self._search_all_that_waits() == self.wanted
 
 
 def test_no_fault_keeps_a_wanted_issue_from_being_searched_after_the_next_scan(

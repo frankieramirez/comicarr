@@ -141,3 +141,9 @@ class FairSearchQueue(queue.Queue):
         with self.mutex:
             items = [item for lane in self.queue.values() for item in lane if isinstance(item, dict)]
         return {(item.get("run_id"), item.get("entity_type"), item.get("issueid")) for item in items}
+
+    def unfinished_runs(self) -> set:
+        """The run of every waiting search that goes before ``LATER``."""
+        with self.mutex:
+            lanes = [lane for priority, lane in self.queue.items() if priority != LATER]
+            return {item.get("run_id") for lane in lanes for item in lane if isinstance(item, dict)}
