@@ -1081,6 +1081,8 @@ class TestIssueYears:
             "batman.050.2018.Hybrid.Comic.eBook-Group",
             "Batman_050_(2018)_(Digital)_(Group)",
             "Batman_050_2018",
+            "Batman_#50_2018",
+            "Batman_50_(2018)",
             "Batman 050 - The Wedding (2018) (Digital)",
             "Batman 050 (Jul 2018)",
             "Batman 050 (September 2018)",
@@ -1119,12 +1121,31 @@ class TestIssueYears:
             "Batman 050 - The Wedding (2023)",
             "Batman 001 (Feb 1940)",
             "Batman 001 (1940-02)",
+            # A book of collected issues, a month, and a place in a reading order.
+            "Batman 50 - The Wedding (2018)",
+            "Batman.50.2018.Digital",
+            "Batman 050 - Superman 012 The Wedding (2018)",
+            "Batman 050 - Preview (2018)",
+            "Batman.050.2018.TRUEFRENCH",
+            "Batman.050.2018.iTA",
         ],
     )
     def test_such_a_name_of_something_else_waits_for_a_pick(self, importinbox, name):
         group = next(iter(self._groups(importinbox, name).values()))["group_name"]
         assert self._match(importinbox, group, [name]) is None
         assert self._match(importinbox, "Batman", [name], [self.RUNS[1]]) is None
+
+    def test_only_a_month_can_stand_before_the_year(self, importinbox):
+        for folder in ("Batman (Annual 2016)", "Batman (Marvel 2016)", "Batman (Special 2016)"):
+            assert importinbox.match_terms(folder, []) == (folder, set())
+        assert importinbox.match_terms("Batman (Sept. 2016)", []) == ("Batman", {"2016"})
+        assert importinbox.match_terms("Batman", ["Batman 001 (1940) (Scan 2005).cbz"]) == ("Batman", {"1940"})
+
+    def test_a_manga_named_so_waits(self, importinbox):
+        """ "One.Piece.01.2003" can be a chapter or a volume. It was filed with no number."""
+        manga = [{"ComicID": "m", "ComicName": "One Piece", "ComicYear": "2003", "ContentType": "manga"}]
+        for name in ("One.Piece.001.2003", "One_Piece_01_(2003)", "One Piece 001 - Romance Dawn (2003)"):
+            assert self._match(importinbox, "One Piece", [name], manga) is None
 
     def test_a_number_in_a_title_stays_in_it(self, importinbox):
         for name, read in {

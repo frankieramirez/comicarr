@@ -367,7 +367,9 @@ def _match_group(group_key, group_info, series_list, matcher=None):
             selected_titles = [best_match.get("DynamicName") or match_name]
         for filepath in pending_files:
             issue_number = _series_issue_number(filepath, best_match, context)
-            parsed = _read_name(os.path.basename(filepath), best_match.get("ComicName") or match_name)
+            # "One.Piece.01.2003" can be a chapter or a volume.
+            read = manga_parser.parse_manga_filename if series_kind.is_manga(best_match) else _read_name
+            parsed = read(os.path.basename(filepath), series_name=best_match.get("ComicName") or match_name)
             file_title = parsed.get("series_name") if parsed else None
             file_identity = normalize_title(file_title) if file_title else None
             identity_conflict = remembered_series is None and (
@@ -448,17 +450,25 @@ def _match_group(group_key, group_info, series_list, matcher=None):
     return result
 
 
-# "(2018)", and with its month: "(Feb 2018)", "(2018-02)".
-_YEAR_PATTERN = r"[\(\[](?:[A-Za-z]{3,9}\.? )?((?:19|20)\d{2})(?:-\d{2}){0,2}[\)\]]"
+# "(2018)", and with its month: "(Feb 2018)", "(2018-02)". Not "(Annual 2018)".
+_YEAR_PATTERN = (
+    r"[\(\[](?:(?i:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?"
+    r"|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.? )?((?:19|20)\d{2})(?:-\d{2}){0,2}[\)\]]"
+)
 
 # "Batman 050 2018 Digital" and "Batman 050 - The Wedding (2018)", once dots and underscores are spaces.
+# A number of one or two digits there is often a book or a month: "Chew 01 - Taster's Choice (2009)", "MAD 04 2018".
+# A number in the story can be the real one: "Infinity 005 - Avengers 019 The Hunt (2013)".
 _NUMBER_THEN_YEAR = re.compile(
-    r"(?P<title>\S.*?) (?P<number>#?\d{1,4})(?P<story> - [^\W\d][^()\[\]]*)? "
-    r"(?P<year>(?:19|20)\d{2}|[(\[](?:19|20)\d{2}[)\]])(?= |$)(?P<rest>.*)"
+    r"(?P<title>\S.*?) (?:(?P<number>#\d{1,4}|\d{3,4})(?P<story> - [^\W\d][^()\[\]\d]*)? "
+    r"(?P<year>(?:19|20)\d{2}|[(\[](?:19|20)\d{2}[)\]])|(?P<short>\d{1,2}) (?P<marked>[(\[](?:19|20)\d{2}[)\]]))"
+    r"(?= |$)(?P<rest>.*)"
 )
 
 _NOT_THE_ISSUE = re.compile(
-    r"\b(?:german|french|spanish|italian|portuguese|dutch|polish|russian|preview|sample)\b", re.I
+    r"\b(?:german|(?:true)?french|spanish|ita(?:lian)?|portuguese|dutch|polish|russian|swedish|danish|norwegian"
+    r"|finnish|czech|hungarian|turkish|preview|sample(?:r)?)\b",
+    re.I,
 )
 
 
@@ -467,11 +477,13 @@ def _spelled_out(filename):
     stem, ext = os.path.splitext(filename)
     joined = " " not in stem
     found = _NUMBER_THEN_YEAR.fullmatch(re.sub(r"[._]+", " ", stem) if joined else stem)
-    if not found or not (joined or found["story"]) or _NOT_THE_ISSUE.search(found["rest"]):
+    if not found or not (joined or found["story"]):
         return None
-    if _BOOK.search("(" + (found["story"] or "") + re.sub(r"[()\[\]]", " ", found["rest"])):
+    told = (found["story"] or "") + " " + re.sub(r"[()\[\]]", " ", found["rest"])
+    if _BOOK.search("(" + told) or _NOT_THE_ISSUE.search(told):
         return None
-    return "%s %s (%s)%s" % (found["title"], found["number"], found["year"].strip("()[]"), ext)
+    number, year = found["number"] or found["short"], found["year"] or found["marked"]
+    return "%s %s (%s)%s" % (found["title"], number, year.strip("()[]"), ext)
 
 
 def _read_name(filename, series_name=None):
