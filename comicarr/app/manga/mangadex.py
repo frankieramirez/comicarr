@@ -791,13 +791,14 @@ def _publication_date(publish_at):
 
 
 def get_fallback_chapter_dates(manga_id, chapter_numbers):
-    """Look up dates for specific chapters across all languages, including unavailable uploads."""
+    """Look up dates across all languages, returning results from completed batches."""
     numbers = sorted(set(chapter_numbers))
     priority = {language: index for index, language in enumerate(_chapter_languages())}
-    best_dates = {}
+    dates = {}
     limit = 100
     for start in range(0, len(numbers), limit):
         batch = numbers[start : start + limit]
+        best_dates = {}
         offset = 0
         while True:
             data = _make_request(
@@ -812,9 +813,13 @@ def get_fallback_chapter_dates(manga_id, chapter_numbers):
                 },
             )
             if not data or data.get("result") != "ok":
-                return {number: rank[1] for number, rank in best_dates.items()}
+                return dates
 
             entries = data.get("data", [])
+            total = data.get("total", 0)
+            if not entries and offset < total:
+                return dates
+
             for entry in entries:
                 attributes = entry.get("attributes", {})
                 number = attributes.get("chapter")
@@ -826,9 +831,10 @@ def get_fallback_chapter_dates(manga_id, chapter_numbers):
                     best_dates[number] = rank
 
             offset += limit
-            if offset >= data.get("total", 0) or not entries:
+            if offset >= total:
                 break
-    return {number: rank[1] for number, rank in best_dates.items()}
+        dates.update((number, rank[1]) for number, rank in best_dates.items())
+    return dates
 
 
 def chapters_request(manga_id, languages=None, limit=100, offset=0, *, include_unavailable_metadata=False):

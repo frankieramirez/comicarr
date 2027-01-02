@@ -181,6 +181,37 @@ def test_fallback_dates_batches_and_paginates_without_a_language_filter(monkeypa
     assert requests == [("100", 100, 0), ("100", 100, 100), ("200", 1, 0)]
 
 
+@pytest.mark.parametrize("incomplete_page", [None, {"result": "ok", "total": 101, "data": []}])
+def test_fallback_dates_retry_an_incomplete_batch(monkeypatch, incomplete_page):
+    monkeypatch.setattr(runtime.current(), "config", SimpleNamespace(MANGADEX_LANGUAGES="en"))
+    retry = False
+
+    def page(number, language, publication, total):
+        return {
+            "result": "ok",
+            "total": total,
+            "data": [{"attributes": {"chapter": number, "translatedLanguage": language, "publishAt": publication}}],
+        }
+
+    def request(_path, params):
+        if params["chapter[]"][0] == "100":
+            assert params["offset"] == 0
+            return page("100", "en", "2025-01-02", 1)
+        assert params["chapter[]"] == ["200"]
+        if params["offset"] == 0:
+            return page("200", "ru", "2020-01-01", 101)
+        assert params["offset"] == 100
+        return page("200", "en", "2025-01-01", 101) if retry else incomplete_page
+
+    monkeypatch.setattr(mangadex, "_make_request", request)
+
+    dates = mangadex.get_fallback_chapter_dates(MANGA_ID, map(str, range(100, 201)))
+    assert dates == {"100": "2025-01-02"}
+
+    retry = True
+    assert mangadex.get_fallback_chapter_dates(MANGA_ID, ["200"]) == {"200": "2025-01-01"}
+
+
 @pytest.mark.parametrize(
     ("chosen", "asked"),
     [
