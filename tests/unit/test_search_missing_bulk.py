@@ -430,3 +430,16 @@ def test_a_selection_that_mysql_cannot_hold_is_refused_and_not_cut():
     assert bulk._decode(bulk._pack(fits, "mysql")) == json.loads(fits)
     with pytest.raises(bulk.SearchMissingError, match="safe preview limit"):
         bulk._pack(encoded(3000), "mysql")
+
+
+def test_a_series_above_the_limit_says_what_to_do(monkeypatch):
+    _ready_route(monkeypatch)
+    _seed_series()
+    monkeypatch.setattr(bulk, "MAX_SELECTION_BYTES", 100)
+
+    preview = series_service.preview_search_all_missing(_ctx(), "160294", actor="reader", session_id="browser")
+
+    assert (preview["success"], preview["status_code"]) == (False, 413)
+    assert "too many for one search" in preview["error"]
+    with db.get_engine().connect() as conn:
+        assert conn.execute(select(acquisition_search_previews)).first() is None
