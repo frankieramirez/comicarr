@@ -15,6 +15,7 @@ issue or one-off each one belongs to. The expected matches were recorded from
 the pipeline, so they pin the inherited rules rather than describe new ones.
 """
 
+import datetime
 import logging
 import os
 import pathlib
@@ -24,9 +25,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from comicarr.app.acquisition.maintenance import ensure_acquisition_schema
+from comicarr.app.common import dates as common_dates
 from comicarr.app.core import db, runtime
 from comicarr.app.core.tables import annuals, comics, issues, metadata, nzblog, storyarcs, weekly
 from comicarr.app.downloads import service as downloads_service
@@ -1235,6 +1237,60 @@ def test_processing_one_issue_places_its_file_once(tmp_path, library, snatched):
     assert result["success"] is True
     assert [file.suffix for file in library.iterdir()] == [".cbz"]
     assert db.select_one(select(issues.c.Status))["Status"] == "Downloaded"
+
+
+def _on_the_pull_list(**row):
+    """An issue of two days ago in a series that started this year, and ``row`` on the pull list. Returns a file name."""
+    released = datetime.date.today() - datetime.timedelta(days=2)
+    year_of_release, week_of_release, _day = released.isocalendar()
+    with db.get_engine().begin() as conn:
+        published = "January %s - Present" % common_dates.now()[:4]
+        conn.execute(update(comics).values(ComicYear=str(released.year), ComicPublished=published))
+        conn.execute(update(issues).values(ReleaseDate=str(released), IssueDate=str(released)))
+        for week, year in {common_dates.current_week(), (str(week_of_release), str(year_of_release))}:
+            conn.execute(weekly.insert().values(**{"ISSUE": "1", "weeknumber": week, "year": year, **row}))
+    return "Absolute Batman 001 (%d).cbz" % released.year
+
+
+NAMED_OTHERWISE = {"ComicID": pipeline.COMIC_ID, "COMIC": "Batman: Absolute", "DynamicName": "batmanabsolute"}
+NOT_LISTED = {"ComicID": "99", "COMIC": "Nova", "DynamicName": "nova"}
+
+
+@pytest.mark.parametrize("row", [NAMED_OTHERWISE, {**NAMED_OTHERWISE, "ISSUE": "7"}, NOT_LISTED])
+@pytest.mark.parametrize("snatched", [True, False])
+def test_a_grabbed_issue_is_placed_whatever_the_pull_list_says(tmp_path, library, row, snatched):
+    """The download of a series that the pull list names in another way was refused, as of any new series not on it."""
+    name = _on_the_pull_list(**row)
+    if snatched:
+        _snatched(pipeline.ISSUE_ID)
+
+    _process_issue(_download(tmp_path, name).parent)
+
+    assert [path.name for path in library.iterdir()] == [name]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Absolute Batman 002 (YEAR).cbz",
+        "Batman 001 (YEAR).cbz",
+        "Absolute Batman 001 (1998).cbz",
+        # Its name before the dash is the series too, as a second reading.
+        "Absolute Batman - Deep Cut 001 (YEAR).cbz",
+    ],
+)
+def test_a_grabbed_issue_does_not_take_another_comic(tmp_path, library, name):
+    year = _on_the_pull_list(**NAMED_OTHERWISE)[-9:-5]
+
+    _process_issue(_download(tmp_path, name.replace("YEAR", year)).parent)
+
+    assert list(library.iterdir()) == []
+
+
+def test_a_file_in_a_folder_matches_a_series_that_the_pull_list_names_otherwise(tmp_path, library):
+    path = _download(tmp_path, _on_the_pull_list(**NAMED_OTHERWISE))
+
+    assert [match[1] for match in _scan(path.parent)["library"]] == [pipeline.ISSUE_ID]
 
 
 def test_processing_a_snatched_issue_places_a_file_whose_name_says_nothing(tmp_path, library):
