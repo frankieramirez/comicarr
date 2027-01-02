@@ -353,6 +353,21 @@ def waiting_searches(*, work_queue=None, ledger=None):
     return {(entity_type, issue_id) for _run_id, entity_type, issue_id in accepted}
 
 
+def searched_while_others_wait(*, work_queue=None, ledger=None):
+    """``(entity_type, issue id)`` of what was searched in vain by a run that still has searches waiting.
+
+    Queued again now, after a restart they would go before those that were not searched yet.
+    """
+    from comicarr.app.acquisition.runs import RunLedger
+
+    try:
+        runs = (work_queue or runtime.current().search_queue).unfinished_runs()
+        return (ledger or RunLedger()).unmatched_items(runs) if runs else set()
+    except Exception as e:
+        logger.warn("[SEARCH] Unable to tell what an unfinished run has searched; queueing it again: %s" % e)
+        return set()
+
+
 def enqueue_failed_download_retry(
     failure,
     *,

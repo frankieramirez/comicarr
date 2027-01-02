@@ -44,6 +44,7 @@ from comicarr.app.search.commands import (
     enqueue_search_commands,
     evaluate_search_candidate,
     replay_search_obligations,
+    searched_while_others_wait,
 )
 from comicarr.app.search.queue import FairSearchQueue
 from comicarr.app.series import queries as series_queries
@@ -1607,6 +1608,94 @@ def test_scheduled_scan_queues_an_issue_again_when_no_worker_will_reach_it(
     assert _scan() == 1
 
 
+def test_scheduled_scan_queues_while_another_search_runs(acquisition_ledger, wanted_scan_queue, monkeypatch):
+    """The next scan is a day later, so this one must not be dropped for one search that is under way."""
+    monkeypatch.setattr("comicarr.app.search.engine.new_issue_cutoff", lambda: "2000-01-01")
+    _seed_wanted_backlog(3, "busy")
+    enqueue_search_command({"issueid": "busy-0", "comicid": "busy"}, trigger="issue_wanted")
+    searching = runtime.current().search_lock
+    searching.acquire()
+
+    service.run_scheduled_search()
+
+    assert [command["issueid"] for command in _drain(wanted_scan_queue)] == ["busy-0", "busy-1", "busy-2"]
+    assert searching.locked()
+
+
+def test_scan_does_not_free_the_lock_of_a_search_that_began_meanwhile(
+    acquisition_ledger, wanted_scan_queue, monkeypatch
+):
+    from comicarr.app.search import engine as legacy_search
+
+    monkeypatch.setattr("comicarr.app.search.engine.new_issue_cutoff", lambda: "2000-01-01")
+    _seed_wanted_backlog(1, "late")
+    searching = runtime.current().search_lock
+    rows = legacy_search._wanted_candidate_rows
+
+    def rows_while_a_search_begins(*args):
+        searching.acquire(blocking=False)
+        return rows(*args)
+
+    monkeypatch.setattr(legacy_search, "_wanted_candidate_rows", rows_while_a_search_begins)
+
+    assert _scan() == 1
+    assert searching.locked()
+
+
+def test_manual_wanted_scan_still_waits_for_the_running_search(acquisition_ledger, wanted_scan_queue):
+    """It queues issues that already wait too, so it stays refused while one is searched."""
+    from comicarr.app.search import engine as legacy_search
+
+    _seed_wanted_backlog(1, "asked")
+    runtime.current().search_lock.acquire()
+
+    result = legacy_search.searchforissue(acquisition_run_id="run", acquisition_trigger="manual_wanted_scan")
+
+    assert result == {"status": "IN PROGRESS"}
+    assert wanted_scan_queue.empty()
+
+
+def _search_in_vain(ledger, queue, count):
+    for _ in range(count):
+        command = queue.get_nowait()
+        key = (command["run_id"], command["entity_type"], command["issueid"])
+        assert ledger.claim_item(*key)
+        ledger.record_outcome(*key, ItemOutcome.NO_MATCH)
+
+
+def test_a_long_backlog_is_searched_to_its_end_before_it_starts_over(
+    acquisition_ledger, wanted_scan_queue, monkeypatch
+):
+    """After a restart, the same issues would go first each day and the rest would never come up."""
+    monkeypatch.setattr("comicarr.app.search.engine.new_issue_cutoff", lambda: "2000-01-01")
+    _seed_wanted_backlog(4, "long")
+    _seed_wanted_backlog(1, "out")
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.ComicID == "out").values(ReleaseDate=date.today().isoformat()))
+    assert _scan() == 5
+    _search_in_vain(acquisition_ledger, wanted_scan_queue, 3)
+    work = FairSearchQueue()
+    monkeypatch.setattr(runtime.current(), "search_queue", work)
+    assert replay_search_obligations() == 2
+    _seed_wanted_backlog(1, "added")
+
+    assert _scan() == 2
+    assert [command["issueid"] for command in _drain(work)] == ["out-0", "added-0", "long-2", "long-3"]
+    assert _scan() == 6
+
+
+def test_older_searches_that_wait_do_not_keep_the_newer_ones_from_the_next_scan(acquisition_ledger, wanted_scan_queue):
+    _seed_wanted_backlog(7, "older")
+    _seed_wanted_backlog(1, "new")
+    with get_engine().begin() as conn:
+        conn.execute(issues.update().where(issues.c.ComicID == "new").values(DateAdded="2026-02-01"))
+    assert _scan() == 2
+    _search_in_vain(acquisition_ledger, wanted_scan_queue, 1)
+
+    assert _scan() == 1
+    assert [command["issueid"] for command in _drain(wanted_scan_queue)] == ["new-0", "older-0"]
+
+
 def test_scheduled_scan_queues_everything_when_the_ledger_cannot_be_read(
     acquisition_ledger, wanted_scan_queue, monkeypatch
 ):
@@ -1636,7 +1725,8 @@ class _SearchModel:
     """Random faults around the real scan, ledger, queue, replay and worker.
 
     The one promise under test: after a scan, letting the worker run through
-    the queue reaches every Wanted issue.
+    the queue reaches every Wanted issue, but for those that an unfinished run
+    has asked for already. They come with the scan after that.
     """
 
     ISSUES = 6
@@ -1684,8 +1774,11 @@ class _SearchModel:
 
     def scan(self):
         waiting = {command["issueid"] for command in self._waiting()}
+        # An unfinished run has asked for these without a match. They come again once it is done.
+        had_their_turn = {issue_id for _entity_type, issue_id in searched_while_others_wait()}
         queued = _scan()
-        assert queued == len(self.wanted - waiting)
+        assert queued == len(self.wanted - waiting - had_their_turn)
+        return had_their_turn
 
     def refused_scan(self):
         controller = MaintenanceController(get_engine())
@@ -1764,13 +1857,18 @@ class _SearchModel:
             )
         )()
 
-    def reaches_every_wanted_issue(self):
-        self.scan()
+    def _search_all_that_waits(self):
         assert _scan() == 0
         self.searched = []
         while runtime.current().search_queue.qsize():
             self.work()
-        return set(self.searched) == self.wanted
+        return set(self.searched)
+
+    def reaches_every_wanted_issue(self):
+        left_out = self.scan()
+        if self._search_all_that_waits() | left_out != self.wanted:
+            return False
+        return self.scan() == set() and self._search_all_that_waits() == self.wanted
 
 
 def test_no_fault_keeps_a_wanted_issue_from_being_searched_after_the_next_scan(

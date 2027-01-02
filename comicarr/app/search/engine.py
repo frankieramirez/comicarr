@@ -2277,7 +2277,10 @@ def searchforissue(
     # An Interactive Search (review) pass does not use the search lock, so it
     # runs beside a background search.
     exclusive = not evaluator.review
-    if rsschecker != "yes" and exclusive and runtime.current().search_lock.locked():
+    # A scheduled scan asks no indexer. It only adds to the search queue, without
+    # the issues that wait there, so a running search is no reason to drop it.
+    only_queues = not issueid and not rsschecker and acquisition_run_id is None
+    if rsschecker != "yes" and exclusive and not only_queues and runtime.current().search_lock.locked():
         logger.info("A search is currently in progress....queueing this up again to try in a bit.")
         return {"status": "IN PROGRESS"}
 
@@ -2538,12 +2541,13 @@ def searchforissue(
                 older_commands = []
                 older_waiting = 0
                 no_release = next_release.without_a_release_for_days()
-                waiting = set()
-                already_waiting = 0
+                waiting = had_their_turn = set()
+                already_waiting = already_searched = 0
                 if rsschecker is None and acquisition_run_id is None:
-                    from comicarr.app.search.commands import waiting_searches
+                    from comicarr.app.search.commands import searched_while_others_wait, waiting_searches
 
                     waiting = waiting_searches()
+                    had_their_turn = searched_while_others_wait()
                 series_by_id = {}
                 scan_results = sorted(results, key=itemgetter("StoreDate"), reverse=True)
                 if rsschecker:
@@ -2737,6 +2741,9 @@ def searchforissue(
                             else:
                                 if acquisition_run_id is None and is_recent_release({"StoreDate": StoreDate}):
                                     command = replace(command, queue_priority=NEW_ISSUE)
+                                elif not older and (command.entity_type, command.issueid) in had_their_turn:
+                                    already_searched += 1
+                                    continue
                                 (older_commands if older else run_commands).append(command)
                             continue
                         else:
@@ -3049,9 +3056,9 @@ def searchforissue(
                 else:
                     if already_waiting:
                         logger.info("%s Wanted item(s) are still waiting from an earlier scan" % already_waiting)
+                    if already_searched:
+                        logger.info("%s other Wanted item(s) come again once those are done" % already_searched)
                     logger.info("Completed Queueing API Search scan")
-                    if runtime.current().search_lock.locked():
-                        runtime.current().search_lock.release()
                     return {
                         "status": "QUEUED",
                         "queued_count": queued_count,

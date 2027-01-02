@@ -636,6 +636,15 @@ class RunLedger:
         with self.engine.connect() as conn:
             return {tuple(row) for row in conn.execute(stmt)}
 
+    def unmatched_items(self, run_ids):
+        """``(entity_type, entity_id)`` of every item of these runs that ended without a match."""
+        row = acquisition_run_items.c
+        stmt = select(row.entity_type, row.entity_id).where(
+            row.run_id.in_(run_ids), row.state == ItemOutcome.NO_MATCH.value
+        )
+        with self.engine.connect() as conn:
+            return {tuple(found) for found in conn.execute(stmt)}
+
     def latest_item_ids(self, command_kind, *, leave_out=()):
         """Two ``item_id`` of every ``(entity_type, entity_id)``; a higher one was accepted later.
 
