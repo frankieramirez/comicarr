@@ -1223,16 +1223,17 @@ def _safe_task_done(queue):
         pass
 
 
-def _requeue_search_command(queue, command, ledger, reason):
+def _requeue_search_command(queue, command, ledger, reason, *, first=False):
     requeued = None
     if ledger and command.run_id:
         requeued = ledger.record_requeue(command.run_id, command.entity_type, command.issueid, reason=reason)
-    queue.put(command.to_mapping())
+    put = queue.put_back if first else queue.put
+    put(command.to_mapping())
     return requeued
 
 
 # After so many starts an automatic search is not interrupted any more.
-_GIVES_WAY = 2
+_GIVES_WAY = 1
 
 
 def _whom_to_let_pass(queue, command, begun):
@@ -1354,7 +1355,9 @@ def search_queue(queue, ledger=None, maintenance=None):
                         result = _process_search_command(command)
             except GaveWay:
                 logger.info("[SEARCH-QUEUE] %s waits, as someone asked for another issue" % command.issueid)
-                _requeue_search_command(queue, command, command_ledger, "a search someone asked for goes first")
+                _requeue_search_command(
+                    queue, command, command_ledger, "a search someone asked for goes first", first=True
+                )
                 continue
             except Exception as e:
                 if not isinstance(e, MaintenanceBlocked):

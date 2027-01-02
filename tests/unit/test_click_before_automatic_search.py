@@ -96,27 +96,31 @@ def test_a_click_goes_before_the_automatic_search_that_waits(work, run):
 
     log = run({("auto", 1): lambda: click("clicked")})
 
-    assert log == ["auto", "clicked", "clicked done", "next", "next done", "auto", "auto done"]
+    assert log == ["auto", "clicked", "clicked done", "auto", "auto done", "next", "next done"]
     assert outcomes() == {}
 
 
-def test_an_automatic_search_is_interrupted_twice_at_most(work, run):
+def test_an_automatic_search_is_interrupted_once_at_most(work, run):
     put("auto")
 
-    log = run({("auto", turn): lambda turn=turn: click("click-%s" % turn) for turn in (1, 2, 3)})
+    log = run({("auto", turn): lambda turn=turn: click("click-%s" % turn) for turn in (1, 2)})
 
-    assert log == [
-        "auto",
-        "click-1",
-        "click-1 done",
-        "auto",
-        "click-2",
-        "click-2 done",
-        "auto",
-        "auto done",
-        "click-3",
-        "click-3 done",
-    ]
+    assert log == ["auto", "click-1", "click-1 done", "auto", "auto done", "click-2", "click-2 done"]
+
+
+@pytest.mark.parametrize("lane", ["new_issue", "routine", "recovery", "later"])
+def test_a_search_that_gave_way_is_first_of_its_kind_again(lane):
+    work = FairSearchQueue()
+    for number in range(3):
+        work.put({"issueid": number, "run_id": number, "queue_priority": lane})
+    gave_way = work.get()
+    work.task_done()
+    work.put_back(gave_way)
+
+    assert [work.get()["issueid"] for _ in range(3)] == [0, 1, 2]
+    for _ in range(3):
+        work.task_done()
+    work.join()
 
 
 def test_it_has_its_turn_between_many_clicks(work, run):

@@ -83,6 +83,11 @@ class _RunTurns:
     def append(self, item: Any) -> None:
         self._runs.setdefault(item.get("run_id"), deque()).append(item)
 
+    def appendleft(self, item: Any) -> None:
+        run_id = item.get("run_id")
+        self._runs.setdefault(run_id, deque()).appendleft(item)
+        self._runs.move_to_end(run_id, last=False)
+
     def popleft(self) -> Any:
         run_id, items = next(iter(self._runs.items()))
         item = items.popleft()
@@ -141,6 +146,13 @@ class FairSearchQueue(queue.Queue):
 
     def _put(self, item: Any) -> None:
         self.queue[self._priority(item)].append(item)
+
+    def put_back(self, item: Any) -> None:
+        """Queue a search that gave way ahead of the others of its kind, so it does not lose its turn."""
+        with self.mutex:
+            self.queue[self._priority(item)].appendleft(item)
+            self.unfinished_tasks += 1
+            self.not_empty.notify()
 
     def _get(self) -> Any:
         if self.queue[CONTROL]:
