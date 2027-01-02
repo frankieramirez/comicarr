@@ -34,7 +34,7 @@ from comicarr.app.downloads.torrent import monitor as torrent_monitor
 from comicarr.app.library import filers
 from comicarr.app.search import download_limits, fast_start, rss
 from comicarr.app.search.commands import SearchCommand, SearchCommandError
-from comicarr.app.search.queue import LATER
+from comicarr.app.search.queue import INTERACTIVE, LATER, GaveWay, giving_way
 from comicarr.app.search.routes import classify, route_health
 
 
@@ -1223,12 +1223,29 @@ def _safe_task_done(queue):
         pass
 
 
-def _requeue_search_command(queue, command, ledger, reason):
+def _requeue_search_command(queue, command, ledger, reason, *, first=False):
     requeued = None
     if ledger and command.run_id:
         requeued = ledger.record_requeue(command.run_id, command.entity_type, command.issueid, reason=reason)
-    queue.put(command.to_mapping())
+    put = queue.put_back if first else queue.put
+    put(command.to_mapping())
     return requeued
+
+
+# After so many starts an automatic search is not interrupted any more.
+_GIVES_WAY = 1
+
+
+def _whom_to_let_pass(queue, command, begun):
+    """What tells an automatic search that a person waits, or None when it runs to its end.
+
+    With several such searches in the queue it is the turn of this one all the same.
+    Who asks for the very issue that is searched for waits less when this goes on than when it starts again.
+    """
+    someone_waits = getattr(queue, "someone_waits", None)
+    if someone_waits is None or not command.run_id or command.queue_priority == INTERACTIVE:
+        return None
+    return None if begun >= _GIVES_WAY or someone_waits() else partial(someone_waits, besides=command.issueid)
 
 
 # A search that began this often is not kept again, or a disk that is full for some
@@ -1333,8 +1350,15 @@ def search_queue(queue, ledger=None, maintenance=None):
                     started = time.monotonic()
                     run = command_ledger.get_run(command.run_id) if command_ledger and command.run_id else None
                     engine = comicarr.app.search.engine
-                    with engine.without_feeds() if new_wanted.skips_feeds(run) else nullcontext():
+                    feeds = engine.without_feeds() if new_wanted.skips_feeds(run) else nullcontext()
+                    with feeds, giving_way(_whom_to_let_pass(queue, command, begun)):
                         result = _process_search_command(command)
+            except GaveWay:
+                logger.info("[SEARCH-QUEUE] %s waits, as someone asked for another issue" % command.issueid)
+                _requeue_search_command(
+                    queue, command, command_ledger, "a search someone asked for goes first", first=True
+                )
+                continue
             except Exception as e:
                 if not isinstance(e, MaintenanceBlocked):
                     if command_ledger and command.run_id:

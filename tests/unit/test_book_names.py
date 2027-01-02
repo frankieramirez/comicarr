@@ -104,7 +104,7 @@ def _held():
     return {row["IssueID"]: row["Location"] for row in rows}
 
 
-def _imported(tmp_path, name):
+def _imported(tmp_path, name, issue_id="i1-1"):
     """The issue that a download grabbed for the book is filed as."""
     from comicarr.app.downloads import postprocess_match
 
@@ -112,7 +112,7 @@ def _imported(tmp_path, name):
     found = postprocess_match.match_folder(
         name,
         str(path.parent),
-        issueid="i1-1",
+        issueid=issue_id,
         comicid="1",
         apicall=True,
         module="",
@@ -190,3 +190,14 @@ def test_the_run_of_the_same_name_gets_neither_the_book_nor_its_file(library):
     pipeline.write_download(folder / (NAMES[0] + ".cbz"))
     force_rescan("2")
     assert _held() == {}
+
+
+@pytest.mark.parametrize("name", ["Nightfall.%s.2013.Digital.Zone-Empire", "Nightfall %s (2013) (Digital)"])
+@pytest.mark.parametrize("label, accepted", [("v02", True), ("Vol.02", True), ("v03", False)])
+def test_a_year_after_the_volume_number_is_not_part_of_it(library, name, label, accepted):
+    """ "Nightfall.v02.2013" was read as volume 2.2013 by the search and by the import."""
+    _add(library, "Nightfall", count=3)
+    wanted = {"IssueID": "i2-1", "IssueNumber": "2", "findcomiciss": "2", "intIss": 2000}
+    assert _accepted(name % label, "Nightfall", **wanted) is accepted
+    if accepted:
+        assert _imported(library, name % label + ".cbz", "i2-1") == [(name % label + ".cbz", "i2-1")]

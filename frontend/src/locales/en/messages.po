@@ -229,8 +229,8 @@ msgstr "{0, plural, one {# result, {rejected} rejected, {accepted} acceptable.} 
 msgid "{0, plural, one {# search} other {# searches}}"
 msgstr "{0, plural, one {# search} other {# searches}}"
 
+#. placeholder {0}: selectedIssues.length
 #. placeholder {0}: selectedSeriesIds.length
-#. placeholder {0}: selectedTargets.length
 #: src/components/series/SeriesTable.tsx
 #: src/pages/SeriesDetailPage.tsx
 msgid "{0, plural, one {# selected} other {# selected}}"
@@ -1036,6 +1036,10 @@ msgstr "{offset, plural, one {In # week} other {In # weeks}}"
 #: src/components/whats-new/WhatsNewModal.tsx
 msgid "{overflow, plural, one {…and # earlier release} other {…and # earlier releases}}"
 msgstr "{overflow, plural, one {…and # earlier release} other {…and # earlier releases}}"
+
+#: src/hooks/useQueue.ts
+msgid "{owned, plural, one {# issue you already have was left as it is} other {# issues you already have were left as they are}}"
+msgstr "{owned, plural, one {# issue you already have was left as it is} other {# issues you already have were left as they are}}"
 
 #: src/pages/ShelfPage.tsx
 msgid "{paid} paid"

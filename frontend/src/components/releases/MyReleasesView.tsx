@@ -16,7 +16,9 @@ import { RefreshCw, Search } from "lucide-react";
 import {
   useForceSearch,
   useBulkQueueIssues,
+  bulkToast,
   describeBulkResult,
+  rowsToWant,
   type BulkIssueResult,
 } from "@/hooks/useQueue";
 import { useBulkSetIssueStatus, useRetrySearchRun } from "@/hooks/useSeries";
@@ -27,6 +29,7 @@ import WeekStrip from "@/components/releases/WeekStrip";
 import type { ReleaseFormat } from "@/components/releases/releaseFormat";
 import { useToast } from "@/components/ui/toast";
 import { Skeleton } from "@/components/ui/skeleton";
+import { isOwnedStatus } from "@/lib/issueStatus";
 import { DataTable } from "@/components/data-table/DataTable";
 import { useUpcomingColumns } from "@/components/queue/upcomingColumns";
 import BulkActionBar from "@/components/queue/BulkActionBar";
@@ -238,18 +241,26 @@ export default function MyReleasesView({
     run: (ids: string[]) => Promise<BulkIssueResult>,
     action: "queue" | "skip",
   ) => {
-    const ids = selectedRows
-      .filter(textMatcher(boxText.current))
-      .map((issue) => issue.IssueID);
-    if (ids.length > 0) reportBulkResult(await run(ids), action);
+    const shown = selectedRows.filter(textMatcher(boxText.current));
+    const changing =
+      action === "queue"
+        ? rowsToWant(shown, (issue) => isOwnedStatus(issue.Status))
+        : shown;
+    if (changing.length === 0) return;
+    reportBulkResult(
+      await run(changing.map((issue) => issue.IssueID)),
+      action,
+      shown.length - changing.length,
+    );
   };
 
   const reportBulkResult = (
     result: BulkIssueResult,
     action: "queue" | "skip",
+    owned: number,
   ) => {
-    const { type, message, keep } = describeBulkResult(result, action);
-    addToast({ type, message });
+    const { keep, ...report } = describeBulkResult(result, action);
+    addToast(bulkToast(report, owned));
     table.setRowSelection(
       Object.fromEntries(keep.map((id) => [id.replace(/^issue:/, ""), true])),
     );

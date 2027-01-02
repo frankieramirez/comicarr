@@ -143,6 +143,35 @@ export function describeBulkResult(
   };
 }
 
+/**
+ * The rows of a selection that Want goes to. An issue you have and set to
+ * Wanted is downloaded again, so it is left out next to one that is missing.
+ * A selection of nothing but issues you have asks for just that, and gets it.
+ */
+export function rowsToWant<T>(rows: T[], isOwned: (row: T) => boolean): T[] {
+  const missing = rows.filter((row) => !isOwned(row));
+  return missing.length > 0 ? missing : rows;
+}
+
+/** The toast for a bulk outcome that left `owned` issues out of a Want. */
+export function bulkToast(
+  {
+    type,
+    message,
+  }: Pick<ReturnType<typeof describeBulkResult>, "type" | "message">,
+  owned: number,
+) {
+  if (owned === 0) return { type, message };
+  return {
+    type,
+    title: message,
+    description: plural(owned, {
+      one: "# issue you already have was left as it is",
+      other: "# issues you already have were left as they are",
+    }),
+  };
+}
+
 export async function applySequentially(
   issueIds: string[],
   action: (id: string) => Promise<unknown>,

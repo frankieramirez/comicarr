@@ -261,6 +261,43 @@ describe.each([
   });
 });
 
+describe("Mark Wanted next to issues you have", () => {
+  const owned = (id: string, name: string, Status: string) => ({
+    ...issue(id, name, "Harbor"),
+    Status,
+  });
+
+  it("leaves them alone and says so", async () => {
+    const { sent } = await openReleases([
+      ...THIS_WEEK,
+      owned("have", "Aquaman", "Downloaded"),
+      owned("kept", "Flash", "Archived"),
+    ]);
+    selectAll();
+    press("Mark Wanted");
+
+    await screen.findByText("3 issues queued");
+    expect(
+      screen.getByText("2 issues you already have were left as they are"),
+    ).toBeTruthy();
+    expect(sent).toEqual(["queue bat", "queue sup", "queue zor"]);
+    expect(screen.queryByText(/issues? selected/)).toBeNull();
+  });
+
+  it("still gets a new copy when nothing else is ticked", async () => {
+    const { sent } = await openReleases([
+      ...THIS_WEEK,
+      owned("have", "Aquaman", "Downloaded"),
+    ]);
+    fireEvent.click(screen.getByLabelText("Select Aquaman"));
+    press("Mark Wanted");
+
+    await screen.findByText("1 issue queued");
+    expect(sent).toEqual(["queue have"]);
+    expect(screen.queryByText(/already have/)).toBeNull();
+  });
+});
+
 describe("Skip on the ticked rows", () => {
   const skipAll = () => {
     selectAll();
