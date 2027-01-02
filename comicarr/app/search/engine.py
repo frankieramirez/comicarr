@@ -2277,7 +2277,10 @@ def searchforissue(
     # An Interactive Search (review) pass does not use the search lock, so it
     # runs beside a background search.
     exclusive = not evaluator.review
-    if rsschecker != "yes" and exclusive and runtime.current().search_lock.locked():
+    # A scheduled scan asks no indexer. It only adds to the search queue, without
+    # the issues that wait there, so a running search is no reason to drop it.
+    only_queues = not issueid and not rsschecker and acquisition_run_id is None
+    if rsschecker != "yes" and exclusive and not only_queues and runtime.current().search_lock.locked():
         logger.info("A search is currently in progress....queueing this up again to try in a bit.")
         return {"status": "IN PROGRESS"}
 
@@ -3050,8 +3053,6 @@ def searchforissue(
                     if already_waiting:
                         logger.info("%s Wanted item(s) are still waiting from an earlier scan" % already_waiting)
                     logger.info("Completed Queueing API Search scan")
-                    if runtime.current().search_lock.locked():
-                        runtime.current().search_lock.release()
                     return {
                         "status": "QUEUED",
                         "queued_count": queued_count,

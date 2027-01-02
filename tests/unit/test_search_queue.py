@@ -1607,6 +1607,53 @@ def test_scheduled_scan_queues_an_issue_again_when_no_worker_will_reach_it(
     assert _scan() == 1
 
 
+def test_scheduled_scan_queues_while_another_search_runs(acquisition_ledger, wanted_scan_queue, monkeypatch):
+    """The next scan is a day later, so this one must not be dropped for one search that is under way."""
+    monkeypatch.setattr("comicarr.app.search.engine.new_issue_cutoff", lambda: "2000-01-01")
+    _seed_wanted_backlog(3, "busy")
+    enqueue_search_command({"issueid": "busy-0", "comicid": "busy"}, trigger="issue_wanted")
+    searching = runtime.current().search_lock
+    searching.acquire()
+
+    service.run_scheduled_search()
+
+    assert [command["issueid"] for command in _drain(wanted_scan_queue)] == ["busy-0", "busy-1", "busy-2"]
+    assert searching.locked()
+
+
+def test_scan_does_not_free_the_lock_of_a_search_that_began_meanwhile(
+    acquisition_ledger, wanted_scan_queue, monkeypatch
+):
+    from comicarr.app.search import engine as legacy_search
+
+    monkeypatch.setattr("comicarr.app.search.engine.new_issue_cutoff", lambda: "2000-01-01")
+    _seed_wanted_backlog(1, "late")
+    searching = runtime.current().search_lock
+    rows = legacy_search._wanted_candidate_rows
+
+    def rows_while_a_search_begins(*args):
+        searching.acquire(blocking=False)
+        return rows(*args)
+
+    monkeypatch.setattr(legacy_search, "_wanted_candidate_rows", rows_while_a_search_begins)
+
+    assert _scan() == 1
+    assert searching.locked()
+
+
+def test_manual_wanted_scan_still_waits_for_the_running_search(acquisition_ledger, wanted_scan_queue):
+    """It queues issues that already wait too, so it stays refused while one is searched."""
+    from comicarr.app.search import engine as legacy_search
+
+    _seed_wanted_backlog(1, "asked")
+    runtime.current().search_lock.acquire()
+
+    result = legacy_search.searchforissue(acquisition_run_id="run", acquisition_trigger="manual_wanted_scan")
+
+    assert result == {"status": "IN PROGRESS"}
+    assert wanted_scan_queue.empty()
+
+
 def test_scheduled_scan_queues_everything_when_the_ledger_cannot_be_read(
     acquisition_ledger, wanted_scan_queue, monkeypatch
 ):
